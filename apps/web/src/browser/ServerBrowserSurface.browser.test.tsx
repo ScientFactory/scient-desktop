@@ -76,7 +76,13 @@ async function renderSurface(
   await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
   const handlers = mocks.createClient.mock.calls.at(-1)![1];
   await act(() =>
-    handlers.onControl?.({ canOperate: true, controller, generation: 1, dialog: null }),
+    handlers.onControl?.({
+      canOperate: true,
+      controller,
+      generation: 1,
+      gestures: true,
+      dialog: null,
+    }),
   );
   mocks.sent.length = 0;
   const input = container.querySelector("textarea")!;
@@ -139,6 +145,50 @@ it("reserves control only on a real page press and sends its release before the 
   await act(() =>
     handlers.onControl?.({ controller: "agent", generation: 2, canOperate: false, dialog: null }),
   );
+  mocks.sent.length = 0;
+  await userEvent.click(canvas);
+  expect(mocks.sent).toEqual([]);
+});
+
+it("sends a press's release when another window opens before the takeover is answered", async () => {
+  setup();
+  const { screen, canvas } = await renderSurface("agent");
+  await using _screen = screen;
+  const handlers = mocks.createClient.mock.calls.at(-1)![1];
+  canvas.width = 400;
+  canvas.height = 300;
+  await act(() => {
+    mocks.painted?.();
+    handlers.onViewport({ width: 400, height: 300 });
+  });
+  // A synthetic pointer can't be captured, which a real press does.
+  canvas.setPointerCapture = canvas.releasePointerCapture = () => undefined;
+  const { left, top } = canvas.getBoundingClientRect();
+  const at = (type: string, buttons: number) =>
+    canvas.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerType: "mouse",
+        clientX: left + 20,
+        clientY: top + 20,
+        buttons,
+      }),
+    );
+  const control = { canOperate: true, controller: "agent" as const, dialog: null };
+  at("pointerdown", 1);
+  await act(() =>
+    handlers.onControl?.({ ...control, generation: 1, gestures: true, otherViewers: 1 }),
+  );
+  at("pointerup", 0);
+  // regression: the button stayed down in the page, so the agent never continued.
+  expect(mocks.sent).toMatchObject([
+    { type: "takeControl", temporary: true, generation: 1 },
+    { type: "mouse", action: "down" },
+    { type: "mouse", action: "up" },
+  ]);
+  // An older server keeps control until it is handed back, so a click there takes nothing.
+  await act(() => handlers.onControl?.({ ...control, generation: 2 }));
   mocks.sent.length = 0;
   await userEvent.click(canvas);
   expect(mocks.sent).toEqual([]);

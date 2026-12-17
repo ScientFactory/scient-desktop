@@ -160,7 +160,8 @@ function HandoffLinkDialog({
   };
   const revoke = async () => {
     const result = await request({ action: "cancel", handoffId });
-    if (result?.state === "cancelled") {
+    // A link that already ended has nothing left to revoke.
+    if (result) {
       setSharing(null);
       onClose();
     } else setError(gt`Couldn't revoke the link. Try again.`);

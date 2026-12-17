@@ -15,6 +15,8 @@ import {
   type PreviewStreamSelectMenu,
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
+  // SCIENT-FORK
+  stillTaking,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 // SCIENT-FORK:START
 import { BrowserControlChip } from "~/scient/browser/BrowserControlChip";
@@ -252,21 +254,18 @@ export function ServerBrowserSurface(props: {
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
   // SCIENT-FORK:START — Keep the initiating click and its release together even
-  // if the server's acknowledgement takes longer than the click.
-  const takingRef = useRef(false);
-  const ownsInput = () => controlRef.current?.controller === "you" || takingRef.current;
+  // if the server's acknowledgement takes longer than the click. Holds the generation it took.
+  const takingRef = useRef<number | null>(null);
+  const ownsInput = () => controlRef.current?.controller === "you" || takingRef.current !== null;
   const startGesture = () => {
     if (ownsInput()) return true;
     const current = controlRef.current;
-    if (!current?.canOperate || current.controller !== "agent") return false;
-    takingRef.current = Boolean(
-      clientRef.current?.send({
-        type: "takeControl",
-        temporary: true,
-        generation: current.generation,
-      }),
-    );
-    return takingRef.current;
+    if (!current?.canOperate || !current.gestures || current.controller !== "agent") return false;
+    const { generation } = current;
+    if (!clientRef.current?.send({ type: "takeControl", temporary: true, generation }))
+      return false;
+    takingRef.current = generation;
+    return true;
   };
   // SCIENT-FORK:END
   const documentControlMount = useRef(Symbol("scient-document-viewer"));
@@ -366,7 +365,7 @@ export function ServerBrowserSurface(props: {
 
   const clearInput = () => {
     // SCIENT-FORK
-    takingRef.current = false;
+    takingRef.current = null;
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
@@ -638,7 +637,8 @@ export function ServerBrowserSurface(props: {
         onControl: (next) => {
           const previous = controlRef.current;
           // SCIENT-FORK
-          takingRef.current = false;
+          const awaiting = stillTaking(takingRef.current, next);
+          if (!awaiting) takingRef.current = null;
           controlRef.current = next;
           if (documentRuntimeTabId)
             updateServerBrowserDocumentControl(
@@ -669,6 +669,8 @@ export function ServerBrowserSurface(props: {
             setPromptText(next.dialog?.defaultValue ?? "");
             setPassword("");
           }
+          // SCIENT-FORK: A press whose takeover is on its way keeps its release.
+          if (awaiting) return;
           if (next.controller !== "you") {
             setSelectMenu(null);
             clearInput();

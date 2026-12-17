@@ -57,6 +57,11 @@ export class HumanControl {
     );
   }
 
+  /** How long ago the person's last use stopped holding the tab. */
+  get quietFor() {
+    return this.now() - this.idleAt;
+  }
+
   get guidance() {
     return this.ready
       ? "Call preview_snapshot now. " + RESUME_GUIDANCE

@@ -473,6 +473,8 @@ export interface AccountsServiceShape {
    * first. The first claim, Scient's or the person's, is the only one.
    */
   readonly claimHandoffCode: (handoffId: string) => Effect.Effect<boolean>;
+  /** Scient's claimed code never went in, so the person's Insert counts again. */
+  readonly releaseHandoffCode: (handoffId: string) => Effect.Effect<void>;
   /** The code the person chose for a hand-off, taken once. */
   readonly chosenHandoffCode: (handoffId: string) => Effect.Effect<HandoffCodeChoice | undefined>;
   /** The person asks a waiting sign-in to type the saved password, through its own guarded path. */

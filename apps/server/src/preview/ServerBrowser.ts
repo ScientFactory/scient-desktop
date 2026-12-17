@@ -442,6 +442,7 @@ export type ServerBrowserViewerOutput =
       readonly controllingViewerId?: string;
       // SCIENT-FORK:START — how many other windows watch the page
       readonly otherViewers?: number;
+      readonly gestures?: true;
       // SCIENT-FORK:END
       readonly dialog: {
         readonly dialogId: string;
@@ -953,6 +954,9 @@ const make = Effect.gen(function* () {
   const closedPendingTabs = new Set<string>();
   // SCIENT-FORK: A temporary browser is owned only by its invitation.
   const isolatedSignIns = new Map<string, BrowserContext>();
+  /** Someone on another device is using this tab, on an invitation or on a shared card's link. */
+  const signInElsewhere = (tab: ServerTab) =>
+    isolatedSignIns.has(tab.threadId) || privateSignIns.claimed(tab.tabId);
   const adoptedPages = new Map<
     string,
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
@@ -1213,8 +1217,10 @@ const make = Effect.gen(function* () {
         ...(viewer.canOperate && tab.control.controller === viewer.id
           ? { controllingViewerId: viewer.id }
           : {}),
-        // SCIENT-FORK:START — lets the one in control see that another window waits
+        // SCIENT-FORK:START — lets the one in control see that another window waits, and a newer
+        // window know that taking over by a gesture ends by itself here.
         otherViewers: tab.viewers.size - 1,
+        gestures: true,
         // SCIENT-FORK:END
         dialog: viewerDialogStatus(tab),
       });
@@ -1955,9 +1961,15 @@ const make = Effect.gen(function* () {
       frame(): unknown;
     }) => appLinkUrl(request.url()) === null && isMainFrameNavigation(request);
     const navigationGenerations = new WeakMap<object, number>();
+    // SCIENT-FORK: Requests a private sign-in made, kept out of what agents read later.
+    const privateRequests = new WeakSet<object>();
     page.on("request", (request) => {
-      // SCIENT-FORK:START — Scient Browser: request details for agents studying a site.
-      networkStudyOf(page).onRequest(request);
+      // SCIENT-FORK:START — Scient Browser: request details for agents studying a site. One made
+      // during a private sign-in can hold the code its visitor typed, so it is never recorded.
+      const earlier = request.redirectedFrom?.();
+      if (tab.privateSignIn?.() || (earlier && privateRequests.has(earlier)))
+        privateRequests.add(request);
+      else networkStudyOf(page).onRequest(request);
       // SCIENT-FORK:END
       if (appLinkUrl(request.url()) !== null && isMainFrameNavigation(request)) {
         // A redirect into an app link ends the navigation that led there.
@@ -2032,14 +2044,16 @@ const make = Effect.gen(function* () {
       networkStudyOf(page).onFailed(request);
       // SCIENT-FORK:END
       const errorText = request.failure()?.errorText ?? "";
-      pushBounded(tab.networkEntries, {
-        url: ServerBrowserPage.withoutDataPayload(request.url()),
-        method: request.method(),
-        status: null,
-        failed: true,
-        errorText,
-        timestamp: new Date().toISOString(),
-      });
+      // SCIENT-FORK
+      if (!privateRequests.has(request))
+        pushBounded(tab.networkEntries, {
+          url: ServerBrowserPage.withoutDataPayload(request.url()),
+          method: request.method(),
+          status: null,
+          failed: true,
+          errorText,
+          timestamp: new Date().toISOString(),
+        });
       if (!isMainNavigation(request)) return;
       // Newer navigations own status; untracked initial popup requests yield to any tracked navigation.
       const generation = navigationGenerations.get(request) ?? 0;
@@ -2072,6 +2086,7 @@ const make = Effect.gen(function* () {
     });
     page.on("response", (response) => {
       // SCIENT-FORK:START — Scient Browser: request details for agents studying a site.
+      if (privateRequests.has(response.request())) return;
       networkStudyOf(page).onResponse(response);
       // SCIENT-FORK:END
       pushBounded(tab.networkEntries, {
@@ -2083,6 +2098,8 @@ const make = Effect.gen(function* () {
       });
     });
     page.on("console", (message) => {
+      // SCIENT-FORK: A page can log what a private visitor typed.
+      if (tab.privateSignIn?.()) return;
       pushBounded(tab.consoleEntries, {
         level: message.type(),
         text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
@@ -2106,9 +2123,9 @@ const make = Effect.gen(function* () {
       };
       broadcastControl(tab);
     });
-    // SCIENT-FORK: Guest sign-in can never publish a download or create another tab.
+    // SCIENT-FORK: A sign-in from another device can never save a download or create another tab.
     page.on("download", (download) =>
-      isolatedSignIns.has(tab.threadId)
+      signInElsewhere(tab)
         ? void download.cancel().catch(constVoid)
         : void saveDownload(tab, download),
     );
@@ -2510,7 +2527,7 @@ const make = Effect.gen(function* () {
   };
 
   const adoptPopup = async (opener: ServerTab, popup: Page) => {
-    if (opener.closing || isolatedSignIns.has(opener.threadId)) {
+    if (opener.closing || signInElsewhere(opener)) {
       await popup.close().catch(constVoid);
       return;
     }
@@ -2621,8 +2638,8 @@ const make = Effect.gen(function* () {
     return [...tabs.values()].filter(
       (tab) =>
         tab.control.agentId !== null &&
-        // SCIENT-FORK: A human's unfinished tab is not an idle agent slot.
-        !tab.human.paused &&
+        // SCIENT-FORK: A person's unfinished tab is not an idle slot until they leave it as long.
+        (!tab.human.paused || tab.human.quietFor >= AGENT_TAB_IDLE_MS) &&
         !reclaimingTabs.has(tab) &&
         !isVisible(tab) &&
         tab.usedAt < cutoff,
@@ -4964,15 +4981,27 @@ const make = Effect.gen(function* () {
             lastFrameData = null;
             const stopping = viewer.pause();
             const releasing =
-              // SCIENT-FORK:START — Hiding a page leaves it. Only a tab with no agent stays the person's.
-              tab.temporaryViewer === viewer
-                ? viewer.returnControl().catch(constVoid)
-                : tab.control.controller === viewer.id
-                  ? // SCIENT-FORK:END
-                    tab.control
-                      .human(viewer.id, () => releaseViewerInput(viewer, session))
-                      .catch(constVoid)
-                  : Promise.resolve();
+              tab.control.controller === viewer.id
+                ? tab.control
+                    .human(viewer.id, () => releaseViewerInput(viewer, session))
+                    .catch(constVoid)
+                : Promise.resolve();
+            // SCIENT-FORK:START — Hiding a page leaves it, once everything sent before has landed.
+            // Only a tab with no agent stays the person's.
+            if (tab.temporaryViewer === viewer) {
+              let landed = false;
+              void releasing.then(() => (landed = true));
+              // A press that opened a dialog lands only when the dialog is answered.
+              while (!landed && !tab.dialog && !viewerClosed)
+                await Promise.race([releasing, new Promise((next) => setTimeout(next, 100))]);
+              if (
+                tab.temporaryViewer === viewer &&
+                streamPaused &&
+                streamGeneration === currentStreamGeneration
+              )
+                await viewer.returnControl().catch(constVoid);
+            }
+            // SCIENT-FORK:END
             await Promise.all([stopping, releasing]);
             return;
           }

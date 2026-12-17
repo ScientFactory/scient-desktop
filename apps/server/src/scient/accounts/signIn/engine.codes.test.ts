@@ -12,6 +12,7 @@ import {
   defaultBrowserProfileRecord,
   type AccountHandoff,
   type AccountSummary,
+  PreviewAutomationControlInterruptedError,
   PreviewAutomationTimeoutError,
   type PreviewAutomationStatus,
 } from "@t3tools/contracts";
@@ -107,6 +108,8 @@ const run = (
     removed?: boolean;
     /** The browser shows the tab gone: the person closed it. */
     tabGone?: boolean;
+    /** A person is using the page, so it refuses this step. */
+    inUse?: (operation: string) => boolean;
   } = {},
   /** The row's saved values, its authenticator key included. */
   values: Parameters<typeof signIn>[2] = {},
@@ -149,6 +152,22 @@ const run = (
           ((request.operation === "click" || request.operation === "press") &&
             trouble.sendRefused === true &&
             (request.input as { world?: string }).world === "accounts");
+        if (trouble.inUse?.(request.operation))
+          return Effect.fail(
+            new PreviewAutomationControlInterruptedError({
+              operation: request.operation,
+              environmentId: EnvironmentId.make("env-fixture"),
+              threadId: scope.threadId,
+              clientId: "server-browser",
+              connectionId: "fixture-connection",
+              requestId: "fixture-request",
+              timeoutMs: 1_000,
+              remoteTag: "BrowserControlInterrupted",
+              remoteMessageLength: 0,
+              cause: "in use",
+              reason: "humanControl",
+            }),
+          );
         if (request.operation === "accountType" && refused)
           trouble.clearFails = (trouble.clearFails ?? 0) - 1;
         if (refused) {
@@ -242,6 +261,105 @@ it.effect("a code from the private card goes into the page and finishes the sign
     expect(result.outcome).toBe("signed-in");
     expect(typed).toEqual(["654321"]);
     expect(handoffs.size).toBe(0);
+  }),
+);
+
+it.effect("a code waits while a person uses the page, whoever gave it, and then goes in", () =>
+  Effect.gen(function* () {
+    const busy = (times: number) => {
+      let left = times;
+      return (operation: string) => operation === "accountType" && left-- > 0;
+    };
+    const found = finding(sure("111222"));
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    for (const options of [
+      { codes: found.codes },
+      {
+        // Between real looks the page settles for a while; this fixture's page answers at once.
+        codes: { ...nothingFound, look: () => Effect.delay(nothingFound.look(), "2 seconds") },
+        askCode: () => Effect.succeed("111222"),
+      },
+      { codes: nothingFound, agentCode: "111222" },
+      {
+        codes: {
+          ...nothingFound,
+          look: () =>
+            Effect.sync(() => {
+              const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+              const codeId = card.codes?.[0]?.codeId;
+              if (codeId && !kit!.chosen.has(handoffId)) kit!.chosen.set(handoffId, codeId);
+              return unsure("111222");
+            }),
+        },
+      },
+    ]) {
+      const fiber = yield* run(
+        options,
+        "111222",
+        undefined,
+        scope,
+        (made) => (kit = made),
+        undefined,
+        { inUse: busy(2) },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("30 seconds");
+      const { result, typed } = yield* Fiber.join(fiber);
+      // regression: the refused keystroke ended the whole sign-in.
+      expect(result.outcome).toBe("signed-in");
+      expect(typed).toEqual(["111222"]);
+    }
+    expect(found.used).toEqual(["messages:111222"]);
+  }),
+);
+
+it.effect("a code typed as the person reaches the page is left for them to send", () =>
+  Effect.gen(function* () {
+    const { result, typed, pressed } = yield* run(
+      { codes: finding(sure("111222")).codes },
+      "never",
+      undefined,
+      scope,
+      undefined,
+      undefined,
+      { inUse: (operation) => operation === "click" },
+    );
+    expect(typed.filter(Boolean)).toEqual(["111222"]);
+    expect(pressed).toEqual([]);
+    expect(result.outcome).toBe("needs-user");
+  }),
+);
+
+it.effect("a code box started on another device is never overwritten, only offered a code", () =>
+  Effect.gen(function* () {
+    let offers: AccountHandoff["codes"];
+    let handoffs: Map<string, AccountHandoff> | undefined;
+    const found = finding(unsure(), sure("111222"));
+    const { typed } = yield* run(
+      {
+        codes: {
+          ...found.codes,
+          look: () =>
+            Effect.suspend(() => {
+              offers ??= [...handoffs!.values()].find(({ codes }) => codes?.length)?.codes;
+              return found.codes.look();
+            }),
+        },
+        privatePage: () => ({
+          active: () => true,
+          current: Effect.succeed(true),
+          show: () => undefined,
+          hide: () => undefined,
+          finish: () => undefined,
+        }),
+      },
+      "111222",
+      undefined,
+      scope,
+      (kit) => (handoffs = kit.handoffs),
+      () => ({ otpTouched: true }),
+    );
+    expect(typed).toEqual([]);
+    expect(offers).toHaveLength(1);
   }),
 );
 

@@ -1034,6 +1034,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         claimHandoffCode: Effect.fn("AccountsService.claimHandoffCode")(() =>
           Effect.succeed(false),
         ),
+        releaseHandoffCode: Effect.fn("AccountsService.releaseHandoffCode")(() => Effect.void),
         setNeedsYou: unavailable,
         rememberSignOut: unavailable,
         signedOut: Effect.succeed([]),

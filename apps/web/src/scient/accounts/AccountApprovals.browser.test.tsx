@@ -138,7 +138,8 @@ it("shares a live tab only on request and approves the typed code for that hando
     })
     .mockResolvedValueOnce({ ok: true, value: { state: "unavailable" } })
     .mockResolvedValueOnce({ ok: true, value: { state: "approved" } })
-    .mockResolvedValueOnce({ ok: true, value: { state: "cancelled" } });
+    // The approved link ran out meanwhile: revoking it still closes the dialog.
+    .mockResolvedValueOnce({ ok: true, value: { state: "unavailable" } });
   const card = (canWrite: boolean) => (
     <AccountHandoffs
       environmentId={EnvironmentId.make("synthetic")}
@@ -173,4 +174,5 @@ it("shares a live tab only on request and approves the typed code for that hando
   await expect.element(code).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Revoke link" }).click();
   expect(state.link).toHaveBeenLastCalledWith({ action: "cancel", handoffId }, { quiet: true });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });

@@ -26,6 +26,8 @@ export interface PreviewStreamControl {
   readonly controllingViewerId?: string;
   // SCIENT-FORK:START — how many other windows watch the page
   readonly otherViewers?: number;
+  /** A gesture takes over only for as long as it lasts. Older servers keep control until release. */
+  readonly gestures?: true;
   // SCIENT-FORK:END
   readonly dialog: null | {
     readonly dialogId?: string;
@@ -35,6 +37,15 @@ export interface PreviewStreamControl {
     readonly authChallengeId?: string;
   };
 }
+
+// SCIENT-FORK:START
+/**
+ * A gesture's takeover is still on its way while the server repeats the state it was sent from,
+ * as when another window opens. Any other owner or generation is the answer.
+ */
+export const stillTaking = (taking: number | null, next: PreviewStreamControl) =>
+  taking !== null && next.canOperate && next.controller === "agent" && next.generation === taking;
+// SCIENT-FORK:END
 
 export const previewStreamControlLabel = (
   control: PreviewStreamControl | null,
@@ -297,7 +308,7 @@ export function createPreviewStreamClient(
   let failures = 0;
   let control: PreviewStreamControl | null = null;
   // SCIENT-FORK:START
-  let taking = false;
+  let taking: number | null = null;
   // SCIENT-FORK:END
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
@@ -369,6 +380,7 @@ export function createPreviewStreamClient(
         controllingViewerId,
         // SCIENT-FORK:START
         otherViewers,
+        gestures,
         // SCIENT-FORK:END
         dialog,
         text,
@@ -476,12 +488,13 @@ export function createPreviewStreamClient(
             : {}),
           // SCIENT-FORK:START
           ...(typeof otherViewers === "number" && otherViewers >= 0 ? { otherViewers } : {}),
+          ...(gestures === true ? { gestures } : {}),
           // SCIENT-FORK:END
           dialog,
         };
         control = nextControl;
         // SCIENT-FORK:START
-        taking = false;
+        if (!stillTaking(taking, nextControl)) taking = null;
         // SCIENT-FORK:END
         events.onControl?.(nextControl);
       }
@@ -491,7 +504,7 @@ export function createPreviewStreamClient(
       socket = null;
       control = null;
       // SCIENT-FORK:START
-      taking = false;
+      taking = null;
       // SCIENT-FORK:END
       pausedFrame = null;
       withdrawFileChooser();
@@ -533,13 +546,21 @@ export function createPreviewStreamClient(
       // SCIENT-FORK:START — Send the initiating gesture on this socket immediately
       // behind its reservation. The server checks ownership on every input.
       if (input.type === "takeControl" && "temporary" in input) {
-        if (paused || control.controller !== "agent" || input.generation !== control.generation)
+        if (
+          paused ||
+          !control.gestures ||
+          control.controller !== "agent" ||
+          input.generation !== control.generation
+        )
           return false;
-        taking = true;
+        taking = input.generation;
       } else if (
         input.type !== "takeControl" &&
         control.controller !== "you" &&
-        !(taking && ["mouse", "key", "probe", "wheel", "text", "composition"].includes(input.type))
+        !(
+          taking !== null &&
+          ["mouse", "key", "probe", "wheel", "text", "composition"].includes(input.type)
+        )
       )
         return false;
       // SCIENT-FORK:END
@@ -549,6 +570,8 @@ export function createPreviewStreamClient(
     setPaused: (nextPaused) => {
       if (stopped || paused === nextPaused) return;
       paused = nextPaused;
+      // SCIENT-FORK
+      taking = null;
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       }

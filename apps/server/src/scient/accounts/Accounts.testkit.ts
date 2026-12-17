@@ -393,6 +393,7 @@ export function fakeAccounts(
         claimed.add(id);
         return true;
       }),
+    releaseHandoffCode: (id) => Effect.sync(() => void claimed.delete(id)),
     setNeedsYou: (need) => Effect.sync(() => void needs.set(need.needId, need)),
     rememberSignOut: (profileId, site) =>
       Effect.sync(() => void signOuts.push({ profileId, site })),

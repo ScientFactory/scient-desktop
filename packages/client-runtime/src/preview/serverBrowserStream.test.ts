@@ -62,6 +62,8 @@ describe("preview stream control", () => {
     canOperate: true,
     controller: "agent",
     generation: 1,
+    // SCIENT-FORK
+    gestures: true,
     dialog: null,
   };
 
@@ -259,6 +261,8 @@ describe("preview stream control", () => {
     expect(client.send(press)).toBe(false);
     expect(client.send(take)).toBe(true);
     expect(client.send(press)).toBe(true);
+    // Another window opens before the answer: the same state again refuses nothing.
+    socket.control({ ...agent, otherViewers: 1 });
     expect(client.send({ ...press, action: "up", buttons: 0 })).toBe(true);
     expect(client.send({ type: "reload" })).toBe(false);
     socket.control({ ...agent, controller: "another-viewer", generation: 2 });
@@ -268,6 +272,18 @@ describe("preview stream control", () => {
       press,
       { ...press, action: "up", buttons: 0 },
     ]);
+    client.stop();
+  });
+
+  it("takes over by a gesture only where the server ends it by itself", () => {
+    const { client, socket } = connect();
+    const take = { type: "takeControl", temporary: true, generation: 1 } as const;
+    // An older server would keep control until someone hands it back.
+    socket.message(JSON.stringify({ type: "control", ...agent, gestures: undefined }));
+    expect(client.send(take)).toBe(false);
+    expect(client.send({ type: "takeControl" })).toBe(true);
+    socket.control(agent);
+    expect(client.send(take)).toBe(true);
     client.stop();
   });
   // SCIENT-FORK:END

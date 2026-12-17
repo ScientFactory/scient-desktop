@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { googleSignInPage } from "@t3tools/shared/scientGoogleSignIn";
 import { pageIdentityContradicts, signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
@@ -667,6 +668,19 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           Effect.ensuring(notePlace),
         )
       : Effect.sync(() => typedCodes.push(code)).pipe(Effect.andThen(typing));
+  const { mapError, ...unmapped } = guarded;
+  const direct = previewInvoker(broker, scope, { ...unmapped, persistent });
+  /** False when a person was using the page: their input wins and this step did nothing. */
+  const unlessInUse = (...step: Parameters<typeof direct>) =>
+    direct(...step).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        error._tag === "PreviewAutomationControlInterruptedError" &&
+        (error.reason === "humanControl" || error.reason === "interrupted")
+          ? Effect.succeed(false)
+          : Effect.fail(mapError(error)),
+      ),
+    );
   // Only the person can finish this way, on the return from a real prompt. A check
   // can prove a session, never what the person typed or which saved value worked.
   const manual =
@@ -1163,8 +1177,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "continue" as const;
           }
-          // In the person's own tab, a box they started is theirs: Scient's own code is offered.
-          if (found && options.codeOnly && field.page.otpTouched) {
+          // In the person's own tab, or the one they use from another device, a box they started
+          // is theirs: Scient's own code is offered.
+          if (found && (options.codeOnly || privatePage) && field.page.otpTouched) {
             ({ page, timestamp } = field);
             return "spent" as const;
           }
@@ -1189,14 +1204,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "refused" as const;
           }
-          yield* typeHeld(
+          const typed = yield* typeHeld(
             {
               origin: codeOrigin,
               selector: field.page.otp,
               expected: code,
               ...identity(field.page),
             },
-            invoke(
+            unlessInUse(
               "accountType",
               {
                 origin: codeOrigin,
@@ -1209,6 +1224,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               target,
             ),
           );
+          // Not now, and not for good: the sign-in keeps waiting and the code can still go in.
+          if (!typed) {
+            if (found) yield* accounts.releaseHandoffCode(handoffId);
+            ({ page, timestamp } = field);
+            return "busy" as const;
+          }
           options.onCodeBox?.(codeBoxId(field.page, field.page.otp), "other");
           submissions.push({
             origin: field.page.origin,
@@ -1240,8 +1261,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = yield* inspect(step));
             return holds ? ("refused" as const) : ("spent" as const);
           }
-          if (field.page.submit) yield* invoke("click", { selector: field.page.submit }, target);
-          else yield* invoke("press", { key: "Enter" }, target);
+          const sent = yield* field.page.submit
+            ? unlessInUse("click", { selector: field.page.submit }, target)
+            : unlessInUse("press", { key: "Enter" }, target);
+          // The code is in the box and the person is at the page: they send it.
+          if (!sent) {
+            ({ page, timestamp } = yield* inspect(step));
+            return "spent" as const;
+          }
           yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
           ({ page, timestamp } = yield* inspect(step));
           return "continue" as const;
@@ -1253,7 +1280,19 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 Effect.andThen(
                   Effect.suspend(() => options.askCode!(new URL(codeOrigin ?? page.origin).host)),
                 ),
-                Effect.flatMap((code) => enterCode(code)),
+                Effect.flatMap((code) =>
+                  enterCode(code).pipe(
+                    Effect.repeat({
+                      while: (entered) => entered === "busy",
+                      schedule: Schedule.spaced(waitFor.lookGapMs),
+                    }),
+                  ),
+                ),
+                Effect.flatMap((entered) =>
+                  entered === "spent" || entered === "busy"
+                    ? Effect.never
+                    : Effect.succeed(entered),
+                ),
               )
             : Effect.never;
         /** The codes offered for Insert, by the id the person's click sends; digits stay here. */
@@ -1462,10 +1501,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ) {
               const entered = yield* enterCode(chosen.code, false, claimedUnder, chosen);
               if (entered === "refused") return entered;
-              if (entered !== "spent") {
+              if (entered === "continue") {
                 yield* options.codes.used(chosen);
                 return entered;
               }
+              // In its box but not sent: typing it again would fight the person.
+              if (entered === "spent") claimedId = undefined;
             }
             // The person's tap on "Use a backup code": the next one goes in, taken off the list.
             if (action.kind === "code" && claimedId === BACKUP_CODE_ID && options.backupCode) {
@@ -1473,7 +1514,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               const code = yield* options.backupCode;
               if (code !== undefined) {
                 const entered = yield* enterCode(Redacted.value(code));
-                if (entered !== "spent") return entered;
+                // Off the list already, so it waits for the person like a texted code.
+                if (entered === "busy") textedCode = code;
+                else if (entered !== "spent") return entered;
               }
             }
             // The person's tap on the saved key: it goes into the box on screen, and only there.
@@ -1491,14 +1534,16 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               const code = Redacted.value(textedCode);
               textedCode = undefined;
               const entered = yield* enterCode(code);
-              if (entered !== "spent") return entered;
+              if (entered === "busy") textedCode = Redacted.make(code);
+              else if (entered !== "spent") return entered;
             }
             if (timestamp - startedAt >= waitFor.waitMs) break;
             if (action.kind === "code" && agentCode !== undefined) {
               const code = agentCode;
               agentCode = undefined;
               const entered = yield* enterCode(code, true);
-              if (entered !== "spent") return entered;
+              if (entered === "busy") agentCode = code;
+              else if (entered !== "spent") return entered;
             }
             // Offers are always kept current; only Scient's own entry waits on the rules above.
             if (action.kind === "code" && options.codes) {
@@ -1531,7 +1576,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                   look.automatic,
                 );
                 if (entered === "refused") return entered;
-                if (entered !== "spent") {
+                if (entered === "continue") {
                   yield* sources.used(look.automatic);
                   return entered;
                 }

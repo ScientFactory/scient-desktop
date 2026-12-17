@@ -861,7 +861,11 @@ access still win.
 
 **Take over** on an agent's tab is the same pause started by a button: it ends by
 the same quiet period, when the person leaves, or with **Hand back**. A streamed
-tab with no agent owner stays the person's until they release it.
+tab with no agent owner stays the person's until they release it. Hiding the
+stream leaves the tab once the input already sent has landed. The server marks
+its control messages with `gestures`; on an older server a click takes nothing,
+because only the button can hand control back there. A hidden tab a person used
+closes after the same 30 idle minutes as an agent's own.
 
 ### Persistent jobs
 
@@ -998,6 +1002,13 @@ tab and device again. The stream needs the matching session and an
 in-memory viewer key sent in its first message. Page input is allowed.
 Clipboard, popups, uploads and downloads are unavailable. A new claim,
 revocation or expiry ends the old stream. A restart invalidates the link.
+Requests and console messages from a protected tab are never recorded, so a
+code typed there cannot reach an agent later through `preview_network`. A link
+lasts three minutes (`LINK_MS`) even when its card waits longer.
+
+While a person uses the page, no code goes in: Scient keeps waiting and tries
+again once they pause. A code box the person started on another device is
+theirs, so a code Scient finds is only offered on the card.
 
 A computer with a managed HTTPS endpoint can serve its own `/finish` page.
 The guest page starts no workspace connection. It posts the locator and a

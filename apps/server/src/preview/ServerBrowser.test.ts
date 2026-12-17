@@ -1881,11 +1881,12 @@ it.effect(
         const keyDown = yield* viewer
           .input({ type: "key", action: "down", key: "Shift", code: "ShiftLeft" })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        // SCIENT-FORK:START — Hiding an agent's page leaves it, and drops input still waiting.
+        const pausing = yield* viewer
+          .setPaused(true)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+
         finish.resolve();
-        yield* Effect.forEach([running, mouseDown, keyDown], Fiber.join);
-        yield* viewer.setPaused(true);
-        // SCIENT-FORK:END
+        yield* Effect.forEach([running, mouseDown, keyDown, pausing], Fiber.join);
 
         const dispatched = session.send.mock.calls.flatMap(([method, input]) =>
           method.startsWith("Input.") ? [input] : [],

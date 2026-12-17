@@ -5732,6 +5732,9 @@ export const layer = Layer.effect(
           }),
         ).pipe(Effect.orElseSucceed(() => false)),
       ),
+      releaseHandoffCode: Effect.fn("AccountsService.releaseHandoffCode")((handoffId) =>
+        Effect.sync(() => void claimedCodes.delete(handoffId)),
+      ),
       chosenHandoffCode: Effect.fn("AccountsService.chosenHandoffCode")((handoffId) =>
         Effect.sync(() => {
           const chosen = chosenCodes.get(handoffId);

@@ -209,9 +209,9 @@ it.effect("shares an existing tab only on request and requires the matching card
     };
     const status = registry.status(card.handoffId);
     expect(yield* status).toEqual({ state: "unavailable" });
-    registry.shareCard(card, PreviewTabId.make("other"), "University", Effect.succeed(true));
+    yield* registry.shareCard(card, PreviewTabId.make("other"), "University", Effect.succeed(true));
     expect(yield* status).toEqual({ state: "unavailable" });
-    registry.shareCard(card, tabId, "University", Effect.succeed(true));
+    yield* registry.shareCard(card, tabId, "University", Effect.succeed(true));
     const link = yield* status;
     if (link.state !== "ready") throw new Error("Expected a shared sign-in");
     expect(link.url).toMatch(/^https:\/\/host\.example\.org\/finish#[\w-]{43}$/);
@@ -245,6 +245,35 @@ it.effect("shares an existing tab only on request and requires the matching card
     expect(yield* guest("claim")).toEqual({ state: "unavailable" });
     expect(yield* registry.guestView(threadId, tabId, claim.viewerKey)).toBeUndefined();
     expect(registry.protected(tabId)).toBe(false);
+  }),
+);
+
+it.effect("a shared link ends after three minutes while its card keeps waiting for a new one", () =>
+  Effect.gen(function* () {
+    const registry = configured();
+    const card = {
+      handoffId: "long",
+      threadId,
+      tabId,
+      accountId: AccountId.make("acc_example_test"),
+      accountName: "University",
+      site: "example.org",
+      kind: "code" as const,
+      startedAt: "1970-01-01T00:00:00.000Z",
+      expiresAt: "1970-01-01T00:15:00.000Z",
+    };
+    const share = registry.shareCard(card, tabId, "University", Effect.succeed(true));
+    yield* TestClock.adjust("1 minute");
+    yield* share;
+    const first = yield* registry.status(card.handoffId);
+    expect(first).toMatchObject({ state: "ready", expiresAt: "1970-01-01T00:04:00.000Z" });
+    yield* TestClock.adjust("3 minutes");
+    expect(yield* registry.status(card.handoffId)).toEqual({ state: "unavailable" });
+    expect(registry.protected(tabId)).toBe(false);
+    yield* share;
+    const second = yield* registry.status(card.handoffId);
+    expect(second).toMatchObject({ state: "ready", expiresAt: "1970-01-01T00:07:00.000Z" });
+    registry.endCard(card.handoffId);
   }),
 );
 

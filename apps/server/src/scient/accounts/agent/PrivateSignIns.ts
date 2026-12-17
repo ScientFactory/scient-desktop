@@ -63,6 +63,8 @@ export interface FreshSignIn {
   readonly save: Effect.Effect<Extract<AccountSignInLinkResult, { state: "saved" }> | undefined>;
   readonly discard: () => void;
 }
+/** How long a link works, as the docs promise. */
+const LINK_MS = 180_000;
 const guestSession = (browserKey: string) =>
   "guest:" + NodeCrypto.createHash("sha256").update(browserKey).digest("hex");
 const randomKey = () => NodeCrypto.randomBytes(32).toString("base64url");
@@ -281,24 +283,32 @@ export class PrivateSignIns {
     return [...this.#tabs.values()].find((t) => t.challenge?.handoffId === id);
   }
 
-  /** An ordinary chat remains local until the owner asks for a link. */
-  shareCard(
-    card: AccountHandoff,
-    tabId: PreviewTabId,
-    profileName: string,
-    permitted: Effect.Effect<boolean>,
-  ) {
-    if (this.byId(card.handoffId)) return;
-    if (this.#tabs.has(tabId) || card.tabId !== tabId) return;
-    const attempt = this.protect({
-      manual: true,
-      threadId: card.threadId,
-      tabId,
-      profileName,
-      permitted,
-    });
-    attempt.show(card.handoffId, card.site, Date.parse(card.expiresAt));
-  }
+  /** An ordinary chat remains local until the owner asks for a link. The card can wait much
+   * longer than its link: the link ends by itself, and the card can make another. */
+  readonly shareCard = Effect.fn("Accounts.privateSignIns.shareCard")(
+    { self: this },
+    function* (
+      this: PrivateSignIns,
+      card: AccountHandoff,
+      tabId: PreviewTabId,
+      profileName: string,
+      permitted: Effect.Effect<boolean>,
+    ) {
+      const until = (yield* Clock.currentTimeMillis) + LINK_MS;
+      if (this.byId(card.handoffId)) return;
+      if (this.#tabs.has(tabId) || card.tabId !== tabId) return;
+      const current: ProtectedTab = {
+        manual: true,
+        threadId: card.threadId,
+        tabId,
+        profileName,
+        permitted,
+      };
+      const attempt = this.protect(current);
+      attempt.show(card.handoffId, card.site, Math.min(Date.parse(card.expiresAt), until));
+      current.expiry = this.expire(card.handoffId);
+    },
+  );
 
   endCard(id: string) {
     const tab = this.byId(id);
@@ -307,9 +317,9 @@ export class PrivateSignIns {
     if (tab.manual) this.#tabs.delete(tab.tabId);
   }
 
-  // This invitation outlives the owner's RPC. Release even if neither browser comes back.
+  // This link outlives the owner's RPC. Release even if neither browser comes back.
   private expire(id: string) {
-    const timer = setTimeout(() => this.cancel(id), 180_000);
+    const timer = setTimeout(() => this.cancel(id), LINK_MS);
     timer.unref();
     return () => clearTimeout(timer);
   }
@@ -326,7 +336,7 @@ export class PrivateSignIns {
       const id = NodeCrypto.randomUUID();
       const current: ProtectedTab = { ...input };
       const attempt = this.protect(current);
-      attempt.show(id, input.site, (yield* Clock.currentTimeMillis) + 180_000);
+      attempt.show(id, input.site, (yield* Clock.currentTimeMillis) + LINK_MS);
       current.expiry = this.expire(id);
       const result = yield* this.status(id);
       if (result.state !== "ready") this.cancel(id);
@@ -491,6 +501,11 @@ export class PrivateSignIns {
 
   protected(tabId: string) {
     return this.#tabs.has(tabId);
+  }
+
+  /** Someone on another device was let in and is using this tab. */
+  claimed(tabId: string) {
+    return this.#tabs.get(tabId)?.challenge?.owner !== undefined;
   }
 
   /** A recording is an ordinary viewer too. Revoke both before the first private frame. */

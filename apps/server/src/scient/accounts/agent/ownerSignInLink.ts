@@ -98,7 +98,7 @@ export const ownerSignInLink = Effect.fn("Accounts.ownerSignInLink")(function* (
     );
   });
   if (!(yield* permitted)) return unavailable;
-  registry.shareCard(card, tabId, card.accountName, permitted);
+  yield* registry.shareCard(card, tabId, card.accountName, permitted);
   const result = yield* registry.status(id);
   if (result.state === "unavailable") registry.endCard(id);
   return result;

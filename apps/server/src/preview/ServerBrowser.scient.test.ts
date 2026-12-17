@@ -11,6 +11,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
+  AccountId,
   EnvironmentId,
   PreviewTabId,
   ProviderInstanceId,
@@ -29,7 +30,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
@@ -1432,6 +1435,136 @@ it.live("protects the page as soon as the job begins sign-in, even before a phon
       expect((yield* status).url).toBe("https://example.test/private");
     }),
   ).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SignInAttempts.layer)))),
+);
+
+it.live("what another device types and opens on a shared sign-in never reaches the agent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const context = contexts[0]!;
+      const { page } = context;
+      const { privateSignIns } = yield* SignInAttempts.SignInAttempts;
+      privateSignIns.configure(Effect.succeed("host.example.org"), "Lab Mac");
+      const request = (path: string, from?: object) => ({
+        url: () => `https://example.test/${path}`,
+        method: () => "POST",
+        postData: () => `code=${path}`,
+        headers: () => ({}),
+        allHeaders: async () => ({}),
+        resourceType: () => "fetch",
+        isNavigationRequest: () => false,
+        redirectedFrom: () => from ?? null,
+        frame: () => page,
+        failure: () => ({ errorText: "net::ERR_FAILED" }),
+      });
+      const respond = (sent: ReturnType<typeof request>) =>
+        page.emit("response", {
+          url: sent.url,
+          status: () => 200,
+          request: () => sent,
+          frame: () => page,
+          headers: () => ({}),
+          allHeaders: async () => ({}),
+          finished: async () => null,
+        });
+      const log = (text: string) =>
+        page.emit("console", { type: () => "log", text: () => text, args: () => [] });
+      const snapshot = broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: {},
+      });
+
+      const card = {
+        handoffId: "shared",
+        threadId: scope.threadId,
+        tabId,
+        accountId: AccountId.make("acc_example_test"),
+        accountName: "Work",
+        site: "example.test",
+        kind: "code" as const,
+        startedAt: "2026-12-17T00:00:00.000Z",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      };
+      yield* privateSignIns.shareCard(card, tabId, "Work", Effect.succeed(true));
+      const link = yield* privateSignIns.status(card.handoffId);
+      if (link.state !== "ready") throw new Error("Expected a link");
+      const locator = new URL(link.url).hash.slice(1);
+      const guest = (action: "claim") =>
+        privateSignIns.guest({ action, locator, browserKey: "b".repeat(43) });
+      const asked = yield* guest("claim");
+      if (asked.state !== "approval") throw new Error("Expected an approval");
+      yield* privateSignIns.approveCard(card.handoffId, asked.code);
+      expect(yield* guest("claim")).toMatchObject({ state: "claimed" });
+
+      const typed = request("111222");
+      page.emit("request", typed);
+      page.emit("request", request("333444", typed));
+      page.emit("requestfailed", request("ignored"));
+      log("code 111222");
+      const popup = makeContext();
+      popup.page.context = () => context;
+      page.emit("popup", popup.page);
+      yield* Effect.promise(() => vi.waitFor(() => expect(popup.page.close).toHaveBeenCalled()));
+      const cancel = vi.fn(async () => undefined);
+      page.emit("download", { cancel, suggestedFilename: () => "paper.pdf" });
+      expect(cancel).toHaveBeenCalled();
+
+      privateSignIns.endCard(card.handoffId);
+      // Answered, and followed by its redirect, only after the sign-in is over.
+      respond(typed);
+      page.emit("request", request("555666", typed));
+      const later = request("later");
+      page.emit("request", later);
+      respond(later);
+      log("ready");
+      const listed = yield* broker.invoke<ReadonlyArray<{ url: string }>>({
+        scope,
+        tabId,
+        operation: "networkList",
+        input: {},
+      });
+      expect(listed.map(({ url }) => url)).toEqual(["https://example.test/later"]);
+      const seen = yield* snapshot;
+      expect(seen.consoleEntries.map(({ text }) => text)).toEqual(["ready"]);
+      expect(JSON.stringify(seen.networkEntries)).not.toMatch(/111222|333444|555666/);
+      // A popup the page opens afterwards is an ordinary tab again.
+      const ordinary = makeContext();
+      page.emit("popup", ordinary.page);
+      expect(ordinary.page.close).not.toHaveBeenCalled();
+    }),
+  ).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SignInAttempts.layer)))),
+);
+
+it.effect("a tab a person used and left is kept for a while, then closes like any idle tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      using date = vi.spyOn(Date, "now").mockReturnValue(0);
+      using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+      const { browser, tabId } = yield* ready;
+      const using = yield* Scope.make();
+      const viewer = yield* browser
+        .attachViewer(viewerInput(tabId, true))
+        .pipe(Scope.provide(using));
+      const minutes = Effect.fnUntraced(function* (at: number) {
+        date.mockReturnValue(at * 60_000);
+        clock.mockReturnValue(at * 60_000);
+        yield* TestClock.adjust("2 minutes");
+      });
+      yield* minutes(25);
+      yield* viewer.input({ type: "takeControl" });
+      yield* viewer.input({ type: "text", text: "half an answer" });
+      yield* Scope.close(using, Exit.void);
+      const attached = browser.attachViewer(viewerInput(tabId, false)).pipe(Effect.scoped);
+      yield* minutes(54);
+      yield* attached;
+      yield* minutes(56);
+      expect(yield* attached.pipe(Effect.flip)).toMatchObject({
+        _tag: "ServerBrowserTabNotFoundError",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 // The real stream's permit is revoked by Accounts independently of the viewer's fiber.
