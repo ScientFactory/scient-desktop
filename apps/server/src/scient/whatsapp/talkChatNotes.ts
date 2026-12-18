@@ -83,7 +83,8 @@ export const makeTalkChatNotes = Effect.gen(function* () {
     const exists = yield* fs.exists(file);
     if (exists && (yield* fs.lstat(file)).type !== "File") return;
     const old = exists ? ((yield* readFile(file)) ?? undefined) : "";
-    if (old === undefined) return;
+    // A section already there, the owner's or an earlier read's, is never replaced.
+    if (old === undefined || old.includes(START)) return;
     const block =
       START +
       "\n## About this chat\n\n_Written by Scient from the chat's history on " +
@@ -92,14 +93,10 @@ export const makeTalkChatNotes = Effect.gen(function* () {
       about.trim().replaceAll(START, "").replaceAll(END, "") +
       "\n" +
       END;
-    const start = old.indexOf(START);
-    const end = old.indexOf(END, start);
     const next =
-      start >= 0 && end > start
-        ? old.slice(0, start) + block + old.slice(end + END.length)
-        : (old.trim() ? old.trimEnd() + "\n\n" : "# " + name.replace(/\s+/gu, " ") + "\n\n") +
-          block +
-          "\n";
+      (old.trim() ? old.trimEnd() + "\n\n" : "# " + name.replace(/\s+/gu, " ") + "\n\n") +
+      block +
+      "\n";
     // Next to the file, so the rename stays on one disk and leaves no folder behind.
     const temp = path.join(directory, `.about-${chat}-${(yield* Random.nextInt).toString(36)}.tmp`);
     // Created exclusively and filled through the same handle, without interruption, then
@@ -120,11 +117,11 @@ export const makeTalkChatNotes = Effect.gen(function* () {
       () =>
         Effect.gen(function* () {
           if (!(yield* allowed)) return;
-          // Another writer may have changed the file meanwhile: never overwrite their edit. The
-          // check and the rename follow each other directly; without a lock every editor honours,
-          // that is as close as replacing a file can come.
+          // Another writer may have changed the file meanwhile: never overwrite their edit.
           const now = (yield* fs.exists(file)) ? yield* readFile(file) : "";
-          if (now === old) yield* fs.rename(temp, file);
+          // Asked again right before the rename, in case messaging was turned off during the
+          // read. Without a lock every editor honours, nothing closer is possible.
+          if (now === old && (yield* allowed)) yield* fs.rename(temp, file);
         }),
       () => fs.remove(temp, { force: true }).pipe(Effect.ignore),
     );

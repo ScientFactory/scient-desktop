@@ -220,6 +220,24 @@ export const TalkState = Schema.Struct({
   problem: Schema.optional(Schema.String),
 });
 export type TalkState = typeof TalkState.Type;
+// Whether a read still belongs under these settings: same account and home project, with
+// @scient anywhere and Chat memory on.
+const readFits = (state: TalkState, read: ChatRead) =>
+  state.anywhere === true &&
+  state.memory === true &&
+  state.self === read.self &&
+  state.routes[0]?.projectId === read.projectId;
+// Marks the reads these settings rule out as stopping, in the same save that rules them out,
+// so undoing the change can never bring one back.
+const settleReads = (state: TalkState | undefined) =>
+  state?.reads?.some((read) => !read.stopping && !readFits(state, read))
+    ? {
+        ...state,
+        reads: state.reads.map((read) =>
+          read.stopping || readFits(state, read) ? read : { ...read, stopping: true },
+        ),
+      }
+    : state;
 const unconfirmed = (outcome: Outcome) => outcome === "attempting" || outcome === "unconfirmed";
 const uncertainReply = (reply: ReplyPlan) => reply.parts.some((part) => unconfirmed(part.outcome));
 const invitationProblem =
@@ -525,7 +543,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   const { transport, threads } = options;
   const usage = yield* makeWhatsAppUsage;
   const lock = (yield* Semaphore.make(1)).withPermits(1);
-  let state = options.initial;
+  let state = settleReads(options.initial);
   let upgraded: string | undefined;
   let canReview = false;
   const upgrade = Effect.fn("WhatsApp.upgrade")(function* (config: TalkState) {
@@ -611,8 +629,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   let lastActivity = 0;
   let reviewWarning: string | undefined;
   let retryReviewAfter = 0;
-  const save = (value: TalkState | undefined) =>
-    Effect.uninterruptible(
+  const save = (input: TalkState | undefined) => {
+    const value = settleReads(input);
+    return Effect.uninterruptible(
       options.persist(value).pipe(
         Effect.tapError(() =>
           Effect.sync(() => {
@@ -627,6 +646,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         ),
       ),
     );
+  };
   const readLimit = 6 * 60 * 60_000;
   const readKeys = (read: ChatRead) => ({
     thread: keyFor(read.key, "about"),
@@ -1372,33 +1392,28 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       );
   });
 
+  // Saved state never holds a read its settings rule out without marking it stopping.
   const wantedRead = (read: ChatRead, now: number) =>
-    !read.stopping &&
-    !!state &&
-    !paused &&
-    state.anywhere === true &&
-    state.memory === true &&
-    state.self === read.self &&
-    state.routes[0]?.projectId === read.projectId &&
-    (read.at === undefined || now - read.at < readLimit);
+    !read.stopping && !!state && !paused && (read.at === undefined || now - read.at < readLimit);
 
   // Replaces or removes a chat's record. A read that was tried counts once, whatever its outcome.
-  const putRead = (read: ChatRead, next: ChatRead | undefined) =>
-    state
-      ? save({
-          ...state,
-          reads: next
-            ? (state.reads ?? []).map((r) => (r.chat === read.chat ? next : r))
-            : (state.reads ?? []).filter((r) => r.chat !== read.chat),
-          ...(!next &&
-          read.at !== undefined &&
-          state.self === read.self &&
-          state.routes[0]?.projectId === read.projectId &&
-          !(state.aboutChats ?? []).includes(read.chat)
-            ? { aboutChats: [...(state.aboutChats ?? []), read.chat].slice(-1000) }
-            : {}),
-        })
-      : Effect.void;
+  const putRead = (read: ChatRead, next: ChatRead | undefined) => {
+    if (!state) return Effect.void;
+    const saved = state.reads?.find((r) => r.chat === read.chat) ?? read;
+    return save({
+      ...state,
+      reads: next
+        ? (state.reads ?? []).map((r) => (r.chat === read.chat ? next : r))
+        : (state.reads ?? []).filter((r) => r.chat !== read.chat),
+      ...(!next &&
+      saved.at !== undefined &&
+      state.self === read.self &&
+      state.routes[0]?.projectId === read.projectId &&
+      !(state.aboutChats ?? []).includes(read.chat)
+        ? { aboutChats: [...(state.aboutChats ?? []), read.chat].slice(-1000) }
+        : {}),
+    });
+  };
 
   // A read whose start can't be confirmed: keep looking for its run, never start another.
   const recoverRead = (read: ChatRead) =>
@@ -2790,160 +2805,153 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       }),
     ),
   );
-  const tick = lock(
-    Effect.gen(function* () {
-      canReview = false;
-      if (!state || paused) return;
-      const { state: link } = yield* options.status;
-      if (link._tag === "Unlinked" || link._tag === "RemovedByPhone") {
-        yield* clear;
-        return;
-      }
-      // Reads that are no longer wanted are stopped even while WhatsApp is away.
-      const offlineReads = state.reads?.length
-        ? advanceReads(false).pipe(Effect.ignore)
-        : Effect.void;
-      if (link._tag !== "Linked") {
-        disarm();
-        return yield* offlineReads;
-      }
-      if (link.connection !== "connected") {
-        yield* offline;
-        return yield* offlineReads;
-      }
-      const page = yield* transport
-        .changes(
-          state.checkpoint,
-          state.anywhere
-            ? { chat: state.chat, self: state.self, since: state.anywhereSince ?? state.since }
-            : undefined,
-        )
-        .pipe(
-          Effect.catchIf(
-            (error) => error.code === "invalid-input",
-            () => Effect.undefined,
-          ),
-        );
-      if (!page) {
-        yield* clear;
-        warning = "The WhatsApp link or its message history changed. Set up Talk again.";
-        return;
-      }
-      if (page.storeId !== state.storeId || (yield* transport.selfChat()) !== state.self) {
-        yield* clear;
-        warning = "WhatsApp changed. Test the connection again.";
-        return;
-      }
-      checkedAt = yield* Clock.currentTimeMillis;
-      ownerVerified = true;
-      verified = true;
-      publishSelfJobs();
-      warning = undefined;
-      writeFailed = false;
-      const observedAt = checkedAt;
-      yield* upgrade(state).pipe(Effect.ignore);
-      yield* checkGroup(state, observedAt);
-      if (page.skippedRows)
-        yield* save({
-          ...state,
-          problem: "WhatsApp reported incomplete message records. Check for missed requests.",
-        });
-      let retryPage = false;
-      for (const change of page.changes) {
-        if (paused || !state) return;
-        const seenId = receipt(state, change.chat, change.id);
-        if (!accepts(state, change.chat) || state.seen.includes(seenId)) continue;
-        const mention = change.chat !== state.chat && change.chat !== state.self;
-        if (
-          change.at !== undefined &&
-          change.at <= (mention ? (state.anywhereSince ?? state.since) : state.since)
-        )
-          continue;
-        const message = yield* transport
-          .message(change.chat, change.id, change.chat !== state.self, true)
-          .pipe(Effect.catch((error) => Effect.succeed(error)));
-        if (isToolError(message)) {
-          const failures = (unreadable.get(seenId) ?? 0) + 1;
-          if (failures < 3) {
-            unreadable.set(seenId, failures);
-            retryPage = true;
-            break;
-          }
-          unreadable.delete(seenId);
-          yield* save({
-            ...state,
-            seen: [...state.seen, seenId].slice(-2048),
-            problem: "Couldn’t read a WhatsApp message. Check for missed requests.",
-          });
-          continue;
-        }
-        unreadable.delete(seenId);
-        if (message) {
-          const config = state;
-          const outcome = yield* receive(config, message, observedAt).pipe(
-            Effect.catchIf(
-              () => !writeFailed,
-              () =>
-                Effect.gen(function* () {
-                  const problem =
-                    "Check the conversation and permissions in Scient. Use /threads to see your choices.";
-                  const current = state ?? config;
-                  yield* save({
-                    ...current,
-                    problem,
-                    seen: [...current.seen, seenId].slice(-2048),
-                  });
-                  yield* notice(current, problem);
-                }),
-            ),
-          );
-          // The rest of an album may still be arriving: read this page again next time.
-          if (outcome === "later") {
-            retryPage = true;
-            break;
-          }
-        }
-      }
-      canReview = !retryPage && !page.hasMore;
-      if (!retryPage && page.checkpoint !== state.checkpoint)
-        yield* save({ ...state, checkpoint: page.checkpoint });
-      yield* enqueueUpdates(state).pipe(
+  // Set when this tick's poll got through to WhatsApp: only then may chat reads start.
+  let polled = false;
+  const poll = Effect.gen(function* () {
+    canReview = false;
+    if (!state || paused) return;
+    const { state: link } = yield* options.status;
+    if (link._tag === "Unlinked" || link._tag === "RemovedByPhone") {
+      yield* clear;
+      return;
+    }
+    if (link._tag !== "Linked") {
+      disarm();
+      return;
+    }
+    if (link.connection !== "connected") return yield* offline;
+    const page = yield* transport
+      .changes(
+        state.checkpoint,
+        state.anywhere
+          ? { chat: state.chat, self: state.self, since: state.anywhereSince ?? state.since }
+          : undefined,
+      )
+      .pipe(
         Effect.catchIf(
-          () => !writeFailed,
-          () =>
-            Effect.sync(() => {
-              warning = "Couldn’t check for scheduled replies. Scient will retry.";
-            }),
+          (error) => error.code === "invalid-input",
+          () => Effect.undefined,
         ),
       );
-      for (const row of allRoutes(state)) {
-        if (writeFailed || !state) break;
-        if (!state.jobs.some((job) => job.threadId === row.threadId)) continue;
-        yield* check(row).pipe(
-          Effect.catch((error) =>
-            Effect.gen(function* () {
-              warning = "A conversation changed. Review your WhatsApp settings.";
-              if (
-                state &&
-                isLinkError(error) &&
-                !writeFailed &&
-                state.jobs.some((j) => j.threadId === row.threadId)
-              ) {
+    if (!page) {
+      yield* clear;
+      warning = "The WhatsApp link or its message history changed. Set up Talk again.";
+      return;
+    }
+    if (page.storeId !== state.storeId || (yield* transport.selfChat()) !== state.self) {
+      yield* clear;
+      warning = "WhatsApp changed. Test the connection again.";
+      return;
+    }
+    checkedAt = yield* Clock.currentTimeMillis;
+    ownerVerified = true;
+    verified = true;
+    publishSelfJobs();
+    warning = undefined;
+    writeFailed = false;
+    const observedAt = checkedAt;
+    yield* upgrade(state).pipe(Effect.ignore);
+    yield* checkGroup(state, observedAt);
+    if (page.skippedRows)
+      yield* save({
+        ...state,
+        problem: "WhatsApp reported incomplete message records. Check for missed requests.",
+      });
+    let retryPage = false;
+    for (const change of page.changes) {
+      if (paused || !state) return;
+      const seenId = receipt(state, change.chat, change.id);
+      if (!accepts(state, change.chat) || state.seen.includes(seenId)) continue;
+      const mention = change.chat !== state.chat && change.chat !== state.self;
+      if (
+        change.at !== undefined &&
+        change.at <= (mention ? (state.anywhereSince ?? state.since) : state.since)
+      )
+        continue;
+      const message = yield* transport
+        .message(change.chat, change.id, change.chat !== state.self, true)
+        .pipe(Effect.catch((error) => Effect.succeed(error)));
+      if (isToolError(message)) {
+        const failures = (unreadable.get(seenId) ?? 0) + 1;
+        if (failures < 3) {
+          unreadable.set(seenId, failures);
+          retryPage = true;
+          break;
+        }
+        unreadable.delete(seenId);
+        yield* save({
+          ...state,
+          seen: [...state.seen, seenId].slice(-2048),
+          problem: "Couldn’t read a WhatsApp message. Check for missed requests.",
+        });
+        continue;
+      }
+      unreadable.delete(seenId);
+      if (message) {
+        const config = state;
+        const outcome = yield* receive(config, message, observedAt).pipe(
+          Effect.catchIf(
+            () => !writeFailed,
+            () =>
+              Effect.gen(function* () {
+                const problem =
+                  "Check the conversation and permissions in Scient. Use /threads to see your choices.";
+                const current = state ?? config;
                 yield* save({
-                  ...state,
-                  problem: warning,
-                  jobs: state.jobs.filter((j) => j.threadId !== row.threadId),
+                  ...current,
+                  problem,
+                  seen: [...current.seen, seenId].slice(-2048),
                 });
-              }
-            }),
+                yield* notice(current, problem);
+              }),
           ),
         );
+        // The rest of an album may still be arriving: read this page again next time.
+        if (outcome === "later") {
+          retryPage = true;
+          break;
+        }
       }
-      if (!writeFailed && state?.reads?.length) yield* advanceReads(true).pipe(Effect.ignore);
-      if (writeFailed)
-        warning = "Couldn’t save WhatsApp reply progress. Check the conversation in Scient.";
-    }),
-  ).pipe(
+    }
+    canReview = !retryPage && !page.hasMore;
+    if (!retryPage && page.checkpoint !== state.checkpoint)
+      yield* save({ ...state, checkpoint: page.checkpoint });
+    yield* enqueueUpdates(state).pipe(
+      Effect.catchIf(
+        () => !writeFailed,
+        () =>
+          Effect.sync(() => {
+            warning = "Couldn’t check for scheduled replies. Scient will retry.";
+          }),
+      ),
+    );
+    for (const row of allRoutes(state)) {
+      if (writeFailed || !state) break;
+      if (!state.jobs.some((job) => job.threadId === row.threadId)) continue;
+      yield* check(row).pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            warning = "A conversation changed. Review your WhatsApp settings.";
+            if (
+              state &&
+              isLinkError(error) &&
+              !writeFailed &&
+              state.jobs.some((j) => j.threadId === row.threadId)
+            ) {
+              yield* save({
+                ...state,
+                problem: warning,
+                jobs: state.jobs.filter((j) => j.threadId !== row.threadId),
+              });
+            }
+          }),
+        ),
+      );
+    }
+    polled = true;
+    if (writeFailed)
+      warning = "Couldn’t save WhatsApp reply progress. Check the conversation in Scient.";
+  }).pipe(
     Effect.catchCause(() =>
       offline.pipe(
         Effect.tap(() =>
@@ -2953,6 +2961,17 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         ),
       ),
     ),
+  );
+  // Chat reads move on after every poll, whatever it found: stopping and collecting them needs
+  // no connection. A save that failed during a poll that got through waits for the next one.
+  const tick = lock(
+    Effect.gen(function* () {
+      polled = false;
+      yield* poll;
+      if (paused || !state?.reads?.length) return;
+      if (!polled) writeFailed = false;
+      yield* advanceReads(polled).pipe(Effect.ignore);
+    }),
   );
   let reviewing = false;
   return {

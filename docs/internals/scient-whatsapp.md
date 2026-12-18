@@ -310,25 +310,26 @@ the file or the folder, are never followed.
 With Chat memory on, the first request Scient takes in a direct chat or group
 queues a one-time read of that chat. Each read is one record in `reads` (in
 `talk.json`), from the request that queues it until the read is over, with the
-account and home project it belongs to. After the tick checks replies,
-`advanceReads` moves each record one step. While WhatsApp is offline or not
-linked, the tick still stops and collects reads but starts none.
+account and home project it belongs to. Every save marks the reads its
+settings rule out (@scient anywhere or Chat memory off, another account or home
+project) as `stopping`, in that same save, so undoing the change can never
+bring one back. After every poll, whatever it found, `advanceReads` moves each
+record one step. Starting needs a poll that got through to WhatsApp; stopping,
+collecting and looking for runs don't.
 
-- **Not wanted** (messaging paused, @scient anywhere or Chat memory off, another
-  account or home project, or more than six hours since its first start
-  attempt): find its run, by the stored run ID or by the read's keys
-  (`threads.sentRun`), and ask it to stop. The record is marked `stopping`
-  and stays that way, so undoing the change later never lets its answer be
-  written. `threads.cancel` follows restart continuations and confirms only a
+- **Not wanted** (`stopping`, messaging paused, or more than six hours since
+  its first start attempt): find its run, by the stored run ID or by the read's
+  keys (`threads.sentRun`), and ask it to stop; the record is marked
+  `stopping` if it wasn't already. `threads.cancel` follows restart continuations and confirms only a
   run that has ended. The record stays until the run has ended, no run turns
   out to exist, or a day has passed; a lookup that can't be answered yet keeps
   it.
-- **Started:** collect the answer. A finished answer replaces only the marked
-  "About this chat" section of the notes, refusing the write if the file
-  changed meanwhile. The bridge checks again that the read is still wanted,
-  then the file is compared and renamed with nothing in between; without a
-  lock every editor honours, a change in that instant is the one edit it can
-  miss. The temporary file sits next to the notes file; it is created
+- **Started:** collect the answer. A finished answer is added as the marked
+  "About this chat" section of the notes, keeping everything else, and never
+  replaces a section already there. The write is refused if the file changed
+  meanwhile. The bridge asks whether the read is still wanted before comparing
+  and again right before the rename; without a lock every editor honours, a
+  change in that instant is the one edit it can miss. The temporary file sits next to the notes file; it is created
   exclusively, written through that handle and removed whatever happens after.
 - **Waiting:** start it, one start per tick: a new thread in the same project,
   titled "About …", with the peer's settings. For a direct chat,
@@ -343,8 +344,7 @@ linked, the tick still stops and collects reads but starts none.
   record is marked `stopping` instead of dropped.
 
 A record that was tried adds its chat to `aboutChats` when it ends, so each
-chat gets one read per home project. Settings changes never drop records; the
-next tick stops the ones that no longer belong. Turning messaging off clears
+chat gets one read per home project. Settings changes never drop records. Turning messaging off clears
 `talk.json`, so each running read gets a single stop request, not a guarantee;
 its thread stays visible in the project. A new home project starts a new
 `aboutChats`. A chat whose notes already have the section is skipped.

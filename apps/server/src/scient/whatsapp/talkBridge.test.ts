@@ -143,6 +143,8 @@ const fixture = Effect.gen(function* () {
     onAnswer: undefined as { runId: string; effect: Effect.Effect<void> } | undefined,
     /** Chat-read starts that fail; "after" fails once the message is in. */
     failReads: 0,
+    failSaves: 0,
+    feedFails: false,
     failReadsAfter: false,
     notesUnreadable: false,
     /** Looking up a sent message fails, so whether a read started can't be told. */
@@ -291,12 +293,14 @@ const fixture = Effect.gen(function* () {
     changes: () =>
       data.expired
         ? Effect.fail(new WhatsAppToolError({ code: "invalid-input", message: "expired" }))
-        : Effect.succeed({
-            storeId: data.storeId,
-            checkpoint: "now",
-            hasMore: data.more,
-            changes: messages,
-          }),
+        : data.feedFails
+          ? Effect.fail(new WhatsAppToolError({ code: "failed", message: "unavailable" }))
+          : Effect.succeed({
+              storeId: data.storeId,
+              checkpoint: "now",
+              hasMore: data.more,
+              changes: messages,
+            }),
     message: (chat, id) =>
       id === data.badRow
         ? Effect.fail(
@@ -514,6 +518,10 @@ const fixture = Effect.gen(function* () {
             (data.failWrite === "attempt" && !!value?.reads?.some((r) => r.tries))
           )
             return yield* new WhatsAppError({ message: "write failed" });
+          if (data.failSaves > 0) {
+            data.failSaves--;
+            return yield* new WhatsAppError({ message: "write failed" });
+          }
           data.saves++;
           data.saved = value;
           const invitationState = value?.jobs[0]?.invitations?.[0]?.outcome;
@@ -3565,6 +3573,71 @@ it.effect("keeps asking a chat read to stop until it has ended, never writing it
     yield* bridge.tick;
     expect(f.data.saved?.reads).toEqual([]);
     expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("saves a read as stopping with the change that rules it out", () =>
+  Effect.gen(function* () {
+    const { f, bridge } = yield* startedRead;
+    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    expect(f.data.saved?.reads).toMatchObject([{ chat: dm, stopping: true }]);
+    // Turned back on before any tick: the read stays stopped and its answer is never written.
+    yield* reenable(f, bridge);
+    f.data.ready = true;
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(1);
+    expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("stops a read that a restart finds ruled out by its saved settings", () =>
+  Effect.gen(function* () {
+    const { f } = yield* startedRead;
+    f.data.saved = { ...f.data.saved!, anywhere: false };
+    f.data.ready = true;
+    const restarted = yield* f.build();
+    yield* restarted.tick;
+    expect(f.data.stops).toBe(1);
+    expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("keeps stopping reads after a failed save while WhatsApp is offline", () =>
+  Effect.gen(function* () {
+    const { f, bridge } = yield* startedRead;
+    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    f.data.disconnected = true;
+    f.data.failSaves = 1;
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(1);
+    expect(f.data.saved?.reads).toHaveLength(1);
+    yield* bridge.tick;
+    expect(f.data.saved?.reads).toEqual([]);
+  }),
+);
+
+it.effect("stops reads when WhatsApp's change feed fails", () =>
+  Effect.gen(function* () {
+    const { f, bridge } = yield* startedRead;
+    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    f.data.feedFails = true;
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(1);
+    expect(f.data.saved?.reads).toEqual([]);
+  }),
+);
+
+it.effect("counts a chat whose notes already have an About as read", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.notes.set(dm, "## About this chat\n\nWritten by the owner.");
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    expect(f.data.saved?.reads).toEqual([]);
+    expect(f.data.saved?.aboutChats).toEqual([dm]);
+    expect(briefsOf(f)).toHaveLength(0);
   }),
 );
 

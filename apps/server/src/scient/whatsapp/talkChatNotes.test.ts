@@ -12,7 +12,7 @@ import { aboutBrief, chatNotesPath, conversationRows, makeTalkChatNotes } from "
 const DM = "15555550100@s.whatsapp.net";
 const yes = Effect.succeed(true);
 
-it.effect("keeps the owner's brief and replaces only Scient's section", () =>
+it.effect("keeps the owner's brief and never replaces a section already there", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -24,29 +24,27 @@ it.effect("keeps the owner's brief and replaces only Scient's section", () =>
     const file = path.join(root, "chats", DM + ".md");
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
     yield* fs.writeFileString(file, "# Dana\n\nAsk before sharing the draft.\n");
+    // Turned off while the file was prepared: nothing changes, and no temporary file stays.
+    yield* notes.writeAbout(root, DM, "Dana", "- 2026-10: first.", 0, Effect.succeed(false));
+    expect(yield* fs.readFileString(file)).toBe("# Dana\n\nAsk before sharing the draft.\n");
+    expect(yield* fs.readDirectory(path.dirname(file))).toEqual([DM + ".md"]);
+
     yield* notes.writeAbout(root, DM, "Dana", "- 2026-11: co-author on the grant.", 0, yes);
     const first = yield* fs.readFileString(file);
     expect(first).toContain("Ask before sharing the draft.");
     expect(first).toContain("## About this chat");
     expect(first).toContain("co-author on the grant");
     expect(yield* notes.hasAbout(root, DM)).toBe(true);
+    expect(yield* notes.read(root, DM)).toBe(first.trim());
 
+    // A later read, or one the owner's own section preceded, leaves the section as it is.
     yield* notes.writeAbout(root, DM, "Dana", "- 2026-12: moved to Haifa.", 0, yes);
-    const second = yield* fs.readFileString(file);
-    expect(second).toContain("Ask before sharing the draft.");
-    expect(second).toContain("moved to Haifa");
-    expect(second).not.toContain("co-author on the grant");
-    expect(second.match(/## About this chat/gu)).toHaveLength(1);
-    expect(yield* notes.read(root, DM)).toBe(second.trim());
-
-    // Turned off while the file was prepared: nothing changes, and no temporary file stays.
-    yield* notes.writeAbout(root, DM, "Dana", "- 2027-01: moved again.", 0, Effect.succeed(false));
-    expect(yield* fs.readFileString(file)).toBe(second);
+    expect(yield* fs.readFileString(file)).toBe(first);
     expect(yield* fs.readDirectory(path.dirname(file))).toEqual([DM + ".md"]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("keeps an edit made while the write was being allowed", () =>
+it.effect("keeps an edit made while the write was being allowed, and asks again last", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -58,6 +56,24 @@ it.effect("keeps an edit made while the write was being allowed", () =>
     const edit = fs.writeFileString(file, "# Dana\n\nEdited meanwhile.\n").pipe(Effect.as(true));
     yield* notes.writeAbout(root, DM, "Dana", "- Something.", 0, edit.pipe(Effect.orDie));
     expect(yield* fs.readFileString(file)).toBe("# Dana\n\nEdited meanwhile.\n");
+    expect(yield* fs.readDirectory(path.dirname(file))).toEqual([DM + ".md"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("writes nothing when turned off while the notes are read the last time", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const notes = yield* makeTalkChatNotes;
+    const file = path.join(root, "chats", DM + ".md");
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fs.writeFileString(file, "# Dana\n");
+    let asked = 0;
+    const once = Effect.sync(() => ++asked === 1);
+    yield* notes.writeAbout(root, DM, "Dana", "- Something.", 0, once);
+    expect(asked).toBe(2);
+    expect(yield* fs.readFileString(file)).toBe("# Dana\n");
     expect(yield* fs.readDirectory(path.dirname(file))).toEqual([DM + ".md"]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
