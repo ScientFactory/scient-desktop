@@ -4189,6 +4189,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       expectedClass: "transport_error" as const,
     },
     {
+      // The completion matches the notice, so the turn reuses the notice's stored failure.
+      name: "notice-with-matching-code",
+      nativeMessage: "workspace routing discovery failed",
+      notice: "other" as const,
+      expectedClass: "provider_error" as const,
+    },
+    {
       name: "timed-out-after-retry",
       nativeMessage: "workspace routing discovery timed out",
       retry: { responseStreamConnectionFailed: { httpStatusCode: null } },
