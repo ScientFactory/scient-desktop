@@ -1,7 +1,7 @@
-import {
-  compileResolvedKeybindingsConfig,
-  DEFAULT_RESOLVED_KEYBINDINGS,
-} from "@t3tools/shared/keybindings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+// SCIENT-FORK:START
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+// SCIENT-FORK:END
 import { createRef, useRef, useState, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -23,7 +23,6 @@ const DICTATION_KEYBINDINGS = [
   ]),
 ];
 // SCIENT-FORK:END
-
 type ShortcutInput = Parameters<typeof useDictationShortcut>[0];
 
 function Probe({

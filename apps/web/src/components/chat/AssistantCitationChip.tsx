@@ -71,6 +71,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   AssistantCitationCommentEditor,
   type AssistantCitationCommentEditorHandle,
+  type AssistantCitationSpeechTarget,
 } from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
@@ -305,6 +306,7 @@ export function AssistantCitationChip({
     mode?: "create" | "edit";
     // SCIENT-FORK:END
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
+    speechTarget?: AssistantCitationSpeechTarget | undefined;
     onOpenChange: (open: boolean) => void;
     onCancel?: () => void;
     onSave: (comment: string) => boolean;
@@ -568,6 +570,7 @@ export function AssistantCitationChip({
                 // SCIENT-FORK:END
                 inputRef={commentInputRef}
                 editorRef={editorRef}
+                speechTarget={commentEditor.speechTarget}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;

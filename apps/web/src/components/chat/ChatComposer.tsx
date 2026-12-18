@@ -2881,6 +2881,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ) : null}
       </>
     ) : null;
+
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
     trigger: ComposerTrigger | null;
@@ -6097,9 +6098,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       onCancelDownload={() => void speechInput.setup.cancelDownload()}
                       onStartRecording={() => void speechInput.setup.startRecording()}
                     />
-                    {/* SCIENT-FORK: in a shared thread, "straight to the agent". A draft's
-                          reserved thread is not loaded before the server lists it: a load that
-                          early answers 404 and leaves the thread unread until a retry. */}
+                    {/* SCIENT-FORK:START — in a shared thread, "straight to the agent". A
+                        draft's reserved thread is not loaded before the server lists it: a load
+                        that early answers 404 and leaves the thread unread until a retry. */}
                     <OwnerRoomAgentToggle
                       threadRef={
                         props.activeThreadShell !== null && activeThreadId
@@ -6107,6 +6108,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           : null
                       }
                     />
+                    {/* SCIENT-FORK:END */}
                   </ComposerFooterPrimaryActions>
                 </div>
               </div>

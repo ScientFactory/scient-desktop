@@ -1,4 +1,6 @@
+// SCIENT-FORK:START — recordings run from the chat layout.
 import { RecordingCapture } from "../scient/recordings/RecordingCapture";
+// SCIENT-FORK:END
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";

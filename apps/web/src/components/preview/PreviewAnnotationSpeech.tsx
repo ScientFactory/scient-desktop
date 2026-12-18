@@ -179,7 +179,9 @@ export function PreviewAnnotationSpeech({
               }
               // SCIENT-FORK:END
               value.cancel();
+              // SCIENT-FORK:START — Scient's voice settings page is Transcription.
               void navigate({ to: "/settings/transcription" });
+              // SCIENT-FORK:END
               break;
             case "skip":
               value.skipPostProcessing();

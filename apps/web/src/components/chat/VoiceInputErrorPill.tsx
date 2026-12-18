@@ -101,7 +101,9 @@ export function VoiceInputErrorPill(props: {
           onClick={() => {
             if (openSettings) {
               props.onDismiss();
+              // SCIENT-FORK:START — Scient's voice settings page is Transcription.
               void navigate({ to: "/settings/transcription" });
+              // SCIENT-FORK:END
             } else {
               props.onRetry();
             }
