@@ -1352,11 +1352,7 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
 });
 
 const USERNAME_STEP_MS = 10 * 60_000;
-/**
- * How long a HUJI texted-code request waits for HUJI's next page, a captcha included. The server
- * refuses an ID for a login whose codes setup was removed for longer than this
- * (`HUJI_CODES_REMOVED_MS`).
- */
+/** How long a HUJI texted-code request waits for HUJI's next page, a captcha included. */
 const HUJI_CONFIRM_MS = 3 * 60_000;
 const hujiTabsWatched = new WeakSet<Electron.WebContents>();
 /** The ID and email a HUJI texted-code request sent from each tab, until HUJI's next page. */

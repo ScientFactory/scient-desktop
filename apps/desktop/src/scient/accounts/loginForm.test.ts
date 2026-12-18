@@ -1025,6 +1025,42 @@ it("names the document a HUJI submission and its late load come from, and none o
   expect(captured.map(({ step }) => step)).toEqual(["huji-id", "huji-page", "huji-page"]);
   expect(captured[1]!.page).toBe(captured[0]!.page);
   expect(captured[2]).not.toHaveProperty("page");
+  // Sending the same ID again at once, back on the restored page, is a new submission.
+  tz9!.form!.dispatchEvent(submit);
+  expect(captured.map(({ step }) => step)).toEqual([
+    "huji-id",
+    "huji-page",
+    "huji-page",
+    "huji-id",
+  ]);
+});
+
+it("never reads HUJI's code step reached by Back, Forward or reload as an answer", () => {
+  const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+  const before = location.href;
+  happy.setURL("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login");
+  document.body.innerHTML =
+    '<form id="hujicc-form-sms-verify" method="post"><input id="hujicc-sms-code" name="code"></form>';
+  using _page = {
+    [Symbol.dispose]: () => {
+      document.body.replaceChildren();
+      happy.setURL(before);
+    },
+  };
+  const steps = (type: string) => {
+    using _entry = vi
+      .spyOn(performance, "getEntriesByType")
+      .mockReturnValue([{ type } as unknown as PerformanceEntry]);
+    const sent: Array<{ step: string }> = [];
+    installSignInCapture(
+      () => true,
+      (value) => sent.push(value),
+    )();
+    return sent.map(({ step }) => step);
+  };
+  expect(steps("navigate")).toEqual(["huji-confirmed"]);
+  expect(steps("back_forward")).toEqual(["huji-page"]);
+  expect(steps("reload")).toEqual(["huji-page"]);
 });
 
 it("chooses HUJI's With OTP once for proven codes, fills its ID and code, and refreshes only its own", () => {

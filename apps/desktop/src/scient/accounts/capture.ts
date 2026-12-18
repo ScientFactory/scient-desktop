@@ -48,7 +48,7 @@ export function installSignInCapture(
   allowed: () => boolean,
   send: (capture: CapturedStep) => void,
 ) {
-  const accept = createCaptureDeduplicator();
+  let accept = createCaptureDeduplicator();
   const page = crypto.getRandomValues(new Uint32Array(4)).join("-");
   // A click or Enter on a form the browser won't send (a required box empty, a pattern unmet)
   // sends nothing; the form's own submit event comes only after that check.
@@ -117,14 +117,17 @@ export function installSignInCapture(
   };
   // The HUJI page after a submission: asking for the code it texted means it matched the ID and
   // email just sent from this tab; any other page means it didn't, or something else was sent.
-  // A page back from history answers no submission.
+  // A page back from history or reloaded, cached or rebuilt, answers no submission.
   const confirmed = (restored = false) => {
     if (!allowed() || location.origin !== "https://idp.cc.huji.ac.il") return;
+    const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
     send({
       url: location.origin,
       path: location.pathname,
       step:
-        !restored && document.getElementById("hujicc-form-sms-verify")
+        !restored &&
+        (entry?.type ?? "navigate") === "navigate" &&
+        document.getElementById("hujicc-form-sms-verify")
           ? "huji-confirmed"
           : "huji-page",
       username: "",
@@ -133,8 +136,11 @@ export function installSignInCapture(
     });
   };
   const loaded = () => confirmed();
+  // A restored page starts afresh: a resend of the same ID is a new submission.
   const shown = (event: PageTransitionEvent) => {
-    if (event.persisted) confirmed(true);
+    if (!event.persisted) return;
+    accept = createCaptureDeduplicator();
+    confirmed(true);
   };
   if (document.readyState === "loading")
     document.addEventListener("DOMContentLoaded", loaded, { once: true });

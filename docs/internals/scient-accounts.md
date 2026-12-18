@@ -2451,7 +2451,7 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   holds the last one per tab, with the document that sent it. The next HUJI document in that tab
   settles it: the code step (`hujicc-form-sms-verify`, `huji-confirmed`), which HUJI shows only
   when the ID and email match, sends it to `rememberHujiId` once. Any other HUJI document
-  (`huji-page`), a page restored from history, leaving HUJI, three minutes, or closing the tab
+  (`huji-page`), a page reached by Back, Forward or reload, leaving HUJI, three minutes, or closing the tab
   drops it; the sending document's own late load decides nothing. The server saves it in Scient
   as `hujiId` on each HUJI login whose username is that email and that has no codes setup, and
   replaces an older ID. Such a `hujiId` must be a 9-digit value kept in Scient, and changing the
