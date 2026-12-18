@@ -96,6 +96,7 @@ import {
   unresultedToolFailure,
 } from "../telemetry/ScientMcpAnalytics.ts";
 import { SCIENT_ACTION_TOOLS } from "../telemetry/ScientFeatureUsage.ts";
+import { toolAnswer } from "../telemetry/ToolAnswers.ts";
 import { toolCallOutcome, ToolCalls } from "../telemetry/ToolTurnAnalytics.ts";
 // SCIENT-FORK:END
 import {
@@ -1620,8 +1621,18 @@ const withToolAnalytics =
           }
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
-          // SCIENT-FORK:START — Scient's tools that do work count every call
-          if (!handoff && outcome.outcome === "ok" && !SCIENT_ACTION_TOOLS.has(tool)) return;
+          // SCIENT-FORK:START — Scient's tools that do work, or wait on a person, count every call
+          const answer =
+            outcome.outcome === "ok"
+              ? toolAnswer(tool, args, result?.structuredContent)
+              : undefined;
+          if (
+            !handoff &&
+            outcome.outcome === "ok" &&
+            !SCIENT_ACTION_TOOLS.has(tool) &&
+            answer === undefined
+          )
+            return;
           // SCIENT-FORK:END
           const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
           // Only handoff tools pay for thread lookups; the rest report the
@@ -1653,7 +1664,8 @@ const withToolAnalytics =
                   ),
                 }),
             targets: targets.filter((thread) => thread !== null),
-            outcome,
+            // SCIENT-FORK: what the person answered, for tools that wait on one.
+            outcome: answer === undefined ? outcome : { ...outcome, ...answer },
             ...(handoff
               ? {
                   settings: {

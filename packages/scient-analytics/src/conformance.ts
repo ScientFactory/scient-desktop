@@ -1032,6 +1032,25 @@ export function buildAnalyticsConformanceFixture() {
     }),
   );
   cases.push(
+    fixtureCase("card-answer", "mcp.tool.invoked", {
+      tool: "scient_account_add",
+      callerProvider: "codex",
+      outcome: "ok",
+      durationMs: 41_000,
+      answer: "declined",
+      cardShown: true,
+      accountKind: "api_key",
+    }),
+    fixtureCase("card-answer-hostile", "mcp.tool.invoked", {
+      tool: "request_secret",
+      callerProvider: "codex",
+      outcome: "ok",
+      answer: "PRIVATE-CONTENT",
+      accountKind: "fixture@example.invalid",
+      cardShown: "yes",
+    }),
+  );
+  cases.push(
     fixtureCase("turn", "mcp.turn.summary", {
       provider: "claudeAgent",
       modelKey: "claude-opus-5",

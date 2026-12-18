@@ -4750,6 +4750,38 @@
       }
     },
     {
+      "case": "mcp.tool.invoked:card-answer",
+      "name": "mcp.tool.invoked",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "tool": "scient_account_add",
+        "callerProvider": "codex",
+        "outcome": "ok",
+        "durationMs": 41000,
+        "cardShown": true,
+        "answer": "declined",
+        "accountKind": "api_key",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "mcp.tool.invoked:card-answer-hostile",
+      "name": "mcp.tool.invoked",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "tool": "request_secret",
+        "callerProvider": "codex",
+        "outcome": "ok",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "mcp.turn.summary:turn",
       "name": "mcp.turn.summary",
       "privacyLevel": "product",

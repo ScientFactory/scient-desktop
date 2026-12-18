@@ -741,6 +741,20 @@ features the way T3's `FeatureUsage` records T3's:
   the failed calls' `mcp.tool.invoked`. A call that asks for input and is retried counts once,
   calls from outside clients (no calling thread) are not counted, and a turn that ends after a
   server restart loses the calls before it. Tool names are Scient's own registered tools.
+- **What a person answered:** tools that show a person a card or a sign-in succeed whatever they
+  did, so `outcome: ok` alone cannot tell a saved key from a declined card.
+  [`ToolAnswers.ts`](../../apps/server/src/telemetry/ToolAnswers.ts) adds `answer` from the
+  result's closed status: `scient_account_add` and `request_secret` (`saved`, `declined`,
+  `cancelled`, `timed_out`, and for Accounts `exists`, `signed-in`, `turned_off`, `linked`,
+  `choose`, `unavailable`) and `scient_account_sign_in` (`signed-in`, `needs-user`,
+  `password-rejected`, `code-rejected`, `limited`, `failed`). `cardShown` says whether the person
+  saw a card (an agent passing a value it already had, or an account Accounts already holds, shows
+  none) and `accountKind` (`api_key`, `website`, `university`) which kind of account was asked
+  for. `request_secret` successes are now recorded for this. Other prompts a person answers
+  already carry their answer: Needs-you entries (`credential.needs_you` `outcome`), connector
+  sign-ins (`extension.sign_in.finished`), agent sign-ins (`provider.lifecycle.*` with
+  `action: sign-in`), approvals and questions (`provider.request.responded` `decision`) and
+  sign-in windows (`accounts.browser_window`).
 - **Compute language:** `compute-run` operations from interactive Compute carry `language`.
 
 - **Messages people send:** `client.turn.requested` carries the message's length (`messageChars`,

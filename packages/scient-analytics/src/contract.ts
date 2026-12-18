@@ -718,6 +718,25 @@ const CLIENT_CONNECTIONS = new Set(["direct", "ssh", "relay"]);
 const TURN_ACTORS = new Set(["user", "agent", "system"]);
 const TURN_CREATION_SOURCES = new Set(["web", "mobile", "mcp", "provider", "server"]);
 const TOOL_OUTCOMES = new Set(["ok", "error"]);
+/** What a person-facing tool's card or sign-in ended with (`ToolAnswers.ts` on the server). */
+const TOOL_ANSWERS = [
+  "saved",
+  "declined",
+  "cancelled",
+  "timed_out",
+  "exists",
+  "signed-in",
+  "turned_off",
+  "linked",
+  "choose",
+  "unavailable",
+  "needs-user",
+  "password-rejected",
+  "code-rejected",
+  "limited",
+  "failed",
+];
+const TOOL_ACCOUNT_KINDS = ["api_key", "website", "university"];
 const TOOL_CALLER_ORIGINS = new Set(["user", "agent", "system", "scheduler"]);
 const TOOL_INTERACTION_MODES = new Set(["default", "plan", "unknown"]);
 const TOOL_MODES = new Set(["async", "wait"]);
@@ -2503,7 +2522,10 @@ function normalizeEvent(
           workspace: TOOL_WORKSPACES,
           delivery: "identifier",
           bindToCurrentThread: "boolean",
+          cardShown: "boolean",
         }),
+        ...optionalClosed(input, "answer", TOOL_ANSWERS),
+        ...optionalClosed(input, "accountKind", TOOL_ACCOUNT_KINDS),
         ...attributionProperties(input),
       });
     case "mcp.delegated_task.finished":
