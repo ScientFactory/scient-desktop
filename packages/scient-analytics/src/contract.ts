@@ -296,6 +296,7 @@ const COMPUTE_SESSION_END_REASONS = [
   "stopped",
   "idle-timeout",
   "reclaimed",
+  "app-quit",
   "server-restart",
   "transport-failed",
   "admission-timeout",

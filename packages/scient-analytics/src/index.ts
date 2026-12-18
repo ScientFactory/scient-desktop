@@ -14,7 +14,6 @@ export {
 export {
   analyticsPackageName,
   analyticsRuntimeOrigin,
-  analyticsRuntimeVersion,
   missingPythonModule,
   type ComputeRuntimeOrigin,
 } from "./computeFacts.ts";

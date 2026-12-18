@@ -1012,8 +1012,10 @@ describe("compute session analytics", () => {
           expect(refused.reason).toBe("capacity-reached");
         }),
       );
+      // The Console is still running when the service closes, as when Scient quits.
       expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
         expect.objectContaining({ endReason: "reclaimed", sessionKind: "file" }),
+        expect.objectContaining({ endReason: "app-quit", sessionKind: "console" }),
       ]);
       const failed = named(f.events, "compute-session").filter(
         (event) => event.name === "scient.operation.failed",

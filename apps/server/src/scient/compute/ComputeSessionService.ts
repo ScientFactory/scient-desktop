@@ -662,7 +662,7 @@ const make = Effect.gen(function* () {
   const sessionAnalytics = yield* makeComputeSessionAnalytics;
   // Why a start failed, or why Scient itself ended a ready session, until its record says so.
   const sessionStartFailures = new Map<string, ComputeOperationError["reason"]>();
-  const sessionEndCauses = new Map<string, "idle-timeout" | "reclaimed">();
+  const sessionEndCauses = new Map<string, "idle-timeout" | "reclaimed" | "app-quit">();
   let packageInstallCount = 0;
   const bindings = [...(yield* ComputeRuntimeBindings)];
   const options = yield* ComputeSessionServiceConfig;
@@ -4527,6 +4527,8 @@ const make = Effect.gen(function* () {
       // Every runtime this process started is stopped before the process goes,
       // so a user does not come back to orphaned kernels holding their ports.
       const live = [...(yield* Ref.get(sessionsRef)).values()];
+      for (const session of live)
+        sessionEndCauses.set(sessionKey(session.projectId, session.sessionId), "app-quit");
       yield* Effect.forEach(
         live,
         (session) =>

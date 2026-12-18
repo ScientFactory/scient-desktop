@@ -1003,7 +1003,8 @@ Each comes from the service that owns the outcome, at a seam other changes shoul
   when the host refused the start before any session existed). A start stopped before it was ready
   is `cancelled`.
 - **`compute.session.ended`**: one per session that was ready, with `endReason`: `stopped`,
-  `idle-timeout`, `reclaimed` (closed to make room for another run), or a loss (`server-restart`,
+  `idle-timeout`, `reclaimed` (closed to make room for another run), `app-quit` (stopped as Scient
+  closed), or a loss (`server-restart`,
   `kernel-exited`, `transport-failed` and the other run loss reasons, owned as for runs). Sessions a
   previous server process left running are reported when this one settles them (`recovered: true`);
   recovery is lazy per project, so they arrive late. A session's own history is not replayed.

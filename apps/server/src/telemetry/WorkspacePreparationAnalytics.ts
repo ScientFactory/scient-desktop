@@ -30,35 +30,39 @@ export const makeWorkspacePreparationAnalytics = Effect.gen(function* () {
     trigger: entry.trigger,
   });
   return {
-    start: (key: string, trigger: WorkspacePreparationTrigger) =>
-      Effect.gen(function* () {
-        const entry = { startedAt: yield* Clock.currentTimeMillis, trigger };
-        rememberBounded(started, key, entry, 1_000);
-        yield* observe({ ...base(key, entry), status: "active" });
-      }),
-    finish: (key: string, end: WorkspacePreparationEnd) =>
-      Effect.gen(function* () {
-        const entry = started.get(key);
-        if (entry === undefined) return;
-        started.delete(key);
-        const finishedAt = yield* Clock.currentTimeMillis;
-        if (end._tag !== "failed") {
-          yield* observe({ ...base(key, entry), status: end._tag, finishedAt });
-          return;
-        }
-        const { failureStep, platformMethod, platformReason, ...attribution } =
-          workspacePreparationAttribution(end.error);
-        yield* observe({
-          ...base(key, entry),
-          status: "failed",
-          finishedAt,
-          attribution,
-          details: {
-            ...(failureStep === undefined ? {} : { failureStep }),
-            ...(platformMethod === undefined ? {} : { platformMethod }),
-            ...(platformReason === undefined ? {} : { platformReason }),
-          },
-        });
-      }),
+    start: Effect.fn("WorkspacePreparationAnalytics.start")(function* (
+      key: string,
+      trigger: WorkspacePreparationTrigger,
+    ) {
+      const entry = { startedAt: yield* Clock.currentTimeMillis, trigger };
+      rememberBounded(started, key, entry, 1_000);
+      yield* observe({ ...base(key, entry), status: "active" });
+    }),
+    finish: Effect.fn("WorkspacePreparationAnalytics.finish")(function* (
+      key: string,
+      end: WorkspacePreparationEnd,
+    ) {
+      const entry = started.get(key);
+      if (entry === undefined) return;
+      started.delete(key);
+      const finishedAt = yield* Clock.currentTimeMillis;
+      if (end._tag !== "failed") {
+        yield* observe({ ...base(key, entry), status: end._tag, finishedAt });
+        return;
+      }
+      const { failureStep, platformMethod, platformReason, ...attribution } =
+        workspacePreparationAttribution(end.error);
+      yield* observe({
+        ...base(key, entry),
+        status: "failed",
+        finishedAt,
+        attribution,
+        details: {
+          ...(failureStep === undefined ? {} : { failureStep }),
+          ...(platformMethod === undefined ? {} : { platformMethod }),
+          ...(platformReason === undefined ? {} : { platformReason }),
+        },
+      });
+    }),
   };
 });

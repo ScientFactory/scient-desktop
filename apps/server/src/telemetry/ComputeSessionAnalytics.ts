@@ -12,7 +12,12 @@ import {
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 
 /** Why a ready session ended: a stop, Scient closing it, or a loss and its reason. */
-export type ComputeSessionEndReason = "stopped" | "idle-timeout" | "reclaimed" | ComputeLossReason;
+export type ComputeSessionEndReason =
+  | "stopped"
+  | "idle-timeout"
+  | "reclaimed"
+  | "app-quit"
+  | ComputeLossReason;
 
 export type ComputeSessionKind =
   | "console"
@@ -68,6 +73,7 @@ const LOSS_OWNERS: Readonly<Record<ComputeSessionEndReason, FailureAttribution |
   stopped: undefined,
   "idle-timeout": undefined,
   reclaimed: undefined,
+  "app-quit": undefined,
   "server-restart": { failureOwner: "scient", failureCategory: "app-restart" },
   "transport-failed": { failureOwner: "scient", failureCategory: "runtime-connection" },
   "admission-timeout": { failureOwner: "scient", failureCategory: "admission-timeout" },
@@ -79,7 +85,7 @@ const LOSS_OWNERS: Readonly<Record<ComputeSessionEndReason, FailureAttribution |
   exited: { failureOwner: "unknown", failureCategory: "runtime-exited" },
 };
 
-export function runtimeArchitecture(label: string | null | undefined) {
+function runtimeArchitecture(label: string | null | undefined) {
   if (label === null || label === undefined) return undefined;
   const lower = label.toLowerCase();
   if (/arm64|aarch64/u.test(lower)) return "arm64" as const;
@@ -138,94 +144,96 @@ export const makeComputeSessionAnalytics = Effect.gen(function* () {
     };
   };
 
-  const observe = (input: ComputeSessionObservation) =>
-    Effect.gen(function* () {
-      if (!availability.available) {
-        sessions.clear();
+  const observe = Effect.fn("ComputeSessionAnalytics.observe")(function* (
+    input: ComputeSessionObservation,
+  ) {
+    if (!availability.available) {
+      sessions.clear();
+      return;
+    }
+    const state = sessions.get(input.key);
+    if (state === "done") return;
+    const terminal =
+      input.status === "stopped" || input.status === "lost" || input.status === "failed";
+    const durationMs = input.observedAt - input.createdAt;
+    if (state === undefined) {
+      if (input.status === "starting") {
+        rememberBounded(sessions, input.key, "starting", 1_000);
+        yield* analytics.record("scient.operation.started", common(input));
         return;
       }
-      const state = sessions.get(input.key);
-      if (state === "done") return;
-      const terminal =
-        input.status === "stopped" || input.status === "lost" || input.status === "failed";
-      const durationMs = input.observedAt - input.createdAt;
-      if (state === undefined) {
-        if (input.status === "starting") {
-          rememberBounded(sessions, input.key, "starting", 1_000);
-          yield* analytics.record("scient.operation.started", common(input));
-          return;
-        }
-        // Only a loss this process settled for its predecessor is evidence; other restored
-        // states were reported, if at all, by the process that saw them.
-        if (input.recovered === true && input.status === "lost") {
-          rememberBounded(sessions, input.key, "done", 1_000);
-          yield* analytics.record("compute.session.ended", {
-            endReason: "server-restart",
-            recovered: true,
-            durationMs,
-            ...ended(input),
-          });
-        }
-        return;
-      }
-      if (state === "starting") {
-        if (input.status === "ready") {
-          rememberBounded(sessions, input.key, "ready", 1_000);
-          yield* analytics.record("scient.operation.completed", {
-            ...common(input),
-            durationMs,
-            ...runtimeDetails(input.runtime),
-            ...(input.privateKernel === undefined ? {} : { privateKernel: input.privateKernel }),
-          });
-          return;
-        }
-        if (!terminal) return;
+      // Only a loss this process settled for its predecessor is evidence; other restored
+      // states were reported, if at all, by the process that saw them.
+      if (input.recovered === true && input.status === "lost") {
         rememberBounded(sessions, input.key, "done", 1_000);
-        const managed = input.runtime?.source === "managed";
-        // Stopped while starting is a cancelled start, unless the start itself failed first.
-        if (input.status === "stopped" && input.startFailure === undefined) {
-          yield* analytics.record("scient.operation.cancelled", {
-            ...common(input),
-            durationMs,
-            ...runtimeDetails(input.runtime),
-          });
-          return;
-        }
-        const attribution =
-          input.startFailure !== undefined
-            ? computeSessionStartAttribution(input.startFailure, managed)
-            : input.endReason !== undefined && LOSS_OWNERS[input.endReason] !== undefined
-              ? (LOSS_OWNERS[input.endReason] as FailureAttribution)
-              : { failureOwner: "unknown" as const, failureCategory: "unknown" as const };
-        yield* analytics.record("scient.operation.failed", {
+        yield* analytics.record("compute.session.ended", {
+          endReason: "server-restart",
+          recovered: true,
+          durationMs,
+          ...ended(input),
+        });
+      }
+      return;
+    }
+    if (state === "starting") {
+      if (input.status === "ready") {
+        rememberBounded(sessions, input.key, "ready", 1_000);
+        yield* analytics.record("scient.operation.completed", {
           ...common(input),
           durationMs,
           ...runtimeDetails(input.runtime),
-          ...attribution,
+          ...(input.privateKernel === undefined ? {} : { privateKernel: input.privateKernel }),
         });
         return;
       }
       if (!terminal) return;
       rememberBounded(sessions, input.key, "done", 1_000);
-      yield* analytics.record("compute.session.ended", {
-        endReason: input.endReason ?? (input.status === "stopped" ? "stopped" : "exited"),
-        durationMs,
-        ...ended(input),
-      });
-    }).pipe(Effect.ignoreCause());
-
-  /** A start refused before reservation (the host is full): its start and failure at once. */
-  const refused = (input: ComputeSessionRefusal) =>
-    Effect.gen(function* () {
-      if (!availability.available) return;
-      yield* analytics.record("scient.operation.started", common(input));
+      const managed = input.runtime?.source === "managed";
+      // Stopped while starting is a cancelled start, unless the start itself failed first.
+      if (input.status === "stopped" && input.startFailure === undefined) {
+        yield* analytics.record("scient.operation.cancelled", {
+          ...common(input),
+          durationMs,
+          ...runtimeDetails(input.runtime),
+        });
+        return;
+      }
+      const attribution =
+        input.startFailure !== undefined
+          ? computeSessionStartAttribution(input.startFailure, managed)
+          : input.endReason !== undefined && LOSS_OWNERS[input.endReason] !== undefined
+            ? (LOSS_OWNERS[input.endReason] as FailureAttribution)
+            : { failureOwner: "unknown" as const, failureCategory: "unknown" as const };
       yield* analytics.record("scient.operation.failed", {
         ...common(input),
-        durationMs: 0,
-        runtimeSource: "unresolved",
-        ...computeSessionStartAttribution(input.reason, false),
+        durationMs,
+        ...runtimeDetails(input.runtime),
+        ...attribution,
       });
-    }).pipe(Effect.ignoreCause());
+      return;
+    }
+    if (!terminal) return;
+    rememberBounded(sessions, input.key, "done", 1_000);
+    yield* analytics.record("compute.session.ended", {
+      endReason: input.endReason ?? (input.status === "stopped" ? "stopped" : "exited"),
+      durationMs,
+      ...ended(input),
+    });
+  }, Effect.ignoreCause());
+
+  /** A start refused before reservation (the host is full): its start and failure at once. */
+  const refused = Effect.fn("ComputeSessionAnalytics.refused")(function* (
+    input: ComputeSessionRefusal,
+  ) {
+    if (!availability.available) return;
+    yield* analytics.record("scient.operation.started", common(input));
+    yield* analytics.record("scient.operation.failed", {
+      ...common(input),
+      durationMs: 0,
+      runtimeSource: "unresolved",
+      ...computeSessionStartAttribution(input.reason, false),
+    });
+  }, Effect.ignoreCause());
 
   return { observe, refused };
 });
