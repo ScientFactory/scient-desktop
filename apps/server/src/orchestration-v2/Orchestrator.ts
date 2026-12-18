@@ -164,6 +164,7 @@ import {
   inheritedForkPrefixIsNative,
 } from "./scient-fork/ConversationForkNativeSource.ts";
 // SCIENT-FORK:START — Scient orchestration modules
+import { scientAgentCopy } from "../provider/ScientAgentCopy.ts";
 import { pendingStartInterruptEffect } from "./scient-fork/PendingStartInterrupt.ts";
 import { dispatchCheckpointRollbackComplete } from "./scient-fork/CheckpointRollbackCompletion.ts";
 import { startsDirectUserRun } from "./scient-fork/QueuedRunSend.ts";
@@ -21740,7 +21741,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: CommandId.make(`server:dropped-steer:${key}`),
         threadId: senderThreadId,
         messageId: MessageId.make(`message:dropped-steer:${key}`),
-        text: `Your steer to thread ${threadId} may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: "${message.text}"`,
+        // SCIENT-FORK:START — the agent reads Scient's tool names; the quoted steer stays as sent.
+        text: `Your steer to thread ${threadId} may not have been delivered: ${scientAgentCopy("Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send:")} "${message.text}"`,
+        // SCIENT-FORK:END
         notification: {
           source: { kind: "system" },
           outcome: "unknown",

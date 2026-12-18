@@ -1636,6 +1636,60 @@ it.effect("never packs a usage-limit resume body, so its mark stays readable", (
   }).pipe(Effect.provide(TestLayer)),
 );
 
+it.effect("never packs a bare /compact body, so it cannot displace the latest instruction", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { store, handoff } = yield* fixture([item(0, "Summary owner")]);
+    const { history: _history, historySource: _source, ...base } = handoff;
+    const coverage = "Earlier history";
+    const older = historicalMessage(item(9, "Draft the release notes. ".repeat(30)))!;
+    const latest = historicalMessage(item(3, "Rename the parser module. ".repeat(30)))!;
+    // Padding keeps it a bare /compact while its body crosses the packing threshold.
+    const compact = historicalMessage(item(6, `/compact${" ".repeat(6000)}`))!;
+    assert.isTrue(compact.compactionCommand);
+    const answer = historicalMessage(item(7, "Renamed. ".repeat(600)))!;
+    const messages = [older, latest, compact, answer];
+    const inlineId = ContextHandoffId.make("inline-large-compact");
+    yield* store.apply({
+      id: EventId.make("inline-large-compact"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...base, id: inlineId, history: { coverage, messages, omittedItems: 0 } },
+    });
+    assert.equal((yield* shareLegacyContextHistories(sql, Effect.void)).converted, 1);
+    while (yield* packSummaryPage(sql, Effect.void)) {}
+    const bodies = yield* sql<{ readonly item_id: string; readonly stored: string }>`
+      SELECT message.item_id, typeof(body.body) AS stored
+      FROM scient_handoff_shared_messages AS message
+      JOIN scient_history_bodies AS body ON body.hash = message.body_hash
+      WHERE message.source_id = (SELECT source_id FROM scient_handoff_shared_sources
+        WHERE source_id LIKE 'legacy-event:inline-large-compact')
+        AND message.item_id IN (${compact.itemId}, ${answer.itemId})
+      ORDER BY message.position`;
+    // The ordinary long answer is packed; the bare /compact stays text.
+    assert.deepEqual(bodies, [
+      { item_id: compact.itemId, stored: "text" },
+      { item_id: answer.itemId, stored: "blob" },
+    ]);
+    const reloaded = (yield* store.getThreadRecords(threadId, [
+      "contextHandoffs",
+    ])).contextHandoffs.find((candidate) => candidate.id === inlineId)!;
+    // Room for one instruction: the latest one, not the older one a lost mark would promote.
+    const budget = historyCost([latest], coverage) + 400;
+    const result = yield* store.resolveContextHistory({
+      handoffs: [reloaded],
+      budget,
+      coverage,
+      alreadyDeliveredItemIds: new Set(),
+    });
+    assert.deepEqual(result.messages, selectHistory({ messages, budget, coverage }).messages);
+    const kept = result.messages.map((message) => message.itemId);
+    assert.include(kept, latest.itemId);
+    assert.notInclude(kept, older.itemId);
+  }).pipe(Effect.provide(TestLayer)),
+);
+
 it.effect("recovers the usage-limit resume mark of a handoff stored before the mark", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

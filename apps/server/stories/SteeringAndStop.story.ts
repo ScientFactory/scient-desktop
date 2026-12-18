@@ -873,6 +873,15 @@ describe("Regressions: Steering & Stop Safety", () => {
           "sender thread got no notice that its steer was dropped",
         );
       }),
+      // SCIENT-FORK:START — the notice names the tools Scient exposes to the agent.
+      Story.projection(sender, (p) => {
+        const notice = p.messages.find((message) => message.text.includes(handoff));
+        assert.isDefined(notice);
+        assert.include(notice!.text, "scient_thread_inspect");
+        assert.include(notice!.text, "scient_thread_send");
+        assert.notInclude(notice!.text, "t3_thread_");
+      }),
+      // SCIENT-FORK:END
       // The notice wakes the sending agent so it can resend.
       Story.turnStarts(sender, /may not have been delivered/),
     );
