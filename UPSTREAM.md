@@ -1599,15 +1599,35 @@ The canonical procedure and stop conditions live in the
 2. Create a dedicated short-lived branch from the current owned `main`.
 3. Merge one explicit official T3 range with its real Git history. Do not
    squash, replay, or manually rewrite ordinary upstream work.
+   `pnpm alignment:start` first registers the key-by-key merge driver for the
+   generated translation catalogs, then keeps T3 files Scient replaced (its
+   PDF viewer) deleted. For a merge started by hand, run
+   `node scripts/merge-i18n-catalogs.ts setup` once per clone before it and
+   `pnpm alignment:replaced` after it.
 4. Audit every protected divergence in the D4 bootstrap record: identity,
    state roots, protocols, preview partitions, telemetry/provider identity,
    OTLP, cloud/relay, service/updater/signing/publication, and workflow guards.
 5. Resolve conflicts consciously, audit auto-merged overlaps, and document any
    changed Scient-owned seam. Keep feature work out of the merge.
-6. Open a draft PR to start CI. Verify cross-client and persisted-state
+   - Translation catalogs: review the keys both sides changed and the
+     terminology warnings in the merge log (`git rev-parse --git-path
+     scient-i18n-merge.log`). T3's wording wins unless Scient's uses a term in
+     `scripts/i18n-scient-terms.json`. After the source is resolved,
+     regenerate the catalogs (`vp run i18n:generate` in each app) and run
+     `vp run i18n:check`.
+   - Replaced T3 areas: check every incoming T3 commit that touches them
+     (`pnpm alignment:plan` lists them) against Scient's implementation and
+     record it as "Scient's reader already does this (test: …)" or
+     "port: …".
+6. Check every incoming T3 change under `docs/user/`, Scient's own public Help.
+   If the behaviour it documents applies to Scient, update Scient's page in
+   Scient's wording and terminology; never paste T3's wording or document a
+   T3-only feature. Check whether the change reveals a Scient behaviour or Help
+   gap, and record each decision in the alignment record.
+7. Open a draft PR to start CI. Verify cross-client and persisted-state
    compatibility, check affected seams and test user-facing behavior in an
    isolated candidate app. Cover gaps in CI locally and get independent review.
-7. Advance `integrationBase` only when the exact upstream ancestry is actually
+8. Advance `integrationBase` only when the exact upstream ancestry is actually
    present in owned history and the resulting owned head has passed its gate.
 
 The first 2026-08-07 refresh was one such bounded update. It required one small

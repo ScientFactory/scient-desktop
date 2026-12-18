@@ -1,0 +1,13 @@
+{
+  "$comment": "Terms Scient fixes per locale. When both sides of a merge changed a catalog key, ours wins if it uses a `use` stem the incoming value lacks (scripts/merge-i18n-catalogs.ts). Incoming values with an `avoid` stem are listed in the merge log; `node scripts/merge-i18n-catalogs.ts terms` lists them in the committed catalogs. Stems match case-insensitively anywhere in the text, so keep them specific.",
+  "locales": {
+    "pl": [
+      {
+        "concept": "snooze",
+        "use": ["uśpi", "usypia"],
+        "avoid": ["odrocz", "odracza"],
+        "note": "Snooze is uśpić (Uśpij, uśpienie, Uśpione), as T3 #46919 unified it. A 2026-12-05 branch merge (e9bfdece914) brought back odroczyć on 21 web keys."
+      }
+    ]
+  }
+}

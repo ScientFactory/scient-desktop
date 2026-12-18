@@ -97,6 +97,7 @@
     "alignment:plan": "node scripts/scient-alignment.mjs plan",
     "alignment:start": "node scripts/scient-alignment.mjs start",
     "alignment:facts": "node scripts/scient-alignment.mjs facts",
+    "alignment:replaced": "node scripts/scient-alignment.mjs replaced",
     "alignment:gates": "node scripts/scient-alignment-gates.mjs",
     "alignment:footprint": "node scripts/scient-fork-footprint.mjs",
     "alignment:trend": "node scripts/scient-alignment-trend.mjs",

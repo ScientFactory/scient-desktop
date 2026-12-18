@@ -1,0 +1,15 @@
+{
+  "$comment": "T3 paths Scient deleted because a Scient implementation replaces them. `pnpm alignment:start` and `pnpm alignment:replaced` keep them deleted in a merge (modify/delete conflicts, and files T3 adds there), and `pnpm alignment:plan` lists the incoming T3 commits that touch them: each is a behaviour to check against Scient's implementation and record in the alignment receipt. Patterns are Git glob pathspecs; `*` stays within one folder.",
+  "replacements": [
+    {
+      "id": "pdf-viewer",
+      "title": "T3 PDF viewer",
+      "upstream": [
+        "apps/web/src/components/files/PdfViewer*",
+        "apps/web/src/components/files/pdf*"
+      ],
+      "scient": "apps/web/src/scient/pdf/",
+      "check": "Scient's PDF reader replaces T3's viewer. For each commit, record \"Scient's reader already does this (test: …)\" or \"port: …\"."
+    }
+  ]
+}

@@ -262,6 +262,13 @@ commit and path counts, initially unmerged paths reconstructed with the same mer
 simulation as `plan`, the merge tree, and later merges on the branch, each labelled as an
 owned-main catch-up or an official extension.
 
+The merge simulation in `plan`, `facts` and `alignment:trend` uses the
+[translation-catalog merge driver](./upstream-alignment-protocol.md#translation-catalogs)
+through a one-off `-c` setting, so catalogs count as conflicts only where the driver gives up.
+`pnpm alignment:replaced`, run inside a merge started by hand, keeps the
+[T3 areas Scient replaced](./upstream-alignment-protocol.md#t3-areas-scient-replaced) deleted and
+prints their checklist; `start` does the same itself.
+
 Shared model curation and project/settings reducers run before server integration checks.
 Affected compilation and static checks remain separate required composition checks.
 For older target revisions, review the actual assertion bodies too: an existing suite

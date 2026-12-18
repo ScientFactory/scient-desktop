@@ -6,6 +6,25 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import {
+  DRIVER_COMMAND as CATALOG_DRIVER_COMMAND,
+  DRIVER_NAME as CATALOG_DRIVER,
+  LOG_NAME as CATALOG_LOG,
+  setup as setupCatalogDriver,
+} from "./merge-i18n-catalogs.ts";
+
+const { replacements } = JSON.parse(
+  NodeFS.readFileSync(new URL("./scient-replaced-upstream-paths.json", import.meta.url), "utf8"),
+);
+const replacedPathspecs = (replacement) =>
+  replacement.upstream.map((pattern) => `:(glob)${pattern}`);
+const replacedPattern = (replacement) =>
+  new RegExp(
+    `^(?:${replacement.upstream
+      .map((pattern) => pattern.replace(/[.+?^${}()|[\]\\]/gu, "\\$&").replaceAll("*", "[^/]*"))
+      .join("|")})$`,
+    "u",
+  );
 const git = (cwd, args, options = {}) => {
   const result = NodeChildProcess.spawnSync("git", args, {
     cwd,
@@ -24,6 +43,106 @@ const isAncestor = (cwd, older, newer) =>
   git(cwd, ["merge-base", "--is-ancestor", older, newer], { allowConflict: true }).status === 0;
 const nulPaths = (value) => value.split("\0").filter(Boolean);
 const isImplementationPath = (path) => !/\.(test|spec)\.[cm]?[jt]sx?$/u.test(path);
+
+/** Incoming commits in `from..to` touching each T3 area Scient replaced: the behaviour checklist. */
+export function replacedPathCommits(root, from, to) {
+  return replacements
+    .map((replacement) => ({
+      id: replacement.id,
+      title: replacement.title,
+      scient: replacement.scient,
+      check: replacement.check,
+      commits: output(root, [
+        "log",
+        "--reverse",
+        "--format=%h %s",
+        `${from}..${to}`,
+        "--",
+        ...replacedPathspecs(replacement),
+      ])
+        .split("\n")
+        .filter(Boolean),
+    }))
+    .filter((entry) => entry.commits.length > 0);
+}
+
+/**
+ * Keeps T3 areas Scient replaced deleted in the merge in progress: removes modify/delete conflicts
+ * where Scient deleted the file and files the incoming side adds there. Returns the removed paths.
+ */
+export function resolveReplacedPaths(worktree) {
+  if (
+    git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { allowConflict: true }).status
+  ) {
+    throw new Error("No merge in progress");
+  }
+  const removed = [];
+  for (const replacement of replacements) {
+    const pathspecs = replacedPathspecs(replacement);
+    const stages = new Map();
+    for (const entry of nulPaths(
+      git(worktree, ["ls-files", "-u", "-z", "--", ...pathspecs]).stdout,
+    )) {
+      const [info, path] = entry.split("\t");
+      stages.set(path, [...(stages.get(path) ?? []), info.split(" ")[2]]);
+    }
+    const deletedByScient = [...stages]
+      .filter(([, entryStages]) => !entryStages.includes("2"))
+      .map(([path]) => path);
+    const addedIncoming = nulPaths(
+      git(worktree, [
+        "diff",
+        "--cached",
+        "--name-only",
+        "--diff-filter=A",
+        "-z",
+        "HEAD",
+        "--",
+        ...pathspecs,
+      ]).stdout,
+    );
+    for (const path of [...deletedByScient, ...addedIncoming]) {
+      git(worktree, ["rm", "-q", "-f", "--", path]);
+      removed.push(path);
+    }
+  }
+  return removed;
+}
+
+/**
+ * Incoming commits in `from..to` that change T3's Help (`docs/user/`), with the pages they touch
+ * and whether Scient's Help at `base` has each page. Each needs a recorded decision.
+ */
+export function helpPageChanges(root, base, from, to) {
+  const log = output(root, [
+    "log",
+    "--reverse",
+    "--format=%x00%h %s",
+    "--name-only",
+    `${from}..${to}`,
+    "--",
+    "docs/user/",
+  ]);
+  const scientPages = new Set(
+    nulPaths(git(root, ["ls-tree", "-r", "-z", "--name-only", base, "--", "docs/user/"]).stdout),
+  );
+  return log
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const [commit, ...paths] = entry.split("\n").filter(Boolean);
+      return { commit, pages: paths.map((path) => ({ path, inScient: scientPages.has(path) })) };
+    });
+}
+
+/** The catalog merge log entries that need a person: disputed keys and terminology warnings. */
+const catalogReview = (log) =>
+  log
+    .split(/\n(?=### )/u)
+    .filter((section) => /^- `/mu.test(section))
+    .map((section) => section.trim())
+    .join("\n\n");
+const countDisputes = (log) => (log.match(/^- `[^`]+`: took /gmu) ?? []).length;
 
 function impactSignals(root, previous, target, paths) {
   const signals = [];
@@ -73,7 +192,11 @@ function argumentsFor(argv) {
     }
     return { command, args: { "--merge": rest[1] } };
   }
-  if (!["plan", "start"].includes(command)) throw new Error("Use plan, start or facts");
+  if (command === "replaced") {
+    if (rest.length > 0) throw new Error("replaced takes no arguments");
+    return { command, args: {} };
+  }
+  if (!["plan", "start"].includes(command)) throw new Error("Use plan, start, facts or replaced");
   const args = {};
   const allowed = new Set(["--base", "--target", "--format", "--worktree", "--branch"]);
   for (let i = 0; i < rest.length; i += 1) {
@@ -119,6 +242,7 @@ export function simulatedConflicts(root, base, target) {
     const objects = output(root, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
     const privateObjects = NodePath.join(directory, "objects");
     NodeFS.mkdirSync(privateObjects);
+    const catalogLog = NodePath.join(directory, CATALOG_LOG);
     const env = {
       ...process.env,
       GIT_OBJECT_DIRECTORY: privateObjects,
@@ -128,10 +252,22 @@ export function simulatedConflicts(root, base, target) {
       ]
         .filter(Boolean)
         .join(NodePath.delimiter),
+      SCIENT_I18N_MERGE_LOG: catalogLog,
     };
+    // Simulate with the catalog driver `start` registers, without changing this clone's config.
     const result = git(
       root,
-      ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, target],
+      [
+        "-c",
+        `merge.${CATALOG_DRIVER}.driver=${CATALOG_DRIVER_COMMAND}`,
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "--no-messages",
+        "-z",
+        base,
+        target,
+      ],
       { env, allowConflict: true },
     );
     const [tree, ...names] = result.stdout.split("\0");
@@ -141,7 +277,8 @@ export function simulatedConflicts(root, base, target) {
     if (result.status === 0 && paths.length > 0) {
       throw new Error("Inconsistent merge simulation result");
     }
-    return { clean: result.status === 0, paths };
+    const log = NodeFS.existsSync(catalogLog) ? NodeFS.readFileSync(catalogLog, "utf8") : "";
+    return { clean: result.status === 0, paths, catalogLog: log };
   } finally {
     NodeFS.rmSync(directory, { recursive: true, force: true });
   }
@@ -254,6 +391,13 @@ export function inspectAlignment(argv, { cwd = process.cwd() } = {}) {
     referenceOverlaps: overlaps.filter((path) => path.startsWith(".repos/")).length,
     predictedConflicts: conflicts.paths,
     predictedCleanMerge: conflicts.clean,
+    // `start` keeps these deleted; the commits behind them are the replaced-area checklist.
+    replacedConflicts: conflicts.paths.filter((path) =>
+      replacements.some((replacement) => replacedPattern(replacement).test(path)),
+    ),
+    replacedChanges: replacedPathCommits(root, previous, target),
+    helpChanges: helpPageChanges(root, base, previous, target),
+    catalogMergeLog: conflicts.catalogLog,
     worktree: args["--worktree"],
     branch: args["--branch"],
     format: args["--format"] ?? "text",
@@ -293,6 +437,15 @@ export function startAlignment(plan) {
   // A successful merge deliberately remains uncommitted; conflicts deliberately
   // remain in the new worktree. Neither outcome advances the integration cursor.
   try {
+    // Translation catalogs merge key by key; disputed keys go to the worktree's merge log.
+    setupCatalogDriver(plan.worktree);
+    const catalogMergeLog = output(plan.worktree, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      CATALOG_LOG,
+    ]);
+    NodeFS.rmSync(catalogMergeLog, { force: true });
     const merge = git(
       plan.worktree,
       ["merge", "--no-ff", "--no-commit", "--no-rerere-autoupdate", plan.target],
@@ -301,17 +454,20 @@ export function startAlignment(plan) {
     if (output(plan.worktree, ["rev-parse", "--verify", "MERGE_HEAD"]) !== plan.target) {
       throw new Error("Merge did not retain the frozen official target");
     }
-    const unmergedPaths = nulPaths(
-      git(plan.worktree, ["diff", "--name-only", "--diff-filter=U", "-z"]).stdout,
-    );
-    if (merge.status === 1 && unmergedPaths.length === 0) {
+    const unmerged = () =>
+      nulPaths(git(plan.worktree, ["diff", "--name-only", "--diff-filter=U", "-z"]).stdout);
+    if (merge.status === 1 && unmerged().length === 0) {
       throw new Error("Merge failed without unresolved paths");
     }
+    const keptDeleted = resolveReplacedPaths(plan.worktree);
+    const unmergedPaths = unmerged();
     return {
       worktree: plan.worktree,
       branch: plan.branch,
-      status: merge.status === 0 ? "awaiting-review" : "needs-resolution",
+      status: unmergedPaths.length === 0 ? "awaiting-review" : "needs-resolution",
       unmergedPaths,
+      keptDeleted,
+      catalogMergeLog,
     };
   } catch (error) {
     throw new Error(
@@ -474,15 +630,62 @@ function printPlan(plan, result) {
     if (!path.startsWith(".repos/")) process.stdout.write(`  ${path}\n`);
   }
   process.stdout.write("Predicted conflicts:\n");
-  for (const path of plan.predictedConflicts) process.stdout.write(`  ${path}\n`);
+  for (const path of plan.predictedConflicts) {
+    const kept = plan.replacedConflicts.includes(path) ? " (start keeps it deleted)" : "";
+    process.stdout.write(`  ${path}${kept}\n`);
+  }
+  printReplacedChecklist(plan.replacedChanges);
+  if (plan.helpChanges.length > 0) {
+    process.stdout.write(
+      "Incoming T3 changes to Help (docs/user/). Decide whether each behaviour applies to Scient " +
+        "and record it; update Scient's page in Scient's own wording:\n",
+    );
+    for (const change of plan.helpChanges) {
+      const pages = change.pages
+        .map((page) => (page.inScient ? page.path : `${page.path} (not in Scient's Help)`))
+        .join(", ");
+      process.stdout.write(`  - ${change.commit}: ${pages} — \n`);
+    }
+  }
+  const review = catalogReview(plan.catalogMergeLog);
+  process.stdout.write(
+    `Translation catalogs merge key by key: ${countDisputes(plan.catalogMergeLog)} key(s) changed ` +
+      "on both sides.\n",
+  );
+  if (review) process.stdout.write(`${review}\n`);
   if (result) {
+    for (const path of result.keptDeleted) {
+      process.stdout.write(`Kept deleted (Scient replaced it): ${path}\n`);
+    }
     process.stdout.write(
       `Created ${result.worktree} on ${result.branch}: ${result.status}; ` +
-        `${result.unmergedPaths.length} unmerged paths. Review before staging or committing.\n`,
+        `${result.unmergedPaths.length} unmerged paths. Review before staging or committing.\n` +
+        `Catalog merge log: ${result.catalogMergeLog}\n`,
     );
   } else {
     process.stdout.write("Read-only plan; no worktree, branch, cursor, or commit changed.\n");
   }
+}
+
+function printReplacedChecklist(changes) {
+  for (const change of changes) {
+    process.stdout.write(
+      `Incoming T3 changes to the ${change.title}, replaced by ${change.scient}. ${change.check}\n`,
+    );
+    for (const commit of change.commits) process.stdout.write(`  - ${commit} — \n`);
+  }
+}
+
+/** For a merge started by hand: keeps replaced T3 areas deleted and prints their checklist. */
+export function resolveReplaced({ cwd = process.cwd() } = {}) {
+  const root = output(cwd, ["rev-parse", "--show-toplevel"]);
+  const keptDeleted = resolveReplacedPaths(root);
+  for (const path of keptDeleted) {
+    process.stdout.write(`Kept deleted (Scient replaced it): ${path}\n`);
+  }
+  const changes = replacedPathCommits(root, "HEAD", "MERGE_HEAD");
+  printReplacedChecklist(changes);
+  return { keptDeleted, changes };
 }
 
 export function runAlignment(argv = process.argv.slice(2), options) {
@@ -492,6 +695,7 @@ export function runAlignment(argv = process.argv.slice(2), options) {
     printFacts(facts);
     return { facts };
   }
+  if (command === "replaced") return resolveReplaced(options);
   const plan = inspectAlignment(argv, options);
   const result = plan.command === "start" ? startAlignment(plan) : null;
   printPlan(plan, result);
