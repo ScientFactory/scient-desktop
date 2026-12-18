@@ -1,10 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
+  EventId,
   ProjectId,
+  RunId,
   ThreadId,
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
   type ServerSettings as ContractServerSettings,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -233,72 +236,135 @@ it.effect.each([
   }).pipe(Effect.scoped),
 );
 
+const DELEGATED_THREAD_ID = ThreadId.make("delegated-thread");
+
 // thread.settle refuses a delegated thread while it holds a queued message or background work.
+const makeRefusingHarness = Effect.fn("makeRefusingSettlementHarness")(function* () {
+  const thread = yield* Ref.make<ProjectionStore.ProjectionSettlementCandidate>({
+    ...branchThread,
+    id: DELEGATED_THREAD_ID,
+    branch: null,
+    lineage: {
+      rootThreadId: THREAD_ID,
+      parentThreadId: THREAD_ID,
+      relationshipToParent: "subagent",
+    },
+  });
+  const attempts = yield* Ref.make(0);
+  const sweeps = yield* Ref.make(0);
+  const threadSweepStarted = yield* Deferred.make<void>();
+  const events = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+  const harness = yield* makeHarness(DEFAULT_SERVER_SETTINGS);
+  const dependencies = Layer.mergeAll(
+    harness.dependencies,
+    Layer.mock(Orchestrator.OrchestratorV2)({
+      streamDomainEvents: Stream.fromPubSub(events),
+      dispatch: (command) =>
+        command.type === "thread.auto-settle"
+          ? Ref.update(attempts, (count) => count + 1).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new Orchestrator.OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: "thread.settle",
+                    cause: new OrchestrationThreadSettleBlockedError({
+                      threadId: command.threadId,
+                      detail: `Thread ${command.threadId} has a queued message.`,
+                    }),
+                  }),
+                ),
+              ),
+            )
+          : Effect.die(new Error(`Unexpected command: ${command.type}`)),
+    }),
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getSettlementCandidates: (threadId) =>
+        Ref.update(sweeps, (count) => count + 1).pipe(
+          Effect.andThen(
+            threadId === undefined ? Effect.void : Deferred.succeed(threadSweepStarted, undefined),
+          ),
+          Effect.andThen(Ref.get(thread)),
+          Effect.map((candidate) =>
+            threadId === undefined || threadId === DELEGATED_THREAD_ID ? [candidate] : [],
+          ),
+        ),
+      getThreadsWithPullRequests: () => Effect.succeed([]),
+    }),
+  );
+  return { thread, attempts, sweeps, threadSweepStarted, events, dependencies };
+});
+
+const scheduledSweeps = (service: Effect.Success<typeof ThreadSettlementService.make>) =>
+  Effect.fn(function* (minutes: number) {
+    for (let minute = 0; minute < minutes; minute++) {
+      yield* TestClock.adjust("1 minute");
+      yield* service.drain;
+    }
+  });
+
 it.effect("a refused delegated thread is not offered again on every scheduled sweep", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse(NOW));
-    const delegatedThreadId = ThreadId.make("delegated-thread");
-    const delegatedThread: ProjectionStore.ProjectionSettlementCandidate = {
-      ...branchThread,
-      id: delegatedThreadId,
-      branch: null,
-      lineage: {
-        rootThreadId: THREAD_ID,
-        parentThreadId: THREAD_ID,
-        relationshipToParent: "subagent",
-      },
-    };
-    const attempts = yield* Ref.make(0);
-    const sweeps = yield* Ref.make(0);
-    const harness = yield* makeHarness(DEFAULT_SERVER_SETTINGS);
-    const dependencies = Layer.mergeAll(
-      harness.dependencies,
-      Layer.mock(Orchestrator.OrchestratorV2)({
-        streamDomainEvents: Stream.never,
-        dispatch: (command) =>
-          command.type === "thread.auto-settle"
-            ? Ref.update(attempts, (count) => count + 1).pipe(
-                Effect.andThen(
-                  Effect.fail(
-                    new Orchestrator.OrchestratorDispatchError({
-                      commandId: command.commandId,
-                      commandType: "thread.settle",
-                      cause: new OrchestrationThreadSettleBlockedError({
-                        threadId: command.threadId,
-                        detail: `Thread ${command.threadId} has a queued message.`,
-                      }),
-                    }),
-                  ),
-                ),
-              )
-            : Effect.die(new Error(`Unexpected command: ${command.type}`)),
-      }),
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({
-        getSettlementCandidates: (threadId) =>
-          Ref.update(sweeps, (count) => count + 1).pipe(
-            Effect.as(
-              threadId === undefined || threadId === delegatedThreadId ? [delegatedThread] : [],
-            ),
-          ),
-        getThreadsWithPullRequests: () => Effect.succeed([]),
-      }),
-    );
+    const harness = yield* makeRefusingHarness();
     yield* Effect.gen(function* () {
       const service = yield* ThreadSettlementService.make;
       yield* service.start();
-      const sweepFor = Effect.fn(function* (minutes: number) {
-        for (let minute = 0; minute < minutes; minute++) {
-          yield* TestClock.adjust("1 minute");
-          yield* service.drain;
-        }
-      });
+      const sweepFor = scheduledSweeps(service);
       yield* sweepFor(10);
-      assert.isAtLeast(yield* Ref.get(sweeps), 10);
-      assert.strictEqual(yield* Ref.get(attempts), 1);
+      assert.isAtLeast(yield* Ref.get(harness.sweeps), 10);
+      assert.strictEqual(yield* Ref.get(harness.attempts), 1);
 
       // Still refused, the thread is offered again only after a long wait.
       yield* sweepFor(25);
-      assert.strictEqual(yield* Ref.get(attempts), 2);
-    }).pipe(Effect.provide(dependencies));
+      assert.strictEqual(yield* Ref.get(harness.attempts), 2);
+    }).pipe(Effect.provide(harness.dependencies));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a refused thread that changed is offered again on the next scheduled sweep", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse(NOW));
+    const harness = yield* makeRefusingHarness();
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadSettlementService.make;
+      yield* service.start();
+      const sweepFor = scheduledSweeps(service);
+      yield* sweepFor(2);
+      assert.strictEqual(yield* Ref.get(harness.attempts), 1);
+
+      yield* Ref.update(harness.thread, (thread) => ({
+        ...thread,
+        updatedAt: DateTime.makeUnsafe(NOW),
+      }));
+      yield* sweepFor(1);
+      assert.strictEqual(yield* Ref.get(harness.attempts), 2);
+    }).pipe(Effect.provide(harness.dependencies));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a refused thread's own work ending rechecks it at once", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse(NOW));
+    const harness = yield* makeRefusingHarness();
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadSettlementService.make;
+      yield* service.start();
+      yield* scheduledSweeps(service)(2);
+      assert.strictEqual(yield* Ref.get(harness.attempts), 1);
+
+      const runId = RunId.make("delegated-run");
+      yield* PubSub.publish(harness.events, {
+        id: EventId.make("delegated-work-cancelled"),
+        type: "run.background-work-cancelled",
+        threadId: DELEGATED_THREAD_ID,
+        runId,
+        occurredAt: DateTime.makeUnsafe(NOW),
+        payload: { runId, restartCancelledBackgroundWork: [] },
+      });
+      // The event stream forks the thread's sweep; drain once it has started.
+      yield* Deferred.await(harness.threadSweepStarted);
+      yield* service.drain;
+      assert.strictEqual(yield* Ref.get(harness.attempts), 2);
+    }).pipe(Effect.provide(harness.dependencies));
   }).pipe(Effect.scoped),
 );

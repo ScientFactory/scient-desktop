@@ -1042,8 +1042,9 @@ export const layerExecutor: Layer.Layer<
 // A running effect blocks later work on its thread and its lease is never reclaimed in-process,
 // so a stop that hangs must give up and fall through to the normal retry/fail path.
 const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
-// SCIENT-FORK: longest wait between rollback prune retries (see the retry below).
+// SCIENT-FORK:START rollback-prune-backoff — longest wait between rollback prune retries.
 const ROLLBACK_PRUNE_MAX_RETRY_DELAY_MS = 30 * 60_000;
+// SCIENT-FORK:END rollback-prune-backoff
 
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
@@ -1371,16 +1372,18 @@ export const layerWithOptions = (
                     effectId: effect.id,
                     workerId,
                     error,
+                    // SCIENT-FORK:START rollback-prune-backoff — a rollback prune can wait
+                    // indefinitely for a native reader to release its files; it only frees disk,
+                    // so retry it rarely.
                     delayMs: deferredDroidSteer
                       ? 100
                       : Math.min(
-                          // SCIENT-FORK: a rollback prune can wait indefinitely for a native
-                          // reader to release its files; it only frees disk, so retry it rarely.
                           effect.request.type === "attachment.rollback-prune"
                             ? ROLLBACK_PRUNE_MAX_RETRY_DELAY_MS
                             : 30_000,
                           100 * 2 ** Math.max(0, effect.attemptCount - 1),
                         ),
+                    // SCIENT-FORK:END rollback-prune-backoff
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {
