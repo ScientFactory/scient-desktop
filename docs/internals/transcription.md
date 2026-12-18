@@ -1,8 +1,8 @@
 # Transcription
 
 Scient dictation and recordings share the environment speech service, model
-catalog and native worker. The Scient composer and citation controls capture
-dictation. The Transcription settings page manages models and engine choices.
+catalog and native worker. Dictation runs on T3's voice pipeline; see
+[Scient dictation](./scient-voice.md). The Transcription settings page manages models and engine choices.
 On desktop, Electron handles microphone permission and offers to remove
 previous local model files after successful catalog dictation. Local inference
 runs on the environment host. Supported cloud bindings and ChatGPT use their
@@ -217,8 +217,9 @@ for project-scoped clients.
 
 ## Dictation batch RPC
 
-Send `voice.dictate` a base64 24 kHz mono PCM16 WAV from the Scient recorder
-with up to 180 seconds of audio. Pass `selection` as one of these shapes.
+Send `voice.dictate` a base64 24 kHz mono PCM16 WAV of any length that fits
+`VOICE_AUDIO_BASE64_MAX_CHARS` (10 MiB of audio). The client sends pieces of at
+most 30 seconds. Pass `selection` as one of these shapes.
 
 | `kind`    | Required field                                              |
 | --------- | ----------------------------------------------------------- |

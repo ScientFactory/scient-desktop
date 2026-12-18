@@ -1,38 +1,58 @@
 # Scient dictation
 
-The Scient composer and citation controls capture audio and deliver text to the
-draft that started the request. The desktop bridge requests operating-system
-microphone permission before Chromium capture. The local route sends audio to
-the speech service on the desktop environment. The speech service shares its
-native worker and installed model catalog with recordings.
+Dictation runs on T3's voice pipeline: `useEnvironmentSpeechInput`, one
+`VoiceInputSession` per destination, and the client-runtime `VoiceInputController`.
+The composer, citation comments and every other dictated field use T3's controls,
+including the pill that keeps a recording going when its thread is off screen.
+Scient adds what T3 does not have, in marked regions of T3's files and in
+`apps/web/src/scient/voice/`.
 
-The Voice & Transcription settings page manages engine choices, models, microphone
-input, and cleanup. Words supply recognition hints and spelling preferences.
-Cloud dictation uses a configured account-bound engine. Automatic ChatGPT
-dictation uses the active provider instance when it supports dictation and is
-signed in. It then prefers a signed-in Codex instance, followed by Scient
-Agent. An explicit connection selection takes precedence.
+## Destinations
 
-After a successful catalog dictation, Voice & Transcription settings can offer to
-remove previous local model files from the desktop profile. Removal requires
-an explicit action on that card.
+T3's audio grant (`t3code:voice-audio-grant:v1`) holds the one dictation choice for
+the device. Scient adds two destinations to it (`dictationDestination.ts`):
 
-See [Transcription](./transcription.md) for the worker and recording job lifecycle.
+- `chatgpt` with an environment: the ChatGPT sign-in of Scient Agent or Codex on
+  that environment. A connection pinned in settings wins. Otherwise the chat's
+  own provider comes first, then Codex, then Scient Agent.
+- `engine` with an environment and engine ID: a cloud speech engine whose key is
+  in Accounts.
 
-## Capture and delivery
+Both run through `voice.dictate`. T3's environment, Apple Speech and cloud
+destinations are unchanged. **Automatic** means no grant. Its first press asks
+between ChatGPT and this computer when the primary environment has a ChatGPT
+sign-in (`DictationOffer.tsx`), and otherwise follows T3: it uses this computer
+when it transcribes, or opens setup.
 
-Each recording owns its microphone stream and audio graph. Cancelling
-discards the clip. Stopping flushes the AudioWorklet's final partial frame
-before closing the graph. A cancelled permission prompt or setup operation
-cannot start a recording when it finishes later.
+`DictationSettingsMigration` moves the choice saved by Scient's earlier voice
+controls into the grant once per device, after settings load. A grant chosen
+since then wins.
 
-Insert and Send commit the recorder's final flush, the language and correction
-settings, and the environment-scoped draft target. The window-level processing
-job keeps running after navigation and can deliver only to the draft that
-started it. Send submits through that draft's still-mounted composer. If the
-composer is gone, the transcript is saved to the draft for review. Citation
-comments and question answers end their dictation when the control unmounts.
+## Long recordings
 
-Provider correction receives transcript text and an optional language
-preference. The original transcript remains available while correction runs
-and is delivered if correction fails.
+Nothing limits how long a dictation runs. `voice.dictate` takes one clip per
+request, so `scientDictationPlatform.ts` captures the recording as T3 does, then
+cuts it where Recordings cuts live captions: at the first pause after 10
+seconds, or at 30 seconds (`dictationPieces.ts`). A cut without a pause repeats
+the last second in the next piece, and words heard twice are dropped where the
+pieces meet. Three pieces are transcribed at a time and joined in order. Silent
+stretches send nothing.
+
+Local models follow T3. A model with long-form support, such as ivrit.ai
+Whisper for Hebrew, gets the whole recording in one pass when it ends. On a
+synthesized three-minute Hebrew recording, one pass made 2.1% word errors
+against 2.4% for 30-second pieces.
+
+## Words, clean-up and analytics
+
+`dictationSession.ts` reads Words and recognition hints from the environment's
+Words list when a recording starts. With **Clean up dictation** on, the
+transcript goes to the chat's provider, and a failure keeps the transcript as
+heard. Each dictation reports the same analytics events as before; analytics
+can never fail a dictation.
+
+The desktop app asks the system for the microphone before capture
+(`microphoneAccess.ts`, T3's `requestPermission`). A refusal shows T3's
+microphone settings action.
+
+See [Transcription](./transcription.md) for the speech service and `voice.dictate`.

@@ -129,7 +129,7 @@ actions menu. **Reset to default** brings it back.
 
 ## Composer controls
 
-`mod+shift+d` starts dictation in the focused editor, or the composer, and finishes it on the next press;
+`mod+shift+space` starts dictation in the focused editor, or the composer, and finishes it on the next press;
 `Esc` discards the recording. Change the chord under **Composer: Start or Finish
 Dictation**, and the hold or toggle behavior in **Settings → Voice & Transcription** on desktop. See
 [Voice input](./voice-input.md).

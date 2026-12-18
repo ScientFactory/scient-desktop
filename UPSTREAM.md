@@ -2334,11 +2334,15 @@ mounts through upstream reconciliation;
 `scient-onboarding-seams.json` is the machine-readable inventory. See
 [Scient getting started](docs/internals/scient-onboarding.md).
 
-Scient owns the composer and citation dictation controls and the Transcription
-settings surface. These use T3's environment speech service and native worker.
-Electron owns microphone permission and old model file cleanup. ChatGPT
-dictation uses the Scient adapter in the Codex driver. Preserve these mounts
-during upstream reconciliation. See [Transcription](docs/internals/transcription.md).
+Dictation runs on T3's voice pipeline and controls, in the composer, citation comments and
+every other dictated field. Scient adds ChatGPT and Accounts engine destinations to T3's audio
+grant, a platform that cuts long recordings for them at pauses, Words, provider clean-up,
+analytics, the first-use ChatGPT offer, the desktop microphone permission and a one-time move
+of earlier settings. These live in `apps/web/src/scient/voice/` and in marked regions of
+`useEnvironmentSpeechInput.ts`, `voiceInputSession.ts`, `voiceConsent.ts` and
+`ChatComposer.tsx`. Scient owns the Transcription settings page. When T3 changes the voice
+session or its destinations, keep the Scient destinations in its session key and the
+recording context. See [Scient dictation](docs/internals/scient-voice.md).
 
 Scient's comfortable-reading defaults reuse T3's appearance settings and font
 application pipeline. Shared reading sizes and fixed-pixel/shadow-root exceptions
@@ -2735,7 +2739,8 @@ When aligning, check:
   drawn 16–18.5px wide take a 1.75 stroke; an icon with its own stroke class or
   width, or marked `data-preserve-icon-weight` (on the icon or its parent), keeps its weight.
 - **Shortcuts T3 may also claim.** Scient adds `rightPanel.nextTab` (Ctrl+Tab),
-  `rightPanel.previousTab` (Ctrl+Shift+Tab), `rightPanel.duplicateTab` (⌘⇧D),
+  `rightPanel.previousTab` (Ctrl+Shift+Tab), `rightPanel.duplicateTab` (⌘⇧D, so T3's
+  `composer.dictation` defaults to ⌘⇧Space),
   `rightPanel.toggleFiles` (⌘⌥⇧E, beside T3's maximize on ⌘⌥E), and ⌘T (`rightPanel.new`)
   for a closed panel; the server's keybindings migrations give existing configs the
   closed-panel rule and move unchanged Files and maximize rules to these keys. ⌘[ and
@@ -2777,8 +2782,9 @@ Two marked focus seams keep the caret where the person is typing:
 - `ChatView.tsx`, the thread-open effect: a new thread, or closing the terminal, focuses the
   composer as in T3. The same thread re-resolving (a reconnect) focuses it only when
   `shouldRefocusComposerOnWindowFocus` allows, so a browser page, field or editor keeps the caret.
-- `ChatComposer.tsx` `insertVoiceTranscript`: a transcript lands seconds after recording, and it
-  takes the caret only if focus is still in the composer or nowhere in particular.
+- `ChatComposer.tsx`, the speech input's `commitDraft`: a transcript lands seconds after
+  recording, and it takes the caret only if focus is still in the composer or nowhere in
+  particular.
 
 ## Google sign-in in Scient's browser
 
