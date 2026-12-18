@@ -840,3 +840,47 @@ it("keeps text the clipboard refused when another destination is chosen", async 
   await dismissCopies();
   writeText.mockRestore();
 });
+
+it("keeps many refused copies within the top of the window, where they scroll and none is dropped", async () => {
+  chooseChatGpt();
+  const writeText = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new Error("Clipboard refused"));
+  let shown = issue;
+  await using screen = await render(
+    <ChatLayout>
+      {(settingsOpen) =>
+        settingsOpen ? null : <IssueComposer key={shown.key} reference={shown} />
+      }
+    </ChatLayout>,
+  );
+  const count = 6;
+  for (let index = 0; index < count; index += 1) {
+    shown = { ...issue, key: `stack-${index}` };
+    await act(() => screen.router?.navigate({ to: "/" }));
+    await act(() => setProviders([codex("unknown")]));
+    mocks.transcript = `refused ${index}`;
+    await dictateSignedOut();
+    await signIn(screen.router);
+    await act(() => setProviders([codex("authenticated")]));
+    await pressInSettings("Retry transcription");
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(`refused ${index}`));
+  }
+  await act(() => screen.router?.navigate({ to: "/" }));
+
+  await page.viewport(414, 300);
+  const copies = page.getByRole("button", { name: "Copy", exact: true });
+  await vi.waitFor(() => expect(copies.elements()).toHaveLength(count));
+  // The stack starts 12px from the top and takes at most half of the 300px window.
+  const stack = copies.elements()[0]!.closest(".fixed")!;
+  expect(stack.getBoundingClientRect().bottom).toBeLessThanOrEqual(12 + 150 + 1);
+  // The last one is reached by scrolling the stack.
+  const last = copies.elements()[count - 1]!;
+  last.scrollIntoView({ block: "nearest" });
+  const { x, y, width, height } = last.getBoundingClientRect();
+  const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+  expect(hit !== null && last.contains(hit)).toBe(true);
+  await page.viewport(414, 896);
+  await dismissCopies();
+  writeText.mockRestore();
+});

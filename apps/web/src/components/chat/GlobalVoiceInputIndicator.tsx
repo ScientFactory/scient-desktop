@@ -42,19 +42,20 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
     hidden || presented || !session ? IDLE_VOICE_STATE : state,
     () => session?.cancel(),
   );
-  // SCIENT-FORK:START — a recording on screen or under way keeps its own pill; copies wait behind it.
+  // SCIENT-FORK:START — a recording on screen or under way keeps its own pill; copies wait behind
+  // it. However many wait, the stack stays within the top of the window and scrolls.
   if (
     !hidden &&
     copies.length > 0 &&
     (!session || !target || state.phase === "idle" || presented)
   ) {
     return (
-      <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex flex-col items-center gap-2 px-4">
-        {copies.map((copy) => (
-          <div key={copy.id} className="pointer-events-auto [-webkit-app-region:no-drag]">
-            <CopiedTranscriptPill copy={copy} />
-          </div>
-        ))}
+      <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
+        <div className="pointer-events-auto flex max-h-[min(50vh,20rem)] flex-col items-center gap-2 overflow-y-auto scrollbar-gutter-both [-webkit-app-region:no-drag]">
+          {copies.map((copy) => (
+            <CopiedTranscriptPill key={copy.id} copy={copy} />
+          ))}
+        </div>
       </div>
     );
   }
