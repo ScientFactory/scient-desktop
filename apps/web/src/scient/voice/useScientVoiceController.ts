@@ -264,7 +264,6 @@ export function useScientVoiceController({
   const operationRef = useRef(0);
   const recordingStartedAtRef = useRef(0);
   const downloadModelIdRef = useRef<string | null>(null);
-  const autoStopRef = useRef<(clip: VoiceWavClip | null) => void>(() => undefined);
   const completionCallbacksRef = useRef<VoiceCompletionCallbacks>({
     onTranscript,
     onRequestSubmit,
@@ -307,9 +306,7 @@ export function useScientVoiceController({
     clearVoiceJobError(draftOriginRef.current ? `draft:${draftOriginRef.current.key}` : null);
   });
 
-  const recorder = useVoiceRecorder({
-    onAutoStop: (clip) => autoStopRef.current(clip),
-  });
+  const recorder = useVoiceRecorder();
   const {
     start: startRecording,
     stop: stopRecording,
@@ -603,17 +600,6 @@ export function useScientVoiceController({
     clearErrors();
     setPhase("idle");
   };
-
-  const handleAutoStop = (clip: VoiceWavClip | null) => {
-    if (phaseRef.current !== "recording") return;
-    if (recordingDestinationRef.current !== destinationKeyRef.current) return;
-    operationRef.current += 1;
-    void commit(Promise.resolve(clip), false);
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps autoStopRef holding the latest auto-stop handler
-  useLayoutEffect(() => {
-    autoStopRef.current = handleAutoStop;
-  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches recorder errors into the controller and records analytics
   useEffect(() => {

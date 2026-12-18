@@ -190,7 +190,11 @@ it.effect(
 
 it("validates WAV bounds and resamples the shortest accepted clip", () => {
   expect(() => readDictationWav(clip(1).toString("base64"))).toThrow();
-  expect(() => readDictationWav(clip(180 * 24_000 + 1).toString("base64"))).toThrow();
+  // No time limit: a piece is bounded by the request's size, not its length.
+  expect(() => readDictationWav(clip(200 * 24_000).toString("base64"))).not.toThrow();
+  expect(() =>
+    readDictationWav(clip(Math.ceil((10 * 1024 * 1024) / 2)).toString("base64")),
+  ).toThrow();
   const shortest = clip(2);
   shortest.writeInt16LE(16384, 44);
   expect([...dictationPcm(readDictationWav(shortest.toString("base64")))]).toEqual([
