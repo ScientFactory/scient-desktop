@@ -158,7 +158,17 @@ function computeStub(overrides: Partial<GatewayCompute> = {}): GatewayCompute {
     managedRuntimeStatus: () => Effect.succeed(managedRuntime),
     manageRuntime: () => Effect.succeed(managedRuntime),
     cancelManagedRuntime: () => Effect.succeed(managedRuntime),
-    addPythonLibrary: () => Effect.void,
+    addPythonLibrary: (input) =>
+      Effect.succeed({
+        package: input.distribution,
+        python: PROFILE.executable,
+        pythonVersion: "3.12",
+        into: "scient",
+        installed: [],
+        changed: [],
+        recorded: null,
+        note: "",
+      }),
     startSession: (input) => Effect.succeed(record(input.projectId, input.sessionId)),
     listSessions: () => Effect.succeed([]),
     getSession: () => Effect.succeed(null),

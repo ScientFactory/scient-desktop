@@ -332,14 +332,13 @@ const ScientComputeSetupTool = Tool.make("scient_compute_setup", {
     ),
     session: Schema.optional(
       SessionId.annotate({
-        description:
-          "The Python session the package is for, even one that has ended; default your own Python session.",
+        description: "The Python session the package is for; default your own Python session.",
       }),
     ),
     into: Schema.optional(
       Schema.Literals(["environment", "scient"]).annotate({
         description:
-          "Where the package goes. Default: the project's own virtual environment when the session runs one, installed with uv and recorded in pyproject.toml and uv.lock or requirements.txt; otherwise Scient's own folder beside the session's Python, which stays unchanged. `scient` leaves a project environment unchanged too; `environment` refuses any Python that is not the project's.",
+          "Default: the project's venv when the session runs one (uv, recorded in its manifest), else Scient's folder beside the Python. `scient` leaves a project venv unchanged.",
       }),
     ),
     toolkits: Schema.optional(
