@@ -682,6 +682,24 @@ describe("HUJI's sign-in in the person's own tab", () => {
     });
   });
 
+  it("refreshes within ten periods only, and never beside another person's username", async () => {
+    listed.accounts = [university(true)];
+    vi.setSystemTime(60_000 * 1000);
+    server.hujiCodes = Array.from({ length: 15 }, (_, turn) => String(100_000 + turn));
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    // The code filled first and nine fresher ones: the tenth period ends the refresh.
+    expect(tab.fills).toHaveLength(10);
+    // The same ID saved under another username meanwhile: no fresher code.
+    server.hujiCodes = ["000011112222", "000033334444"];
+    const other = shopTab();
+    await other.shows(huji("doc-2", "otp"));
+    server.hujiUsername = "bo@mail.huji.ac.il";
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(other.fills).toHaveLength(1);
+  });
+
   it("stops refreshing once the watcher stops", async () => {
     listed.accounts = [university(true)];
     server.hujiCodes = ["000011112222"];

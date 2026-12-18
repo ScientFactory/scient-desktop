@@ -264,13 +264,14 @@ export function watchAccountAutofill(
     };
     hujiRefreshes.get(form.tabId)?.stop();
     hujiRefreshes.set(form.tabId, refresh);
-    const current = () => !ended && !stopped && hujiRefreshes.get(form.tabId) === refresh;
     // Bounded by time, not by turns: returning to the tab costs nothing of it.
     const until = Date.now() + OTP_REFRESHES * periodMs;
+    const current = () =>
+      !ended && !stopped && hujiRefreshes.get(form.tabId) === refresh && Date.now() < until;
     try {
-      while (current() && Date.now() < until) {
+      while (current()) {
         if (!woken) {
-          const due = (Math.floor(readAt / periodMs) + 1) * periodMs + 500;
+          const due = Math.min(until, (Math.floor(readAt / periodMs) + 1) * periodMs + 500);
           await new Promise<void>((settled) => {
             const timer = setTimeout(settled, Math.max(0, due - Date.now()));
             settle = () => {
@@ -281,14 +282,16 @@ export function watchAccountAutofill(
           settle = undefined;
         }
         woken = false;
-        if (!current() || !(await stillShows(form.tabId, form.documentId, form.url))) return;
+        if (!current() || !(await stillShows(form.tabId, form.documentId, form.url)) || !current())
+          return;
         readAt = Date.now();
         const next = await read();
-        // Another ID saved meanwhile is another person: never beside this one's.
+        // Another ID or username saved meanwhile is another person: never beside this one's.
         if (
           !current() ||
           next._tag !== "Success" ||
           next.value.hujiId !== hujiId ||
+          userOf(next.value.username) !== person ||
           next.value.hujiCode === undefined
         )
           return;
