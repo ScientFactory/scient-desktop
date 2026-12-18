@@ -20,7 +20,7 @@ import {
   type ThreadId,
   TranscriptionWord,
   TranscriptionWords,
-  type RecordingEngineSelection,
+  RecordingEngineSelection,
 } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import * as Clock from "effect/Clock";
@@ -103,6 +103,7 @@ import {
   runMediaTool,
 } from "./subtitleMedia.ts";
 import {
+  discardCapture,
   finishCapture,
   updateCaptureSession,
   type CaptureSessionInfo,
@@ -183,6 +184,22 @@ export const BatchStartRequest = Schema.Struct({
   ...StartRequest.fields,
   action: Schema.Literal("start-batch"),
   sources: Schema.Array(path).check(Schema.isMinLength(2), Schema.isMaxLength(20)),
+});
+/** Transcribes recordings with the saved settings; several wait their turn. */
+export const DefaultStartRequest = Schema.Struct({
+  action: Schema.Literal("start-default"),
+  project: path,
+  sources: Schema.Array(path).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+  language: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^(auto|[a-z]{2,3}(-[a-zA-Z0-9]{2,8})*)$/)),
+  ),
+  sessionType: Schema.optionalKey(RecordingSessionType),
+  /** The dictation engine, tried when no recording engine was chosen. */
+  prefer: Schema.optionalKey(RecordingEngineSelection),
+  /** An engine chosen for this transcription only, as for Transcribe again. */
+  engine: Schema.optionalKey(RecordingEngineSelection),
+  /** A failed or earlier transcript of the only source: the new one is its next version. */
+  previousId: Schema.optionalKey(Schema.String.check(Schema.isPattern(revision))),
 });
 const captureId = Schema.String.check(
   Schema.isPattern(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
@@ -271,9 +288,15 @@ export const Request = Schema.Union([
       Schema.Struct({
         language: lessonLanguage,
         sessionType: Schema.optionalKey(RecordingSessionType),
+        /** The name given on the session page while it recorded. */
+        title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+        /** The dictation engine, tried when no recording engine was chosen. */
+        prefer: Schema.optionalKey(RecordingEngineSelection),
       }),
     ),
   }),
+  /** Throws a recording away before it is saved. */
+  Schema.Struct({ action: Schema.Literal("capture-discard"), project: path, id: captureId }),
   Schema.Struct({
     action: Schema.Literal("media-register"),
     project: path,
@@ -417,6 +440,14 @@ export class TranscriptionError extends Schema.TaggedError<TranscriptionError>()
     detail: Schema.String,
   },
 ) {}
+/** What a start without an engine knows besides the saved settings. */
+type EngineHints = {
+  sessionType?: RecordingSessionType;
+  /** The dictation engine, which the client knows. */
+  prefer?: RecordingEngineSelection;
+  /** Chosen for this transcription only: used as it is, or the start fails. */
+  chosen?: RecordingEngineSelection;
+};
 type JobOptions = {
   scoped?: boolean;
   projectOnly?: boolean;
@@ -475,6 +506,9 @@ export class TranscriptionJobs extends Context.Service<
     readonly enqueue: (
       input: typeof BatchStartRequest.Type,
     ) => Effect.Effect<{ queued: number }, TranscriptionError>;
+    readonly startDefault: (
+      input: typeof DefaultStartRequest.Type,
+    ) => Effect.Effect<{ transcription: "started" | "queued" }, TranscriptionError>;
     readonly startScoped: (
       project: string,
       input: ScopedStart,
@@ -1137,6 +1171,7 @@ const make = Effect.gen(function* () {
                     ...(capture
                       ? { sessionType: capture.type, captureMarkers: capture.markers }
                       : {}),
+                    ...(capture?.title && !previous?.title ? { title: capture.title } : {}),
                   };
                   await NodeFSP.mkdir(root, { recursive: true });
                   await atomicWrite(mediaRecordPath(source), JSON.stringify(record));
@@ -1299,6 +1334,10 @@ const make = Effect.gen(function* () {
             });
           }
         }
+        if (input.action === "capture-discard") {
+          await run(captureGate.withPermit(Effect.promise(() => discardCapture(root, input.id))));
+          return { captured: true as const };
+        }
         if (
           input.action === "capture-chunk" ||
           input.action === "capture-touch" ||
@@ -1332,6 +1371,11 @@ const make = Effect.gen(function* () {
                   });
                   return { captured: true as const };
                 }
+                if (input.lesson?.sessionType || input.lesson?.title?.trim())
+                  await updateCaptureSession(root, input.id, {
+                    ...(input.lesson.sessionType ? { type: input.lesson.sessionType } : {}),
+                    ...(input.lesson.title?.trim() ? { title: input.lesson.title.trim() } : {}),
+                  });
                 const source = await finishCapture(root, input.id, registerMedia);
                 return { captured: true as const, ...(source ? { source } : {}) };
               }),
@@ -1340,12 +1384,10 @@ const make = Effect.gen(function* () {
           if (input.action !== "capture-finish" || !input.lesson || !("source" in result))
             return result;
           const transcription = await run(
-            startLesson(
-              project,
-              result.source,
-              input.lesson.language,
-              input.lesson.sessionType,
-            ).pipe(Effect.orElseSucceed(() => "unavailable" as const)),
+            startLesson(project, result.source, input.lesson.language, {
+              ...(input.lesson.sessionType ? { sessionType: input.lesson.sessionType } : {}),
+              ...(input.lesson.prefer ? { prefer: input.lesson.prefer } : {}),
+            }).pipe(Effect.orElseSucceed(() => "unavailable" as const)),
           );
           return { ...result, transcription };
         }
@@ -1556,7 +1598,10 @@ const make = Effect.gen(function* () {
                   return {
                     source,
                     recordingId,
-                    title: (media?.title ?? NodePath.basename(source)).slice(0, 200),
+                    title: (
+                      media?.title ?? NodePath.basename(source).replace(/(?<=.)\.[^.]{1,5}$/, "")
+                    ).slice(0, 200),
+                    ...(media?.title ? { named: true } : {}),
                     created: media?.created ?? nowMs,
                     duration: duration ?? 0,
                     ...(contentHash ? { contentHash } : {}),
@@ -2921,8 +2966,10 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * The engine and model a recording uses when its start names none: the recording default for
-   * its language, else an installed local model. `agent` also requires agent cloud uploads.
+   * The engine and model a recording uses when its start names none. The saved recording engine
+   * comes first; when none was chosen, or it can't run, the session type, the dictation engine,
+   * a ready local model and a signed-in ChatGPT are tried in turn, so a recording never fails
+   * for want of a choice. `agent` also requires agent cloud uploads.
    */
   const resolveDefaultEngine = Effect.fn("TranscriptionJobs.resolveDefaultEngine")(function* (
     project: string,
@@ -2930,83 +2977,144 @@ const make = Effect.gen(function* () {
       Pick<StartInput, "engine" | "model" | "language" | "cloudEngineId" | "providerInstanceId">
     >,
     agent: boolean,
+    hints: EngineHints = {},
   ) {
     const language = input.language ?? "auto";
     const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(failureResponse));
     const defaults = settings.recordingDefaults;
-    const legacyModel = defaults?.models[language];
-    const selection =
-      input.engine === undefined
-        ? (defaults?.engines?.[language] ??
-          (legacyModel ? { kind: "local" as const, modelId: legacyModel } : undefined))
-        : undefined;
-    const engine = input.engine ?? selection?.kind ?? "local";
-    let model = input.model;
-    let cloudEngineId = input.cloudEngineId;
-    let providerInstanceId = input.providerInstanceId;
-    const unavailable = () =>
-      new TranscriptionError({
-        code: "model-unavailable",
-        detail:
-          "Your recording default needs attention. Reconnect it or choose another engine in Transcription settings.",
-      });
-    if (agent && engine !== "local") yield* requireCloudUpload();
-    if (selection?.kind === "local") {
-      const candidate = getTranscriptionModel(selection.modelId);
-      if (
-        !candidate ||
-        !supportsLanguage(candidate, language) ||
-        !(yield* store.isReady(candidate))
-      ) {
-        return yield* unavailable();
-      }
-      model = candidate.id;
-    } else if (selection?.kind === "cloud") {
-      // Only agents start scoped jobs, so the key is checked for this project's agents.
-      const projectId = yield* projects.findActiveByWorkspaceRoot(project).pipe(
-        Effect.map(Option.match({ onNone: () => undefined, onSome: (row) => row.projectId })),
-        Effect.orElseSucceed(() => undefined),
-      );
-      const resolved = yield* cloud
-        .resolve(selection.engineId, projectId, "agent")
-        .pipe(Effect.mapError(unavailable));
-      cloudEngineId = selection.engineId;
-      model = resolved.model;
-    } else if (selection?.kind === "chatgpt") {
-      const provider = yield* chatgpt.resolve(selection.instanceId);
-      if (!provider || !(yield* provider.signedIn(project))) return yield* unavailable();
-      model = "chatgpt";
-      providerInstanceId = selection.instanceId;
-    }
-    if (engine === "local") {
-      if (model && language === "auto") {
-        const candidate = getTranscriptionModel(model);
-        if (candidate && !supportsLanguage(candidate, language))
-          return yield* invalid("Specify a language for this local model.");
-      }
-      if (!model) {
-        for (const candidate of modelCandidates(language)) {
-          if (yield* store.isReady(candidate)) {
-            model = candidate.id;
-            break;
+    if (input.engine !== undefined) {
+      const engine = input.engine;
+      if (agent && engine !== "local") yield* requireCloudUpload();
+      let model = input.model;
+      if (engine === "local") {
+        if (model && language === "auto") {
+          const candidate = getTranscriptionModel(model);
+          if (candidate && !supportsLanguage(candidate, language))
+            return yield* invalid("Specify a language for this local model.");
+        }
+        if (!model) {
+          for (const candidate of modelCandidates(language)) {
+            if (yield* store.isReady(candidate)) {
+              model = candidate.id;
+              break;
+            }
           }
         }
       }
+      model ??= {
+        local: undefined,
+        chatgpt: "chatgpt",
+        openai: "gpt-transcribe",
+        xai: "grok-voice-transcribe-2.0",
+        openrouter: undefined,
+        cloud: undefined,
+      }[engine];
+      if (!model)
+        return yield* new TranscriptionError({
+          code: "model-unavailable",
+          detail: "Select or install a model from scient_transcription_engines.",
+        });
+      return {
+        language,
+        engine,
+        model,
+        cloudEngineId: input.cloudEngineId,
+        providerInstanceId: input.providerInstanceId,
+        defaults,
+      };
     }
-    model ??= {
-      local: undefined,
-      chatgpt: "chatgpt",
-      openai: "gpt-transcribe",
-      xai: "grok-voice-transcribe-2.0",
-      openrouter: undefined,
-      cloud: undefined,
-    }[engine];
-    if (!model)
+    const legacyModel = defaults?.models[language];
+    const saved =
+      defaults?.engines?.[language] ??
+      defaults?.engines?.auto ??
+      (legacyModel ? { kind: "local" as const, modelId: legacyModel } : undefined);
+    const projectId = yield* projects.findActiveByWorkspaceRoot(project).pipe(
+      Effect.map(Option.match({ onNone: () => undefined, onSome: (row) => row.projectId })),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const usable = Effect.fn("TranscriptionJobs.usableEngine")(function* (
+      selection: RecordingEngineSelection,
+    ) {
+      if (selection.kind === "local") {
+        const candidate = getTranscriptionModel(selection.modelId);
+        if (!candidate || !supportsLanguage(candidate, language)) return undefined;
+        if (!(yield* store.isReady(candidate))) return undefined;
+        return { engine: "local" as const, model: candidate.id };
+      }
+      if (selection.kind === "cloud") {
+        // Only agents start scoped jobs, so the key is checked for this project's agents.
+        const resolved = yield* cloud
+          .resolve(selection.engineId, projectId, "agent")
+          .pipe(Effect.option);
+        if (Option.isNone(resolved)) return undefined;
+        return {
+          engine: "cloud" as const,
+          model: resolved.value.model,
+          cloudEngineId: selection.engineId,
+        };
+      }
+      const provider = yield* chatgpt.resolve(selection.instanceId);
+      if (!provider || (yield* provider.signedIn(project)) !== true) return undefined;
+      if (selection.model && !provider.speakerModels.includes(selection.model)) return undefined;
+      return {
+        engine: "chatgpt" as const,
+        model: selection.model ?? "chatgpt",
+        providerInstanceId: selection.instanceId,
+      };
+    });
+    const signedIn = yield* chatgpt.resolve();
+    const chat = signedIn && (yield* signedIn.signedIn(project)) === true ? signedIn : undefined;
+    const candidates: RecordingEngineSelection[] = saved ? [saved] : [];
+    // Nobody chose: meetings and interviews go to a model that names the speakers.
+    const speakers =
+      chat?.speakerModels.find((slug) => /astra/i.test(slug)) ?? chat?.speakerModels[0];
+    if (!saved && chat && speakers && hints.sessionType && hints.sessionType !== "lecture")
+      candidates.push({ kind: "chatgpt", instanceId: chat.id, model: speakers });
+    if (hints.prefer) candidates.push(hints.prefer);
+    let chosen:
+      | {
+          engine: "local" | "cloud" | "chatgpt";
+          model: string;
+          cloudEngineId?: string;
+          providerInstanceId?: ProviderInstanceId;
+        }
+      | undefined;
+    if (hints.chosen) {
+      chosen = yield* usable(hints.chosen);
+      if (!chosen)
+        return yield* new TranscriptionError({
+          code: "model-unavailable",
+          detail: "This engine is unavailable. Choose another one.",
+        });
+    }
+    for (const candidate of chosen ? [] : candidates) {
+      chosen = yield* usable(candidate);
+      if (chosen) break;
+    }
+    if (!chosen) {
+      for (const candidate of modelCandidates(language)) {
+        if (yield* store.isReady(candidate)) {
+          chosen = { engine: "local", model: candidate.id };
+          break;
+        }
+      }
+    }
+    if (!chosen && chat)
+      chosen = { engine: "chatgpt", model: "chatgpt", providerInstanceId: chat.id };
+    if (!chosen)
       return yield* new TranscriptionError({
         code: "model-unavailable",
-        detail: "Select or install a model from scient_transcription_engines.",
+        detail: "No transcription engine is ready.",
       });
-    return { language, engine, model, cloudEngineId, providerInstanceId, defaults };
+    if (agent && chosen.engine !== "local") yield* requireCloudUpload();
+    return {
+      language,
+      engine: chosen.engine,
+      model: chosen.model,
+      cloudEngineId: chosen.cloudEngineId,
+      providerInstanceId: chosen.providerInstanceId,
+      defaults,
+    };
   });
 
   const startScoped = Effect.fn("TranscriptionJobs.startScoped")(function* (
@@ -3042,15 +3150,19 @@ const make = Effect.gen(function* () {
     }
     return started;
   });
-  /** Transcribes a finished lesson with the recording default; waits its turn when one is running. */
-  const startLesson = Effect.fn("TranscriptionJobs.startLesson")(function* (
+  /**
+   * Transcribes recordings with the saved settings, one after another; each waits its turn while
+   * another runs. The first that cannot start fails the call; the rest are queued.
+   */
+  const startWithDefaults = Effect.fn("TranscriptionJobs.startWithDefaults")(function* (
     project: string,
-    source: string,
+    sources: readonly string[],
     language: string,
-    sessionType?: RecordingSessionType,
+    hints: EngineHints,
+    options: { lesson?: boolean; previousId?: string; projectOnly?: boolean } = {},
   ): Effect.fn.Return<"started" | "queued", TranscriptionError> {
-    const resolved = yield* resolveDefaultEngine(project, { language }, false);
-    const request = {
+    const resolved = yield* resolveDefaultEngine(project, { language }, false, hints);
+    const request = (source: string) => ({
       action: "start" as const,
       project,
       source,
@@ -3061,31 +3173,74 @@ const make = Effect.gen(function* () {
       ...(resolved.providerInstanceId ? { providerInstanceId: resolved.providerInstanceId } : {}),
       // Thorough asks for a cost estimate first, so nobody is there to approve it: use Quick.
       mode: resolved.defaults?.correction === "off" ? ("off" as const) : ("quick" as const),
-    };
-    const attempt = execute(request, {
-      lesson: true,
-      ...(sessionType ? { sessionType } : {}),
-    }).pipe(Effect.result);
-    const first = yield* attempt;
-    if (first._tag === "Success") return "started" as const;
-    if (first.failure.code !== "busy") return yield* first.failure;
-    queuedSources.add(source);
+      ...(resolved.defaults?.skipWords ? { useWords: false } : {}),
+      ...(options.previousId && sources.length === 1
+        ? { resume: options.previousId, revisionMode: "rerun" as const }
+        : {}),
+    });
+    const attempt = (source: string) =>
+      execute(request(source), {
+        ...(options.lesson ? { lesson: true } : {}),
+        ...(options.projectOnly ? { projectOnly: true } : {}),
+        ...(hints.sessionType ? { sessionType: hints.sessionType } : {}),
+      }).pipe(Effect.result);
+    const [first, ...rest] = sources;
+    if (!first) return yield* invalid("Choose a recording.");
+    const firstAttempt = yield* attempt(first);
+    if (firstAttempt._tag === "Failure" && firstAttempt.failure.code !== "busy")
+      return yield* firstAttempt.failure;
+    const waiting = firstAttempt._tag === "Success" ? rest : sources;
+    if (!waiting.length) return "started" as const;
+    for (const source of waiting) queuedSources.add(source);
     yield* Effect.forkIn(
       Effect.gen(function* () {
-        let failure = first.failure;
-        while (failure.code === "busy") {
-          const done = active?.done;
-          if (done) yield* Effect.promise(() => done.catch(() => undefined));
-          else yield* Effect.sleep("500 millis");
-          const next = yield* attempt;
-          if (next._tag === "Success") return;
-          failure = next.failure;
+        for (const source of waiting) {
+          let result = yield* attempt(source);
+          while (result._tag === "Failure" && result.failure.code === "busy") {
+            const done = active?.done;
+            if (done) yield* Effect.promise(() => done.catch(() => undefined));
+            else yield* Effect.sleep("500 millis");
+            result = yield* attempt(source);
+          }
+          queuedSources.delete(source);
+          if (result._tag === "Failure")
+            yield* Effect.logWarning("Queued transcription could not start", {
+              code: result.failure.code,
+            });
         }
-        yield* Effect.logWarning("Lesson transcription could not start", { code: failure.code });
-      }).pipe(Effect.ensuring(Effect.sync(() => queuedSources.delete(source)))),
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            for (const source of waiting) queuedSources.delete(source);
+          }),
+        ),
+      ),
       jobsScope,
     );
-    return "queued" as const;
+    return firstAttempt._tag === "Success" ? ("started" as const) : ("queued" as const);
+  });
+  /** Transcribes a finished lesson with the recording default; waits its turn when one is running. */
+  const startLesson = (project: string, source: string, language: string, hints: EngineHints) =>
+    startWithDefaults(project, [source], language, hints, { lesson: true });
+  const startDefault = Effect.fn("TranscriptionJobs.startDefault")(function* (
+    input: typeof DefaultStartRequest.Type,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(failureResponse));
+    const sources = [...new Set(input.sources)];
+    if (sources.some((source) => queuedSources.has(source)))
+      return yield* invalid("This recording is already waiting its turn.");
+    const transcription = yield* startWithDefaults(
+      input.project,
+      sources,
+      input.language ?? settings.recordingDefaults?.language ?? "auto",
+      {
+        ...(input.sessionType ? { sessionType: input.sessionType } : {}),
+        ...(input.prefer ? { prefer: input.prefer } : {}),
+        ...(input.engine ? { chosen: input.engine } : {}),
+      },
+      { projectOnly: true, ...(input.previousId ? { previousId: input.previousId } : {}) },
+    );
+    return { transcription };
   });
   const enqueue = Effect.fn("TranscriptionJobs.enqueue")(function* (
     input: typeof BatchStartRequest.Type,
@@ -3165,6 +3320,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:END
     execute,
     enqueue,
+    startDefault,
     engines,
     startScoped,
     manageWords,

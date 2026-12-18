@@ -88,7 +88,12 @@ export const RecordingSessionCommand = Schema.Union([
     contextRevision: RecordingSessionId,
     partId: RecordingSessionId,
   }),
-  Schema.Struct({ kind: Schema.Literal("ensure"), source: Source }),
+  Schema.Struct({
+    kind: Schema.Literal("ensure"),
+    source: Source,
+    /** The name shown for a recording nobody named yet, such as "Recording 8:49 PM". */
+    title: Schema.optionalKey(Title),
+  }),
   Schema.Struct({
     kind: Schema.Literal("combine"),
     selection: Schema.Array(Selection).check(Schema.isMinLength(2), Schema.isMaxLength(20)),

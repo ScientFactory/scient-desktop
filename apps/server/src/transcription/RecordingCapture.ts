@@ -104,6 +104,8 @@ const CaptureSessionInfo = Schema.Struct({
   markers: Schema.Array(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))).check(
     Schema.isMaxLength(1000),
   ),
+  /** The name given on the session page while it recorded. */
+  title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
 });
 export type CaptureSessionInfo = typeof CaptureSessionInfo.Type;
 const decodeCaptureSession = Schema.decodeUnknownSync(CaptureSessionInfo);
@@ -125,14 +127,17 @@ export async function updateCaptureSession(
   update: {
     type?: CaptureSessionInfo["type"];
     mark?: number;
+    title?: string;
   },
 ) {
   const directory = await captureDirectory(root, id);
   const previous = await readCaptureSession(directory);
   const markers = previous?.markers ?? [];
+  const title = update.title ?? previous?.title;
   const next = {
     type: update.type ?? previous?.type ?? "lecture",
     markers: update.mark !== undefined ? [...markers, update.mark].slice(0, 1000) : markers,
+    ...(title ? { title } : {}),
   };
   await atomicWrite(NodePath.join(directory, "session.json"), JSON.stringify(next));
 }
@@ -178,6 +183,14 @@ export async function finishCapture(
   await register(path, await readCaptureSession(directory));
   await NodeFSP.rm(directory, { recursive: true });
   return path;
+}
+
+/** Throws a recording away before it is saved: its pieces go, and late pieces are refused. */
+export async function discardCapture(root: string, id: string) {
+  const directory = NodePath.join(root, prefix + id);
+  if (finished.size >= FINISHED_LIMIT) finished.delete(finished.values().next().value!);
+  finished.add(id);
+  await NodeFSP.rm(directory, { recursive: true, force: true });
 }
 
 export async function recoverCaptures(

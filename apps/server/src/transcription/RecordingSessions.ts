@@ -38,6 +38,8 @@ interface SessionRecording {
   readonly source: string;
   readonly recordingId: string;
   readonly title: string;
+  /** The person named it, so a readable name from the page does not replace it. */
+  readonly named?: boolean;
   readonly created: number;
   readonly duration: number;
   readonly transcriptOnly?: boolean;
@@ -279,7 +281,7 @@ export function makeRecordingSessions() {
           !session.archived &&
           session.parts.some((part) => part.source === source || part.mediaSource === source),
       );
-    async function ensure(source: string) {
+    async function ensure(source: string, title?: string) {
       const owner = findOwner(source);
       if (owner) {
         if (owner.trashed) throw invalidSession("Restore the session first.");
@@ -288,10 +290,20 @@ export function makeRecordingSessions() {
       const recording = await context.recording(source);
       const canonicalOwner = findOwner(recording.source);
       if (canonicalOwner?.trashed) throw invalidSession("Restore the session first.");
-      return canonicalOwner ?? save(newSession(recording));
+      const readable = title?.trim();
+      return (
+        canonicalOwner ??
+        save(
+          newSession(
+            readable && !recording.named
+              ? { ...recording, title: readable.slice(0, 200) }
+              : recording,
+          ),
+        )
+      );
     }
     if (command.kind === "ensure") {
-      const session = await ensure(command.source);
+      const session = await ensure(command.source, command.title);
       await flush();
       return { sessions, session };
     }
