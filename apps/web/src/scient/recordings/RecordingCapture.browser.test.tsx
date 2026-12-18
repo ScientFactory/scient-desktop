@@ -3,8 +3,9 @@ import { page } from "vitest/browser";
 import { act, render } from "../../../test/render";
 import "../../index.css";
 import type { LessonCaption } from "./lessonCaptions";
+import { LiveSessionView } from "./LiveSessionView";
 import { RecordingCapture } from "./RecordingCapture";
-import { openRecordingCapture } from "./recordingCaptureStore";
+import { openRecordingCapture, useCaptureUi } from "./recordingCaptureStore";
 
 const mocks = vi.hoisted(() => ({
   microphone: vi.fn(),
@@ -26,6 +27,12 @@ vi.mock("../../rpc/transcription", () => ({
 vi.mock("@tanstack/react-router", async (load) => ({
   ...(await load<typeof import("@tanstack/react-router")>()),
   useRouter: () => ({ navigate: mocks.navigate }),
+  useRouterState: () => "/recordings",
+}));
+vi.mock("../../hooks/useThreadRouteTarget", () => ({ useThreadRouteRef: () => null }));
+vi.mock("../../hooks/useSettings", () => ({
+  getClientSettings: () => ({ voiceDictationEngine: "auto" }),
+  usePrimarySettings: (select: (settings: object) => unknown) => select({}),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("./lessonCaptions", () => ({ tapLessonCaptions: mocks.captions }));
@@ -42,10 +49,8 @@ vi.mock("./LessonTalk", () => ({
     return <button onClick={() => onEnded("The conversation stopped.")}>Lesson answer</button>;
   },
 }));
-vi.mock("./TranscribeDialog", () => ({
-  TranscribeDialog: () => <p>Transcribe saved recording</p>,
-}));
 vi.mock("../../state/entities", () => ({
+  readThreadShell: () => undefined,
   useProjects: () => [
     { id: "class", environmentId: "test", workspaceRoot: "/class", title: "Quantum course" },
   ],
@@ -79,7 +84,19 @@ class Recorder extends EventTarget {
   }
 }
 
-it("records only after explicit start, handles permission denial, and keeps a global indicator through pause and resume", async () => {
+/** The window as the person sees it: the recorder, and the session page while it records. */
+function Window() {
+  const live = useCaptureUi((state) => state.onPage && (state.status !== "idle" || !!state.error));
+  return (
+    <>
+      <button onClick={() => openRecordingCapture("class")}>Record</button>
+      {live && <LiveSessionView />}
+      <RecordingCapture />
+    </>
+  );
+}
+
+it("starts on the first click, recovers from a denied microphone, and opens the saved session", async () => {
   const openSettings = vi.fn(async () => true);
   vi.stubGlobal("desktopBridge", {
     getClientPlatform: () => "darwin",
@@ -95,14 +112,11 @@ it("records only after explicit start, handles permission denial, and keeps a gl
   mocks.command.mockImplementation(async (action: string) =>
     action === "capture-start"
       ? { captured: true, language: "auto", talk: { openai: false } }
-      : { source: "/class/Recording.webm" },
+      : action === "capture-finish"
+        ? { captured: true, source: "/class/Recording.weba", transcription: "started" }
+        : { captured: true },
   );
-  await using screen = await render(
-    <>
-      <button onClick={() => openRecordingCapture("class")}>Record</button>
-      <RecordingCapture />
-    </>,
-  );
+  await using screen = await render(<Window />);
   try {
     await vi.waitFor(() =>
       expect(mocks.command).toHaveBeenCalledWith(
@@ -113,50 +127,77 @@ it("records only after explicit start, handles permission denial, and keeps a gl
       ),
     );
     await screen.getByRole("button", { name: "Record", exact: true }).click();
-    expect(mocks.microphone).not.toHaveBeenCalled();
-    await expect.element(page.getByRole("button", { name: "Start recording" })).toBeEnabled();
-    if (import.meta.env.VITE_SCIENT_RECORDINGS_SCREENSHOTS) {
-      await page.viewport(900, 560);
-      for (const animation of document.getAnimations()) {
-        if (animation.effect?.getTiming().iterations !== Infinity) animation.finish();
-      }
-      await page.screenshot({
-        path: `${import.meta.env.VITE_SCIENT_RECORDINGS_SCREENSHOTS}/record-start.png`,
-      });
-    }
-    await page.getByRole("button", { name: "Start recording" }).click();
+    // No form: the first click asks for the microphone and opens the session's page.
     await expect.element(page.getByText(/Microphone access was denied/)).toBeVisible();
+    expect(mocks.microphone).toHaveBeenCalledTimes(1);
     await page.getByRole("button", { name: "Open Settings" }).click();
     expect(openSettings).toHaveBeenCalledWith("microphone");
-    await expect.element(page.getByText("Access allowed. Try again.")).toBeVisible();
-    expect(mocks.microphone).toHaveBeenCalledTimes(1);
-    await page.getByRole("button", { name: "Start recording" }).click();
+    await page.getByRole("button", { name: "Try again" }).click();
     await expect.element(page.getByRole("meter", { name: "Microphone level" })).toBeVisible();
     expect(mocks.microphone).toHaveBeenLastCalledWith("test-mic");
-    await expect.element(page.getByRole("dialog").getByText("0:01", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("timer")).toHaveTextContent("0:01");
     await page.getByRole("button", { name: "Pause", exact: true }).click();
-    const timer = page.getByRole("dialog").getByText(/^[0-9]+:[0-9]{2}$/);
-    const paused = timer.element().textContent;
-    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
-    await page.getByRole("button", { name: /Recording paused/ }).click();
+    const paused = page.getByRole("timer").element().textContent;
     await page.getByRole("button", { name: "Resume", exact: true }).click();
-    await vi.waitFor(() => expect(timer.element().textContent).not.toBe(paused), { timeout: 2500 });
-    const directory = import.meta.env.VITE_SCIENT_RECORDINGS_SCREENSHOTS;
-    if (directory) {
-      await page.screenshot({ path: `${directory}/record-audio.png` });
-      document.documentElement.classList.add("dark");
-      await page.screenshot({ path: `${directory}/record-audio-dark.png` });
-      document.documentElement.classList.remove("dark");
-    }
+    await vi.waitFor(() => expect(page.getByRole("timer").element().textContent).not.toBe(paused), {
+      timeout: 2500,
+    });
+    await page.getByRole("textbox", { name: "Session name" }).fill("Thermodynamics 3");
     await page.getByRole("button", { name: "Stop", exact: true }).click();
-    await expect.element(page.getByText("Transcribe saved recording")).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: /^Recording ·/ }))
-      .not.toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(mocks.navigate).toHaveBeenLastCalledWith({
+        to: "/recordings",
+        search: { project: "class", source: "/class/Recording.weba" },
+      }),
+    );
+    expect(mocks.command).toHaveBeenCalledWith("capture-finish", "/class", {
+      id: expect.any(String),
+      lesson: { language: "auto", sessionType: "lecture", title: "Thermodynamics 3" },
+    });
     expect(mocks.command).toHaveBeenCalledWith(
       "capture-chunk",
       "/class",
       expect.objectContaining({ index: 0 }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+    await context.close();
+  }
+});
+
+it("keeps a small recorder with Pause and Stop off the page, and discards from the menu", async () => {
+  vi.stubGlobal("MediaRecorder", Recorder);
+  const context = new AudioContext();
+  const stream = context.createMediaStreamDestination().stream;
+  mocks.microphone.mockResolvedValue(stream);
+  mocks.command.mockImplementation(async (action: string) =>
+    action === "capture-start"
+      ? { captured: true, language: "auto", talk: { openai: false } }
+      : { captured: true },
+  );
+  await using screen = await render(<Window />);
+  try {
+    await screen.getByRole("button", { name: "Record", exact: true }).click();
+    await expect.element(page.getByRole("meter", { name: "Microphone level" })).toBeVisible();
+    await act(() => useCaptureUi.setState({ onPage: false }));
+    await expect.element(page.getByRole("button", { name: "Stop recording" })).toBeVisible();
+    await page.getByRole("button", { name: "Pause recording" }).click();
+    await expect.element(page.getByRole("button", { name: "Resume recording" })).toBeVisible();
+    await page.getByRole("button", { name: "Open the recording" }).click();
+    await page.getByRole("button", { name: "More recording actions" }).click();
+    await page.getByRole("menuitem", { name: "Discard recording" }).click();
+    await vi.waitFor(() =>
+      expect(mocks.command).toHaveBeenCalledWith("capture-discard", "/class", {
+        id: expect.any(String),
+      }),
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Stop recording" }))
+      .not.toBeInTheDocument();
+    expect(mocks.command).not.toHaveBeenCalledWith(
+      "capture-finish",
+      expect.anything(),
+      expect.anything(),
     );
   } finally {
     vi.unstubAllGlobals();
@@ -191,22 +232,22 @@ it("shows live captions, pauses the lesson while you talk, and opens the lesson 
         ? { captured: true, source: "/class/Lesson.weba", transcription: "started" }
         : { captured: true },
   );
-  await using screen = await render(
-    <>
-      <button onClick={() => openRecordingCapture("class")}>Record</button>
-      <RecordingCapture />
-    </>,
-  );
+  await using screen = await render(<Window />);
   try {
     await screen.getByRole("button", { name: "Record", exact: true }).click();
-    await expect.element(page.getByRole("heading", { name: "Record a session" })).toBeVisible();
-    await page.getByRole("button", { name: "Start recording" }).click();
     // RecordingCapture only accepts captions once it has installed the active session.
     await expect.element(page.getByRole("button", { name: "Talk", exact: true })).toBeVisible();
     await act(() => onCaption({ window: 0, start: 0, end: 12, text: "Entropy always increases." }));
     await expect.element(page.getByText(/Entropy always increases\./)).toBeVisible();
+    const directory = import.meta.env.VITE_SCIENT_RECORDINGS_SCREENSHOTS;
+    if (directory) {
+      await page.viewport(900, 560);
+      await page.screenshot({ path: `${directory}/record-live.png` });
+      document.documentElement.classList.add("dark");
+      await page.screenshot({ path: `${directory}/record-live-dark.png` });
+      document.documentElement.classList.remove("dark");
+    }
     await page.getByRole("button", { name: "Talk", exact: true }).click();
-    await expect.element(page.getByText(/Paused · Talking/)).toBeVisible();
     expect(mocks.setPaused).toHaveBeenLastCalledWith(true);
     await expect.element(page.getByRole("button", { name: "Lesson answer" })).toBeVisible();
     await page.getByRole("button", { name: "End and resume" }).click();
@@ -219,8 +260,6 @@ it("shows live captions, pauses the lesson while you talk, and opens the lesson 
     await page.getByRole("button", { name: "Lesson answer" }).click();
     await expect.element(page.getByText("The conversation stopped.")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
-    const directory = import.meta.env.VITE_SCIENT_RECORDINGS_SCREENSHOTS;
-    if (directory) await page.screenshot({ path: `${directory}/record-lesson.png` });
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await vi.waitFor(() =>
       expect(mocks.navigate).toHaveBeenCalledWith({

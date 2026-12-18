@@ -1,5 +1,6 @@
 import type {
   ModelSelection,
+  RecordingEngineSelection,
   RecordingSessionCommand,
   RecordingSessionResult,
   RecordingSessionType,
@@ -226,8 +227,25 @@ type Commands = {
   "capture-talk": { id: string; sdpOffer: string; response: { sdpAnswer: string } };
   "capture-finish": {
     id: string;
-    lesson?: { language: string; sessionType?: RecordingSessionType };
+    lesson?: {
+      language: string;
+      sessionType?: RecordingSessionType;
+      title?: string;
+      prefer?: RecordingEngineSelection;
+    };
     response: { source?: string; transcription?: "started" | "queued" | "unavailable" };
+  };
+  "capture-discard": { id: string; response: object };
+  /** Transcribes with the saved settings; several wait their turn. */
+  "start-default": {
+    sources: readonly string[];
+    language?: string;
+    sessionType?: RecordingSessionType;
+    prefer?: RecordingEngineSelection;
+    /** Chosen for this transcription only, as for Transcribe again. */
+    engine?: RecordingEngineSelection;
+    previousId?: string;
+    response: { transcription: "started" | "queued" };
   };
   "media-register": {
     source: string;
@@ -238,6 +256,7 @@ type Commands = {
   "recording-rename": { source: string; title: string; response: { media: RecordingSource[] } };
   "recording-trash": { source: string; response: { trashed: true } };
   pause: { id: string; response: RecordingStatus };
+  cancel: { id: string; response: RecordingStatus };
   list: { includeCreated: true; query?: string; source?: string; response: RecordingStatus[] };
   status: { id: string; response: RecordingStatus };
   revision: {
@@ -297,8 +316,31 @@ async function postTranscription(
     body: JSON.stringify(body),
     ...(signal ? { signal } : {}),
   });
-  if (!response.ok) throw new Error(`Transcription request failed (${response.status}).`);
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => undefined);
+    const detail =
+      typeof body === "object" && body !== null
+        ? (body as { code?: unknown; message?: unknown })
+        : {};
+    throw new TranscriptionRequestError(
+      response.status,
+      typeof detail.code === "string" ? detail.code : undefined,
+      typeof detail.message === "string" ? detail.message : undefined,
+    );
+  }
   return response.json();
+}
+
+/** A refused transcription request, with the server's reason when it gave one. */
+export class TranscriptionRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    readonly detail: string | undefined,
+  ) {
+    // The status stays in the message: callers tell a refusal (4xx) from a failure by it.
+    super(`Transcription request failed (${status}).`);
+  }
 }
 
 export type LessonCaptionEngine =

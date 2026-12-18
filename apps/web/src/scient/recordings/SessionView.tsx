@@ -19,6 +19,8 @@ import {
   type RecordingStatus,
 } from "../../rpc/transcription";
 import { RecordingSelect } from "./RecordingSelect";
+import { TranscribeAgainMenu } from "./TranscribeAgainMenu";
+import { TranscriptionStatus } from "./TranscriptionStatus";
 import { SessionMaterial } from "./SessionMaterial";
 import { SessionNotes } from "./SessionNotes";
 import { SessionTimeline, type SessionPosition } from "./SessionTimeline";
@@ -48,10 +50,13 @@ export function SessionView({
   onRevealComposer,
   citation,
   onOpenPart,
+  queued,
 }: {
   project: Project;
   session: RecordingSession;
   revisions: readonly RecordingStatus[];
+  /** Recordings waiting their turn to be transcribed. */
+  queued?: ReadonlySet<string>;
   onChange: () => void;
   onBack: () => void;
   threadRef?: ScopedThreadRef;
@@ -251,7 +256,8 @@ export function SessionView({
               <>
                 <h1 className="break-words text-base font-medium">{current.title}</h1>
                 <p className="text-xs text-muted-foreground">
-                  {project.title} · {gt`${{ count: current.parts.length }} parts`}
+                  {project.title}
+                  {current.parts.length > 1 && ` · ${gt`${{ count: current.parts.length }} parts`}`}
                 </p>
               </>
             )}
@@ -292,6 +298,20 @@ export function SessionView({
                 </MenuTrigger>
                 <MenuPopup>
                   <MenuItem onClick={() => setRename(current.title)}>{gt`Rename`}</MenuItem>
+                  {current.parts.length === 1 &&
+                    current.parts[0] &&
+                    !current.parts[0].transcriptOnly && (
+                      <TranscribeAgainMenu
+                        project={project.workspaceRoot}
+                        source={current.parts[0].source}
+                        previousId={
+                          revisions.find(({ job }) => job.source === current.parts[0]!.source)?.job
+                            .id
+                        }
+                        sessionType={current.type}
+                        onStarted={onChange}
+                      />
+                    )}
                   {current.parts.length > 1 && (
                     <MenuItem onClick={() => void apply({ kind: "split" })}>
                       {gt`Split into sessions`}
@@ -309,6 +329,18 @@ export function SessionView({
           <p role="status" className="text-sm text-muted-foreground">
             {error}
           </p>
+        )}
+        {!readOnly && (
+          <TranscriptionStatus
+            project={project.workspaceRoot}
+            parts={current.parts.map(({ source }) => ({
+              source,
+              latest: revisions.find(({ job }) => job.source === source),
+            }))}
+            queued={current.parts.some(({ source }) => queued?.has(source))}
+            sessionType={current.type}
+            onChange={onChange}
+          />
         )}
         <SessionTimeline
           project={project}
@@ -567,7 +599,7 @@ export function SessionView({
                 {transcript.isError
                   ? gt`Could not load the transcript.`
                   : transcript.data
-                    ? gt`No transcript yet.`
+                    ? null
                     : gt`Loading transcript…`}
               </p>
             )}

@@ -7,7 +7,7 @@ import { MiddleTruncate } from "../../components/ui/middle-truncate";
 import { RecordingPlayer } from "./RecordingPlayer";
 import { useRecordingTitle } from "./recordingTitle";
 import type { Project } from "./recordingTypes";
-import { TranscribeDialog } from "./TranscribeDialog";
+import { TranscriptionStatus } from "./TranscriptionStatus";
 import { useRecordingMediaUrl } from "./useRecordingMediaUrl";
 
 /** A recording added to Scient that has no transcript yet: play it, or transcribe it. */
@@ -35,23 +35,9 @@ export function RecordingFileView({
   const resume = useRef<{ time: number; play: boolean }>(undefined);
   const [time, setTime] = useState(0);
   const [theater, setTheater] = useState(false);
-  const [transcribe, setTranscribe] = useState(false);
   const video = /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(source);
   return (
     <div className="@container/recording flex h-full min-h-0 flex-col overflow-auto scrollbar-gutter-both">
-      {transcribe && (
-        <TranscribeDialog
-          project={project.workspaceRoot}
-          projectTitle={project.title}
-          source={source}
-          title={recordingTitle(source, title)}
-          onClose={() => setTranscribe(false)}
-          onStart={() => {
-            setTranscribe(false);
-            onStart();
-          }}
-        />
-      )}
       <header
         className={
           video
@@ -80,9 +66,6 @@ export function RecordingFileView({
               : ""}
           </p>
         </div>
-        <Button size="sm" onClick={() => setTranscribe(true)}>
-          {gt`Transcribe…`}
-        </Button>
       </header>
       <div className={`shrink-0 ${video ? "" : "mx-auto w-full max-w-3xl px-4 pt-4"}`}>
         {mediaQuery.data && (
@@ -115,6 +98,14 @@ export function RecordingFileView({
             {gt`Could not open the recording`}
           </p>
         )}
+        <div className="pt-3">
+          <TranscriptionStatus
+            project={project.workspaceRoot}
+            parts={[{ source, latest: undefined }]}
+            queued={false}
+            onChange={onStart}
+          />
+        </div>
       </div>
     </div>
   );

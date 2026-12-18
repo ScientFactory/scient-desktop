@@ -39,7 +39,6 @@ import {
   ClapperboardIcon,
   EllipsisIcon,
   FileAudioIcon,
-  FileTextIcon,
   FolderSearchIcon,
   PlusIcon,
   SearchIcon,
@@ -51,7 +50,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { languageLabel } from "../../lib/languageLabel";
 import { RecordingSelect } from "./RecordingSelect";
 import { copyRecording } from "./copyRecording";
-import { TranscribeDialog } from "./TranscribeDialog";
+import { startTranscription } from "./startTranscription";
+import { toastManager } from "../../components/ui/toast";
 import {
   RecordingInfo,
   RecordingMenuItems,
@@ -136,6 +136,8 @@ function RecordingRowEnd({
   );
 }
 
+const TRANSCRIPT_FILE = /\.(srt|vtt|ass|ssa|docx)$/i;
+
 /** A click on a row's own control (checkbox, button, menu, name field) is not a click to open it. */
 const fromControl = (event: React.MouseEvent) =>
   event.target instanceof Element &&
@@ -188,25 +190,6 @@ export function RecordingsPage({
   const newThread = useNewThreadHandler();
   const opening = useRef(false);
   const [openError, setOpenError] = useState(false);
-  const [transcribe, setTranscribe] = useState<{
-    project: Project;
-    source: string;
-    previousId?: string;
-    batchSources?: readonly string[];
-    otherBatches?: readonly { project: Project; sources: readonly string[] }[];
-  }>();
-  // Recordings chosen across projects are transcribed with one set of choices.
-  const transcribeAll = (groups: readonly { project: Project; sources: readonly string[] }[]) => {
-    const [first, ...others] = groups.filter(({ sources }) => sources.length);
-    if (!first) return;
-    const total = groups.reduce((sum, { sources }) => sum + sources.length, 0);
-    setTranscribe({
-      project: first.project,
-      source: first.sources[0]!,
-      ...(total > 1 ? { batchSources: first.sources } : {}),
-      ...(others.length ? { otherBatches: others } : {}),
-    });
-  };
   const [jobActionPending, setJobActionPending] = useState(false);
   const [jobActionError, setJobActionError] = useState(false);
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
@@ -327,6 +310,15 @@ export function RecordingsPage({
     if (!path) fail("Transcript file could not be copied");
     return resolveWorkspaceFilePath(path, project.workspaceRoot);
   };
+  /** One picker for everything: transcripts are imported, audio and video transcribed. */
+  const addFiles = (files: readonly File[]) => {
+    const transcript = files.find((file) => TRANSCRIPT_FILE.test(file.name));
+    if (transcript) {
+      setTranscriptMatch(undefined);
+      setTranscriptFile(transcript);
+    }
+    void add(files.filter((file) => !TRANSCRIPT_FILE.test(file.name)));
+  };
   const add = async (files: readonly File[], target = destination) => {
     if (!canAdd || !files.length || adding) return;
     if (!target) {
@@ -379,12 +371,7 @@ export function RecordingsPage({
           ];
           const added = registered.flatMap(({ media }) => media.map(({ source }) => source));
           if (!added.length) fail("Recording registration failed");
-          if (added.length <= 20)
-            setTranscribe({
-              project: target,
-              source: added[0]!,
-              ...(added.length > 1 ? { batchSources: added } : {}),
-            });
+          void transcribeAll([{ project: target, sources: added }]);
         } catch {
           setAddError(true);
         }
@@ -397,6 +384,37 @@ export function RecordingsPage({
   };
   const [refresh, setRefresh] = useState(0);
   const refreshList = () => setRefresh((current) => current + 1);
+  /** Transcribes with the saved settings; several recordings wait their turn. */
+  const transcribeAll = async (
+    groups: readonly { project: Project; sources: readonly string[] }[],
+    previousId?: string,
+  ) => {
+    try {
+      for (const { project, sources } of groups) {
+        for (let offset = 0; offset < sources.length; offset += 20) {
+          const outcome = await startTranscription(
+            project.workspaceRoot,
+            sources.slice(offset, offset + 20),
+            previousId ? { previousId } : {},
+          );
+          if (outcome === "no-engine") {
+            toastManager.add({
+              type: "info",
+              title: gt`Open a recording to choose how to transcribe`,
+            });
+            return;
+          }
+        }
+      }
+    } catch {
+      toastManager.add({ type: "error", title: gt`Could not start the transcription` });
+    } finally {
+      setSelection(new Set());
+      refreshList();
+    }
+  };
+  const transcribeOne = (project: Project, source: string, previousId?: string) =>
+    void transcribeAll([{ project, sources: [source] }], previousId);
   const runJobAction = async (recording: Recording, mode: "pause" | "resume") => {
     const current = recording.revisions[0]!;
     setJobActionPending(true);
@@ -561,7 +579,11 @@ export function RecordingsPage({
         try {
           if (!session && !match && sessionProjects.has(project.id)) {
             const result = await transcriptionCommand("session", project.workspaceRoot, {
-              command: { kind: "ensure", source },
+              command: {
+                kind: "ensure",
+                source,
+                title: recordingTitle(source, titles.get(`${project.id}/${source}`)),
+              },
             });
             session = result.session;
             refreshList();
@@ -623,8 +645,15 @@ export function RecordingsPage({
     );
   };
 
+  // A recording just saved may have no transcript yet; its page opens all the same.
   const sourceRecording =
-    lockedProject && openSource ? grouped.get(`${lockedProject}/${openSource}`) : undefined;
+    lockedProject && openSource
+      ? (grouped.get(`${lockedProject}/${openSource}`) ??
+        (() => {
+          const file = added.find(({ key }) => key === `${lockedProject}/${openSource}`);
+          return file ? { project: file.project, revisions: [] } : undefined;
+        })())
+      : undefined;
   const openRedirect = useEffectEvent((recording: Recording & { source: string }) =>
     openRecording(recording, undefined, true),
   );
@@ -872,7 +901,7 @@ export function RecordingsPage({
         event.preventDefault();
         event.stopPropagation();
         setDragging(false);
-        void add([...event.dataTransfer.files]);
+        addFiles([...event.dataTransfer.files]);
       }}
     >
       {finding ? (
@@ -881,9 +910,7 @@ export function RecordingsPage({
           onBack={() => setFinding(false)}
           onAdded={(added) => {
             setFinding(false);
-            refreshList();
-            if (added.reduce((sum, { sources }) => sum + sources.length, 0) <= 20)
-              transcribeAll(added);
+            void transcribeAll(added);
           }}
         />
       ) : (
@@ -941,15 +968,11 @@ export function RecordingsPage({
                 <MenuPopup align="end" className="w-max">
                   <MenuItem disabled={!canAdd || adding} onClick={() => picker.current?.click()}>
                     <FileAudioIcon aria-hidden />
-                    {gt`Audio or video files…`}
+                    {gt`Files…`}
                   </MenuItem>
                   <MenuItem disabled={!available} onClick={() => setFinding(true)}>
                     <FolderSearchIcon aria-hidden />
                     {gt`From your projects…`}
-                  </MenuItem>
-                  <MenuItem disabled={!canAdd} onClick={() => chooseTranscript()}>
-                    <FileTextIcon aria-hidden />
-                    {gt`Import a transcript…`}
                   </MenuItem>
                 </MenuPopup>
               </Menu>
@@ -968,11 +991,11 @@ export function RecordingsPage({
                 type="file"
                 multiple
                 hidden
-                accept="audio/*,video/*,.mkv,.m4a,.flac,.ogg"
+                accept="audio/*,video/*,.mkv,.m4a,.flac,.ogg,.srt,.vtt,.ass,.ssa,.docx"
                 onChange={(event) => {
                   const files = [...(event.currentTarget.files ?? [])];
                   event.currentTarget.value = "";
-                  void add(files);
+                  addFiles(files);
                 }}
               />
             </div>
@@ -1288,9 +1311,9 @@ export function RecordingsPage({
                   },
                   {
                     id: "transcribe",
-                    label: gt`Transcribe…`,
+                    label: gt`Transcribe`,
                     disabled: queued,
-                    run: () => setTranscribe({ project, source }),
+                    run: () => transcribeOne(project, source),
                   },
                   {
                     id: "import",
@@ -1375,7 +1398,7 @@ export function RecordingsPage({
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => setTranscribe({ project, source })}
+                          onClick={() => transcribeOne(project, source)}
                         >
                           {gt`Transcribe`}
                         </Button>
@@ -1411,7 +1434,7 @@ export function RecordingsPage({
                       {
                         id: "again",
                         label: gt`Transcribe again`,
-                        run: () => setTranscribe({ project, source, previousId: job.id }),
+                        run: () => transcribeOne(project, source, job.id),
                       },
                     ]
                   : []),
@@ -1433,9 +1456,6 @@ export function RecordingsPage({
                 "flex min-w-0 flex-1 items-center gap-3 rounded-lg py-2 text-start outline-none";
               const content = (
                 <>
-                  <span className="grid size-9 shrink-0 place-items-center text-muted-foreground">
-                    <MediaIcon className="size-4" />
-                  </span>
                   <span className="min-w-0 flex-1 space-y-1">
                     <span className="block text-sm font-medium">
                       {renaming === key ? (
@@ -1482,21 +1502,33 @@ export function RecordingsPage({
               return (
                 <div
                   data-recording={key}
-                  className="flex min-h-14 cursor-pointer items-center gap-2 rounded-lg px-2 hover:bg-accent/60 has-focus-visible:bg-accent/60"
+                  className="group/recording flex min-h-14 cursor-pointer items-center gap-3 rounded-lg px-2 hover:bg-accent/60 has-focus-visible:bg-accent/60"
                   onClick={(event) => {
                     if (renaming !== key && !fromControl(event))
                       void openRecording({ ...recording, source });
                   }}
                   onContextMenu={(event) => void showRecordingMenu(event, actions)}
                 >
-                  {sessionProjects.has(project.id) && (
-                    <Checkbox
-                      aria-label={gt`Select ${{ recording: title }}`}
-                      checked={selection.has(key)}
-                      disabled={working || (!selection.has(key) && selection.size >= 20)}
-                      onCheckedChange={(checked) => toggleSelection(key, checked === true)}
+                  {/* Every row selects the same way: the checkbox takes the icon's place. */}
+                  <span
+                    data-row-control
+                    className="relative grid size-9 shrink-0 place-items-center text-muted-foreground"
+                  >
+                    <MediaIcon
+                      aria-hidden
+                      className={`size-4 ${sessionProjects.has(project.id) ? "group-hover/recording:opacity-0 group-focus-within/recording:opacity-0 group-has-[[aria-checked=true]]/recording:opacity-0 pointer-coarse:opacity-0" : ""}`}
                     />
-                  )}
+                    {sessionProjects.has(project.id) && (
+                      <span className="absolute inset-0 grid place-items-center opacity-0 group-hover/recording:opacity-100 group-focus-within/recording:opacity-100 has-[[aria-checked=true]]:opacity-100 pointer-coarse:opacity-100">
+                        <Checkbox
+                          aria-label={gt`Select ${{ recording: title }}`}
+                          checked={selection.has(key)}
+                          disabled={working || (!selection.has(key) && selection.size >= 20)}
+                          onCheckedChange={(checked) => toggleSelection(key, checked === true)}
+                        />
+                      </span>
+                    )}
+                  </span>
                   {renaming === key ? (
                     <div className={opener}>{content}</div>
                   ) : (
@@ -1549,7 +1581,7 @@ export function RecordingsPage({
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => setTranscribe({ project, source, previousId: job.id })}
+                      onClick={() => transcribeOne(project, source, job.id)}
                     >
                       {gt`Try again`}
                     </Button>
@@ -1588,7 +1620,7 @@ export function RecordingsPage({
                   size="sm"
                   aria-label={gt`Transcribe selected`}
                   onClick={() =>
-                    transcribeAll(
+                    void transcribeAll(
                       [...new Set(selectedFiles.map(({ project }) => project))].map((project) => ({
                         project,
                         sources: selectedFiles
@@ -1604,42 +1636,6 @@ export function RecordingsPage({
             </SelectionBar>
           )}
         </>
-      )}
-      {transcribe && (
-        <TranscribeDialog
-          key={transcribe.source}
-          project={transcribe.project.workspaceRoot}
-          {...(transcribe.otherBatches ? {} : { projectTitle: transcribe.project.title })}
-          source={transcribe.source}
-          title={
-            transcribe.batchSources
-              ? gt`${{
-                  count:
-                    transcribe.batchSources.length +
-                    (transcribe.otherBatches ?? []).reduce(
-                      (sum, { sources }) => sum + sources.length,
-                      0,
-                    ),
-                }} recordings`
-              : fileName(transcribe.source)
-          }
-          {...(transcribe.batchSources ? { batchSources: transcribe.batchSources } : {})}
-          {...(transcribe.otherBatches
-            ? {
-                otherBatches: transcribe.otherBatches.map(({ project, sources }) => ({
-                  project: project.workspaceRoot,
-                  sources,
-                })),
-              }
-            : {})}
-          {...(transcribe.previousId ? { previousId: transcribe.previousId } : {})}
-          onClose={() => setTranscribe(undefined)}
-          onStart={() => {
-            setTranscribe(undefined);
-            setSelection(new Set());
-            refreshList();
-          }}
-        />
       )}
     </WorkspacePageContainer>
   );

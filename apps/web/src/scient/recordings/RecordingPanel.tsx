@@ -56,6 +56,7 @@ export default function RecordingPanel({
         file,
         title: file?.title,
         duration: file?.duration,
+        queued: new Set(files.media.flatMap((item) => (item.queued ? [item.source] : []))),
       };
     },
     3000,
@@ -92,6 +93,7 @@ export default function RecordingPanel({
         onBack={back}
         onChange={() => setRefresh((value) => value + 1)}
         onOpenPart={setOpenPart}
+        queued={list.data.queued}
       />
     );
   }

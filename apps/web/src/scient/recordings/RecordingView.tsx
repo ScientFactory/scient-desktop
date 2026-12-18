@@ -41,7 +41,7 @@ import { RecordingPlayer } from "./RecordingPlayer";
 import { RecordingSelect } from "./RecordingSelect";
 import { recordingTime, segmentDirection, transcriptParagraphs } from "./recordingPresentation";
 import { fileName, type Recording } from "./recordingTypes";
-import { TranscribeDialog } from "./TranscribeDialog";
+import { TranscribeAgainMenu } from "./TranscribeAgainMenu";
 import { useRecordingMediaUrl } from "./useRecordingMediaUrl";
 import { useSpeakerLabel } from "./useSpeakerLabel";
 import { useRecordingRead } from "./useRecordingRead";
@@ -129,7 +129,6 @@ export function RecordingView({
     5000,
   );
   const [notesOpen, setNotesOpen] = useState(false);
-  const [rerun, setRerun] = useState(false);
   const [raw, setRaw] = useState(false);
   const [theater, setTheater] = useState(false);
   const [clipEnd, setClipEnd] = useState<number>();
@@ -314,20 +313,6 @@ export function RecordingView({
         }
       }}
     >
-      {rerun && (
-        <TranscribeDialog
-          project={project.workspaceRoot}
-          projectTitle={project.title}
-          source={current.job.source}
-          title={fileName(current.job.source)}
-          previousId={current.job.id}
-          onClose={() => setRerun(false)}
-          onStart={() => {
-            setRerun(false);
-            onChange();
-          }}
-        />
-      )}
       {/* Audio reads as one centered column with room above it; video keeps a full-width bar. */}
       <header
         className={
@@ -414,7 +399,12 @@ export function RecordingView({
             </MenuItem>
             <MenuSeparator />
             {playable && (
-              <MenuItem onClick={() => setRerun(true)}>{gt`Transcribe again…`}</MenuItem>
+              <TranscribeAgainMenu
+                project={project.workspaceRoot}
+                source={current.job.source}
+                previousId={current.job.id}
+                onStarted={onChange}
+              />
             )}
             <MenuItem onClick={() => setDetailsOpen(true)}>{gt`Recording details`}</MenuItem>
           </MenuPopup>

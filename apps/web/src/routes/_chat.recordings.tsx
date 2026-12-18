@@ -2,6 +2,8 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 
 import { SidebarInset } from "../components/ui/sidebar";
 import { RecordingsPage } from "../scient/recordings/RecordingsPage";
+import { LiveSessionView } from "../scient/recordings/LiveSessionView";
+import { useCaptureUi } from "../scient/recordings/recordingCaptureStore";
 import { SessionView } from "../scient/recordings/SessionView";
 import { useRecordingRead } from "../scient/recordings/useRecordingRead";
 import { transcriptionCommand } from "../rpc/transcription";
@@ -40,10 +42,16 @@ export const Route = createFileRoute("/_chat/recordings")({
 
 function RecordingsRoute() {
   const { project, source, fromThread, context, part, time } = Route.useSearch();
+  // A session being recorded shows its own page until it is saved or the person leaves it.
+  const live = useCaptureUi(
+    (state) => state.onPage && (state.status !== "idle" || state.error !== undefined),
+  );
   return (
     // The page has no header band, so its first row keeps clear of window buttons at the end edge.
     <SidebarInset className="h-dvh min-w-0 window-controls-end:me-(--workspace-native-controls-inset)">
-      {project && context ? (
+      {live ? (
+        <LiveSessionView />
+      ) : project && context ? (
         <SessionCitation
           key={JSON.stringify([project, context, part, time])}
           projectId={project}
