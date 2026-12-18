@@ -16,6 +16,7 @@ import { useRouterState } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { createRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -405,12 +406,12 @@ const pullRequest = {
   },
 } as unknown as PullRequestDetailView;
 
-function PrComposer() {
+function PrComposer({ detail = pullRequest }: { detail?: PullRequestDetailView }) {
   return (
     <PullRequestComposer
       environmentId={PRIMARY}
-      reference={pullRequest}
-      detail={pullRequest}
+      reference={detail}
+      detail={detail}
       shownHeadSha={undefined}
       actionPending={false}
       onCommentAction={async () => ({ commentPosted: false })}
@@ -639,4 +640,75 @@ it("copies each Retry's text on its own, and keeps text the clipboard refused on
   await pressInSettings("Copy");
   await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("for the first issue"));
   writeText.mockRestore();
+});
+
+/** Another window's document, which the app draws a popped-out thread into. */
+function popoutWindow() {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const popout = frame.contentDocument;
+  if (!popout) throw new Error("The pop-out window has no document");
+  return { document: popout, [Symbol.dispose]: () => frame.remove() };
+}
+
+/**
+ * Presses a button in the pop-out window. The main window's Settings cannot cover another window,
+ * but this one sits in the main document under the modal's backdrop, so the press is the DOM's.
+ */
+async function pressInPopout(popout: Document, name: string) {
+  const button = () => popout.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+  await vi.waitFor(() => expect(button()).not.toBeNull());
+  await act(() => button()?.click());
+}
+
+it("lets a pop-out window's × dismiss its sign-in failure while Settings is open in the main window", async () => {
+  chooseChatGpt();
+  using popout = popoutWindow();
+  await using screen = await render(
+    <ChatLayout>{() => createPortal(<IssueComposer />, popout.document.body)}</ChatLayout>,
+  );
+  await pressInPopout(popout.document, "Start voice input");
+  await vi.waitFor(() => expect(mocks.streaming).not.toBeNull());
+  mocks.streaming?.feed(new Float32Array(16_000).fill(0.1));
+  await act(() => setProviders([codex("unauthenticated")]));
+  await pressInPopout(popout.document, "Stop voice input");
+  await vi.waitFor(() =>
+    expect(popout.document.body.textContent).toContain("Transcription failed"),
+  );
+
+  await act(() => screen.router?.navigate({ to: "/settings/providers" }));
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await pressInPopout(popout.document, "Dismiss voice input error");
+  await vi.waitFor(() =>
+    expect(popout.document.body.textContent).not.toContain("Transcription failed"),
+  );
+});
+
+it("keeps a standalone pull request page's recording through Settings, so reopening its composer retries it there", async () => {
+  chooseChatGpt();
+  // Its own pull request, whose comment draft no other test has written.
+  const standalone = { ...pullRequest, number: 2 } as PullRequestDetailView;
+  await using screen = await render(
+    <ChatLayout>
+      {(settingsOpen) =>
+        // With no thread shown, Settings takes the page's place; back from it, the page mounts
+        // again with its composer popup closed.
+        settingsOpen ? null : <PrComposer detail={standalone} />
+      }
+    </ChatLayout>,
+  );
+  const composer = page.getByRole("button", { name: "Comment on pull request" });
+  await composer.click();
+  await dictateSignedOut();
+
+  await signIn(screen.router);
+  await act(() => setProviders([codex("authenticated")]));
+  await act(() => screen.router?.navigate({ to: "/" }));
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+  await composer.click();
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+  await page.getByRole("button", { name: "Retry transcription" }).first().click();
+
+  await expect.element(page.getByLabelText("Comment on this pull request")).toHaveValue("dictated");
+  expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
 });

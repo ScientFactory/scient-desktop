@@ -1,6 +1,5 @@
 import { useGT, useMessages } from "gt-react";
-// SCIENT-FORK:START — a recording held for a sign-in, and Retries that went to the clipboard.
-import { useLayoutEffect, useRef } from "react";
+// SCIENT-FORK:START — Retries that went to the clipboard.
 import { CopiedTranscriptPill } from "../../scient/voice/CopiedTranscriptPill";
 // SCIENT-FORK:END
 import { cn } from "~/lib/utils";
@@ -9,10 +8,6 @@ import { textDirection } from "~/textDirection";
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
   IDLE_VOICE_STATE,
-  // SCIENT-FORK:START
-  holdVoiceInputForSignIn,
-  releaseVoiceInputSignInHolds,
-  // SCIENT-FORK:END
   useRetainedVoiceInputSession,
   useVoiceInputSessionSnapshot,
   useVoiceOwnerPresented,
@@ -42,18 +37,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
     hidden || presented || !session ? IDLE_VOICE_STATE : state,
     () => session?.cancel(),
   );
-  // SCIENT-FORK:START — while Settings covers the window, a recording kept for a sign-in stays,
-  // whatever Settings closes behind it; back from Settings it is the person's again. The window's
-  // own indicator is hidden while Settings is open; the one inside Settings never is. A layout
-  // effect, so the hold is in place before the editors Settings closes release their recordings.
-  const wasHidden = useRef(hidden);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds a sign-in recording while Settings covers the window
-  useLayoutEffect(() => {
-    if (!wasHidden.current && hidden) holdVoiceInputForSignIn();
-    if (wasHidden.current && !hidden) releaseVoiceInputSignInHolds();
-    wasHidden.current = hidden;
-  }, [hidden]);
-  // A recording on screen or under way keeps its own pill; copies wait behind it.
+  // SCIENT-FORK:START — a recording on screen or under way keeps its own pill; copies wait behind it.
   if (
     !hidden &&
     session &&
@@ -139,9 +123,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             }
             errorCode={state.errorCode}
             onRetry={() => void session.start(target)}
-            // SCIENT-FORK:START — the person's own ×, even while Sign in holds the recording.
-            onDismiss={() => session.scientDismiss()}
-            // SCIENT-FORK:END
+            onDismiss={() => session.cancel()}
           />
         ) : recording ? (
           <SharedTooltipTrigger

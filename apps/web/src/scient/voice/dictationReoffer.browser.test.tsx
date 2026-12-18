@@ -670,35 +670,60 @@ it("keeps a comment field's recording for a ChatGPT sign-in, with Retry and Sign
   await signInThenRetry(screen.router);
 });
 
-it("releases a comment field's recording with the field, so the top pill never offers a Retry without a draft", async () => {
+it("keeps a comment field's sign-in recording when the field closes: the top pill's Retry copies its text, and × dismisses", async () => {
   choose({ kind: "chatgpt", environmentId: PRIMARY });
   setProviders([codex("unknown")]);
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const indicator = (
+    <>
+      <GlobalVoiceInputIndicator />
+      <DictationOffer />
+    </>
+  );
   await using screen = await render(
     <>
       <CommentField />
-      <GlobalVoiceInputIndicator />
-      <DictationOffer />
+      {indicator}
     </>,
   );
   await page.getByRole("button", { name: "Start voice input" }).click();
   await failForSignIn();
 
   // The field closes (its form is dismissed, or another thread is opened). The indicator stays
-  // mounted, as it does at the app's root.
+  // mounted, as it does at the app's root, and keeps the recording until the person says.
   await screen.rerender(
     <>
       {null}
-      <GlobalVoiceInputIndicator />
-      <DictationOffer />
+      {indicator}
     </>,
   );
-  await expect.element(page.getByText("Transcription failed")).not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("button", { name: "Retry transcription" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+  await act(() => setProviders([codex("authenticated")]));
+  await page.getByRole("button", { name: "Retry transcription" }).click();
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("dictated"));
+  expect(mocks.draft).toBe("");
   await expect
     .element(page.getByText("This draft is no longer available."))
     .not.toBeInTheDocument();
+
+  // A second failure from a field that has closed: × is the person's choice and releases it.
+  await screen.rerender(
+    <>
+      <CommentField />
+      {indicator}
+    </>,
+  );
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await failForSignIn();
+  await screen.rerender(
+    <>
+      {null}
+      {indicator}
+    </>,
+  );
+  await page.getByRole("button", { name: "Dismiss voice input error" }).click();
+  await expect.element(page.getByText("Transcription failed")).not.toBeInTheDocument();
+  writeText.mockRestore();
 });
 
 it("retries the composer's kept recording from the top pill while the composer is away, into its stored draft", async () => {

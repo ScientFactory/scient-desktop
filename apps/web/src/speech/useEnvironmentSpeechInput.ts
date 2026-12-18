@@ -476,7 +476,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     closeOffer();
     // SCIENT-FORK:END
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
-    else if (session?.ownerKey === input.ownerKey) session.cancel();
+    // SCIENT-FORK:START — a recording waiting for a sign-in stays until the person dismisses it.
+    else if (session?.ownerKey === input.ownerKey && !session.scientKeptForSignIn())
+      session.cancel();
+    // SCIENT-FORK:END
   }, [input.ownerKey, input.disabled, session]);
 
   const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {

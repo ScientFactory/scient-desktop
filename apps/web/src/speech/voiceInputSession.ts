@@ -193,8 +193,6 @@ export class VoiceInputSession {
   private readonly scientPlatform: ReturnType<typeof createScientDictationPlatform> | null;
   /** What the last press was for, read at once: its recording never looks at the editor again. */
   private pressedScient: ScientDictationContext | null = null;
-  /** Settings is open over the window and can close the editor; until it closes, nothing releases this recording. */
-  private signInHold = false;
   private nextCopyId = 0;
   // SCIENT-FORK:END
 
@@ -445,7 +443,6 @@ export class VoiceInputSession {
         )
           state = { ...state, errorAction: "settings" };
         if (!this.target?.attachRecording) this.analytics.observe(state);
-        if (state.phase !== "error") this.signInHold = false;
         // SCIENT-FORK:END
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
@@ -571,9 +568,6 @@ export class VoiceInputSession {
   }
 
   cancel(): void {
-    // SCIENT-FORK:START
-    if (this.signInHold) return;
-    // SCIENT-FORK:END
     this.pendingSubmission = null;
     // SCIENT-FORK:START
     this.retireUnclaimedRetry();
@@ -593,7 +587,7 @@ export class VoiceInputSession {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
     // SCIENT-FORK:START
-    if (this.signInHold) return;
+    if (this.scientKeptForSignIn()) return;
     // SCIENT-FORK:END
     this.pendingSubmission = null;
     // SCIENT-FORK:START
@@ -619,20 +613,15 @@ export class VoiceInputSession {
     return this.scientPlatform?.signInPending(providers) ?? false;
   }
 
-  /** Holds a recording kept for a ChatGPT sign-in while Settings is open over the window. */
-  holdForSignIn(): void {
-    if (this.controller.currentState.phase === "error" && this.scientPlatform?.signInNeeded())
-      this.signInHold = true;
-  }
-
-  releaseSignInHold(): void {
-    this.signInHold = false;
-  }
-
-  /** The top pill's ×, which is the person's own choice even while Sign in holds the recording. */
-  scientDismiss(): void {
-    this.signInHold = false;
-    this.cancel();
+  /**
+   * A recording that failed for a ChatGPT sign-in. Only the person's dismissal (× or Esc) or a
+   * Retry ends it: an editor that closes, unmounts or turns inactive leaves it in place.
+   */
+  scientKeptForSignIn(): boolean {
+    return (
+      this.controller.currentState.phase === "error" &&
+      (this.scientPlatform?.signInNeeded() ?? false)
+    );
   }
 
   /** Copies a Retry's text again, from a click, after the clipboard refused it. */
@@ -948,19 +937,11 @@ export type ScientCopy = {
   readonly copied: boolean;
 };
 
-/**
- * Settings, opened over the window, can close the editor behind it: a comment popup, a page, a
- * citation in a thread moved to the background. Until Settings closes, nothing those editors do
- * releases a recording kept for a sign-in. Taken once Settings opens, so a navigation that never
- * gets there holds nothing.
- */
-export function holdVoiceInputForSignIn(): void {
-  for (const session of sessions.keys()) session.holdForSignIn();
-}
-
-/** Back from Settings, a held recording is the person's again to retry or dismiss. */
-export function releaseVoiceInputSignInHolds(): void {
-  for (const session of sessions.keys()) session.releaseSignInHold();
+/** Whether `ownerKey`'s recording failed for a sign-in, which an editor going inactive must keep. */
+export function voiceInputKeptForSignIn(ownerKey: string): boolean {
+  for (const session of sessions.keys())
+    if (session.ownerKey === ownerKey && session.scientKeptForSignIn()) return true;
+  return false;
 }
 
 // SCIENT-FORK:END
