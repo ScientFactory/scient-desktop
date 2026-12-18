@@ -21,7 +21,10 @@ export function ScientVoiceCommentControl({
   onBusyChange,
   onTranscript,
   className,
+  ariaLabel,
 }: {
+  /** Names the mic; citation comments by default. */
+  readonly ariaLabel?: string;
   readonly disabled?: boolean;
   readonly activeProviderInstanceId?: ProviderInstanceId;
   readonly projectId?: ProjectId | null;
@@ -71,7 +74,7 @@ export function ScientVoiceCommentControl({
   if (!engineReady) return null;
   return (
     <ScientVoiceComposerControl
-      ariaLabel={gt`Dictate citation comment`}
+      ariaLabel={ariaLabel ?? gt`Dictate citation comment`}
       {...(className ? { className } : {})}
       disabled={disabled}
       environmentId={environmentId}

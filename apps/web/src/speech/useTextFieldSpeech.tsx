@@ -1,17 +1,20 @@
-import { cn } from "~/lib/utils";
-import { VoiceWaveform } from "~/components/chat/VoiceInputPill";
-import { isElectron } from "~/env";
 import { useAtomValue } from "@effect/atom-react";
+import { useGT } from "gt-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
-  ComposerSpeechButton,
-  ComposerSpeechRecordingPill,
+  ComposerDictationLevel,
+  ComposerDictationLevelPill,
+  ComposerSpeechControls,
 } from "~/components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
+import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useDictationShortcut } from "./useDictationShortcut";
+// SCIENT-FORK: comment fields dictate with the engine chosen in Scient's Transcription settings.
+import { ScientVoiceCommentControl } from "~/scient/voice/ScientVoiceCommentControl";
+import { buildVoiceDraftReplacement } from "~/scient/voice/voiceComposerInsert";
 import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
@@ -36,15 +39,14 @@ export function useTextFieldSpeech(input: {
   });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const speech = useEnvironmentSpeechInput({
-    // SCIENT-FORK: this control draws the microphone level while recording.
-    readsLevel: true,
     environmentId: input.environmentId,
     projectId: input.projectId,
     ownerKey: input.ownerKey,
     label: input.label,
     persistentDraft: input.persistentDraft,
-    disabled: input.disabled || isElectron,
+    disabled: input.disabled,
     offerSetup: false,
+    readsActivity: false,
     readDraft: () => {
       const field = latest.current.textareaRef.current;
       const cursor = field?.selectionStart ?? latest.current.text.length;
@@ -64,15 +66,34 @@ export function useTextFieldSpeech(input: {
     },
   });
   const shortcutLabel = useDictationShortcut({
-    enabled: !isElectron,
     keybindings,
     speech,
-    disabled: input.disabled || isElectron,
+    disabled: input.disabled ?? false,
     terminalOpen: false,
     modelPickerOpen: false,
     targetRef: input.textareaRef,
   });
-  return { ...speech, available: !isElectron && speech.available, shortcutLabel };
+  // SCIENT-FORK:START — what Scient's own dictation control needs to fill this field.
+  const scient = {
+    environmentId: input.environmentId,
+    projectId: input.projectId ?? null,
+    insertTranscript: (transcript: string) => {
+      const field = latest.current.textareaRef.current;
+      const text = buildVoiceDraftReplacement(
+        field?.value ?? latest.current.text,
+        transcript,
+      ).replacement;
+      latest.current.onTextChange(text);
+      window.requestAnimationFrame(() => {
+        const current = latest.current.textareaRef.current;
+        if (!current || !current.isConnected) return;
+        current.focus({ preventScroll: true });
+        current.setSelectionRange(text.length, text.length);
+      });
+    },
+  };
+  return { ...speech, ownerKey: input.ownerKey, shortcutLabel, scient };
+  // SCIENT-FORK:END
 }
 
 export type TextFieldSpeech = ReturnType<typeof useTextFieldSpeech>;
@@ -86,35 +107,23 @@ export function TextFieldSpeechControls({
 }) {
   return (
     <>
-      {speech.preview ? (
-        <p
-          role="status"
-          className="order-first max-h-24 w-full overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5 text-sm break-words whitespace-pre-wrap"
-        >
-          {speech.preview.committed}
-          <span className="text-muted-foreground">{speech.preview.tentative}</span>
-        </p>
+      {/* SCIENT-FORK:START — without T3's destination, the engine chosen in Scient's
+          Transcription settings dictates, on desktop as on the web. */}
+      {!speech.available && speech.state.phase === "idle" ? (
+        <ScientTextFieldDictation speech={speech} disabled={disabled} />
       ) : null}
-      <ComposerSpeechRecordingPill
-        size="compact"
-        state={speech.state}
-        progress={null}
-        level={speech.level}
-        finishShortcutLabel={speech.shortcutLabel}
-        cancelShortcutLabel="Esc"
-        disabled={disabled}
-        onStart={() => void speech.start()}
-        onStop={() => void speech.stop()}
-        onCancel={speech.cancel}
-        onSkipPostProcessing={speech.skipPostProcessing}
-      />
-      {speech.available ? (
-        <ComposerSpeechButton
-          state={speech.state}
+      {/* SCIENT-FORK:END */}
+      {speech.available || speech.state.phase !== "idle" ? (
+        <ComposerSpeechControls
           size="compact"
+          state={speech.state}
           shortcutLabel={speech.shortcutLabel}
           disabled={disabled}
           onStart={() => void speech.start()}
+          onPrewarm={speech.prewarm}
+          onStop={() => void speech.stop()}
+          onCancel={speech.cancel}
+          onSkipPostProcessing={speech.skipPostProcessing}
         />
       ) : null}
       <VoiceInputSetup
@@ -136,16 +145,35 @@ export function TextFieldSpeechControls({
   );
 }
 
-/** Render-prop form for editors that only sometimes have an environment to dictate on. */
-export function SpeechTextField({
-  children,
-  ...input
-}: Parameters<typeof useTextFieldSpeech>[0] & {
-  children: (speech: TextFieldSpeech) => ReactNode;
+// SCIENT-FORK:START — Scient's engines (this computer, ChatGPT, cloud keys) for comment fields.
+function ScientTextFieldDictation({
+  speech,
+  disabled,
+}: {
+  speech: TextFieldSpeech;
+  disabled: boolean;
 }) {
-  return children(useTextFieldSpeech(input));
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  return (
+    <ScientVoiceCommentControl
+      ariaLabel={gt`Dictate comment`}
+      className={busy ? "min-w-0 flex-1" : ""}
+      disabled={disabled}
+      environmentId={speech.scient.environmentId}
+      projectId={speech.scient.projectId}
+      onBusyChange={setBusy}
+      onTranscript={speech.scient.insertTranscript}
+    />
+  );
 }
+// SCIENT-FORK:END
 
+/**
+ * Wraps a dictated textarea. From the start of a recording until its transcript lands, a row of
+ * level bars stands in for an empty field, which keeps its place and height underneath. A field
+ * that already had text stays readable. The compact citation popup puts its level next to Stop.
+ */
 export function TextFieldDictationCover({
   speech,
   inset = "field",
@@ -178,14 +206,24 @@ export function TextFieldDictationCover({
             inset === "field" ? "px-3" : "px-1",
           )}
         >
-          <VoiceWaveform level={speech.level} />
+          <ComposerDictationLevel ownerKey={speech.ownerKey} live={phase === "recording"} />
         </div>
       ) : null}
       {speech && levelFloats ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-1 flex justify-center">
-          <VoiceWaveform level={speech.level} />
+          <ComposerDictationLevelPill ownerKey={speech.ownerKey} live={phase === "recording"} />
         </div>
       ) : null}
     </div>
   );
+}
+
+/** Render-prop form for editors that only sometimes have an environment to dictate on. */
+export function SpeechTextField({
+  children,
+  ...input
+}: Parameters<typeof useTextFieldSpeech>[0] & {
+  children: (speech: TextFieldSpeech) => ReactNode;
+}) {
+  return children(useTextFieldSpeech(input));
 }
