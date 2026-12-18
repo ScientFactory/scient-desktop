@@ -1756,6 +1756,32 @@
       }
     },
     {
+      "case": "sidebar.entry.opened:fallbacks",
+      "name": "sidebar.entry.opened",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "entry": "unknown",
+        "sidebar": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "sidebar.entry.opened:representative",
+      "name": "sidebar.entry.opened",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "entry": "unknown",
+        "sidebar": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "usage.viewed:fallbacks",
       "name": "usage.viewed",
       "privacyLevel": "product",
@@ -4955,6 +4981,32 @@
         "extensionKind": "connector",
         "connectorSource": "unknown",
         "failureClass": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "sidebar.entry.opened:rail",
+      "name": "sidebar.entry.opened",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "entry": "library",
+        "sidebar": "collapsed",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "sidebar.entry.opened:hostile",
+      "name": "sidebar.entry.opened",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "entry": "unknown",
+        "sidebar": "unknown",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

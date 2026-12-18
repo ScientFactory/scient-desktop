@@ -1092,6 +1092,12 @@ export function buildAnalyticsConformanceFixture() {
     }),
   );
   cases.push(
+    fixtureCase("rail", "sidebar.entry.opened", { entry: "library", sidebar: "collapsed" }),
+    fixtureCase("hostile", "sidebar.entry.opened", {
+      entry: "/private/fixture",
+      sidebar: "PRIVATE-CONTENT",
+      label: "PRIVATE CONTENT",
+    }),
     fixtureCase("account-save", "feature.used", {
       feature: "accounts.save",
       surface: "desktop",

@@ -343,6 +343,13 @@ to fixed sections; nested project/provider identifiers and search text never
 leave the client. Global Settings/Usage observations belong to the primary
 environment; panel observations belong to the panel's environment.
 
+`sidebar.entry.opened` is the one click event: a press on a sidebar destination, by a stable key
+(`home`, `library`, `podcasts`, `sessions`, `scheduled_tasks`, `extensions`, `accounts`,
+`code_review`, `cloud`, `settings`, `usage`, `feedback`, `import`), with `sidebar` `expanded` or
+`collapsed`. Labels never leave, so renaming or translating one keeps its key. Several entries
+land on settings pages, so `settings.viewed` alone could not say whether the rail or the Settings
+list led there; actions such as Import and Send feedback had no signal at all.
+
 The view observer reads current visibility after coalesced consent discovery;
 leaving before discovery does not replay the abandoned view. At most 16 view
 observers are retained per connection. These events carry the existing ephemeral

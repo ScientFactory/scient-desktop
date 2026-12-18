@@ -82,6 +82,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "surface.opened",
   "panel.viewed",
   "settings.viewed",
+  "sidebar.entry.opened",
   "usage.viewed",
   "usage.refresh.requested",
   "usage.availability",
@@ -738,6 +739,22 @@ const TOOL_ANSWERS = [
   "code-rejected",
   "limited",
   "failed",
+];
+/** The sidebar's destinations, by stable keys (`viewCategories.ts`'s `SidebarEntry`). */
+const SIDEBAR_ENTRIES = [
+  "home",
+  "library",
+  "podcasts",
+  "sessions",
+  "scheduled_tasks",
+  "extensions",
+  "accounts",
+  "code_review",
+  "cloud",
+  "settings",
+  "usage",
+  "feedback",
+  "import",
 ];
 const TOOL_ACCOUNT_KINDS = ["api_key", "website", "university"];
 const ACCOUNT_KINDS = ["api_key", "website", "university", "database"];
@@ -2775,6 +2792,12 @@ function normalizeEvent(
         ...(typeof property(input, "hasInput") === "boolean"
           ? { hasInput: property(input, "hasInput") as boolean }
           : {}),
+      });
+    case "sidebar.entry.opened":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        entry: closedCategory(property(input, "entry"), SIDEBAR_ENTRIES),
+        sidebar: closedCategory(property(input, "sidebar"), ["expanded", "collapsed"]),
       });
     case "usage.refresh.requested": {
       return event(name, "product", "core", {});
