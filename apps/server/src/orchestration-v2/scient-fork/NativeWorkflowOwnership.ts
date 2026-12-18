@@ -308,9 +308,9 @@ export const releaseRevokedWorkflowTracking = Effect.fn(
     readonly activeChildProviderTurns: Ref.Ref<ReadonlySet<ProviderTurnId>>;
     readonly activeChildSubagents: Ref.Ref<ReadonlyMap<NodeId, ThreadId>>;
     readonly ownedProviderTurns: ProviderEventRoutingState["ownedProviderTurns"];
-    readonly ownedProviderThreadIds?: ProviderEventRoutingState["ownedProviderThreadIds"];
-    readonly pendingBackgroundProviderTurns?: Set<ProviderTurnId>;
-    readonly childSnapshotPendingWork?: Set<ProviderThreadId>;
+    readonly ownedProviderThreadIds: ProviderEventRoutingState["ownedProviderThreadIds"];
+    readonly pendingBackgroundProviderTurns: Set<ProviderTurnId>;
+    readonly childSnapshotPendingWork: Set<ProviderThreadId>;
   },
 ) {
   const { ids, threadIds: revokedThreadIds } = revoked;
@@ -385,22 +385,11 @@ export const releaseRevokedWorkflowTracking = Effect.fn(
       Array.from(current.linkedWorkflowMemberIds).filter((id) => !revokedIds.has(id)),
     ),
   }));
-  if (tracked.pendingBackgroundProviderTurns !== undefined) {
-    for (const id of tracked.pendingBackgroundProviderTurns) {
-      if (!tracked.ownedProviderTurns.has(id)) {
-        tracked.pendingBackgroundProviderTurns.delete(id);
-      }
-    }
+  for (const id of tracked.pendingBackgroundProviderTurns) {
+    if (!tracked.ownedProviderTurns.has(id)) tracked.pendingBackgroundProviderTurns.delete(id);
   }
-  if (
-    tracked.childSnapshotPendingWork !== undefined &&
-    tracked.ownedProviderThreadIds !== undefined
-  ) {
-    // Routing now rejects the moved thread's snapshots, so none would clear its entry.
-    for (const id of tracked.childSnapshotPendingWork) {
-      if (!tracked.ownedProviderThreadIds.has(id)) {
-        tracked.childSnapshotPendingWork.delete(id);
-      }
-    }
+  // Routing now rejects the moved thread's snapshots, so none would clear its entry.
+  for (const id of tracked.childSnapshotPendingWork) {
+    if (!tracked.ownedProviderThreadIds.has(id)) tracked.childSnapshotPendingWork.delete(id);
   }
 });
