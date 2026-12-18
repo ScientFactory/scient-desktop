@@ -39,6 +39,11 @@ import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
+// SCIENT-FORK:START — chunked file uploads (new files).
+import { uploadFileInChunks } from "../scient/attachments/chunkedAttachmentUpload";
+import { scientChunkedUploadChunkBytes } from "../scient/attachments/environmentChunkedUpload";
+import { retryingWhileServerBusy, serverBusy } from "../scient/attachments/retryWhileServerBusy";
+// SCIENT-FORK:END
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
@@ -168,7 +173,9 @@ function uploadBytes(input: {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
       } else {
-        reject(translatableError(msg`Upload rejected (${{ status: xhr.status }})`));
+        const refusal = translatableError(msg`Upload rejected (${{ status: xhr.status }})`);
+        // SCIENT-FORK: a server busy with other uploads asks for the upload again.
+        reject(xhr.status === 503 ? serverBusy(refusal) : refusal);
       }
     });
     xhr.addEventListener("error", () => {
@@ -271,6 +278,8 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
 
   let lastStep = -1;
   let transportFailed = false;
+  // SCIENT-FORK: decided before minting, so the route and size check agree for the whole upload.
+  const chunkBytes = scientChunkedUploadChunkBytes(job.environmentId, file.size);
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentEnvironment.createUploadUrl,
@@ -290,9 +299,13 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     transport: (url) =>
       Effect.tryPromise({
         try: (signal) =>
-          uploadBytes({
+          // SCIENT-FORK: a file past a relay or tunnel's body limit goes in chunks, and a direct
+          // upload a busy server refused is sent again.
+          (chunkBytes === null ? retryingWhileServerBusy(uploadBytes) : uploadFileInChunks)({
             url,
+            uploadUrl: url,
             file,
+            chunkBytes: chunkBytes ?? 0,
             mimeType,
             signal,
             onTransportFailure: () => {

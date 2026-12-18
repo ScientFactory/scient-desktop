@@ -67,6 +67,8 @@ describe("AttachmentUpload", () => {
                           _tag: "Unknown",
                           module: "FileSystem",
                           method: "link",
+                          // SCIENT-FORK: the code Node gives, since a link error without one fails.
+                          cause: Object.assign(new Error("ENOTSUP"), { code: "ENOTSUP" }),
                         }),
                       ),
                   }
