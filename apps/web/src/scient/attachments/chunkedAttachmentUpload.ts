@@ -11,9 +11,14 @@ import { msg } from "gt-react";
 
 const MAX_ATTEMPTS = 6;
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
-/** One chunk is small, so a request that moves nothing for this long has stalled. */
+/** A request that moves nothing for this long has stalled; a slow one that keeps moving has not. */
 const REQUEST_STALL_TIMEOUT_MS = 5 * 60_000;
 const MAX_COMPLETE_ROUNDS = 3;
+/** The server answers a long assembly within a proxy's timeout; this bounds about half an hour. */
+const MAX_ASSEMBLY_POLLS = 90;
+const ASSEMBLY_POLL_DELAY_MS = 1_000;
+/** Progress the sent bytes reach; the rest waits for the server to verify and store the file. */
+const SENT_PROGRESS_SHARE = 0.95;
 
 const decodeMissingChunks = Schema.decodeUnknownOption(ScientChunkedUploadMissingChunks);
 
@@ -28,8 +33,10 @@ function retryableStatus(status: number): boolean {
 }
 
 type Attempt =
-  | { readonly kind: "response"; readonly response: Response }
+  | { readonly kind: "response"; readonly status: number; readonly body: string }
   | { readonly kind: "network" | "timeout" };
+
+type Answer = Extract<Attempt, { kind: "response" }>;
 
 class UploadCancelled extends Schema.TaggedError<UploadCancelled>()("UploadCancelled", {}) {}
 const isUploadCancelled = Schema.is(UploadCancelled);
@@ -57,6 +64,61 @@ async function chunkSha256(bytes: Uint8Array): Promise<string> {
   return bytesToHex(sha256(bytes));
 }
 
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One POST, with no headers of its own. XHR reports upload progress, which moves the stall timer
+ * forward, as the single-request upload does, so a slow link that keeps moving never times out.
+ */
+function postOnce(input: {
+  readonly url: string;
+  readonly body?: Uint8Array;
+  readonly signal: AbortSignal;
+  readonly onSent?: (bytes: number) => void;
+}): Promise<Attempt> {
+  return new Promise((resolve, reject) => {
+    if (input.signal.aborted) {
+      reject(new UploadCancelled());
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", input.url, true);
+    xhr.timeout = REQUEST_STALL_TIMEOUT_MS;
+    const startedAt = performance.now();
+    // `timeout` counts from the start of the request, so each progress event moves it forward.
+    const moved = () => {
+      xhr.timeout = Math.ceil(performance.now() - startedAt) + REQUEST_STALL_TIMEOUT_MS;
+    };
+    if (input.body !== undefined) {
+      xhr.upload.addEventListener("progress", (event) => {
+        moved();
+        input.onSent?.(event.loaded);
+      });
+    }
+    xhr.addEventListener("progress", moved);
+    const cancel = () => xhr.abort();
+    input.signal.addEventListener("abort", cancel, { once: true });
+    const settle = (attempt: Attempt | null) => {
+      input.signal.removeEventListener("abort", cancel);
+      if (attempt === null) reject(new UploadCancelled());
+      else resolve(attempt);
+    };
+    xhr.addEventListener("load", () =>
+      settle({ kind: "response", status: xhr.status, body: xhr.responseText }),
+    );
+    xhr.addEventListener("error", () => settle({ kind: "network" }));
+    xhr.addEventListener("timeout", () => settle({ kind: "timeout" }));
+    xhr.addEventListener("abort", () => settle(null));
+    xhr.send(input.body === undefined ? null : (input.body as BufferSource));
+  });
+}
+
 interface ChunkedUploadInput {
   /** The single-request upload URL `attachments.createUploadUrl` minted; its token carries over. */
   readonly uploadUrl: string;
@@ -65,7 +127,6 @@ interface ChunkedUploadInput {
   readonly signal: AbortSignal;
   readonly onProgress: (progress: number) => void;
   readonly onTransportFailure: () => void;
-  readonly fetch?: typeof globalThis.fetch;
   readonly wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
@@ -82,11 +143,19 @@ export function chunkedUploadBaseUrl(uploadUrl: string): string {
  * missing at the end are sent again before it completes once more.
  */
 export async function uploadFileInChunks(input: ChunkedUploadInput): Promise<void> {
-  const fetchImpl = input.fetch ?? globalThis.fetch.bind(globalThis);
   const wait = input.wait ?? defaultWait;
   const base = chunkedUploadBaseUrl(input.uploadUrl);
   const sizeBytes = input.file.size;
   const chunkCount = scientChunkedUploadChunkCount(sizeBytes, input.chunkBytes);
+
+  let reported = -1;
+  const report = (progress: number) => {
+    if (progress <= reported) return;
+    reported = progress;
+    input.onProgress(progress);
+  };
+  const reportSent = (bytes: number) =>
+    report(sizeBytes === 0 ? SENT_PROGRESS_SHARE : (bytes / sizeBytes) * SENT_PROGRESS_SHARE);
 
   const readChunk = async (index: number) => {
     const start = index * input.chunkBytes;
@@ -94,45 +163,27 @@ export async function uploadFileInChunks(input: ChunkedUploadInput): Promise<voi
     return new Uint8Array(await input.file.slice(start, end).arrayBuffer());
   };
 
-  const attempt = async (url: string, body?: Uint8Array): Promise<Attempt> => {
-    if (input.signal.aborted) throw new UploadCancelled();
-    const controller = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, REQUEST_STALL_TIMEOUT_MS);
-    const cancel = () => controller.abort();
-    input.signal.addEventListener("abort", cancel, { once: true });
-    try {
-      // No Content-Type: a plain POST needs no CORS preflight, and each chunk URL is new.
-      const response = await fetchImpl(url, {
-        method: "POST",
-        ...(body === undefined ? {} : { body: body as BodyInit }),
-        signal: controller.signal,
-      });
-      return { kind: "response", response };
-    } catch {
-      if (input.signal.aborted) throw new UploadCancelled();
-      return { kind: timedOut ? "timeout" : "network" };
-    } finally {
-      clearTimeout(timer);
-      input.signal.removeEventListener("abort", cancel);
-    }
-  };
-
   /** Sends one request until it is accepted, retrying what a resend can fix. */
   const send = async (
     url: string,
     body?: Uint8Array,
     retryable: (status: number) => boolean = retryableStatus,
-  ): Promise<Response> => {
+    onSent?: (bytes: number) => void,
+  ): Promise<Answer> => {
     for (let attemptIndex = 0; ; attemptIndex++) {
-      const result = await attempt(url, body);
+      const result = await postOnce({
+        url,
+        signal: input.signal,
+        ...(body === undefined ? {} : { body }),
+        ...(onSent === undefined ? {} : { onSent }),
+      });
       if (result.kind === "response") {
-        const { response } = result;
-        if (response.ok || !retryable(response.status) || attemptIndex + 1 >= MAX_ATTEMPTS) {
-          return response;
+        if (
+          (result.status >= 200 && result.status < 300) ||
+          !retryable(result.status) ||
+          attemptIndex + 1 >= MAX_ATTEMPTS
+        ) {
+          return result;
         }
       } else if (attemptIndex + 1 >= MAX_ATTEMPTS) {
         input.onTransportFailure();
@@ -147,52 +198,65 @@ export async function uploadFileInChunks(input: ChunkedUploadInput): Promise<voi
     }
   };
 
-  const rejected = (response: Response) =>
-    translatableError(msg`Upload rejected (${{ status: response.status }})`);
+  const rejected = (answer: Answer) =>
+    translatableError(msg`Upload rejected (${{ status: answer.status }})`);
 
-  const sendChunk = async (index: number, bytes: Uint8Array) => {
+  const sendChunk = async (index: number, bytes: Uint8Array, sentBefore: number) => {
     // A chunk that arrived garbled (422) is sent again too.
-    const response = await send(
+    const answer = await send(
       `${base}/chunks/${index}?sha256=${await chunkSha256(bytes)}`,
       bytes,
       (status) => status === 422 || retryableStatus(status),
+      (loaded) => reportSent(sentBefore + Math.min(loaded, bytes.byteLength)),
     );
-    if (!response.ok) throw rejected(response);
+    if (answer.status !== 204) throw rejected(answer);
   };
 
   try {
     const whole = sha256.create();
     let sentBytes = 0;
-    input.onProgress(0);
+    report(0);
     for (let index = 0; index < chunkCount; index++) {
       const bytes = await readChunk(index);
       whole.update(bytes);
-      await sendChunk(index, bytes);
+      await sendChunk(index, bytes, sentBytes);
       sentBytes += bytes.byteLength;
-      input.onProgress(sizeBytes === 0 ? 1 : sentBytes / sizeBytes);
+      reportSent(sentBytes);
     }
     const fileSha256 = bytesToHex(whole.digest());
 
-    for (let round = 0; ; round++) {
-      const response = await send(`${base}/complete?sha256=${fileSha256}`);
-      if (response.ok) return;
-      if (response.status !== 409 || round + 1 >= MAX_COMPLETE_ROUNDS) throw rejected(response);
-      const missing = decodeMissingChunks(await response.json().catch(() => null));
-      if (missing._tag === "None") {
-        // Chunks still arriving from an earlier attempt; ask again shortly.
-        await wait(RETRY_DELAYS_MS[0], input.signal);
+    let rounds = 0;
+    let assemblyPolls = 0;
+    for (;;) {
+      const answer = await send(`${base}/complete?sha256=${fileSha256}`);
+      if (answer.status === 204) {
+        report(1);
+        return;
+      }
+      if (answer.status === 202 && assemblyPolls++ < MAX_ASSEMBLY_POLLS) {
+        // Still assembling; the server keeps going whether or not this request waits.
+        await wait(ASSEMBLY_POLL_DELAY_MS, input.signal);
         continue;
+      }
+      const missing =
+        answer.status === 409 ? decodeMissingChunks(parseJson(answer.body)) : undefined;
+      if (missing === undefined || missing._tag === "None" || ++rounds >= MAX_COMPLETE_ROUNDS) {
+        throw rejected(answer);
       }
       // The server lost chunks it had, such as across a restart: send just those.
       for (const index of missing.value.missingChunks) {
-        if (index >= chunkCount) throw rejected(response);
-        await sendChunk(index, await readChunk(index));
+        if (!Number.isSafeInteger(index) || index < 0 || index >= chunkCount) {
+          throw rejected(answer);
+        }
+        await sendChunk(index, await readChunk(index), sizeBytes);
       }
     }
   } catch (error) {
+    // Frees the server's chunks and disk room now rather than after the idle limit.
+    void globalThis
+      .fetch(`${base}/abort`, { method: "POST", keepalive: true })
+      .catch(() => undefined);
     if (isUploadCancelled(error) || input.signal.aborted) {
-      // Frees the server's chunks and disk room now rather than after the idle limit.
-      void fetchImpl(`${base}/abort`, { method: "POST", keepalive: true }).catch(() => undefined);
       throw translatableError(msg("Upload cancelled"));
     }
     throw error;
