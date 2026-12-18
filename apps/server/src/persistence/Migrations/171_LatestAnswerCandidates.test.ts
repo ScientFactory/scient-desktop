@@ -40,6 +40,20 @@ layer("171_LatestAnswerCandidates", (it) => {
           streaming = excluded.streaming, created_at = excluded.created_at,
           updated_at = excluded.updated_at, payload_json = excluded.payload_json
       `;
+      // REPLACE drops the old row without delete triggers (recursive_triggers is off).
+      const replaceMessage = (messageId: string, runId: string, text: string, role: string) => sql`
+        INSERT OR REPLACE INTO orchestration_v2_projection_messages (
+          message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
+          payload_json
+        )
+        VALUES (${messageId}, 'thread:a', ${runId}, NULL, ${role}, 0, '2026-12-02T00:00:00.000Z',
+          '2026-12-02T00:00:00.000Z', ${JSON.stringify({ text })})
+      `;
+      const heldFor = (runId: string) =>
+        sql<{ readonly message_id: string }>`
+          SELECT message_id FROM scient_latest_answer_candidates WHERE run_id = ${runId}
+          ORDER BY message_id
+        `;
       const assertCandidates = (step: string) =>
         Effect.gen(function* () {
           const derived = yield* sql`
@@ -101,12 +115,42 @@ layer("171_LatestAnswerCandidates", (it) => {
           "a message is deleted",
           sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id = 'message:runless'`,
         ],
+        ["an answer returns", putMessage("message:answer", "run:1", "Answer again")],
         [
-          "a run is deleted",
-          sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'run:1'`,
+          "a run that still owns an answer is deleted",
+          Effect.gen(function* () {
+            assert.deepStrictEqual(yield* heldFor("run:1"), [{ message_id: "message:answer" }]);
+            yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'run:1'`;
+            assert.deepStrictEqual(yield* heldFor("run:1"), []);
+          }),
         ],
         ["a run returns", putRun("run:1", "thread:a", 1)],
         ["the renamed run returns", putRun("run:2", "thread:a", 4)],
+        [
+          "an answer is replaced by a user message",
+          replaceMessage("message:blank", "run:2", "Now a question", "user"),
+        ],
+        [
+          "an answer is replaced by an answer in another run",
+          replaceMessage("message:streaming", "run:1", "Replaced", "assistant"),
+        ],
+        [
+          "another run replaces a run in its thread and ordinal",
+          Effect.gen(function* () {
+            assert.deepStrictEqual(yield* heldFor("run:1"), [
+              { message_id: "message:answer" },
+              { message_id: "message:streaming" },
+            ]);
+            yield* sql`
+              INSERT OR REPLACE INTO orchestration_v2_projection_runs (
+                run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+              )
+              VALUES ('run:replacement', 'thread:a', 1, 'codex', 'completed',
+                '2026-12-02T00:00:00.000Z', '{}')
+            `;
+            assert.deepStrictEqual(yield* heldFor("run:1"), []);
+          }),
+        ],
       ];
       for (const [step, write] of steps) {
         yield* write;

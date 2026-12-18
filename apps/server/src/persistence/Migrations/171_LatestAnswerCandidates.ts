@@ -51,12 +51,12 @@ export default Effect.gen(function* () {
     WHERE m.role = 'assistant' AND m.streaming = 0 AND ${ANSWERS("m")}
   `);
 
-  // Each message trigger first drops the message's row, so a row is never left behind with an
-  // outdated key, even after a write that bypasses delete triggers (INSERT OR REPLACE).
+  // INSERT OR REPLACE removes the row it replaces without firing delete triggers while
+  // recursive_triggers is off, so insert triggers clear whatever that row could have indexed. A
+  // message has one key, so every message insert drops its row, answer or not.
   yield* sql.unsafe(`
     CREATE TRIGGER scient_latest_answer_message_insert
     AFTER INSERT ON orchestration_v2_projection_messages
-    WHEN ${ANSWERS("new")}
     BEGIN
       DELETE FROM scient_latest_answer_candidates WHERE message_id = new.message_id;
       INSERT INTO scient_latest_answer_candidates (
@@ -64,7 +64,7 @@ export default Effect.gen(function* () {
       )
       SELECT new.thread_id, run.ordinal, new.created_at, new.message_id, new.run_id
       FROM orchestration_v2_projection_runs run
-      WHERE run.run_id = new.run_id;
+      WHERE run.run_id = new.run_id AND ${ANSWERS("new")};
     END
   `);
   // Streaming deltas fail both ANSWERS checks on the role and streaming columns, so they cost
@@ -103,8 +103,12 @@ export default Effect.gen(function* () {
 
   // A run's rows are rebuilt from its messages when it appears (imported history can write a
   // run's messages before the run) or changes identity or ordinal. Lifecycle updates skip this.
+  // A run is also unique by (thread_id, ordinal): rows in its new slot belong to a run that a
+  // REPLACE removed there, or to this one.
   const rebuildRunRows = `
       DELETE FROM scient_latest_answer_candidates WHERE run_id = new.run_id;
+      DELETE FROM scient_latest_answer_candidates
+      WHERE thread_id = new.thread_id AND run_ordinal = new.ordinal;
       INSERT INTO scient_latest_answer_candidates (
         thread_id, run_ordinal, created_at, message_id, run_id
       )
