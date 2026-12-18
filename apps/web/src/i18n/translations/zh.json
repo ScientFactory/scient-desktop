@@ -11540,6 +11540,12 @@
   "d20f79d41609a48e": "聊天代码块",
   "31b60d3150b19482": "这个问题不能附带附件。",
   "422734bb99eac85f": ["每条消息最多可附加 ", ["max"], " 个文件。"],
+  "b147f31675520f61": "Images can total up to 80 MiB per message. Use smaller images or send fewer at once.",
+  "8b06985bd4e219a1": [
+    "'",
+    ["name"],
+    "' was not added: images can total up to 80 MiB per message. Use smaller images or send fewer at once."
+  ],
   "ae7c801438d57a3c": ["无法将“", ["name"], "”读取为图片。"],
   "019717b4c58809c6": ["“", ["name"], "”过大，即使压缩后也无法附加。"],
   "d4e09351930b6f94": ["'", ["name"], "' 为空或无法读取。"],

@@ -78,6 +78,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { countPreparingComposerImages, invalidatePendingSubmit } from "./preparingComposerImages";
+// SCIENT-FORK: a pasted file being compared with a held one keeps its slot.
+import { countComparedFileSlots } from "./composerAttachmentStaging";
 import type { QueuedAttachmentContextBinding } from "./composerContextUndo";
 import { matchRestorableQueuedAttachment } from "./queuedMessageEdit";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -178,6 +180,7 @@ export function useComposerContextImport(input: {
       (draft?.files.length ?? 0) +
       countPreparingComposerImages(attachmentTargetKey) +
       (pendingThreadImportsRef.current.get(attachmentTargetKey) ?? 0) +
+      countComparedFileSlots(attachmentTargetKey) + // SCIENT-FORK: files still being compared.
       countQuestionAttachments(otherQuestionKeys)
     );
   };

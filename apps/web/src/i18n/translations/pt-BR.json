@@ -12526,6 +12526,12 @@
   "d20f79d41609a48e": "Bloco de código do chat",
   "31b60d3150b19482": "Esta pergunta não aceita anexos.",
   "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
+  "b147f31675520f61": "Images can total up to 80 MiB per message. Use smaller images or send fewer at once.",
+  "8b06985bd4e219a1": [
+    "'",
+    ["name"],
+    "' was not added: images can total up to 80 MiB per message. Use smaller images or send fewer at once."
+  ],
   "ae7c801438d57a3c": ["Não foi possível ler '", ["name"], "' como imagem."],
   "019717b4c58809c6": ["'", ["name"], "' é grande demais para anexar, mesmo após a compressão."],
   "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
