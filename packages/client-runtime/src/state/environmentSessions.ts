@@ -230,7 +230,8 @@ export class EnvironmentSessions extends Context.Service<
 
 const IDLE_TIME_TO_LIVE = "30 seconds";
 
-const sameHttpAuthorization = (
+// SCIENT-FORK: exported so session state can tell a replaced credential from the one it read with.
+export const sameHttpAuthorization = (
   left: PreparedConnection["httpAuthorization"],
   right: PreparedConnection["httpAuthorization"],
 ): boolean => {

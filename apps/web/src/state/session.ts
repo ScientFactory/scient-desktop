@@ -2,13 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentSessionAtoms,
   sessionDeniesScope,
+  sessionKeepsScope,
 } from "@t3tools/client-runtime/state/session";
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
   AuthRelayConfigureScope,
   type EnvironmentId,
-  sessionGrantsScope,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -66,13 +66,8 @@ export function sessionHasScope(
   result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
   scope: AuthEnvironmentScope,
 ): boolean {
-  const session = AsyncResult.getOrElse(result, () => null);
-  // SCIENT-FORK:START — a re-read that failed on the network keeps the last granted session;
-  // only the host rejecting the credential revokes it. The host checks grants on every command.
-  return (
-    session !== null && sessionGrantsScope(session, scope) && !sessionDeniesScope(result, scope)
-  );
-  // SCIENT-FORK:END
+  // SCIENT-FORK: a re-read lost on the network keeps the grant until the host withdraws it.
+  return sessionKeepsScope(result, scope);
 }
 
 const environmentsWithScopeAtom = Atom.family((key: string) => {
