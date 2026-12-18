@@ -56,6 +56,8 @@ export type Job = {
   settings: Settings;
   previousRevision?: string;
   correctionOnly?: true;
+  /** A new version that only found or renamed speakers. */
+  speakersOnly?: true;
   transcriptOnly?: true;
   recording?: string;
   /** Recorded as a lesson: its notes are made when it completes. */
@@ -129,12 +131,16 @@ export interface Engine {
   close(): Promise<void>;
 }
 
+/** Finding speakers: fetching the model, then listening, as a share done. */
+export type SpeakerProgress = { phase: "download" | "listen"; progress: number };
+
 export type State =
   | {
       stage: "decoding" | "writing" | "transcribing" | "completed" | "canceled" | "interrupted";
       completed: number;
       total?: number;
       correction?: CorrectionOutcome;
+      speakers?: SpeakerProgress;
     }
   | { stage: "failed"; completed: number; error?: { code: string; message: string } }
   | { stage: "paused"; reason: "rate-limited"; completed: number };

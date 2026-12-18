@@ -5,6 +5,7 @@ import {
   renameSpeaker,
   type SpeakerTurn,
 } from "./speakerAssignment.ts";
+import { chooseSpeakerEngine } from "./diarize.ts";
 
 type Line = {
   id: string;
@@ -96,4 +97,21 @@ describe("renameSpeaker", () => {
 it("hasSpeakers ignores blank labels", () => {
   expect(hasSpeakers([{ speaker: null }, { speaker: " " }])).toBe(false);
   expect(hasSpeakers([{ speaker: null }, { speaker: "Speaker 1" }])).toBe(true);
+});
+
+describe("chooseSpeakerEngine", () => {
+  const both = ["nemotron", "pyannote"] as const;
+  it("prefers Nemotron unless more than its voices are expected", () => {
+    expect(chooseSpeakerEngine(undefined, both, undefined, 8)).toBe("nemotron");
+    expect(chooseSpeakerEngine("auto", both, 8, 8)).toBe("nemotron");
+    expect(chooseSpeakerEngine("auto", both, 9, 8)).toBe("pyannote");
+  });
+  it("uses the other engine automatically when one cannot run here", () => {
+    expect(chooseSpeakerEngine("auto", ["pyannote"], undefined, 8)).toBe("pyannote");
+    expect(chooseSpeakerEngine("auto", [], undefined, 8)).toBeUndefined();
+  });
+  it("keeps an explicit choice, and runs nothing when it is unavailable", () => {
+    expect(chooseSpeakerEngine("pyannote", both, 2, 8)).toBe("pyannote");
+    expect(chooseSpeakerEngine("pyannote", ["nemotron"], 2, 8)).toBeUndefined();
+  });
 });

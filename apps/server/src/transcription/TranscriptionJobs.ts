@@ -65,7 +65,19 @@ import {
   transcriptMarkdown,
   type Segment,
 } from "./ledger.ts";
-import { canResume, runJob, type Job, type State } from "./job.ts";
+import {
+  canResume,
+  runJob,
+  type Engine,
+  type Job,
+  type SpeakerProgress,
+  type State,
+} from "./job.ts";
+import { chooseSpeakerEngine, findSpeakerTurns } from "./diarize.ts";
+import { assignSpeakers, hasSpeakers, renameSpeaker } from "./speakerAssignment.ts";
+import { acceptSpeakerNames, parseSpeakerNames, speakerNamePrompt } from "./speakerNames.ts";
+import { NEMOTRON_MAX_SPEAKERS } from "../speech/diarizer.ts";
+import { availableSpeakerEngines } from "../speech/speakerEngines.ts";
 import { openSharedLocalEngine, openVad } from "./local.ts";
 import {
   CorrectionMode,
@@ -320,6 +332,22 @@ export const Request = Schema.Union([
     id: RevisionId,
     estimateId: Schema.optionalKey(estimateId),
     ...correctionInput,
+  }),
+  /** Finds who spoke when with a local speaker model; the result is the next version. */
+  Schema.Struct({
+    action: Schema.Literal("find-speakers"),
+    project: path,
+    id: RevisionId,
+    /** How many people spoke, when known. */
+    speakers: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 }))),
+  }),
+  /** Names a speaker on every line; another speaker's name merges the two. */
+  Schema.Struct({
+    action: Schema.Literal("speaker-rename"),
+    project: path,
+    id: RevisionId,
+    speaker: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+    name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
   }),
   Schema.Struct({ action: Schema.Literal("suggestions-list"), project: path, id: RevisionId }),
   /** A short name for a recording, from what was said in it. */
@@ -672,12 +700,19 @@ const make = Effect.gen(function* () {
   /** Moves to the Trash in progress; no job starts meanwhile. */
   let trashing = 0;
   const queuedSources = new Set<string>();
+  /** Find speakers runs that stopped; their versions were removed, their outcome is kept. */
+  const endedSpeakerJobs = new Map<string, Status>();
   const trashHost: TrashHost = {
     platform: yield* HostProcess.Platform,
     homeDirectory: yield* HostProcess.HomeDirectory,
     environment: yield* HostProcess.Environment,
     userId: yield* HostProcess.UserId,
   };
+  const speakerEngines = availableSpeakerEngines(
+    trashHost.platform,
+    yield* HostProcess.Architecture,
+    trashHost.platform === "linux" ? yield* HostProcess.LinuxLibc : undefined,
+  );
   const jobsScope = yield* Scope.make();
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
@@ -2160,6 +2195,102 @@ const make = Effect.gen(function* () {
             await pass?.close();
           }
         };
+        /** Names voices from what the transcript says, with the user's text model, if one is set. */
+        const nameSpeakers = async (
+          segments: Segment[],
+          job: Job,
+          settings: Awaited<ReturnType<typeof readSettings>>,
+          signal: AbortSignal,
+        ) => {
+          const selection =
+            settings.recordingCorrectionModelSelection ?? settings.textGenerationModelSelection;
+          const provider = settings.providerInstances[selection.instanceId];
+          const generator = settings.textGenerators[selection.instanceId];
+          const configured = generator?.enabled ?? !!provider?.enabled;
+          const unsupported =
+            !generator &&
+            ["omp", "droid", "antigravity"].some((driver) => provider?.driver === driver);
+          if (!configured || unsupported || !hasSpeakers(segments)) return segments;
+          const context = [
+            (job.words ?? []).map(({ term, preferred }) => preferred ?? term).join(", "),
+            job.correction?.notes ?? "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+          try {
+            const result = await run(
+              generation
+                .generateTranscriptionPostProcessing({
+                  cwd: input.project,
+                  modelSelection: selection,
+                  // The transcript goes only to the model the person chose.
+                  allowFallback: false,
+                  prompt:
+                    speakerNamePrompt(segments, context) +
+                    "\n\nPut that JSON, as text, in the transcription field.",
+                })
+                .pipe(Effect.timeout("45 seconds")),
+              { signal },
+            );
+            const proposals = parseSpeakerNames(result.transcription);
+            let named = segments;
+            for (const [label, name] of acceptSpeakerNames(segments, proposals ?? []))
+              named = renameSpeaker(named, label, name);
+            return named;
+          } catch (error) {
+            if (signal.aborted) throw error;
+            await run(Effect.logWarning("Could not name the speakers."));
+            return segments;
+          }
+        };
+        /**
+         * Labels each line with the voice a local speaker model hears there, then names the voices.
+         * Undefined when no speaker model runs here or it heard nobody.
+         */
+        const labelSpeakers = async (
+          job: Job,
+          published: Published,
+          signal: AbortSignal,
+          report: (progress: SpeakerProgress) => void,
+          speakers?: number,
+        ): Promise<Published | undefined> => {
+          const settings = await readSettings();
+          const engine = chooseSpeakerEngine(
+            settings.recordingDefaults?.speakerFinder,
+            speakerEngines,
+            speakers,
+            NEMOTRON_MAX_SPEAKERS,
+          );
+          if (!engine || job.transcriptOnly) return undefined;
+          report({ phase: "download", progress: 0 });
+          const finder = await speech.openSpeakerFinder(engine, signal, (progress) =>
+            report({ phase: "download", progress }),
+          );
+          let turns: Awaited<ReturnType<typeof findSpeakerTurns>>;
+          try {
+            report({ phase: "listen", progress: 0 });
+            // The recorded path may be an FFmpeg Scient has since replaced.
+            const ffmpeg = await ensureFfmpeg(signal);
+            const duration = await probeRecordingDuration(ffmpeg, job.source, signal).catch(
+              () => undefined,
+            );
+            turns = await findSpeakerTurns(
+              { ...job, settings: { ...job.settings, ffmpeg } },
+              finder,
+              signal,
+              (progress) => report({ phase: "listen", progress }),
+              { ...(duration ? { duration } : {}), ...(speakers ? { speakers } : {}) },
+            );
+          } finally {
+            await finder.dispose();
+          }
+          if (!turns.length) return undefined;
+          const segments = assignSpeakers(published.segments, turns);
+          return {
+            ...published,
+            segments: await nameSpeakers(segments, job, settings, signal),
+          };
+        };
         if (input.action === "revision") {
           const current = await status(input.id);
           const directory = NodePath.join(root, input.id);
@@ -2191,6 +2322,7 @@ const make = Effect.gen(function* () {
                 const corrected =
                   current.state.stage === "completed" &&
                   (current.job.correctionOnly ||
+                    current.job.speakersOnly ||
                     (current.job.correction && current.job.correction.mode !== "off"));
                 const query = input.query?.trim().toLocaleLowerCase();
                 const searched = query && current.state.stage === "completed";
@@ -2395,6 +2527,129 @@ const make = Effect.gen(function* () {
             throw error;
           }
         }
+        if (input.action === "speaker-rename") {
+          const requested = await completedRevision(input.id);
+          if (active || trashing) throw busy();
+          const recording = requested.parent.job.recording ?? requested.parent.job.id;
+          const key = NodePath.join(root, recording);
+          const operation = async () => {
+            const { parent, published } = await completedRevision(input.id);
+            if (!published.segments.some(({ speaker }) => speaker === input.speaker))
+              throw invalid("This speaker is no longer in the transcript.");
+            const id = await createRevision(root, parent.job.source);
+            const directory = NodePath.join(root, id);
+            const job: Job = {
+              ...parent.job,
+              id,
+              recording,
+              previousRevision: parent.job.id,
+              speakersOnly: true,
+            };
+            const state = { ...parent.state, stage: "completed" } as const;
+            await atomicWrite(NodePath.join(directory, "job.json"), JSON.stringify(job));
+            await publishTranscript(directory, job, {
+              ...published,
+              segments: renameSpeaker(published.segments, input.speaker, input.name),
+            });
+            await atomicWrite(NodePath.join(directory, "state.json"), JSON.stringify(state));
+            return { job, state };
+          };
+          const done = (pendingReviews.get(key) ?? Promise.resolve()).then(operation);
+          const settled = done.catch(() => undefined);
+          pendingReviews.set(key, settled);
+          try {
+            return await done;
+          } finally {
+            if (pendingReviews.get(key) === settled) pendingReviews.delete(key);
+          }
+        }
+        if (input.action === "find-speakers") {
+          if (active || trashing || pendingReviews.size > 0) throw busy();
+          const controller = new AbortController();
+          const current: Active = { root, controller };
+          active = current;
+          try {
+            const parent = await status(input.id);
+            current.source = parent.job.source;
+            if (parent.state.stage !== "completed")
+              throw invalid("Select a completed transcript revision.");
+            if (parent.job.transcriptOnly)
+              throw invalid("This transcript has no recording to listen to.");
+            if (!speakerEngines.length)
+              throw invalid("Finding speakers is not available on this computer.");
+            const published = await readJson<Published>(
+              NodePath.join(root, input.id),
+              "transcript.json",
+            );
+            const id = await createRevision(root, parent.job.source);
+            const directory = NodePath.join(root, id);
+            const job: Job = {
+              ...parent.job,
+              id,
+              recording: parent.job.recording ?? parent.job.id,
+              previousRevision: parent.job.id,
+              speakersOnly: true,
+            };
+            const initial: State = {
+              stage: "writing",
+              completed: parent.state.completed,
+              speakers: { phase: "download", progress: 0 },
+            };
+            await atomicWrite(NodePath.join(directory, "job.json"), JSON.stringify(job));
+            await atomicWrite(NodePath.join(directory, "state.json"), JSON.stringify(initial));
+            current.id = id;
+            current.status = { job, state: initial };
+            current.done = (async () => {
+              let state: State;
+              try {
+                const labelled = await labelSpeakers(
+                  job,
+                  published,
+                  controller.signal,
+                  (speakers) => {
+                    current.status = { job, state: { ...initial, speakers } };
+                  },
+                  input.speakers,
+                );
+                controller.signal.throwIfAborted();
+                if (!labelled) throw new Error("No voices were heard.");
+                await publishTranscript(directory, job, labelled);
+                state = { stage: "completed", completed: parent.state.completed };
+                await atomicWrite(NodePath.join(directory, "state.json"), JSON.stringify(state));
+              } catch (cause) {
+                state = controller.signal.aborted
+                  ? { stage: "canceled", completed: parent.state.completed }
+                  : {
+                      stage: "failed",
+                      completed: parent.state.completed,
+                      error: {
+                        code: "speakers-failed",
+                        message: "Could not find the speakers in this recording.",
+                      },
+                    };
+                if (!controller.signal.aborted)
+                  await run(Effect.logWarning("Finding speakers failed", { cause: String(cause) }));
+                // Only a derived step stopped: the transcript it read stays the newest version,
+                // with no failed or canceled version in front of it.
+                await NodeFSP.rm(directory, { recursive: true, force: true });
+                // Its status stays readable, so a page can say why the step stopped.
+                endedSpeakerJobs.set(id, { job, state });
+                if (endedSpeakerJobs.size > 20)
+                  endedSpeakerJobs.delete(endedSpeakerJobs.keys().next().value!);
+              }
+              current.status = { job, state };
+            })().finally(() => {
+              active = undefined;
+            });
+            void current.done.catch(() =>
+              run(Effect.logError("Could not finish finding speakers")),
+            );
+            return { job, state: initial };
+          } catch (error) {
+            active = undefined;
+            throw error;
+          }
+        }
         if (input.action === "correct") {
           if (active || trashing || pendingReviews.size > 0) throw busy();
           const controller = new AbortController();
@@ -2489,7 +2744,8 @@ const make = Effect.gen(function* () {
             await active.done;
           }
           if (input.action === "status") await wait(active, input.id);
-          return status(input.id);
+          const ended = endedSpeakerJobs.get(input.id);
+          return ended ?? status(input.id);
         }
         if (active || trashing || pendingReviews.size > 0) throw busy();
         if (input.action !== "start") throw invalid("Invalid transcription action.");
@@ -2726,6 +2982,7 @@ const make = Effect.gen(function* () {
             previous &&
             previous.state.stage !== "completed" &&
             !previous.job.correctionOnly &&
+            !previous.job.speakersOnly &&
             canResume(previous.job, { source, input: inputFingerprint, settings }) &&
             JSON.stringify(previous.job.words ?? []) === JSON.stringify(words) &&
             (previous.job.correction === undefined
@@ -2773,6 +3030,7 @@ const make = Effect.gen(function* () {
                 let vad: Awaited<ReturnType<typeof openVad>> | undefined;
                 let state: State;
                 let earlyLocal: Awaited<ReturnType<typeof openSharedLocalEngine>> | undefined;
+                let identifiesSpeakers = false;
                 try {
                   await run(acquireTranscriptionHold().pipe(Scope.provide(hold)), { signal });
                   if (input.subtitleMode === "both" && input.engine === "local") {
@@ -2811,36 +3069,58 @@ const make = Effect.gen(function* () {
                     job,
                     scorer.score,
                     async () => {
-                      if (engine === "local") {
-                        if (!earlyLocal)
-                          return openSharedLocalEngine(
-                            speech,
-                            chatModel,
-                            input.language,
-                            signal,
-                            acceleration,
-                          );
-                        const local = earlyLocal;
-                        earlyLocal = undefined;
-                        return local;
-                      }
-                      if (engine === "chatgpt") {
-                        if (!chatProvider)
-                          throw invalid("Select an enabled Codex provider instance.");
-                        if (speakerModel) {
+                      const opened = await (async (): Promise<Engine> => {
+                        if (engine === "local") {
+                          if (!earlyLocal)
+                            return openSharedLocalEngine(
+                              speech,
+                              chatModel,
+                              input.language,
+                              signal,
+                              acceleration,
+                            );
+                          const local = earlyLocal;
+                          earlyLocal = undefined;
+                          return local;
+                        }
+                        if (engine === "chatgpt") {
+                          if (!chatProvider)
+                            throw invalid("Select an enabled Codex provider instance.");
+                          if (speakerModel) {
+                            const recognize = await run(
+                              chatProvider
+                                .openSpeakers(speakerModel, input.language)
+                                .pipe(Scope.provide(hold)),
+                              { signal },
+                            );
+                            return {
+                              identifiesSpeakers: true,
+                              recognitionHints: true,
+                              supportsPrompt: true,
+                              async recognize(pcm, _retry, hints) {
+                                await authorizeUpload();
+                                const result = await run(
+                                  recognize(pcm, hints).pipe(Effect.result),
+                                  {
+                                    signal,
+                                  },
+                                );
+                                if (result._tag === "Failure") throw result.failure;
+                                return result.success;
+                              },
+                              async close() {},
+                            };
+                          }
                           const recognize = await run(
                             chatProvider
-                              .openSpeakers(speakerModel, input.language)
+                              .open(NodePath.dirname(root), input.language)
                               .pipe(Scope.provide(hold)),
                             { signal },
                           );
                           return {
-                            identifiesSpeakers: true,
-                            recognitionHints: true,
-                            supportsPrompt: true,
-                            async recognize(pcm, _retry, hints) {
+                            async recognize(pcm) {
                               await authorizeUpload();
-                              const result = await run(recognize(pcm, hints).pipe(Effect.result), {
+                              const result = await run(recognize(pcm).pipe(Effect.result), {
                                 signal,
                               });
                               if (result._tag === "Failure") throw result.failure;
@@ -2849,33 +3129,18 @@ const make = Effect.gen(function* () {
                             async close() {},
                           };
                         }
-                        const recognize = await run(
-                          chatProvider
-                            .open(NodePath.dirname(root), input.language)
-                            .pipe(Scope.provide(hold)),
-                          { signal },
-                        );
+                        if (!bound) throw invalid("Select a configured cloud engine.");
+                        const cloudEngine = bound.open(input.language, signal, id);
                         return {
-                          async recognize(pcm) {
+                          ...cloudEngine,
+                          async recognize(pcm, retry, hints) {
                             await authorizeUpload();
-                            const result = await run(recognize(pcm).pipe(Effect.result), {
-                              signal,
-                            });
-                            if (result._tag === "Failure") throw result.failure;
-                            return result.success;
+                            return cloudEngine.recognize(pcm, retry, hints);
                           },
-                          async close() {},
                         };
-                      }
-                      if (!bound) throw invalid("Select a configured cloud engine.");
-                      const cloudEngine = bound.open(input.language, signal, id);
-                      return {
-                        ...cloudEngine,
-                        async recognize(pcm, retry, hints) {
-                          await authorizeUpload();
-                          return cloudEngine.recognize(pcm, retry, hints);
-                        },
-                      };
+                      })();
+                      identifiesSpeakers ||= opened.identifiesSpeakers === true;
+                      return opened;
                     },
                     signal,
                     update,
@@ -2883,6 +3148,31 @@ const make = Effect.gen(function* () {
                     prepared?.plans,
                     provenance,
                   );
+                  // Meetings and interviews have several voices; a lecture's questions do not
+                  // warrant the wait. An engine that heard the speakers already named them.
+                  if (
+                    state.stage === "completed" &&
+                    (job.sessionType === "meeting" || job.sessionType === "interview") &&
+                    !identifiesSpeakers &&
+                    speakerEngines.length
+                  ) {
+                    const completed = state.completed;
+                    const published = await readJson<Published>(directory, "transcript.json");
+                    if (!hasSpeakers(published.segments)) {
+                      try {
+                        const labelled = await labelSpeakers(job, published, signal, (speakers) =>
+                          update({ stage: "writing", completed, speakers }),
+                        );
+                        if (labelled) await publishTranscript(directory, job, labelled);
+                      } catch (cause) {
+                        if (signal.aborted) throw cause;
+                        // The transcript stands without speakers; Find speakers can try again.
+                        await run(
+                          Effect.logWarning("Could not find speakers", { cause: String(cause) }),
+                        );
+                      }
+                    }
+                  }
                   if (
                     state.stage === "completed" &&
                     (correction.mode !== "off" || correction.unavailable)

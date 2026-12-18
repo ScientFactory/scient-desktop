@@ -1718,6 +1718,11 @@ export const RecordingDefaults = Schema.Struct({
   language: Schema.optionalKey(Schema.String),
   /** Saved Words are left out of recognition; absent uses them. */
   skipWords: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The local model that finds who spoke when; absent is automatic: Nemotron, or pyannote when
+   * more than Nemotron's 8 voices are expected.
+   */
+  speakerFinder: Schema.optionalKey(Schema.Literals(["auto", "nemotron", "pyannote"])),
 });
 export const DEFAULT_RECORDING_DEFAULTS: typeof RecordingDefaults.Type = {
   models: {},

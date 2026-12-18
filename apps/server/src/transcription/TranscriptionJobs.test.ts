@@ -87,6 +87,10 @@ const layerFor = (
   writeSettings?: ServerSettings.ServerSettingsService["Service"]["updateSettings"],
   cloudBinding?: Cloud.CloudEngines["Service"]["resolve"],
   mediaTools: MediaTools["Service"] = hostMediaTools,
+  host: {
+    readonly platform?: NodeJS.Platform;
+    readonly openSpeakerFinder?: Speech.SpeechService["Service"]["openSpeakerFinder"];
+  } = {},
 ) =>
   Jobs.layer.pipe(
     Layer.provide(
@@ -115,7 +119,7 @@ const layerFor = (
               ? Effect.succeedNone
               : Effect.succeedSome(projectRow(projectRoot)),
         }),
-        Layer.succeed(HostProcess.Platform, "freebsd"),
+        Layer.succeed(HostProcess.Platform, host.platform ?? "freebsd"),
         Layer.mock(Cloud.CloudEngines)({
           execute: () => Effect.succeed([]),
           realtimeKey: () => Effect.undefined,
@@ -142,6 +146,11 @@ const layerFor = (
           withRecordingWindow: async () => {
             throw new Error("not used");
           },
+          openSpeakerFinder:
+            host.openSpeakerFinder ??
+            (async () => {
+              throw new Error("not used");
+            }),
           status: Effect.succeed({ supported: installed !== undefined } as never),
         }),
         Layer.mock(ChatGpt.ChatGptEngineServices)({ resolve: () => Effect.undefined }),
@@ -1334,4 +1343,193 @@ it.effect("downloads FFmpeg only when a job needs it and reports a failed downlo
     expect(ensured).toEqual(["ensure"]);
     expect((yield* run(false)).inventory.mediaAvailable).toBe(false);
   }),
+);
+
+// A meeting of three one-second lines: A, B, A.
+const writeMeeting = async (project: string, id: string) => {
+  const source = NodePath.join(project, "meeting.wav");
+  await runMediaTool("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=duration=3", source], {
+    signal: AbortSignal.timeout(30_000),
+  });
+  const directory = NodePath.join(project, "Transcripts", id);
+  await NodeFSP.mkdir(directory, { recursive: true });
+  await NodeFSP.writeFile(
+    NodePath.join(directory, "job.json"),
+    JSON.stringify({ id, source, sessionType: "meeting", settings: { engine: "openai" } }),
+  );
+  await NodeFSP.writeFile(
+    NodePath.join(directory, "state.json"),
+    JSON.stringify({ stage: "completed", completed: 3 }),
+  );
+  await NodeFSP.writeFile(
+    NodePath.join(directory, "transcript.json"),
+    JSON.stringify({
+      segments: [
+        { id: "0-0", start: 0, end: 1, text: "Hello." },
+        { id: "0-1", start: 1, end: 2, text: "Hi there." },
+        { id: "0-2", start: 2, end: 3, text: "Let's begin." },
+      ],
+    }),
+  );
+};
+
+const fakeSpeakerFinder = (
+  heard: { samples: number; speakers?: number | undefined },
+  fail = false,
+) =>
+  (async () => ({
+    maxSpeakers: 8,
+    async beginSpeakers(speakers?: number) {
+      heard.speakers = speakers;
+    },
+    async feedSpeakers(pcm: Float32Array) {
+      heard.samples += pcm.length;
+    },
+    async flushSpeakers() {
+      if (fail) throw new Error("The speaker model stopped.");
+      return [
+        { start: 0, end: 1, speaker: 4 },
+        { start: 1, end: 2, speaker: 7 },
+        { start: 2, end: 3, speaker: 4 },
+      ];
+    },
+    async dispose() {},
+  })) as unknown as Speech.SpeechService["Service"]["openSpeakerFinder"];
+
+const speakerLayer = (finder: Speech.SpeechService["Service"]["openSpeakerFinder"]) =>
+  layerFor(
+    undefined,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    hostMediaTools,
+    { platform: "darwin", openSpeakerFinder: finder },
+  );
+
+const readSpeakers = (project: string, id: string) =>
+  Effect.promise(async () =>
+    (
+      JSON.parse(
+        await NodeFSP.readFile(
+          NodePath.join(project, "Transcripts", id, "transcript.json"),
+          "utf8",
+        ),
+      ) as { segments: { speaker?: string }[] }
+    ).segments.map(({ speaker }) => speaker),
+  );
+
+{
+  const heard: { samples: number; speakers?: number | undefined } = { samples: 0 };
+  it.effect("finds speakers as the next version, then renames and merges them on every line", () =>
+    Effect.gen(function* () {
+      const project = yield* Effect.acquireRelease(
+        Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "find-speakers-"))),
+        (directory) =>
+          Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
+      );
+      const id = "2026-12-18-meeting-12345678";
+      yield* Effect.promise(() => writeMeeting(project, id));
+      const jobs = yield* Jobs.TranscriptionJobs;
+      const started = yield* jobs.execute({ action: "find-speakers", project, id, speakers: 2 });
+      if (!("job" in started)) throw new Error("Expected a revision.");
+      expect(started.job).toMatchObject({ previousRevision: id, speakersOnly: true });
+      const found = yield* jobs.execute(
+        { action: "status", project, id: started.job.id },
+        { waitSeconds: 30 },
+      );
+      expect(found).toMatchObject({ state: { stage: "completed", completed: 3 } });
+      // The whole recording went to the model, which was told how many people spoke.
+      expect(heard.samples).toBe(3 * 16_000);
+      expect(heard.speakers).toBe(2);
+      expect(yield* readSpeakers(project, started.job.id)).toEqual([
+        "Speaker 1",
+        "Speaker 2",
+        "Speaker 1",
+      ]);
+      expect(yield* readSpeakers(project, id)).toEqual([undefined, undefined, undefined]);
+
+      const renamed = yield* jobs.execute({
+        action: "speaker-rename",
+        project,
+        id: started.job.id,
+        speaker: "Speaker 2",
+        name: "Dana",
+      });
+      if (!("job" in renamed)) throw new Error("Expected a renamed revision.");
+      expect(renamed.job.previousRevision).toBe(started.job.id);
+      expect(yield* readSpeakers(project, renamed.job.id)).toEqual([
+        "Speaker 1",
+        "Dana",
+        "Speaker 1",
+      ]);
+      const merged = yield* jobs.execute({
+        action: "speaker-rename",
+        project,
+        id: renamed.job.id,
+        speaker: "Dana",
+        name: "Speaker 1",
+      });
+      if (!("job" in merged)) throw new Error("Expected a merged revision.");
+      expect(yield* readSpeakers(project, merged.job.id)).toEqual([
+        "Speaker 1",
+        "Speaker 1",
+        "Speaker 1",
+      ]);
+      const gone = yield* jobs
+        .execute({
+          action: "speaker-rename",
+          project,
+          id: merged.job.id,
+          speaker: "Dana",
+          name: "Ann",
+        })
+        .pipe(Effect.result);
+      expect(gone).toMatchObject({ _tag: "Failure", failure: { code: "invalid-input" } });
+    }).pipe(Effect.provide(speakerLayer(fakeSpeakerFinder(heard)))),
+  );
+}
+
+it.effect("leaves the transcript as the newest version when finding speakers fails", () =>
+  Effect.gen(function* () {
+    const project = yield* Effect.acquireRelease(
+      Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "find-speakers-"))),
+      (directory) => Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
+    );
+    const id = "2026-12-18-meeting-12345678";
+    yield* Effect.promise(() => writeMeeting(project, id));
+    const jobs = yield* Jobs.TranscriptionJobs;
+    const started = yield* jobs.execute({ action: "find-speakers", project, id });
+    if (!("job" in started)) throw new Error("Expected a revision.");
+    const ended = yield* jobs.execute(
+      { action: "status", project, id: started.job.id },
+      { waitSeconds: 30 },
+    );
+    expect(ended).toMatchObject({ state: { stage: "failed", error: { code: "speakers-failed" } } });
+    expect(
+      yield* Effect.promise(() => NodeFSP.readdir(NodePath.join(project, "Transcripts"))),
+    ).toEqual([id]);
+  }).pipe(Effect.provide(speakerLayer(fakeSpeakerFinder({ samples: 0 }, true)))),
+);
+
+it.effect("says when no speaker model can run on this computer", () =>
+  Effect.gen(function* () {
+    const project = yield* Effect.acquireRelease(
+      Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "find-speakers-"))),
+      (directory) => Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
+    );
+    const id = "2026-12-18-meeting-12345678";
+    yield* Effect.promise(() => writeMeeting(project, id));
+    const jobs = yield* Jobs.TranscriptionJobs;
+    const result = yield* jobs
+      .execute({ action: "find-speakers", project, id })
+      .pipe(Effect.result);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { detail: "Finding speakers is not available on this computer." },
+    });
+  }).pipe(Effect.provide(layer)),
 );
