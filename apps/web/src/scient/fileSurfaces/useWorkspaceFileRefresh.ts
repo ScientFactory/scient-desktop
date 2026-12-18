@@ -387,7 +387,9 @@ export function useWorkspaceFileRefresh(input: {
   };
 
   const handleSaveResolutionApplied = useStableCallback((action?: "discard" | "retry") => {
-    const applied = saveResolutionRef.current;
+    // Try again chooses no revision, so a resend still held here is not what was applied.
+    const held = saveResolutionRef.current;
+    const applied = held?.action === "resend" ? null : held;
     setSaveResolution(null);
     setSaveError(null);
     // Only an accepted choice can retire the optimistic text. A matching disk copy

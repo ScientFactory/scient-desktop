@@ -112,8 +112,9 @@ upstream ships them, unused, so T3's save fixes can be read and ported
 - **Try again** after a transient failure only sends that request again. It
   joins the request while it is out and does nothing once it has settled, even
   if its notice is still on screen, so it can never write over another change.
-  Only the conflict notice's own choice can, and a choice still waiting when the
-  save lands is dropped.
+  Only the conflict notice's own choice can. If the save a choice waited on
+  lands, keeping the draft is done, and **Reload from disk** still drops the
+  edits that save did not include, unless the person typed after choosing.
 - After a failed refresh, keep an unsaved draft and its editing base. A clean
   editor drops the previous contents so it cannot recreate a deleted file.
 - **Try again** can repeat a request whose reply was lost. Keep its mutation ID

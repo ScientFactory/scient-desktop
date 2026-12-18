@@ -1055,7 +1055,7 @@ describe("durable publication lifecycle", () => {
   });
 });
 
-describe("Try again around the retry after a transient failure", () => {
+describe("Try again and choices around the retry after a transient failure", () => {
   type Click = (owner: WorkspaceFileSaveCoordinator<Result, Error>, revision: string) => void;
   /** Try again on the transient failure's notice. */
   const tryAgain: Click = (owner) => owner.resendPending();
@@ -1178,5 +1178,32 @@ describe("Try again around the retry after a transient failure", () => {
     await expectSavedAtRetry(
       await retry((owner, revision) => owner.retryPending(revision), "settling"),
     );
+  });
+
+  it("still discards the edits typed during the retry when it lands, onto the text it wrote", async () => {
+    const fixture = await retry((owner, revision) => {
+      owner.change("BC");
+      owner.discardPending(revision);
+    }, "out");
+    await vi.waitFor(() => expect(fixture.pending).toHaveBeenLastCalledWith(false));
+    expect(fixture.disk).toEqual({ source: "B", revision: "rB" });
+    expect(fixture.owner.getDraftSource()).toBe("B");
+    expect(fixture.owner.hasPendingChanges).toBe(false);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fixture.requests).toEqual([fixture.requests[0], fixture.requests[0]]);
+    fixture.owner.change("BX");
+    await expect(fixture.owner.flush()).resolves.toBe(true);
+    expect(fixture.requests[2]?.slice(0, 2)).toEqual(["BX", "rB"]);
+  });
+
+  it("keeps and saves typing that follows that discard", async () => {
+    const fixture = await retry((owner, revision) => {
+      owner.change("BC");
+      owner.discardPending(revision);
+      owner.change("BCD");
+    }, "out");
+    await vi.waitFor(() => expect(fixture.disk).toEqual({ source: "BCD", revision: "rBCD" }));
+    expect(fixture.requests[2]?.slice(0, 2)).toEqual(["BCD", "rB"]);
+    await vi.waitFor(() => expect(fixture.pending).toHaveBeenLastCalledWith(false));
   });
 });

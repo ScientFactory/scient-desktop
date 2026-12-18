@@ -1067,4 +1067,34 @@ describe("a save that failed while the connection was down (T3 #56115)", () => {
     expect(fixture.visible(notice)).toBe(true);
     expect(fixture.pending).toBe(true);
   });
+
+  it("Reload from disk during that retry still drops the edits typed since, once the retry lands", async () => {
+    await using fixture = await failedWhileDisconnected();
+    fixture.holdWrites();
+    await fixture.reconnect();
+    await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
+    await fixture.type(" more");
+    await fixture.click("Reload…");
+    await fixture.click("Reload from disk");
+    await fixture.releaseWrites();
+    // The retry was already out, so its text landed; what was typed after it is discarded.
+    await vi.waitFor(() => expect(fixture.editorText).toBe("base mine"));
+    await vi.waitFor(() => expect(fixture.pending).toBe(false));
+    await fixture.flush();
+    expect(fixture.disk).toEqual(text("base mine"));
+    expect(fixture.requests).toHaveLength(2);
+  });
+
+  it("a conflict after Try again clears once a read shows the file matches the draft", async () => {
+    await using fixture = await failedWhileDisconnected();
+    await fixture.outside(text("outside"));
+    await tryAgainAsRetrySettles(fixture);
+    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
+    // Another editor makes the file the same as this draft.
+    await fixture.outside(text("base mine"));
+    await vi.waitFor(() => expect(fixture.pending).toBe(false));
+    await vi.waitFor(() => expect(fixture.visible(notice)).toBe(false));
+    expect(fixture.requests).toHaveLength(2);
+    expect(fixture.disk).toEqual(text("base mine"));
+  });
 });

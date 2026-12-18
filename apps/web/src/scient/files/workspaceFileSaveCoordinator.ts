@@ -1223,11 +1223,16 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
     } else if (this.requiresRecovery) this.checkMissing();
     const resolution = this.pendingResolution;
     this.pendingResolution = null;
-    // A choice answers a failed save. Once the save it waited on lands there is nothing to choose,
-    // and its revision is older than the one just written.
     if (resolution !== null && !landed) {
       this.applyResolution(resolution);
       return;
+    }
+    // The save the choice waited on landed, so the revision the person reviewed is gone. Keeping
+    // the draft over it is done. A discard still drops the edits it covered, onto the file just
+    // written; typing after the choice keeps it from applying, as for any choice.
+    if (resolution?._tag === "discard") {
+      this.applyResolution({ ...resolution, revision: this.confirmedFileRevision });
+      if (!this.hasPendingChanges) return;
     }
     if (this.failureKind !== null || this.requiresRecovery) {
       this.clearTimer();
