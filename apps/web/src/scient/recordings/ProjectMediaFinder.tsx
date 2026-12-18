@@ -262,7 +262,7 @@ export function ProjectMediaFinder({
 }
 
 /** Actions for the selected rows, floating over the list so selecting never moves it. */
-export function SelectionBar({
+function SelectionBar({
   count,
   onClear,
   clearLabel,
