@@ -59,7 +59,8 @@ interface FakeWacli {
 
 /**
  * A stand-in wacli. Each subcommand prints `<key>.stderr` and `<key>.stdout` from the scenario
- * directory, stays running while `<key>.hold` exists, and exits with `<key>.exit` (default 0).
+ * directory, stays running while `<key>.hold` exists, and exits with `<key>.exit` (default 0), or
+ * is killed by a signal when `<key>.killed` exists.
  * Every call is logged with the device label it was given.
  */
 function makeFakeWacli(files: Record<string, string>): FakeWacli {
@@ -105,6 +106,8 @@ if [ "$K" = media ]; then
   esac; done
 fi
 while [ -f "$D/$K.hold" ]; do sleep 0.1; done
+# A process killed by a signal has no exit code, so its run fails instead of ending.
+[ -f "$D/$K.killed" ] && kill -9 $$
 exit "$(cat "$D/$K.exit" 2>/dev/null || echo 0)"
 `,
     { mode: 0o755 },
@@ -494,6 +497,43 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             (state) => state._tag === "Linked" && state.connection === "connected",
           );
           // Connected for twelve hours, then the process ends without a disconnect event.
+          yield* TestClock.adjust(Duration.millis(twelveHours));
+          fake.release("sync");
+          yield* Deferred.await(failed);
+          yield* TestClock.adjust(Duration.seconds(2));
+          yield* statusWhere(
+            (state) =>
+              state._tag === "Linked" &&
+              state.connection === "connected" &&
+              state.lastActivityAt === twelveHours + 5_000,
+          );
+          expect(sent.at(-1)).toMatchObject({
+            feature: "whatsapp.reconnected",
+            sinceBrokeBucket: "under-5m",
+          });
+        }),
+    );
+  });
+
+  it.effect("times an outage from when a connected run failed, not when it began", () => {
+    const { sent, failed, record } = sentAnalytics();
+    const twelveHours = 12 * 3_600_000;
+    return withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected", {}, 0),
+        "sync.hold": "",
+        "sync.killed": "",
+        "sync2.stderr": event("connected", {}, twelveHours + 5_000),
+        "sync2.hold": "",
+      },
+      { linkedStore: true, analytics: record },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          yield* statusWhere(
+            (state) => state._tag === "Linked" && state.connection === "connected",
+          );
+          // Connected for twelve hours, then the process dies and its run fails.
           yield* TestClock.adjust(Duration.millis(twelveHours));
           fake.release("sync");
           yield* Deferred.await(failed);

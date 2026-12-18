@@ -403,13 +403,17 @@ const make = Effect.gen(function* () {
 
   // ── Connection ────────────────────────────────────────────────────────────
 
-  /** One `sync --follow` run, until it exits or stays disconnected too long: what ended it. */
-  const syncOnce = Effect.gen(function* () {
+  /**
+   * One `sync --follow` run, until it exits or stays disconnected too long: what ended it.
+   * `link.disconnectedSince` (since when the run has had no connection; a ban can leave it
+   * waiting, never exiting) outlives a run that fails, so its outage is still timed from it.
+   */
+  const syncOnce = Effect.fn("WhatsApp.syncOnce")(function* (link: {
+    disconnectedSince: number | undefined;
+  }) {
     let removed = false;
     let restrictedUntil: number | undefined;
     let restricted = false;
-    /** Since when the run has had no connection; a ban can leave it waiting, never exiting. */
-    let disconnectedSince: number | undefined = yield* Clock.currentTimeMillis;
     const onEvent = Effect.fn("WhatsApp.syncEvent")(function* (event: WacliEvent) {
       const now = event.ts ?? (yield* Clock.currentTimeMillis);
       switch (event.event) {
@@ -418,7 +422,7 @@ const make = Effect.gen(function* () {
           const since = yield* Ref.getAndSet(outageSince, undefined);
           if (since !== undefined)
             yield* usage("reconnected", undefined, undefined, Math.max(0, now - since));
-          disconnectedSince = undefined;
+          link.disconnectedSince = undefined;
           yield* Ref.set(connectedAt, now);
           yield* setConnection("connected", now);
           return;
@@ -427,7 +431,7 @@ const make = Effect.gen(function* () {
         case "disconnected":
         case "stream_replaced":
         case "stale":
-          disconnectedSince ??= yield* Clock.currentTimeMillis;
+          link.disconnectedSince ??= yield* Clock.currentTimeMillis;
           yield* Ref.set(connectedAt, undefined);
           yield* setConnection("connecting");
           return;
@@ -455,7 +459,8 @@ const make = Effect.gen(function* () {
       while (true) {
         yield* Effect.sleep(Duration.minutes(1));
         const now = yield* Clock.currentTimeMillis;
-        if (disconnectedSince !== undefined && now - disconnectedSince >= STALL_MS) return;
+        if (link.disconnectedSince !== undefined && now - link.disconnectedSince >= STALL_MS)
+          return;
       }
     });
     const exitCode = yield* Effect.raceFirst(
@@ -463,7 +468,7 @@ const make = Effect.gen(function* () {
       stalled.pipe(Effect.as(undefined)),
     ).pipe(Effect.ensuring(Ref.set(connectedAt, undefined)));
     // A run that ends while connected went down when it ended, not when it started.
-    const downSince = disconnectedSince ?? (yield* Clock.currentTimeMillis);
+    const downSince = link.disconnectedSince ?? (yield* Clock.currentTimeMillis);
     return { exitCode, removed, restricted, restrictedUntil, downSince };
   });
 
@@ -493,7 +498,8 @@ const make = Effect.gen(function* () {
     let backoff = BACKOFF_FIRST_MS;
     while (true) {
       const startedAt = yield* Clock.currentTimeMillis;
-      const result = yield* syncOnce.pipe(
+      const link: { disconnectedSince: number | undefined } = { disconnectedSince: startedAt };
+      const result = yield* syncOnce(link).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("whatsapp: connection could not run", { cause }).pipe(
             Effect.as(undefined),
@@ -532,7 +538,8 @@ const make = Effect.gen(function* () {
       // Reconnect retries belong to one outage until a connection succeeds.
       // Phone removal and account restrictions have their own state above.
       if ((yield* Ref.get(outageSince)) === undefined) {
-        yield* Ref.set(outageSince, result?.downSince ?? startedAt);
+        // A run that failed while connected went down when it failed.
+        yield* Ref.set(outageSince, result?.downSince ?? link.disconnectedSince ?? now);
         yield* usage("connection_failed");
       }
       yield* setConnection("connecting");
