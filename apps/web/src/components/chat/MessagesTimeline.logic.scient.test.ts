@@ -1355,3 +1355,52 @@ it("shows one Compute receipt directly and groups adjacent receipts without prov
     summary: "2 Compute runs",
   });
 });
+
+it("shows a notice repeated back to back as one row with its count", () => {
+  const fixture = makeStreamingTimelineFixture();
+  const source = fixture.visibleTurnItems[0]!;
+  const notice = (position: number, message: string) => {
+    const id = TurnItemId.make(`notice-${position}`);
+    return {
+      ...source,
+      position,
+      sourceItemId: id,
+      item: {
+        id,
+        threadId: fixture.threadId,
+        runId: fixture.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: position,
+        startedAt: DateTime.makeUnsafe(fixture.time(position)),
+        completedAt: DateTime.makeUnsafe(fixture.time(position)),
+        updatedAt: DateTime.makeUnsafe(fixture.time(position)),
+        type: "system_notice" as const,
+        level: "warning" as const,
+        message,
+        title: null,
+        status: "completed" as const,
+      },
+    };
+  };
+  const timedOut = "Aborted: The operation timed out.";
+  const rows = deriveMessagesTimelineRows({
+    timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        ...Array.from({ length: 298 }, (_, position) => notice(position, timedOut)),
+        notice(298, "Another warning."),
+      ],
+      optimisticMessages: [],
+    }),
+    isWorking: false,
+    runningRunId: fixture.runId,
+    activeTurnStartedAt: fixture.time(0),
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  });
+  const labels = rows.flatMap((row) => (row.kind === "work" ? [row.displayLabel] : []));
+  expect(labels).toEqual([`${timedOut} ×298`, undefined]);
+});

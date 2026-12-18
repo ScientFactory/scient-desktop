@@ -1523,9 +1523,14 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       return;
     }
     if (event.type === "extension_error") {
+      const error = clip(event.error);
       yield* publish({
         type: "warning",
-        message: clip(event.error) ?? `${input.target.name} reported an extension error.`,
+        // A tool added after startup fails with its bare cause, such as a timeout.
+        message:
+          text(event.event) === "tool_registration"
+            ? `${input.target.name} could not add a tool${error ? `: ${error}` : "."}`
+            : (error ?? `${input.target.name} reported an extension error.`),
       });
       return;
     }
