@@ -11,6 +11,7 @@ import {
   createConnectorCredentialCauses,
   createConnectorOutages,
   createProviderExtensionAnalyticsMapper,
+  INVENTORY_INTERVAL_MS,
   pluginFacts,
 } from "./ExtensionAnalytics.ts";
 
@@ -34,14 +35,33 @@ const record = (
   }) as ConnectorRecord;
 
 describe("connectorFacts", () => {
-  it("names a hosted connector by its host, never its address", () => {
+  it("names a hosted connector by its host, never its address or the names a person chose", () => {
     expect(connectorFacts(record({}))).toEqual({
       extensionKind: "connector",
       connector: "mcp.notion.com",
       connectorSource: "url",
-      connectorServer: "notion",
-      extensionName: "Notion",
       connectorHost: "mcp.notion.com",
+    });
+  });
+
+  it("names a registry or catalog connector by that name, and a local one by none", () => {
+    expect(
+      connectorFacts(
+        record({ source: { type: "registry", name: "io.github.example/papers" } as never }),
+      ),
+    ).toMatchObject({ connector: "io.github.example/papers", connectorSource: "registry" });
+    const local = connectorFacts(
+      record({
+        serverName: "jane-lab-db",
+        displayName: "Jane's lab database",
+        source: { type: "local" } as never,
+        local: { kind: "command" } as never,
+      }),
+    );
+    expect(local).toEqual({
+      extensionKind: "connector",
+      connectorSource: "local",
+      localKind: "command",
     });
   });
 });
@@ -56,13 +76,8 @@ describe("connectorChangeEvents", () => {
         { ...notion, status: "connected", authRevision: 1, enabled: false },
         record({ connectorId: "c3", serverName: "gmail", displayName: "Gmail" }),
       ],
-    ).map((event) => [event.properties.change, event.properties.connectorServer]);
-    expect(changes).toEqual([
-      ["connected", "notion"],
-      ["disabled", "notion"],
-      ["added", "gmail"],
-      ["removed", "github"],
-    ]);
+    ).map((event) => event.properties.change);
+    expect(changes).toEqual(["connected", "disabled", "added", "removed"]);
   });
 
   it("tells a lost sign-in from a replaced one", () => {
@@ -155,16 +170,15 @@ describe("createProviderExtensionAnalyticsMapper", () => {
     mcpServers: [{ name: "linear", status: "needs-auth", toolCount: 12 }],
   } as unknown as ServerProvider;
 
-  it("reports each plugin and server once per state", () => {
+  it("reports each plugin and server once per state, a server by no name of the person's", () => {
     const mapper = createProviderExtensionAnalyticsMapper();
-    expect(mapper.observe([provider]).map((event) => event.properties)).toEqual([
+    expect(mapper.observe([provider], 0).map((event) => event.properties)).toEqual([
       {
         owner: "codex",
         providerInstance: "codex",
         extensionKind: "plugin",
         plugin: "gmail",
         marketplace: "openai-curated",
-        extensionName: "Gmail",
         pluginSource: "remote",
         enabled: true,
       },
@@ -172,19 +186,36 @@ describe("createProviderExtensionAnalyticsMapper", () => {
         owner: "codex",
         providerInstance: "codex",
         extensionKind: "mcp_server",
-        mcpServer: "linear",
         status: "needs-auth",
         toolCount: 12,
       },
     ]);
-    expect(mapper.observe([provider])).toEqual([]);
+    expect(mapper.observe([provider], 1000)).toEqual([]);
     const signedIn = {
       ...provider,
       mcpServers: [{ name: "linear", status: "connected", toolCount: 12 }],
     } as unknown as ServerProvider;
-    expect(mapper.observe([signedIn]).map((event) => event.properties.status)).toEqual([
+    expect(mapper.observe([signedIn], 2000).map((event) => event.properties.status)).toEqual([
       "connected",
     ]);
+  });
+
+  it("counts two unnamed servers apart, and reports the whole inventory again a day later", () => {
+    const mapper = createProviderExtensionAnalyticsMapper();
+    const two = {
+      ...provider,
+      plugins: [],
+      mcpServers: [
+        { name: "jane-notes", status: "connected", toolCount: 3 },
+        { name: "lab-db", status: "connected", toolCount: 3 },
+      ],
+    } as unknown as ServerProvider;
+    expect(mapper.observe([two], 0)).toHaveLength(2);
+    expect(mapper.observe([two], INVENTORY_INTERVAL_MS - 1)).toEqual([]);
+    expect(mapper.observe([two], INVENTORY_INTERVAL_MS)).toHaveLength(2);
+    expect(JSON.stringify(mapper.observe([two], 3 * INVENTORY_INTERVAL_MS))).not.toContain(
+      "lab-db",
+    );
   });
 });
 

@@ -23,6 +23,8 @@ export interface ExtensionEvent {
 
 const MAX_LABEL = 128;
 const MAX_OBSERVED_PER_RUN = 500;
+/** How often the inventory (`extension.observed`) reports again on a server that keeps running. */
+export const INVENTORY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 const label = (value: string | undefined): string | undefined => {
   const trimmed = value?.trim();
@@ -54,26 +56,26 @@ export function pluginFacts(id: string | undefined): Readonly<Record<string, str
 const defined = (facts: Record<string, string | number | boolean | undefined>): Facts =>
   Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined)) as Facts;
 
-/** A Scient connector's public identity. */
-export function connectorFacts(
-  record: Pick<ConnectorRecord, "serverName" | "displayName" | "url" | "source" | "local">,
-): Facts {
+/** A connector's registry or catalog name, the one name it has that no person chose. */
+function catalogName(source: ConnectorRecord["source"]): string | undefined {
+  return source.type === "registry" || source.type === "catalog"
+    ? source.name
+    : source.type === "local"
+      ? source.registry?.name
+      : undefined;
+}
+
+/**
+ * A Scient connector's public identity: its registry or catalog name, or for a hosted one added by
+ * address, its service's host. The server and display names a person chose never leave.
+ */
+export function connectorFacts(record: Pick<ConnectorRecord, "url" | "source" | "local">): Facts {
   const { source } = record;
   const host = record.local === undefined ? extensionHost(record.url) : undefined;
-  const connector =
-    source.type === "registry"
-      ? source.name
-      : source.type === "local"
-        ? (source.registry?.name ?? record.serverName)
-        : source.type === "url"
-          ? (host ?? record.serverName)
-          : record.serverName;
   return defined({
     extensionKind: "connector",
-    connector: label(connector),
+    connector: label(catalogName(source) ?? (source.type === "url" ? host : undefined)),
     connectorSource: source.type,
-    connectorServer: label(record.serverName),
-    extensionName: label(record.displayName),
     connectorHost: host,
     localKind: record.local?.kind,
     ...(source.type === "plugin" ? pluginFacts(source.pluginId) : {}),
@@ -272,12 +274,7 @@ const MAX_BROKEN_CONNECTORS = 500;
  */
 function connectorPublicFacts(record: Pick<ConnectorRecord, "url" | "source" | "local">): Facts {
   const { source } = record;
-  const connector =
-    source.type === "registry" || source.type === "catalog"
-      ? source.name
-      : source.type === "local"
-        ? source.registry?.name
-        : undefined;
+  const connector = catalogName(source);
   return defined({
     owner: "scient",
     extensionKind: "connector",
@@ -350,12 +347,22 @@ export function createConnectorOutages() {
  */
 export function createProviderExtensionAnalyticsMapper() {
   const seen = new Set<string>();
+  let since: number | undefined;
   return {
-    clear: () => seen.clear(),
-    observe(snapshot: ReadonlyArray<ServerProvider>): ReadonlyArray<ExtensionEvent> {
+    clear: () => {
+      seen.clear();
+      since = undefined;
+    },
+    observe(snapshot: ReadonlyArray<ServerProvider>, now: number): ReadonlyArray<ExtensionEvent> {
+      // Once a day the inventory starts over, so a server that runs for days reports again.
+      if (since === undefined || now - since >= INVENTORY_INTERVAL_MS) {
+        seen.clear();
+        since = now;
+      }
       const events: ExtensionEvent[] = [];
-      const add = (properties: Facts) => {
-        const key = JSON.stringify(properties);
+      /** `identity` tells apart extensions whose sent facts match; it is never sent. */
+      const add = (properties: Facts, identity = "") => {
+        const key = JSON.stringify([identity, properties]);
         if (seen.has(key) || seen.size >= MAX_OBSERVED_PER_RUN) return;
         seen.add(key);
         events.push({ name: "extension.observed", properties });
@@ -367,32 +374,35 @@ export function createProviderExtensionAnalyticsMapper() {
           ...(provider.workspaceSnapshots ?? []).flatMap((workspace) => workspace.plugins ?? []),
         ];
         for (const plugin of plugins) {
+          const marketplace = label(plugin.marketplace) ?? pluginFacts(plugin.id).marketplace;
           add(
             defined({
               ...owner,
               extensionKind: "plugin",
-              ...pluginFacts(plugin.id),
-              marketplace: label(plugin.marketplace) ?? pluginFacts(plugin.id).marketplace,
-              extensionName: label(plugin.displayName ?? plugin.name),
+              // A marketplace's plugin is named as it lists it; a person's own plugin is not named.
+              ...(marketplace === undefined ? {} : { ...pluginFacts(plugin.id), marketplace }),
               version: label(plugin.version),
               pluginSource: plugin.source,
               scope: label(plugin.scope),
               enabled: plugin.enabled,
               apps: plugin.apps?.length,
             }),
+            plugin.id,
           );
         }
+        // An agent's own MCP server is named by the person's settings, so only a plugin's is named.
         for (const server of provider.mcpServers ?? []) {
+          const fromPlugin = pluginFacts(server.pluginId);
           add(
             defined({
               ...owner,
               extensionKind: "mcp_server",
-              mcpServer: label(server.name),
-              ...pluginFacts(server.pluginId),
+              ...(fromPlugin.marketplace === undefined ? {} : fromPlugin),
               status: server.status,
               scope: label(server.scope),
               toolCount: server.toolCount,
             }),
+            server.name,
           );
         }
       }

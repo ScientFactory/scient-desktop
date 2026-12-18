@@ -55,17 +55,15 @@ const connectorTarget = (payload: Payload) => {
   };
 };
 
-/** The plugin or server a provider plugin action names. */
+/** The plugin a provider plugin action names; an MCP server's name is the person's, so not sent. */
 const providerPluginTarget = (payload: Payload) => {
   const action =
     typeof payload.action === "object" && payload.action !== null
       ? (payload.action as Payload)
       : {};
-  const server = text(action, "serverName");
   return {
     providerInstance: literal(payload, "instanceId"),
     ...pluginFacts(text(action, "pluginId") ?? text(action, "entryId")),
-    ...(server === undefined ? {} : { mcpServer: server.slice(0, 128) }),
   };
 };
 

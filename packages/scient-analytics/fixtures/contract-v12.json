@@ -4837,6 +4837,7 @@
         "actActionFailures": [1, 0],
         "failedSites": ["journals.example.org"],
         "errorCodes": ["timeout"],
+        "failureClasses": ["page_not_ready"],
         "loadErrorCodes": [-102],
         "appVersion": "0.6.8",
         "buildChannel": "stable",
@@ -4859,6 +4860,7 @@
         "actActionFailures": [0],
         "failedSites": ["journals.example.org"],
         "errorCodes": ["timeout"],
+        "failureClasses": ["control_agent_mismatch"],
         "loadErrorCodes": [-105],
         "appVersion": "0.6.8",
         "buildChannel": "stable",
@@ -4981,6 +4983,68 @@
         "extensionKind": "connector",
         "connectorSource": "unknown",
         "failureClass": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.observed:catalog",
+      "name": "extension.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "connector": "io.github.example/papers",
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "registry",
+        "status": "connected",
+        "enabled": true,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.observed:chosen-names",
+      "name": "extension.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "local",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.tool.called:hosted",
+      "name": "extension.tool.called",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "connector": "mcp.notion.com",
+        "connectorHost": "mcp.notion.com",
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "url",
+        "outcome": "ok",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "feature.used:extension-names",
+      "name": "feature.used",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "feature": "providers.plugin.action",
+        "surface": "desktop",
+        "connectorHost": "local",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

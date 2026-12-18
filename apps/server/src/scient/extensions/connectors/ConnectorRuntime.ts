@@ -29,6 +29,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
@@ -171,6 +172,7 @@ import {
   connectorFacts,
   connectorInventoryEvents,
   createConnectorOutages,
+  INVENTORY_INTERVAL_MS,
   holdsCredential,
   type ExtensionEvent,
 } from "../../../telemetry/ExtensionAnalytics.ts";
@@ -910,6 +912,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         ),
   };
   yield* recordExtensionEvents(connectorInventoryEvents((yield* store.read).connectors));
+  // A server that runs for days reports its connectors again once a day.
+  yield* store.read.pipe(
+    Effect.flatMap(({ connectors }) => recordExtensionEvents(connectorInventoryEvents(connectors))),
+    Effect.ignore,
+    Effect.delay(Duration.millis(INVENTORY_INTERVAL_MS)),
+    Effect.forever,
+    Effect.forkScoped,
+  );
   if (credentialAnalytics !== undefined)
     yield* credentialAnalytics.inventorySource(
       ["connector"],

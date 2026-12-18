@@ -787,18 +787,25 @@ route or tool name no longer exists.
 ### Extensions
 
 [`ExtensionAnalytics.ts`](../../apps/server/src/telemetry/ExtensionAnalytics.ts) says which
-extensions people have, sign in to and use. An extension is named by its public identity: a
-registry or plugin name, its display name, and a hosted service's host, never its address.
+extensions people have, sign in to and use. An extension is named only by a name no person
+chose: its MCP Registry or Scient catalog name (`connector`), a marketplace plugin's id
+(`plugin`, `marketplace`), or a hosted service's host (`connectorHost`, and `connector` for one
+added by address), never its address. A connector's server and display names, a local plugin's
+id and an agent's own MCP server names come from the person's settings, so they are not sent;
+builds before this sent `connectorServer`, `extensionName` and `mcpServer`, and the contract now
+drops those fields and any `connector` that is neither a registry name nor a public host.
 
-- `extension.observed`: each Scient connector when Scient starts (`owner: "scient"`), and each
-  agent's own plugin and MCP server from its provider snapshot (`owner` = the agent), once per run
-  for each state, so a server that becomes signed in reports again.
+- `extension.observed`: each Scient connector when Scient starts and then once a day
+  (`owner: "scient"`), and each agent's own plugin and MCP server from its provider snapshot
+  (`owner` = the agent), once a day for each state, so a server that becomes signed in reports
+  again. An agent's MCP server without a plugin is counted without a name.
 - `extension.changed`: every saved connector change, from any path: `added`, `removed`,
   `connected` (signed in), `credential_replaced`, `needs_sign_in`, `needs_key`, `enabled`,
   `disabled`.
 - `extension.sign_in.started` and `extension.sign_in.finished`: each connector sign-in, with
   `outcome` and, when it fails, why (`failureClass`, or `reason`: `denied`, `expired_link`,
   `exchange_failed`, `service_<OAuth error code>`, `service_error`, …).
+- `extension.broke` and `extension.restored`: see Breaks and recoveries.
 - `extension.tool.called`: every tool call an agent makes through Scient's connector proxy, with
   `tool`, the calling provider instance and what the agent got: `ok`, `denied` (off, not signed
   in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`, `rejected`, `not_mcp`,
@@ -852,8 +859,12 @@ failure streak, whether the turn ended on a failure, total/p50/p95/max call time
 group, `<group>Calls`/`<group>Failures`/`<group>Ms` and `<group>MsBuckets`: call counts under
 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s and slower. `sites` (most frequent first, at most 16) has
 `siteCalls` and `siteFailures` item by item, and `actActions` (the `preview_act` actions, at most 16) has `actActionCalls` and `actActionFailures`, so successes per site and per action are calls
-minus failures. It also lists failed sites, error codes, page load errors and how often a page
-needed another account. With every tool group and the longest host names it stays within the
+minus failures. It also lists failed sites, error codes, the failures' own classes
+(`failureClasses`: `page_not_ready`, `host_overrun`, `control_agent_mismatch` and the other
+`control_<reason>` values, `stale_ref`, `script_exception`, `navigation_network`,
+`accounts_denied` …, from a closed list), page load errors and how often a page needed another
+account. Error codes alone said `timeout` for both a page that was not ready and a host that
+overran, and `control_interrupted` for every way control was lost. With every tool group and the longest host names it stays within the
 wire limits of 64 fields and 16 KiB.
 
 From the desktop renderer, `browser.site.viewed`

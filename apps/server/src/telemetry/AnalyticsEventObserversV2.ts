@@ -562,7 +562,7 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     yield* record(lifecycle.observe(snapshot, signedInBefore, now));
     yield* record(accounts.observe(snapshot));
-    yield* record(extensions.observe(snapshot));
+    yield* record(extensions.observe(snapshot, now));
     if (credentialAnalytics === undefined) return;
     yield* Effect.forEach(credentials.observe(snapshot, signOuts, now), apply, { discard: true });
   });

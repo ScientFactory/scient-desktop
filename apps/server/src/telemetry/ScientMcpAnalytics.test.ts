@@ -155,6 +155,7 @@ describe("Scient MCP analytics input", () => {
     );
     const failed = call("preview_act", 20, { action: "click" }, timedOut, {
       tag: "PreviewAutomationTimeoutError",
+      failureClass: "page_not_ready",
     });
     call(
       "preview_act",
@@ -198,6 +199,8 @@ describe("Scient MCP analytics input", () => {
       actActionFailures: [1],
       failedSites: ["example.org"],
       errorCodes: ["timeout"],
+      // What the error said of itself: the page was not ready, not that Scient overran.
+      failureClasses: ["page_not_ready"],
       loadErrors: 1,
       loadErrorCodes: [-102],
       accountNotes: 1,

@@ -1267,6 +1267,35 @@ export const BROWSER_ERROR_CODES: ReadonlySet<string> = new Set([
   "unknown",
 ]);
 
+/** What a failed browser call's error said of itself (`ScientMcpAnalytics.ts`'s classes). */
+const BROWSER_FAILURE_CLASSES: ReadonlySet<string> = new Set([
+  "page_not_ready",
+  "host_overrun",
+  "control_human_control",
+  "control_agent_mismatch",
+  "control_unclaimed_tab",
+  "control_tab_required",
+  "control_dialog_pending",
+  "control_tab_limit",
+  "control_closed",
+  "control_interrupted",
+  "stale_ref",
+  "bad_locator",
+  "bad_selector",
+  "preview_browser_installing",
+  "preview_browser_unpacking",
+  "script_exception",
+  "snapshot_page_changed",
+  "screenshot_no_frames",
+  "recording_no_frames",
+  "navigation_network",
+  "navigation_download",
+  "upload_precondition",
+  "desktop_tab_on_server",
+  "accounts_denied",
+  "accounts_unavailable",
+]);
+
 /** A value from `allowed` only; any other value, however code-like, is not a browser value. */
 function listedValue(value: unknown, allowed: ReadonlySet<string>): string | undefined {
   return typeof value === "string" && allowed.has(value) ? value : undefined;
@@ -1442,6 +1471,9 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
     ]),
     ...optionalList(input, "failedSites", browserSiteValue),
     ...optionalList(input, "errorCodes", (value) => listedValue(value, BROWSER_ERROR_CODES)),
+    ...optionalList(input, "failureClasses", (value) =>
+      listedValue(value, BROWSER_FAILURE_CLASSES),
+    ),
     ...optionalList(input, "loadErrorCodes", (value) =>
       typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
         ? value
@@ -2032,20 +2064,44 @@ const LOCAL_SITE_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home
  * `internal` or `ip`, folded as `browserSite` folds them: a numeric address by its range, a name
  * with no public suffix (`server.corp`, `john.smith`) as `local`. Anything else is left out.
  */
-function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string } {
-  const value = property(input, "site");
-  if (typeof value !== "string") return {};
+/** A host as the browser events send it: a public DNS name, else `local` or `ip`; else nothing. */
+function publicHost(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
   const host = value.toLowerCase().replace(/\.$/u, "");
-  if (SITE_NAMES.includes(host)) return { site: host };
-  if (IPV4_HOST_PATTERN.test(host))
-    return { site: PRIVATE_IPV4_PATTERN.test(host) ? "local" : "ip" };
-  if (IPV6_HOST_PATTERN.test(host))
-    return { site: PRIVATE_IPV6_PATTERN.test(host) ? "local" : "ip" };
-  if (!SITE_HOST_PATTERN.test(host)) return {};
+  if (SITE_NAMES.includes(host)) return host;
+  if (IPV4_HOST_PATTERN.test(host)) return PRIVATE_IPV4_PATTERN.test(host) ? "local" : "ip";
+  if (IPV6_HOST_PATTERN.test(host)) return PRIVATE_IPV6_PATTERN.test(host) ? "local" : "ip";
+  if (!SITE_HOST_PATTERN.test(host)) return undefined;
   return LOCAL_SITE_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
     parseDomain(host).isIcann !== true
-    ? { site: "local" }
-    : { site: host };
+    ? "local"
+    : host;
+}
+
+function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string } {
+  const site = publicHost(property(input, "site"));
+  return site === undefined ? {} : { site };
+}
+
+/**
+ * An extension as the wire names it: a registry or catalog name, or a hosted service's public host.
+ * Names a person chose (a server's, a display name, an agent's MCP server) are dropped.
+ */
+function extensionIdentity(input: Readonly<Record<string, unknown>>): Record<string, string> {
+  for (const key of ["extensionName", "connectorServer", "mcpServer"]) property(input, key);
+  const connector = property(input, "connector");
+  const connectorHost = publicHost(property(input, "connectorHost"));
+  const asHost = publicHost(connector);
+  const named =
+    typeof connector === "string" && CONNECTOR_NAME_PATTERN.test(connector)
+      ? connector
+      : asHost !== undefined && asHost.includes(".")
+        ? asHost
+        : undefined;
+  return {
+    ...(named === undefined ? {} : { connector: named }),
+    ...(connectorHost === undefined ? {} : { connectorHost }),
+  };
 }
 
 /**
@@ -2696,6 +2752,8 @@ function normalizeEvent(
         ...optionalProperties(input, { variant: "identifier" }),
         // Accounts' and the browser's sign-in events name a site, as credential events do.
         ...siteProperty(input),
+        // Extensions page actions name a connector or plugin by its public identity only.
+        ...extensionIdentity(input),
         // Accounts' saves and fills name the row's kind, and a fill whether its sign-in worked.
         ...optionalClosed(input, "accountKind", ACCOUNT_KINDS),
         ...optionalClosed(input, "signInState", ["working", "broken", "signed_out", "unknown"]),
@@ -3124,6 +3182,13 @@ function normalizeEvent(
     case "extension.broke":
     case "extension.restored":
       return event(name, "product", "core", connectorOutageProperties(name, input));
+    // Their other fields are ids, states and counts; only the identity needs a rule.
+    case "extension.observed":
+    case "extension.changed":
+    case "extension.sign_in.started":
+    case "extension.sign_in.finished":
+    case "extension.tool.called":
+      return event(name, "product", "core", extensionIdentity(input));
     default:
       // Like T3, an event without a Scient normalizer is still sent; its properties pass through.
       return event(name, "product", "core", {});

@@ -325,6 +325,8 @@ export interface BrowserCall {
   readonly durationMs: number;
   readonly failed: boolean;
   readonly errorCode?: string | undefined;
+  /** A failure's closed class, such as `page_not_ready` or `control_agent_mismatch`. */
+  readonly failureClass?: string | undefined;
   readonly site?: string | undefined;
   /** A `preview_act` call's action, such as click or type. */
   readonly action?: string | undefined;
@@ -480,6 +482,7 @@ export function browserTurnSummary(
   const actionTotals = topCounts(acts.map((entry) => entry.action!));
   const failedSites = byFrequency(failures.flatMap((entry) => (entry.site ? [entry.site] : [])));
   const errorCodes = byFrequency(failures.flatMap((entry) => entry.errorCode ?? []));
+  const failureClasses = byFrequency(failures.flatMap((entry) => entry.failureClass ?? []));
   const loadErrorCodes = byFrequency(entries.flatMap((entry) => entry.loadErrorCode ?? []));
   return {
     calls: entries.length,
@@ -514,6 +517,7 @@ export function browserTurnSummary(
         }),
     ...(failedSites.length === 0 ? {} : { failedSites }),
     ...(errorCodes.length === 0 ? {} : { errorCodes }),
+    ...(failureClasses.length === 0 ? {} : { failureClasses }),
     loadErrors: entries.filter((entry) => entry.loadErrorCode !== undefined).length,
     ...(loadErrorCodes.length === 0 ? {} : { loadErrorCodes }),
     accountNotes: entries.filter((entry) => entry.accountsNote === true).length,
@@ -575,6 +579,7 @@ export function recordBrowserCall(
       durationMs: Math.max(0, call.endedAt - call.startedAt),
       failed: outcome.outcome !== "ok",
       errorCode: outcome.errorCode,
+      ...(outcome.failureClass === undefined ? {} : { failureClass: outcome.failureClass }),
       site,
       action,
       ...(typeof loadErrorCode === "number" && Number.isInteger(loadErrorCode)
