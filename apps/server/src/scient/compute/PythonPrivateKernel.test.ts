@@ -1,11 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off -- kernel folders are host paths.
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { ExecutionProcessPort } from "@scientfactory/execution";
 import {
   ManagedRuntimeMutationLockLostError,
+  makeRuntimeFilesystem,
   tryAcquireManagedRuntimeMutationLock,
   type ManagedRuntimeMutationLock,
 } from "@scientfactory/provider-runtime";
@@ -74,6 +77,47 @@ describe("Python private kernel", () => {
         "# install 2",
       );
       expect(yield* fileSystem.exists(`${directory}/kept`)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  // Windows refuses to rename a folder while a file in it is open, as antivirus keeps the files
+  // uv just wrote open for a moment. On Windows the first move fails and the retry succeeds.
+  it.live("publishes a kernel once Windows lets go of the files uv just wrote", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const computeDir = yield* fileSystem.makeTempDirectoryScoped();
+      let scanning: number | null = null;
+      const finishScan = () => {
+        if (scanning !== null) NodeFS.closeSync(scanning);
+        scanning = null;
+      };
+      yield* Effect.addFinalizer(() => Effect.sync(finishScan));
+      let retried = false;
+      const { ensure } = makePythonPrivateKernels({
+        computeDir,
+        processes: {
+          start: (request) =>
+            Effect.sync(() => {
+              const target = request.args[request.args.indexOf("--target") + 1]!;
+              NodeFS.mkdirSync(NodePath.join(target, "ipykernel"), { recursive: true });
+              for (const file of ["__init__.py", "kernelapp.py"])
+                NodeFS.writeFileSync(NodePath.join(target, "ipykernel", file), "# kernel");
+              scanning = NodeFS.openSync(NodePath.join(target, "ipykernel", "kernelapp.py"), "r");
+              return { output: Stream.empty, exitCode: Effect.succeed(0), cancel: Effect.void };
+            }),
+        },
+        environment: {},
+        uv: () => Promise.resolve("/uv"),
+        filesystem: makeRuntimeFilesystem({
+          sleep: async () => {
+            retried = true;
+            finishScan();
+          },
+        }),
+      });
+      const directory = yield* ensure("/usr/bin/python3", "/usr/bin/python3", "3.12.4");
+      expect(yield* fileSystem.readDirectory(NodePath.join(directory, "ipykernel"))).toHaveLength(2);
+      expect(retried).toBe(NodeProcess.platform === "win32");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
