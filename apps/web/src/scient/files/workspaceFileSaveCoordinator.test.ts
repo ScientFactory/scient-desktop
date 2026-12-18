@@ -1055,15 +1055,36 @@ describe("durable publication lifecycle", () => {
   });
 });
 
-describe("Try again while the retry after a transient failure is out", () => {
-  /** A save that failed while disconnected, retried on reconnect with its reply held. */
-  async function retryOut(outside?: string) {
+describe("Try again around the retry after a transient failure", () => {
+  type Click = (owner: WorkspaceFileSaveCoordinator<Result, Error>, revision: string) => void;
+  /** Try again on the transient failure's notice. */
+  const tryAgain: Click = (owner) => owner.resendPending();
+
+  /**
+   * A save that failed while disconnected is retried on reconnect, and `click` runs either while
+   * that request is out, or once its reply has arrived but before the journal write that follows
+   * it ends, while the notice it answers is still on screen.
+   */
+  async function retry(click: Click, when: "out" | "settling", outside?: string) {
     let disk = { source: "A", revision: "rA" };
     let connected = false;
     let reply: PromiseWithResolvers<void> | null = null;
+    let journalHeld: Array<() => void> | null = null;
     const requests: Array<[string, string | undefined, string]> = [];
     const pending = vi.fn();
+    const store: MarkdownDraftCheckpointStore = {
+      read: (key) => indexedDbMarkdownDrafts.read(key),
+      replace: async (key, expected, next) => {
+        if (journalHeld !== null) {
+          const go = Promise.withResolvers<void>();
+          journalHeld.push(go.resolve);
+          await go.promise;
+        }
+        return indexedDbMarkdownDrafts.replace(key, expected, next);
+      },
+    };
     const owner = open({
+      journal: { key: `generic-save-retry-${++sequence}`, store },
       onPendingChange: pending,
       classifyFailure: (cause) => {
         const error = Cause.isCause(cause) ? Cause.squash(cause) : cause;
@@ -1086,16 +1107,26 @@ describe("Try again while the retry after a transient failure is out", () => {
     owner.change("B");
     await expect(owner.flush()).resolves.toBe(false);
     if (outside !== undefined) disk = { source: outside, revision: `r${outside}` };
-    // The read on reconnect shows the file as it is now.
+    // The read on reconnect shows the file as it is now; the notice's choices carry its revision.
     owner.syncConfirmedFileRevision(disk.revision, disk.source);
+    const revision = disk.revision;
     connected = true;
     reply = Promise.withResolvers<void>();
     owner.resumeAfterReconnect();
     await vi.advanceTimersByTimeAsync(500);
     await vi.waitFor(() => expect(requests).toHaveLength(2));
-    // Try again carries the latest read's revision, as the panel's button does.
-    owner.retryPending(disk.revision);
-    reply.resolve();
+    if (when === "out") {
+      click(owner, revision);
+      reply.resolve();
+    } else {
+      const held: Array<() => void> = [];
+      journalHeld = held;
+      reply.resolve();
+      await vi.waitFor(() => expect(held.length).toBeGreaterThan(0));
+      click(owner, revision);
+      journalHeld = null;
+      for (const go of held) go();
+    }
     await vi.advanceTimersByTimeAsync(500);
     return {
       owner,
@@ -1107,23 +1138,45 @@ describe("Try again while the retry after a transient failure is out", () => {
     };
   }
 
-  it("joins it, and its success leaves the file saved at the revision it wrote", async () => {
-    const { owner, requests, pending, disk } = await retryOut();
-    await vi.waitFor(() => expect(pending).toHaveBeenLastCalledWith(false));
-    expect(disk).toEqual({ source: "B", revision: "rB" });
-    expect(requests).toEqual([requests[0], requests[0]]);
-    expect(owner.hasPendingChanges).toBe(false);
-    owner.change("BC");
-    await expect(owner.flush()).resolves.toBe(true);
-    expect(requests[2]?.[1]).toBe("rB");
-  });
+  /** Saved at the revision the retry wrote: the next edit saves over it without a conflict. */
+  async function expectSavedAtRetry(fixture: Awaited<ReturnType<typeof retry>>) {
+    await vi.waitFor(() => expect(fixture.pending).toHaveBeenLastCalledWith(false));
+    expect(fixture.disk).toEqual({ source: "B", revision: "rB" });
+    expect(fixture.requests).toEqual([fixture.requests[0], fixture.requests[0]]);
+    expect(fixture.owner.hasPendingChanges).toBe(false);
+    fixture.owner.change("BC");
+    await expect(fixture.owner.flush()).resolves.toBe(true);
+    expect(fixture.requests[2]?.[1]).toBe("rB");
+  }
 
-  it("joins it, and a conflict it meets authorizes no overwrite", async () => {
-    const fixture = await retryOut("outside");
+  /** The conflict waits for a choice: nothing more was sent and the outside text stays. */
+  async function expectConflictKept(fixture: Awaited<ReturnType<typeof retry>>) {
     expect(fixture.requests).toEqual([fixture.requests[0], fixture.requests[0]]);
     expect(fixture.disk.source).toBe("outside");
     expect(fixture.owner.hasPendingChanges).toBe(true);
     await expect(fixture.owner.flush()).resolves.toBe(false);
     expect(fixture.requests).toHaveLength(2);
+  }
+
+  it("joins the request while it is out, and its success leaves the file saved", async () => {
+    await expectSavedAtRetry(await retry(tryAgain, "out"));
+  });
+
+  it("joins the request while it is out, and a conflict it meets authorizes no overwrite", async () => {
+    await expectConflictKept(await retry(tryAgain, "out", "outside"));
+  });
+
+  it("sends nothing once the reply has arrived, while the success is still being recorded", async () => {
+    await expectSavedAtRetry(await retry(tryAgain, "settling"));
+  });
+
+  it("sends nothing once the reply has arrived, while the conflict is still being recorded", async () => {
+    await expectConflictKept(await retry(tryAgain, "settling", "outside"));
+  });
+
+  it("drops a choice made while a save was out once that save lands", async () => {
+    await expectSavedAtRetry(
+      await retry((owner, revision) => owner.retryPending(revision), "settling"),
+    );
   });
 });

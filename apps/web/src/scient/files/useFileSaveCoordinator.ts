@@ -354,7 +354,8 @@ function createFileSaveSession({
     noteMutationFailure: (error: unknown, mutationId: string) =>
       leaseRef.current?.noteMutationFailure(error, mutationId),
     resolve: (resolution: FileSaveResolution) => {
-      if (resolution.action === "discard")
+      if (resolution.action === "resend") leaseRef.current?.resendPending(resolution.id);
+      else if (resolution.action === "discard")
         leaseRef.current?.discardPending(resolution.revision, resolution.id);
       else leaseRef.current?.retryPending(resolution.revision, resolution.id);
     },

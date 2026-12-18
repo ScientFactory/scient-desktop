@@ -765,11 +765,22 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
     }
   }
 
+  /** The conflict notice's choices, made against the revision the person reviewed. */
   discardPending(revision: string): void {
     this.resolvePending({ _tag: "discard", revision, editRevision: this.latestRevision });
   }
   retryPending(revision: string): void {
     this.resolvePending({ _tag: "retry", revision, editRevision: this.latestRevision });
+  }
+
+  /**
+   * **Try again** after a transient failure: the retained request goes again unchanged, or joins
+   * it while it is out. It is never queued, so once that request settles there is nothing to send:
+   * it cannot write a new request, choose a revision or write over another change.
+   */
+  resendPending(): void {
+    if (this.disposed || this.saving || !this.retainsTransientIntent) return;
+    this.schedule(0);
   }
 
   /** A file-scoped mutation such as rename shares the editor's retained recovery lane. */
@@ -1047,12 +1058,8 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
       return;
     }
     this.clearTimer();
-    if (!this.saving) this.applyResolution(resolution);
-    // Try again asks for the retained request to go again, and the request out now is that
-    // request, so the click joins it. Its reply is handled like any save's: a conflict shows the
-    // conflict notice, and only a choice made after that notice can write over the other change.
-    else if (!(resolution._tag === "retry" && this.retainsTransientIntent))
-      this.pendingResolution = resolution;
+    if (this.saving) this.pendingResolution = resolution;
+    else this.applyResolution(resolution);
   }
 
   /** The owned request failed for a transient reason; Try again resends it unchanged. */
@@ -1155,6 +1162,7 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
     };
     this.intent = intent;
     let confirmed = false;
+    let landed = false;
     let reconnected = false;
     try {
       await this.checkpoint();
@@ -1164,6 +1172,7 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
         : this.options.persist(intent.contents, intent.expectedRevision, intent.mutationId));
       if (result._tag === "Success") {
         if (this.retired) return;
+        landed = true;
         this.confirmedFileRevision = this.options.revisionFromResult(result.value);
         this.baselineSource = intent.contents;
         this.confirmedEditRevision = intent.editRevision;
@@ -1212,9 +1221,11 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
         () => undefined,
       );
     } else if (this.requiresRecovery) this.checkMissing();
-    if (this.pendingResolution !== null) {
-      const resolution = this.pendingResolution;
-      this.pendingResolution = null;
+    const resolution = this.pendingResolution;
+    this.pendingResolution = null;
+    // A choice answers a failed save. Once the save it waited on lands there is nothing to choose,
+    // and its revision is older than the one just written.
+    if (resolution !== null && !landed) {
       this.applyResolution(resolution);
       return;
     }

@@ -88,7 +88,12 @@ export interface FileSaveResolution {
   readonly relativePath: string;
   readonly contents: string;
   readonly revision: string;
-  readonly action: "discard" | "retry";
+  /**
+   * `discard` and `retry` are the conflict notice's choices against `revision`; `retry` keeps the
+   * draft over it. `resend` is **Try again** after a transient failure: it only sends the retained
+   * request again, so it never chooses a revision or writes over another change.
+   */
+  readonly action: "discard" | "retry" | "resend";
 }
 
 export interface FileReloadNotice {
@@ -405,7 +410,7 @@ export function useWorkspaceFileRefresh(input: {
   });
 
   // A transport retry resends the original guarded request, even if the most recent
-  // read failed. A new overwrite or discard still needs the current file.
+  // read failed. Only the conflict notice overwrites or discards, against the current file.
   const retryBase =
     file.authoritativeData ??
     (saveError !== null && classifyMarkdownPersistenceFailure(saveError.error) === "transient"
@@ -424,7 +429,7 @@ export function useWorkspaceFileRefresh(input: {
       relativePath: input.relativePath,
       contents: authoritative.contents,
       revision: authoritative.revision,
-      action: "retry",
+      action: "resend",
     });
     setSaveError(null);
   };

@@ -88,6 +88,8 @@ export interface WorkspaceFileSessionLease {
   /** `id` names one choice: a choice is applied at most once, whichever view sends it. */
   readonly discardPending: (revision: string, id: number) => void;
   readonly retryPending: (revision: string, id: number) => void;
+  /** **Try again** after a transient failure: sends the retained request again, nothing else. */
+  readonly resendPending: (id: number) => void;
   /** A read found the file gone. */
   readonly checkMissing: () => void;
   readonly reconcileMatchingFile: (revision: string) => void;
@@ -320,6 +322,10 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         ifActive(() => this.resolve(currentEntry, "discard", revision, id)),
       retryPending: (revision, id) =>
         ifActive(() => this.resolve(currentEntry, "retry", revision, id)),
+      resendPending: (id) =>
+        ifActive(() => {
+          if (this.firstUse(currentEntry, id)) currentEntry.coordinator.resendPending();
+        }),
       checkMissing: () => ifActive(() => currentEntry.coordinator.checkMissing()),
       observePublicationAttention: (attention) =>
         ifActive(() => currentEntry.coordinator.observePublicationAttention(attention)),
@@ -556,13 +562,20 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     revision: string,
     id: number,
   ): void {
-    // Views can replay a single click. A new click at the same revision is a new
-    // choice, even if a failed re-read prevented the previous one from applying.
-    if (entry.usedResolutionIds.has(id)) return;
-    entry.usedResolutionIds.add(id);
+    if (!this.firstUse(entry, id)) return;
     if (entry.coordinator.choiceBlocked) return;
     if (action === "discard") entry.coordinator.discardPending(revision);
     else entry.coordinator.retryPending(revision);
+  }
+
+  /**
+   * Views can replay a single click. A new click at the same revision is a new
+   * choice, even if a failed re-read prevented the previous one from applying.
+   */
+  private firstUse(entry: SessionEntry<A, E>, id: number): boolean {
+    if (entry.usedResolutionIds.has(id)) return false;
+    entry.usedResolutionIds.add(id);
+    return true;
   }
 
   private release(entry: SessionEntry<A, E>, record: LeaseRecord<A, E>): void {

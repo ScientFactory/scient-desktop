@@ -156,6 +156,7 @@ async function setup() {
   let dropReply = false;
   let held: Array<() => void> | null = null;
   let heldWrites: Array<() => void> | null = null;
+  let heldJournal: Array<() => void> | null = null;
   let failedReads = 0;
   const delivered = new Map<string, string>();
   const stack = new AsyncDisposableStack();
@@ -210,6 +211,18 @@ async function setup() {
     vi
       .spyOn(projectEnvironment, "fileChanges")
       .mockReturnValue(Atom.make(AsyncResult.initial(false))),
+  );
+  // The journal as the app writes it, except that its writes can be held.
+  const replaceJournal = indexedDbMarkdownDrafts.replace.bind(indexedDbMarkdownDrafts);
+  stack.use(
+    vi.spyOn(indexedDbMarkdownDrafts, "replace").mockImplementation(async (...args) => {
+      if (heldJournal !== null) {
+        const go = Promise.withResolvers<void>();
+        heldJournal.push(go.resolve);
+        await go.promise;
+      }
+      return replaceJournal(...args);
+    }),
   );
   runtime.write.mockImplementation(async ({ input }) => {
     const reachable = connected;
@@ -460,6 +473,18 @@ async function setup() {
     releaseWrites: async () => {
       const waiting = heldWrites ?? [];
       heldWrites = null;
+      await act(async () => {
+        for (const go of waiting) go();
+      });
+    },
+    /** From now on journal writes, such as the one a save makes after its reply, wait. */
+    holdJournal: () => (heldJournal = []),
+    get journalWritesWaiting() {
+      return heldJournal?.length ?? 0;
+    },
+    releaseJournal: async () => {
+      const waiting = heldJournal ?? [];
+      heldJournal = null;
       await act(async () => {
         for (const go of waiting) go();
       });
@@ -996,5 +1021,50 @@ describe("a save that failed while the connection was down (T3 #56115)", () => {
     expect(fixture.disk).toEqual(text("outside"));
     expect(fixture.pending).toBe(true);
     expect(fixture.requests).toHaveLength(2);
+  });
+
+  /**
+   * Reconnects with the retry's reply held, then lets the reply go with the journal write that
+   * follows it held. In that moment the request has settled but its notice is still on screen:
+   * clicks that notice's Try again, then lets the journal go.
+   */
+  async function tryAgainAsRetrySettles(fixture: Fixture) {
+    fixture.holdWrites();
+    await fixture.reconnect();
+    await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
+    fixture.holdJournal();
+    await fixture.releaseWrites();
+    await vi.waitFor(() => expect(fixture.journalWritesWaiting).toBeGreaterThan(0));
+    expect(fixture.visible(failedSave)).toBe(true);
+    await fixture.click("Try again");
+    await fixture.releaseJournal();
+  }
+
+  it("Try again as that retry succeeds sends nothing more and ends Saved at the new revision", async () => {
+    await using fixture = await failedWhileDisconnected();
+    const failed = fixture.requests.at(-1);
+    await tryAgainAsRetrySettles(fixture);
+    await vi.waitFor(() => expect(fixture.pending).toBe(false));
+    expect(fixture.disk).toEqual(text("base mine"));
+    expect(fixture.visible(failedSave)).toBe(false);
+    expect(fixture.requests).toEqual([failed, failed]);
+    // The session kept the revision it wrote, so the next edit saves without a conflict.
+    await fixture.type(" more");
+    await fixture.flush();
+    expect(fixture.disk).toEqual(text("base mine more"));
+    expect(fixture.visible(notice)).toBe(false);
+  });
+
+  it("Try again as that retry meets an outside change writes nothing and ends at the conflict", async () => {
+    await using fixture = await failedWhileDisconnected();
+    // Another editor's change, which a read shows, so Try again carries its revision.
+    await fixture.outside(text("outside"));
+    await tryAgainAsRetrySettles(fixture);
+    await fixture.flush();
+    expect(fixture.disk).toEqual(text("outside"));
+    expect(fixture.requests).toHaveLength(2);
+    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
+    expect(fixture.visible(notice)).toBe(true);
+    expect(fixture.pending).toBe(true);
   });
 });
