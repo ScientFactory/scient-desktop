@@ -6,9 +6,28 @@ const recorded = vi.hoisted(() => [] as ScientAnalyticsUiEvent[]);
 const settings = vi.hoisted(() => ({ voiceCatalogDictated: false, unavailable: false }));
 const updateClientSettings = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
-vi.mock("../analytics/client", () => ({
-  beginVoiceAnalytics: () => (event: ScientAnalyticsUiEvent) => recorded.push(event),
-}));
+// The real consent gate; only the connection lookup and the server request are stand-ins.
+vi.mock("../analytics/client", async () => {
+  const { createAnalyticsClientGate } = await import("../analytics/clientGate");
+  const gate = createAnalyticsClientGate<object>({
+    status: async () => ({
+      available: true,
+      consent: "product",
+      collectionContext: "context",
+      voiceLifecycleVersion: 2,
+    }),
+    record: async (_connection, event) => {
+      recorded.push(event);
+    },
+  });
+  const connection = {};
+  await gate.readStatus(connection);
+  return {
+    beginVoiceAnalytics: () => gate.beginVoiceOperation(connection),
+    recordVoiceRecordingAnalytics: (_environmentId: unknown, event: ScientAnalyticsUiEvent) =>
+      gate.record(connection, event),
+  };
+});
 vi.mock("../../hooks/useSettings", () => ({
   getClientSettings: () => {
     if (settings.unavailable) throw new Error("Settings are not loaded.");
@@ -30,7 +49,8 @@ function state(phase: VoiceInputState["phase"], errorCode?: VoiceInputState["err
   } satisfies VoiceInputState;
 }
 
-function names() {
+async function names() {
+  for (let index = 0; index < 5; index += 1) await Promise.resolve();
   return recorded.map((event) => event.name);
 }
 
@@ -46,7 +66,7 @@ beforeEach(() => {
 });
 
 describe("DictationAnalytics", () => {
-  it("reports a committed dictation with its engine, language mode and clean-up", () => {
+  it("reports a committed dictation with its engine, language mode and clean-up", async () => {
     const analytics = new DictationAnalytics("local-whisper");
     analytics.begin(ENVIRONMENT, "he");
     analytics.observe(state("preparing"));
@@ -57,7 +77,7 @@ describe("DictationAnalytics", () => {
     analytics.draftCommitted();
     analytics.observe(state("idle"));
 
-    expect(names()).toEqual(["voice.transcription.started", "voice.transcription.completed"]);
+    expect(await names()).toEqual(["voice.transcription.started", "voice.transcription.completed"]);
     expect(properties(0)).toMatchObject({
       voiceSchemaVersion: 2,
       engineClass: "local-whisper",
@@ -72,17 +92,17 @@ describe("DictationAnalytics", () => {
     expect(updateClientSettings).toHaveBeenCalledWith({ voiceCatalogDictated: true });
   });
 
-  it("reports a recording cancelled before transcription", () => {
+  it("reports a recording cancelled before transcription", async () => {
     const analytics = new DictationAnalytics("chatgpt");
     analytics.begin(ENVIRONMENT, "auto");
     analytics.observe(state("recording"));
     analytics.observe(state("idle"));
 
-    expect(names()).toEqual(["voice.recording.cancelled"]);
+    expect(await names()).toEqual(["voice.recording.cancelled"]);
     expect(properties(0)).toMatchObject({ stage: "recording" });
   });
 
-  it("reports a transcription cancelled during clean-up", () => {
+  it("reports a transcription cancelled during clean-up", async () => {
     const analytics = new DictationAnalytics("chatgpt");
     analytics.begin(ENVIRONMENT, "auto");
     analytics.observe(state("recording"));
@@ -90,13 +110,13 @@ describe("DictationAnalytics", () => {
     analytics.observe(state("post-processing"));
     analytics.observe(state("idle"));
 
-    expect(names()).toEqual(["voice.transcription.started", "voice.transcription.cancelled"]);
+    expect(await names()).toEqual(["voice.transcription.started", "voice.transcription.cancelled"]);
     expect(properties(0)).toMatchObject({ languageMode: "automatic" });
     expect(properties(1)).toMatchObject({ stage: "correcting", correctionOutcome: "cancelled" });
     expect(updateClientSettings).not.toHaveBeenCalled();
   });
 
-  it("tells audio failures from engine failures", () => {
+  it("tells audio failures from engine failures", async () => {
     const silent = new DictationAnalytics("other");
     silent.begin(ENVIRONMENT, "auto");
     silent.observe(state("recording"));
@@ -109,7 +129,7 @@ describe("DictationAnalytics", () => {
     failed.observe(state("transcribing"));
     failed.observe(state("error", "transcription-failed"));
 
-    expect(names()).toEqual([
+    expect(await names()).toEqual([
       "voice.transcription.started",
       "voice.transcription.failed",
       "voice.transcription.started",
@@ -119,17 +139,17 @@ describe("DictationAnalytics", () => {
     expect(properties(3)).toMatchObject({ failureClass: "engine" });
   });
 
-  it("reports a blocked microphone as a permission failure", () => {
+  it("reports a blocked microphone as a permission failure", async () => {
     const analytics = new DictationAnalytics("system");
     analytics.begin(ENVIRONMENT, "auto");
     analytics.observe(state("preparing"));
     analytics.observe(state("error", "microphone-blocked"));
 
-    expect(names()).toEqual(["voice.recording.failed"]);
+    expect(await names()).toEqual(["voice.recording.failed"]);
     expect(properties(0)).toMatchObject({ failureClass: "permission", stage: "recording" });
   });
 
-  it("never lets a failure reach the dictation", () => {
+  it("never lets a failure reach the dictation", async () => {
     settings.unavailable = true;
     const analytics = new DictationAnalytics("local-whisper");
     analytics.begin(ENVIRONMENT, "auto");
@@ -137,6 +157,6 @@ describe("DictationAnalytics", () => {
     analytics.observe(state("transcribing"));
     analytics.draftCommitted();
     expect(() => analytics.observe(state("idle"))).not.toThrow();
-    expect(names()).toEqual(["voice.transcription.started", "voice.transcription.completed"]);
+    expect(await names()).toEqual(["voice.transcription.started", "voice.transcription.completed"]);
   });
 });

@@ -9,7 +9,7 @@ import { dictationSpelling } from "@t3tools/shared/speech";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
-import { beginVoiceAnalytics } from "../analytics/client";
+import { beginVoiceAnalytics, recordVoiceRecordingAnalytics } from "../analytics/client";
 import { readDictationWords } from "../transcription/readDictationWords";
 import { dictationRequestLanguage } from "./scientDictationPlatform";
 import {
@@ -198,10 +198,18 @@ export class DictationAnalytics {
     }
   }
 
-  /** A recording that never reached transcription has no operation yet; it gets its own. */
+  /** A recording that never reached transcription is recorded on its own, not as a transcription. */
   private emitRecording(name: ScientAnalyticsUiEvent["name"], properties: Record<string, unknown>) {
-    if (this.environmentId) this.record = beginVoiceAnalytics(this.environmentId);
-    this.emit(name, properties);
+    const environmentId = this.environmentId;
+    if (!environmentId) return;
+    try {
+      recordVoiceRecordingAnalytics(environmentId, {
+        name,
+        properties: { voiceSchemaVersion: 2, ...properties },
+      } as ScientAnalyticsUiEvent);
+    } catch {
+      // Analytics never interrupts dictation.
+    }
   }
 
   private emit(name: ScientAnalyticsUiEvent["name"], properties: Record<string, unknown>) {
