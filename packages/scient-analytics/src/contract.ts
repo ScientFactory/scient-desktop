@@ -740,6 +740,7 @@ const TOOL_ANSWERS = [
   "failed",
 ];
 const TOOL_ACCOUNT_KINDS = ["api_key", "website", "university"];
+const ACCOUNT_KINDS = ["api_key", "website", "university", "database"];
 const TOOL_CALLER_ORIGINS = new Set(["user", "agent", "system", "scheduler"]);
 const TOOL_INTERACTION_MODES = new Set(["default", "plan", "unknown"]);
 const TOOL_MODES = new Set(["async", "wait"]);
@@ -2678,6 +2679,9 @@ function normalizeEvent(
         ...optionalProperties(input, { variant: "identifier" }),
         // Accounts' and the browser's sign-in events name a site, as credential events do.
         ...siteProperty(input),
+        // Accounts' saves and fills name the row's kind, and a fill whether its sign-in worked.
+        ...optionalClosed(input, "accountKind", ACCOUNT_KINDS),
+        ...optionalClosed(input, "signInState", ["working", "broken", "signed_out", "unknown"]),
         // A recovery (such as `whatsapp.reconnected`) says how long the thing had been broken.
         ...optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket),
       });

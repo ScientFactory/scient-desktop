@@ -3,10 +3,12 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   type AccountSignal,
+  accountSaveFacts,
   createAccountCredentialObserver,
   renewalOutcome,
   renewalStop,
   renewalTwoFactor,
+  signInHealth,
 } from "./AccountCredentialAnalytics.ts";
 import {
   MANAGED_DEVICE_MESSAGE,
@@ -263,5 +265,40 @@ describe("renewal outcomes", () => {
     [{}, undefined],
   ] as const)("names the second factor of %o as %s", (fields, expected) => {
     expect(renewalTwoFactor({ ...seen, ...fields })).toBe(expected);
+  });
+});
+
+describe("Accounts funnel facts", () => {
+  const website = {
+    kind: "website",
+    sites: ["https://login.example.org"],
+    username: "jane",
+  } as never;
+
+  it("names a save's row kind and whether it is new, edited or a key repair", () => {
+    expect(accountSaveFacts({ details: website })).toEqual({
+      variant: "create",
+      accountKind: "website",
+    });
+    expect(
+      accountSaveFacts({
+        accountId: "acct-1",
+        details: { kind: "api-key", sites: [], auth: { kind: "bearer" } } as never,
+      }),
+    ).toEqual({ variant: "update", accountKind: "api_key" });
+    expect(accountSaveFacts({ accountId: "acct-1", keyRepair: {}, details: website })).toEqual({
+      variant: "repair",
+      accountKind: "website",
+    });
+  });
+
+  it("tells a working sign-in from a broken or signed-out one", () => {
+    const at = "2026-12-18T10:00:00.000Z";
+    expect(signInHealth({ state: "signed-in", at })).toBe("working");
+    expect(signInHealth({ state: "password-rejected", at })).toBe("broken");
+    expect(signInHealth({ state: "needs-you", at })).toBe("broken");
+    expect(signInHealth({ state: "signed-out", at })).toBe("signed_out");
+    expect(signInHealth({ state: "unknown", at })).toBe("unknown");
+    expect(signInHealth(undefined)).toBe("unknown");
   });
 });

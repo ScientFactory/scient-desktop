@@ -175,6 +175,52 @@ export function renewalTrigger(caller: SignInCaller): RenewalFields["trigger"] {
   }
 }
 
+/** A row's kind as analytics names it; a university login is a website row with its details. */
+export function accountKind(
+  details: AccountSummary["details"],
+): "website" | "university" | "api_key" | "database" {
+  if (details.kind === "api-key") return "api_key";
+  if (details.kind === "database") return "database";
+  return universityDetails(details) ? "university" : "website";
+}
+
+/** Whether a row's sign-in last worked, so uses of broken sign-ins can be counted. */
+export function signInHealth(
+  signIn: AccountSignIn | undefined,
+): "working" | "broken" | "signed_out" | "unknown" {
+  switch (signIn?.state) {
+    case "signed-in":
+      return "working";
+    case "signed-out":
+      return "signed_out";
+    case "password-rejected":
+    case "code-rejected":
+    case "needs-you":
+    case "limited":
+    case "failed":
+      return "broken";
+    default:
+      return "unknown";
+  }
+}
+
+/** `accounts.save`'s facts: the row's kind, and whether it is new, edited or a phone's key repair. */
+export function accountSaveFacts(input: {
+  readonly accountId?: string | undefined;
+  readonly keyRepair?: unknown;
+  readonly details: AccountSummary["details"];
+}) {
+  return {
+    variant:
+      input.keyRepair !== undefined
+        ? "repair"
+        : input.accountId === undefined
+          ? "create"
+          : "update",
+    accountKind: accountKind(input.details),
+  } as const;
+}
+
 /** Why an attempt stopped, when its message says more than its outcome. */
 export type AttemptCause = "blocked_by_policy" | "site_changed" | "unreachable";
 

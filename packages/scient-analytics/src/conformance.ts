@@ -1092,6 +1092,29 @@ export function buildAnalyticsConformanceFixture() {
     }),
   );
   cases.push(
+    fixtureCase("account-save", "feature.used", {
+      feature: "accounts.save",
+      surface: "desktop",
+      variant: "create",
+      accountKind: "api_key",
+      outcome: "ok",
+      durationMs: 120,
+    }),
+    fixtureCase("account-fill", "feature.used", {
+      feature: "accounts.fill",
+      surface: "desktop",
+      accountKind: "website",
+      signInState: "broken",
+      outcome: "ok",
+      durationMs: 900,
+    }),
+    fixtureCase("account-hostile", "feature.used", {
+      feature: "accounts.fill",
+      surface: "desktop",
+      accountKind: "PRIVATE-CONTENT",
+      signInState: "signed in as fixture@example.invalid",
+      outcome: "ok",
+    }),
     fixtureCase("early-exit", "provider.sign_in.diagnostic", {
       provider: "antigravity",
       failedStep: "initialize",

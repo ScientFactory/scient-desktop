@@ -865,6 +865,15 @@ Successful tool calls are still not recorded one by one; `mcp.turn.summary` coun
 first `pendingStage`, and failure classes for lost control (`control_<reason>`) and refused
 elements (`stale_ref`, `bad_locator`, `bad_selector`).
 
+### Accounts saves and fills
+
+The server's `feature.used` for `accounts.save` says what was saved: `variant` `create`, `update`
+or `repair` (a phone replacing a rejected key) and `accountKind` (`website`, `university`,
+`api_key`, `database`). `accounts.fill` names the filled row's `accountKind` and `signInState`
+(`working`, `broken`, `signed_out`, `unknown`), read from Accounts as the fill starts, so fills of
+broken sign-ins can be counted. Saves an agent asks for are `mcp.tool.invoked` with `answer` and
+`accountKind`. Builds before this sent neither field.
+
 ### Sign-in and browser-import observations
 
 The desktop renderer records what Accounts and the browser observe about sign-ins, as
@@ -876,6 +885,10 @@ app's own platform (`getClientPlatform`), not the server's, which can be another
 - `accounts.google_signin.blocked`: Scient's browser stopped a Google sign-in page (`variant`:
   credentials, transit or rejected; `context`: tab, popup or frame), recorded once by the window hosting
   the tab. It is not the person's screen: what Google would have shown is unknown.
+  The notice over it records the person's answer as `credential.repair` with `surface: "browser"`,
+  `credentialKind: "website"` and the site it restarts at (Google's own for Google's sign-in):
+  `opened` (Open in my browser), `reconnect` (the sign-in window, whose outcome is
+  `accounts.browser_window`) or `dismissed`.
 - `accounts.huji_setup` records the choice of guided setup or import (`started`), opening HUJI,
   a handoff, a local image problem or an early close. `closedAt` groups the last observed step.
   A `no_result` may mean a window could not open or an older desktop reported a close.
