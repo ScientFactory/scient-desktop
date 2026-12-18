@@ -83,6 +83,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "panel.viewed",
   "settings.viewed",
   "sidebar.entry.opened",
+  "transcription.job.finished",
   "usage.viewed",
   "usage.refresh.requested",
   "usage.availability",
@@ -740,6 +741,28 @@ const TOOL_ANSWERS = [
   "limited",
   "failed",
 ];
+const TRANSCRIPTION_STAGES = ["completed", "failed", "canceled", "interrupted"];
+const TRANSCRIPTION_ENGINES = ["local", "openai", "xai", "openrouter", "cloud", "chatgpt"];
+/** A failed transcription job's `error.code` (`TranscriptionJobs.ts`'s `jobFailure`). */
+const TRANSCRIPTION_FAILURE_CODES = [
+  "busy",
+  "not-found",
+  "invalid-input",
+  "model-unavailable",
+  "cloud-upload-disabled",
+  "io",
+  "consent-required",
+  "agent-cloud-disabled",
+  "tool-unavailable",
+  "provider-key-rejected",
+  "provider-response-too-large",
+  "recognition-failed",
+  "signed-out",
+  "provider-credentials",
+  "decode-failed",
+  "write-failed",
+];
+
 /** The sidebar's destinations, by stable keys (`viewCategories.ts`'s `SidebarEntry`). */
 const SIDEBAR_ENTRIES = [
   "home",
@@ -2851,6 +2874,25 @@ function normalizeEvent(
           ? { hasInput: property(input, "hasInput") as boolean }
           : {}),
       });
+    case "transcription.job.finished": {
+      closedEvent(input);
+      const stage = closedCategory(property(input, "stage"), TRANSCRIPTION_STAGES);
+      return event(name, "product", stage === "failed" ? "critical" : "core", {
+        stage,
+        engine: closedCategory(property(input, "engine"), TRANSCRIPTION_ENGINES),
+        ...(stage === "failed"
+          ? {
+              failureCode: closedCategory(
+                property(input, "failureCode"),
+                TRANSCRIPTION_FAILURE_CODES,
+              ),
+            }
+          : {}),
+        durationBucket: durationBucket(property(input, "durationMs")),
+        ...optionalProperties(input, { resumed: "boolean", byAgent: "boolean", lesson: "boolean" }),
+        ...optionalClosed(input, "subtitleMode", ["transcribe-only", "both", "assess-subtitles"]),
+      });
+    }
     case "sidebar.entry.opened":
       closedEvent(input);
       return event(name, "product", "core", {

@@ -115,6 +115,7 @@ import {
   touchCapture,
 } from "./RecordingCapture.ts";
 import { connectLessonTalk, LessonTalkError, lessonInstructions } from "./lessonTalk.ts";
+import { makeTranscriptionJobRecorder } from "../telemetry/TranscriptionAnalytics.ts"; // SCIENT-FORK
 
 const isLessonTalkError = Schema.is(LessonTalkError);
 import {
@@ -646,6 +647,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.ensuring(Scope.close(jobsScope, Exit.void))),
   );
 
+  const recordJob = yield* makeTranscriptionJobRecorder; // SCIENT-FORK: jobs' context lacks analytics
   const holdContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof acquireTranscriptionHold>>>();
   const run = Effect.runPromiseWith(holdContext);
@@ -2648,6 +2650,7 @@ const make = Effect.gen(function* () {
             const permission = await run(requireCloudUpload().pipe(Effect.result), { signal });
             if (permission._tag === "Failure") throw permission.failure;
           };
+          const startedAt = await run(Clock.currentTimeMillis); // SCIENT-FORK: the job's wall time, for analytics.
           const background = Effect.scoped(
             Effect.gen(function* () {
               const hold = yield* Scope.Scope;
@@ -2827,6 +2830,21 @@ const make = Effect.gen(function* () {
                 }
                 await atomicWrite(NodePath.join(directory, "state.json"), JSON.stringify(state));
                 update(state);
+                // SCIENT-FORK:START — every finished job's outcome, by closed codes only.
+                if (state.stage !== "paused")
+                  await run(
+                    recordJob({
+                      stage: state.stage,
+                      engine: input.engine,
+                      failureCode: state.stage === "failed" ? state.error?.code : undefined,
+                      startedAt,
+                      resumed: Boolean(resume),
+                      byAgent: agent,
+                      lesson: job.lesson === true,
+                      subtitleMode: input.subtitleMode,
+                    }),
+                  );
+                // SCIENT-FORK:END
                 if (
                   state.stage === "completed" ||
                   state.stage === "failed" ||

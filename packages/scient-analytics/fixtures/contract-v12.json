@@ -1782,6 +1782,34 @@
       }
     },
     {
+      "case": "transcription.job.finished:fallbacks",
+      "name": "transcription.job.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "stage": "unknown",
+        "engine": "unknown",
+        "durationBucket": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "transcription.job.finished:representative",
+      "name": "transcription.job.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "stage": "unknown",
+        "engine": "unknown",
+        "durationBucket": "5-15s",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "usage.viewed:fallbacks",
       "name": "usage.viewed",
       "privacyLevel": "product",
@@ -5045,6 +5073,73 @@
         "feature": "providers.plugin.action",
         "surface": "desktop",
         "connectorHost": "local",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "transcription.job.finished:decoder-missing",
+      "name": "transcription.job.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "stage": "failed",
+        "engine": "local",
+        "failureCode": "tool-unavailable",
+        "durationBucket": "1-5s",
+        "resumed": false,
+        "byAgent": true,
+        "lesson": false,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "transcription.job.finished:completed",
+      "name": "transcription.job.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "stage": "completed",
+        "engine": "openai",
+        "durationBucket": "over-10m",
+        "resumed": true,
+        "byAgent": false,
+        "lesson": true,
+        "subtitleMode": "both",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "transcription.job.finished:hostile",
+      "name": "transcription.job.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "stage": "failed",
+        "engine": "unknown",
+        "failureCode": "unknown",
+        "durationBucket": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "feature.used:install",
+      "name": "feature.used",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "feature": "media_tools.install",
+        "surface": "unknown",
+        "outcome": "error",
+        "failureClass": "download",
+        "durationMs": 30000,
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

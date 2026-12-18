@@ -1482,6 +1482,20 @@ observations stay outside PostHog. Deletion covers these observations as well as
 the event ledger. Permanent daily totals contain no account/installation IDs;
 shared-IP/time download candidates never change canonical identity automatically.
 
+### Transcription
+
+Each transcription job that ends sends `transcription.job.finished`
+([`TranscriptionAnalytics.ts`](../../apps/server/src/telemetry/TranscriptionAnalytics.ts)) with
+its `stage` (`completed`, `failed`, `canceled`, `interrupted`), `engine` (`local`, `openai`,
+`xai`, `openrouter`, `cloud`, `chatgpt`), a failed job's `failureCode` (its closed `error.code`:
+`tool-unavailable`, `decode-failed`, `recognition-failed`, `provider-key-rejected` …),
+`durationBucket` (wall time), and whether it `resumed`, was started `byAgent` or is a `lesson`,
+with its `subtitleMode`. Before this, file transcription had no signal but agents' tool calls,
+so the share of jobs FFmpeg stopped could not be seen. Since Scient downloads its own FFmpeg
+(#1484), each download sends `feature.used` `media_tools.install` with its `outcome`,
+`durationMs` and, when it fails, the step (`failureClass`: `download`, `verify`, `setup`,
+`timeout`). No file, path, language, word or transcript text is sent.
+
 ### WhatsApp
 
 With product analytics enabled, opening WhatsApp settings records a
