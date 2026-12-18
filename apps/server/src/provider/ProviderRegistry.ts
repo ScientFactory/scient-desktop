@@ -68,6 +68,7 @@ import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 import * as Random from "effect/Random";
 import {
   mergeScientProviderModel,
+  scientClaudeModelsFromOtherGateway,
   scientRetainMissingProviderModels,
 } from "./ScientProviderModelMerge.ts";
 import { makeScientProviderInstanceActions } from "./ScientProviderInstanceActions.ts";
@@ -656,7 +657,15 @@ export const mergeProviderSnapshot = (
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  // SCIENT-FORK:START — an incomplete Claude list keeps only the same gateway's models.
+  const models = mergeProviderModels(
+    scientClaudeModelsFromOtherGateway(previousProvider, nextProvider)
+      ? { ...nextProvider, modelsIncomplete: false }
+      : nextProvider,
+    previousProvider.models,
+    nextProvider.models,
+  );
+  // SCIENT-FORK:END
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots

@@ -996,6 +996,74 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
         ),
       );
 
+      // Claude Code's gateway cache can be empty on a new gateway's first ready check; the models
+      // another gateway listed must not be offered under this one.
+      it.effect("keeps a gateway's models through an incomplete refresh only on that gateway", () =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(defaultClaudeSettings, () =>
+            Effect.succeed({
+              email: undefined,
+              subscriptionType: undefined,
+              tokenSource: undefined,
+              apiKeySource: undefined,
+              apiProvider: undefined,
+              slashCommands: [],
+              models: [],
+            }),
+          );
+          const onGateway = (endpoint: string): ServerProvider => ({
+            ...status,
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            driver: ProviderDriverKind.make("claudeAgent"),
+            auth: {
+              status: "authenticated",
+              type: "customEndpoint",
+              label: "Custom API endpoint",
+              endpoint,
+            },
+          });
+          const gatewayModel = "gateway/glm-5";
+          const previous: ServerProvider = {
+            ...onGateway("https://gateway-a.example"),
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [
+              ...status.models,
+              { slug: gatewayModel, name: "GLM 5", isCustom: false, capabilities: null },
+            ],
+          };
+          const keeps = (next: ServerProvider) =>
+            mergeProviderSnapshot(previous, next).models.some(
+              (model) => model.slug === gatewayModel,
+            );
+
+          // Same gateway, cache emptied by another instance: its models stay.
+          assert.isTrue(
+            keeps({ ...onGateway("https://gateway-a.example"), modelsIncomplete: true }),
+          );
+          // The instance moved to another gateway whose cache is still empty: they go.
+          assert.isFalse(
+            keeps({ ...onGateway("https://gateway-b.example"), modelsIncomplete: true }),
+          );
+          // Gateway models listed before a failed check are not vouched for either.
+          assert.isFalse(
+            mergeProviderSnapshot(
+              { ...previous, status: "error" },
+              { ...onGateway("https://gateway-a.example"), modelsIncomplete: true },
+            ).models.some((model) => model.slug === gatewayModel),
+          );
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "2.1.219\n", stderr: "", code: 0 };
+              if (joined === "auth status --json")
+                return { stdout: '{"loggedIn":true}\n', stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
+      );
+
       it.effect("retains unknown first-party authentication after malformed CLI status", () =>
         Effect.gen(function* () {
           const status = yield* checkClaudeProviderStatus(

@@ -34,6 +34,24 @@ export const scientRetainMissingProviderModels = (
   return undefined;
 };
 
+/**
+ * Whether a Claude refresh marked `modelsIncomplete` may come through a different gateway than
+ * the check that listed the previous models. Claude Code's gateway cache can be empty on a new
+ * gateway's first check, and models another gateway listed must not be offered under this one.
+ * Only a ready check with the same sign-in type and endpoint vouches for them.
+ */
+export const scientClaudeModelsFromOtherGateway = (
+  previous: ServerProvider,
+  next: ServerProvider,
+): boolean =>
+  next.driver === ProviderDriverKind.make("claudeAgent") &&
+  next.modelsIncomplete === true &&
+  !(
+    previous.status === "ready" &&
+    previous.auth.type === next.auth.type &&
+    previous.auth.endpoint === next.auth.endpoint
+  );
+
 /** The merged model for a Scient-managed driver, or undefined for the default merge. */
 export const mergeScientProviderModel = (
   provider: ServerProvider,
