@@ -8,6 +8,8 @@ import type {
   ThreadId,
   TranscriptionWord,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 
@@ -292,14 +294,6 @@ export async function transcriptionCommand<Action extends keyof Commands>(
   ) as Promise<Commands[Action]["response"]>;
 }
 
-export async function consentToTranscriptionEngine(id: string) {
-  await postTranscription("/api/transcription/engines", {
-    action: "set-upload-consent",
-    id,
-    allowed: true,
-  });
-}
-
 async function postTranscription(
   endpoint: string,
   body: object,
@@ -322,24 +316,27 @@ async function postTranscription(
       typeof body === "object" && body !== null
         ? (body as { code?: unknown; message?: unknown })
         : {};
-    throw new TranscriptionRequestError(
-      response.status,
-      typeof detail.code === "string" ? detail.code : undefined,
-      typeof detail.message === "string" ? detail.message : undefined,
-    );
+    throw new TranscriptionRequestError({
+      status: response.status,
+      ...(typeof detail.code === "string" ? { code: detail.code } : {}),
+      ...(typeof detail.message === "string" ? { detail: detail.message } : {}),
+    });
   }
   return response.json();
 }
 
 /** A refused transcription request, with the server's reason when it gave one. */
-export class TranscriptionRequestError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string | undefined,
-    readonly detail: string | undefined,
-  ) {
-    // The status stays in the message: callers tell a refusal (4xx) from a failure by it.
-    super(`Transcription request failed (${status}).`);
+export class TranscriptionRequestError extends Schema.TaggedError<TranscriptionRequestError>()(
+  "TranscriptionRequestError",
+  {
+    status: Schema.Number,
+    code: Schema.optional(Schema.String),
+    detail: Schema.optional(Schema.String),
+  },
+) {
+  // The status stays in the message: callers tell a refusal (4xx) from a failure by it.
+  override get message(): string {
+    return `Transcription request failed (${this.status}).`;
   }
 }
 

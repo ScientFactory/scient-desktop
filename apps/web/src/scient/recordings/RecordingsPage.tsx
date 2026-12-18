@@ -149,6 +149,23 @@ const fromControl = (event: React.MouseEvent) =>
     ),
   );
 
+/** Starts each project's recordings, 20 at a time; stops when no engine is ready. */
+async function startGroups(
+  groups: readonly { project: Project; sources: readonly string[] }[],
+  previousId?: string,
+) {
+  for (const { project, sources } of groups)
+    for (let offset = 0; offset < sources.length; offset += 20) {
+      const outcome = await startTranscription(
+        project.workspaceRoot,
+        sources.slice(offset, offset + 20),
+        previousId ? { previousId } : {},
+      );
+      if (outcome === "no-engine") return outcome;
+    }
+  return undefined;
+}
+
 export function RecordingsPage({
   lockedProject,
   openSource,
@@ -391,22 +408,11 @@ export function RecordingsPage({
     previousId?: string,
   ) => {
     try {
-      for (const { project, sources } of groups) {
-        for (let offset = 0; offset < sources.length; offset += 20) {
-          const outcome = await startTranscription(
-            project.workspaceRoot,
-            sources.slice(offset, offset + 20),
-            previousId ? { previousId } : {},
-          );
-          if (outcome === "no-engine") {
-            toastManager.add({
-              type: "info",
-              title: gt`Open a recording to choose how to transcribe`,
-            });
-            return;
-          }
-        }
-      }
+      if ((await startGroups(groups, previousId)) === "no-engine")
+        toastManager.add({
+          type: "info",
+          title: gt`Open a recording to choose how to transcribe`,
+        });
     } catch (cause) {
       toastManager.add({
         type: "error",
@@ -415,10 +421,9 @@ export function RecordingsPage({
             ? gt`Could not read this recording`
             : gt`Could not start the transcription`,
       });
-    } finally {
-      setSelection(new Set());
-      refreshList();
     }
+    setSelection(new Set());
+    refreshList();
   };
   const transcribeOne = (project: Project, source: string, previousId?: string) =>
     void transcribeAll([{ project, sources: [source] }], previousId);
