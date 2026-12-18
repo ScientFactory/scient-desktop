@@ -17,6 +17,7 @@ import {
   type ConnectorResolver,
   describeEgressFailure,
   egressPolicyFor,
+  isConnectorUnreachable,
   isPublicAddress,
   makeConnectorFetch,
   proxyFetch,
@@ -494,5 +495,38 @@ describe("connector moves", () => {
       expect((failure as ConnectorEgressRejected).reason).toBe("redirect");
     }
     expect(other.received).not.toContain("/mcp/");
+  });
+});
+
+describe("connector outages", () => {
+  const coded = (code: string) => Object.assign(new Error("socket"), { code });
+
+  it("counts network, TLS and timeout failures as the connector being unreachable", () => {
+    expect(
+      isConnectorUnreachable(new TypeError("fetch failed", { cause: coded("ECONNREFUSED") })),
+    ).toBe(true);
+    expect(isConnectorUnreachable(coded("ENOTFOUND"))).toBe(true);
+    expect(isConnectorUnreachable(coded("CERT_HAS_EXPIRED"))).toBe(true);
+    expect(isConnectorUnreachable(coded("ERR_TLS_CERT_ALTNAME_INVALID"))).toBe(true);
+    expect(isConnectorUnreachable(new DOMException("timed out", "TimeoutError"))).toBe(true);
+  });
+
+  it("keeps requests that failed before leaving the computer out of outages", () => {
+    const construction = (() => {
+      try {
+        return new Headers({ authorization: "Bearer \u0100" });
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(construction).toBeInstanceOf(TypeError);
+    expect(isConnectorUnreachable(construction)).toBe(false);
+    expect(isConnectorUnreachable(new Error("something else"))).toBe(false);
+    expect(isConnectorUnreachable("not an error")).toBe(false);
+    expect(
+      isConnectorUnreachable(
+        new ConnectorEgressRejected({ reason: "blocked-address", message: "blocked" }),
+      ),
+    ).toBe(false);
   });
 });

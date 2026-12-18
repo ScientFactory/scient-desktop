@@ -1084,10 +1084,12 @@ spell, so its recovery is never reported.
 
 WhatsApp phone removal and restrictions end an outage with their own state, not a reconnect. A
 provider that is disabled or leaves the snapshot drops its spell. A connector's refused key or
-sign-in, or one found missing, is a credential break. Only a request that could not reach the
-service, or an answer that is not MCP or is a 5xx, opens a connector break: a saved sign-in Scient
-could not read, a key it could not borrow, a sign-in it could not renew right now, Scient's own
-address policy, a busy connector, an expired session or a tool's own 4xx does not. A spell
+sign-in, or one found missing, is a credential break. Only a request that failed on the network
+(a refused, reset or unresolved connection, a TLS or certificate failure, or a timeout), or an
+answer that is not MCP or is a 5xx, opens a connector break: a request Scient could not build, an
+unrecognized local error, a saved sign-in Scient could not read, a key it could not borrow, a
+sign-in it could not renew right now, Scient's own address policy, a busy connector, an expired
+session or a tool's own 4xx does not. A spell
 ends when the first answer to a call arrives, a tool's own error included, timed by that answer even
 if the stream stays open: headers followed by silence do not end it, and a call still waiting
 changes nothing. Connector outage events name the connector as the other extension events do, with

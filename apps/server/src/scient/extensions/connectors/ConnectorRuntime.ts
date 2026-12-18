@@ -101,6 +101,7 @@ import {
   type ConnectorAddressClass,
   type ConnectorEgressPolicy,
   isConnectorEgressRejected,
+  isConnectorUnreachable,
   CONNECTOR_CONTROL_TIMEOUT_MS,
   CONNECTOR_CONTROL_MAX_RESPONSE_BYTES,
   controlFetch,
@@ -514,12 +515,12 @@ const egressFailed = (
   secrets: ReadonlyArray<string | undefined>,
 ): Extract<SendOutcome, { type: "failed" }> => {
   if (!isConnectorMoved(cause)) {
-    // Scient's own address policy refusing the request is not the service failing.
-    const reason = cause instanceof TypeError && cause.cause !== undefined ? cause.cause : cause;
+    // Only a network, TLS or timeout failure says the service may be down; Scient's own address
+    // policy, a request it could not build, or an unknown error does not.
     return {
       type: "failed",
       message: describeEgressFailure(cause),
-      ...(isConnectorEgressRejected(reason) ? {} : { unreachable: true }),
+      ...(isConnectorUnreachable(cause) ? { unreachable: true } : {}),
     };
   }
   const movedTo = offeredMove(cause.url, secrets);
