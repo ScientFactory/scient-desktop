@@ -71,6 +71,7 @@ interface FakeBridge {
   readonly stallCancellation: () => void;
   readonly cancellationStarted: Effect.Effect<void>;
   readonly restartReceived: Effect.Effect<void>;
+  readonly startKernelReceived: Effect.Effect<void>;
   readonly allowCancellation: Effect.Effect<void>;
   readonly respond: (responder: Responder) => void;
 }
@@ -163,6 +164,7 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
   const exited = yield* Deferred.make<number, DuplexProcessError>();
   const cancellationStarted = yield* Deferred.make<void>();
   const restartReceived = yield* Deferred.make<void>();
+  const startKernelReceived = yield* Deferred.make<void>();
   const cancellationAllowed = yield* Deferred.make<void>();
   const received: ComputeProtocolMessage[] = [];
   const inboundDecoder = makeComputeFrameDecoder();
@@ -204,6 +206,9 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
           const command = yield* decodeComputeProtocolMessage(frame).pipe(Effect.orDie);
           received.push(command);
           if (command.type === "restart") yield* Deferred.succeed(restartReceived, undefined);
+          if (command.type === "start-kernel") {
+            yield* Deferred.succeed(startKernelReceived, undefined);
+          }
           for (const reply of responder(command)) {
             yield* say({ generation: command.generation, ...reply });
           }
@@ -240,6 +245,7 @@ const makeFakeBridge = Effect.fn("makeFakeBridge")(function* () {
     },
     cancellationStarted: Deferred.await(cancellationStarted),
     restartReceived: Deferred.await(restartReceived),
+    startKernelReceived: Deferred.await(startKernelReceived),
     allowCancellation: Deferred.succeed(cancellationAllowed, undefined).pipe(Effect.asVoid),
     respond: (next) => {
       responder = next;
@@ -491,13 +497,7 @@ describe("jupyter bridge handshake", () => {
       );
       bridge.respond((command) => (command.type === "start-kernel" ? [] : healthy(command)));
       const opening = yield* Effect.scoped(openChannel(bridge)).pipe(Effect.flip, Effect.forkChild);
-      for (
-        let turn = 0;
-        turn < 100 && !bridge.sent().some((command) => command.type === "start-kernel");
-        turn++
-      ) {
-        yield* Effect.yieldNow;
-      }
+      yield* bridge.startKernelReceived;
       // The kernel inherits the bridge's stderr, so its import error lands there; the bridge
       // then reports the dead kernel and exits.
       yield* bridge.writeStderr("ImportError: DLL load failed while importing _zmq\n");
