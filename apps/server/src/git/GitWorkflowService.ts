@@ -211,12 +211,12 @@ function nonRepositoryListRefs(): VcsListRefsResult {
   };
 }
 
+// SCIENT-FORK:START — a folder outside any repository says so, not the generic fallback.
 const detectionDetail = (cause: VcsError, fallback: string) =>
-  cause._tag === "VcsRepositoryDetectionError" ||
-  // SCIENT-FORK: a folder outside any repository says so, not the generic fallback.
-  cause._tag === "VcsUnsupportedOperationError"
+  cause._tag === "VcsRepositoryDetectionError" || cause._tag === "VcsUnsupportedOperationError"
     ? cause.detail
     : fallback;
+// SCIENT-FORK:END
 
 type GitWorkflowManager = Pick<
   GitManager.GitManager["Service"],

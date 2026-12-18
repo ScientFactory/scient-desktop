@@ -413,6 +413,8 @@ const layerStartupDependencies = (options: {
         isNonGitProject: () => Effect.succeed(false),
         childWorktreeRepositories: () => Effect.undefined,
         resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
+        // SCIENT-FORK: a delegated worktree child that would only fail to check out.
+        worktreeHasNothingToCheckOut: () => Effect.succeed(false),
         retryPreparation: () =>
           Effect.fail(
             new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
