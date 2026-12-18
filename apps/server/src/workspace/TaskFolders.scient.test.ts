@@ -273,24 +273,21 @@ it.live("keeps a worktree whose name ends in whitespace while a project lies ins
 const layerRefusingSymlinks = Layer.mergeAll(
   Layer.effect(
     FileSystem.FileSystem,
-    Effect.map(
-      FileSystem.FileSystem,
-      (fileSystem): FileSystem.FileSystem => ({
-        ...fileSystem,
-        symlink: (_target, path) =>
-          Effect.fail(
-            PlatformError.systemError({
-              _tag: "PermissionDenied",
-              module: "FileSystem",
-              method: "symlink",
-              pathOrDescriptor: path,
-              cause: Object.assign(new Error("EPERM: operation not permitted, symlink"), {
-                code: "EPERM",
-              }),
+    Effect.map(FileSystem.FileSystem, (fileSystem): FileSystem.FileSystem => ({
+      ...fileSystem,
+      symlink: (_target, path) =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "FileSystem",
+            method: "symlink",
+            pathOrDescriptor: path,
+            cause: Object.assign(new Error("EPERM: operation not permitted, symlink"), {
+              code: "EPERM",
             }),
-          ),
-      }),
-    ),
+          }),
+        ),
+    })),
   ).pipe(Layer.provide(NodeServices.layer)),
   Layer.succeed(HostProcess.Platform, "win32"),
 );
@@ -387,45 +384,47 @@ it.live("links a plain project folder into a worktree when Windows refuses symbo
   ),
 );
 
-it.live("keeps a thread's own files beside Windows links, and a forced removal spares the project", () =>
-  withSymlinksRefused((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, shop, api, originalsIntact } = yield* multiRepositoryFolder;
-      state.workspaceRoot = shop;
-      state.trackedFolders = tracked(api);
-      const { taskFolder } = yield* create("feature");
-      const projectPath = taskFolder.projectPath;
-      const taskFolders = yield* TaskFolders.TaskFolders;
-      // Replaced rather than written in place, the guidance became the thread's own file.
-      yield* fileSystem.writeFileString(path.join(projectPath, "AGENTS.tmp"), "thread\n");
-      yield* fileSystem.rename(
-        path.join(projectPath, "AGENTS.tmp"),
-        path.join(projectPath, "AGENTS.md"),
-      );
+it.live(
+  "keeps a thread's own files beside Windows links, and a forced removal spares the project",
+  () =>
+    withSymlinksRefused((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, shop, api, originalsIntact } = yield* multiRepositoryFolder;
+        state.workspaceRoot = shop;
+        state.trackedFolders = tracked(api);
+        const { taskFolder } = yield* create("feature");
+        const projectPath = taskFolder.projectPath;
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        // Replaced rather than written in place, the guidance became the thread's own file.
+        yield* fileSystem.writeFileString(path.join(projectPath, "AGENTS.tmp"), "thread\n");
+        yield* fileSystem.rename(
+          path.join(projectPath, "AGENTS.tmp"),
+          path.join(projectPath, "AGENTS.md"),
+        );
 
-      const { kept } = yield* taskFolders.remove({
-        root: taskFolder.root,
-        force: false,
-        forget: false,
-        projectCommands: "permitted",
-      });
-      assert.deepEqual(
-        kept.map((entry) => entry.reason),
-        ["has files that exist only in this folder"],
-      );
-      assert.equal(
-        yield* fileSystem.readFileString(path.join(projectPath, "AGENTS.md")),
-        "thread\n",
-      );
+        const { kept } = yield* taskFolders.remove({
+          root: taskFolder.root,
+          force: false,
+          forget: false,
+          projectCommands: "permitted",
+        });
+        assert.deepEqual(
+          kept.map((entry) => entry.reason),
+          ["has files that exist only in this folder"],
+        );
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(projectPath, "AGENTS.md")),
+          "thread\n",
+        );
 
-      yield* taskFolders.remove({
-        root: taskFolder.root,
-        force: true,
-        forget: true,
-        projectCommands: "permitted",
-      });
-      assert.isFalse(yield* fileSystem.exists(taskFolder.root));
-      yield* originalsIntact;
-    }),
-  ),
+        yield* taskFolders.remove({
+          root: taskFolder.root,
+          force: true,
+          forget: true,
+          projectCommands: "permitted",
+        });
+        assert.isFalse(yield* fileSystem.exists(taskFolder.root));
+        yield* originalsIntact;
+      }),
+    ),
 );

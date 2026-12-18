@@ -921,8 +921,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:START windows-project-folder-links
   ) => Effect.Effect<void, PlatformError.PlatformError | ProjectFolderLinkError> =
     // SCIENT-FORK:END windows-project-folder-links
-    Effect.fnUntraced(
-    function* (source, target, trackedRepositories) {
+    Effect.fnUntraced(function* (source, target, trackedRepositories) {
       yield* fileSystem.makeDirectory(target, { recursive: true });
       for (const name of yield* fileSystem.readDirectory(source)) {
         const entry = path.join(source, name);
@@ -937,8 +936,7 @@ const make = Effect.gen(function* () {
           // SCIENT-FORK:END windows-project-folder-links
         }
       }
-    },
-  );
+    });
 
   /**
    * Makes room for a worktree at `relative` inside a linked folder: a link on the way becomes a

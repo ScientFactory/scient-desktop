@@ -107,18 +107,20 @@ export const linkProjectEntry = (input: {
               DEVELOPER_MODE,
               symlinkError,
             );
-          yield* fileSystem.link(source, link).pipe(
-            Effect.mapError((cause) =>
-              errorCode(cause) === "EXDEV"
-                ? refused(
-                    source,
-                    "a hard link, which needs neither, only works when the worktree location is on the same drive as the project",
-                    `${DEVELOPER_MODE}, or choose a worktree location on the project's drive in Settings → Worktrees`,
-                    cause,
-                  )
-                : refused(source, "a hard link could not be made either", DEVELOPER_MODE, cause),
-            ),
-          );
+          yield* fileSystem
+            .link(source, link)
+            .pipe(
+              Effect.mapError((cause) =>
+                errorCode(cause) === "EXDEV"
+                  ? refused(
+                      source,
+                      "a hard link, which needs neither, only works when the worktree location is on the same drive as the project",
+                      `${DEVELOPER_MODE}, or choose a worktree location on the project's drive in Settings → Worktrees`,
+                      cause,
+                    )
+                  : refused(source, "a hard link could not be made either", DEVELOPER_MODE, cause),
+              ),
+            );
         }),
     ),
   );
