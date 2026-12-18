@@ -58,8 +58,14 @@ function fillLoginForm(
     const idBox = fields.inputs[fields.username];
     const form = idBox?.form;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    // Without a saved ID, the texted-code tab still takes the email; the person types the ID.
+    const emailOnly =
+      values.hujiId === undefined &&
+      values.hujiCode === undefined &&
+      values.hujiEmail !== undefined &&
+      options.hujiStep === "sms";
     if (
-      values.hujiId === undefined ||
+      (values.hujiId === undefined && !emailOnly) ||
       options.hujiStep === undefined ||
       fields.hujiStep !== options.hujiStep ||
       !idBox ||
@@ -123,7 +129,8 @@ function fillLoginForm(
       return false;
     }
     const emailBox = fields.inputs[fields.other];
-    put(idBox, values.hujiId);
+    if (emailOnly && emailBox?.form !== form) return false;
+    if (values.hujiId !== undefined) put(idBox, values.hujiId);
     if (options.hujiStep === "sms" && emailBox?.form === form && values.hujiEmail !== undefined)
       put(emailBox, values.hujiEmail);
     if (codeBox && values.hujiCode !== undefined) put(codeBox, values.hujiCode);

@@ -3,7 +3,9 @@ import {
   ACCOUNTS_PROTOCOL_12,
   AccountId,
   EnvironmentId,
+  INCOGNITO_BROWSER_PROFILE_ID,
   type DesktopCapturedSignIn,
+  type DesktopHujiIdTyped,
   type DesktopLoginForm,
   type DesktopSignInPage,
   type DesktopSubmitAnswer,
@@ -42,6 +44,7 @@ vi.mock("./accountsState", async () => {
         ),
       readSnapshot: "readSnapshot",
       fillValues: "fillValues",
+      rememberHujiId: "rememberHujiId",
       signInSeen: "signInSeen",
       tabCode: "tabCode",
     },
@@ -74,8 +77,8 @@ const server = vi.hoisted(() => ({
   failed: false,
   /** HUJI's PIN and current code, one per fill of its page, while the login's codes are proven. */
   hujiCodes: [] as string[],
-  /** The HUJI login's saved ID, as the server gives it now. */
-  hujiId: "000000018",
+  /** The HUJI login's saved ID, as the server gives it now: none before one is saved. */
+  hujiId: "000000018" as string | undefined,
   hujiUsername: "ada@mail.huji.ac.il",
   hujiPeriod: 60,
   /** The code given once the queue is empty: the same period's, read again. */
@@ -96,7 +99,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
         const hujiCode = server.hujiCodes.shift() ?? server.hujiCodeAgain;
         return AsyncResult.success({
           username: server.hujiUsername,
-          hujiId: server.hujiId,
+          ...(server.hujiId === undefined ? {} : { hujiId: server.hujiId }),
           ...(hujiCode ? { hujiCode, hujiPeriod: server.hujiPeriod } : {}),
         });
       }
@@ -156,6 +159,7 @@ function shopTab() {
   const fills: Array<Record<string, unknown>> = [];
   let report: (shown: DesktopLoginForm) => void = () => undefined;
   let captured: (capture: DesktopCapturedSignIn) => void = () => undefined;
+  let typedId: (typed: DesktopHujiIdTyped) => void = () => undefined;
   vi.stubGlobal("window", {
     desktopBridge: {
       accounts: {
@@ -166,6 +170,10 @@ function shopTab() {
         },
         onSignInCaptured: (listener: typeof captured) => {
           captured = listener;
+          return () => undefined;
+        },
+        onHujiIdTyped: (listener: typeof typedId) => {
+          typedId = listener;
           return () => undefined;
         },
         loginForm: async () => state.shows,
@@ -194,6 +202,17 @@ function shopTab() {
     state,
     fills,
     stop,
+    /** The person submitted `hujiId` on HUJI's ID tabs, with `email` beside it. */
+    typesHujiId: async (typed: Partial<DesktopHujiIdTyped>) => {
+      typedId({
+        tabId,
+        profileId: "default",
+        url: "https://idp.cc.huji.ac.il",
+        hujiId: "000000018",
+        ...typed,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    },
     /** The page shows `shown` (a new document's form) and reports it. */
     shows: async (shown: DesktopLoginForm) => {
       state.shows = shown;
@@ -711,6 +730,39 @@ describe("HUJI's sign-in in the person's own tab", () => {
     await vi.advanceTimersByTimeAsync(5 * 61_000);
     expect(server.sent).toHaveLength(reads);
     expect(tab.fills).toHaveLength(1);
+  });
+
+  it("fills the email alone before an ID is saved, and keeps the ID the person types", async () => {
+    listed.accounts = [university(false)];
+    server.hujiId = undefined;
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    expect(tab.fills).toEqual([]);
+    await tab.shows(huji("doc-2"));
+    expect(tab.fills).toEqual([
+      expect.objectContaining({ hujiStep: "sms", hujiEmail: "ada@mail.huji.ac.il" }),
+    ]);
+    expect(tab.fills[0]).not.toHaveProperty("hujiId");
+    server.sent = [];
+    await tab.typesHujiId({ email: "ada@mail.huji.ac.il", profileId: "lab" });
+    expect(server.sent).toEqual([
+      [
+        "rememberHujiId",
+        {
+          origin: "https://idp.cc.huji.ac.il",
+          profileId: "lab",
+          id: "000000018",
+          email: "ada@mail.huji.ac.il",
+        },
+      ],
+    ]);
+    // Never from incognito or an agent's tab.
+    server.sent = [];
+    await tab.typesHujiId({ profileId: INCOGNITO_BROWSER_PROFILE_ID });
+    preview.owner = "synthetic";
+    await tab.typesHujiId({});
+    preview.owner = undefined;
+    expect(server.sent).toEqual([]);
   });
 
   it("asks nothing of a server too old to give the ID", async () => {

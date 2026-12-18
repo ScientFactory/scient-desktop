@@ -756,7 +756,7 @@ it("counts a wrapper and its HUJI reveal button once without touching a separate
 
 // regression: 0.6.42 read only HUJI's password tab, which Moodle's sign-in never shows, so its ID
 // and email went unfilled; 0.6.41 had read the masked ID box as a password, then saved the ID.
-it("reads HUJI's ID as who signs in on its code tabs, never a password, and keeps nothing", () => {
+it("reads HUJI's ID as who signs in on its code tabs, never a password, and keeps it as an ID", () => {
   const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
   const before = location.href;
   happy.setURL("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login?AuthState=x");
@@ -809,11 +809,20 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
   expect([tz9!.value, email!.value]).toEqual([id, address]);
   // Each box once: a second report of the same form fills nothing over it.
   expect(window.eval(loginFillScript(values, location.origin, sms))).toBe(false);
-  // Sending the code request keeps neither the ID nor the address.
+  // Sending the code request keeps no password: the ID goes as an ID, with the address beside it.
   const send = new Event("submit", { bubbles: true, cancelable: true });
   Object.defineProperty(send, "isTrusted", { value: true });
   tz9!.form!.dispatchEvent(send);
-  expect(captured).toEqual([]);
+  expect(captured).toEqual([
+    {
+      url: location.origin,
+      path: location.pathname,
+      step: "huji-id",
+      username: address,
+      password: "",
+      hujiId: id,
+    },
+  ]);
   // With OTP, without proven codes: the ID alone; the PIN and code are the person's.
   tz9!.form!.hidden = true;
   otpId!.form!.hidden = false;
@@ -840,6 +849,59 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
     skipHujiIdBoxes: true,
   });
   expect([page.username, page.password, page.otp, page.hujiStep]).toEqual([-1, -1, -1, undefined]);
+});
+
+it("fills HUJI's email alone where no ID is saved yet, and keeps no ID that isn't one", () => {
+  const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+  const before = location.href;
+  happy.setURL("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login?AuthState=x");
+  document.body.innerHTML =
+    '<form id="hujicc-form-sms-request" method="post"><input type="password" inputmode="numeric" id="hujicc-tz9" name="tz9" autocomplete="username" minlength="9" maxlength="9"><input type="email" id="hujicc-sms-email" name="email" autocomplete="email"><button type="submit">Send</button></form>';
+  const [tz9, email] = [...document.querySelectorAll("input")];
+  const stack = new DisposableStack();
+  for (const input of [tz9!, email!])
+    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
+  stack.defer(() => {
+    document.body.replaceChildren();
+    happy.setURL(before);
+  });
+  using _page = stack;
+  using _detection = {
+    [Symbol.dispose]: installLoginFormDetection(
+      () => true,
+      () => {},
+    ),
+  };
+  const captured: unknown[] = [];
+  using _capture = {
+    [Symbol.dispose]: installSignInCapture(
+      () => true,
+      (value) => captured.push(value),
+    ),
+  };
+  const address = `${NodeCrypto.randomBytes(6).toString("hex")}@mail.huji.ac.il`;
+  const options = { documentId: loginDocumentState()!.documentId, automatic: true };
+  // No address, or a tab that isn't the texted code: nothing.
+  expect(window.eval(loginFillScript({}, location.origin, { ...options, hujiStep: "sms" }))).toBe(
+    false,
+  );
+  expect(
+    window.eval(
+      loginFillScript({ hujiEmail: address }, location.origin, { ...options, hujiStep: "otp" }),
+    ),
+  ).toBe(false);
+  expect(
+    window.eval(
+      loginFillScript({ hujiEmail: address }, location.origin, { ...options, hujiStep: "sms" }),
+    ),
+  ).toBe(true);
+  expect([tz9!.value, email!.value]).toEqual(["", address]);
+  // Something not an ID sent from the ID box is kept as nothing at all.
+  tz9!.value = "12345";
+  const send = new Event("submit", { bubbles: true, cancelable: true });
+  Object.defineProperty(send, "isTrusted", { value: true });
+  tz9!.form!.dispatchEvent(send);
+  expect(captured).toEqual([]);
 });
 
 it("chooses HUJI's With OTP once for proven codes, fills its ID and code, and refreshes only its own", () => {

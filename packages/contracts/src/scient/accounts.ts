@@ -2711,6 +2711,15 @@ export const AccountFillValuesInput = Schema.Struct({
   hujiTab: Schema.optional(Schema.Literal(true)),
 });
 
+/** An ID the person typed on HUJI's ID tabs, with the email typed beside it, where one was. */
+export const AccountRememberHujiIdInput = Schema.Struct({
+  origin: AccountFillValuesInput.fields.origin,
+  profileId: BrowserProfileId,
+  id: Schema.String.check(Schema.isPattern(/^\d{9}$/)),
+  email: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
+});
+export type AccountRememberHujiIdInput = typeof AccountRememberHujiIdInput.Type;
+
 export const AccountFillValues = Schema.Struct({
   username: Schema.optional(Schema.String),
   password: Schema.optional(Schema.String),

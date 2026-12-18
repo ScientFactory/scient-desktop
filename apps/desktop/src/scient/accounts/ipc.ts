@@ -19,6 +19,7 @@ import {
   EnvironmentId,
   DesktopPreviewTabInputSchema,
   type DesktopCapturedSignIn,
+  type DesktopHujiIdTyped,
 } from "@t3tools/contracts";
 import * as Electron from "electron";
 import * as NodeFS from "node:fs";
@@ -146,10 +147,11 @@ const Sites = Schema.Struct({
 const Capture = Schema.Struct({
   url: Schema.String.check(Schema.isMaxLength(2048)),
   path: Schema.String.check(Schema.isMaxLength(2048)),
-  step: Schema.Literals(["password", "username"]),
+  step: Schema.Literals(["password", "username", "huji-id"]),
   username: Value,
   password: Value,
   newPassword: Schema.optional(Value),
+  hujiId: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{9}$/))),
 });
 
 const decodeTrialResult = Schema.decodeUnknownOption(
@@ -1279,7 +1281,19 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   if (contents !== event.sender || !isCaptureGuest(event)) return;
   const origin = safeHttpOrigin(contents.getURL());
   if (origin === null || decoded.value.url !== origin) return;
-  const { step, username, password, path, newPassword } = decoded.value;
+  const { step, username, password, path, newPassword, hujiId } = decoded.value;
+  // An ID typed on HUJI's ID tabs: for the HUJI login, never a password or a later step's name.
+  if (step === "huji-id") {
+    if (hujiId && origin === "https://idp.cc.huji.ac.il")
+      hostWindow.value.webContents.send(Channels.HUJI_ID_TYPED, {
+        tabId,
+        profileId: identity.profileId,
+        url: origin,
+        hujiId,
+        ...(username ? { email: username } : {}),
+      } satisfies DesktopHujiIdTyped);
+    return;
+  }
   // A change or sign-in form was sent: its own request is looked for (see `armFill`), briefly.
   if (newPassword || password) submitSeen(contents.id);
   const key = `${tabId}\u0000${origin}`;

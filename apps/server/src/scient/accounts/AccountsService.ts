@@ -855,6 +855,16 @@ export interface AccountsServiceShape {
     hujiTab?: boolean,
   ) => Effect.Effect<AccountFillValues, AccountsError>;
   /**
+   * The ID a person typed on HUJI's ID tabs, kept as the HUJI login's own (`hujiId`) when that login
+   * has none and is clearly theirs: by the `email` typed beside it, else this profile's own login.
+   */
+  readonly rememberHujiId: (
+    origin: string,
+    profileId: string,
+    id: string,
+    email?: string,
+  ) => Effect.Effect<boolean, AccountsError>;
+  /**
    * The one fallback a sign-in on `key` (from `attemptKeys`) may make, another password, route or
    * code, at most once a day per login, kept across restarts. University and staying call it too;
    * a caller that saw a lockout, rate-limit or CAPTCHA page doesn't.

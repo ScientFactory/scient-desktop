@@ -7529,6 +7529,77 @@ it.effect(
 );
 
 it.effect(
+  "remembers the ID a person typed on HUJI's ID tabs for their own HUJI login, never another's",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const base = website();
+      const huji = {
+        ...base.details,
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        institution: {
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/e",
+          name: "HUJI",
+        },
+        username: "reader@mail.huji.ac.il",
+      };
+      // The university connected in Main with its email and password alone.
+      const { accountId } = yield* service.save({
+        ...base,
+        details: huji,
+        secrets: { password: { type: "scient" as const, value: "test-password" } },
+      });
+      const origin = "https://idp.cc.huji.ac.il";
+      const hujiTab = () =>
+        service.fillValues(accountId, origin, undefined, undefined, false, true);
+      expect((yield* hujiTab()).hujiId).toBe(undefined);
+      // Not HUJI's page, not an ID, another person's email, or another profile without one.
+      expect(
+        yield* service.rememberHujiId("https://moodle.huji.ac.il", "default", "123456782"),
+      ).toBe(false);
+      expect(
+        yield* service.rememberHujiId(origin, "default", "12345", "reader@mail.huji.ac.il"),
+      ).toBe(false);
+      expect(
+        yield* service.rememberHujiId(origin, "lab", "123456782", "other@mail.huji.ac.il"),
+      ).toBe(false);
+      expect(yield* service.rememberHujiId(origin, "lab", "123456782")).toBe(false);
+      expect((yield* hujiTab()).hujiId).toBe(undefined);
+      // Typed beside the login's own email, in any profile: kept, the password with it.
+      expect(
+        yield* service.rememberHujiId(origin, "lab", "123456782", "Reader@mail.huji.ac.il"),
+      ).toBe(true);
+      expect((yield* hujiTab()).hujiId).toBe("123456782");
+      expect((yield* service.fillValues(accountId, origin)).password).toBe("test-password");
+      // A saved ID is never replaced from a page.
+      expect(yield* service.rememberHujiId(origin, "default", "987654321")).toBe(false);
+      expect((yield* hujiTab()).hujiId).toBe("123456782");
+      // Main's own login, its email unseen (the With OTP tab): kept there.
+      const { accountId: fresh } = yield* service.save({
+        ...base,
+        details: { ...huji, username: "fresh@mail.huji.ac.il", profileId: "work" },
+        secrets: {},
+      });
+      expect(yield* service.rememberHujiId(origin, "work", "111111118")).toBe(true);
+      expect(
+        (yield* service.fillValues(fresh, origin, undefined, undefined, false, true)).hujiId,
+      ).toBe("111111118");
+      // An ID saved by hand must be one.
+      expect(
+        (yield* Effect.flip(
+          service.save({
+            ...base,
+            accountId: fresh,
+            details: { ...huji, username: "fresh@mail.huji.ac.il", profileId: "work" },
+            secrets: { hujiId: { type: "scient" as const, value: "12ab" } },
+          }),
+        )).reason,
+      ).toBe("invalid-input");
+    }),
+);
+
+it.effect(
   "HUJI enrollment checks the institution and interval, keeps all three fields private, and can be removed",
   () =>
     Effect.gen(function* () {

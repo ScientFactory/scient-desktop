@@ -223,8 +223,11 @@ export function watchAccountAutofill(
       return;
     const { username, hujiId, hujiCode, hujiPeriod } = values.value;
     // The ID and email of one read, of the person chosen: a login changed meanwhile fills nothing.
-    if (stopped || hujiId === undefined || userOf(username) !== person) return;
+    // With no ID saved yet, the texted-code tab takes the email alone; the ID the person types
+    // there is kept for next time (`onHujiIdTyped`).
+    if (stopped || userOf(username) !== person) return;
     const email = hujiEmail(username) ? username : undefined;
+    if (hujiId === undefined && (form.hujiStep !== "sms" || email === undefined)) return;
     const fill = (extra: { hujiCode?: string; hujiCodeExpected?: string }) =>
       bridge
         // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- The desktop bridge's fill, not Array.fill.
@@ -234,7 +237,7 @@ export function watchAccountAutofill(
           documentId: form.documentId,
           automatic: true,
           hujiStep: form.hujiStep,
-          hujiId,
+          ...(hujiId === undefined ? {} : { hujiId }),
           ...(email === undefined ? {} : { hujiEmail: email }),
           ...extra,
         })
@@ -243,7 +246,13 @@ export function watchAccountAutofill(
     if (!done) return;
     filled.set(form.tabId, { accountId: chosen.account.accountId, url: form.pageUrl ?? form.url });
     for (const listener of listeners) listener();
-    if (stopped || form.hujiStep !== "otp" || hujiCode === undefined || hujiPeriod === undefined)
+    if (
+      stopped ||
+      form.hujiStep !== "otp" ||
+      hujiId === undefined ||
+      hujiCode === undefined ||
+      hujiPeriod === undefined
+    )
       return;
     let last = hujiCode;
     let periodMs = hujiPeriod * 1000;
@@ -619,11 +628,33 @@ export function watchAccountAutofill(
     await fill(form, typed?.documentId === form.documentId ? { expected: typed.password } : {});
   };
   const stopForms = bridge.onLoginFormDetected((form) => void onForm(form));
+  // The ID the person submitted on HUJI's ID tabs, in their own tab: kept as their HUJI login's
+  // own, so the next sign-in fills it, in any profile. The server decides whose login it is.
+  const stopHujiIds =
+    bridge.onHujiIdTyped?.((typed) => {
+      const tab = runtimeTab(typed.tabId);
+      if (tab?.environmentId !== environmentId || typed.profileId === INCOGNITO_BROWSER_PROFILE_ID)
+        return;
+      const threadRef = { environmentId, threadId: ThreadId.make(tab.threadId) };
+      if (readThreadPreviewState(threadRef).sessions[tab.tabId]?.automationOwner !== undefined)
+        return;
+      void (async () => {
+        const accounts = await snapshot();
+        if (stopped || (accounts?.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_12) return;
+        await runQuietly(registry, accountsState.rememberHujiId, environmentId, {
+          origin: typed.url,
+          profileId: typed.profileId,
+          id: typed.hujiId,
+          ...(typed.email ? { email: typed.email } : {}),
+        });
+      })();
+    }) ?? (() => {});
   return () => {
     stopped = true;
     for (const refresh of hujiRefreshes.values()) refresh.stop();
     hujiRefreshes.clear();
     stopForms();
+    stopHujiIds();
     stopCaptures();
     for (const stop of loginShownStops.values()) stop();
   };

@@ -53,6 +53,15 @@ export interface DesktopCapturedSignIn {
   readonly usernameFrom: "form" | "earlier-step";
 }
 
+/** An ID the person submitted on HUJI's ID tabs, and the email beside it on the texted-code tab. */
+export interface DesktopHujiIdTyped {
+  readonly tabId: string;
+  readonly profileId: string;
+  readonly url: string;
+  readonly hujiId: string;
+  readonly email?: string;
+}
+
 export interface DesktopSignInPage {
   /** "done": past every username, password and code box, the page fully loaded. */
   readonly state: "loading" | "login" | "code" | "done";
@@ -503,6 +512,8 @@ export interface DesktopAccountsBridge {
   readonly seekPasswordPage?: (tabId: string, origin: string) => Promise<boolean>;
   readonly onLoginFormDetected?: (listener: (form: DesktopLoginForm) => void) => () => void;
   readonly onSignInCaptured: (listener: (capture: DesktopCapturedSignIn) => void) => () => void;
+  /** Optional for older desktops. */
+  readonly onHujiIdTyped?: (listener: (typed: DesktopHujiIdTyped) => void) => () => void;
   /** The one writer of Scient's copies into Main; null when refused. Optional for older desktops. */
   readonly fillMain?: (input: DesktopFillMainInput) => Promise<DesktopFillMainResult | null>;
   /** Accounts' Sign out on Main, under the same lock as every copy into it. */

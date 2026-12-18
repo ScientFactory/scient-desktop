@@ -2445,13 +2445,18 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   (`hujicc-username`, `hujicc-password-input`), which fills and captures like any site.
   `collectLoginFields` reports the ID box as the username box and the email beside it as the
   second box, never as a password, with `hujiStep` (`sms` or `otp`). It never reports the PIN-and-code
-  box. Capture skips these tabs, so an ID is never saved or carried as a login. Scient's own sign-in
+  box. Capture never keeps these tabs as a login: a submitted 9-digit ID goes alone (`huji-id`), with
+  the email beside it on the texted-code tab, to `rememberHujiId`. The server keeps it as the HUJI
+  login's `hujiId` only when that login has none, and only when the email names it or, without an
+  email, it is the tab profile's own login. A HUJI login may keep `hujiId` without codes; removing
+  the codes setup removes it too. Scient's own sign-in
   passes `skipHujiIdBoxes` and reads these forms by id, so it never sends a text by itself.
   On a `hujiStep` form in the person's own tab, any profile, autofill asks `hujiTabLogin` with a
   server at `ACCOUNTS_PROTOCOL_12` or later. It picks the tab profile's own HUJI login, else the only
   one saved, and never chooses between two people. Rows without a username are each their own
   person. Another copy's proven codes are used only when it has the same saved username.
-  `fillValues` returns `hujiId`. With codes HUJI accepted and has not refused since, it also returns
+  `fillValues` with `hujiTab` reads only the HUJI fields and returns `hujiId`. Without one, the
+  texted-code tab gets the email alone. With codes HUJI accepted and has not refused since, it also returns
   `hujiCode` (the PIN and the authenticator's current code) and `hujiPeriod`. The desktop's own HUJI
   fill (`hujiStep`, `hujiId`, `hujiEmail`, `hujiCode`) fills only the boxes of the tab the values
   were meant for, while that tab still shows and nothing in its form was typed. That is the ID box,

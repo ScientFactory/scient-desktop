@@ -1,10 +1,14 @@
 import { collectLoginFields, loginFieldsKit } from "@t3tools/shared/scientLoginFields";
 
-/** What a submit sent: the password step, or a username step before it (empty password). */
+/**
+ * What a submit sent: the password step, or a username step before it (empty password). On HUJI's
+ * ID tabs (`huji-id`), the ID typed (`hujiId`) and the email beside it (`username`), never a password.
+ */
 export interface CapturedStep {
   readonly url: string;
   readonly path: string;
-  readonly step: "password" | "username";
+  readonly step: "password" | "username" | "huji-id";
+  readonly hujiId?: string;
   readonly username: string;
   readonly password: string;
   /** A sign-up or change form's new password, where it has one. */
@@ -46,8 +50,23 @@ export function installSignInCapture(
     if (!checked && !form.noValidate && !form.checkValidity()) return;
     const inputs = Array.from(form.querySelectorAll("input"));
     const fields = collectLoginFields(inputs);
-    // A national ID is never a username or password to keep, even for a later step's login.
-    if (fields.hujiStep) return;
+    // A national ID is never a username or password to keep, even for a later step's login: only
+    // the HUJI login's own ID, by itself.
+    if (fields.hujiStep) {
+      const id = fields.inputs[fields.username]?.value.trim() ?? "";
+      const email = fields.inputs[fields.other]?.value.trim() ?? "";
+      if (!/^\d{9}$/.test(id)) return;
+      const value: CapturedStep = {
+        url: location.origin,
+        path: location.pathname,
+        step: "huji-id",
+        username: fields.hujiStep === "sms" ? email : "",
+        password: "",
+        hujiId: id,
+      };
+      if (accept(value, performance.now())) send(value);
+      return;
+    }
     const password = fields.inputs[fields.password]?.value ?? "";
     const username = fields.inputs[fields.username]?.value ?? "";
     const newPassword = loginFieldsKit.newPasswordBoxes(inputs)[0]?.value ?? "";

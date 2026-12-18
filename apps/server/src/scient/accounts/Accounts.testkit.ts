@@ -543,6 +543,7 @@ export function fakeAccounts(
     disconnectOnePassword: unsupported,
     importPasswords: () => unsupported,
     fillValues: () => unsupported,
+    rememberHujiId: () => unsupported,
     reveal: () => unsupported,
     usePassword: () => unsupported,
     removePasswordVersion: () => unsupported,
