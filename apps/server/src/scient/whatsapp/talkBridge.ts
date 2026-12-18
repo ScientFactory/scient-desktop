@@ -257,16 +257,27 @@ const clip = (text: string, length: number) =>
   text.length <= length ? text : text.slice(0, length).replace(/[\uD800-\uDBFF]$/u, "") + "…";
 // WhatsApp timestamps have second precision. Use the owner's send time for
 // pending requests so a reconnect cannot give yesterday's message a new window.
-function recentExchange(state: TalkState, message: TalkMessage) {
+// Message Yourself can hold several threads; only the active one's exchange counts there.
+function recentExchange(state: TalkState, message: TalkMessage, threadId?: ThreadId) {
   const recent = (at: number | undefined) =>
     at !== undefined && message.at >= at - 999 && message.at - at < 180_000;
+  const inThread = (id: ThreadId) => threadId === undefined || id === threadId;
   const pending = state.jobs.findLast(
-    (job) => job.chat === message.chat && !job.background && recent(job.requestedAt),
+    (job) =>
+      job.chat === message.chat &&
+      !job.background &&
+      inThread(job.threadId) &&
+      recent(job.requestedAt),
   );
   if (pending) return { runId: pending.runId, pending: true };
   // A follow-up sent while the job was pending can first sync after delivery.
   const sent = state.sent.findLast(
-    (r) => r.chat === message.chat && r.runId && !r.ack && (recent(r.at) || recent(r.requestedAt)),
+    (r) =>
+      r.chat === message.chat &&
+      r.runId &&
+      !r.ack &&
+      inThread(r.threadId) &&
+      (recent(r.at) || recent(r.requestedAt)),
   );
   return sent?.runId ? { runId: sent.runId, pending: false } : undefined;
 }
@@ -297,15 +308,27 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
     state.jobs.some(
       (j) => !j.background && j.chat === message.chat && j.replyTo === message.quotedId,
     );
-  if (
-    message.chat === state.self &&
+  const own = message.chat === state.self;
+  // Message Yourself takes requests only when it is the home chat or @scient anywhere covers it.
+  const ownClosed =
+    own &&
+    state.chat !== state.self &&
+    (!state.anywhere || message.at <= (state.anywhereSince ?? state.since));
+  // An untagged text shortly after an exchange may still be for Scient: a classifier decides.
+  const followup =
+    (external || (own && !ownClosed)) &&
+    !tagged &&
     !reply &&
-    !quotedStop &&
-    (!tagged ||
-      (state.chat !== state.self &&
-        (!state.anywhere || message.at <= (state.anywhereSince ?? state.since))))
-  )
-    return;
+    !message.quotedId &&
+    !message.media &&
+    !/^\/?stop[.!]?$/iu.test(text) &&
+    // Commands and codes act only when addressed: never a classifier's guess.
+    !text.startsWith("/") &&
+    !privateSignInMessage(text) &&
+    !/^\d(?:[\s-]?\d){5,}$/u.test(text)
+      ? recentExchange(state, message, own ? state.active : undefined)
+      : undefined;
+  if (own && !reply && !quotedStop && !followup && (!tagged || ownClosed)) return;
   if (external && message.at <= (state.anywhereSince ?? state.since)) return;
   let body = text;
   // In the dedicated group the whole message is already a request.
@@ -322,10 +345,6 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
   if (!body && !message.media) return;
   // A plain "stop" between people isn't a cancellation.
   if (external && !tagged && !message.quotedId && /^\/?stop[.!]?$/iu.test(body)) return;
-  const followup =
-    external && !tagged && !reply && !message.quotedId && !message.media
-      ? recentExchange(state, message)
-      : undefined;
   const stop =
     !message.media && /^\/?stop[.!]?$/iu.test(body)
       ? state.jobs.findLast(
@@ -1341,6 +1360,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
             yield* threads.workspace(route),
             previous,
             body,
+            chat === config.self ? "self" : "shared",
           );
         }).pipe(Effect.orElseSucceed(() => false)))
       )
