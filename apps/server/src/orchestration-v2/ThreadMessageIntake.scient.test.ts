@@ -9,6 +9,7 @@ import {
   CommandId,
   EventId,
   MessageId,
+  ProjectId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -231,6 +232,56 @@ it.effect("releases a send's claimed files when its archived thread refuses it",
       ),
     ).toEqual([]);
   }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "releases an agent send's claimed files when the thread is archived before dispatch",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const threadId = ThreadId.make("thread-archived-agent-send");
+      const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
+      NodeFS.writeFileSync(
+        NodePath.join(config.attachmentsDir, `${pendingId}.png`),
+        new Uint8Array([1, 2, 3]),
+      );
+      const sent: ThreadManagementService.ThreadManagementSendInput[] = [];
+      const send = yield* ThreadMessageIntake.makeAttachmentSender;
+      const result = yield* send({
+        retryable: false,
+        projectId: ProjectId.make("project-archived-agent-send"),
+        commandId: CommandId.make("archived-agent-send"),
+        threadId,
+        messageId: MessageId.make("archived-agent-message"),
+        text: "With a screenshot",
+        attachments: [
+          { type: "image", id: pendingId, name: "screen.png", mimeType: "image/png", sizeBytes: 3 },
+        ],
+        mode: "auto",
+        createdBy: "agent",
+        creationSource: "mcp",
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            // The thread was archived after the caller checked it.
+            sendToThread: (input) => {
+              sent.push(input);
+              return Effect.fail(
+                new ThreadManagementService.ThreadManagementThreadArchivedError({ threadId }),
+              );
+            },
+          }),
+        ),
+        Effect.result,
+      );
+      expect(result._tag).toBe("Failure");
+      expect(sent).toHaveLength(1);
+      expect(
+        NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
+          entry.startsWith("thread-archived-agent-send-"),
+        ),
+      ).toEqual([]);
+    }).pipe(Effect.provide(layerIntakeTest)),
 );
 
 it.effect(
