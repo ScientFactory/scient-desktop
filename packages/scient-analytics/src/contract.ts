@@ -1567,7 +1567,6 @@ const CONNECTOR_OUTAGE_CLASSES = ["failed", "lost", "not_mcp", "http"];
 function connectorOutageProperties(name: string, input: Readonly<Record<string, unknown>>) {
   closedEvent(input);
   const connector = property(input, "connector");
-  const plugin = property(input, "plugin");
   return {
     owner: "scient",
     extensionKind: "connector",
@@ -1575,7 +1574,7 @@ function connectorOutageProperties(name: string, input: Readonly<Record<string, 
     ...(typeof connector === "string" && CONNECTOR_NAME_PATTERN.test(connector)
       ? { connector }
       : {}),
-    ...(isIdentifier(plugin) ? { plugin } : {}),
+    ...marketplacePlugin(input),
     ...siteProperty(input),
     ...optionalProperties(input, { localKind: "identifier" }),
     ...(name === "extension.broke"
@@ -2124,7 +2123,21 @@ function extensionIdentity(input: Readonly<Record<string, unknown>>): Record<str
   return {
     ...(named === undefined ? {} : { connector: named }),
     ...(connectorHost === undefined ? {} : { connectorHost }),
+    ...marketplacePlugin(input),
   };
+}
+
+/**
+ * A plugin is named only with the marketplace that lists it. A plugin without one is the person's
+ * own (a local manifest, an npm or git package), so neither its id nor a guess at it is sent.
+ */
+function marketplacePlugin(input: Readonly<Record<string, unknown>>): {
+  plugin?: string;
+  marketplace?: string;
+} {
+  const plugin = property(input, "plugin");
+  const marketplace = property(input, "marketplace");
+  return isIdentifier(plugin) && isIdentifier(marketplace) ? { plugin, marketplace } : {};
 }
 
 /**

@@ -4,7 +4,7 @@
  * named by their public identity: a catalog or registry name, a service's host, a plugin id.
  * Never a full address, path, key, account or tool argument.
  */
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
@@ -44,13 +44,31 @@ export function extensionHost(address: string | undefined): string | undefined {
   }
 }
 
-/** `name@marketplace` (Codex and Claude plugin ids) as its two parts. */
-export function pluginFacts(id: string | undefined): Readonly<Record<string, string>> {
-  const value = label(id);
-  if (value === undefined) return {};
+/**
+ * A store entry's `name@marketplace` id as its two parts. Only a store listing's entry id has this
+ * form for sure; an installed plugin's id may be a local name or a scoped npm package.
+ */
+export function storeEntryFacts(entryId: string | undefined): Readonly<Record<string, string>> {
+  const value = label(entryId);
+  if (value === undefined || value.includes("/") || value.includes(":")) return {};
   const at = value.lastIndexOf("@");
-  if (at <= 0 || at === value.length - 1) return { plugin: value };
+  if (at <= 0 || at === value.length - 1) return {};
   return { plugin: value.slice(0, at), marketplace: value.slice(at + 1) };
+}
+
+/**
+ * An agent's plugin, named only when the agent says which marketplace it came from. A plugin
+ * without one is the person's own, so it stays unnamed.
+ */
+function marketplacePluginFacts(
+  plugin: Pick<ServerProviderPlugin, "name" | "marketplace"> | undefined,
+): Readonly<Record<string, string>> {
+  const marketplace = label(plugin?.marketplace);
+  if (plugin === undefined || marketplace === undefined) return {};
+  const suffix = `@${plugin.marketplace}`;
+  const name = plugin.name.endsWith(suffix) ? plugin.name.slice(0, -suffix.length) : plugin.name;
+  const named = label(name);
+  return named === undefined || named.includes("/") ? {} : { plugin: named, marketplace };
 }
 
 const defined = (facts: Record<string, string | number | boolean | undefined>): Facts =>
@@ -77,8 +95,8 @@ export function connectorFacts(record: Pick<ConnectorRecord, "url" | "source" | 
     connector: label(catalogName(source) ?? (source.type === "url" ? host : undefined)),
     connectorSource: source.type,
     connectorHost: host,
+    // A Scient plugin's id comes from its own manifest, which anyone can write, so it is not sent.
     localKind: record.local?.kind,
-    ...(source.type === "plugin" ? pluginFacts(source.pluginId) : {}),
   });
 }
 
@@ -282,7 +300,6 @@ function connectorPublicFacts(record: Pick<ConnectorRecord, "url" | "source" | "
     connectorSource: source.type,
     site: record.local === undefined ? extensionHost(record.url) : undefined,
     localKind: record.local?.kind,
-    ...(source.type === "plugin" ? { plugin: label(source.pluginId) } : {}),
   });
 }
 
@@ -373,14 +390,14 @@ export function createProviderExtensionAnalyticsMapper() {
           ...(provider.plugins ?? []),
           ...(provider.workspaceSnapshots ?? []).flatMap((workspace) => workspace.plugins ?? []),
         ];
+        const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
         for (const plugin of plugins) {
-          const marketplace = label(plugin.marketplace) ?? pluginFacts(plugin.id).marketplace;
           add(
             defined({
               ...owner,
               extensionKind: "plugin",
               // A marketplace's plugin is named as it lists it; a person's own plugin is not named.
-              ...(marketplace === undefined ? {} : { ...pluginFacts(plugin.id), marketplace }),
+              ...marketplacePluginFacts(plugin),
               version: label(plugin.version),
               pluginSource: plugin.source,
               scope: label(plugin.scope),
@@ -392,12 +409,13 @@ export function createProviderExtensionAnalyticsMapper() {
         }
         // An agent's own MCP server is named by the person's settings, so only a plugin's is named.
         for (const server of provider.mcpServers ?? []) {
-          const fromPlugin = pluginFacts(server.pluginId);
           add(
             defined({
               ...owner,
               extensionKind: "mcp_server",
-              ...(fromPlugin.marketplace === undefined ? {} : fromPlugin),
+              ...marketplacePluginFacts(
+                server.pluginId === undefined ? undefined : byId.get(server.pluginId),
+              ),
               status: server.status,
               scope: label(server.scope),
               toolCount: server.toolCount,

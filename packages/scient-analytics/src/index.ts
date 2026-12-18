@@ -2,6 +2,7 @@ export {
   BROWSER_ERROR_CODES,
   credentialAgeBucket,
   modelKey,
+  normalizeInheritedEvent,
   type CommandCategory,
   type FailureCategory,
   type FailureOwner,

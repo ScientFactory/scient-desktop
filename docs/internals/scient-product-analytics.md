@@ -790,12 +790,15 @@ route or tool name no longer exists.
 
 [`ExtensionAnalytics.ts`](../../apps/server/src/telemetry/ExtensionAnalytics.ts) says which
 extensions people have, sign in to and use. An extension is named only by a name no person
-chose: its MCP Registry or Scient catalog name (`connector`), a marketplace plugin's id
-(`plugin`, `marketplace`), or a hosted service's host (`connectorHost`, and `connector` for one
+chose: its MCP Registry or Scient catalog name (`connector`), a plugin's name with the
+marketplace its agent says listed it (`plugin`, `marketplace`), or a hosted service's host (`connectorHost`, and `connector` for one
 added by address), never its address. A connector's server and display names, a local plugin's
 id and an agent's own MCP server names come from the person's settings, so they are not sent;
 builds before this sent `connectorServer`, `extensionName` and `mcpServer`, and the contract now
-drops those fields and any `connector` that is neither a registry name nor a public host.
+drops those fields, any `connector` that is neither a registry name nor a public host, and any
+`plugin` without a `marketplace`. A Scient plugin's id comes from its own manifest and an npm or
+git plugin's from its package, so neither is sent, and an id is never split to guess a
+marketplace: only a store entry being installed is named from its id.
 
 - `extension.observed`: each Scient connector when Scient starts and then once a day
   (`owner: "scient"`), and each agent's own plugin and MCP server from its provider snapshot
@@ -812,8 +815,8 @@ drops those fields and any `connector` that is neither a registry name nor a pub
   `tool`, the calling provider instance and what the agent got: `ok`, `denied` (off, not signed
   in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`, `rejected`, `not_mcp`,
   `http` with `httpStatus`). An MCP result that reports a tool error still counts as `ok`.
-- Extensions page actions (`extensions.connector.add`, plugin remove and on/off,
-  `providers.plugin.action`) carry the connector or plugin they name.
+- Extensions page actions carry the connector they add, and `providers.plugin.action` the store
+  entry it installs. Removing or switching a plugin names none.
 
 Calls to an agent's own MCP servers do not pass through Scient, so their use is not counted.
 
@@ -1039,7 +1042,7 @@ WhatsApp phone removal and restrictions end an outage with their own state, not 
 provider that is disabled or leaves the snapshot drops its spell. A connector's refused key or
 sign-in is a credential break; a busy connector, an expired session or a tool's own 4xx is not a
 connector break. Connector outage events name the connector only by its registry or catalog name
-(or the plugin it came from) and its hosted service's host, never a name the person chose. A
+and its hosted service's host, never a name the person chose. A
 LaTeX document is told apart by its local build key, which never leaves the computer; a cancelled
 build neither opens nor ends a spell.
 

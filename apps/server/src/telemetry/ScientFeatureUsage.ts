@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { HttpRouter, HttpServerRequest } from "effect/http";
 
 import { AnalyticsService } from "./AnalyticsService.ts";
-import { extensionHost, pluginFacts } from "./ExtensionAnalytics.ts";
+import { extensionHost, storeEntryFacts } from "./ExtensionAnalytics.ts";
 import type { FeatureUsage } from "./FeatureUsage.ts";
 
 type Payload = Readonly<Record<string, unknown>>;
@@ -55,7 +55,10 @@ const connectorTarget = (payload: Payload) => {
   };
 };
 
-/** The plugin a provider plugin action names; an MCP server's name is the person's, so not sent. */
+/**
+ * The plugin a provider plugin action names: only a store entry's, which a marketplace lists. An
+ * installed plugin's id may be the person's own, and an MCP server's name is theirs, so neither is sent.
+ */
 const providerPluginTarget = (payload: Payload) => {
   const action =
     typeof payload.action === "object" && payload.action !== null
@@ -63,7 +66,7 @@ const providerPluginTarget = (payload: Payload) => {
       : {};
   return {
     providerInstance: literal(payload, "instanceId"),
-    ...pluginFacts(text(action, "pluginId") ?? text(action, "entryId")),
+    ...storeEntryFacts(text(action, "entryId")),
   };
 };
 
@@ -133,13 +136,10 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
   [WS_METHODS.extensionsProviderStoreSearch]: () => use("providers.store.search"),
   [WS_METHODS.extensionsDiscoverSearch]: () => use("extensions.discover.search"),
   [WS_METHODS.extensionsPluginInstall]: () => use("extensions.plugin.install"),
-  [WS_METHODS.extensionsPluginRemove]: (payload) =>
-    withExtension(use("extensions.plugin.remove"), pluginFacts(text(payload, "pluginId"))),
+  // A Scient plugin's id comes from its own manifest, which anyone can write, so it is not sent.
+  [WS_METHODS.extensionsPluginRemove]: () => use("extensions.plugin.remove"),
   [WS_METHODS.extensionsPluginSetEnabled]: (payload) =>
-    withExtension(
-      use("extensions.plugin.set_enabled", enabled(payload)),
-      pluginFacts(text(payload, "pluginId")),
-    ),
+    use("extensions.plugin.set_enabled", enabled(payload)),
   [WS_METHODS.extensionsConnectorAdd]: (payload) =>
     withExtension(use("extensions.connector.add"), connectorTarget(payload)),
   [WS_METHODS.extensionsConnectorStartSignIn]: () => use("extensions.connector.sign_in"),

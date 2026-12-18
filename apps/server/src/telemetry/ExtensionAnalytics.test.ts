@@ -1,3 +1,4 @@
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import type { ServerProvider } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -6,14 +7,24 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
 import {
   connectorChangeEvents,
+  connectorInventoryEvents,
   connectorCredentialChanges,
   connectorFacts,
   createConnectorCredentialCauses,
   createConnectorOutages,
   createProviderExtensionAnalyticsMapper,
   INVENTORY_INTERVAL_MS,
-  pluginFacts,
+  storeEntryFacts,
 } from "./ExtensionAnalytics.ts";
+
+/** What leaves the machine: the event after the contract's normalizer and wire checks. */
+const wire = (event: { readonly name: string; readonly properties: object } | undefined) =>
+  event === undefined
+    ? undefined
+    : normalizeInheritedEvent(event.name, event.properties as Record<string, unknown>, {
+        appVersion: "1.0.0",
+        buildChannel: "stable",
+      })?.properties;
 
 const record = (
   overrides: Omit<Partial<ConnectorRecord>, "connectorId"> & { readonly connectorId?: string },
@@ -163,6 +174,7 @@ describe("createProviderExtensionAnalyticsMapper", () => {
         id: "gmail@openai-curated",
         name: "gmail",
         displayName: "Gmail",
+        marketplace: "openai-curated",
         source: "remote",
         enabled: true,
       },
@@ -219,14 +231,91 @@ describe("createProviderExtensionAnalyticsMapper", () => {
   });
 });
 
-describe("pluginFacts", () => {
-  it("splits a marketplace id so it never reads as an address", () => {
-    expect(pluginFacts("notion@claude-plugins.dev")).toEqual({
+describe("storeEntryFacts", () => {
+  it("splits a store entry's marketplace id, and names nothing else", () => {
+    expect(storeEntryFacts("notion@claude-plugins.dev")).toEqual({
       plugin: "notion",
       marketplace: "claude-plugins.dev",
     });
-    expect(pluginFacts("scient.zotero")).toEqual({ plugin: "scient.zotero" });
-    expect(pluginFacts(undefined)).toEqual({});
+    expect(storeEntryFacts("scient.zotero")).toEqual({});
+    expect(storeEntryFacts("npm:@lab/private-research")).toEqual({});
+    expect(storeEntryFacts(undefined)).toEqual({});
+  });
+});
+
+describe("a person's own plugins", () => {
+  const ownPlugins = {
+    driver: "scient",
+    instanceId: "scient",
+    plugins: [
+      // A Scient Agent npm package: its scope is not a marketplace.
+      {
+        id: "npm:@lab/private-research",
+        name: "@lab/private-research",
+        source: "local",
+        enabled: true,
+      },
+      { id: "private-lab-project", name: "private-lab-project", source: "local", enabled: true },
+      {
+        id: "claude:user:notion@claude-plugins.dev:0",
+        name: "notion@claude-plugins.dev",
+        marketplace: "claude-plugins.dev",
+        source: "local",
+        enabled: true,
+      },
+    ],
+    mcpServers: [
+      { name: "lab-notes", pluginId: "private-lab-project", status: "connected" },
+      {
+        name: "notion",
+        pluginId: "claude:user:notion@claude-plugins.dev:0",
+        status: "connected",
+      },
+    ],
+  } as unknown as ServerProvider;
+  const fromPlugin = record({
+    serverName: "private-lab-project",
+    url: "https://mcp.notion.com/mcp",
+    source: { type: "plugin", pluginId: "private-lab-project" } as never,
+  });
+
+  it("never leave the machine by id; a marketplace's plugin is named as it lists it", () => {
+    const sent = [
+      ...createProviderExtensionAnalyticsMapper().observe([ownPlugins], 0),
+      ...connectorInventoryEvents([fromPlugin]),
+      ...createConnectorOutages().toolCall(fromPlugin, "error", { failureClass: "failed" }, 0),
+    ].map(wire);
+    expect(JSON.stringify(sent)).not.toMatch(/private|lab|npm/u);
+    expect(sent.filter((event) => event?.plugin !== undefined)).toEqual([
+      expect.objectContaining({
+        extensionKind: "plugin",
+        plugin: "notion",
+        marketplace: "claude-plugins.dev",
+      }),
+      expect.objectContaining({
+        extensionKind: "mcp_server",
+        plugin: "notion",
+        marketplace: "claude-plugins.dev",
+      }),
+    ]);
+  });
+
+  it("are dropped by the contract even when a producer sends one", () => {
+    expect(
+      wire({
+        name: "extension.observed",
+        properties: { extensionKind: "plugin", plugin: "private-lab-project" },
+      }),
+    ).not.toHaveProperty("plugin");
+    expect(
+      wire({
+        name: "extension.broke",
+        properties: { connectorSource: "plugin", plugin: "private-lab-project" },
+      }),
+    ).not.toHaveProperty("plugin");
+    expect(
+      wire({ name: "feature.used", properties: { feature: "x", plugin: "private-lab-project" } }),
+    ).not.toHaveProperty("plugin");
   });
 });
 

@@ -32,15 +32,32 @@ describe("Scient feature usage", () => {
       plugin: "gmail",
       marketplace: "openai-curated",
     });
+    // A Scient plugin's manifest id and an installed plugin's id may be the person's own.
     expect(
       featureUsage(WS_METHODS.extensionsPluginSetEnabled, {
-        pluginId: "scient.zotero",
+        pluginId: "private-lab-project",
         enabled: false,
       }),
+    ).toEqual({ feature: "extensions.plugin.set_enabled", variant: "off" });
+    expect(
+      featureUsage(WS_METHODS.providerPluginsAct, {
+        instanceId: "scient",
+        action: { type: "uninstall", pluginId: "npm:@lab/private-research" },
+      }),
     ).toEqual({
-      feature: "extensions.plugin.set_enabled",
-      variant: "off",
-      plugin: "scient.zotero",
+      feature: "providers.plugin.action",
+      variant: "uninstall",
+      providerInstance: "scient",
+    });
+    expect(
+      featureUsage(WS_METHODS.providerPluginsAct, {
+        instanceId: "scient",
+        action: { type: "install", entryId: "npm:@lab/private-research" },
+      }),
+    ).toEqual({
+      feature: "providers.plugin.action",
+      variant: "install",
+      providerInstance: "scient",
     });
   });
 
