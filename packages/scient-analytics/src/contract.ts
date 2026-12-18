@@ -2128,8 +2128,9 @@ function extensionIdentity(input: Readonly<Record<string, unknown>>): Record<str
 }
 
 /**
- * A plugin is named only with the marketplace that lists it. A plugin without one is the person's
- * own (a local manifest, an npm or git package), so neither its id nor a guess at it is sent.
+ * A plugin is named only with the public marketplace that lists it. A plugin from any other
+ * marketplace, or without one, is the person's own (a local manifest or marketplace, an npm or git
+ * package), so neither its id nor a guess at it is sent.
  */
 function marketplacePlugin(input: Readonly<Record<string, unknown>>): {
   plugin?: string;
@@ -2137,8 +2138,31 @@ function marketplacePlugin(input: Readonly<Record<string, unknown>>): {
 } {
   const plugin = property(input, "plugin");
   const marketplace = property(input, "marketplace");
-  return isIdentifier(plugin) && isIdentifier(marketplace) ? { plugin, marketplace } : {};
+  return isIdentifier(plugin) && isPublicPluginMarketplace(marketplace)
+    ? { plugin, marketplace }
+    : {};
 }
+
+/**
+ * The agents' own public plugin catalogs, by the names their agents give them. A provider reports a
+ * marketplace's name but not where it came from, and a person can add a marketplace of their own
+ * (a local folder, a private repository) under any name, so only these names are trusted to be
+ * public. Any other marketplace's plugins are counted by `pluginSource` alone.
+ */
+const PUBLIC_PLUGIN_MARKETPLACES: ReadonlySet<string> = new Set([
+  // Claude Code's official marketplace.
+  "claude-plugins-official",
+  // Codex: OpenAI's curated catalog, its remote listing, and the plugins Codex bundles.
+  "openai-curated",
+  "openai-curated-remote",
+  "openai-bundled",
+  // Antigravity's catalogs on Google's plugin host.
+  "antigravity-plugins-official",
+  "antigravity-plugins-partners",
+]);
+
+export const isPublicPluginMarketplace = (value: unknown): value is string =>
+  typeof value === "string" && PUBLIC_PLUGIN_MARKETPLACES.has(value);
 
 /**
  * Who a credential belongs to, from a closed list for its kind: an agent's driver, a generator's

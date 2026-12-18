@@ -56,7 +56,7 @@ const connectorTarget = (payload: Payload) => {
 };
 
 /**
- * The plugin a provider plugin action names: only a store entry's, which a marketplace lists. An
+ * The plugin a provider plugin action names: only a store entry's from a public marketplace. An
  * installed plugin's id may be the person's own, and an MCP server's name is theirs, so neither is sent.
  */
 const providerPluginTarget = (payload: Payload) => {

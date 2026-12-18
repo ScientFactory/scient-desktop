@@ -1,6 +1,7 @@
 export {
   BROWSER_ERROR_CODES,
   credentialAgeBucket,
+  isPublicPluginMarketplace,
   modelKey,
   normalizeInheritedEvent,
   type CommandCategory,

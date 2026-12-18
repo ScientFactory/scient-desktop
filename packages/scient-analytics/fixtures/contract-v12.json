@@ -5061,6 +5061,40 @@
       }
     },
     {
+      "case": "extension.observed:public-marketplace-plugin",
+      "name": "extension.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "plugin": "linear",
+        "marketplace": "openai-curated",
+        "owner": "codex",
+        "providerInstance": "codex",
+        "extensionKind": "plugin",
+        "pluginSource": "remote",
+        "enabled": true,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.observed:own-marketplace-plugin",
+      "name": "extension.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "claudeAgent",
+        "providerInstance": "claudeAgent",
+        "extensionKind": "plugin",
+        "pluginSource": "local",
+        "enabled": true,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "extension.tool.called:hosted",
       "name": "extension.tool.called",
       "privacyLevel": "product",

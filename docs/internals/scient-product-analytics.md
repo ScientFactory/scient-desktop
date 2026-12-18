@@ -795,15 +795,24 @@ route or tool name no longer exists.
 
 [`ExtensionAnalytics.ts`](../../apps/server/src/telemetry/ExtensionAnalytics.ts) says which
 extensions people have, sign in to and use. An extension is named only by a name no person
-chose: its MCP Registry or Scient catalog name (`connector`), a plugin's name with the
-marketplace its agent says listed it (`plugin`, `marketplace`), or a hosted service's host (`connectorHost`, and `connector` for one
+chose: its MCP Registry or Scient catalog name (`connector`), a public marketplace's plugin
+(`plugin`, `marketplace`), or a hosted service's host (`connectorHost`, and `connector` for one
 added by address), never its address. A connector's server and display names, a local plugin's
 id and an agent's own MCP server names come from the person's settings, so they are not sent;
 builds before this sent `connectorServer`, `extensionName` and `mcpServer`, and the contract now
-drops those fields, any `connector` that is neither a registry name nor a public host, and any
-`plugin` without a `marketplace`. A Scient plugin's id comes from its own manifest and an npm or
-git plugin's from its package, so neither is sent, and an id is never split to guess a
-marketplace: only a store entry being installed is named from its id.
+drops those fields and any `connector` that is neither a registry name nor a public host.
+
+A plugin is named only from a public marketplace. An agent reports a marketplace's name (Codex
+its display name) but not where it came from, and a person can add a marketplace of their own,
+from a local folder or a private repository, under any name. So the contract names `plugin` and
+`marketplace` only for the agents' own public catalogs (`claude-plugins-official`,
+`openai-curated`, `openai-curated-remote`, `openai-bundled`, `antigravity-plugins-official`,
+`antigravity-plugins-partners`), and drops both otherwise. Every other plugin, from a person's
+own marketplace, a local manifest, or an npm or git package, is counted by its `pluginSource`
+alone. A plugin's marketplace is read from its `name@marketplace` id or name, then the one its
+agent reports; a scoped npm id is never split to guess one. A person who names their own
+marketplace after a public catalog would still have its plugins named; the agents give no
+offline way to tell the two apart.
 
 - `extension.observed`: each Scient connector when Scient starts and then once a day
   (`owner: "scient"`), and each agent's own plugin and MCP server from its provider snapshot

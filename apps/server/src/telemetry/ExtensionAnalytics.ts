@@ -1,10 +1,10 @@
 /**
- * Which extensions people have, sign in to and use: Scient's connectors (every agent reaches
- * them through Scient's proxy) and each agent's own plugins and MCP servers. Extensions are
- * named by their public identity: a catalog or registry name, a service's host, a plugin id.
- * Never a full address, path, key, account or tool argument.
+ * Which extensions people have, sign in to and use: Scient's connectors and each agent's own
+ * plugins and MCP servers. Extensions are named only by a public identity (a catalog or registry
+ * name, a service's host, a public marketplace's plugin), never an address, path, key or account.
  */
 import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
+import { isPublicPluginMarketplace } from "@scientfactory/analytics";
 import * as Effect from "effect/Effect";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
@@ -44,31 +44,53 @@ export function extensionHost(address: string | undefined): string | undefined {
   }
 }
 
-/**
- * A store entry's `name@marketplace` id as its two parts. Only a store listing's entry id has this
- * form for sure; an installed plugin's id may be a local name or a scoped npm package.
- */
-export function storeEntryFacts(entryId: string | undefined): Readonly<Record<string, string>> {
-  const value = label(entryId);
-  if (value === undefined || value.includes("/") || value.includes(":")) return {};
+/** A `name@marketplace` id's two parts; nothing for a path, a scoped package or a prefixed id. */
+function splitEntryId(
+  value: string | undefined,
+): { name: string; marketplace: string } | undefined {
+  if (value === undefined || value.includes("/") || value.includes(":")) return undefined;
   const at = value.lastIndexOf("@");
-  if (at <= 0 || at === value.length - 1) return {};
-  return { plugin: value.slice(0, at), marketplace: value.slice(at + 1) };
+  return at <= 0 || at === value.length - 1
+    ? undefined
+    : { name: value.slice(0, at), marketplace: value.slice(at + 1) };
 }
 
 /**
- * An agent's plugin, named only when the agent says which marketplace it came from. A plugin
- * without one is the person's own, so it stays unnamed.
+ * A store entry, named only when its `name@marketplace` id names a public marketplace. A store also
+ * lists the marketplaces a person added, whose names and plugins are theirs.
+ */
+export function storeEntryFacts(entryId: string | undefined): Readonly<Record<string, string>> {
+  const entry = splitEntryId(label(entryId));
+  const plugin = label(entry?.name);
+  return entry === undefined ||
+    plugin === undefined ||
+    !isPublicPluginMarketplace(entry.marketplace)
+    ? {}
+    : { plugin, marketplace: entry.marketplace };
+}
+
+/**
+ * An agent's plugin, named only from a public marketplace. Agents don't say where a marketplace
+ * came from, so its name (from the plugin's `name@marketplace` id or name, else the reported one,
+ * which Codex gives as a display name) must be a public catalog's; any other plugin stays unnamed.
  */
 function marketplacePluginFacts(
-  plugin: Pick<ServerProviderPlugin, "name" | "marketplace"> | undefined,
+  plugin: Pick<ServerProviderPlugin, "id" | "name" | "marketplace"> | undefined,
 ): Readonly<Record<string, string>> {
-  const marketplace = label(plugin?.marketplace);
-  if (plugin === undefined || marketplace === undefined) return {};
-  const suffix = `@${plugin.marketplace}`;
-  const name = plugin.name.endsWith(suffix) ? plugin.name.slice(0, -suffix.length) : plugin.name;
-  const named = label(name);
-  return named === undefined || named.includes("/") ? {} : { plugin: named, marketplace };
+  if (plugin === undefined) return {};
+  const fromId = splitEntryId(plugin.id);
+  const fromName = splitEntryId(plugin.name);
+  const marketplace = [fromId?.marketplace, fromName?.marketplace, plugin.marketplace].find(
+    isPublicPluginMarketplace,
+  );
+  if (marketplace === undefined) return {};
+  const suffix = `@${marketplace}`;
+  const named = label(
+    plugin.name.endsWith(suffix) ? plugin.name.slice(0, -suffix.length) : plugin.name,
+  );
+  return named === undefined || named.includes("/") || named.includes("@")
+    ? {}
+    : { plugin: named, marketplace };
 }
 
 const defined = (facts: Record<string, string | number | boolean | undefined>): Facts =>

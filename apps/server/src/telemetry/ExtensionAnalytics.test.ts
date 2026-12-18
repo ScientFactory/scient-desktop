@@ -174,7 +174,8 @@ describe("createProviderExtensionAnalyticsMapper", () => {
         id: "gmail@openai-curated",
         name: "gmail",
         displayName: "Gmail",
-        marketplace: "openai-curated",
+        // Codex reports a marketplace by its display name; its id names the catalog.
+        marketplace: "OpenAI Curated",
         source: "remote",
         enabled: true,
       },
@@ -232,11 +233,13 @@ describe("createProviderExtensionAnalyticsMapper", () => {
 });
 
 describe("storeEntryFacts", () => {
-  it("splits a store entry's marketplace id, and names nothing else", () => {
-    expect(storeEntryFacts("notion@claude-plugins.dev")).toEqual({
+  it("names a store entry only from a public marketplace", () => {
+    expect(storeEntryFacts("notion@claude-plugins-official")).toEqual({
       plugin: "notion",
-      marketplace: "claude-plugins.dev",
+      marketplace: "claude-plugins-official",
     });
+    // A marketplace the person added is listed by the store too; its name and plugins are theirs.
+    expect(storeEntryFacts("private-protocols@lab-marketplace")).toEqual({});
     expect(storeEntryFacts("scient.zotero")).toEqual({});
     expect(storeEntryFacts("npm:@lab/private-research")).toEqual({});
     expect(storeEntryFacts(undefined)).toEqual({});
@@ -256,10 +259,26 @@ describe("a person's own plugins", () => {
         enabled: true,
       },
       { id: "private-lab-project", name: "private-lab-project", source: "local", enabled: true },
+      // A marketplace the person added from a local folder (`/plugin marketplace add ./lab`).
       {
-        id: "claude:user:notion@claude-plugins.dev:0",
-        name: "notion@claude-plugins.dev",
-        marketplace: "claude-plugins.dev",
+        id: "claude:user:private-protocols@lab-marketplace:0",
+        name: "private-protocols@lab-marketplace",
+        marketplace: "lab-marketplace",
+        source: "local",
+        enabled: true,
+      },
+      // A Codex marketplace of the person's own, reported by its display name.
+      {
+        id: "lab-tools@lab-marketplace",
+        name: "lab-tools",
+        marketplace: "Lab Marketplace",
+        source: "local",
+        enabled: true,
+      },
+      {
+        id: "claude:user:notion@claude-plugins-official:0",
+        name: "notion@claude-plugins-official",
+        marketplace: "claude-plugins-official",
         source: "local",
         enabled: true,
       },
@@ -267,8 +286,13 @@ describe("a person's own plugins", () => {
     mcpServers: [
       { name: "lab-notes", pluginId: "private-lab-project", status: "connected" },
       {
+        name: "protocols",
+        pluginId: "claude:user:private-protocols@lab-marketplace:0",
+        status: "connected",
+      },
+      {
         name: "notion",
-        pluginId: "claude:user:notion@claude-plugins.dev:0",
+        pluginId: "claude:user:notion@claude-plugins-official:0",
         status: "connected",
       },
     ],
@@ -279,25 +303,30 @@ describe("a person's own plugins", () => {
     source: { type: "plugin", pluginId: "private-lab-project" } as never,
   });
 
-  it("never leave the machine by id; a marketplace's plugin is named as it lists it", () => {
+  it("never leave the machine by name; only a public marketplace's plugin is named", () => {
     const sent = [
       ...createProviderExtensionAnalyticsMapper().observe([ownPlugins], 0),
       ...connectorInventoryEvents([fromPlugin]),
       ...createConnectorOutages().toolCall(fromPlugin, "error", { failureClass: "failed" }, 0),
     ].map(wire);
-    expect(JSON.stringify(sent)).not.toMatch(/private|lab|npm/u);
+    expect(JSON.stringify(sent)).not.toMatch(/private|lab|npm|protocols/iu);
     expect(sent.filter((event) => event?.plugin !== undefined)).toEqual([
       expect.objectContaining({
         extensionKind: "plugin",
         plugin: "notion",
-        marketplace: "claude-plugins.dev",
+        marketplace: "claude-plugins-official",
       }),
       expect.objectContaining({
         extensionKind: "mcp_server",
         plugin: "notion",
-        marketplace: "claude-plugins.dev",
+        marketplace: "claude-plugins-official",
       }),
     ]);
+    // The person's own plugins still count, by where they come from.
+    expect(sent.filter((event) => event?.extensionKind === "plugin")).toHaveLength(5);
+    expect(sent).toContainEqual(
+      expect.objectContaining({ extensionKind: "plugin", pluginSource: "local" }),
+    );
   });
 
   it("are dropped by the contract even when a producer sends one", () => {
@@ -316,6 +345,17 @@ describe("a person's own plugins", () => {
     expect(
       wire({ name: "feature.used", properties: { feature: "x", plugin: "private-lab-project" } }),
     ).not.toHaveProperty("plugin");
+    // Nor with a marketplace whose name is not a public catalog's.
+    const own = wire({
+      name: "extension.observed",
+      properties: {
+        extensionKind: "plugin",
+        plugin: "private-protocols",
+        marketplace: "lab-marketplace",
+      },
+    });
+    expect(own).not.toHaveProperty("plugin");
+    expect(own).not.toHaveProperty("marketplace");
   });
 });
 
