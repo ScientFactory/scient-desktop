@@ -3326,3 +3326,24 @@ reporting low power is honored at once; give the switch back then. Tests:
 `SettingsPanels.logic.scient.test.ts` and
 `apps/server/src/background/BackgroundPolicy.scient.test.ts`. When T3 changes these switches or
 this copy, compare, then take its version and drop the seam.
+
+## Files panel saves and T3's save mirror
+
+Scient's revision-checked Files panel saves live in `apps/web/src/scient/files/`:
+`workspaceFileSaveCoordinator.ts` (one save session's writes, journal and recovery),
+`workspaceFileSessionRegistry.ts` (one session per file, shared by every view) and
+`useFileSaveCoordinator.ts` (the hook `FilePreviewPanel.tsx` mounts through one import in its
+first marked region). See [file saving](docs/internals/scient-file-saving.md#plain-text-and-code).
+
+T3's `apps/web/src/components/files/fileSaveCoordinator.ts`, `fileSaveSessions.ts` and their
+tests stay byte-identical to upstream as a mirror that nothing in the app imports. They compile
+and their tests run, so a T3 save fix merges cleanly and shows up as a diff against them. Only
+`confirmProjectFileQueryData`'s `revision` is optional for this; Scient's saves call
+`scient/files/confirmSavedProjectFile.ts`, which requires it. When T3 changes those files,
+read the change, port what applies to Scient's coordinator or registry (with a test), and take
+T3's files as they are. Not ported yet: #56115, a save that failed while disconnected goes again
+once write access settles. A retry widens the window in which a choice is made while a save is
+out, and Scient's sessions still apply such a choice after the reply; it waits for the
+session-owned model in #1516. Not ported: #58094, because a view switch keeps the shared
+session in Scient rather than flushing it, and an explicit flush there includes edits typed while
+it runs.

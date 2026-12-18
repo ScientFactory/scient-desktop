@@ -11,7 +11,7 @@ import { mSource, type Msg } from "gt-react";
 import type * as GTReact from "gt-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { WorkspaceFileSessionRegistry } from "~/components/files/workspaceFileSessionRegistry";
+import { WorkspaceFileSessionRegistry } from "~/scient/files/workspaceFileSessionRegistry";
 import { LatexDocumentInputs, type LatexInputState } from "../latex/latexDocumentInputs";
 import { createTestCheckpointStore } from "../markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type { MarkdownPersistenceTransport } from "../markdownEditor/persistence/markdownPersistenceTransport";

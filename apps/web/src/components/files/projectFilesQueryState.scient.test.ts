@@ -20,7 +20,7 @@ vi.mock("~/rpc/atomRegistry", async () => {
   };
 });
 
-import { FileSaveCoordinator } from "./fileSaveCoordinator";
+import { WorkspaceFileSaveCoordinator } from "~/scient/files/workspaceFileSaveCoordinator";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import {
   clearProjectFileQueryData,
@@ -107,7 +107,7 @@ describe("Scient project file queries", () => {
       "original pending draft",
       "historical",
     );
-    const coordinator = new FileSaveCoordinator({
+    const coordinator = new WorkspaceFileSaveCoordinator({
       debounceMs: 500,
       initialRevision: "historical",
       initialAttention: attention,

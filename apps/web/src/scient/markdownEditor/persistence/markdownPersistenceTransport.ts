@@ -18,11 +18,9 @@ import { AsyncResult } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
 
 import { environmentCatalog } from "~/connection/catalog";
-import {
-  confirmProjectFileQueryData,
-  setProjectFileQueryData,
-} from "~/components/files/projectFilesQueryState";
+import { setProjectFileQueryData } from "~/components/files/projectFilesQueryState";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { confirmSavedProjectFile } from "~/scient/files/confirmSavedProjectFile";
 import { projectEnvironment } from "~/state/projects";
 import { normalizeMarkdownReadSnapshot } from "./markdownReadSnapshot";
 import {
@@ -252,7 +250,7 @@ export function createMarkdownPersistenceTransport(
         (wasPending || snapshot.baselineRevision !== confirmedRevision)
       ) {
         confirmedRevision = snapshot.baselineRevision;
-        confirmProjectFileQueryData(
+        confirmSavedProjectFile(
           target.environmentId,
           target.cwd,
           target.relativePath,

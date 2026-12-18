@@ -56,11 +56,11 @@ import type {
   MarkdownDraftCheckpointStore,
   MetadataFileRenameCheckpoint,
 } from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
-import type { GenericFileRenameJournal } from "./useFileSaveCoordinator";
+import type { GenericFileRenameJournal } from "~/scient/files/useFileSaveCoordinator";
 import {
   WorkspaceFileSessionRegistry,
   type WorkspaceFileSessionLease,
-} from "./workspaceFileSessionRegistry";
+} from "~/scient/files/workspaceFileSessionRegistry";
 
 describe("File rename durable admission and recovery", () => {
   const common = {
