@@ -146,6 +146,7 @@ import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
   makeProviderFailure,
+  PROVIDER_SIGN_IN_REQUIRED_MESSAGE,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -420,16 +421,19 @@ const RESUME_PROMPT = "Continue where you left off.";
 const START_GAVE_UP_MESSAGE =
   "Scient could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
-const startFailureMessage = (error: Error): string => {
+const startFailureMessage = (error: Error): string | undefined => {
   const nestedCause = "cause" in error ? error.cause : undefined;
-  return (
-    knownProviderFailureMessage(error) ??
-    (nestedCause instanceof Error
-      ? nestedCause.message
-      : typeof nestedCause === "string"
-        ? nestedCause
-        : error.message)
-  );
+  const known = knownProviderFailureMessage(error);
+  if (known !== undefined) return known;
+  // SCIENT-FORK:START — an adapter's open wrapper only names the internal session ID, so the
+  // provider failure's curated fallback speaks instead.
+  if (isProviderAdapterOpenSessionError(nestedCause)) return undefined;
+  // SCIENT-FORK:END
+  return nestedCause instanceof Error
+    ? nestedCause.message
+    : typeof nestedCause === "string"
+      ? nestedCause
+      : error.message;
 };
 
 export interface ProviderTurnStartServiceV2Shape {
@@ -1780,7 +1784,10 @@ export const layer: Layer.Layer<
           error: failure,
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
-            : {}),
+            : // SCIENT-FORK: an adapter that needs sign-in says so, not which session failed.
+              requiresSignIn
+              ? { message: PROVIDER_SIGN_IN_REQUIRED_MESSAGE }
+              : {}),
         });
         return;
       }
