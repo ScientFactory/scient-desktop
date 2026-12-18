@@ -11899,6 +11899,12 @@
   "d20f79d41609a48e": "チャットのコードブロック",
   "31b60d3150b19482": "この質問には添付ファイルを付けられません。",
   "422734bb99eac85f": ["1 つのメッセージに添付できるファイルは最大 ", ["max"], " 個です。"],
+  "b147f31675520f61": "Images can total up to 80 MiB per message. Use smaller images or send fewer at once.",
+  "8b06985bd4e219a1": [
+    "'",
+    ["name"],
+    "' was not added: images can total up to 80 MiB per message. Use smaller images or send fewer at once."
+  ],
   "ae7c801438d57a3c": ["「", ["name"], "」を画像として読み取れませんでした。"],
   "019717b4c58809c6": ["「", ["name"], "」は圧縮しても大きすぎるため、添付できません。"],
   "d4e09351930b6f94": ["'", ["name"], "' は空か、読み取れませんでした。"],

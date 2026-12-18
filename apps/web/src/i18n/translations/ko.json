@@ -11752,6 +11752,12 @@
   "d20f79d41609a48e": "채팅 코드 블록",
   "31b60d3150b19482": "이 질문에는 첨부 파일을 추가할 수 없습니다.",
   "422734bb99eac85f": ["메시지당 최대 ", ["max"], "개 파일을 첨부할 수 있습니다."],
+  "b147f31675520f61": "Images can total up to 80 MiB per message. Use smaller images or send fewer at once.",
+  "8b06985bd4e219a1": [
+    "'",
+    ["name"],
+    "' was not added: images can total up to 80 MiB per message. Use smaller images or send fewer at once."
+  ],
   "ae7c801438d57a3c": ["‘", ["name"], "’을(를) 이미지로 읽을 수 없습니다."],
   "019717b4c58809c6": ["‘", ["name"], "’은(는) 압축 후에도 너무 커서 첨부할 수 없습니다."],
   "d4e09351930b6f94": ["'", ["name"], "'이(가) 비어 있거나 읽을 수 없습니다."],
