@@ -42,6 +42,7 @@ import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentU
 // SCIENT-FORK:START — chunked file uploads (new files).
 import { uploadFileInChunks } from "../scient/attachments/chunkedAttachmentUpload";
 import { scientChunkedUploadChunkBytes } from "../scient/attachments/environmentChunkedUpload";
+import { retryingWhileServerBusy, serverBusy } from "../scient/attachments/retryWhileServerBusy";
 // SCIENT-FORK:END
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
@@ -172,7 +173,9 @@ function uploadBytes(input: {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
       } else {
-        reject(translatableError(msg`Upload rejected (${{ status: xhr.status }})`));
+        const refusal = translatableError(msg`Upload rejected (${{ status: xhr.status }})`);
+        // SCIENT-FORK: a server busy with other uploads asks for the upload again.
+        reject(xhr.status === 503 ? serverBusy(refusal) : refusal);
       }
     });
     xhr.addEventListener("error", () => {
@@ -296,8 +299,9 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     transport: (url) =>
       Effect.tryPromise({
         try: (signal) =>
-          // SCIENT-FORK: a file past a relay or tunnel's body limit goes in chunks.
-          (chunkBytes === null ? uploadBytes : uploadFileInChunks)({
+          // SCIENT-FORK: a file past a relay or tunnel's body limit goes in chunks, and a direct
+          // upload a busy server refused is sent again.
+          (chunkBytes === null ? retryingWhileServerBusy(uploadBytes) : uploadFileInChunks)({
             url,
             uploadUrl: url,
             file,

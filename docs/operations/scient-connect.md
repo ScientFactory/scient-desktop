@@ -72,8 +72,8 @@ Upload Size** ever changes, keep the chunk size well below it. The edge also end
 response takes more than 100 seconds, so the server answers 202 at most 20 seconds after a
 complete arrives, waits included, while it assembles a file, or after a restart checks one it
 already stored, and keeps going; the client asks again. A file over 50 MiB the disk has no room
-for gets a 507; while other uploads keep changing the free space it is measured against, a 503,
-which the client sends again.
+for gets a 507. While other uploads keep finishing as its free space is measured, or while the
+server shuts down, it gets a 503, which the client sends again, in chunks or in one request.
 
 Idle tunnels are deleted by the relay's reaper (`RELAY_TUNNEL_CLEANUP_MODE=enabled`) and come back
 at the same address when the computer returns. Cloudflare charges per tunnel above 1,000 per
