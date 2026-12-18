@@ -25,6 +25,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
+import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -1813,6 +1814,45 @@ describe("ChunkedAttachmentUpload", () => {
           expect(uploads.sessionCount()).toBe(0);
         }).pipe(Effect.ensuring(Deferred.succeed(gate.open, undefined)));
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("lists no stored-file check once a shutdown starts, at any step of its opening", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      let checking = false;
+      // Checking a stored file never ends, so a check's session stays until something ends it.
+      const stalledChecks: FileSystem.FileSystem = {
+        ...fileSystem,
+        stat: (target) =>
+          target.includes("attachment-upload-sessions")
+            ? fileSystem.stat(target)
+            : Effect.sync(() => {
+                checking = true;
+              }).pipe(Effect.andThen(Effect.never)),
+      };
+      // A complete with no session takes one step at a time, and a shutdown starts after each
+      // number of steps in turn, up to well past the check's start.
+      let checkedFirst = false;
+      for (let steps = 0; steps < 100; steps++) {
+        checking = false;
+        const { token } = yield* mint(CHUNK + 5);
+        const uploadsScope = yield* Scope.make();
+        const uploads = yield* makeChunkedAttachmentUploads.pipe(
+          Effect.provideService(FileSystem.FileSystem, stalledChecks),
+          Scope.provide(uploadsScope),
+        );
+        const completing = yield* uploads
+          .complete({ token, sha256: "0".repeat(64) })
+          .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1), Effect.forkChild);
+        for (let step = 0; step < steps; step++) yield* Effect.yieldNow;
+        checkedFirst = checking;
+        yield* Scope.close(uploadsScope, Exit.void);
+        expect(yield* Fiber.join(completing)).toEqual(shuttingDown);
+        expect(uploads.sessionCount()).toBe(0);
+      }
+      // The steps covered the whole opening of the check's session.
+      expect(checkedFirst).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("assembles a session whose writer died before it began a copy", () =>

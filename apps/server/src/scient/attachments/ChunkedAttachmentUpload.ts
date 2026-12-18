@@ -569,14 +569,22 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
     return refusal(claims, yield* Clock.currentTimeMillis) ?? missing(chunkIndexes(claims));
   });
 
-  /** Lists a session whose only job checks a stored file. Call holding the attachment's lock. */
+  /**
+   * Lists a session whose only job checks a stored file, unless a shutdown started meanwhile: then
+   * the session ends. Call holding the attachment's lock.
+   */
   const openStoredCheck = (claims: AttachmentUploadClaims, sha256: string) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
         const session = yield* makeSession(claims, null);
         yield* startJob(session, sha256, checkStored(claims, sha256));
-        sessions.set(claims.attachmentId, session);
-        return session;
+        const listed = yield* atomically(() => {
+          if (!closing) sessions.set(claims.attachmentId, session);
+          return !closing;
+        });
+        if (listed) return session;
+        yield* endSession(session);
+        return shuttingDown;
       }),
     );
 
@@ -853,6 +861,7 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
           return existing ? Effect.succeed(existing) : openStoredCheck(claims, sha256);
         }),
       );
+      if ("ok" in session) return session;
       const job = yield* session.lock.withPermits(1)(
         Effect.uninterruptible(
           Effect.suspend(() => {
