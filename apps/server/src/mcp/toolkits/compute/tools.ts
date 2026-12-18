@@ -29,6 +29,7 @@ import {
   ComputeResultsCompareInput,
   ComputeResultsCompareResult,
   ComputeResultsHistoryResult,
+  ComputePythonPackageAddition,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
@@ -108,9 +109,21 @@ export const ComputeToolImage = Schema.Struct({
 });
 export type ComputeToolImage = typeof ComputeToolImage.Type;
 
+/** A run that stopped on a missing Python module: which Python lacked it and the call that adds it. */
+export const ComputeToolMissingPackage = Schema.Struct({
+  module: Schema.String,
+  /** The name pip installs, when Scient knows it for this import name. */
+  package: Schema.NullOr(Schema.String),
+  /** The Python that ran the code: its path and version. */
+  python: Schema.String,
+  fix: Schema.String,
+});
+export type ComputeToolMissingPackage = typeof ComputeToolMissingPackage.Type;
+
 const RunResult = Schema.Struct({
   session: ComputeToolSession,
   run: ComputeToolRun,
+  missing: Schema.optional(ComputeToolMissingPackage),
   images: Schema.optional(Schema.Array(ComputeToolImage)),
   wrote: Schema.optional(Schema.Array(Schema.String)),
   changed: Schema.optional(Schema.Array(Schema.String)),
@@ -174,6 +187,7 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
     session: Schema.optional(ComputeToolSession),
     images: Schema.optional(Schema.Array(ComputeToolImage)),
     run: ComputeToolRun,
+    missing: Schema.optional(ComputeToolMissingPackage),
     wrote: Schema.Array(Schema.String).annotate({
       description: "Project-relative files the run reported writing.",
     }),
@@ -318,7 +332,14 @@ const ScientComputeSetupTool = Tool.make("scient_compute_setup", {
     ),
     session: Schema.optional(
       SessionId.annotate({
-        description: "The Python session the package is for; default your own Python session.",
+        description:
+          "The Python session the package is for, even one that has ended; default your own Python session.",
+      }),
+    ),
+    into: Schema.optional(
+      Schema.Literals(["environment", "scient"]).annotate({
+        description:
+          "Where the package goes. Default: the project's own virtual environment when the session runs one, installed with uv and recorded in pyproject.toml and uv.lock or requirements.txt; otherwise Scient's own folder beside the session's Python, which stays unchanged. `scient` leaves a project environment unchanged too; `environment` refuses any Python that is not the project's.",
       }),
     ),
     toolkits: Schema.optional(
@@ -332,13 +353,16 @@ const ScientComputeSetupTool = Tool.make("scient_compute_setup", {
     waitSeconds: Schema.optional(SetupWaitSeconds),
   }),
   success: Schema.Struct({
-    /** The package added for `session`, whose next run finds it. */
-    added: Schema.optional(Schema.Struct({ package: Schema.String, session: Schema.String })),
-    installed: Schema.Boolean,
-    busy: Schema.Boolean,
-    runtime: Schema.NullOr(Schema.String),
-    toolkits: Schema.Array(Schema.String),
-    failure: Schema.NullOr(Schema.String),
+    /** The package added for `session`: where it went, what changed, and what records it. */
+    added: Schema.optional(
+      Schema.Struct({ ...ComputePythonPackageAddition.fields, session: Schema.String }),
+    ),
+    /** Scient-managed Python, when setting it up or adding Toolkits. */
+    installed: Schema.optional(Schema.Boolean),
+    busy: Schema.optional(Schema.Boolean),
+    runtime: Schema.optional(Schema.NullOr(Schema.String)),
+    toolkits: Schema.optional(Schema.Array(Schema.String)),
+    failure: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   failure: ScientComputeToolError,
   dependencies,

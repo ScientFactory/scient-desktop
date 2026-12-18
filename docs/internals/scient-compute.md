@@ -26,16 +26,34 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
 - **Scient-managed Python** is a private, uv-built CPython with reviewed Toolkits, installed as
   immutable generations (`ManagedPythonEnvironment`, `ManagedPythonProvisioner`, recipes in
   `managed-python/`). See [Managed compute recipes](../operations/managed-compute-recipes.md).
-- **Added packages** (`PythonLibraries`) live in `kernels/python-libraries/<hash of sys.prefix and
-  version>` under the compute directory, never in the person's environment. Each addition is one
-  folder in it, published with one rename; before each cell a kernel appends any new one, in order,
-  after its own packages. An add names a ready session; the server takes the interpreter and
-  folders from that session's launch and refuses if the interpreter now maps elsewhere. It
-  resolves with `uv pip compile`, constrained by what the kernel can already import (a local build
-  by its public version), refuses a resolution that needs another version of something installed,
-  and installs only the missing pins with `--no-deps`. Python's descriptor carries the `packages`
-  capability only when this is available. The app offers it for the reviewed names in
-  `computeDependencyRecovery`; agents use `scient_compute_setup` with `package`.
+- **Added packages** (`PythonLibraries`). An add names a session; the server takes the interpreter
+  from that session's record (a live kernel's launch folders, or an ended session's runtime, so a
+  fresh file run's or an idle-stopped session's Python can still get a package) and refuses if a
+  live kernel's interpreter now maps elsewhere. Where it goes (`planPackageDestination`):
+  - A **virtual environment inside the project** is the project's own: uv installs into it like a
+    person would, honouring their uv settings and never downloading an interpreter. A uv project
+    whose `.venv` this is gets `uv add` (records `pyproject.toml` and `uv.lock`; inexact sync keeps
+    other packages); any other project venv gets `uv pip install`, and a root `requirements.txt`
+    gets `name>=version`. The result lists replaced versions, which a live kernel keeps until
+    restart. Agents choose this by default (`into: auto`); the app's **Add** and `into: scient`
+    keep Scient's folder.
+  - **Any other Python** (an installation, conda or pixi, a venv outside the project, managed
+    Python) is never written to. The package lives in `kernels/python-libraries/<hash of sys.prefix
+    and version>` under the compute directory. Each addition is one folder in it, published with
+    one rename; before each cell a kernel appends any new one, in order, after its own packages. It
+    resolves with `uv pip compile`, constrained by everything the kernel can already import at its
+    public version (including path and URL installs, which is how conda builds most packages:
+    leaving those free made the resolver pick newer versions that the plan then refused), refuses a
+    resolution that needs another version of something installed, and installs only the missing
+    pins with `--no-deps`. Nothing in the project records these.
+  Python's descriptor carries the `packages` capability only when this is available. The app offers
+  it for the reviewed names in `@t3tools/shared/pythonPackages`; agents use `scient_compute_setup`
+  with `package`, and a run that stops on `ModuleNotFoundError` returns `missing` (module, package
+  name when known, the Python that ran, and that call).
+- **Shell and Compute.** A `pip install` in the agent's shell reaches whichever `pip` is first on
+  its PATH, which need not be the Python a session runs; Compute does not adopt it. A run's
+  `missing` names the exact interpreter so an agent can tell, and `scient_compute_setup` is the one
+  path that installs for that interpreter without writing to a Python the person keeps.
 - Compute is trusted local execution with the server account's authority. Launches drop
   Python/Jupyter overrides and the app's own sign-in tokens (`ComputeEnvironmentPolicy`); the user's
   own credentials stay available to their code.

@@ -237,13 +237,40 @@ const PythonDistributionName = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/u),
 );
 
-/** Adds a package beside a live session's Python, never into it; its next run finds it. */
+/**
+ * Where an added package goes. `scient` (the default) adds it in Scient's own folder for the
+ * session's Python and never changes that Python. `environment` installs it into the project's own
+ * virtual environment through uv and records it in the project's manifest; it is refused for any
+ * other Python. `auto` chooses `environment` for a project's own virtual environment, else `scient`.
+ */
+export const ComputePythonPackageDestination = Schema.Literals(["auto", "environment", "scient"]);
+export type ComputePythonPackageDestination = typeof ComputePythonPackageDestination.Type;
+
+/** Adds a package for the Python a session runs; the session's next run finds it. */
 export const ComputeAddPythonLibraryInput = Schema.Struct({
   cwd: ComputeCwd,
   sessionId: ComputeSessionId,
   distribution: PythonDistributionName,
+  into: Schema.optional(ComputePythonPackageDestination),
 });
 export type ComputeAddPythonLibraryInput = typeof ComputeAddPythonLibraryInput.Type;
+
+/** What an add did: where the package went, what changed, and what records it. */
+export const ComputePythonPackageAddition = Schema.Struct({
+  package: Schema.String,
+  /** The interpreter the package was added for, and its version. */
+  python: Schema.String,
+  pythonVersion: Schema.String,
+  into: Schema.Literals(["environment", "scient"]),
+  /** `name==version` for each package newly importable. */
+  installed: Schema.Array(Schema.String),
+  /** Versions an install replaced; a kernel that imported them keeps the old ones until restart. */
+  changed: Schema.Array(Schema.String),
+  /** The project files that now declare the package, or null when nothing in the project does. */
+  recorded: Schema.NullOr(Schema.String),
+  note: Schema.String,
+});
+export type ComputePythonPackageAddition = typeof ComputePythonPackageAddition.Type;
 
 export const ComputeStartProjectSessionInput = Schema.Struct({
   cwd: ComputeCwd,

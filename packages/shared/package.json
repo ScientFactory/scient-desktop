@@ -562,6 +562,10 @@
       "types": "./src/computeResults.ts",
       "import": "./src/computeResults.ts"
     },
+    "./pythonPackages": {
+      "types": "./src/pythonPackages.ts",
+      "import": "./src/pythonPackages.ts"
+    },
     "./officeCitations": {
       "types": "./src/officeCitations.ts",
       "import": "./src/officeCitations.ts"
