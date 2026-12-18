@@ -207,7 +207,9 @@ export function confirmProjectFileQueryData(
   cwd: string,
   relativePath: string,
   contents: string,
-  revision: string,
+  // SCIENT-FORK: optional so T3's retained fileSaveSessions.ts still compiles. Scient's saves
+  // call confirmSavedProjectFile, which requires it.
+  revision?: string,
 ): boolean {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   const optimisticFile = appAtomRegistry.get(atom);
@@ -216,7 +218,9 @@ export function confirmProjectFileQueryData(
   const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath);
   appAtomRegistry.set(atom, {
     ...optimisticFile,
-    data: { ...optimisticFile.data, revision },
+    // SCIENT-FORK:START — record the revision the save confirmed.
+    data: { ...optimisticFile.data, revision: revision ?? optimisticFile.data.revision },
+    // SCIENT-FORK:END
     saved: true,
     confirmingQuery: queryAtom,
   });

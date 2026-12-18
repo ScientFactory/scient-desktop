@@ -246,6 +246,36 @@ describe("WorkspaceFileSessionRegistry durable leases", () => {
     expect(disk.source).toBe("BC");
   });
 
+  it("resends once per Try again click, however many views send it", async () => {
+    let reachable = false;
+    const requests: Array<[string, string | undefined, string]> = [];
+    const persist = async (source: string, expected: string | undefined, mutationId: string) => {
+      requests.push([source, expected, mutationId]);
+      if (!reachable) return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Offline")));
+      return AsyncResult.success({ revision: `r${source}` });
+    };
+    const lease = registry().acquire(options({ persist, classifyFailure: () => "transient" }));
+    await lease.ready();
+    lease.change("B");
+    await expect(lease.flush()).resolves.toBe(false);
+    lease.resendPending(3);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    // A recreated view replays the same click: nothing more goes out.
+    reachable = true;
+    lease.resendPending(3);
+    // The replay schedules nothing: a write it started would be joined by the next click.
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(requests).toHaveLength(2);
+    // A new click resends the same request, and it lands.
+    lease.resendPending(4);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2]).toEqual(requests[0]);
+    await expect(lease.flush()).resolves.toBe(true);
+  });
+
   it("preserves independent workspace identities while one journal refuses admission", async () => {
     let diskA = "A";
     let diskB = "A";

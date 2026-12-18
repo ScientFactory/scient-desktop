@@ -69,7 +69,7 @@ import { EditableFileSurface, MarkdownSourceSurface } from "./FilePreviewPanel";
 import {
   clearWorkspaceFileSessionsForTests,
   workspaceFileSessionFlush,
-} from "./useFileSaveCoordinator";
+} from "~/scient/files/useFileSaveCoordinator";
 import { useWorkspaceFileRefresh } from "~/scient/fileSurfaces/useWorkspaceFileRefresh";
 import { MarkdownPersistenceRegistry } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";

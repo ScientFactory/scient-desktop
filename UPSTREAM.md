@@ -1599,15 +1599,34 @@ The canonical procedure and stop conditions live in the
 2. Create a dedicated short-lived branch from the current owned `main`.
 3. Merge one explicit official T3 range with its real Git history. Do not
    squash, replay, or manually rewrite ordinary upstream work.
+   `pnpm alignment:start` merges the generated translation catalogs key by key
+   for that merge only, then keeps T3 files Scient replaced (its PDF viewer)
+   deleted. Extend a committed alignment with `pnpm alignment:extend`; an
+   owned-main catch-up is an ordinary `git merge`.
 4. Audit every protected divergence in the D4 bootstrap record: identity,
    state roots, protocols, preview partitions, telemetry/provider identity,
    OTLP, cloud/relay, service/updater/signing/publication, and workflow guards.
 5. Resolve conflicts consciously, audit auto-merged overlaps, and document any
    changed Scient-owned seam. Keep feature work out of the merge.
-6. Open a draft PR to start CI. Verify cross-client and persisted-state
+   - Translation catalogs: review the keys both sides changed and the
+     terminology warnings in the merge log (`git rev-parse --git-path
+     scient-i18n-merge.log`). T3's wording wins unless Scient's uses a term in
+     `scripts/i18n-scient-terms.json`. After the source is resolved,
+     regenerate the catalogs (`vp run i18n:generate` in each app) and run
+     `vp run i18n:check`.
+   - Replaced T3 areas: check every incoming T3 commit that touches them
+     (`pnpm alignment:plan` lists them) against Scient's implementation and
+     record it as "Scient's reader already does this (test: …)" or
+     "port: …".
+6. Check every incoming T3 change under `docs/user/`, Scient's own public Help.
+   If the behaviour it documents applies to Scient, update Scient's page in
+   Scient's wording and terminology; never paste T3's wording or document a
+   T3-only feature. Check whether the change reveals a Scient behaviour or Help
+   gap, and record each decision in the alignment record.
+7. Open a draft PR to start CI. Verify cross-client and persisted-state
    compatibility, check affected seams and test user-facing behavior in an
    isolated candidate app. Cover gaps in CI locally and get independent review.
-7. Advance `integrationBase` only when the exact upstream ancestry is actually
+8. Advance `integrationBase` only when the exact upstream ancestry is actually
    present in owned history and the resulting owned head has passed its gate.
 
 The first 2026-08-07 refresh was one such bounded update. It required one small
@@ -3332,3 +3351,24 @@ reporting low power is honored at once; give the switch back then. Tests:
 `SettingsPanels.logic.scient.test.ts` and
 `apps/server/src/background/BackgroundPolicy.scient.test.ts`. When T3 changes these switches or
 this copy, compare, then take its version and drop the seam.
+
+## Files panel saves and T3's save mirror
+
+Scient's revision-checked Files panel saves live in `apps/web/src/scient/files/`:
+`workspaceFileSaveCoordinator.ts` (one save session's writes, journal and recovery),
+`workspaceFileSessionRegistry.ts` (one session per file, shared by every view) and
+`useFileSaveCoordinator.ts` (the hook `FilePreviewPanel.tsx` mounts through one import in its
+first marked region). See [file saving](docs/internals/scient-file-saving.md#plain-text-and-code).
+
+T3's `apps/web/src/components/files/fileSaveCoordinator.ts`, `fileSaveSessions.ts` and their
+tests stay byte-identical to upstream as a mirror that nothing in the app imports. They compile
+and their tests run, so a T3 save fix merges cleanly and shows up as a diff against them. Only
+`confirmProjectFileQueryData`'s `revision` is optional for this; Scient's saves call
+`scient/files/confirmSavedProjectFile.ts`, which requires it. When T3 changes those files,
+read the change, port what applies to Scient's coordinator or registry (with a test), and take
+T3's files as they are. Not ported yet: #56115, a save that failed while disconnected goes again
+once write access settles. A retry widens the window in which a choice is made while a save is
+out, and Scient's sessions still apply such a choice after the reply; it waits for the
+session-owned model in #1516. Not ported: #58094, because a view switch keeps the shared
+session in Scient rather than flushing it, and an explicit flush there includes edits typed while
+it runs.

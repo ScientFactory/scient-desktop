@@ -1,0 +1,20 @@
+{
+  "$comment": "T3 files Scient deleted because a Scient implementation replaces them. `remove` lists the exact files `pnpm alignment:start`, `alignment:extend` and `alignment:replaced` keep deleted in an upstream merge (modify/delete conflicts, and those files when T3 adds them back), and only after checking the merge left them exactly as T3 wrote them. `review` patterns (Git globs; `*` stays within one folder) never delete anything: `pnpm alignment:plan` lists the incoming T3 commits that touch them, each a behaviour to check against Scient's implementation and record in the alignment receipt, and any incoming file they match that `remove` does not list, for a person to classify (add it to `remove`, or keep it).",
+  "replacements": [
+    {
+      "id": "pdf-viewer",
+      "title": "T3 PDF viewer",
+      "remove": [
+        "apps/web/src/components/files/PdfViewer.browser.test.tsx",
+        "apps/web/src/components/files/PdfViewer.tsx",
+        "apps/web/src/components/files/pdfDocument.ts",
+        "apps/web/src/components/files/pdfLayout.test.ts",
+        "apps/web/src/components/files/pdfLayout.ts",
+        "apps/web/src/components/files/pdfViewer.css"
+      ],
+      "review": ["apps/web/src/components/files/PdfViewer*", "apps/web/src/components/files/pdf*"],
+      "scient": "apps/web/src/scient/pdf/",
+      "check": "Scient's PDF reader replaces T3's viewer. For each commit, record \"Scient's reader already does this (test: …)\" or \"port: …\"."
+    }
+  ]
+}

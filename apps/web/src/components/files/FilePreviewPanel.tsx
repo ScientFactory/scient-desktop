@@ -44,6 +44,8 @@ import {
 import { useScientFileReadRecovery } from "~/scient/fileSurfaces/scientFileReadRecovery";
 import { isScientDataFile } from "~/scient/dataTable/dataFiles";
 import { useSavedDataViewPreview } from "~/scient/dataTable/useSavedDataViewPreview";
+// Scient's revision-checked saves replace T3's fileSaveSessions (docs/internals/scient-file-saving.md).
+import { useFileSaveCoordinator } from "~/scient/files/useFileSaveCoordinator";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — the server's editor flush names a file whose input method is composing.
 import { editorCompositions } from "~/scient/editorFlush/editorComposition";
@@ -305,7 +307,6 @@ import {
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
-import { useFileSaveCoordinator } from "./useFileSaveCoordinator";
 import { useInPlaceRename } from "~/scient/fileSurfaces/useInPlaceRename";
 import {
   newDocuments,

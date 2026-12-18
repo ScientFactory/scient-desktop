@@ -12,7 +12,7 @@ import type {
   TranslatableMessage,
   WorkspaceFileSessionProblem,
   WorkspaceFileSessionRegistry,
-} from "~/components/files/workspaceFileSessionRegistry";
+} from "~/scient/files/workspaceFileSessionRegistry";
 import type { LatexDocumentInputs } from "../latex/latexDocumentInputs";
 import type {
   MarkdownPersistenceLease,
