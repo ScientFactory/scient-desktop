@@ -282,8 +282,11 @@ export function createConnectorCredentialCauses() {
   };
 }
 
-/** Tool-call failures that mean the connector itself stopped working, not the call or a key. */
-const UNREACHABLE_CLASSES: ReadonlySet<string> = new Set(["failed", "lost", "not_mcp"]);
+/**
+ * Tool-call failures that mean the connector itself stopped working, not the call or a key. A lost
+ * sign-in (`lost`) is a credential break, not an outage.
+ */
+const UNREACHABLE_CLASSES: ReadonlySet<string> = new Set(["failed", "not_mcp"]);
 const MAX_BROKEN_CONNECTORS = 500;
 
 /**
@@ -304,9 +307,9 @@ function connectorPublicFacts(record: Pick<ConnectorRecord, "url" | "source" | "
 }
 
 /**
- * A connector that stops answering agents' calls (unreachable, gone, not MCP, 5xx): one
- * `extension.broke`, then `extension.restored` at the next answered call. Refused keys are
- * credential breaks; busy connectors and expired sessions are not breaks. Memory only.
+ * A connector that stops answering agents' calls (unreachable, not MCP, 5xx): one
+ * `extension.broke`, then `extension.restored` at the next answered call. Refused or lost keys and
+ * sign-ins are credential breaks; busy connectors and expired sessions are not breaks. Memory only.
  */
 export function createConnectorOutages() {
   const broken = new Map<string, { readonly since: number; failedCalls: number }>();

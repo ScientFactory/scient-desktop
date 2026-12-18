@@ -1035,18 +1035,20 @@ failures of the same spell add nothing), and one recovery event when it works ag
 Spells are kept in memory, except credentials' (their ledger, above): a restart forgets an open
 spell, so its recovery is never reported.
 
-| What                               | Break                                                                       | Recovery                                                                                                        |
-| ---------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Sign-ins, keys, connector sign-ins | `credential.broke`                                                          | `credential.restored` (`sinceBrokeBucket`)                                                                      |
-| WhatsApp's background connection   | `feature.used` `whatsapp.connection_failed`                                 | `feature.used` `whatsapp.reconnected` (`sinceBrokeBucket`, from when the connection went down)                  |
-| An agent provider's readiness      | `provider.readiness.changed` to `warning` or `error`                        | `provider.readiness.changed` to `ready`, with `sinceBrokeBucket` from the first warning or error                |
-| A connector answering agents       | `extension.broke` (`failureClass`: `failed`, `lost`, `not_mcp`, `http` 5xx) | `extension.restored` (`sinceBrokeBucket`, `failedCallsBucket`)                                                  |
-| A LaTeX document building          | `scient.operation.failed` (`latex-build`)                                   | the next `scient.operation.completed` of that document: `recovered`, `sinceBrokeBucket`, `failedAttemptsBucket` |
+| What                               | Break                                                               | Recovery                                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Sign-ins, keys, connector sign-ins | `credential.broke`                                                  | `credential.restored` (`sinceBrokeBucket`)                                                                      |
+| WhatsApp's background connection   | `feature.used` `whatsapp.connection_failed`                         | `feature.used` `whatsapp.reconnected` (`sinceBrokeBucket`, from when the connection went down)                  |
+| An agent provider's readiness      | `provider.readiness.changed` to `warning` or `error`                | `provider.readiness.changed` to `ready`, with `sinceBrokeBucket` from the first warning or error                |
+| A connector answering agents       | `extension.broke` (`failureClass`: `failed`, `not_mcp`, `http` 5xx) | `extension.restored` (`sinceBrokeBucket`, `failedCallsBucket`) once an answer to a call arrives                 |
+| A LaTeX document building          | `scient.operation.failed` (`latex-build`)                           | the next `scient.operation.completed` of that document: `recovered`, `sinceBrokeBucket`, `failedAttemptsBucket` |
 
 WhatsApp phone removal and restrictions end an outage with their own state, not a reconnect. A
 provider that is disabled or leaves the snapshot drops its spell. A connector's refused key or
-sign-in is a credential break; a busy connector, an expired session or a tool's own 4xx is not a
-connector break. Connector outage events name the connector only by its registry or catalog name
+sign-in, or one found missing, is a credential break; a saved sign-in Scient could not read, a
+busy connector, an expired session or a tool's own 4xx is not a connector break. A spell
+ends only when an answer to a call arrives, a tool's own error included: headers followed by
+silence do not end it, and a call still waiting changes nothing. Connector outage events name the connector only by its registry or catalog name
 and its hosted service's host, never a name the person chose. A
 LaTeX document is told apart by its local build key, which never leaves the computer; a cancelled
 build neither opens nor ends a spell.

@@ -3935,8 +3935,19 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                   ...detail,
                 },
               },
-            ]).pipe(
-              Effect.andThen(Clock.currentTimeMillis),
+            ])
+          : Effect.void;
+      /**
+       * Opens or closes the connector's outage: a transport failure or a broken answer opens one;
+       * only an MCP answer to the call, seen in its body, closes it. A lost sign-in, an unreadable
+       * vault and a call still waiting say nothing about whether the service works.
+       */
+      const recordOutage = (
+        outcome: "ok" | "error",
+        detail: { readonly failureClass?: string; readonly httpStatus?: number } = {},
+      ) =>
+        record !== undefined && rpc.method === "tools/call" && rpc.toolName !== undefined
+          ? Clock.currentTimeMillis.pipe(
               Effect.flatMap((at) =>
                 recordExtensionEvents(outages.toolCall(record, outcome, detail, at)),
               ),
@@ -4062,6 +4073,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
         yield* recordToolUse(outcome.type === "lost" ? "denied" : "allowed", "error");
         yield* recordToolCall("error", { failureClass: outcome.type });
+        if (outcome.type === "failed" && outcome.vaultUnavailable !== true)
+          yield* recordOutage("error", { failureClass: "failed" });
         // A refused key, Source Control token or sign-in is the user's to fix, so the agent's
         // session hears it fail; a connector that is gone or a failed transport meets the empty
         // server.
@@ -4083,6 +4096,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             : { failureClass: "not_mcp" }
           : { failureClass: "http", httpStatus: response.status },
       );
+      if (!response.ok || !mcpAnswer)
+        yield* recordOutage(
+          "error",
+          response.ok
+            ? { failureClass: "not_mcp" }
+            : { failureClass: "http", httpStatus: response.status },
+        );
       const settle = (result: ConnectorForwardResponse) =>
         cancelBody(response).pipe(Effect.andThen(release), Effect.as(result));
 
@@ -4217,7 +4237,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                           connectorId: record.connectorId,
                           answered,
                         }),
-                  ).pipe(Effect.andThen(release)),
+                  ).pipe(
+                    Effect.andThen(release),
+                    // An answer to the call, even a tool's own error, means the service works.
+                    Effect.andThen(
+                      Effect.suspend(() => (answered ? recordOutage("ok") : Effect.void)),
+                    ),
+                  ),
                 ),
               ),
       } satisfies ConnectorForwardResponse;

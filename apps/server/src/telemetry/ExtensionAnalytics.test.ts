@@ -351,13 +351,15 @@ describe("createConnectorOutages", () => {
     ]);
     expect(outages.toolCall(registry, "ok", {}, 62_000)).toEqual([]);
     expect(
-      JSON.stringify(outages.toolCall(registry, "error", { failureClass: "lost" }, 0)),
+      JSON.stringify(outages.toolCall(registry, "error", { failureClass: "failed" }, 0)),
     ).not.toMatch(/private|secret|token/u);
   });
 
   it("does not count a refused key, a busy connector or a tool's own client error as a break", () => {
     const outages = createConnectorOutages();
     for (const detail of [
+      // A lost sign-in is the person's to renew; the service may be fine.
+      { failureClass: "lost" },
       { failureClass: "rejected" },
       { failureClass: "busy" },
       { failureClass: "session_gone" },
