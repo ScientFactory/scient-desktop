@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  ORCHESTRATION_V2_WS_METHODS,
   ProviderInstanceId,
   RoomParticipantId,
   ThreadId,
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -46,6 +48,7 @@ import {
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
+  answerRpc,
   dispatchedCommands,
   emitThreadEvent,
   installFakeEnvironment,
@@ -165,6 +168,8 @@ async function openThread(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     /** The running turn is compacting the thread, so a follow-up can only queue. */
     readonly compacting?: boolean;
+    /** The thread's messages never finish loading. */
+    readonly holdThreadLoad?: boolean;
   } = {},
 ) {
   const asked = threadWithHistory(name, 1);
@@ -194,6 +199,9 @@ async function openThread(
       ...(options.holdCommand ? { holdCommand: options.holdCommand } : {}),
     }),
   );
+  if (options.holdThreadLoad) {
+    stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () => Stream.never));
+  }
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -205,7 +213,11 @@ async function openThread(
   await router.load();
   // AppRoot brings its own router.
   stack.use(await render(<AppRoot router={router} />, { router: false }));
-  await expect.element(page.getByText(`Answer 0 for ${name}.`)).toBeVisible();
+  if (options.holdThreadLoad) {
+    await expect.element(page.getByRole("button", { name: "Messages loading" })).toBeVisible();
+  } else {
+    await expect.element(page.getByText(`Answer 0 for ${name}.`)).toBeVisible();
+  }
   // The app keeps its config subscription between tests, so each test reports its own providers.
   await updateProviders(providers);
   return Object.assign(stack.move(), { router });
@@ -665,6 +677,17 @@ const canOperate = () => readEnvironmentScope(ENVIRONMENT_ID, AuthOrchestrationO
 const rereadSession = () =>
   appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
 
+/** The open notice for a send that could not start, as "title: reason". */
+const sendBlockedNotice = () =>
+  [...document.querySelectorAll('[data-slot="toast"]')]
+    .map(
+      (toast) =>
+        `${toast.querySelector('[data-slot="toast-title"]')?.textContent ?? ""}: ${
+          toast.querySelector('[data-slot="toast-description"]')?.textContent ?? ""
+        }`,
+    )
+    .find((notice) => notice.startsWith("Can't send yet")) ?? null;
+
 /** Answers session re-reads with `respond` during `run`, then reads the granted session again. */
 async function withSessionReads(respond: () => Promise<Response>, run: () => Promise<void>) {
   const installedFetch = globalThis.fetch;
@@ -704,4 +727,40 @@ it("sends on Enter after a session re-read fails on the network", async () => {
       await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
     },
   );
+});
+
+it("stops sends when the host rejects the session, and says why on Enter", async () => {
+  await using _app = await openThread("enter-session-rejected", "claudeAgent", "claude-opus-4-6", [
+    CLAUDE_PROVIDER,
+  ]);
+  await vi.waitFor(() => expect(canOperate()).toBe(true));
+  await withSessionReads(
+    async () => Response.json({ error: "Unauthorized" }, { status: 401 }),
+    async () => {
+      await vi.waitFor(() => expect(canOperate()).toBe(false));
+      await editor.fill("Summarize the results");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(sendBlockedNotice()).toBe("Can't send yet: This connection cannot change threads."),
+      );
+      await expect.element(editor).toHaveTextContent("Summarize the results");
+      expect(sentMessages()).toEqual([]);
+    },
+  );
+});
+
+it("says why Enter does not send while the thread's messages load, and keeps the draft", async () => {
+  await using _app = await openThread(
+    "enter-loading",
+    "claudeAgent",
+    "claude-opus-4-6",
+    [CLAUDE_PROVIDER],
+    { holdThreadLoad: true },
+  );
+  await vi.waitFor(() => expect(canOperate()).toBe(true));
+  await editor.fill("Summarize the results");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sendBlockedNotice()).toBe("Can't send yet: Messages loading"));
+  await expect.element(editor).toHaveTextContent("Summarize the results");
+  expect(sentMessages()).toEqual([]);
 });
