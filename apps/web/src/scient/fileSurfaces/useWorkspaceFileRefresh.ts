@@ -129,7 +129,8 @@ export function useWorkspaceFileRefresh(input: {
     input.environmentId,
     input.cwd,
     input.relativePath,
-    input.loadAsText,
+    // The project root has no file to read; an empty path fails the read's input validation.
+    input.loadAsText && input.relativePath !== null,
   );
   const fileChanges = useWorkspaceFileChanges(
     input.environmentId,
