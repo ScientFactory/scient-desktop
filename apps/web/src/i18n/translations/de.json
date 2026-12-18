@@ -10395,6 +10395,7 @@
   "8178a60ae9696668": "Aktualisiere diesen Server, um Dateien mit Antworten auf Fragen zu senden",
   "ed9c6eb7c5321dcf": "Hänge die unterbrochene Datei erneut an oder entferne sie",
   "9c1fd8d1616cfe23": "Hänge die unterbrochenen Dateien erneut an oder entferne sie",
+  "22bc91fb3e0bfbf7": "Modelle werden geladen",
   "2221248c726b52db": "Wähle mindestens ein Modell.",
   "971b21465081ce11": "Wird gesendet, sobald bereit",
   "80391d61ed9e0839": "Thread fortsetzen",
@@ -12491,6 +12492,7 @@
   "bf9c8cb14ae143ef": "Deine Nachricht hat sich geändert oder du hast diesen Thread verlassen, daher wurde sie nicht gesendet.",
   "58d838478a049933": "Eine Genehmigung wird bereits beantwortet, daher wurde deine Nachricht nicht gesendet.",
   "1d68310f4882ee9a": "Eine weitere Genehmigung ist eingegangen, daher wurde deine Nachricht nicht gesendet.",
+  "320c32081f89acf5": "Noch nicht sendbar",
   "553b48357ec73911": [
     [
       "count",
@@ -12659,6 +12661,7 @@
   "71ee8b6390cd3633": "Sende erneut, wenn es bereit ist.",
   "6d933a30db34b594": "Anmerkung an Entwurf angehängt",
   "e6df81b10404ce9e": "Senden ist gerade nicht möglich. Schließe die aktuelle Aktion ab und sende dann.",
+  "76c6556a71b526aa": "Einstellungen werden geladen",
   "02da35530eecabd3": "Deine vorherige Nachricht wird noch gesendet.",
   "3c5a55eb59f37122": "Sende erneut, sobald sie durch ist oder fehlschlägt.",
   "13e193600720c760": "Nebenchat nicht gestartet",

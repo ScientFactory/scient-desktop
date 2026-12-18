@@ -366,6 +366,8 @@ import {
 } from "./composerSubmission";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
+// SCIENT-FORK: a blocked send says why.
+import { notifyComposerSendBlocked } from "./composerSendBlocked";
 import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
@@ -1324,6 +1326,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
+  // SCIENT-FORK: a provider list still loading is not a disconnected environment.
+  const noProviderSendReason = providerCatalogPending
+    ? gt`Loading models`
+    : gt`Enable a provider in Settings to send a message`;
   // SCIENT-FORK:START — a send nothing can answer offers model setup and keeps the draft.
   const needsModelSetupToSend =
     showProviderUnavailable ||
@@ -2643,14 +2649,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [...composerImages, ...composerFiles].map((attachment) => attachment.id),
   );
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
+  // SCIENT-FORK:START — Send blocked by the provider list names that, not a disconnect. Room
+  // posts and drafts with setup to offer keep Send usable (`providerBlocksSendControl`).
   const primaryActionSendDisabledReason = activePendingProgress
     ? attachmentBlockReason
-    : sendDisabledReason;
+    : (sendDisabledReason ?? (providerBlocksSendControl ? noProviderSendReason : null));
   const primaryActionEnvironmentUnavailable =
-    environmentUnavailable !== null ||
-    (!activePendingProgress &&
-      // SCIENT-FORK: room posts and drafts with setup to offer keep Send usable.
-      (providerBlocksSendControl || projectSelectionRequired));
+    environmentUnavailable !== null || (!activePendingProgress && projectSelectionRequired);
+  // SCIENT-FORK:END
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
     trigger: ComposerTrigger | null;
@@ -3094,27 +3100,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         agentOnly: targetAgent,
         prompt: promptForRouting,
       });
-    const submissionBlockedForSend = sendsToRoom
-      ? externalSendDisabledReason !== null ||
-        attachmentBlockReason !== null ||
-        environmentUnavailable !== null
-      : needsModelSetupToSend && !isEditingQueuedMessage && submissionTarget === "provider-turn"
-        ? agentSendDisabledReason !== null || environmentUnavailable !== null
-        : isComposerSubmissionBlocked({
-            submissionTarget,
-            noProviderAvailable,
-            sendDisabledReason: agentSendDisabledReason,
-            attachmentBlockReason,
-            environmentUnavailable: environmentUnavailable !== null,
-          });
-    // SCIENT-FORK:END
-    if (
-      submissionBlockedForSend ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-    ) {
+    // Non-null exactly when the send is blocked, so a blocked Enter can say why.
+    const environmentUnavailableReason =
+      environmentUnavailable !== null ? gt`Environment disconnected` : null;
+    const submissionBlockedReason = !readEnvironmentScope(
+      environmentId,
+      AuthOrchestrationOperateScope,
+    )
+      ? gt`This connection cannot change threads.`
+      : sendsToRoom
+        ? (externalSendDisabledReason ?? attachmentBlockReason ?? environmentUnavailableReason)
+        : needsModelSetupToSend && !isEditingQueuedMessage && submissionTarget === "provider-turn"
+          ? (agentSendDisabledReason ?? environmentUnavailableReason)
+          : submissionTarget === "pending-user-input"
+            ? (attachmentBlockReason ?? environmentUnavailableReason)
+            : (agentSendDisabledReason ?? (noProviderAvailable ? noProviderSendReason : null));
+    if (submissionBlockedReason !== null) {
       event?.preventDefault();
+      if (hasMessageToSend || activePendingProgress) {
+        notifyComposerSendBlocked(submissionBlockedReason, m);
+      }
       return false;
     }
+    // SCIENT-FORK:END
     if (composerSendHeld) {
       event?.preventDefault();
       return false;
