@@ -2,6 +2,7 @@ import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import { ServerSettings as ServerSettingsSchema } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 // @effect-diagnostics nodeBuiltinImport:off - The test verifies real project directory side effects.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -1431,5 +1432,16 @@ it.effect("reports a subtitle job that could not get FFmpeg, and nothing for ref
     );
     expect(refused.failure).toMatchObject({ code: "invalid-input" });
     expect(refused.sent).toEqual([]);
+    // A transcript with no usable cues is the file's own problem too, not a recognition failure.
+    const empty = yield* startOutcome(offlineMediaTools, (project) => {
+      const file = NodePath.join(project, "private-notes.vtt");
+      NodeFS.writeFileSync(file, "WEBVTT\n\n");
+      return { action: "import-transcript", project, file };
+    });
+    expect(empty.failure).toMatchObject({
+      code: "invalid-input",
+      detail: "The transcript contains no usable cues.",
+    });
+    expect(empty.sent).toEqual([]);
   }),
 );

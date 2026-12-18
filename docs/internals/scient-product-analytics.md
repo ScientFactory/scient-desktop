@@ -1553,7 +1553,8 @@ with its `subtitleMode`. A start that passed its input checks but failed before 
 (FFmpeg could not be downloaded or would not run, no model, no engine) sends the same event with
 `beforeJob: true`, so every accepted start ends in exactly one event and the share FFmpeg stopped
 counts those too; any failure while FFmpeg is being prepared is `tool-unavailable`. Starts refused
-for their input (a missing or wrong file, a refused setting) send nothing. Before this, file transcription had no
+for their input (a missing or wrong file, a transcript with no usable cues, a refused setting)
+send nothing. Before this, file transcription had no
 signal but agents' tool calls,
 so the share of jobs FFmpeg stopped could not be seen. Since Scient downloads its own FFmpeg
 (#1484), each download sends `feature.used` `media_tools.install` with its `outcome`,
