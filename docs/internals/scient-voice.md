@@ -30,8 +30,16 @@ longer listed with its key and upload consent. The press decides at once, so a
 held shortcut never waits. Each environment's engines are listed in the
 background, when an editor shows an engine choice and again on every press; until
 they were listed once, the press records as before. A ChatGPT sign-in still being
-checked records too and is chosen when the first piece is sent, which retries
-while the check lasts. The offer lists ChatGPT (its sign-in, in Providers, while
+checked records too. The press freezes what the recording is for: an engine, or
+one ChatGPT connection (the one pinned, or the one automatic picked; with several
+still being checked, automatic takes the first to turn out signed in). While recording, its
+pieces wait for that connection's sign-in; a pin changed meanwhile never moves
+them. An engine never waits on a ChatGPT check. Once the recording stops, a
+sign-in still unknown fails with "ChatGPT is still checking its sign-in", and a
+connection that turns out signed out fails as **Transcription failed** with
+**Retry** and **Sign in**. Either way the audio is kept: Retry sends it once the
+sign-in is ready and fails the same way before, and Sign in opens Providers
+without dropping it. The offer lists ChatGPT (its sign-in, in Providers, while
 it has none, or the **ChatGPT connection** setting when the one pinned there is
 gone), this computer, and the other engines in Transcription settings. It updates
 while open as the sign-in becomes known, and closes when its editor shows
