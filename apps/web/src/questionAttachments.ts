@@ -38,6 +38,9 @@ import {
   carryDisplacedCustomAnswerIntoPrompt,
   threadContextsReferencedByAnswer,
 } from "./pendingUserInput";
+// SCIENT-FORK:START
+import { redirectDictationRecoveries } from "./scient/voice/dictationRecovery";
+// SCIENT-FORK:END
 import { hasActiveVoiceInputMatching } from "./speech/voiceInputSession";
 
 /** Edited question answers, keyed by `userInputDraftKey`; suggested answers are not stored. */
@@ -74,10 +77,8 @@ function pruneResolvedTrackedPendingRequests(
   }
 }
 
-// SCIENT-FORK:START — text a failed dictation keeps after its answer was sent goes to the thread's
+// SCIENT-FORK:START — text a failed dictation still holds for a sent answer goes to the thread's
 // own draft: the sent answer no longer takes it, and resolution prunes it with the request.
-const submittedPendingUserInputRequests = new Set<string>();
-
 /** Marks an answer as sent, or as not sent after all when its response failed. */
 export function markPendingUserInputSubmitted(
   environmentId: EnvironmentId,
@@ -85,9 +86,26 @@ export function markPendingUserInputSubmitted(
   requestId: RuntimeRequestId,
   submitted: boolean,
 ): void {
-  const key = userInputDraftKey(environmentId, threadId, requestId);
-  if (submitted) submittedPendingUserInputRequests.add(key);
-  else submittedPendingUserInputRequests.delete(key);
+  const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
+  const thread = scopeThreadRef(environmentId, threadId);
+  const forRequest = (ownerKey: string) => {
+    if (!ownerKey.startsWith(prefix)) return false;
+    try {
+      const [id] = JSON.parse(decodeURIComponent(ownerKey.slice(prefix.length))) as unknown[];
+      return id === requestId;
+    } catch {
+      return false;
+    }
+  };
+  redirectDictationRecoveries(
+    forRequest,
+    submitted
+      ? {
+          read: () => useComposerDraftStore.getState().getComposerDraft(thread)?.prompt ?? "",
+          commit: (text) => useComposerDraftStore.getState().setPrompt(thread, text),
+        }
+      : null,
+  );
 }
 
 // SCIENT-FORK:END
@@ -173,20 +191,12 @@ export function createPendingUserInputVoicePersistentDraft(input: {
 }) {
   const { environmentId, threadId, requestId, question, questionIndex, onOpen } = input;
   const requestKey = userInputDraftKey(environmentId, threadId, requestId);
-  // SCIENT-FORK:START
-  const threadTarget = scopeThreadRef(environmentId, threadId);
-  const sent = () => submittedPendingUserInputRequests.has(requestKey);
   return {
     readStoredText: () =>
-      sent()
-        ? (useComposerDraftStore.getState().getComposerDraft(threadTarget)?.prompt ?? "")
-        : readStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question),
+      readStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question),
     commitStoredText: (text: string) => {
-      if (sent()) useComposerDraftStore.getState().setPrompt(threadTarget, text);
-      else
-        writeStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question, text);
+      writeStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question, text);
     },
-    // SCIENT-FORK:END
     open: () => {
       usePendingUserInputQuestionIndex.setState((existing) => ({
         ...existing,

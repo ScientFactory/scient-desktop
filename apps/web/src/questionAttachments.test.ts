@@ -356,4 +356,70 @@ it("puts what a failed dictation kept after its answer was sent in the thread's 
     "Thread note and the third",
   );
 });
+
+it("leaves no mark behind for an answer sent with no failed dictation waiting", () => {
+  const request = RuntimeRequestId.make("sent-plain");
+  const thread = { environmentId, threadId };
+  trackPendingUserInputRequest(environmentId, threadId, request);
+  useComposerDraftStore.getState().setPrompt(thread, "Thread note");
+  const stored = createPendingUserInputVoicePersistentDraft({
+    environmentId,
+    threadId,
+    requestId: request,
+    question: { id: "q1", options: [{ label: "Option A", value: "a" }] },
+    questionIndex: 0,
+    onOpen: () => {},
+  });
+
+  markPendingUserInputSubmitted(environmentId, threadId, request, true);
+  makeThreadRequestsResolvedAnnouncer(
+    environmentId,
+    threadId,
+  )([{ id: request, status: "resolved" }]);
+
+  // The answer's draft reads as any resolved one: nothing still points it at the thread.
+  expect(stored.readStoredText()).toBeNull();
+  stored.commitStoredText("late");
+  expect(useComposerDraftStore.getState().getComposerDraft(thread)?.prompt).toBe("Thread note");
+});
+
+it("gives kept text back to the answer when its response failed", () => {
+  const request = RuntimeRequestId.make("unsent-question");
+  const requestKey = userInputDraftKey(environmentId, threadId, request);
+  const thread = { environmentId, threadId };
+  trackPendingUserInputRequest(environmentId, threadId, request);
+  usePendingUserInputAnswers.setState({
+    [requestKey]: { q1: { customAnswer: "Use the second dataset" } },
+  });
+  useComposerDraftStore.getState().setPrompt(thread, "Thread note");
+  const stored = createPendingUserInputVoicePersistentDraft({
+    environmentId,
+    threadId,
+    requestId: request,
+    question: { id: "q1", options: [{ label: "Option A", value: "a" }] },
+    questionIndex: 0,
+    onOpen: () => {},
+  });
+  const failed = new DictationRecovery(
+    {
+      ownerKey: questionAttachmentDraftId(environmentId, threadId, request, "q1"),
+      readContext: () => ({ environmentId }) as ReturnType<DictationRecoveryDraft["readContext"]>,
+      readDraft: () => null,
+      commitDraft: () => {},
+      accepts: () => false,
+      stored: { read: stored.readStoredText, commit: stored.commitStoredText },
+    },
+    "en",
+    { heard: () => "and the third", release: () => {} },
+  );
+
+  markPendingUserInputSubmitted(environmentId, threadId, request, true);
+  markPendingUserInputSubmitted(environmentId, threadId, request, false);
+  settleDictationRecovery(failed, "kept");
+
+  expect(usePendingUserInputAnswers.getState()[requestKey]?.q1?.customAnswer).toBe(
+    "Use the second dataset and the third",
+  );
+  expect(useComposerDraftStore.getState().getComposerDraft(thread)?.prompt).toBe("Thread note");
+});
 // SCIENT-FORK:END

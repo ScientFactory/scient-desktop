@@ -14,6 +14,7 @@ export type DictationRecoveryDraft = Pick<
 >;
 
 type DraftText = NonNullable<ReturnType<VoiceInputTarget["readDraft"]>>;
+type StoredDraft = NonNullable<DictationRecoveryDraft["stored"]>;
 
 type Source = {
   /** The spelled text the pieces transcribed so far. */
@@ -29,6 +30,8 @@ export class DictationRecovery {
   source: Source | null;
   /** The text the draft still has to take once decided; empty when nothing is owed. */
   text: string | null = null;
+  /** Where its text goes instead, once its draft was sent without it. */
+  redirect: StoredDraft | null = null;
 
   constructor(
     /** The draft the dictation was for. */
@@ -39,6 +42,7 @@ export class DictationRecovery {
     this.ownerKey = draft.ownerKey;
     this.environmentId = draft.readContext().environmentId;
     this.source = source;
+    waiting.add(this);
   }
 
   /** Its fate is not decided yet: its pieces may still be retried. */
@@ -47,6 +51,8 @@ export class DictationRecovery {
   }
 }
 
+/** Recoveries whose text has not reached a draft yet: undecided ones, then those still owed. */
+const waiting = new Set<DictationRecovery>();
 /** Decided recoveries whose draft has not taken their text yet. */
 const owed = new Set<DictationRecovery>();
 const listeners = new Set<() => void>();
@@ -67,28 +73,34 @@ function insert(
   if (result.kind === "commit") commit(result.text, result.selection);
 }
 
+/** Adds `text` at the end of a stored draft; a deleted draft has none to add to. */
+function insertStored(recovery: DictationRecovery, { read, commit }: StoredDraft, text: string) {
+  const stored = read();
+  if (stored === null) return;
+  const end = { start: stored.length, end: stored.length };
+  insert(recovery, { text: stored, selection: end }, text, (next) => commit(next));
+}
+
 /** Lands `recovery` in `draft` if it is the original draft and can take text now. */
 function deliver(recovery: DictationRecovery, draft: DictationRecoveryDraft): boolean {
   const text = recovery.text ?? "";
   if (text.trim()) {
-    if (draft.ownerKey !== recovery.ownerKey) return false;
-    const shown =
-      draft.readContext().environmentId === recovery.environmentId && draft.accepts?.() !== false
-        ? draft.readDraft()
-        : null;
-    if (shown) insert(recovery, shown, text, draft.commitDraft);
-    else if (draft.stored) {
+    if (recovery.redirect) insertStored(recovery, recovery.redirect, text);
+    else {
+      if (draft.ownerKey !== recovery.ownerKey) return false;
+      const shown =
+        draft.readContext().environmentId === recovery.environmentId && draft.accepts?.() !== false
+          ? draft.readDraft()
+          : null;
+      if (shown) insert(recovery, shown, text, draft.commitDraft);
       // Its stored copy keeps the text: it follows a promoted draft, and a deleted one has none.
-      const { read, commit } = draft.stored;
-      const stored = read();
-      if (stored !== null) {
-        const end = { start: stored.length, end: stored.length };
-        insert(recovery, { text: stored, selection: end }, text, (next) => commit(next));
-      }
-    } else return false;
+      else if (draft.stored) insertStored(recovery, draft.stored, text);
+      else return false;
+    }
   }
   recovery.text = "";
   owed.delete(recovery);
+  waiting.delete(recovery);
   return true;
 }
 
@@ -119,6 +131,17 @@ export function settleDictationRecovery(
 /** An editor that can take text collects what failed dictations kept for its draft. */
 export function deliverDictationRecoveries(draft: DictationRecoveryDraft): void {
   for (const recovery of owed) deliver(recovery, draft);
+}
+
+/**
+ * Sends what failed dictations for the matching drafts still hold to `stored` instead, as when their
+ * draft was sent without it; null sends it back to their own draft.
+ */
+export function redirectDictationRecoveries(
+  matches: (ownerKey: string) => boolean,
+  stored: StoredDraft | null,
+): void {
+  for (const recovery of waiting) if (matches(recovery.ownerKey)) recovery.redirect = stored;
 }
 
 /** Notifies when a recovery's text starts waiting for its draft. */
