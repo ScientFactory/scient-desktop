@@ -5,7 +5,9 @@ import * as Effect from "effect/Effect";
 import {
   consoleNotebookDocument,
   consoleRunsWorthKeeping,
+  consoleScriptDocument,
   makeComputeConsoleNotebook,
+  makeComputeSessionSave,
 } from "./ComputeConsoleNotebook.ts";
 
 const run = (
@@ -120,4 +122,76 @@ describe("console notebook", () => {
     ]);
     expect(document.cells[2].outputs[0].text).toContain("not kept");
   });
+
+  it("writes a script with one runnable cell per run, in the editor's cell format", () => {
+    const python = consoleScriptDocument({
+      languageId: "python",
+      header: ["Saved from Scient Compute."],
+      cells: [{ code: "x = 1\n\n" }, { code: "print(x)", afterRestart: true }],
+    });
+    expect(python).toBe(
+      "# Saved from Scient Compute.\n\n# %%\nx = 1\n\n# %% The session restarted here.\nprint(x)\n",
+    );
+    const sql = consoleScriptDocument({
+      languageId: "sql",
+      header: [],
+      cells: [{ code: "select 1" }],
+    });
+    expect(sql).toBe("\n-- %%\nselect 1\n");
+    const matlab = consoleScriptDocument({
+      languageId: "matlab",
+      header: ["Saved."],
+      cells: [{ code: "x = 1;" }],
+    });
+    expect(matlab).toBe("% Saved.\n\n%%\nx = 1;\n");
+  });
+
+  it.effect("saves several sessions as one script, never replacing a file", () =>
+    Effect.gen(function* () {
+      const histories: Record<string, ReadonlyArray<ComputeExecutionRecord>> = {
+        first: [run("a = 1", "console", "succeeded", "1"), run("oops", "console", "failed", "2")],
+        second: [run("b = a", "console", "succeeded", "3")],
+      };
+      const files = new Map<string, string>();
+      const save = makeComputeSessionSave({
+        gateway: {
+          getSession: () => Effect.die("not needed"),
+          listAllExecutions: ({ sessionId }: { sessionId: string }) =>
+            Effect.succeed(histories[sessionId] ?? []),
+        },
+        notebookOutputs: () => Effect.die("a script keeps no outputs"),
+        workspaceFileSystem: {
+          createBinaryFile: ({
+            bytes,
+            relativePath,
+          }: {
+            bytes: Uint8Array;
+            relativePath: string;
+          }) =>
+            files.has(relativePath)
+              ? Effect.fail({ _tag: "WorkspaceFileExistsError" })
+              : Effect.sync(() => {
+                  files.set(relativePath, new TextDecoder().decode(bytes));
+                  return { relativePath };
+                }),
+        },
+      } as unknown as Parameters<typeof makeComputeSessionSave>[0]);
+      const sessions = ["first", "second"].map((sessionId) => ({
+        sessionId: sessionId as ComputeSessionId,
+        languageId: "python",
+        label: "Python",
+      }));
+      const saved = yield* save({ cwd: "/project", sessions, relativePath: "explore.py" });
+      expect(saved).toEqual({ relativePath: "explore.py", cells: 2 });
+      const script = files.get("explore.py") ?? "";
+      expect(script).toContain("# %%\na = 1\n");
+      // The second session started empty, so the script says where its state was lost.
+      expect(script).toContain("# %% The session restarted here.\nb = a\n");
+      expect(script).not.toContain("oops");
+      const again = yield* save({ cwd: "/project", sessions, relativePath: "explore.py" }).pipe(
+        Effect.flip,
+      );
+      expect(again.message).toContain("already exists");
+    }),
+  );
 });

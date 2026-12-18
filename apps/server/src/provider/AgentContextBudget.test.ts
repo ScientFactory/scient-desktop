@@ -74,7 +74,7 @@ import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
 import { WorkspacePreviewRevisions } from "../assets/WorkspacePreviewRevisions.ts";
 import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
-import { hostToolVisibility } from "../mcp/ScientMcpProtocol.ts";
+import { hostToolVisibility, isUnlistedScientTool } from "../mcp/ScientMcpProtocol.ts";
 import { scientOperationCatalog } from "../mcp/ScientOperationCatalog.ts";
 import { ComputeMcpGateway } from "../mcp/toolkits/compute/ComputeMcpGateway.ts";
 import { LegacyV1ThreadImporter } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -234,11 +234,13 @@ it.effect("agent context matches the committed budget", () =>
         JSON.stringify(
           mcp.tools
             // No agent in a thread is offered these, so they cost no agent any context.
-            .filter(({ annotations }) => {
+            .filter(({ annotations, tool }) => {
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
+                enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+                // SCIENT-FORK: callable for agents holding an earlier list, but no longer listed.
+                !isUnlistedScientTool(tool.name)
               );
             })
             .map(({ tool }) => ({

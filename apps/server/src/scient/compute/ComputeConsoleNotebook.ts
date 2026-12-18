@@ -2,6 +2,8 @@ import {
   ComputeGatewayError,
   type ComputeExecutionRecord,
   type ComputeNotebookOutputsResult,
+  type ComputeSessionId,
+  type ComputeSessionRecord,
   type ComputeSaveConsoleNotebookInput,
   type ComputeSaveConsoleNotebookResult,
 } from "@t3tools/contracts";
@@ -90,15 +92,89 @@ export function consoleNotebookDocument(input: {
   return `${JSON.stringify(document, null, 1)}\n`;
 }
 
-/** Turns what worked in a Console into a notebook in the project. */
-export function makeComputeConsoleNotebook(input: {
+/** Comment prefixes for the `%%` cell marker the editor runs, by session language. */
+const CELL_COMMENTS: Readonly<Record<string, string>> = { sql: "--", matlab: "" };
+
+/**
+ * A script with one `%%` cell per kept run, in the order they ran, so it opens in the editor as
+ * runnable cells. Outputs stay in the session's history; a script holds only code.
+ */
+export function consoleScriptDocument(input: {
+  readonly languageId: string;
+  readonly header: ReadonlyArray<string>;
+  readonly cells: ReadonlyArray<{ readonly code: string; readonly afterRestart?: boolean }>;
+}): string {
+  const comment = CELL_COMMENTS[input.languageId] ?? "#";
+  const marker = comment === "" ? "%%" : `${comment} %%`;
+  const line = comment === "" ? "%" : comment;
+  return `${[
+    ...input.header.map((text) => `${line} ${text}`),
+    ...input.cells.flatMap((cell) => [
+      "",
+      cell.afterRestart ? `${marker} The session restarted here.` : marker,
+      cell.code.replace(/\s+$/u, ""),
+    ]),
+  ].join("\n")}\n`;
+}
+
+type ConsoleExportDependencies = {
   readonly gateway: Pick<ComputeRpcGateway, "getSession" | "listAllExecutions">;
   readonly notebookOutputs: ReturnType<typeof makeComputeNotebookOutputs>;
   readonly workspaceFileSystem: Pick<
     WorkspaceFileSystem.WorkspaceFileSystem["Service"],
     "createBinaryFile"
   >;
-}) {
+};
+
+/**
+ * The runs worth keeping across sessions, oldest session first. A new session or a restart
+ * means what came before no longer applied, so the next cell says so.
+ */
+const keptCells = (
+  input: ConsoleExportDependencies,
+  cwd: string,
+  sessionIds: ReadonlyArray<ComputeSessionId>,
+  withOutputs: boolean,
+) =>
+  Effect.forEach(sessionIds, (sessionId) =>
+    // Every run, not the feed's newest: a later cell can depend on the first one.
+    input.gateway.listAllExecutions({ cwd, sessionId }).pipe(
+      Effect.map((executions) => ({ sessionId, runs: consoleRunsWorthKeeping(executions) })),
+    ),
+  ).pipe(
+    Effect.flatMap((sessions) => {
+      const ordered = sessions.flatMap(({ sessionId, runs: kept }) =>
+        kept.map((run) => ({ sessionId, run })),
+      );
+      const runs = ordered.map(({ sessionId, run }, index) => {
+        const previous = ordered[index - 1];
+        return {
+          sessionId,
+          run,
+          afterRestart:
+            previous !== undefined &&
+            (previous.sessionId !== sessionId ||
+              previous.run.request.generation !== run.request.generation),
+        };
+      });
+      return Effect.forEach(
+        runs,
+        ({ sessionId, run, afterRestart }) =>
+          (withOutputs
+            ? input.notebookOutputs({ cwd, sessionId, executionId: run.request.executionId })
+            : Effect.succeed<ComputeNotebookOutputsResult>({
+                outputs: [],
+                executionCount: null,
+                truncated: false,
+              })
+          ).pipe(Effect.map((outputs) => ({ code: run.request.code, outputs, afterRestart }))),
+        { concurrency: 4 },
+      );
+    }),
+  );
+
+/** Turns what worked in a Console into a notebook in the project. */
+export function makeComputeConsoleNotebook(input: ConsoleExportDependencies) {
   return Effect.fn("ComputeConsoleNotebook.save")(function* (
     request: ComputeSaveConsoleNotebookInput,
   ) {
@@ -108,33 +184,9 @@ export function makeComputeConsoleNotebook(input: {
     });
     if (session === null)
       return yield* consoleNotebookError("This compute session is no longer available.");
-    // Every run, not the feed's newest: a later cell can depend on the first one.
-    const executions = yield* input.gateway.listAllExecutions({
-      cwd: request.cwd,
-      sessionId: request.sessionId,
-    });
-    const runs = consoleRunsWorthKeeping(executions);
-    if (runs.length === 0)
+    const cells = yield* keptCells(input, request.cwd, [request.sessionId], true);
+    if (cells.length === 0)
       return yield* consoleNotebookError("Nothing has run successfully in this Console yet.");
-    const cells = yield* Effect.forEach(
-      runs,
-      (run, index) =>
-        input
-          .notebookOutputs({
-            cwd: request.cwd,
-            sessionId: request.sessionId,
-            executionId: run.request.executionId,
-          })
-          .pipe(
-            Effect.map((outputs) => ({
-              code: run.request.code,
-              outputs,
-              afterRestart:
-                index > 0 && runs[index - 1]?.request.generation !== run.request.generation,
-            })),
-          ),
-      { concurrency: 4 },
-    );
     const bytes = new TextEncoder().encode(
       consoleNotebookDocument({
         languageId: session.languageId,
@@ -160,5 +212,65 @@ export function makeComputeConsoleNotebook(input: {
       if (written !== null) return written;
     }
     return yield* consoleNotebookError("Too many notebooks already use this name.");
+  });
+}
+
+/**
+ * Saves what worked in one or more sessions of a language as a new project file: a notebook with
+ * outputs for `.ipynb`, otherwise a `%%`-cell script. It never replaces an existing file.
+ */
+export function makeComputeSessionSave(input: ConsoleExportDependencies) {
+  return Effect.fn("ComputeConsoleNotebook.saveSessions")(function* (request: {
+    readonly cwd: string;
+    readonly sessions: ReadonlyArray<
+      Pick<ComputeSessionRecord, "sessionId" | "languageId" | "label">
+    >;
+    readonly relativePath: string;
+  }) {
+    const first = request.sessions[0];
+    if (first === undefined) return yield* consoleNotebookError("Choose a session to save.");
+    const notebook = request.relativePath.toLowerCase().endsWith(".ipynb");
+    const cells = yield* keptCells(
+      input,
+      request.cwd,
+      request.sessions.map(({ sessionId }) => sessionId),
+      notebook,
+    );
+    if (cells.length === 0)
+      return yield* consoleNotebookError("Nothing has run successfully in this session yet.");
+    const today = DateTime.formatIsoDate(yield* DateTime.now);
+    const document = notebook
+      ? consoleNotebookDocument({
+          languageId: first.languageId,
+          displayName: first.label,
+          cells,
+        })
+      : consoleScriptDocument({
+          languageId: first.languageId,
+          header: [
+            `Saved from Scient Compute on ${today}: the code that succeeded, in the order it ran.`,
+          ],
+          cells,
+        });
+    return yield* input.workspaceFileSystem
+      .createBinaryFile({
+        cwd: request.cwd,
+        relativePath: request.relativePath,
+        bytes: new TextEncoder().encode(document),
+      })
+      .pipe(
+        Effect.map((result) => ({ relativePath: result.relativePath, cells: cells.length })),
+        Effect.catchTags({
+          WorkspaceFileExistsError: () =>
+            consoleNotebookError(
+              `${request.relativePath} already exists. Choose a new path; this never replaces a file.`,
+            ),
+        }),
+        Effect.mapError((cause) =>
+          cause instanceof ComputeGatewayError
+            ? cause
+            : consoleNotebookError("The file could not be saved in the project.", cause),
+        ),
+      );
   });
 }

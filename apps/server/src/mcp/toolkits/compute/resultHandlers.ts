@@ -71,7 +71,7 @@ const summaryForAgent = (summary: ComputeResultSummary) => ({
   environmentMayDiffer: environmentMayDiffer(summary.causes),
 });
 
-const scriptForAgent = (script: ComputeResultScript) => ({
+export const scriptForAgent = (script: ComputeResultScript) => ({
   latest: summaryForAgent(script.latest),
   revisions: script.revisions,
   lastAttempt: script.lastAttempt ?? null,
