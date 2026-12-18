@@ -313,6 +313,8 @@ const make = Effect.gen(function* () {
     if (deleted) {
       yield* clearUnlinkPending;
       yield* forgetTalkSent;
+      // An unlinked connection's outage ends unreported; a later link starts afresh.
+      yield* Ref.set(outageSince, undefined);
       return true;
     }
     yield* markUnlinkPending.pipe(Effect.ignore);
@@ -387,6 +389,7 @@ const make = Effect.gen(function* () {
   const forgetPairing = Effect.gen(function* () {
     if (!(yield* storeExists)) {
       yield* clearUnlinkPending;
+      yield* Ref.set(outageSince, undefined);
       return { loggedOut: true, deleted: true };
     }
     // Remembered first, so a restart in the middle does not resume the pairing.
@@ -459,7 +462,9 @@ const make = Effect.gen(function* () {
       runWacliWithEvents({ ...(yield* command(SYNC_ARGS, "sync")), onEvent }),
       stalled.pipe(Effect.as(undefined)),
     ).pipe(Effect.ensuring(Ref.set(connectedAt, undefined)));
-    return { exitCode, removed, restricted, restrictedUntil, downSince: disconnectedSince };
+    // A run that ends while connected went down when it ended, not when it started.
+    const downSince = disconnectedSince ?? (yield* Clock.currentTimeMillis);
+    return { exitCode, removed, restricted, restrictedUntil, downSince };
   });
 
   /** Show the restriction and wait it out; nothing connects before it ends. */

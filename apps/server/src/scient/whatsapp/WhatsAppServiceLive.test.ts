@@ -24,6 +24,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
+
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
@@ -416,17 +418,30 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
     ),
   );
 
-  it.effect("reports the end of a connection outage with how long it lasted", () => {
-    const analytics: Array<Readonly<Record<string, unknown>>> = [];
+  /** Collects what WhatsApp records as it would leave the machine, and signals each failure. */
+  const sentAnalytics = () => {
+    const sent: Array<Readonly<Record<string, unknown>> | undefined> = [];
     const failed = Deferred.makeUnsafe<void>();
     const record = (properties: Readonly<Record<string, unknown>>) =>
-      Effect.sync(() => analytics.push(properties)).pipe(
+      Effect.sync(() =>
+        sent.push(
+          normalizeInheritedEvent("feature.used", properties, {
+            appVersion: "1.0.0",
+            buildChannel: "stable",
+          })?.properties,
+        ),
+      ).pipe(
         Effect.andThen(
           properties.feature === "whatsapp.connection_failed"
             ? Deferred.succeed(failed, undefined)
             : Effect.void,
         ),
       );
+    return { sent, failed, record };
+  };
+
+  it.effect("reports the end of a connection outage with how long it lasted", () => {
+    const { sent, failed, record } = sentAnalytics();
     return withService(
       {
         "doctor.stdout": LINKED_DOCTOR,
@@ -449,10 +464,50 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
               state.connection === "connected" &&
               state.lastActivityAt === 3_700_000,
           );
-          const features = analytics.map((properties) => properties.feature);
-          expect(features).toEqual(["whatsapp.connection_failed", "whatsapp.reconnected"]);
-          expect(analytics[1]).toMatchObject({ feature: "whatsapp.reconnected" });
-          expect(analytics[1]?.sinceBrokeMs).toBeGreaterThan(3_600_000);
+          expect(sent).toEqual([
+            expect.objectContaining({ feature: "whatsapp.connection_failed" }),
+            expect.objectContaining({
+              feature: "whatsapp.reconnected",
+              sinceBrokeBucket: "30m-2h",
+            }),
+          ]);
+        }),
+    );
+  });
+
+  it.effect("times an outage from when a healthy connection ended, not when it began", () => {
+    const { sent, failed, record } = sentAnalytics();
+    const twelveHours = 12 * 3_600_000;
+    return withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected", {}, 0),
+        "sync.hold": "",
+        "sync.exit": "1",
+        "sync2.stderr": event("connected", {}, twelveHours + 5_000),
+        "sync2.hold": "",
+      },
+      { linkedStore: true, analytics: record },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          yield* statusWhere(
+            (state) => state._tag === "Linked" && state.connection === "connected",
+          );
+          // Connected for twelve hours, then the process ends without a disconnect event.
+          yield* TestClock.adjust(Duration.millis(twelveHours));
+          fake.release("sync");
+          yield* Deferred.await(failed);
+          yield* TestClock.adjust(Duration.seconds(2));
+          yield* statusWhere(
+            (state) =>
+              state._tag === "Linked" &&
+              state.connection === "connected" &&
+              state.lastActivityAt === twelveHours + 5_000,
+          );
+          expect(sent.at(-1)).toMatchObject({
+            feature: "whatsapp.reconnected",
+            sinceBrokeBucket: "under-5m",
+          });
         }),
     );
   });

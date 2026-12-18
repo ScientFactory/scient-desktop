@@ -1058,6 +1058,11 @@ export function buildAnalyticsConformanceFixture() {
       sinceBrokeMs: 420_000,
       failedAttempts: 2,
     }),
+    fixtureCase("whatsapp-reconnected", "feature.used", {
+      feature: "whatsapp.reconnected",
+      sinceBrokeMs: 300_000,
+      chat: "PRIVATE-CONTENT",
+    }),
     fixtureCase("tex-error-hostile", "scient.operation.failed", {
       operationKind: "latex-build",
       failureClass: "compile_error",

@@ -2347,6 +2347,7 @@ const WHATSAPP_ACTIONS = new Set([
   "whatsapp.linked",
   "whatsapp.link_failed",
   "whatsapp.connection_failed",
+  "whatsapp.reconnected",
   "whatsapp.enabled",
   "whatsapp.request",
   "whatsapp.reply",
@@ -2517,6 +2518,10 @@ function normalizeEvent(
         ? { variant: input.variant }
         : {}),
       ...(feature === "whatsapp.reply" ? optionalProperties(input, { durationMs: "count" }) : {}),
+      // A reconnect says how long the connection had been down, as other recoveries do.
+      ...(feature === "whatsapp.reconnected"
+        ? optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket)
+        : {}),
     });
   }
 

@@ -4951,6 +4951,19 @@
       }
     },
     {
+      "case": "feature.used:whatsapp-reconnected",
+      "name": "feature.used",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "feature": "whatsapp.reconnected",
+        "sinceBrokeBucket": "5-30m",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "scient.operation.failed:tex-error-hostile",
       "name": "scient.operation.failed",
       "privacyLevel": "essential",
