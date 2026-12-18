@@ -519,7 +519,7 @@ describe("ChunkedAttachmentUpload", () => {
                   module: "FileSystem",
                   method: "link",
                   pathOrDescriptor: `${fromPath} -> ${toPath}`,
-                  description: "Hard links are not supported.",
+                  cause: Object.assign(new Error("ENOTSUP"), { code: "ENOTSUP" }),
                 }),
               ),
             ),

@@ -294,6 +294,105 @@ describe("AttachmentUpload publication", () => {
       ).toBe(false);
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("moves a file into place when its link is refused for permission", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const bytes = new Uint8Array(64 * 1024).fill(4);
+      const claims = yield* claimsFor(bytes.byteLength);
+      // As on a vfat volume, or under protected hard links.
+      const refusing: FileSystem.FileSystem = {
+        ...fileSystem,
+        link: (fromPath, toPath) => Effect.fail(linkRefused("EPERM", fromPath, toPath)),
+      };
+      expect(
+        yield* storeAttachmentUpload(claims, Stream.make(bytes)).pipe(
+          Effect.provideService(FileSystem.FileSystem, refusing),
+        ),
+      ).toEqual({ ok: true });
+      expect(
+        yield* fileSystem.readFile(path.join(config.attachmentsDir, `${claims.attachmentId}.mp4`)),
+      ).toEqual(Buffer.from(bytes));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps a refused link's error in the log when the move fails too", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const bytes = new Uint8Array(64 * 1024).fill(5);
+      const claims = yield* claimsFor(bytes.byteLength);
+      let refusal: PlatformError.PlatformError | null = null;
+      const logged: Array<unknown> = [];
+      const refusing: FileSystem.FileSystem = {
+        ...fileSystem,
+        link: (fromPath, toPath) => Effect.fail((refusal = linkRefused("EPERM", fromPath, toPath))),
+        rename: (fromPath, toPath) =>
+          toPath.endsWith(".mp4")
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "rename",
+                  pathOrDescriptor: toPath,
+                  cause: Object.assign(new Error("EACCES"), { code: "EACCES" }),
+                }),
+              )
+            : fileSystem.rename(fromPath, toPath),
+      };
+      expect(
+        yield* storeAttachmentUpload(claims, Stream.make(bytes)).pipe(
+          Effect.provideService(FileSystem.FileSystem, refusing),
+          Effect.provide(Logger.layer([Logger.make(({ message }) => void logged.push(message))])),
+        ),
+      ).toEqual({ ok: false, status: 500, detail: "Failed to persist upload." });
+      expect(refusal).not.toBeNull();
+      expect(
+        logged.some(
+          (message) =>
+            Array.isArray(message) &&
+            message.some(
+              (part) =>
+                typeof part === "object" &&
+                part !== null &&
+                "linkError" in part &&
+                part.linkError === refusal,
+            ),
+        ),
+      ).toBe(true);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("fails an upload whose link error has no code", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const bytes = new Uint8Array(64 * 1024).fill(6);
+      const claims = yield* claimsFor(bytes.byteLength);
+      const uncoded: FileSystem.FileSystem = {
+        ...fileSystem,
+        link: (fromPath, toPath) =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "Unknown",
+              module: "FileSystem",
+              method: "link",
+              pathOrDescriptor: `${fromPath} -> ${toPath}`,
+            }),
+          ),
+      };
+      expect(
+        yield* storeAttachmentUpload(claims, Stream.make(bytes)).pipe(
+          Effect.provideService(FileSystem.FileSystem, uncoded),
+        ),
+      ).toEqual({ ok: false, status: 500, detail: "Failed to persist upload." });
+      expect(
+        yield* fileSystem.exists(path.join(config.attachmentsDir, `${claims.attachmentId}.mp4`)),
+      ).toBe(false);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("AttachmentUpload admission", () => {
