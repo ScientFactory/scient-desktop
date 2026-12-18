@@ -348,12 +348,13 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
             resetInMs: 60 * 60_000,
           }),
         ),
-        // SCIENT-FORK:START terminal-queue-hold — the failure already holds the queue.
+        // SCIENT-FORK:START terminal-queue-hold — the failure, not Stop, holds the queued agent
+        // run, so the parent's task settles as failed and its wake is pending before Stop. Stop
+        // skips the already-held run, and the parent still receives the failure once.
         Story.runs(child, ["failed", "queued:held"]),
-        // SCIENT-FORK:END terminal-queue-hold
-
-        // Stopping the child holds the queued agent run, so the parent must receive the failure.
+        Story.projection(parent, (p) => assert.equal(p.subagents[0]?.status, "failed")),
         Story.when(Thread.stop(child)),
+        // SCIENT-FORK:END terminal-queue-hold
         Story.runs(child, ["failed", "queued:held"]),
         Story.turnStarts(parent),
         Story.emit(Provider.turnCompleted(parent)),

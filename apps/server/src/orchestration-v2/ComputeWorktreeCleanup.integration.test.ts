@@ -346,9 +346,11 @@ describe("V2 Compute worktree cleanup lifecycle", () => {
                     stdout:
                       input.operation === "StorageCleanup.branchChanged"
                         ? input.args[0] === "rev-parse"
-                          ? gitPaths
-                              .map((file) => path.join(config.baseDir, `fixture-${file}`))
-                              .join("\n")
+                          ? input.args[1] === "--verify"
+                            ? `${"a".repeat(40)}\n`
+                            : gitPaths
+                                .map((file) => path.join(config.baseDir, `fixture-${file}`))
+                                .join("\n")
                           : "refs/heads/feature\n"
                         : "",
                     stderr: "",
