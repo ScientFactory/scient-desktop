@@ -272,7 +272,8 @@ packageExtensions:
       expo-image: "*"
 
 patchedDependencies:
-  # Avoid rescanning unchanged block decorations for every paragraph on every keystroke.
+  # Avoid rescanning unchanged block decorations for every paragraph on every keystroke,
+  # and keep a caret a key moved when an update lands before its selection change.
   prosemirror-view@1.42.3: patches/prosemirror-view@1.42.3.patch
   mathlive@0.108.2: patches/mathlive@0.108.2.patch
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would
