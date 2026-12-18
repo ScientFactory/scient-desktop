@@ -1,5 +1,5 @@
 import { useGT, useMessages } from "gt-react";
-// SCIENT-FORK:START — a recording held for a sign-in, and a Retry that went to the clipboard.
+// SCIENT-FORK:START — a recording held for a sign-in, and Retries that went to the clipboard.
 import { useLayoutEffect, useRef } from "react";
 import { CopiedTranscriptPill } from "../../scient/voice/CopiedTranscriptPill";
 // SCIENT-FORK:END
@@ -34,7 +34,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const m = useMessages();
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   // SCIENT-FORK:START
-  const { state, target, scientCopy } = useVoiceInputSessionSnapshot(session);
+  const { state, target, scientCopies = [] } = useVoiceInputSessionSnapshot(session);
   // SCIENT-FORK:END
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   // The draft's own composer shows this note while it is on screen; off screen it shows here.
@@ -53,13 +53,20 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
     if (wasHidden.current && !hidden) releaseVoiceInputSignInHolds();
     wasHidden.current = hidden;
   }, [hidden]);
-  // A recording on screen or under way keeps its own pill; copy text waits behind it.
-  if (!hidden && session && scientCopy && (!target || state.phase === "idle" || presented)) {
+  // A recording on screen or under way keeps its own pill; copies wait behind it.
+  if (
+    !hidden &&
+    session &&
+    scientCopies.length > 0 &&
+    (!target || state.phase === "idle" || presented)
+  ) {
     return (
-      <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
-        <div className="pointer-events-auto [-webkit-app-region:no-drag]">
-          <CopiedTranscriptPill session={session} copied={scientCopy.copied} />
-        </div>
+      <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex flex-col items-center gap-2 px-4">
+        {scientCopies.map((copy) => (
+          <div key={copy.id} className="pointer-events-auto [-webkit-app-region:no-drag]">
+            <CopiedTranscriptPill session={session} copy={copy} />
+          </div>
+        ))}
       </div>
     );
   }

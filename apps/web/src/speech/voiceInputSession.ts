@@ -119,8 +119,8 @@ export type VoiceInputSessionSnapshot = {
   readonly draftHadText: boolean;
   readonly sendPending: boolean;
   // SCIENT-FORK:START
-  /** The text of a Retry whose editor had gone, put on the clipboard instead. */
-  readonly scientCopy?: { readonly text: string; readonly copied: boolean } | null;
+  /** Retries whose draft could not take the text, each put on the clipboard on its own. */
+  readonly scientCopies?: readonly ScientCopy[];
   // SCIENT-FORK:END
 };
 
@@ -195,6 +195,7 @@ export class VoiceInputSession {
   private pressedScient: ScientDictationContext | null = null;
   /** Settings is open over the window and can close the editor; until it closes, nothing releases this recording. */
   private signInHold = false;
+  private nextCopyId = 0;
   // SCIENT-FORK:END
 
   constructor(key: SessionKey) {
@@ -511,7 +512,7 @@ export class VoiceInputSession {
     if (this.disposed) return Promise.resolve();
     // SCIENT-FORK:START — a Retry for a draft that cannot take the text now (no editor shows it,
     // or its editor is disabled, as a closed popup's is) lands on the clipboard. A copy note
-    // goes once the text was copied; text the clipboard refused waits for Copy or ×.
+    // goes once its text was copied; text the clipboard refused waits for Copy or ×.
     if (
       this.controller.currentState.phase === "error" &&
       this.target?.ownerKey === target.ownerKey &&
@@ -519,7 +520,7 @@ export class VoiceInputSession {
       (target.readDraft() === null || target.accepts?.() === false)
     )
       target = this.clipboardTarget(target);
-    if (this.snapshot.scientCopy?.copied) this.publish({ ...this.snapshot, scientCopy: null });
+    this.setCopies((copies) => copies.filter((copy) => !copy.copied));
     // SCIENT-FORK:END
     const busyElsewhere =
       voiceInputBlocksSubmission(this.controller.currentState) &&
@@ -634,14 +635,13 @@ export class VoiceInputSession {
     this.cancel();
   }
 
-  /** Copies a Retry's text again, from a click, after the copy made when it landed failed. */
-  copyTranscriptAgain(): void {
-    const copy = this.snapshot.scientCopy;
-    if (copy) this.writeCopy(copy.text);
+  /** Copies a Retry's text again, from a click, after the clipboard refused it. */
+  copyTranscriptAgain(copy: ScientCopy): void {
+    this.writeCopy(copy);
   }
 
-  dismissCopiedTranscript(): void {
-    if (this.snapshot.scientCopy) this.publish({ ...this.snapshot, scientCopy: null });
+  dismissCopiedTranscript(copy: ScientCopy): void {
+    this.setCopies((copies) => copies.filter((waiting) => waiting.id !== copy.id));
   }
 
   /** Stands in for a draft no editor shows: it reads empty and puts the text on the clipboard. */
@@ -659,23 +659,30 @@ export class VoiceInputSession {
     };
   }
 
-  /** Text the clipboard refused before stays with the new text, so neither is lost. */
+  /** The clipboard gets this Retry's text alone; earlier text the clipboard refused keeps its own pill. */
   private copyTranscript(text: string): void {
-    const waiting = this.snapshot.scientCopy;
-    this.writeCopy(waiting && !waiting.copied ? `${waiting.text}\n\n${text}` : text);
+    const copy = { id: this.nextCopyId++, text, copied: false };
+    this.setCopies((copies) => [...copies, copy]);
+    this.writeCopy(copy);
   }
 
-  /** Until the clipboard takes the text, the indicator holds it with a Copy button. */
-  private writeCopy(text: string): void {
-    const pending = { text, copied: false };
-    this.publish({ ...this.snapshot, scientCopy: pending });
-    void writeTextToClipboard(text).then(
+  private writeCopy(copy: ScientCopy): void {
+    void writeTextToClipboard(copy.text).then(
       (copied) => {
-        if (copied && this.snapshot.scientCopy === pending)
-          this.publish({ ...this.snapshot, scientCopy: { text, copied: true } });
+        if (copied)
+          this.setCopies((copies) =>
+            copies.map((waiting) => (waiting.id === copy.id ? { ...copy, copied } : waiting)),
+          );
       },
       () => undefined,
     );
+  }
+
+  private setCopies(update: (copies: readonly ScientCopy[]) => readonly ScientCopy[]): void {
+    const copies = this.snapshot.scientCopies ?? [];
+    const next = update(copies);
+    if (next.length !== copies.length || next.some((copy, index) => copy !== copies[index]))
+      this.publish({ ...this.snapshot, scientCopies: next });
   }
 
   /**
@@ -934,6 +941,13 @@ export function backgroundVoiceInput() {
 }
 
 // SCIENT-FORK:START
+/** One Retry's text on its way to the clipboard; text the clipboard refused waits for Copy or ×. */
+export type ScientCopy = {
+  readonly id: number;
+  readonly text: string;
+  readonly copied: boolean;
+};
+
 /**
  * Settings, opened over the window, can close the editor behind it: a comment popup, a page, a
  * citation in a thread moved to the background. Until Settings closes, nothing those editors do

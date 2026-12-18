@@ -41,6 +41,8 @@ const mocks = vi.hoisted(() => ({
   streaming: null as { readonly feed: (pcm: Float32Array) => void } | null,
   /** The connection each dictated piece was sent to. */
   dictated: [] as unknown[],
+  /** What the next dictated piece transcribes to. */
+  transcript: "dictated",
   providers: new Map<string, unknown[]>() as ReadonlyMap<string, unknown[]>,
   providerListeners: new Set<() => void>(),
 }));
@@ -82,7 +84,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
     const selection = (target.input as { readonly selection?: unknown } | undefined)?.selection;
     if (selection !== undefined) {
       mocks.dictated.push(selection);
-      return AsyncResult.success({ text: "dictated" });
+      return AsyncResult.success({ text: mocks.transcript });
     }
     return AsyncResult.success([]);
   },
@@ -212,6 +214,7 @@ function setProviders(providers: readonly ServerProvider[]) {
 function chooseChatGpt() {
   mocks.streaming = null;
   mocks.dictated = [];
+  mocks.transcript = "dictated";
   setProviders([codex("unknown")]);
   chooseAudioDestination({ kind: "chatgpt", environmentId: PRIMARY });
 }
@@ -448,12 +451,12 @@ const issue: IssueRef = {
   key: "1",
 };
 
-function IssueComposer() {
+function IssueComposer({ reference = issue }: { reference?: IssueRef }) {
   return (
     <IssueCommentComposer
       environmentId={PRIMARY}
-      reference={issue}
-      issueUrl="https://github.com/owner/repo/issues/1"
+      reference={reference}
+      issueUrl={`https://github.com/owner/repo/issues/${reference.key}`}
       blocked={null}
       audiences={false}
     />
@@ -589,5 +592,51 @@ it("keeps a transcript the clipboard refused when the next recording starts", as
   await copy.click();
   await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("dictated"));
   await expect.element(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  writeText.mockRestore();
+});
+
+it("copies each Retry's text on its own, and keeps text the clipboard refused on its own pill", async () => {
+  chooseChatGpt();
+  const writeText = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new Error("Clipboard refused"));
+  let shown = issue;
+  await using screen = await render(
+    <ChatLayout>
+      {(settingsOpen) =>
+        settingsOpen ? null : <IssueComposer key={shown.key} reference={shown} />
+      }
+    </ChatLayout>,
+  );
+  mocks.transcript = "for the first issue";
+  await dictateSignedOut();
+  await signIn(screen.router);
+  await act(() => setProviders([codex("authenticated")]));
+  await pressInSettings("Retry transcription");
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("for the first issue"));
+  await expect.element(inSettings("Copy")).toBeVisible();
+
+  // Another issue's comment fails the same way, and its Retry goes to the clipboard too.
+  shown = { ...issue, key: "2" };
+  writeText.mockResolvedValue(undefined);
+  await act(() => screen.router?.navigate({ to: "/" }));
+  mocks.transcript = "for the second issue";
+  await act(() => setProviders([codex("unknown")]));
+  await dictateSignedOut();
+  await signIn(screen.router);
+  await act(() => setProviders([codex("authenticated")]));
+  await pressInSettings("Retry transcription");
+
+  // The clipboard holds the second Retry's text alone; the first keeps its own Copy.
+  await vi.waitFor(() =>
+    expect(writeText.mock.calls.map(([text]) => text)).toEqual([
+      "for the first issue",
+      "for the second issue",
+    ]),
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  await pressInSettings("Copy");
+  await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("for the first issue"));
   writeText.mockRestore();
 });
