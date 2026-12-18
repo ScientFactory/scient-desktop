@@ -355,11 +355,25 @@ describe("WorkspaceFileSessionRegistry regained write access (T3 #56115)", () =>
     const listeners = new Set<() => void>();
     const requests: Array<[string, string | undefined, string]> = [];
     let disk = { source: "A", revision: "rA" };
+    let heldReplies: Array<() => void> | null = null;
+    let busy = 0;
     const persist = vi.fn(
       async (source: string, expected: string | undefined, mutationId: string) => {
         requests.push([source, expected, mutationId]);
-        if (!connected)
+        // A request sent while the connection is down never reaches the server, even if its
+        // failure is only delivered later.
+        const reachable = connected;
+        if (heldReplies !== null) {
+          const reply = Promise.withResolvers<void>();
+          heldReplies.push(reply.resolve);
+          await reply.promise;
+        }
+        if (!reachable)
           return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Not connected")));
+        if (busy > 0) {
+          busy -= 1;
+          return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Busy")));
+        }
         if (expected !== disk.revision)
           return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Revision changed")));
         disk = { source, revision: `r${source}` };
@@ -373,6 +387,15 @@ describe("WorkspaceFileSessionRegistry regained write access (T3 #56115)", () =>
         return disk;
       },
       changeOutside: (source: string) => (disk = { source, revision: `r${source}` }),
+      /** The next request fails for a transient reason while the connection stays up. */
+      failNext: () => (busy += 1),
+      /** Requests still go out, but their replies wait for `releaseReplies`. */
+      holdReplies: () => (heldReplies = []),
+      releaseReplies: () => {
+        const waiting = heldReplies ?? [];
+        heldReplies = null;
+        for (const reply of waiting) reply();
+      },
       subscribeWritable: (onWritable: () => void) => {
         listeners.add(onWritable);
         return () => listeners.delete(onWritable);
@@ -468,6 +491,57 @@ describe("WorkspaceFileSessionRegistry regained write access (T3 #56115)", () =>
     expect(remote.requests).toEqual([["B", "rA", expect.any(String)]]);
   });
 
+  it("retries a request whose transient failure arrives only after write access is back", async () => {
+    const remote = host();
+    const owner = registry();
+    const lease = owner.acquire(
+      options({
+        persist: remote.persist,
+        classifyFailure,
+        subscribeWritable: remote.subscribeWritable,
+      }),
+    );
+    await lease.ready();
+    remote.holdReplies();
+    lease.change("B");
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(remote.requests).toHaveLength(1));
+    // Access settles while the request sent before it is still out.
+    remote.reconnect();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(remote.requests).toHaveLength(1);
+    remote.releaseReplies();
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(remote.disk).toEqual({ source: "B", revision: "rB" }));
+    expect(remote.requests).toHaveLength(2);
+    expect(remote.requests[1]).toEqual(remote.requests[0]);
+  });
+
+  it("does not retry a conflict that arrives after write access is back", async () => {
+    const remote = host();
+    remote.reconnect();
+    const owner = registry();
+    const lease = owner.acquire(
+      options({
+        persist: remote.persist,
+        classifyFailure,
+        subscribeWritable: remote.subscribeWritable,
+      }),
+    );
+    await lease.ready();
+    remote.changeOutside("outside");
+    remote.holdReplies();
+    lease.change("B");
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(remote.requests).toHaveLength(1));
+    remote.reconnect();
+    remote.releaseReplies();
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(lease.flush()).resolves.toBe(false);
+    expect(remote.requests).toHaveLength(1);
+    expect(remote.disk.source).toBe("outside");
+  });
+
   it("finishes a closed file's failed save, then closes the session and its subscription", async () => {
     const remote = host();
     const owner = registry();
@@ -487,6 +561,38 @@ describe("WorkspaceFileSessionRegistry regained write access (T3 #56115)", () =>
     remote.reconnect();
     await vi.waitFor(() => expect(owner.entryCount).toBe(0));
     expect(remote.disk).toEqual({ source: "B", revision: "rB" });
+    expect(remote.listeners).toBe(0);
+  });
+
+  it("closes a closed file's session and its subscription once a folder flush saves it", async () => {
+    const remote = host();
+    remote.reconnect();
+    const owner = registry();
+    const target = {
+      environmentId: EnvironmentId.make("folder-flush"),
+      cwd: "/repo",
+      relativePath: "notes.txt",
+    };
+    const lease = owner.acquire(
+      options({
+        key: projectFileOperationKey(target),
+        target,
+        persist: remote.persist,
+        classifyFailure,
+        subscribeWritable: remote.subscribeWritable,
+      }),
+    );
+    await lease.ready();
+    // The server wrote nothing and the connection stayed up, so no reconnect comes to retry it.
+    remote.failNext();
+    lease.change("B");
+    lease.release();
+    await vi.waitFor(() => expect(remote.requests).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(owner.entryCount).toBe(1);
+    await expect(owner.flushWhere(() => true)).resolves.toEqual([{ target, saved: true }]);
+    expect(remote.disk).toEqual({ source: "B", revision: "rB" });
+    expect(owner.entryCount).toBe(0);
     expect(remote.listeners).toBe(0);
   });
 });

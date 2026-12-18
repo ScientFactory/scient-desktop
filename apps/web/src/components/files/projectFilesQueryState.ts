@@ -207,7 +207,8 @@ export function confirmProjectFileQueryData(
   cwd: string,
   relativePath: string,
   contents: string,
-  // SCIENT-FORK: optional so T3's retained fileSaveSessions.ts still compiles; Scient's saves pass it.
+  // SCIENT-FORK: optional so T3's retained fileSaveSessions.ts still compiles. Scient's saves
+  // call confirmSavedProjectFile, which requires it.
   revision?: string,
 ): boolean {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);

@@ -104,8 +104,12 @@ upstream ships them, unused, so T3's save fixes can be read and ported
   goes again by itself once the host's write access settles again, as **Try
   again** would: the same request, with its mutation ID and expected revision.
   If the file changed meanwhile, the server refuses it and the conflict notice
-  shows; nothing is written over the other change. A closed file's session
-  finishes its save the same way. Other refusals still wait for a choice.
+  shows; nothing is written over the other change. Access that returns while a
+  request is still out takes effect once that request's reply arrives. **Try
+  again** pressed while the retry is out joins it: only a choice made after the
+  conflict notice can write over another change. A closed file's session
+  finishes its save the same way, and closes once any save, including a folder
+  flush, leaves it clean. Other refusals still wait for a choice.
 - After a failed refresh, keep an unsaved draft and its editing base. A clean
   editor drops the previous contents so it cannot recreate a deleted file.
 - **Try again** can repeat a request whose reply was lost. Keep its mutation ID

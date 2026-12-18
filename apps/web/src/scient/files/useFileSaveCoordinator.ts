@@ -28,7 +28,6 @@ import {
 } from "~/scient/markdownEditor/persistence/documentFailureReason";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
-  confirmProjectFileQueryData,
   setProjectFileQueryData,
   getProjectFileQueryAtom,
 } from "~/components/files/projectFilesQueryState";
@@ -37,6 +36,7 @@ import type {
   WorkspaceFileSaveCoordinator,
   FileSaveResolutionAction,
 } from "./workspaceFileSaveCoordinator";
+import { confirmSavedProjectFile } from "./confirmSavedProjectFile";
 import { notifyWorkspaceFileSaved } from "./workspaceFileSaves";
 import {
   WorkspaceFileSessionRegistry,
@@ -394,7 +394,7 @@ function createFileSaveSession({
         onPersisted: (confirmedContents, result) => {
           // A confirmed save is news for features that follow a folder.
           notifyWorkspaceFileSaved({ environmentId, cwd, relativePath });
-          return confirmProjectFileQueryData(
+          return confirmSavedProjectFile(
             environmentId,
             cwd,
             relativePath,

@@ -97,6 +97,8 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
   private confirmedEditRevision = 0;
   private lastChangeAt = 0;
   private saving = false;
+  /** Write access came back while a request was out; its transient failure then goes again. */
+  private reconnectedWhileSaving = false;
   private suspended = false;
   private disposed = false;
   private pendingResolution: PendingResolution | null = null;
@@ -708,6 +710,12 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
   resumeAfterReconnect(): void {
     if (this.disposed || !this.hasPendingChanges) return;
     if (this.failureKind !== null && this.failureKind !== "transient") return;
+    // A request still out may have left before access came back, and its failure may not have
+    // arrived yet. Keep this reconnect until it settles, rather than joining it and being lost.
+    if (this.saving) {
+      this.reconnectedWhileSaving = true;
+      return;
+    }
     this.schedule(Math.max(0, this.debounceMs - (Date.now() - this.lastChangeAt)));
   }
 
@@ -1039,8 +1047,17 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
       return;
     }
     this.clearTimer();
-    if (this.saving) this.pendingResolution = resolution;
-    else this.applyResolution(resolution);
+    if (!this.saving) this.applyResolution(resolution);
+    // Try again asks for the retained request to go again, and the request out now is that
+    // request, so the click joins it. Its reply is handled like any save's: a conflict shows the
+    // conflict notice, and only a choice made after that notice can write over the other change.
+    else if (!(resolution._tag === "retry" && this.retainsTransientIntent))
+      this.pendingResolution = resolution;
+  }
+
+  /** The owned request failed for a transient reason; Try again resends it unchanged. */
+  private get retainsTransientIntent(): boolean {
+    return this.intent !== null && this.failureKind === "transient";
   }
 
   private applyResolution(resolution: PendingResolution): void {
@@ -1048,7 +1065,7 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
     if (this.choiceBlocked || resolution.editRevision !== this.latestRevision) return;
     // A transient result does not authorize rebasing its exact owned intent. Abandoning it needs
     // the server's proof that it left the file unchanged.
-    if (this.intent !== null && this.failureKind === "transient") {
+    if (this.retainsTransientIntent) {
       if (resolution._tag === "retry") {
         this.schedule(0);
         return;
@@ -1138,6 +1155,7 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
     };
     this.intent = intent;
     let confirmed = false;
+    let reconnected = false;
     try {
       await this.checkpoint();
       if (this.retired || this.journalBlocked || this.options.canPersist?.() === false) return;
@@ -1185,6 +1203,8 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
       this.options.onRecoveryFailure?.(error);
     } finally {
       this.saving = false;
+      reconnected = this.reconnectedWhileSaving;
+      this.reconnectedWhileSaving = false;
     }
     if (this.requiresRecovery && this.attention === null && !this.unchangedRefusal) {
       void this.options.readForRecovery?.().then(
@@ -1200,6 +1220,8 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
     }
     if (this.failureKind !== null || this.requiresRecovery) {
       this.clearTimer();
+      // Access came back while this request was out, so its transient failure goes again once.
+      if (reconnected && this.options.canPersist?.() !== false) this.resumeAfterReconnect();
       return;
     }
     if (!this.hasPendingChanges) {

@@ -340,7 +340,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
   /**
    * Saves every session whose file `select` picks, through each session's own
    * save pipeline, as a released last lease would. Sessions without a target
-   * are never picked.
+   * are never picked. A session nobody holds closes once saved, as after its release.
    */
   async flushWhere(
     select: (target: MarkdownPersistenceTarget) => boolean,
@@ -351,7 +351,11 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     );
     return Promise.all(
       picked.map(async (entry): Promise<WorkspaceFileSessionFlushOutcome> => {
-        if (await entry.coordinator.flush()) return { target: entry.target, saved: true };
+        const generation = entry.generation;
+        if (await entry.coordinator.flush()) {
+          this.retireIfClean(entry, generation);
+          return { target: entry.target, saved: true };
+        }
         return { target: entry.target, saved: false, problem: this.problemOf(entry) };
       }),
     );
@@ -580,21 +584,25 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
 
   /** Flushes a session nobody holds; once clean, its journal retires and the session closes. */
   private async retireReleased(entry: SessionEntry<A, E>, generation: number): Promise<void> {
-    if (
-      entry.leases.size !== 0 ||
-      entry.generation !== generation ||
-      this.entries.get(entry.key) !== entry
-    )
-      return;
-    const clean = await entry.coordinator.flush();
-    if (
-      !clean ||
-      entry.coordinator.hasRecoveryReceipt ||
-      entry.leases.size !== 0 ||
-      entry.generation !== generation ||
-      this.entries.get(entry.key) !== entry
-    )
-      return;
+    if (!this.unheldSince(entry, generation)) return;
+    if (await entry.coordinator.flush()) this.retireIfClean(entry, generation);
+  }
+
+  /** No view has held the session since `generation`, and it is still the file's session. */
+  private unheldSince(entry: SessionEntry<A, E>, generation: number): boolean {
+    return (
+      entry.leases.size === 0 &&
+      entry.generation === generation &&
+      this.entries.get(entry.key) === entry
+    );
+  }
+
+  /**
+   * After a flush that left it clean, a session no view has held since `generation` retires its
+   * journal, stops following write access and closes.
+   */
+  private retireIfClean(entry: SessionEntry<A, E>, generation: number): void {
+    if (entry.coordinator.hasRecoveryReceipt || !this.unheldSince(entry, generation)) return;
     const retirement = entry.coordinator.retireCleanJournal();
     this.entries.delete(entry.key);
     entry.unsubscribeWritable();

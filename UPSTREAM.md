@@ -3319,7 +3319,8 @@ first marked region). See [file saving](docs/internals/scient-file-saving.md#pla
 T3's `apps/web/src/components/files/fileSaveCoordinator.ts`, `fileSaveSessions.ts` and their
 tests stay byte-identical to upstream as a mirror that nothing in the app imports. They compile
 and their tests run, so a T3 save fix merges cleanly and shows up as a diff against them. Only
-`confirmProjectFileQueryData`'s `revision` is optional for this. When T3 changes those files,
+`confirmProjectFileQueryData`'s `revision` is optional for this; Scient's saves call
+`scient/files/confirmSavedProjectFile.ts`, which requires it. When T3 changes those files,
 read the change, port what applies to Scient's coordinator or registry (with a test), and take
 T3's files as they are. Ported so far: #56115, a save that failed while disconnected goes again
 once write access settles. Not ported: #58094, because a view switch keeps the shared session in

@@ -155,6 +155,7 @@ async function setup() {
   appAtomRegistry.set(sessionAtom, AsyncResult.success(session));
   let dropReply = false;
   let held: Array<() => void> | null = null;
+  let heldWrites: Array<() => void> | null = null;
   let failedReads = 0;
   const delivered = new Map<string, string>();
   const stack = new AsyncDisposableStack();
@@ -211,8 +212,15 @@ async function setup() {
       .mockReturnValue(Atom.make(AsyncResult.initial(false))),
   );
   runtime.write.mockImplementation(async ({ input }) => {
+    const reachable = connected;
+    // A held reply is answered when it is let go, against the disk as it is then.
+    if (heldWrites !== null) {
+      const reply = Promise.withResolvers<void>();
+      heldWrites.push(reply.resolve);
+      await reply.promise;
+    }
     // A request sent while the connection is down never reaches the server.
-    if (!connected)
+    if (!reachable)
       return AsyncResult.failure(
         Cause.fail(new ConnectionTransientError({ reason: "transport", detail: "closed 1006" })),
       );
@@ -443,6 +451,15 @@ async function setup() {
     releaseReads: async () => {
       const waiting = held ?? [];
       held = null;
+      await act(async () => {
+        for (const go of waiting) go();
+      });
+    },
+    /** Write requests are still sent and recorded, but their replies wait for `releaseWrites`. */
+    holdWrites: () => (heldWrites = []),
+    releaseWrites: async () => {
+      const waiting = heldWrites ?? [];
+      heldWrites = null;
       await act(async () => {
         for (const go of waiting) go();
       });
@@ -942,5 +959,42 @@ describe("a save that failed while the connection was down (T3 #56115)", () => {
     expect(fixture.pending).toBe(true);
     expect(fixture.requests).toHaveLength(2);
     expect(fixture.requests[1]?.expectedRevision).toBe(revisionOf(text("base")));
+  });
+
+  /** Reconnects with the retry's reply held, then clicks Try again while it is out. */
+  async function tryAgainDuringRetry(fixture: Fixture) {
+    fixture.holdWrites();
+    await fixture.reconnect();
+    await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
+    await fixture.click("Try again");
+    await fixture.releaseWrites();
+  }
+
+  it("Try again during that retry joins it, and its success shows Saved", async () => {
+    await using fixture = await failedWhileDisconnected();
+    const failed = fixture.requests.at(-1);
+    await tryAgainDuringRetry(fixture);
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
+    await vi.waitFor(() => expect(fixture.pending).toBe(false));
+    expect(fixture.visible(failedSave)).toBe(false);
+    expect(fixture.requests).toEqual([failed, failed]);
+    // The session kept the revision it wrote, so the next edit saves without a conflict.
+    await fixture.type(" more");
+    await fixture.flush();
+    expect(fixture.disk).toEqual(text("base mine more"));
+    expect(fixture.visible(notice)).toBe(false);
+  });
+
+  it("Try again during that retry authorizes no overwrite: an outside change ends at the conflict", async () => {
+    await using fixture = await failedWhileDisconnected();
+    // Another editor's change, which the read on reconnect shows.
+    await fixture.outside(text("outside"));
+    await tryAgainDuringRetry(fixture);
+    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
+    await fixture.flush();
+    expect(fixture.visible(notice)).toBe(true);
+    expect(fixture.disk).toEqual(text("outside"));
+    expect(fixture.pending).toBe(true);
+    expect(fixture.requests).toHaveLength(2);
   });
 });
