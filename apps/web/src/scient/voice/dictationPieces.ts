@@ -9,9 +9,9 @@ import * as Schema from "effect/Schema";
 /** Audio a piece cut without a pause repeats from the one before. */
 export const DICTATION_PIECE_OVERLAP_SECONDS = 1;
 /** The longest piece, its repeated second included. */
-export const DICTATION_PIECE_MAX_SECONDS = 30;
+const DICTATION_PIECE_MAX_SECONDS = 30;
 /** A last piece shorter than this joins the one before when that fits, or is padded with silence. */
-export const DICTATION_PIECE_MIN_SECONDS = 0.5;
+const DICTATION_PIECE_MIN_SECONDS = 0.5;
 /** A piece is cut at the first pause once it is this long. */
 const PAUSE_CUT_AFTER_SECONDS = 10;
 const PAUSE_SECONDS = 0.5;
