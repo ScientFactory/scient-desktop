@@ -3210,10 +3210,72 @@ it.effect("gives a tag in another chat the conversation before it and the chat's
   }),
 );
 
+it.effect(
+  "starts each chat read after the replies, keeps it across setup and stops it when off",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setupMemory;
+      f.data.chatNotes = true;
+      f.data.ready = false;
+      const bridge = yield* f.build();
+      const start = yield* Clock.currentTimeMillis;
+      const other = "15555550199@s.whatsapp.net";
+      f.add("@scient first?", { chat: dm, id: "a1", at: start });
+      f.add("@scient second?", { chat: other, id: "b1", at: start });
+      yield* bridge.tick;
+      const briefs = () => f.calls.filter((c) => c.text.startsWith("Background task"));
+      // Both requests go first; one chat read starts per tick.
+      expect(f.calls.map((c) => c.text.split("\n")[0]).slice(0, 2)).toEqual(["first?", "second?"]);
+      expect(briefs()).toHaveLength(1);
+      yield* bridge.tick;
+      expect(briefs()).toHaveLength(2);
+      expect(f.data.saved?.abouts).toHaveLength(2);
+
+      // Setting up the same conversations again keeps the reads.
+      yield* TestClock.adjust("20 seconds");
+      yield* bridge.command({ action: "test", chat: group, anywhere: true });
+      yield* bridge.command({
+        action: "enable",
+        chat: group,
+        anywhere: true,
+        memory: true,
+        code: f.sent.at(-1)!.text.match(/\d{6}/u)![0],
+        threadIds: ["a"],
+        reviews: [reviewOf(f.data.shell)],
+        notify: true,
+      });
+      expect(f.data.saved?.abouts).toHaveLength(2);
+      expect(f.data.saved?.aboutChats).toEqual([dm, other]);
+      expect(f.data.stops).toBe(0);
+
+      // Turning off @scient anywhere stops them; a later answer is never written.
+      yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+      expect(f.data.stops).toBe(2);
+      expect(f.data.saved?.abouts).toEqual([]);
+      f.data.ready = true;
+      yield* bridge.tick;
+      expect(f.data.aboutWrites).toEqual([]);
+    }),
+);
+
+it.effect("stops a chat read when messaging is turned off", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    expect(f.data.saved?.abouts).toHaveLength(1);
+    yield* bridge.command({ action: "disable" });
+    expect(f.data.stops).toBe(1);
+  }),
+);
+
 it.effect("reads what a reply quotes in Message Yourself, also with a photo", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
-    yield* f.setupGroup;
+    yield* f.setup();
     f.add("@scient what is this?", { id: "q1", at: 3000, quotedId: "old" });
     f.add("@scient", { id: "q2", at: 3000, quotedId: "old", media: "image" });
     // A photo still goes when its quote can't come along.
@@ -3222,6 +3284,21 @@ it.effect("reads what a reply quotes in Message Yourself, also with a photo", ()
     expect(f.calls.map((c) => [c.text.includes("Quoted reference"), c.media])).toEqual([
       [true, "document"],
       [true, "image,document"],
+      [false, "image"],
+    ]);
+  }),
+);
+
+it.effect("keeps Message Yourself quotes out of the home group's thread", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.add("@scient what is this?", { id: "q1", at: 3000, quotedId: "old" });
+    f.add("@scient", { id: "q2", at: 3000, quotedId: "old", media: "image" });
+    f.add("@scient", { id: "q3", at: 3000, quotedId: "old" });
+    yield* f.bridge.tick;
+    expect(f.calls.map((c) => [c.text.includes("Quoted reference"), c.media])).toEqual([
+      [false, undefined],
       [false, "image"],
     ]);
   }),

@@ -210,6 +210,8 @@ If Scient asks a private question, reply directly to it in **Message Yourself**.
 
 Reply to a message with `@scient` for a summary or add a specific request,
 in Message Yourself or, with **@scient anywhere** on, in another WhatsApp chat.
+When your Scient group is the home chat, Message Yourself shares its
+conversation, so replies there don't bring the quoted message along.
 Scient uses your request and the message or file you replied to. A file you
 send as the reply comes along with the quoted content. If the quote can't come
 along, the file still does.

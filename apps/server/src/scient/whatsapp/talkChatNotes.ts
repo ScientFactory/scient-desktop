@@ -27,6 +27,12 @@ export const makeTalkChatNotes = Effect.gen(function* () {
     const relative = chatNotesPath(chat);
     return relative === undefined ? undefined : path.join(root, relative);
   };
+  // `chats` must be a real folder of the project: a link could lead reads and writes elsewhere.
+  const folderOf = (root: string) =>
+    fs.lstat(path.join(root, "chats")).pipe(
+      Effect.map((stat) => (stat.type === "Directory" ? "folder" : "other")),
+      Effect.orElseSucceed(() => "missing" as const),
+    );
   // Only a regular file the owner or an agent wrote: never follow a link out of the project.
   const readFile = Effect.fn("WhatsApp.chatNotes.readFile")(function* (file: string) {
     const stat = yield* fs.lstat(file).pipe(Effect.orElseSucceed(() => undefined));
@@ -36,7 +42,7 @@ export const makeTalkChatNotes = Effect.gen(function* () {
   /** The chat's notes, cut to a prompt-sized excerpt; undefined when there are none. */
   const read = Effect.fn("WhatsApp.chatNotes.read")(function* (root: string, chat: string) {
     const file = fileOf(root, chat);
-    if (!file) return undefined;
+    if (!file || (yield* folderOf(root)) !== "folder") return undefined;
     const text = (yield* readFile(file))?.trim();
     if (!text) return undefined;
     return text.length <= MAX_CONTEXT_CHARS ? text : text.slice(0, MAX_CONTEXT_CHARS) + "\n…";
@@ -44,6 +50,9 @@ export const makeTalkChatNotes = Effect.gen(function* () {
   const hasAbout = Effect.fn("WhatsApp.chatNotes.hasAbout")(function* (root: string, chat: string) {
     const file = fileOf(root, chat);
     if (!file) return true;
+    const folder = yield* folderOf(root);
+    // A linked folder can't take Scient's section, so there is nothing to read the chat for.
+    if (folder !== "folder") return folder === "other";
     return (yield* readFile(file))?.includes(START) ?? false;
   });
   /** Add or replace Scient's section, keeping everything else the owner or an agent wrote. */
@@ -58,6 +67,7 @@ export const makeTalkChatNotes = Effect.gen(function* () {
     if (!file) return;
     const directory = path.dirname(file);
     yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+    if ((yield* folderOf(root)) !== "folder") return;
     const exists = yield* fs.exists(file);
     if (exists && (yield* fs.lstat(file)).type !== "File") return;
     const old = exists ? ((yield* readFile(file)) ?? undefined) : "";

@@ -297,22 +297,32 @@ Per-chat notes live in the bound WhatsApp project at `chats/<chat JID>.md`
 (`talkChatNotes.ts`). Requests from that chat carry the file, up to 8,000
 characters. Requests in the home group and Message Yourself carry a one-line
 pointer, so the assistant can brief a chat ahead of a tag. Files are read only
-when they are regular files under 64 KB; links are never followed.
+when they are regular files under 64 KB in a real `chats` folder; links, for
+the file or the folder, are never followed.
 
 With Chat memory on, the first request Scient takes in a direct chat or group
-starts one background read: a new thread in the same project, titled "About …",
-with the peer's settings. For a direct chat, `transport.groupsOf` lists the
+queues one background read. It starts after the tick checks replies, one chat
+per tick, so it never delays a request: a new thread in the same project,
+titled "About …", with the peer's settings. For a direct chat, `transport.groupsOf` lists the
 groups the person wrote in (`messages list --sender`). The brief asks for a
 short dated note from what the messages show and no actions. `aboutChats` in
 `talk.json` records the chat before the thread starts, so each chat gets one
 attempt; `abouts` tracks the running read. The sync tick collects a finished
 answer and replaces only the marked "About this chat" section, refusing the
-write if the file changed meanwhile. A read is dropped after six hours. A chat
-whose notes already have the section is skipped.
+write if the file changed meanwhile. A read is stopped and dropped after six
+hours, when messaging is turned off, when @scient anywhere or Chat memory goes
+off, or when setup moves the home project. Setting up the same project again
+keeps running reads and `aboutChats`. A chat whose notes already have the
+section is skipped.
 
-A reply carries what it quotes in every chat, including Message Yourself. A
-file sent as a reply carries the quote too. When the quote can't be resolved,
-the file still goes.
+The earlier conversation sits after the request text, and `originalText` strips
+it with the quote and routing blocks, so the memory reviewer and follow-up
+classifier only see the owner's words.
+
+A reply carries what it quotes in every chat, including Message Yourself when
+it is the home chat. When Message Yourself shares the home group's thread, the
+quote stays out. A file sent as a reply carries the quote too. When the quote
+can't be resolved, the file still goes.
 
 The speed picker applies only to new dedicated threads. Resolve model capabilities
 again during verification. Child conversations copy the actual model selection.

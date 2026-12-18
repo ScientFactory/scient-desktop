@@ -55,6 +55,17 @@ it.effect("starts a new file with the chat's name and never follows a link", () 
     yield* notes.writeAbout(root, other, "Other", "- Something.", 0);
     expect(yield* fs.readFileString(outside)).toBe("private");
 
+    // A linked chats folder leads nowhere: nothing is read or written through it.
+    const linked = yield* fs.makeTempDirectoryScoped();
+    const elsewhere = yield* fs.makeTempDirectoryScoped();
+    yield* fs.writeFileString(path.join(elsewhere, DM + ".md"), "private");
+    yield* fs.symlink(elsewhere, path.join(linked, "chats"));
+    expect(yield* notes.read(linked, DM)).toBeUndefined();
+    expect(yield* notes.hasAbout(linked, DM)).toBe(true);
+    yield* notes.writeAbout(linked, DM, "Dana", "- Something.", 0);
+    expect(yield* fs.readFileString(path.join(elsewhere, DM + ".md"))).toBe("private");
+    expect(yield* fs.readDirectory(elsewhere)).toEqual([DM + ".md"]);
+
     // Only a real chat id names a file.
     expect(chatNotesPath("../secrets@s.whatsapp.net")).toBeUndefined();
     expect(yield* notes.read(root, "../x")).toBeUndefined();

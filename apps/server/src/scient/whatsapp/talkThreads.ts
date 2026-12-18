@@ -499,10 +499,10 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       text: answerFor(run, turnItems, nodes) ?? "Finished. Open Scient for details.",
     };
   });
-  // Exclude routing metadata, accumulated notes and third-party quotes.
+  // Exclude routing metadata, accumulated notes, third-party quotes and the earlier conversation.
   const originalText = (text: string) =>
     text.split(
-      /\n\n(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file)/u,
+      /(?:^|\n\n)(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file|The conversation in this chat just before the request)/u,
       1,
     )[0];
   const delegationStatus = Effect.fn("WhatsApp.delegationStatus")(function* (
