@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -16,13 +16,13 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { questionAttachmentDraftId } from "../../questionAttachments";
-import { countComparedFileSlots } from "./composerAttachmentStaging";
 import {
   getPreparingComposerImages,
   holdComposerSend,
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
+import { useComposerContextImport } from "./useComposerContextImport";
 
 const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
 vi.mock("../../lib/imageCompression", async (importOriginal) => ({
@@ -33,9 +33,31 @@ vi.mock("../../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn
 
 type IntakeInput = Parameters<typeof useComposerAttachmentIntake>[0];
 type Intake = ReturnType<typeof useComposerAttachmentIntake>;
+type HarnessInput = Omit<IntakeInput, "countReservedAttachments"> &
+  Partial<Pick<IntakeInput, "countReservedAttachments">>;
 
-function Harness({ input, ready }: { input: IntakeInput; ready: (value: Intake) => void }) {
-  const intake = useComposerAttachmentIntake(input);
+const noLinkedEnvironments = new Map<EnvironmentId, string>();
+const noContextRecords = new Map();
+
+/** The intake with the composer's own reserved-slot count, unless a test replaces it. */
+function Harness({ input, ready }: { input: HarnessInput; ready: (value: Intake) => void }) {
+  const pendingThreadImportsRef = useRef(new Map<string, number>());
+  const { countReservedAttachments } = useComposerContextImport({
+    environmentId: input.environmentId,
+    linkedEnvironments: noLinkedEnvironments,
+    activeThread: undefined,
+    activeThreadId: input.activeThreadId,
+    composerDraftTarget: input.attachmentDraftTarget,
+    attachmentDraftTarget: input.attachmentDraftTarget,
+    attachmentTargetKey: input.attachmentTargetKey,
+    questionAttachmentTarget: input.questionAttachmentTarget as DraftId | null,
+    pendingUserInputs: input.pendingUserInputs,
+    composerContextRecords: noContextRecords,
+    composerImages: [],
+    pendingThreadImportsRef,
+    addComposerFilesToDraft: input.addComposerFilesToDraft,
+  });
+  const intake = useComposerAttachmentIntake({ countReservedAttachments, ...input });
   useEffect(() => ready(intake));
   return null;
 }
@@ -49,7 +71,7 @@ const pdf = () => new File(["pdf"], "paper.pdf", { type: "application/pdf" });
 const passThrough = async (file: File) => ({ ok: true as const, file, recompressed: false });
 
 /** The intake over one draft, with the composer's draft callbacks bound to the store. */
-async function renderIntake(target: ComposerThreadTarget, overrides: Partial<IntakeInput> = {}) {
+async function renderIntake(target: ComposerThreadTarget, overrides: Partial<HarnessInput> = {}) {
   const store = useComposerDraftStore.getState();
   const targetKey = composerTargetKey(target);
   const setThreadError = vi.fn();
@@ -75,15 +97,6 @@ async function renderIntake(target: ComposerThreadTarget, overrides: Partial<Int
         composerEditorRef: { current: null },
         isRevertingCheckpointRef: { current: false },
         setThreadError,
-        countReservedAttachments: () => {
-          const draft = store.getComposerDraft(target);
-          return (
-            (draft?.images.length ?? 0) +
-            (draft?.files.length ?? 0) +
-            getPreparingComposerImages(targetKey).length +
-            countComparedFileSlots(targetKey)
-          );
-        },
         addComposerImage: (image) => store.addImages(target, [image]),
         addComposerImagesToDraft: (images) => store.addImages(target, images),
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
@@ -312,9 +325,15 @@ it("reports an image the full draft turns away and cancels the send waiting for 
   const target = DraftId.make("scient-intake-turned-away");
   fillDraftFiles(
     target,
-    Array.from({ length: 99 }, (_, index) => notes("x", `held-${index}.txt`)),
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) =>
+      notes("x", `held-${index}.txt`),
+    ),
   );
-  await using fixture = await renderIntake(target);
+  // The composer's count misses one attachment, so only the draft's own limit turns the image
+  // away, and nothing edits the draft while the send waits.
+  await using fixture = await renderIntake(target, {
+    countReservedAttachments: () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+  });
   const compressing = Promise.withResolvers<void>();
   compression.prepare.mockReset().mockImplementation(async (file: File) => {
     await compressing.promise;
@@ -325,9 +344,8 @@ it("reports an image the full draft turns away and cancels the send waiting for 
   await act(() => {
     adding = fixture.intake.addComposerAttachments([png("figure.png", 10)]);
   });
+  expect(getPreparingComposerImages(target)).toHaveLength(1);
   const held = holdComposerSend(target);
-  // Something outside the paste, such as an imported thread, takes the last slot meanwhile.
-  fillDraftFiles(target, [notes("late", "late.txt")]);
   await act(async () => {
     compressing.resolve();
     await adding;
