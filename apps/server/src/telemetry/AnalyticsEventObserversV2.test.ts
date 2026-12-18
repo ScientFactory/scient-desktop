@@ -808,7 +808,7 @@ describe("native V2 analytics", () => {
       toolFailures: [1, 0],
     });
     // The next turn starts from nothing.
-    expect(ledger.take(threadId)).toBeUndefined();
+    expect(ledger.take(threadId, String(run.id))).toBeUndefined();
     expect(JSON.stringify(output)).not.toContain("private");
   });
   it("leaves the working run's calls when a queued run in its thread is cancelled", () => {
@@ -845,6 +845,30 @@ describe("native V2 analytics", () => {
     expect(output.find((entry) => entry.name === "browser.turn.summary")?.properties).toMatchObject(
       { calls: 1 },
     );
+  });
+  it("counts a call that finished after its run ended in neither that run nor the next", () => {
+    const tools = new ToolCallLedger();
+    const mapper = createV2AnalyticsEventMapper(undefined, tools);
+    mapper.event(runEvent("running"));
+    tools.record(threadId, { tool: "scient_compute_run", outcome: "ok", durationMs: 10 });
+    expect(
+      mapper.event(runEvent("cancelled")).find((entry) => entry.name === "mcp.turn.summary")
+        ?.properties,
+    ).toMatchObject({ calls: 1 });
+    // The cancelled run's call returns late, then the next message's run starts in the thread.
+    tools.record(threadId, { tool: "scient_compute_run", outcome: "cancelled", durationMs: 9_000 });
+    const next = { ...run, id: RunId.make("run-next") };
+    mapper.event({ ...runEvent("running"), payload: { ...next, status: "running" } });
+    tools.record(threadId, { tool: "scient_sources_list", outcome: "ok", durationMs: 10 });
+    const output = mapper.event({
+      ...runEvent("completed"),
+      payload: { ...next, status: "completed" },
+    });
+    expect(output.find((entry) => entry.name === "mcp.turn.summary")?.properties).toMatchObject({
+      calls: 1,
+      cancelled: 0,
+      tools: ["scient_sources_list"],
+    });
   });
   it("ignores restored terminals and workspace-preparation failures", () => {
     const mapper = createV2AnalyticsEventMapper();

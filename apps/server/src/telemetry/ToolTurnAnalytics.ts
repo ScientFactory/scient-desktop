@@ -81,26 +81,49 @@ export class TurnToolCalls {
  * thread's totals stay the same size however many calls it makes.
  */
 export class ToolCallLedger {
-  private readonly turns = new Map<string, TurnToolCalls>();
+  /** Each thread's calls, stamped with the run that was working when they were made. */
+  private readonly turns = new Map<
+    string,
+    { readonly runId?: string; readonly calls: TurnToolCalls }
+  >();
+  /** The run each thread last started. */
+  private readonly working = new Map<string, string>();
 
-  record(threadId: string, call: ToolCall): void {
-    let turn = this.turns.get(threadId);
-    if (turn === undefined) {
-      turn = new TurnToolCalls();
-      rememberBounded(this.turns, threadId, turn, MAX_TRACKED_THREADS);
-    }
-    turn.add(call);
+  /** A thread's run started: its calls from now on are this run's, and a previous run's are let go. */
+  begin(threadId: string, runId: string): void {
+    if (this.working.get(threadId) === runId) return;
+    this.working.delete(threadId);
+    rememberBounded(this.working, threadId, runId, MAX_TRACKED_THREADS);
+    const turn = this.turns.get(threadId);
+    if (turn === undefined) return;
+    // Calls recorded before any run was seen starting are taken to be this run's; calls an
+    // earlier run recorded after it ended are not, so they are let go.
+    if (turn.runId === undefined) this.turns.set(threadId, { runId, calls: turn.calls });
+    else this.turns.delete(threadId);
   }
 
-  /** The thread's calls since its last turn ended, which then start over. */
-  take(threadId: string): TurnToolCalls | undefined {
+  record(threadId: string, call: ToolCall): void {
+    const runId = this.working.get(threadId);
+    let turn = this.turns.get(threadId);
+    if (turn === undefined || turn.runId !== runId) {
+      this.turns.delete(threadId);
+      turn = { ...(runId === undefined ? {} : { runId }), calls: new TurnToolCalls() };
+      rememberBounded(this.turns, threadId, turn, MAX_TRACKED_THREADS);
+    }
+    turn.calls.add(call);
+  }
+
+  /** The calls a run made, which then start over; another run's calls stay where they are. */
+  take(threadId: string, runId: string): TurnToolCalls | undefined {
     const turn = this.turns.get(threadId);
+    if (turn === undefined || (turn.runId !== undefined && turn.runId !== runId)) return undefined;
     this.turns.delete(threadId);
-    return turn;
+    return turn.calls;
   }
 
   clear(): void {
     this.turns.clear();
+    this.working.clear();
   }
 }
 

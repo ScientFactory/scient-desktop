@@ -220,6 +220,8 @@ export function createV2AnalyticsEventMapper(
         interactionMode: run.interactionMode,
       });
       const live = !ENDED_OR_ROLLED_BACK.has(run.status);
+      // Agent tool calls recorded from now on are this run's, not the run before it.
+      if (live && run.startedAt !== null) toolCalls?.begin(entry.threadId, String(key));
       const observations: Observation[] = [];
       if (
         entry.type === "run.created" &&
@@ -274,7 +276,7 @@ export function createV2AnalyticsEventMapper(
       const browser = started
         ? browserCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt))
         : undefined;
-      const tools = started ? toolCalls?.take(entry.threadId) : undefined;
+      const tools = started ? toolCalls?.take(entry.threadId, String(key)) : undefined;
       const correlation = runs.get(key);
       runs.delete(key);
       // A historical terminal is not evidence of an observed provider turn.

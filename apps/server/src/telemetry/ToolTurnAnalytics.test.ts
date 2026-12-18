@@ -83,9 +83,30 @@ describe("ToolCallLedger", () => {
     ledger.record("thread", call("scient_compute_run", "ok", 10));
     ledger.record("thread", call("scient_compute_run", "error", 10));
     ledger.record("other-thread", call("scient_compute_run", "ok", 10));
-    expect(ledger.take("thread")).toMatchObject({ calls: 2, endedOnFailure: true });
-    expect(ledger.take("thread")).toBeUndefined();
-    expect(ledger.take("other-thread")).toMatchObject({ calls: 1 });
+    expect(ledger.take("thread", "run-1")).toMatchObject({ calls: 2, endedOnFailure: true });
+    expect(ledger.take("thread", "run-1")).toBeUndefined();
+    expect(ledger.take("other-thread", "run-2")).toMatchObject({ calls: 1 });
+  });
+
+  it("gives each call to the run working when it was recorded", () => {
+    const ledger = new ToolCallLedger();
+    // A call recorded before its run is seen starting is that run's.
+    ledger.record("thread", call("scient_compute_run", "ok"));
+    ledger.begin("thread", "run-1");
+    ledger.record("thread", call("scient_compute_run", "ok"));
+    expect(ledger.take("thread", "run-1")).toMatchObject({ calls: 2 });
+    // A call of run-1 that only finished after run-1 ended counts in neither run.
+    ledger.record("thread", call("scient_compute_run", "error"));
+    ledger.begin("thread", "run-2");
+    ledger.record("thread", call("scient_sources_list", "ok"));
+    // Another run's end leaves run-2's calls where they are.
+    expect(ledger.take("thread", "run-1")).toBeUndefined();
+    const turn = ledger.take("thread", "run-2");
+    expect(turn === undefined ? undefined : toolTurnSummary(turn)).toMatchObject({
+      calls: 1,
+      failures: 0,
+      tools: ["scient_sources_list"],
+    });
   });
 
   it("counts every call of a long turn without keeping the calls", () => {
@@ -94,7 +115,7 @@ describe("ToolCallLedger", () => {
     ledger.record("thread", call("scient_compute_run", "error"));
     for (let index = 0; index < 10_000; index += 1)
       ledger.record("thread", call("scient_thread_inspect", "ok"));
-    const turn = ledger.take("thread");
+    const turn = ledger.take("thread", "run-1");
     expect(turn === undefined ? undefined : toolTurnSummary(turn)).toMatchObject({
       calls: 10_001,
       failures: 1,

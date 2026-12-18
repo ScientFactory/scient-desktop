@@ -759,10 +759,11 @@ features the way T3's `FeatureUsage` records T3's:
   calls from outside clients (no calling thread) are not counted, and a turn that ends after a
   server restart loses the calls before it. Tool names are Scient's own registered tools. Each
   thread keeps running totals, never a list of calls, so a long turn costs no more memory than a
-  short one, and only a host that collects analytics keeps them. Only a run that started takes
-  them: cancelling a message queued behind a working run leaves that run's calls in place. Calls
-  are counted per thread, not per run, so a call that ends just after its run ended, before the
-  end is observed, counts in that run.
+  short one, and only a host that collects analytics keeps them. An MCP call names its thread
+  but not its run, so each call is stamped with the run its thread last started when the call is
+  recorded, and only that run's end takes it: cancelling a message queued behind a working run
+  leaves that run's calls in place, and a call that returns after its run ended counts in neither
+  that run nor the next.
 - **What a person answered:** tools that show a person a card or a sign-in succeed whatever they
   did, so `outcome: ok` alone cannot tell a saved key from a declined card.
   [`ToolAnswers.ts`](../../apps/server/src/telemetry/ToolAnswers.ts) adds `answer` from the
