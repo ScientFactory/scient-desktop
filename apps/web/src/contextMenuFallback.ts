@@ -598,6 +598,7 @@ export function showContextMenuFallback<T extends string>(
         if (typeof item.checked === "boolean") {
           button.setAttribute("role", "menuitemradio");
           button.setAttribute("aria-checked", item.checked ? "true" : "false");
+          // SCIENT-FORK:START — the leading check or its spacer only where checkLeads.
           const check = item.checked ? createIconElement("check", "neutral") : null;
           if (check && checkLeads) {
             button.appendChild(check);
@@ -608,6 +609,7 @@ export function showContextMenuFallback<T extends string>(
             spacer.setAttribute("aria-hidden", "true");
             button.appendChild(spacer);
           }
+          // SCIENT-FORK:END
         } else if (typeof item.iconImage === "string") {
           const image = document.createElement("img");
           image.src = item.iconImage;
@@ -625,12 +627,6 @@ export function showContextMenuFallback<T extends string>(
         label.className = "min-w-0 flex-1 truncate";
         label.textContent = item.label;
         button.appendChild(label);
-        // SCIENT-FORK:START — the label grows, so this check sits at the trailing edge.
-        if (!checkLeads && item.checked === true) {
-          const check = createIconElement("check", "neutral");
-          if (check) button.appendChild(check);
-        }
-        // SCIENT-FORK:END
 
         if (item.detail) {
           // The comma gives screen readers a pause between label and detail.
@@ -642,6 +638,12 @@ export function showContextMenuFallback<T extends string>(
           detail.textContent = item.detail;
           button.appendChild(detail);
         }
+        // SCIENT-FORK:START — the label grows, so this check sits at the trailing edge.
+        if (!checkLeads && item.checked === true) {
+          const check = createIconElement("check", "neutral");
+          if (check) button.appendChild(check);
+        }
+        // SCIENT-FORK:END
 
         if (hasChildren) {
           button.setAttribute("aria-haspopup", "menu");

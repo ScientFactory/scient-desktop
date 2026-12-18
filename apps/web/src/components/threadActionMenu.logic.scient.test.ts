@@ -2,14 +2,14 @@ import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sectionMenuItem } from "../scient/sections/menu";
-import { buildSidebarThreadMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import { buildSidebarThreadMenuItems, type SidebarThreadMenuState } from "./threadActionMenu.logic";
 
-const state: ThreadActionMenuState = {
+const state: SidebarThreadMenuState = {
   canOperate: true,
   branch: "main",
   isPinned: false,
   isSettled: false,
-  autoSettleEnabled: true,
+  confirmsDelete: true,
   isSnoozed: false,
   canSnoozeNow: true,
   isRegeneratingTitle: false,
@@ -17,7 +17,6 @@ const state: ThreadActionMenuState = {
   hasCompletedRun: true,
   supports: {
     settlement: true,
-    autoSettleOptOut: true,
     snooze: true,
     pinning: true,
     titleRegeneration: true,
@@ -29,12 +28,21 @@ const state: ThreadActionMenuState = {
   canMoveWorkspace: true,
   sectionMenu: sectionMenuItem(1, mSource),
   keepAwakeChosen: false,
+  openInNewWindow: { id: "open-in-new-window", label: "Open in new window", icon: "app-window" },
+  browserProfileMenu: {
+    id: "browser-profile",
+    label: "Browser profile",
+    icon: "globe",
+    children: [{ id: "browser-profile:inherit", label: "Default (Main)", checked: true }],
+  },
 };
 
 describe("buildSidebarThreadMenuItems", () => {
-  it("shows no icons, so Move to section lines up with the other labels", () => {
+  it("shows no icons, so every label starts at one edge", () => {
     const items = buildSidebarThreadMenuItems(state);
-    expect(items.some((item) => item.id === "section")).toBe(true);
+    expect(items.map((item) => item.id)).toEqual(
+      expect.arrayContaining(["section", "keep-awake", "open-in-new-window", "browser-profile"]),
+    );
     expect(items.filter((item) => item.icon !== undefined).map((item) => item.id)).toEqual([]);
   });
 });

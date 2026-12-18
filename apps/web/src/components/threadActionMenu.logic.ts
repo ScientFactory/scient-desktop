@@ -514,8 +514,7 @@ export function buildSidebarThreadMenuItems(
   const groupedItems = joinMenuGroups([
     [
       ...status,
-      // This menu's rows carry no icons, so every label starts at one edge.
-      ...(state.sectionMenu ? [state.sectionMenu] : []).map(({ icon: _icon, ...item }) => item),
+      ...(state.sectionMenu ? [state.sectionMenu] : []),
       ...keepAwakeMenu(state.keepAwakeChosen, resolve),
     ],
     [
@@ -585,7 +584,11 @@ export function buildSidebarThreadMenuItems(
       },
     ],
   ]);
-  const items = withShortcutDetails(groupedItems, state.shortcutLabel);
+  // SCIENT-FORK:START — rows shared with the icon menu drop their icons here, so
+  // every label starts at one edge.
+  const iconFree = groupedItems.map(({ icon: _icon, ...item }) => item);
+  const items = withShortcutDetails(iconFree, state.shortcutLabel);
+  // SCIENT-FORK:END
   return state.canOperate ? items : lockForReadOnly(items, state.canTriage === true);
 }
 
