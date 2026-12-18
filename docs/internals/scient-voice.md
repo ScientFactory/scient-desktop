@@ -31,12 +31,40 @@ since then wins.
 ## Long recordings
 
 Nothing limits how long a dictation runs. `voice.dictate` takes one clip per
-request, so `scientDictationPlatform.ts` captures the recording as T3 does, then
-cuts it where Recordings cuts live captions: at the first pause after 10
-seconds, or at 30 seconds (`dictationPieces.ts`). A cut without a pause repeats
-the last second in the next piece, and words heard twice are dropped where the
-pieces meet. Three pieces are transcribed at a time and joined in order. Silent
-stretches send nothing.
+request, so `scientDictationPlatform.ts` captures the recording as T3 does and
+cuts it while it arrives (`dictationPieces.ts`): at the first pause once a piece
+is 10 seconds long, or else in the middle of its quietest frame in the 5 seconds
+before 30 seconds. No audio is sent twice, so every transcribed word is kept.
+Three pieces are transcribed at a time, while recording continues, and joined in
+order. Silent stretches send nothing.
+
+A failed piece is sent twice more, after 1 and 3 seconds, unless the engine
+refused it for good (sign-in, key, quota, consent). An empty transcript for a
+piece with half a second of speech counts as a failure. Speech there is measured
+against the recording's noise floor, three times the level of its quietest
+frames, so steady microphone noise is not speech. Short stretches joined into
+one ending add up. Once a piece fails, nothing new is sent. Waiting and failed
+pieces are kept as Blobs.
+
+## Failures and recovery
+
+A failed dictation keeps its pieces under its recording URI, so T3's **Retry**
+sends only the pieces still missing, without the microphone. What it heard so
+far becomes a recovery for the draft it was for (`dictationRecovery.ts`). A
+recovery belongs to that draft, not to the session.
+
+Its fate is decided once:
+
+- A Retry whose transcript reaches the draft supersedes it. That transcript is
+  complete, so clean-up runs as usual.
+- Anything else that discards the recording keeps the heard text: **Dismiss**
+  (the × or Esc), closing during a Retry, dictating into another draft, a
+  disabled composer, or the session going away. The text gets the Words'
+  spellings, never the provider's clean-up, and is never sent.
+
+Deciding releases the recording's audio. If the draft cannot take text then (a
+disabled composer, or one showing another draft), the text waits until an
+editor showing that draft can.
 
 Local models follow T3. A model with long-form support, such as ivrit.ai
 Whisper for Hebrew, gets the whole recording in one pass when it ends. On a
@@ -49,7 +77,9 @@ against 2.4% for 30-second pieces.
 Words list when a recording starts. With **Clean up dictation** on, the
 transcript goes to the chat's provider, and a failure keeps the transcript as
 heard. Each dictation reports the same analytics events as before; analytics
-can never fail a dictation.
+can never fail a dictation. A Retry is a job of its own marked `recovery: retry`.
+Heard text kept from a failed dictation is a `recovery: partial` job that ends
+cancelled, so it never counts as a whole transcription.
 
 The desktop app asks the system for the microphone before capture
 (`microphoneAccess.ts`, T3's `requestPermission`). A refusal shows T3's
