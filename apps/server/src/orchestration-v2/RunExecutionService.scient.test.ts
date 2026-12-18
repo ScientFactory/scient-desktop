@@ -1038,6 +1038,95 @@ it.effect(
     }),
 );
 
+it.effect.each(["child thread", "moved node"] as const)(
+  "releases a moved child's subagent item after its nested subagent settled first (%s)",
+  (placement) =>
+    Effect.gen(function* () {
+      const key = `moved-child-settled-nested-${placement.replace(" ", "-")}`;
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const nestedId = NodeId.make(`node:${key}:nested`);
+      const streamDrained = yield* Deferred.make<void>();
+
+      const closed = yield* Effect.raceFirst(
+        captureRootRunTermination({
+          key,
+          shouldFinalizeRun: () => Effect.succeed(true),
+          events: (ids) => {
+            const moved = makeRunOwnedSubagentFixture({
+              ids,
+              providerInstanceId,
+              childThreadId: ids.childThreadId,
+              driver,
+              status: "running",
+            });
+            const nested = (status: "running" | "completed"): OrchestrationV2Subagent => ({
+              ...moved,
+              id: nestedId,
+              threadId: ids.childThreadId,
+              runId: null,
+              parentNodeId: NodeId.make(`node:${key}:child-root`),
+              childThreadId: null,
+              nativeTaskRef: { driver, nativeId: `task:${nestedId}`, strength: "strong" },
+              status,
+            });
+            // The run's own item for the nested subagent, which is still running.
+            const nestedItem = {
+              ...makeRunOwnedSubagentTurnItemFixture({
+                ids,
+                providerInstanceId,
+                childThreadId: ids.childThreadId,
+                driver,
+                status: "running",
+              }),
+              id: TurnItemId.make(`turn-item:${key}:nested`),
+              subagentId: nestedId,
+              childThreadId: null,
+              ...(placement === "child thread"
+                ? { threadId: ids.childThreadId, nodeId: nestedId }
+                : { threadId: ids.threadId, nodeId: moved.id }),
+            };
+            return Stream.concat(
+              Stream.fromIterable([
+                {
+                  type: "app_thread.created",
+                  driver,
+                  appThread: {
+                    id: ids.childThreadId,
+                    lineage: {
+                      parentThreadId: ids.threadId,
+                      relationshipToParent: "subagent",
+                      rootThreadId: ids.threadId,
+                    },
+                  },
+                } as ProviderAdapter.ProviderAdapterEvent,
+                { type: "subagent.updated", driver, subagent: moved },
+                { type: "subagent.updated", driver, subagent: nested("running") },
+                { type: "turn_item.updated", driver, turnItem: nestedItem },
+                { type: "subagent.updated", driver, subagent: nested("completed") },
+                rootTerminalEvent(ids, "completed"),
+                {
+                  type: "subagent.updated",
+                  driver,
+                  subagent: { ...moved, runId: RunId.make("run:replacement") },
+                },
+              ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>),
+              Stream.fromEffect(Deferred.succeed(streamDrained, undefined)).pipe(
+                Stream.drain,
+                Stream.concat(Stream.never),
+              ),
+            );
+          },
+        }).pipe(Effect.asSome),
+        Deferred.await(streamDrained).pipe(Effect.as(Option.none())),
+      );
+
+      assert.isTrue(
+        Option.isSome(closed),
+        "the moved child must take its nested subagent's item with it",
+      );
+    }),
+);
+
 function captureRootRunTermination(input: {
   readonly key: string;
   readonly shouldFinalizeRun: () => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
