@@ -6,7 +6,6 @@ import {
   GitCommandError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
-  ProviderSessionId,
   StorageCleanupReportEntry,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
@@ -1956,24 +1955,35 @@ const make = Effect.gen(function* () {
       return false;
     });
     const readActiveSessions = Effect.fn("StorageCleanup.readActiveSessions")(function* () {
+      const sessionRows = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_provider_sessions
+        WHERE rowid IN (
+          SELECT rowid FROM orchestration_v2_projection_provider_sessions
+            INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
+          WHERE status <> 'stopped'
+        )
+      `.pipe(NodeSqliteClient.readOnly);
       // SCIENT-FORK:START retiring-session-worktree-retention — a session recorded
       // stopped after its physical close timed out can still run its process, and
-      // isLive reports it; ask every stored session, then read only live payloads.
-      const liveIds = (yield* Effect.filter(
-        yield* sql<{ provider_session_id: string }>`
-          SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions
-        `,
-        (row) => providerSessions.isLive(ProviderSessionId.make(row.provider_session_id)),
-      )).map((row) => row.provider_session_id);
-      const sessionRows =
-        liveIds.length === 0
-          ? []
-          : yield* sql<{ payload_json: string }>`
+      // isLive reports it. Read after the stored statuses: a close records stopped
+      // only while the manager still lists the session.
+      const sessions = yield* Effect.forEach(sessionRows, (row) =>
+        decodeCleanupSession(row.payload_json),
+      );
+      const read = new Set<string>(sessions.map((session) => session.id));
+      const unread = (yield* providerSessions.getLiveSessionIds?.() ?? Effect.succeed([])).filter(
+        (id) => !read.has(id),
+      );
+      if (unread.length === 0) return sessions;
+      const retainedRows = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM orchestration_v2_projection_provider_sessions
-        WHERE provider_session_id IN ${sql.in(liveIds)}
+        WHERE provider_session_id IN ${sql.in(unread)}
       `.pipe(NodeSqliteClient.readOnly);
+      return [
+        ...sessions,
+        ...(yield* Effect.forEach(retainedRows, (row) => decodeCleanupSession(row.payload_json))),
+      ];
       // SCIENT-FORK:END retiring-session-worktree-retention
-      return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
     });
     let sweepSessions: Effect.Success<ReturnType<typeof readActiveSessions>> | undefined;
     const liveThreads = snapshot.threads.filter((thread) => thread.worktreePath !== null);

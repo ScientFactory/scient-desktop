@@ -12,6 +12,9 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
+// SCIENT-FORK:START retiring-session-worktree-retention
+import type { ProviderSessionManagerV2Shape } from "./ProviderSessionManager.ts";
+// SCIENT-FORK:END retiring-session-worktree-retention
 import type * as ProjectStore from "./ProjectStore.ts";
 
 const UNFINISHED_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running", "waiting"]);
@@ -33,6 +36,10 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       readonly projections: ProjectionStoreV2["Service"];
       readonly projects: ProjectStore.ProjectStoreV2["Service"];
       readonly path: Path.Path;
+      // SCIENT-FORK:START retiring-session-worktree-retention
+      /** Its live sessions count even when recorded stopped: a timed-out close keeps running. */
+      readonly providerSessions?: Pick<ProviderSessionManagerV2Shape, "getLiveSessionIds">;
+      // SCIENT-FORK:END retiring-session-worktree-retention
     },
   ) {
     const { fileSystem, projections, projects, path } = dependencies;
@@ -102,7 +109,11 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           ReadonlyArray<OrchestrationV2ProviderThread>
         >();
         const checkedPaths = new Set<string>();
-        const sessionCwds = yield* projections.getLiveSessionCwds();
+        // SCIENT-FORK:START retiring-session-worktree-retention
+        const sessionCwds = yield* projections.getLiveSessionCwds(
+          yield* dependencies.providerSessions?.getLiveSessionIds?.() ?? Effect.succeed([]),
+        );
+        // SCIENT-FORK:END retiring-session-worktree-retention
         for (const otherThread of threads) {
           if (otherThread.id === thread.id || otherThread.deletedAt !== null) continue;
           // An idle side chat that only answered questions never touched the shared worktree.

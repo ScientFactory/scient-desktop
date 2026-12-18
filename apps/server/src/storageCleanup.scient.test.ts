@@ -16,6 +16,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
@@ -56,7 +57,9 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ThreadId,
   type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts";
@@ -297,6 +300,8 @@ const cleanupFixture = (
       } as unknown as GitWorkflowService.GitWorkflowService["Service"]),
       Effect.provideService(ProviderSessionManager.ProviderSessionManagerV2, {
         isLive: () => Effect.sync(() => sessionLive),
+        getLiveSessionIds: () =>
+          Effect.sync(() => (sessionLive ? [ProviderSessionId.make("session-1")] : [])),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamDomainEvents: Stream.suspend(() => events),
@@ -1050,16 +1055,100 @@ describe("storage cleanup reports and local file policies (Scient)", () => {
           bytes: null,
         });
         expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
-        // Once its physical close ends, the stopped session no longer holds it, and
-        // no stored payload is read for a session that is not live.
+        // Once its physical close ends, the stopped session no longer holds it, and only
+        // the indexed read of unstopped sessions runs: its stored payload is not read.
         fixture.setSessionLive(false);
         const queriesBefore = fixture.sessionQueries().length;
         const removed = yield* fixture.service.runNow;
         expect(removed.entries[0]).toMatchObject({ outcome: "removed" });
         const queries = fixture.sessionQueries().slice(queriesBefore);
         expect(queries.length).toBeGreaterThan(0);
-        expect(queries.filter((query) => query.includes("payload_json"))).toEqual([]);
+        expect(
+          queries.filter(
+            (query) =>
+              !query.includes(
+                "INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx",
+              ),
+          ),
+        ).toEqual([]);
       }),
+    ),
+  );
+
+  it.live("keeps a worktree under a stopped session still closing, reading sessions by index", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        // The cleanup worker forks while the layer builds, so it records from the start.
+        const fixture = yield* cleanupFixture(undefined, sql).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            const compiled = statement.compile();
+            if (compiled[0].includes("orchestration_v2_projection_provider_sessions"))
+              statements.push(compiled);
+            return Effect.succeed(statement);
+          }),
+        );
+        const session: OrchestrationV2ProviderSession = {
+          id: ProviderSessionId.make("session-1"),
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          status: "stopped",
+          cwd: fixture.worktree,
+          model: null,
+          capabilities: CodexProviderCapabilities,
+          createdAt: DateTime.makeUnsafe("2026-06-01T12:00:00.000Z"),
+          updatedAt: DateTime.makeUnsafe("2026-06-01T12:00:00.000Z"),
+          lastError: null,
+        };
+        yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions ${sql.insert({
+          provider_session_id: session.id,
+          thread_id: null,
+          provider: "codex",
+          driver: "codex",
+          provider_instance_id: "codex",
+          status: "stopped",
+          model: null,
+          updated_at: "2026-06-01T12:00:00.000Z",
+          payload_json: JSON.stringify({
+            ...session,
+            createdAt: "2026-06-01T12:00:00.000Z",
+            updatedAt: "2026-06-01T12:00:00.000Z",
+          }),
+        })}`;
+
+        // The manager still lists the session: its timed-out close has not ended.
+        expect((yield* fixture.service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: "Provider session is still open",
+        });
+        fixture.setSessionLive(false);
+        expect((yield* fixture.service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+
+        // Stored sessions are read through the status index or by id, never by a full scan.
+        expect(statements.length).toBeGreaterThan(0);
+        for (const [text, params] of statements) {
+          const plan = (yield* sql.unsafe<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${text}`,
+            params,
+          )).map((row) => row.detail);
+          const scans = plan.filter((detail) => detail.startsWith("SCAN"));
+          expect(
+            scans.filter(
+              (detail) =>
+                !detail.includes(
+                  "orchestration_v2_projection_provider_sessions_instance_status_idx",
+                ),
+            ),
+            text,
+          ).toEqual([]);
+        }
+        expect(
+          statements.some(([text]) =>
+            text.includes("orchestration_v2_projection_provider_sessions_instance_status_idx"),
+          ),
+        ).toBe(true);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
 

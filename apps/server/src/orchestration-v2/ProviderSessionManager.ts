@@ -373,6 +373,13 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
       readonly state: "pending" | "failed";
     }>
   >;
+  // SCIENT-FORK:START retiring-session-worktree-retention
+  /**
+   * Every session `isLive` reports: open ones and those still closing. A close that times out
+   * records its session stopped while the process can still run in its folder.
+   */
+  readonly getLiveSessionIds?: () => Effect.Effect<ReadonlyArray<ProviderSessionId>>;
+  // SCIENT-FORK:END retiring-session-worktree-retention
   /** Closes live and retained retiring runtimes owned by one exact provider instance. */
   readonly closeInstance: (
     instanceId: ProviderInstanceId,
@@ -5167,6 +5174,19 @@ export const layerWithOptions = (
                   state: owner.state,
                 });
           }),
+        // SCIENT-FORK:START retiring-session-worktree-retention
+        getLiveSessionIds: () =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) => [
+              ...new Set([
+                ...[...current.values()].map((entry) => entry.runtime.providerSessionId),
+                ...[...closingSessions.values()].map(
+                  (owner) => owner.entry.runtime.providerSessionId,
+                ),
+              ]),
+            ]),
+          ),
+        // SCIENT-FORK:END retiring-session-worktree-retention
         close: (providerSessionId) =>
           releaseEntry({ providerSessionId, reason: "manual_shutdown" }).pipe(
             Effect.mapError(
