@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { latestCompletedAnswerFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
+import { latestCompletedAnswerFromProjection } from "@t3tools/shared/scientCompletedAnswer";
 import { useEffect, useRef } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import { useOwnerWindow } from "../../lib/ownerWindow";

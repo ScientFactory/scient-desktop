@@ -17,10 +17,6 @@ import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
-  activeProviderGoalForShell,
-  providerInstanceHistoryForShell,
-} from "@t3tools/shared/orchestrationV2ThreadShell";
-import {
   latestUnheldRun,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -32,6 +28,8 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
+// SCIENT-FORK: the server shell's provider-history order for the shell-less fallback.
+import { chronologicalProviderThreads } from "../scient/chat/chronologicalProviderThreads";
 // SCIENT-FORK: shared quota recovery policy for the displayed resume action.
 import { resolveUsageLimitFallback } from "@t3tools/shared/usageLimits";
 import {
@@ -1775,14 +1773,18 @@ export function presentThreadShellFromProjection(
       hasActionableProposedPlan: projection.plans.some(
         (plan) => plan.kind === "proposed_plan" && plan.status === "active",
       ),
-      providerInstanceHistory: providerInstanceHistoryForShell({
-        threadId,
-        providerThreads: projection.providerThreads,
-      }),
-      goal: activeProviderGoalForShell(
-        projection.providerThreads,
-        projection.thread.activeProviderThreadId,
-      ),
+      providerInstanceHistory: [
+        ...new Set(
+          // SCIENT-FORK: oldest first, as the server shell orders provider history.
+          chronologicalProviderThreads(projection.providerThreads)
+            .filter((thread) => thread.appThreadId === threadId && thread.ownerNodeId === null)
+            .map((thread) => thread.providerInstanceId),
+        ),
+      ],
+      goal:
+        projection.providerThreads.find(
+          (thread) => thread.id === projection.thread.activeProviderThreadId,
+        )?.goal ?? null,
       itemCount: projection.turnItems.length,
       visibleItemCount: projection.visibleTurnItems.length,
       updatedAt,

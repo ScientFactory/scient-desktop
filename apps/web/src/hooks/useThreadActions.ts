@@ -4,7 +4,7 @@ import {
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
 // SCIENT-FORK:START — unread marks track the completed answer, not only the latest run.
-import { completedAnswerTimestamp } from "@t3tools/shared/orchestrationV2ThreadShell";
+import { completedAnswerTimestamp } from "@t3tools/shared/scientCompletedAnswer";
 // SCIENT-FORK:END
 import {
   parseScopedThreadKey,

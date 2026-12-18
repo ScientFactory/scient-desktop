@@ -28,8 +28,6 @@ import {
   WsRpcGroup,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
-import { threadPullRequestsOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -56,6 +54,7 @@ import {
 } from "../state/entities";
 import { environmentThreadDetails } from "../state/threads";
 import { makeThreadProjectionFixture } from "../test-fixtures";
+import { makeThreadShellFixture } from "../scient/testing/threadShellFixture";
 import { ThreadRouteView } from "./ThreadRouteView";
 
 const it = makeMethods(browserIt);
@@ -214,8 +213,8 @@ function makeTransport(input?: { active?: boolean }) {
       },
     ],
     threads: [
-      threadShellFromProjection(other, threadPullRequestsOf),
-      ...(input?.active ? [threadShellFromProjection(projection, threadPullRequestsOf)] : []),
+      makeThreadShellFixture(other.thread),
+      ...(input?.active ? [makeThreadShellFixture(projection.thread)] : []),
     ],
     archivedThreads: [],
   };
