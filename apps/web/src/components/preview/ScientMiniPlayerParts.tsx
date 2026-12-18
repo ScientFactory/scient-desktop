@@ -35,8 +35,20 @@ import { StaticImageCopyButton, StaticImageDownloadButton } from "./StaticImageA
 /*
  * Scient additions to the floating preview: a player that lays itself out
  * beside the docked composer, free-sized players, keyboard moves and resizes,
- * and the copy and download actions of a floating image.
+ * the control bar over a native page, and the copy and download actions of a
+ * floating image.
  */
+
+/*
+ * A native browser page paints above the renderer and takes the pointer, so the
+ * hover pill would sit under it. Its floating player shows the controls in a bar
+ * 2rem tall (`h-8`); the page slot starts below it (`top-8`), so the page never
+ * overlaps them.
+ */
+export const MINI_PLAYER_CONTROL_BAR =
+  "group pointer-events-auto absolute inset-x-0 top-0 z-[50] flex h-8 touch-none cursor-grab items-center justify-end rounded-t-[inherit] border border-border/80 bg-popover active:cursor-grabbing";
+export const MINI_PLAYER_CONTROL_BAR_PILL =
+  "flex h-full cursor-grab items-center gap-0.5 px-1 active:cursor-grabbing";
 
 export interface Layout {
   readonly container: PreviewMiniPlayerSize;
