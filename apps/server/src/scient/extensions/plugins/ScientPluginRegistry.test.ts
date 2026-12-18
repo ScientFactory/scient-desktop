@@ -32,6 +32,8 @@ import {
   type PluginConnectorEligibilityShape,
 } from "./PluginConnectorEligibility.ts";
 import * as PluginRegistry from "./ScientPluginRegistry.ts";
+import * as AgentPluginRouting from "./AgentPluginRouting.ts";
+import { snapshotBundle } from "./BundleSnapshot.ts";
 
 const temporaryRoots: string[] = [];
 
@@ -48,22 +50,14 @@ const makeTemporaryDirectory = (prefix: string) =>
     return root;
   });
 
-const skillFiles = (name: string, addon: { id: string; version: string }, body = "Steps.") => ({
+const AGENT_PLUGINS = "https://agent-plugins.org/schemas/1.1.0";
+
+const skillFiles = (name: string, body = "Steps.") => ({
   [`skills/${name}/SKILL.md`]: `---\nname: ${name}\ndescription: Guidance for ${name}.\n---\n\n${body}\n`,
-  [`skills/${name}/scient.skill.json`]: JSON.stringify({
-    apiVersion: "scient.skills/v1alpha1",
-    id: `${addon.id}.${name}`,
-    version: addon.version,
-    category: "Acme",
-    categoryDescription: "Skills from the Acme plugin.",
-    displayOrder: 1,
-    supportedScopes: ["user"],
-    defaultInvocationPolicy: "automatic",
-    origin: { kind: "addon", addonId: addon.id, addonVersion: addon.version },
-  }),
   [`skills/${name}/references/notes.md`]: `Reference for ${name}.\n`,
 });
 
+/** An Agent Plugins package: plugin.json, one skill and its hosted MCP servers. */
 const bundleFiles = (input?: {
   readonly id?: string;
   readonly version?: string;
@@ -75,23 +69,70 @@ const bundleFiles = (input?: {
   const id = input?.id ?? "acme.lab";
   const version = input?.version ?? "1.0.0";
   const skill = input?.skill ?? "lab-notes";
+  const connectors = input?.connectors ?? [
+    { url: "https://mcp.acme.example/mcp", displayName: "Acme" },
+  ];
+  return {
+    "plugin.json": JSON.stringify({
+      $schema: `${AGENT_PLUGINS}/plugin.schema.json`,
+      name: id,
+      displayName: "Acme Lab",
+      version,
+      description: input?.description ?? "Lab notebook guidance and the Acme MCP server.",
+      author: { name: "Acme" },
+    }),
+    ...(connectors.length === 0
+      ? {}
+      : {
+          "mcp.json": JSON.stringify({
+            $schema: `${AGENT_PLUGINS}/mcp.schema.json`,
+            mcpServers: Object.fromEntries(
+              connectors.map((connector) => [
+                connector.displayName,
+                { type: "streamable-http", url: connector.url },
+              ]),
+            ),
+          }),
+        }),
+    "README.md": "Acme Lab plugin.\n",
+    ...skillFiles(skill, input?.body),
+  };
+};
+
+/** A bundle in the earlier `scient.plugin.json` format, as installs before Agent Plugins made it. */
+const legacyBundleFiles = (input?: {
+  readonly connectors?: ReadonlyArray<{ url: string; displayName: string }>;
+}) => {
+  const id = "acme.lab";
+  const version = "1.0.0";
   return {
     "scient.plugin.json": JSON.stringify({
       apiVersion: "scient.plugins/v1alpha1",
       id,
       version,
       displayName: "Acme Lab",
-      description: input?.description ?? "Lab notebook guidance and the Acme MCP server.",
+      description: "Lab notebook guidance and the Acme MCP server.",
       publisher: "Acme",
       contributes: {
-        skills: [`skills/${skill}`],
+        skills: ["skills/lab-notes"],
         connectors: input?.connectors ?? [
           { url: "https://mcp.acme.example/mcp", displayName: "Acme" },
         ],
       },
     }),
-    "README.md": "Acme Lab plugin.\n",
-    ...skillFiles(skill, { id, version }, input?.body),
+    "skills/lab-notes/SKILL.md":
+      "---\nname: lab-notes\ndescription: Guidance for lab-notes.\n---\n\nSteps.\n",
+    "skills/lab-notes/scient.skill.json": JSON.stringify({
+      apiVersion: "scient.skills/v1alpha1",
+      id: `${id}.lab-notes`,
+      version,
+      category: "Acme",
+      categoryDescription: "Skills from the Acme plugin.",
+      displayOrder: 1,
+      supportedScopes: ["user"],
+      defaultInvocationPolicy: "automatic",
+      origin: { kind: "addon", addonId: id, addonVersion: version },
+    }),
   };
 };
 
@@ -123,6 +164,7 @@ const makeConnectorRuntime = () => {
   const wiring: { current: PluginConnectorEligibilityShape | undefined } = { current: undefined };
   let connectors: ConnectorSummary[] = [];
   let sequence = 0;
+  const addedInputs: Array<Parameters<ConnectorRuntimeShape["addFromPlugin"]>[0]> = [];
   const faults: {
     update?: ((connectorId: ConnectorId) => boolean) | undefined;
     remove?: ((connectorId: ConnectorId) => boolean) | undefined;
@@ -155,6 +197,7 @@ const makeConnectorRuntime = () => {
         Effect.andThen(
           Effect.sync(() => {
             sequence += 1;
+            addedInputs.push(input);
             const connectorId = ConnectorId.make(`con_plugin${String(sequence).padStart(6, "0")}`);
             connectors = [
               ...connectors,
@@ -162,7 +205,7 @@ const makeConnectorRuntime = () => {
                 connectorId,
                 serverName: `plugin-${sequence}`,
                 displayName: input.displayName,
-                url: input.url,
+                url: input.url ?? `scient-local:${connectorId}`,
                 source: { type: "plugin", pluginId: input.pluginId },
                 auth: { type: "none" },
                 status: "needs-auth",
@@ -229,6 +272,7 @@ const makeConnectorRuntime = () => {
     shape,
     faults,
     connectors: () => connectors,
+    addedInputs: () => addedInputs,
     /** Simulate a completed sign-in or a user toggle outside the plugin registry. */
     patch: (
       connectorId: ConnectorId,
@@ -255,7 +299,10 @@ const serverLayer = (baseDir: string, runtime: ConnectorRuntimeShape) => {
     }),
   );
   return Layer.mergeAll(
-    PluginRegistry.layer.pipe(Layer.provide(Layer.merge(config, runtimeLayer))),
+    PluginRegistry.layer.pipe(
+      Layer.provide(Layer.merge(config, runtimeLayer)),
+      Layer.provideMerge(AgentPluginRouting.layer),
+    ),
     ScientSkillManagement.layer.pipe(
       Layer.provide(ScientSkillPolicy.layer.pipe(Layer.provide(config))),
     ),
@@ -312,7 +359,7 @@ describe("Scient plugin registry", () => {
   );
 
   it.effect(
-    "installs a bundle as an immutable content-addressed snapshot with a deterministic digest",
+    "installs a package as a verified snapshot in a stable folder with a deterministic digest",
     () =>
       Effect.gen(function* () {
         const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
@@ -338,7 +385,8 @@ describe("Scient plugin registry", () => {
             { type: "skill", name: "lab-notes", detail: "Guidance for lab-notes." },
             { type: "connector", name: "Acme", detail: "mcp.acme.example" },
           ]);
-          const directory = `acme.lab@1.0.0-${first.digest!.slice(7, 19)}`;
+          // A stable folder: PLUGIN_ROOT keeps its path across updates.
+          const directory = "acme.lab";
           expect(yield* installedDirectories(stateDir)).toEqual([directory]);
           const copied = yield* Effect.promise(() =>
             NodeFSP.readFile(
@@ -374,7 +422,7 @@ describe("Scient plugin registry", () => {
       }),
   );
 
-  it.effect("gives a changed bundle a different digest and replaces the previous copy", () =>
+  it.effect("gives a changed package a different digest and replaces the copy in place", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
       const runtime = makeConnectorRuntime();
@@ -390,9 +438,7 @@ describe("Scient plugin registry", () => {
         yield* registry.install({ path: source });
         const after = bundlePlugin((yield* registry.list()).plugins)!;
         expect(after.digest).not.toBe(before.digest);
-        expect(yield* installedDirectories(stateDir)).toEqual([
-          `acme.lab@1.0.0-${after.digest!.slice(7, 19)}`,
-        ]);
+        expect(yield* installedDirectories(stateDir)).toEqual(["acme.lab"]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );
@@ -463,23 +509,19 @@ describe("Scient plugin registry", () => {
   );
 
   it.effect(
-    "rejects skills that claim another origin, shadow a Scient skill, or a reserved id",
+    "refuses new scient.plugin.json bundles, skills that shadow a Scient skill, and reserved names",
     () =>
       Effect.gen(function* () {
         const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
         const runtime = makeConnectorRuntime();
-        const foreignOrigin = bundleFiles();
-        foreignOrigin["skills/lab-notes/scient.skill.json"] = foreignOrigin[
-          "skills/lab-notes/scient.skill.json"
-        ]!.replace('"addonId":"acme.lab"', '"addonId":"other.lab"');
-        const foreign = yield* writeBundle(foreignOrigin);
+        const legacy = yield* writeBundle(legacyBundleFiles());
         const shadow = yield* writeBundle(bundleFiles({ skill: "pdf-authoring" }));
         const reserved = yield* writeBundle(bundleFiles({ id: "scient.sources" }));
         yield* Effect.gen(function* () {
           const registry = yield* ScientPluginRegistry;
-          expect((yield* expectRejected(registry.install({ path: foreign }))).message).toContain(
-            "must declare origin",
-          );
+          const refusal = yield* expectRejected(registry.install({ path: legacy }));
+          expect(refusal.message).toContain("Agent Plugins");
+          expect(refusal.message).toContain("plugin.json");
           expect((yield* expectRejected(registry.install({ path: shadow }))).message).toContain(
             "conflicts",
           );
@@ -491,50 +533,70 @@ describe("Scient plugin registry", () => {
       }),
   );
 
-  it.effect(
-    "offers bundle skills in the catalog without activating them, and only while enabled",
-    () =>
-      Effect.gen(function* () {
-        const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
-        const runtime = makeConnectorRuntime();
-        const source = yield* writeBundle(bundleFiles());
-        yield* Effect.gen(function* () {
-          const registry = yield* ScientPluginRegistry;
-          const management = yield* ScientSkillManagement.ScientSkillManagement;
-          yield* registry.install({ path: source });
+  it.effect("leaves out an invalid skill with a note and installs the rest", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const files = {
+        ...bundleFiles(),
+        // A Scient release manifest is reserved; a portable skill cannot carry one.
+        "skills/broken/SKILL.md": "---\nname: broken\ndescription: Broken.\n---\n\nSteps.\n",
+        "skills/broken/scient.skill.json": "{}",
+      };
+      const source = yield* writeBundle(files);
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: source });
+        const plugin = bundlePlugin((yield* registry.list()).plugins)!;
+        expect(plugin.components.map((component) => component.name)).toEqual(["lab-notes", "Acme"]);
+        expect(plugin.agentPlugin?.notes).toEqual([
+          expect.stringContaining("Skill 'broken' is left out"),
+        ]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
 
-          const addon = (yield* management.list()).skills.find(
-            (skill) => skill.name === "lab-notes",
-          );
-          expect(addon).toMatchObject({
-            id: "acme.lab.lab-notes",
-            origin: "addon:acme.lab@1.0.0",
-            scope: "user",
-            defaultActive: false,
-            active: false,
-          });
-          const activated = yield* management.setUserActivation({
-            releaseKey: addon!.releaseKey,
-            active: true,
-            invocationPolicy: "explicit",
-          });
-          expect(activated.skills.find((skill) => skill.name === "lab-notes")?.active).toBe(true);
+  it.effect("offers package skills on by default, and only while the plugin is enabled", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const source = yield* writeBundle(bundleFiles());
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        const management = yield* ScientSkillManagement.ScientSkillManagement;
+        yield* registry.install({ path: source });
 
-          yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
-          expect(
-            (yield* management.list()).skills.some((skill) => skill.name === "lab-notes"),
-          ).toBe(false);
-          expect(runtime.connectors().map((connector) => connector.enabled)).toEqual([false]);
-          expect(bundlePlugin((yield* registry.list()).plugins)?.enabled).toBe(false);
+        const addon = (yield* management.list()).skills.find((skill) => skill.name === "lab-notes");
+        // The person added the plugin on purpose, so its skills start on like a personal skill.
+        expect(addon).toMatchObject({
+          id: "plugin.acme.lab.lab-notes",
+          origin: "addon:acme.lab@1.0.0",
+          scope: "user",
+          defaultActive: true,
+          active: true,
+        });
+        const activated = yield* management.setUserActivation({
+          releaseKey: addon!.releaseKey,
+          active: true,
+          invocationPolicy: "explicit",
+        });
+        expect(activated.skills.find((skill) => skill.name === "lab-notes")?.active).toBe(true);
 
-          // Re-enabling restores the user's own choice rather than a plugin default.
-          yield* registry.setEnabled({ pluginId: "acme.lab", enabled: true });
-          expect(
-            (yield* management.list()).skills.find((skill) => skill.name === "lab-notes"),
-          ).toMatchObject({ active: true, invocationPolicy: "explicit" });
-          expect(runtime.connectors().map((connector) => connector.enabled)).toEqual([true]);
-        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
-      }),
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
+        expect((yield* management.list()).skills.some((skill) => skill.name === "lab-notes")).toBe(
+          false,
+        );
+        expect(runtime.connectors().map((connector) => connector.enabled)).toEqual([false]);
+        expect(bundlePlugin((yield* registry.list()).plugins)?.enabled).toBe(false);
+
+        // Re-enabling restores the user's own choice rather than a plugin default.
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: true });
+        expect(
+          (yield* management.list()).skills.find((skill) => skill.name === "lab-notes"),
+        ).toMatchObject({ active: true, invocationPolicy: "explicit" });
+        expect(runtime.connectors().map((connector) => connector.enabled)).toEqual([true]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
   );
 
   it.effect("removal deletes the installed files, its connectors and its skills", () =>
@@ -754,7 +816,7 @@ describe("Scient plugin registry", () => {
         yield* registry.install({ path: source });
         runtime.patch(runtime.connectors()[0]!.connectorId, { status: "connected" });
         const [directory] = yield* installedDirectories(stateDir);
-        return NodePath.join(stateDir, "scient-plugins", directory!, "scient.plugin.json");
+        return NodePath.join(stateDir, "scient-plugins", directory!, "plugin.json");
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
       yield* Effect.promise(() => NodeFSP.appendFile(installedManifest, " "));
 
@@ -789,7 +851,7 @@ describe("Scient plugin registry", () => {
   );
 
   it.effect(
-    "needs a fresh activation when a reinstall changes skill bytes under the same version",
+    "keeps the person's choice for a package skill across updates that change its bytes",
     () =>
       Effect.gen(function* () {
         const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
@@ -802,9 +864,10 @@ describe("Scient plugin registry", () => {
           const before = (yield* management.list()).skills.find(
             (skill) => skill.name === "lab-notes",
           );
+          // A skill the person turned off stays off when the plugin updates.
           yield* management.setUserActivation({
             releaseKey: before!.releaseKey,
-            active: true,
+            active: false,
             invocationPolicy: "automatic",
           });
           yield* Effect.promise(() =>
@@ -817,6 +880,16 @@ describe("Scient plugin registry", () => {
           expect(after).toMatchObject({ origin: before!.origin, version: before!.version });
           expect(after?.releaseKey).not.toBe(before!.releaseKey);
           expect(after?.active).toBe(false);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(source, "plugin.json"),
+              bundleFiles({ version: "1.1.0" })["plugin.json"]!,
+            ),
+          );
+          yield* registry.install({ path: source });
+          expect(
+            (yield* management.list()).skills.find((skill) => skill.name === "lab-notes"),
+          ).toMatchObject({ origin: "addon:acme.lab@1.1.0", active: false });
         }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
       }),
   );
@@ -946,12 +1019,7 @@ describe("Scient plugin registry", () => {
           const [directory] = yield* installedDirectories(stateDir);
           return {
             stateDir,
-            installedManifest: NodePath.join(
-              stateDir,
-              "scient-plugins",
-              directory!,
-              "scient.plugin.json",
-            ),
+            installedManifest: NodePath.join(stateDir, "scient-plugins", directory!, "plugin.json"),
           };
         }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
 
@@ -1010,7 +1078,7 @@ describe("Scient plugin registry", () => {
       const [directory] = yield* installedDirectories(stateDir);
       yield* Effect.promise(() =>
         NodeFSP.appendFile(
-          NodePath.join(stateDir, "scient-plugins", directory!, "scient.plugin.json"),
+          NodePath.join(stateDir, "scient-plugins", directory!, "plugin.json"),
           " ",
         ),
       );
@@ -1220,6 +1288,196 @@ describe("Scient plugin registry", () => {
         expect(runtime.connectors()).toMatchObject([
           { connectorId: connector.connectorId, status: "connected", enabled: true },
         ]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+  it.effect(
+    "keeps loading a bundle installed in the earlier format, and upgrades it in place",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+        const runtime = makeConnectorRuntime();
+        // What an earlier Scient left on disk: a content-addressed copy, its record and connector.
+        const legacy = yield* writeBundle(legacyBundleFiles());
+        const digest = (yield* Effect.promise(() => snapshotBundle(legacy))).digest;
+        const legacyDirectory = `acme.lab@1.0.0-${digest.slice(7, 19)}`;
+        const connectorId = yield* runtime.shape.addFromPlugin({
+          pluginId: "acme.lab",
+          url: "https://mcp.acme.example/mcp",
+          displayName: "Acme",
+          description: undefined,
+        });
+        runtime.patch(connectorId, { status: "connected" });
+        const config = ServerConfig.layerTest(process.cwd(), baseDir).pipe(
+          Layer.provide(NodeServices.layer),
+        );
+        const stateDir = yield* stateDirectory.pipe(Effect.provide(config));
+        yield* Effect.promise(async () => {
+          await NodeFSP.cp(legacy, NodePath.join(stateDir, "scient-plugins", legacyDirectory), {
+            recursive: true,
+          });
+          await NodeFSP.writeFile(
+            NodePath.join(stateDir, PluginRegistry.SCIENT_PLUGINS_STATE_FILE),
+            JSON.stringify({
+              formatVersion: 1,
+              plugins: [
+                {
+                  pluginId: "acme.lab",
+                  version: "1.0.0",
+                  digest,
+                  directory: legacyDirectory,
+                  displayName: "Acme Lab",
+                  description: "Lab notebook guidance and the Acme MCP server.",
+                  publisher: "Acme",
+                  enabled: true,
+                  installedAt: "2026-10-21T00:00:00.000Z",
+                  connectors: [{ connectorId, url: "https://mcp.acme.example/mcp" }],
+                },
+              ],
+            }),
+          );
+        });
+        const upgrade = yield* writeBundle(bundleFiles({ version: "2.0.0" }));
+        yield* Effect.gen(function* () {
+          const registry = yield* ScientPluginRegistry;
+          const management = yield* ScientSkillManagement.ScientSkillManagement;
+          const before = yield* registry.list();
+          expect(before.diagnostics).toEqual([]);
+          expect(bundlePlugin(before.plugins)).toMatchObject({
+            version: "1.0.0",
+            connectorIds: [connectorId],
+            components: [
+              { type: "skill", name: "lab-notes" },
+              { type: "connector", name: "Acme", detail: "mcp.acme.example" },
+            ],
+          });
+          expect(bundlePlugin(before.plugins)?.agentPlugin).toBeUndefined();
+          // An earlier bundle's skills keep their off-by-default policy.
+          expect(
+            (yield* management.list()).skills.find((skill) => skill.name === "lab-notes"),
+          ).toMatchObject({ origin: "addon:acme.lab@1.0.0", defaultActive: false });
+
+          yield* registry.install({ path: upgrade });
+          const after = bundlePlugin((yield* registry.list()).plugins)!;
+          expect(after).toMatchObject({ version: "2.0.0", connectorIds: [connectorId] });
+          expect(after.agentPlugin).toMatchObject({ specVersion: "1.1.0", hasSkills: true });
+          // The hosted server is the same, so its connector and sign-in carry over.
+          expect(runtime.connectors()).toMatchObject([{ connectorId, status: "connected" }]);
+          expect(yield* installedDirectories(stateDir)).toEqual(["acme.lab"]);
+        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      }),
+  );
+
+  it.effect(
+    "runs stdio servers from the installed copy with a PLUGIN_DATA kept across updates",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+        const runtime = makeConnectorRuntime();
+        const files = (description: string) => ({
+          ...bundleFiles({ connectors: [], description }),
+          "bin/server": "#!/bin/sh\n",
+          "mcp.json": JSON.stringify({
+            $schema: `${AGENT_PLUGINS}/mcp.schema.json`,
+            mcpServers: {
+              notebook: {
+                type: "stdio",
+                command: "./bin/server",
+                args: ["--db", "${PLUGIN_DATA}/notes.db"],
+                env: { MODE: "lab" },
+              },
+            },
+          }),
+        });
+        const first = yield* writeBundle(files("First."));
+        const second = yield* writeBundle(files("Second."));
+        yield* Effect.gen(function* () {
+          const registry = yield* ScientPluginRegistry;
+          const stateDir = yield* stateDirectory;
+          const root = NodePath.join(stateDir, "scient-plugins", "acme.lab");
+          const data = NodePath.join(
+            stateDir,
+            PluginRegistry.SCIENT_PLUGIN_DATA_DIRECTORY,
+            "acme.lab",
+          );
+          yield* registry.install({ path: first });
+          expect(runtime.addedInputs()).toEqual([
+            {
+              pluginId: "acme.lab",
+              displayName: "notebook",
+              description: "From the Acme Lab plugin.",
+              program: {
+                command: NodePath.join(root, "bin", "server"),
+                args: ["--db", `${data}/notes.db`],
+                env: { MODE: "lab", PLUGIN_ROOT: root, PLUGIN_DATA: data },
+                cwd: root,
+              },
+            },
+          ]);
+          expect(bundlePlugin((yield* registry.list()).plugins)?.components).toContainEqual({
+            type: "connector",
+            name: "notebook",
+            detail: "./bin/server",
+          });
+          yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(data, "notes.db"), "kept"));
+
+          // An update keeps the data and the unchanged server's connector.
+          const [connector] = runtime.connectors();
+          yield* registry.install({ path: second });
+          expect(runtime.connectors().map((item) => item.connectorId)).toEqual([
+            connector!.connectorId,
+          ]);
+          expect(
+            yield* Effect.promise(() => NodeFSP.readFile(NodePath.join(data, "notes.db"), "utf8")),
+          ).toBe("kept");
+
+          // Removal takes the data with it.
+          yield* registry.remove({ pluginId: "acme.lab" });
+          expect(
+            yield* Effect.promise(() =>
+              NodeFSP.stat(data).then(
+                () => true,
+                () => false,
+              ),
+            ),
+          ).toBe(false);
+        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      }),
+  );
+
+  it.effect("publishes enabled packages for routing, with their hooks, connectors and skills", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const source = yield* writeBundle({
+        ...bundleFiles(),
+        "hooks.json": JSON.stringify({
+          $schema: `${AGENT_PLUGINS}/hooks.schema.json`,
+          hooks: { SessionStart: [{ command: "./bin/start" }] },
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        const routing = yield* AgentPluginRouting.AgentPluginRouting;
+        const stateDir = yield* stateDirectory;
+        yield* registry.install({ path: source });
+        expect(yield* routing.active).toEqual([
+          {
+            pluginId: "acme.lab",
+            specVersion: "1.1.0",
+            root: NodePath.join(stateDir, "scient-plugins", "acme.lab"),
+            hasSkills: true,
+            hasServers: true,
+            hookEvents: ["SessionStart"],
+            connectorIds: runtime.connectors().map((connector) => connector.connectorId),
+            skillNames: ["lab-notes"],
+          },
+        ]);
+        expect(bundlePlugin((yield* registry.list()).plugins)?.agentPlugin?.hookEvents).toEqual([
+          "SessionStart",
+        ]);
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
+        expect(yield* routing.active).toEqual([]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

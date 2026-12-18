@@ -62,6 +62,7 @@ import {
   type ConnectorForwardRequest,
   type ConnectorForwardResponse,
   type ConnectorRuntimeShape,
+  type PluginProgram,
   type EligibleConnector,
 } from "../ExtensionsServices.ts";
 import { PluginConnectorEligibility } from "../plugins/PluginConnectorEligibility.ts";
@@ -2567,6 +2568,57 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     } satisfies ConnectorAddResult;
   });
 
+  /**
+   * A plugin's stdio server becomes a local connector the plugin owns: a folder with its launch,
+   * then the record. Like the plugin's hosted servers it is for every project.
+   */
+  const addPluginProgram = Effect.fn("ConnectorRuntime.addPluginProgram")(function* (
+    input: {
+      readonly pluginId: string;
+      readonly displayName: string;
+      readonly description: string | undefined;
+    },
+    program: PluginProgram,
+  ) {
+    if ((yield* store.read).connectors.length >= MAX_CONNECTORS) {
+      return yield* extensionsError(
+        "limit-reached",
+        `Scient supports at most ${MAX_CONNECTORS} connected services.`,
+      );
+    }
+    const connectorId = yield* newConnectorId;
+    const prepared = yield* localConnectors.prepare(
+      connectorId,
+      {
+        type: "plugin-program",
+        name: input.displayName,
+        description: input.description,
+        program,
+      },
+      input.displayName,
+    );
+    const createdAt = yield* isoNow;
+    const description = input.description?.trim() || prepared.description;
+    yield* commitNewRecord({
+      connectorId,
+      serverName: prepared.displayName,
+      displayName: prepared.displayName,
+      ...(description ? { description } : {}),
+      url: `scient-local:${connectorId}`,
+      source: { type: "plugin", pluginId: input.pluginId },
+      auth: { type: "none" },
+      status: "connected",
+      enabled: true,
+      authRevision: 0,
+      availability: { type: "all-projects" },
+      createdAt,
+      updatedAt: createdAt,
+      local: { ...prepared.local, changedBy: "you" },
+    }).pipe(Effect.tapError(() => prepared.cleanup));
+    yield* publishChange;
+    return connectorId;
+  });
+
   const add: ConnectorRuntimeShape["add"] = Effect.fn("ConnectorRuntime.add")(function* (input) {
     const target = input.target;
     // Checked first, so a project-only connector is never made for every project.
@@ -4368,6 +4420,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     changes: Stream.fromPubSub(changes),
     add,
     addFromPlugin: Effect.fn("ConnectorRuntime.addFromPlugin")(function* (input) {
+      if (input.program !== undefined) return yield* addPluginProgram(input, input.program);
       const url = yield* checkUrl(input.url, STRICT_EGRESS_POLICY);
       const existing = (yield* store.read).connectors.find(
         (record) =>

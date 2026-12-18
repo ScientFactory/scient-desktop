@@ -34,6 +34,8 @@ import {
   type EligibleConnector,
   ExtensionDeliveryReceipts,
 } from "./ExtensionsServices.ts";
+import * as AgentPluginRouting from "./plugins/AgentPluginRouting.ts";
+import { NO_AGENT_PLUGIN_ROUTING } from "./plugins/AgentPluginRouting.ts";
 
 export interface SkippedConnector extends EligibleConnector {
   readonly reason: ExtensionDeliverySkipReason;
@@ -189,21 +191,39 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(runtime)) return NO_CONNECTORS;
     const projectId = yield* input.projectId;
     if (projectId === null) return NO_CONNECTORS;
-    const stored = yield* runtime.value.resolveDelivery({
+    const resolved = yield* runtime.value.resolveDelivery({
       projectId,
       providerInstanceId: input.providerInstanceId,
     });
+    const support: ConnectorTransportSupport = input.mcpInjection
+      ? connectorTransportSupport(input.driver)
+      : { status: "unsupported", reason: "This session has no Scient MCP channel." };
+    // Read once, and only when something can be delivered.
+    const provider = yield* Effect.cached(input.provider);
+    // A plugin the agent has itself (its own copy, or the whole package loaded) is not sent twice.
+    const { withheldConnectorIds } =
+      support.status === "unsupported" || resolved.eligible.length === 0
+        ? NO_AGENT_PLUGIN_ROUTING
+        : yield* AgentPluginRouting.planForLazy(provider);
+    const stored: ConnectorDeliveryResolution = {
+      eligible: resolved.eligible.filter(
+        (connector) => !withheldConnectorIds.has(connector.connectorId),
+      ),
+      skipped: [
+        ...resolved.skipped,
+        ...resolved.eligible
+          .filter((connector) => withheldConnectorIds.has(connector.connectorId))
+          .map((connector) => ({ ...connector, reason: "plugin-in-agent" as const })),
+      ],
+    };
     const resolution: ConnectorDeliveryResolution =
       input.pluginKeyHttp === undefined
         ? stored
         : { ...stored, eligible: [...stored.eligible, ...input.pluginKeyHttp.connectors] };
-    const support: ConnectorTransportSupport = input.mcpInjection
-      ? connectorTransportSupport(input.driver)
-      : { status: "unsupported", reason: "This session has no Scient MCP channel." };
     const nativeServers =
       support.status === "unsupported" || resolution.eligible.length === 0
         ? undefined
-        : (yield* input.provider)?.mcpServers;
+        : (yield* provider)?.mcpServers;
     const replaced = new Set(Object.values(input.pluginKeyHttp?.serverNames ?? {}));
     const settingsDelivery = SETTINGS_SERVER_DELIVERY[input.driver];
     const settingsServers =

@@ -35,6 +35,11 @@ export interface AddonSkillContribution {
   readonly addonId: string;
   readonly addonVersion: string;
   readonly releases: ReadonlyArray<SkillRelease>;
+  /**
+   * The person added this add-on as a plugin package, so its skills start on like a personal
+   * skill's. Legacy `scient.plugin.json` bundles keep their skills off until turned on.
+   */
+  readonly activeByDefault?: boolean;
 }
 
 export interface AddonSkillRejection {
@@ -74,17 +79,18 @@ export interface ScientSkillRegistryShape {
 const makeView = (
   catalog: SkillCatalog,
   defaultActiveById: ReadonlyMap<string, boolean>,
+  activeAddonOrigins: ReadonlySet<string> = new Set(),
 ): ScientSkillCatalogView => {
   const byReleaseKey = catalogByReleaseKey(catalog);
   return {
     catalog,
     resolveReleaseKey: (releaseKey) => byReleaseKey.get(releaseKey),
-    // Shipping defaults are Scient-owned; an add-on can never be active by default. A personal
-    // skill was added on purpose, by the user or for them, so it starts on.
+    // Shipping defaults are Scient-owned; a legacy add-on bundle is never active by default. A
+    // personal skill or a plugin package's skill was added on purpose, so it starts on.
     defaultActive: (release) =>
       release.origin === "scient"
         ? (defaultActiveById.get(release.id) ?? false)
-        : release.origin === "personal",
+        : release.origin === "personal" || activeAddonOrigins.has(release.origin),
   };
 };
 
@@ -94,6 +100,7 @@ const makeRegistry = (
 ): ScientSkillRegistryShape => {
   let view = makeView(base, defaultActiveById);
   let addonReleases: ReadonlyArray<SkillRelease> = [];
+  let activeAddonOrigins: ReadonlySet<string> = new Set();
   // Every personal skill on disk; which are published depends on the current add-ons.
   let personalCandidates: ReadonlyArray<SkillRelease> = [];
   let personalRejections: ReadonlyArray<PersonalSkillRejection> = [];
@@ -131,6 +138,7 @@ const makeRegistry = (
     view = makeView(
       Object.freeze({ releases: Object.freeze(releases), diagnostics: base.diagnostics }),
       defaultActiveById,
+      activeAddonOrigins,
     );
   };
 
@@ -140,6 +148,7 @@ const makeRegistry = (
       const takenIds = new Set(base.releases.map((release) => release.id));
       const takenNames = new Set(base.releases.map((release) => release.name.toLowerCase()));
       const accepted: Array<{ readonly source: string; readonly release: SkillRelease }> = [];
+      const activeOrigins = new Set<string>();
       for (const contribution of [...contributions].sort((left, right) =>
         compareStrings(left.addonId, right.addonId),
       )) {
@@ -148,6 +157,7 @@ const makeRegistry = (
           addonId: contribution.addonId,
           addonVersion: contribution.addonVersion,
         });
+        if (contribution.activeByDefault === true) activeOrigins.add(origin);
         for (const release of contribution.releases) {
           const reject = (message: string) =>
             rejections.push({ addonId: contribution.addonId, skillId: release.id, message });
@@ -169,6 +179,7 @@ const makeRegistry = (
         }
       }
       addonReleases = createSkillCatalog(accepted).releases;
+      activeAddonOrigins = activeOrigins;
       publish();
       return rejections;
     });

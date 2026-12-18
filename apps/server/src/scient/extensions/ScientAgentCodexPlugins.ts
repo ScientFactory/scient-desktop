@@ -7,6 +7,7 @@ import { isCodexRemoteCatalogPlugin, type ProviderInstanceId } from "@t3tools/co
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";
+import * as AgentPluginRouting from "./plugins/AgentPluginRouting.ts";
 
 /** Codex answers from its last listing in moments; a first listing starts its app-server. */
 const LISTING_TIMEOUT = "10 seconds";
@@ -60,4 +61,20 @@ export const scientAgentCodexRemotePlugins = Effect.fn("ScientAgentCodexPlugins.
     { concurrency: "unbounded" },
   );
   return [...new Set(lists.flat())].toSorted();
+});
+
+/**
+ * The Agent Plugins packages in Scient's layer that Scient Agent `instanceId` loads itself
+ * (`--plugin-dir`): their skills, MCP servers and hooks then run in the agent, and Scient's layer
+ * leaves them out of its session. None for another agent.
+ */
+export const scientAgentPluginDirs = Effect.fn("ScientAgentCodexPlugins.pluginDirs")(function* (
+  providers: ProviderRegistryShape,
+  instanceId: ProviderInstanceId,
+) {
+  const agent = (yield* providers.getProviders).find(
+    (provider) => provider.instanceId === instanceId,
+  );
+  if (agent?.driver !== "scient") return [];
+  return (yield* AgentPluginRouting.planFor(agent)).pluginDirs;
 });

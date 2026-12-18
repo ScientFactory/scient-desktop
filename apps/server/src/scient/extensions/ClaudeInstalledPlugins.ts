@@ -31,6 +31,30 @@ const decodeSourceSetting = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ value: Schema.Array(Schema.String) })),
 );
 
+const decodeHooks = Schema.decodeUnknownEffect(
+  Schema.Struct({ hooks: Schema.Record(Schema.String, Schema.Unknown) }),
+);
+
+/**
+ * The hook events a plugin folder declares (`hooks/hooks.json`, or an Agent Plugins package's
+ * `hooks.json`), so Scient can say which agents run them. Unreadable files declare none.
+ */
+export const pluginHookEvents = Effect.fn("pluginHookEvents")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const events = new Set<string>();
+  for (const file of [path.join(root, "hooks", "hooks.json"), path.join(root, "hooks.json")]) {
+    if (!(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false)))) continue;
+    const declared = yield* readPluginJson(file).pipe(
+      Effect.flatMap(decodeHooks),
+      Effect.map((value) => Object.keys(value.hooks)),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+    for (const event of declared) if (event.trim() !== "") events.add(event.trim());
+  }
+  return [...events].slice(0, 50);
+});
+
 export const readClaudeInstalledPlugins = Effect.fn("readClaudeInstalledPlugins")(function* (
   home: string,
   cwd?: string,
@@ -88,6 +112,7 @@ export const readClaudeInstalledPlugins = Effect.fn("readClaudeInstalledPlugins"
           : canonicalCwd;
         if (overrides[name] !== true && projectPath !== projectRoot) continue;
       }
+      const hookEvents = yield* pluginHookEvents(entry.installPath);
       plugins.push({
         id: `claude:${entry.scope}:${name}:${index}`,
         name,
@@ -99,6 +124,7 @@ export const readClaudeInstalledPlugins = Effect.fn("readClaudeInstalledPlugins"
         source: "local",
         sourceLabel: "Claude Code's plugins",
         ...(entry.version ? { version: entry.version } : {}),
+        ...(hookEvents.length ? { hookEvents } : {}),
         ...(name.includes("@") ? { marketplace: name.slice(name.lastIndexOf("@") + 1) } : {}),
       });
     }

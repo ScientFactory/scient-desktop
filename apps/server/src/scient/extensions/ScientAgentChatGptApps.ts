@@ -18,6 +18,7 @@ import {
 } from "../../provider/omp/OmpExecutableGate.ts";
 import {
   SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV,
+  scientAgentAgentPlugins,
   scientAgentEnableSources,
   scientAgentHostCommands,
   scientAgentHostEnvironment,
@@ -112,6 +113,7 @@ const runtimeInfo = Effect.fn("scientAgentRuntimeInfo")(function* (
     scientAgentEnableSources(info).includes("codex-plugins");
   return {
     resolved,
+    agentPlugins: runtime === undefined ? undefined : scientAgentAgentPlugins(info),
     runsApps: runtime !== undefined && scientAgentHostCommands(info).includes("apps"),
     codexPlugins,
     codexRemotePlugins:
@@ -125,6 +127,11 @@ const DisabledSources = Schema.decodeUnknownOption(
 );
 
 export interface ScientAgentCapabilities {
+  /** What it loads from `--plugin-dir`; absent when the build could not be identified. */
+  readonly agentPlugins?: {
+    readonly versions: ReadonlyArray<string>;
+    readonly components: ReadonlyArray<string>;
+  };
   readonly runsApps: boolean;
   readonly codexPlugins: boolean;
   /** It also loads the Codex plugins from OpenAI's online catalogs that Scient lists for it. */
@@ -138,12 +145,11 @@ export interface ScientAgentCapabilities {
  */
 export const scientAgentCapabilities = Effect.fn("scientAgentCapabilities")(
   function* (executable: string, env: NodeJS.ProcessEnv, cwd: string) {
-    const { resolved, runsApps, codexPlugins, codexRemotePlugins } = yield* runtimeInfo(
-      executable,
-      env,
-      cwd,
-    );
-    if (!codexPlugins) return { runsApps, codexPlugins: false, codexRemotePlugins: false };
+    const { resolved, agentPlugins, runsApps, codexPlugins, codexRemotePlugins } =
+      yield* runtimeInfo(executable, env, cwd);
+    const known = agentPlugins === undefined ? {} : { agentPlugins };
+    if (!codexPlugins)
+      return { ...known, runsApps, codexPlugins: false, codexRemotePlugins: false };
     const disabled = yield* runProviderPluginCommand(resolved, env, cwd, [
       "config",
       "get",
@@ -158,7 +164,12 @@ export const scientAgentCapabilities = Effect.fn("scientAgentCapabilities")(
     );
     if (sources._tag === "None") return undefined;
     const enabled = !sources.value.value.includes("codex-plugins");
-    return { runsApps, codexPlugins: enabled, codexRemotePlugins: enabled && codexRemotePlugins };
+    return {
+      ...known,
+      runsApps,
+      codexPlugins: enabled,
+      codexRemotePlugins: enabled && codexRemotePlugins,
+    };
   },
   Effect.scoped,
   Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.undefined }),
