@@ -5,6 +5,7 @@ const inputTypes = new Set([
   "wheel",
   "text",
   "composition",
+  "dialogEdit",
   "selectMenu",
   "resize",
   "dialog",

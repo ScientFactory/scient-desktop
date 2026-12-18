@@ -3000,9 +3000,21 @@ const make = Effect.gen(function* () {
     tab === undefined
       ? readStatusWithTitle(tab, agentSessionId)
       : statusOffPrivateHistory(
-          [...tabs.values()].filter((candidate) => candidate.threadId === tab.threadId),
+          [...tabs.values()]
+            .filter((candidate) => candidate.threadId === tab.threadId)
+            .map(withGuestPage),
           () => readStatusWithTitle(tab, agentSessionId),
         );
+  // A page another device typed into can echo it in its title or a dialog: as private, until left.
+  const withGuestPage = (tab: ServerTab) => ({
+    tabId: tab.tabId,
+    page: tab.page,
+    cdp: tab.cdp,
+    get closing() {
+      return tab.closing;
+    },
+    privateSignIn: () => tab.guestDocument || tab.privateSignIn?.() === true,
+  });
 
   const readStatusWithTitle = async (
     // SCIENT-FORK:END
@@ -3630,8 +3642,10 @@ const make = Effect.gen(function* () {
   const leavesPage = (request: PreviewAutomationRequest) =>
     request.operation === "close" ||
     request.operation === "recordingStop" ||
-    ((request.operation === "navigate" || request.operation === "open") &&
-      asRecord(request.input)?.url !== undefined);
+    (request.operation === "navigate" &&
+      (asRecord(request.input)?.url !== undefined ||
+        asRecord(request.input)?.target !== undefined)) ||
+    (request.operation === "open" && asRecord(request.input)?.url !== undefined);
   /** Dialogs the person left open whose text an agent was already shown. */
   const shownDialogs = new WeakSet<PendingDialog>();
   const onlyReads = (request: PreviewAutomationRequest) =>
@@ -3645,11 +3659,12 @@ const make = Effect.gen(function* () {
   // An agent leaves a page another device typed into without reading it first, which it can't.
   const leavesGuestPage = (tab: ServerTab, request: PreviewAutomationRequest) =>
     tab.guestDocument && !tab.privateSignIn?.() && leavesPage(request);
-  /** Work that needs no fresh look first: Scient's own, leaving a guest page, a pending dialog. */
+  // An HTTP sign-in the person left stays theirs: an agent can't give its credentials anyway.
+  const answersPageDialog = (tab: ServerTab, request: PreviewAutomationRequest) =>
+    request.operation === "dialog" && tab.dialog !== null && tab.dialog.type !== "auth";
+  /** Work that needs no fresh look first: Scient's own, leaving a guest page, a page dialog. */
   const needsNoLook = (tab: ServerTab, request: PreviewAutomationRequest) =>
-    scientOwnWork(request) ||
-    leavesGuestPage(tab, request) ||
-    (request.operation === "dialog" && tab.dialog !== null);
+    scientOwnWork(request) || leavesGuestPage(tab, request) || answersPageDialog(tab, request);
   const writeGuard = (tab: ServerTab, request: PreviewAutomationRequest) => {
     if (onlyReads(request)) return constVoid;
     const own = needsNoLook(tab, request);
@@ -3967,8 +3982,7 @@ const make = Effect.gen(function* () {
     // goes back at once; the release's drain waits for the dialog itself.
     if (
       temporary &&
-      request.operation === "dialog" &&
-      tab.dialog !== null &&
+      answersPageDialog(tab, request) &&
       tab.control.agentId === request.agentSessionId &&
       tab.human.ready &&
       !tab.fileChooser
@@ -5205,6 +5219,10 @@ const make = Effect.gen(function* () {
             } else if (message.type === "composition") {
               if (tab.temporaryViewer === viewer && typeof message.active === "boolean")
                 tab.human.composition(message.active);
+            } else if (message.type === "dialogEdit") {
+              // The person types a dialog's answer in the viewer, not the page: still busy.
+              if (tab.temporaryViewer === viewer && tab.dialog)
+                tab.human.typing({ editable: true });
               // SCIENT-FORK:END
             } else if (
               message.type === "dialog" &&

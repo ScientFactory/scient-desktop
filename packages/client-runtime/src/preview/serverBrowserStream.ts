@@ -81,6 +81,8 @@ export type PreviewStreamInput =
   // SCIENT-FORK:START — Carry the observed generation with an implicit gesture.
   | { readonly type: "takeControl"; readonly temporary: true; readonly generation: number }
   | { readonly type: "composition"; readonly active: boolean }
+  /** The person is typing a dialog's answer; its text stays in the viewer until they send it. */
+  | { readonly type: "dialogEdit" }
   // SCIENT-FORK:END
   | { readonly type: "releaseControl" }
   | {

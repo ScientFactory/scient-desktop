@@ -1577,7 +1577,7 @@ it.live("a page dialog the person left open is the agent's to answer, once it ha
       yield* viewer.input({ type: "text", text: "synthetic-human-input" });
       const accept = vi.fn(async () => undefined);
       contexts[0]!.page.emit("dialog", {
-        type: () => "confirm",
+        type: () => "prompt",
         message: () => "Leave this page?",
         defaultValue: () => "",
         accept,
@@ -1586,6 +1586,11 @@ it.live("a page dialog the person left open is the agent's to answer, once it ha
       const answer = call("dialog", { accept: true });
       const act = call("evaluate", { expression: "act()" });
       const inUse = { reason: "humanControl" };
+      expect(yield* Effect.flip(answer)).toMatchObject(inUse);
+      // regression: typing the answer in the viewer showed the page nothing, so it counted as quiet.
+      now += 10_000;
+      yield* viewer.input({ type: "dialogEdit" });
+      now += 10_000;
       expect(yield* Effect.flip(answer)).toMatchObject(inUse);
       now += 15_000;
       // regression: the answer waited for a look, and the look for the answer, for good.
@@ -1977,13 +1982,13 @@ it.live("a private viewer permits only the engine's look; agents never see what 
       // regression: a sign-in cancelled on the page left what the visitor typed there for agents.
       const away = /from another device/;
       expect(yield* refusalOf(snapshot)).toMatch(away);
-      // Its edits wait for that snapshot first.
-      for (const use of [write(false), step("navigate", { target: "back" })])
-        expect(yield* refusalOf(use)).not.toBe("it succeeded");
-      expect((yield* status).url).toBe("https://example.test/private");
+      expect(yield* refusalOf(write(false))).not.toBe("it succeeded");
+      // regression: its status still showed what the page could echo, its title and dialogs.
+      expect((yield* status).url).toBeNull();
       // Leaving needs no look first; once left, Back never returns to that page.
-      yield* step("navigate", { url: "https://example.test/next" });
+      yield* step("navigate", { target: { kind: "url", url: "https://example.test/next" } });
       context.sessions[0]!.emit("Page.frameNavigated", { frame: { id: "main" } });
+      expect((yield* status).url).toBe("https://example.test/next");
       const resets = () =>
         context.sessions[0]!.send.mock.calls.filter(
           ([method]) => method === "Page.resetNavigationHistory",

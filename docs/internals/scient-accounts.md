@@ -868,7 +868,9 @@ A sign-in still joins an agent's tab while the person's streamed view holds it
 (its join only observes), and types once they pause. A page dialog the person
 left open is the agent's to answer once they pause: the first answer is refused
 with the dialog's kind and text, the next goes through, and anything else still
-needs a fresh snapshot.
+needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
+page, so the viewer sends a content-free `dialogEdit` that keeps them busy. An
+HTTP sign-in dialog stays the person's.
 
 **Take over** on an agent's tab is the same pause started by a button: it ends by
 the same quiet period, when the person leaves, or with **Hand back**. A streamed
@@ -1019,7 +1021,8 @@ holds for the page the person typed into until it loads another one, because
 they can finish on this computer after the link ends. Until then agents can only
 leave that page (`offGuestPage`): a new address, close or stopping a recording.
 Reading or using it, Back included, is refused with a message to open the page
-again, and leaving needs no fresh look first. Once the tab leaves it, the browser
+again, and leaving needs no fresh look first. Its status shows no address, title
+or dialog text meanwhile, since the page can echo what was typed. Once the tab leaves it, the browser
 drops the tab's history (`Page.resetNavigationHistory`), so Back can't bring the
 typed text back for anyone. A link lasts three
 minutes (`LINK_MS`) even when its card waits longer.

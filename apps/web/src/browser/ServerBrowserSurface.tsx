@@ -1258,7 +1258,11 @@ export function ServerBrowserSurface(props: {
                   <Input
                     aria-label={gt`Dialog response`}
                     value={promptText}
-                    onChange={(event) => setPromptText(event.target.value)}
+                    onChange={(event) => {
+                      setPromptText(event.target.value);
+                      // SCIENT-FORK: the server can't see this typing; it keeps the agent waiting.
+                      send({ type: "dialogEdit" });
+                    }}
                   />
                 ) : null}
                 {control.dialog.type === "auth" ? (
@@ -1270,7 +1274,11 @@ export function ServerBrowserSurface(props: {
                       placeholder={gt`Username`}
                       autoComplete="off"
                       value={promptText}
-                      onChange={(event) => setPromptText(event.target.value)}
+                      onChange={(event) => {
+                        setPromptText(event.target.value);
+                        // SCIENT-FORK: the server can't see this typing; it keeps the agent waiting.
+                        send({ type: "dialogEdit" });
+                      }}
                     />
                     <Input
                       aria-label={gt`Password`}
@@ -1278,7 +1286,11 @@ export function ServerBrowserSurface(props: {
                       type="password"
                       autoComplete="off"
                       value={password}
-                      onChange={(event) => setPassword(event.target.value)}
+                      onChange={(event) => {
+                        setPassword(event.target.value);
+                        // SCIENT-FORK: the server can't see this typing; it keeps the agent waiting.
+                        send({ type: "dialogEdit" });
+                      }}
                     />
                   </>
                 ) : null}
