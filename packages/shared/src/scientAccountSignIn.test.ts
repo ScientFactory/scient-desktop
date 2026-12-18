@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 import {
   attemptKeys,
   hasSavedSignIn,
+  hujiTabLogin,
   automaticSignInBlocks,
   type AutomaticSignInCaller,
   refusalCounts,
@@ -303,5 +304,63 @@ describe("the one rule for automatic sign-ins", () => {
         siteBudget: "site-failed",
       }),
     ).toEqual(["limited", "one-session", "renewal-off", "site-failed"]);
+  });
+});
+
+describe("HUJI in every profile", () => {
+  const at = "2026-12-18T00:00:00.000Z";
+  const field = { source: { type: "scient" as const } };
+  const huji = {
+    sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+    institution: { name: "HUJI", domain: "huji.ac.il", entityId: "https://idp.cc.huji.ac.il/e" },
+  };
+  // The university connected in Main, with its proven code setup and no password.
+  const connected = {
+    ...row("uni", { ...huji, profileId: "default", username: "ada@mail.huji.ac.il", hujiOtp: 60 }),
+    secrets: { hujiId: field, hujiPin: field, hujiKey: { ...field, verifiedAt: at } },
+  } as unknown as AccountSummary;
+  // Another profile's older copy from HUJI's page: a password row, no code setup.
+  const older = row("older", {
+    sites: ["https://idp.cc.huji.ac.il"],
+    profileId: "lab",
+    username: "ada@mail.huji.ac.il",
+  });
+  const page = "https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login?AuthState=x";
+  const names = (rows: ReadonlyArray<AccountSummary>) =>
+    rows.map((row) => row.accountId.slice(4).replace(/_+$/, ""));
+
+  it("signs a tab in any profile in with the connection's proven codes", () => {
+    const rows = [connected, older];
+    for (const profileId of ["default", "lab", "fresh"])
+      expect(hujiTabLogin(rows, profileId)).toEqual({ account: connected, signsIn: true });
+    // HUJI's page offers only the code login, wherever it was saved; Moodle has no password tab.
+    expect(names(signInsForPage(rows, page, "lab"))).toEqual(["uni"]);
+    expect(names(signInsForTab(rows, page, "lab"))).toEqual(["uni"]);
+    // Off HUJI's sign-in, each profile keeps its own.
+    expect(names(signInsForPage(rows, "https://idp.example.org/login", "lab"))).toEqual([]);
+  });
+
+  it("fills only the ID without proven codes, and never mixes two people's", () => {
+    const unproven = {
+      ...connected,
+      secrets: { hujiId: field, hujiPin: field, hujiKey: field },
+    } as unknown as AccountSummary;
+    expect(hujiTabLogin([unproven, older], "lab")).toEqual({ account: unproven, signsIn: false });
+    const refused = {
+      ...connected,
+      secrets: { ...connected.secrets, hujiKey: { ...field, verifiedAt: at, refusedAt: at } },
+    } as unknown as AccountSummary;
+    expect(hujiTabLogin([refused], "lab")?.signsIn).toBe(false);
+    // Someone else's university login in another profile: this profile's own comes first.
+    const theirs = {
+      ...connected,
+      accountId: id("theirs"),
+      details: { ...connected.details, profileId: "lab", username: "bo@mail.huji.ac.il" },
+    } as unknown as AccountSummary;
+    expect(hujiTabLogin([connected, theirs], "lab")?.account).toBe(theirs);
+    expect(hujiTabLogin([connected, theirs], "default")?.account).toBe(connected);
+    expect(hujiTabLogin([connected, theirs], "fresh")).toBeUndefined();
+    // A password row that isn't the university's is no HUJI login.
+    expect(hujiTabLogin([older], "lab")).toBeUndefined();
   });
 });

@@ -46,6 +46,8 @@ export function installSignInCapture(
     if (!checked && !form.noValidate && !form.checkValidity()) return;
     const inputs = Array.from(form.querySelectorAll("input"));
     const fields = collectLoginFields(inputs);
+    // A national ID is never a username or password to keep, even for a later step's login.
+    if (fields.hujiStep) return;
     const password = fields.inputs[fields.password]?.value ?? "";
     const username = fields.inputs[fields.username]?.value ?? "";
     const newPassword = loginFieldsKit.newPasswordBoxes(inputs)[0]?.value ?? "";

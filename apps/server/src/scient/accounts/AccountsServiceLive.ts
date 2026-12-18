@@ -9438,13 +9438,17 @@ export const layer = Layer.effect(
               ? Effect.succeed({ account, details })
               : fail("denied", "The page does not match this account's sites.");
           });
-          yield* locked(matching);
-          const { values, version } = yield* readOutside(accountId, ["password", "totp"]);
+          const found = yield* locked(matching);
+          // HUJI's ID tabs take the saved national ID, never a password, beside the email.
+          const hujiPage =
+            hujiAccount(found.details) && URL.parse(origin)?.origin === "https://idp.cc.huji.ac.il";
+          const fields = hujiPage ? ["password", "totp", "hujiId"] : ["password", "totp"];
+          const { values, version } = yield* readOutside(accountId, fields);
           return yield* locked(
             Effect.gen(function* () {
               const { account, details } = yield* matching;
               // The username and the values filled must be of one version of the row.
-              if (valuesVersion(account, ["password", "totp"]) !== version)
+              if (valuesVersion(account, fields) !== version)
                 return yield* fail("conflict", "The account changed meanwhile. Try again.");
               let otp: string | undefined;
               if (values.totp) {
@@ -9516,10 +9520,20 @@ export const layer = Layer.effect(
                 attempt !== undefined &&
                 ref !== undefined &&
                 (yield* grantSubmit(account, ref, new URL(origin).origin, attempt));
+              // As Scient's own HUJI sign-in reads it: the saved ID, else a username that is one.
+              const hujiId = !hujiPage
+                ? undefined
+                : values.hujiId
+                  ? Redacted.value(values.hujiId)
+                  : account.summary.secrets.hujiId === undefined &&
+                      /^\d{9}$/.test(details.username ?? "")
+                    ? details.username
+                    : undefined;
               return {
                 ...(details.username === undefined ? {} : { username: details.username }),
                 ...(values.password ? { password: Redacted.value(values.password) } : {}),
                 ...(otp ? { otp } : {}),
+                ...(hujiId ? { hujiId } : {}),
                 ...(attempt === undefined ? {} : { attempt }),
                 ...(submit ? { submit: true as const } : {}),
               };

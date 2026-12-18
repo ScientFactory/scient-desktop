@@ -2438,6 +2438,25 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues
   that login's waiting papers. Opening the menu only looks.
+- **HUJI in the person's own tab**: HUJI's sign-in (`idp.cc.huji.ac.il/simplesaml/module.php/hujicc/`)
+  shows the tabs each service allows. Moodle offers only **With temporary code** (`hujicc-tz9`, the
+  ID masked as a password, beside `hujicc-sms-email`) and **With OTP** (`hujicc-otp-username`, then
+  `hujicc-otp-password` for the PIN and code). Other services may add a password tab
+  (`hujicc-username`, `hujicc-password-input`), which fills and captures like any site.
+  `collectLoginFields` reports the ID box as the username box and the email beside it as the
+  second box, never as a password, with `hujiStep` (`sms` or `otp`). It never reports the PIN-and-code
+  box. Capture skips these tabs, so an ID is never saved or carried as a login. Scient's own sign-in
+  passes `skipHujiIdBoxes` and reads these forms by id, so it never sends a text by itself.
+  On a `hujiStep` form in a person's tab, autofill takes `hujiTabLogin` from every profile. The tab's
+  profile comes first; another profile's login only when it is the one HUJI login. A login with
+  proven codes (`hujiCodesReady`) starts `signInAsPerson` with `automatic` in that tab, as a saved
+  password known to work submits by itself. The server checks the tab and login again
+  (`hujiTabRefusal`). The engine then chooses With OTP and types the ID and combined code in the
+  tab's own profile. At most one attempt starts per tab every two minutes, and none while a
+  sign-in runs there or one is held. Otherwise `fillValues` returns `hujiId` and the tab gets the
+  ID, plus the HUJI email on the texted-code tab, for the person to send. A texted code is then
+  answered as any sign-in's code step. On HUJI's sign-in, `signInsForPage` and `signInsForTab`
+  offer only logins with a HUJI code setup, from any profile, when one exists.
   Other failures may carry a redacted form notice to the person's press only. A failed page
   left open for inspection closes on the next press only while still on the original host. A tab the web client opened for a press
   remembers the panel tab the press came from (`returnTo` on the browser surface); when it closes

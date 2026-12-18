@@ -1,14 +1,21 @@
 import {
+  ACCOUNTS_PROTOCOL_2,
   ACCOUNTS_PROTOCOL_4,
   ACCOUNTS_PROTOCOL_6,
   INCOGNITO_BROWSER_PROFILE_ID,
+  PreviewTabId,
   ThreadId,
   type AccountId,
   type DesktopLoginForm,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { automaticSignInOnHold } from "@t3tools/shared/scientAccountSignIn";
-import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import {
+  automaticSignInOnHold,
+  hujiSignInBlock,
+  hujiTabLogin,
+  loginSignIn,
+} from "@t3tools/shared/scientAccountSignIn";
+import { hujiEmail, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
@@ -23,6 +30,7 @@ import {
   automaticSignIn,
   fillableAccounts,
   fillChoice,
+  suggestedHujiEmail,
 } from "./accountsView";
 import { signInEvidence, type CookieMetadata } from "./sessionDetection";
 
@@ -72,6 +80,8 @@ const OTP_REFRESHES = 10;
 const KEEP_RETRY_MS = 1_000;
 /** A code box this soon after a sign-in form on the same site, in the same tab, is that sign-in's. */
 const SIGN_IN_EVIDENCE_MS = 5 * 60_000;
+/** A tab signs in to HUJI by itself at most this often: a page HUJI sends back waits for the person. */
+const HUJI_TAB_RETRY_MS = 2 * 60_000;
 
 /**
  * Whether a sign-in sent from `submitted` (origin and path) finished: past every login and code
@@ -175,6 +185,78 @@ export function watchAccountAutofill(
       if (!typed) return;
       last = next.value.code;
     }
+  };
+  /** When each tab last started a HUJI sign-in by itself. */
+  const hujiStarted = new Map<string, number>();
+  /**
+   * HUJI's "With temporary code" or "With OTP" tab, in the person's own tab, in any profile. With
+   * the tab's HUJI login's proven code setup, Scient signs in there itself, as for a saved password
+   * known to work: its own HUJI sign-in chooses With OTP and types the ID with the PIN and code.
+   * Otherwise the ID goes in, and on the texted-code tab the email beside it, for the person to send.
+   */
+  const fillHuji = async (form: DesktopLoginForm, tab: { threadId: string; tabId: string }) => {
+    const accounts = await snapshot();
+    if (!accounts) return;
+    const chosen = hujiTabLogin(accounts.accounts, form.profileId);
+    if (!chosen) return;
+    const { account } = chosen;
+    const nowMs = Date.now();
+    const { newest } = loginSignIn(accounts.accounts, account);
+    const login = { secrets: account.secrets, ...(newest ? { signIn: newest } : {}) };
+    // A sign-in running in the tab types there itself, and its tab switch reports the form again.
+    const since = hujiStarted.get(form.tabId);
+    if (
+      (since !== undefined && nowMs - since < HUJI_TAB_RETRY_MS) ||
+      accounts.attempts?.some(
+        (attempt) => attempt.threadId === tab.threadId && attempt.tabId === tab.tabId,
+      )
+    )
+      return;
+    if (
+      chosen.signsIn &&
+      (accounts.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2 &&
+      hujiSignInBlock(account, newest) === undefined &&
+      !automaticSignInOnHold(login, nowMs, true)
+    ) {
+      hujiStarted.set(form.tabId, nowMs);
+      const started = await runQuietly(registry, accountsState.signInAsPerson, environmentId, {
+        accountId: account.accountId,
+        threadId: ThreadId.make(tab.threadId),
+        tabId: PreviewTabId.make(tab.tabId),
+        automatic: true,
+      });
+      if (started._tag === "Success") return;
+      // Refused before anything was typed: the ID goes in instead, as without a code setup.
+      hujiStarted.delete(form.tabId);
+    }
+    const values = await runQuietly(registry, accountsState.fillValues, environmentId, {
+      accountId: account.accountId,
+      origin: form.url,
+      tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
+    });
+    if (values._tag !== "Success" || !(await stillShows(form.tabId, form.documentId, form.url)))
+      return;
+    const { hujiId } = values.value;
+    const email = hujiEmail(values.value.username)
+      ? values.value.username
+      : suggestedHujiEmail(accounts, account) || undefined;
+    // Each value goes only into the box it fits: the ID into the ID box, the email into its own.
+    const [first, second] = [hujiId, email].filter((value) => value !== undefined);
+    if (first === undefined) return;
+    const done = await bridge
+      // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- The desktop bridge's fill, not Array.fill.
+      .fill({
+        tabId: form.tabId,
+        expectedOrigin: form.url,
+        documentId: form.documentId,
+        automatic: true,
+        username: first,
+        ...(second === undefined ? {} : { otherUsername: second }),
+      })
+      .catch(() => false);
+    if (!done) return;
+    filled.set(form.tabId, { accountId: account.accountId, url: form.pageUrl ?? form.url });
+    for (const listener of listeners) listener();
   };
   /** What Scient last typed as a password in each tab, and in which document. */
   const typedIn = new Map<string, { documentId: string; password: string }>();
@@ -283,6 +365,12 @@ export function watchAccountAutofill(
         origin: form.url,
         ...(evidence ? { evidence } : {}),
       });
+      return;
+    }
+    // HUJI's ID tabs, in the person's own tab only: Scient's own sign-in runs in an agent's or a
+    // connection's tab, and reads those forms itself.
+    if (form.hujiStep) {
+      if (!agentTab && automaticSignIn(form)) await fillHuji(form, tab);
       return;
     }
     // The page reports a form once per set of login boxes, and when the user clicks into one.

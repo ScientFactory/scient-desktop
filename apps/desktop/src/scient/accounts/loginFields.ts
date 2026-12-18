@@ -414,6 +414,7 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
     ...(newPassword ? { newPassword } : {}),
     ...(code ? { code: true as const } : {}),
     ...(code && oneTimeCode ? { oneTimeCode: true as const } : {}),
+    ...(fields.hujiStep ? { hujiStep: fields.hujiStep } : {}),
   };
 }
 

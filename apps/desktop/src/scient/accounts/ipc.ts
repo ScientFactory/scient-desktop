@@ -1326,6 +1326,7 @@ const FormReport = Schema.Struct({
   offer: Schema.optional(AccountPageOffer),
   code: Schema.optional(Schema.Literal(true)),
   oneTimeCode: Schema.optional(Schema.Literal(true)),
+  hujiStep: Schema.optional(Schema.Literals(["sms", "otp"])),
   newPassword: Schema.optional(
     Schema.Struct({
       minLength: Schema.Number,

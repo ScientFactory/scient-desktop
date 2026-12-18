@@ -108,6 +108,11 @@ export interface DesktopLoginForm {
   readonly code?: true;
   /** That code box says it takes a one-time code (`autocomplete="one-time-code"`). */
   readonly oneTimeCode?: true;
+  /**
+   * HUJI's sign-in on its "With temporary code" tab (an ID and an email) or its "With OTP" tab (an
+   * ID, then the PIN and code). Its first box takes the ID; absent on older desktops.
+   */
+  readonly hujiStep?: "sms" | "otp";
 }
 
 /**

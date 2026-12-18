@@ -1,9 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Generate ephemeral synthetic values instead of credential fixtures.
 import * as NodeCrypto from "node:crypto";
 import { expect, it, vi } from "vite-plus/test";
+import { collectLoginFields } from "@t3tools/shared/scientLoginFields";
 import {
   loginFillScript,
   loginDocumentState,
+  loginFormReportScript,
   pageSecretsScript,
   signInPageStateScript,
   submitPageLookScript,
@@ -750,4 +752,89 @@ it("counts a wrapper and its HUJI reveal button once without touching a separate
   expect(look()).toBe("reveal-requested");
   look();
   expect(click).toHaveBeenCalledOnce();
+});
+
+// regression: 0.6.42 read only HUJI's password tab, which Moodle's sign-in never shows, so its ID
+// and email went unfilled; 0.6.41 had read the masked ID box as a password, then saved the ID.
+it("reads HUJI's ID as who signs in on its code tabs, never a password, and keeps nothing", () => {
+  const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+  const before = location.href;
+  happy.setURL("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login?AuthState=x");
+  // HUJI's own ids and attributes, as Moodle's sign-in shows them: the code request first.
+  document.body.innerHTML =
+    '<form id="hujicc-form-sms-request" method="post"><input type="password" inputmode="numeric" id="hujicc-tz9" name="tz9" autocomplete="username" minlength="9" maxlength="9"><input type="email" id="hujicc-sms-email" name="email" autocomplete="email"><button type="submit" id="hujicc-captcha-btn-sms-request">Send</button></form>' +
+    '<form id="hujicc-form-otp" method="post" hidden><input type="password" inputmode="numeric" id="hujicc-otp-username" name="username" autocomplete="username" pattern="[0-9]{9}"><input type="password" inputmode="numeric" id="hujicc-otp-password" name="o_password" autocomplete="off" title="OTP code"><button type="submit" id="hujicc-captcha-btn-otp">Enter</button></form>';
+  const [tz9, email, otpId, otpCode] = [...document.querySelectorAll("input")];
+  const stack = new DisposableStack();
+  for (const input of [tz9!, email!, otpId!, otpCode!])
+    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
+  stack.defer(() => {
+    document.body.replaceChildren();
+    happy.setURL(before);
+  });
+  using _page = stack;
+  const reports: Array<Record<string, unknown>> = [];
+  using _detection = {
+    [Symbol.dispose]: installLoginFormDetection(
+      () => true,
+      (form) => reports.push(form),
+    ),
+  };
+  const captured: unknown[] = [];
+  using _capture = {
+    [Symbol.dispose]: installSignInCapture(
+      () => true,
+      (value) => captured.push(value),
+    ),
+  };
+  // Synthetic values in HUJI's shapes: nine digits, and a HUJI address.
+  const id = String(NodeCrypto.randomInt(100_000_000, 1_000_000_000));
+  const address = `${NodeCrypto.randomBytes(6).toString("hex")}@mail.huji.ac.il`;
+  const options = { documentId: loginDocumentState()!.documentId, automatic: true };
+  expect(reports.at(-1)).toMatchObject({ hujiStep: "sms", hasPassword: false });
+  expect(reports.at(-1)?.boxes).toEqual([
+    { email: false, minLength: 9, maxLength: 9, pattern: "" },
+    expect.objectContaining({ email: true }),
+  ]);
+  // The ID goes only in the ID box, the address only in its own; nothing as a password.
+  const values = { username: id, otherUsername: address };
+  expect(window.eval(loginFillScript(values, location.origin, options))).toBe(true);
+  expect([tz9!.value, email!.value]).toEqual([id, address]);
+  // Sending the code request keeps neither the ID nor the address.
+  const send = new Event("submit", { bubbles: true, cancelable: true });
+  Object.defineProperty(send, "isTrusted", { value: true });
+  tz9!.form!.dispatchEvent(send);
+  expect(captured).toEqual([]);
+  // With OTP: the ID first, and the PIN-and-code box left to Scient's own HUJI sign-in.
+  tz9!.form!.hidden = true;
+  otpId!.form!.hidden = false;
+  expect(window.eval(loginFormReportScript)).toMatchObject({
+    hujiStep: "otp",
+    hasPassword: false,
+    boxes: [expect.objectContaining({ email: false, pattern: "[0-9]{9}" })],
+  });
+  expect(window.eval(loginFillScript(values, location.origin, options))).toBe(true);
+  expect([otpId!.value, otpCode!.value]).toEqual([id, ""]);
+  expect(window.eval(loginFillScript({ password: id }, location.origin))).toBe(false);
+  expect(otpCode!.value).toBe("");
+  // Scient's own sign-in reads these forms by id, and never sends a text by itself.
+  const page = collectLoginFields([...document.querySelectorAll("input")], {
+    skipHujiIdBoxes: true,
+  });
+  expect([page.username, page.password, page.otp, page.hujiStep]).toEqual([-1, -1, -1, undefined]);
+});
+
+it("fills and keeps HUJI's password tab, where a service shows one, as any site's", () => {
+  const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+  const before = location.href;
+  happy.setURL("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login?AuthState=x");
+  using f = fixture(
+    '<form method="post"><input type="text" id="hujicc-username" name="username" autocomplete="username"><input type="password" id="hujicc-password-input" name="password" autocomplete="current-password"><button type="submit">Enter</button></form>',
+  );
+  using _url = { [Symbol.dispose]: () => happy.setURL(before) };
+  const page = collectLoginFields(f.inputs);
+  expect([page.username, page.password, page.hujiStep]).toEqual([0, 1, undefined]);
+  const values = { username: "ada@mail.huji.ac.il", password: NodeCrypto.randomUUID() };
+  expect(window.eval(loginFillScript(values, location.origin))).toBe(true);
+  expect(f.inputs.map((input) => input.value)).toEqual([values.username, values.password]);
 });

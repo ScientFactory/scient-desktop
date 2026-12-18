@@ -1,9 +1,10 @@
-import type {
-  AccountSignIn,
-  AccountSignInState,
-  AccountsSnapshot,
-  AccountSummary,
-  AutomaticSignInBlock,
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  type AccountSignIn,
+  type AccountSignInState,
+  type AccountsSnapshot,
+  type AccountSummary,
+  type AutomaticSignInBlock,
 } from "@t3tools/contracts";
 import { hujiAccount, loginGroups, loginTenant, loginUserKey } from "./scientLoginIdentity.ts";
 import { anySiteMatches, siteMatchesUrl } from "./scientSiteMatch.ts";
@@ -24,7 +25,10 @@ type SignInFields = Pick<AccountSummary, "signIn"> & Partial<Pick<AccountSummary
 const activePassword = ({ secrets }: SignInFields) =>
   secrets?.hujiKey ? undefined : secrets?.password;
 
-export function hasSavedSignIn(row: AccountSummary) {
+/** Where every HUJI service signs in. Its own services may offer only codes, never a password. */
+export const HUJI_SIGN_IN_ORIGIN = "https://idp.cc.huji.ac.il";
+
+export function hasSavedSignIn(row: Pick<AccountSummary, "details" | "secrets">) {
   const { details, secrets } = row;
   if (details.kind !== "website" || !details.hujiOtp) return secrets.password !== undefined;
   return (
@@ -32,6 +36,18 @@ export function hasSavedSignIn(row: AccountSummary) {
     !!secrets.hujiPin &&
     !!secrets.hujiKey &&
     (!!secrets.hujiId || /^\d+$/.test(details.username ?? ""))
+  );
+}
+
+/** A HUJI login Scient signs in with by itself: its code setup saved and proven, and never refused. */
+export function hujiCodesReady(row: Pick<AccountSummary, "details" | "secrets">) {
+  const key = row.secrets.hujiKey;
+  return (
+    row.details.kind === "website" &&
+    row.details.hujiOtp !== undefined &&
+    hasSavedSignIn(row) &&
+    key?.verifiedAt !== undefined &&
+    key.refusedAt === undefined
   );
 }
 
@@ -350,6 +366,18 @@ export function matchingSignIns<A extends SignInRow>(
     );
 }
 
+/**
+ * On HUJI's sign-in, only the logins with HUJI's code setup, whatever profile they were saved in:
+ * a service may offer nothing but codes there, so a profile's older password copy can't sign in.
+ */
+function hujiCodesFirst<A extends SignInRow>(rows: ReadonlyArray<A>, url: string) {
+  if (parseUrl(url)?.origin !== HUJI_SIGN_IN_ORIGIN) return rows;
+  const codes = rows.filter(
+    (row) => row.details.kind === "website" && !!row.details.hujiOtp && hasSavedSignIn(row),
+  );
+  return codes.length ? codes : rows;
+}
+
 /** Of a page's rows, the profile's, else those of no profile, else another profile's sole one. */
 function forProfile<A extends SignInRow>(fitting: ReadonlyArray<A>, profileId: string) {
   const inProfile = (id: string | undefined) =>
@@ -398,10 +426,11 @@ export function signInsForPage<A extends SignInRow>(
   } = {},
 ) {
   const choices = forProfile(
-    matchingSignIns(accounts, url, profileId).filter(
-      (row) =>
-        row.secrets.password !== undefined &&
-        (expected === undefined || row.accountId === expected),
+    hujiCodesFirst(
+      matchingSignIns(accounts, url, profileId).filter(
+        (row) => hasSavedSignIn(row) && (expected === undefined || row.accountId === expected),
+      ),
+      url,
     ),
     profileId,
   ).filter(
@@ -430,14 +459,44 @@ export function signInsForTab<A extends SignInRow>(
   profileId: string,
 ) {
   return forProfile(
-    matchingSignIns(accounts, url, profileId).filter(
-      ({ details, secrets }) =>
-        details.kind === "website" &&
-        (secrets.password !== undefined ||
-          (details.username !== undefined && details.origin !== "browser-session")),
+    hujiCodesFirst(
+      matchingSignIns(accounts, url, profileId).filter(
+        (row) =>
+          row.details.kind === "website" &&
+          (hasSavedSignIn(row) ||
+            (row.details.username !== undefined && row.details.origin !== "browser-session")),
+      ),
+      url,
     ),
     profileId,
   );
+}
+
+/**
+ * The HUJI login for the person's own tab on HUJI's ID tabs, from any profile: one Scient signs in
+ * with by itself (`signsIn`), else one whose ID it fills. The tab's profile comes first; another's
+ * only when it is one login (its copies included), so two people's sign-ins never mix.
+ */
+export function hujiTabLogin(rows: ReadonlyArray<AccountSummary>, profileId: string) {
+  const keyOf = attemptKeys(rows);
+  const huji = matchingSignIns(
+    rows.filter(({ details }) => hujiAccount(details)),
+    HUJI_SIGN_IN_ORIGIN,
+    profileId,
+  );
+  const pick = (candidates: ReadonlyArray<AccountSummary>) => {
+    const own = candidates.filter(
+      ({ details }) =>
+        details.kind === "website" &&
+        (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId,
+    );
+    const from = own.length > 0 ? own : candidates;
+    return new Set(from.map(keyOf)).size === 1 ? from[0] : undefined;
+  };
+  const ready = pick(huji.filter(hujiCodesReady));
+  if (ready) return { account: ready, signsIn: true as const };
+  const account = pick(huji);
+  return account && { account, signsIn: false as const };
 }
 
 /** Each choice's label: its username, with where it signs in when two choices share one. */

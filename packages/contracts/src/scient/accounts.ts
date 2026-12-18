@@ -1744,6 +1744,11 @@ export const AccountSignInAsPersonInput = Schema.Struct({
   quietUniversity: Schema.optional(Schema.Literal(true)),
   /** Sign in on this tab of the conversation, which the server runs, instead of a new one. */
   tabId: Schema.optional(PreviewTabId),
+  /**
+   * Started by the person's own tab showing HUJI's sign-in, not by a press: only in that tab, still
+   * there, for the tab's HUJI login with a proven code setup, while nothing holds its sign-ins.
+   */
+  automatic: Schema.optional(Schema.Literal(true)),
 });
 export type AccountSignInAsPersonInput = typeof AccountSignInAsPersonInput.Type;
 
@@ -2708,6 +2713,8 @@ export const AccountFillValues = Schema.Struct({
   username: Schema.optional(Schema.String),
   password: Schema.optional(Schema.String),
   otp: Schema.optional(Schema.String),
+  /** On HUJI's sign-in, a HUJI login's saved national ID, for its ID box. */
+  hujiId: Schema.optional(Schema.String),
   /** This fill's one-time name for its sign-in's result (`AccountSignInSeenInput`). */
   attempt: Schema.optional(Schema.String),
   /** The form may be submitted by itself, counted against the site's budget. */
