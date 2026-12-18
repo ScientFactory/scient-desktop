@@ -6,25 +6,24 @@ import { dismissDictationErrorOnEscape } from "./dictationEscape";
 
 const THREAD = "environment:thread";
 
+/** Esc in a composer of a window with no open layer; the browser test covers layers. */
 function keydown(
   key: string,
   options: {
     prevented?: boolean;
     composing?: boolean;
-    openLayer?: boolean;
     view?: Window;
   } = {},
 ) {
+  const composer = {
+    ownerDocument: { querySelectorAll: () => [], defaultView: options.view ?? null },
+  } as unknown as Element;
   return {
     key,
     defaultPrevented: options.prevented === true,
     nativeEvent: { isComposing: options.composing === true },
-    currentTarget: {
-      ownerDocument: {
-        querySelector: () => (options.openLayer ? ({} as Element) : null),
-        defaultView: options.view ?? null,
-      },
-    },
+    currentTarget: composer,
+    target: null,
     preventDefault: vi.fn(),
   };
 }
@@ -57,12 +56,8 @@ describe("Esc on a failed dictation", () => {
     expect(failed.cancel).not.toHaveBeenCalled();
   });
 
-  it("leaves Esc to an open dialog, menu or popover, and to this thread's find", () => {
+  it("leaves Esc to this thread's find", () => {
     const failed = speech("error");
-    expect(
-      dismissDictationErrorOnEscape(keydown("Escape", { openLayer: true }), failed, THREAD),
-    ).toBe(false);
-
     const view = {} as Window;
     const find = threadFindStoreOf(view);
     find.setState({ threadKey: THREAD });
