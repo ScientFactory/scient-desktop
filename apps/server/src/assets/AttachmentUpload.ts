@@ -16,7 +16,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
@@ -34,6 +33,8 @@ import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+// SCIENT-FORK: publishing without replacement, with or without hard links.
+import { publishWithoutReplacing } from "../scient/attachments/publishWithoutReplacing.ts";
 
 export const ATTACHMENT_UPLOAD_ROUTE_PREFIX = "/api/attachments/upload";
 
@@ -204,31 +205,6 @@ export type StoreAttachmentUploadResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly status: number; readonly detail: string };
 
-// SCIENT-FORK:START — publishing where hard links are unsupported.
-/** Taken to move an upload into place, so two uploads of one file cannot both find it free. */
-const moveIntoPlaceLock = Semaphore.makeUnsafe(1);
-
-/**
- * Renames a finished upload into place where hard links are unsupported, unless a file is already
- * there: the file appears whole or not at all. Once started, the move runs to its end, so the
- * upload's disk claim is held until it settles.
- */
-const moveIntoPlace = (fileSystem: FileSystem.FileSystem, partPath: string, finalPath: string) =>
-  moveIntoPlaceLock.withPermits(1)(
-    Effect.uninterruptible(
-      fileSystem
-        .exists(finalPath)
-        .pipe(
-          Effect.flatMap((taken) =>
-            taken
-              ? Effect.succeed(false)
-              : fileSystem.rename(partPath, finalPath).pipe(Effect.as(true)),
-          ),
-        ),
-    ),
-  );
-// SCIENT-FORK:END
-
 export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(function* (
   claims: AttachmentUploadClaims,
   body: Uint8Array | HttpServerRequest.HttpServerRequest["stream"],
@@ -299,14 +275,8 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       } satisfies StoreAttachmentUploadResult;
     }
     // Publishing without replacement keeps an upload and its cached text immutable.
-    const published = yield* fileSystem.link(partPath, finalPath).pipe(
-      Effect.as(true),
-      Effect.catch((error) => {
-        if (error.reason._tag === "AlreadyExists") return Effect.succeed(false);
-        // SCIENT-FORK: moved whole, not copied, so a crash or an abort leaves no partial file.
-        return moveIntoPlace(fileSystem, partPath, finalPath);
-      }),
-    );
+    // SCIENT-FORK: one publication of a file at a time, moved whole where links are unsupported.
+    const published = yield* publishWithoutReplacing(fileSystem, partPath, finalPath);
     if (!published) {
       if (Number((yield* fileSystem.stat(finalPath)).size) !== receivedBytes) {
         return { ok: false, status: 409, detail: "Attachment already uploaded." };

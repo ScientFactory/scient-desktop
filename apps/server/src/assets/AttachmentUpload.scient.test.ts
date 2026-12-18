@@ -11,8 +11,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -77,6 +79,24 @@ const claimsFor = Effect.fn(function* (sizeBytes: number) {
   return claims;
 });
 
+/** A link refused as Node reports it, with its error code. */
+const linkRefused = (code: string, fromPath: string, toPath: string) =>
+  PlatformError.systemError({
+    _tag: code === "EPERM" ? "PermissionDenied" : "Unknown",
+    module: "FileSystem",
+    method: "link",
+    pathOrDescriptor: `${fromPath} -> ${toPath}`,
+    cause: Object.assign(new Error(`${code}: link '${fromPath}' -> '${toPath}'`), { code }),
+  });
+
+/** A logger that signals `seen` once `message` is logged. */
+const signalOnLog = (message: string, seen: Deferred.Deferred<void>) =>
+  Logger.layer([
+    Logger.make(({ message: logged }) => {
+      if (Array.isArray(logged) && logged[0] === message) Deferred.doneUnsafe(seen, Exit.void);
+    }),
+  ]);
+
 /**
  * A file system without hard links whose move of `attachmentId` into place, or copy as before,
  * waits for `open` once it starts. Removals finish at once, so a stopped upload does all it can.
@@ -95,16 +115,7 @@ const heldMoves = Effect.fn(function* (attachmentId: string) {
     path.basename(target).startsWith(attachmentId) && !target.endsWith(".part");
   const withoutLinks: FileSystem.FileSystem = {
     ...fileSystem,
-    link: (fromPath, toPath) =>
-      Effect.fail(
-        PlatformError.systemError({
-          _tag: "Unknown",
-          module: "FileSystem",
-          method: "link",
-          pathOrDescriptor: `${fromPath} -> ${toPath}`,
-          description: "Hard links are not supported.",
-        }),
-      ),
+    link: (fromPath, toPath) => Effect.fail(linkRefused("ENOTSUP", fromPath, toPath)),
     rename: (fromPath, toPath) =>
       isFinal(toPath)
         ? Effect.sync(heldCopy.started).pipe(
@@ -194,4 +205,92 @@ describe("AttachmentUpload moves", () => {
       Effect.provide(layerTest),
     );
   });
+});
+
+describe("AttachmentUpload publication", () => {
+  it.effect("never lets one upload of a file replace another's", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const claims = yield* claimsFor(64 * 1024);
+      const finalPath = path.join(config.attachmentsDir, `${claims.attachmentId}.mp4`);
+      const first = new Uint8Array(64 * 1024).fill(1);
+      const second = new Uint8Array(64 * 1024).fill(2);
+      const moving = yield* Deferred.make<void>();
+      const mayMove = yield* Deferred.make<void>();
+      const secondPublishing = yield* Deferred.make<void>();
+      let links = 0;
+      // The first upload's link is refused, as Windows may while a scanner holds the file, so it
+      // moves its file into place instead; the second links as usual.
+      const racing: FileSystem.FileSystem = {
+        ...fileSystem,
+        link: (fromPath, toPath) =>
+          Effect.suspend(() => {
+            links += 1;
+            return links === 1
+              ? Effect.fail(linkRefused("EPERM", fromPath, toPath))
+              : fileSystem
+                  .link(fromPath, toPath)
+                  .pipe(Effect.ensuring(Deferred.succeed(secondPublishing, undefined)));
+          }),
+        rename: (fromPath, toPath) =>
+          toPath === finalPath
+            ? Deferred.succeed(moving, undefined).pipe(
+                Effect.andThen(Deferred.await(mayMove)),
+                Effect.andThen(fileSystem.rename(fromPath, toPath)),
+              )
+            : fileSystem.rename(fromPath, toPath),
+      };
+      const store = (bytes: Uint8Array) =>
+        storeAttachmentUpload(claims, Stream.make(bytes)).pipe(
+          Effect.provideService(FileSystem.FileSystem, racing),
+        );
+      return yield* Effect.gen(function* () {
+        const storingFirst = yield* store(first).pipe(Effect.forkChild);
+        yield* Deferred.await(moving);
+
+        // The second publishes, or waits to, after the first found the name free and before it
+        // moved its file there.
+        const storingSecond = yield* store(second).pipe(Effect.forkChild);
+        yield* Deferred.await(secondPublishing);
+        yield* Deferred.succeed(mayMove, undefined);
+        expect(yield* Fiber.join(storingFirst)).toEqual({ ok: true });
+        expect(yield* Fiber.join(storingSecond)).toEqual({
+          ok: false,
+          status: 409,
+          detail: "Attachment already uploaded.",
+        });
+        expect(yield* fileSystem.readFile(finalPath)).toEqual(Buffer.from(first));
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(mayMove, undefined)),
+        Effect.provide(
+          signalOnLog("Waiting for another upload of this file to be published.", secondPublishing),
+        ),
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("fails an upload whose link fails for a reason a move would hide", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const bytes = new Uint8Array(64 * 1024).fill(3);
+      const claims = yield* claimsFor(bytes.byteLength);
+      const failingDisk: FileSystem.FileSystem = {
+        ...fileSystem,
+        link: (fromPath, toPath) => Effect.fail(linkRefused("EIO", fromPath, toPath)),
+      };
+      expect(
+        yield* storeAttachmentUpload(claims, Stream.make(bytes)).pipe(
+          Effect.provideService(FileSystem.FileSystem, failingDisk),
+        ),
+      ).toEqual({ ok: false, status: 500, detail: "Failed to persist upload." });
+      expect(
+        yield* fileSystem.exists(path.join(config.attachmentsDir, `${claims.attachmentId}.mp4`)),
+      ).toBe(false);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
