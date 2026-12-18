@@ -15,6 +15,7 @@ import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
+import * as Scheduler from "effect/Scheduler";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -26,9 +27,10 @@ import * as AssetSigner from "./AssetSigner.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
   FreeDiskBytes,
-  holdDiskRoom,
   issueAttachmentUploadUrl,
+  reserveLargeUploadSpace,
   storeAttachmentUpload,
+  takeDiskRoom,
   validateAttachmentUploadToken,
 } from "./AttachmentUpload.ts";
 
@@ -445,12 +447,64 @@ describe("AttachmentUpload admission", () => {
       const claims = yield* claimsFor(sizeBytes);
       // Another upload takes and gives back room during every sample.
       const readFreeDiskBytes = (directory: string) =>
-        holdDiskRoom(directory, 1).pipe(Effect.scoped, Effect.as(sizeBytes * 2 + GiB));
+        Effect.sync(() => {
+          takeDiskRoom(directory, 1)();
+          return sizeBytes * 2 + GiB;
+        });
       expect(
         yield* storeAttachmentUpload(claims, Stream.die("A refused upload must not be read.")).pipe(
           Effect.provideService(FreeDiskBytes, readFreeDiskBytes),
         ),
       ).toEqual({ ok: false, status: 503, detail: "The server is busy with other uploads." });
+    }).pipe(Effect.provide(layerTest));
+  });
+
+  it.effect("admits a large upload while others only take room during its sample", () => {
+    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+    const others: Array<() => void> = [];
+    return Effect.gen(function* () {
+      const claims = yield* claimsFor(sizeBytes);
+      // Another upload starts during each sample; what is left still fits this one exactly.
+      const readFreeDiskBytes = (directory: string) =>
+        Effect.sync(() => {
+          others.push(takeDiskRoom(directory, 1));
+          return sizeBytes * 2 + GiB + 1;
+        });
+      expect(
+        yield* storeAttachmentUpload(claims, Stream.make(new Uint8Array(sizeBytes))).pipe(
+          Effect.provideService(FreeDiskBytes, readFreeDiskBytes),
+        ),
+      ).toEqual({ ok: true });
+      expect(others).toHaveLength(1);
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => others.forEach((giveBack) => giveBack()))),
+      Effect.provide(layerTest),
+    );
+  });
+
+  it.effect("admits one of two large uploads the room fits, however their steps interleave", () => {
+    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+    return Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      // Room for one: both sample before either is admitted, then they take turns at every step.
+      const bothSampling = yield* Deferred.make<void>();
+      let sampling = 0;
+      const readFreeDiskBytes = () =>
+        Effect.suspend(() => {
+          sampling += 1;
+          if (sampling === 2) Deferred.doneUnsafe(bothSampling, Exit.void);
+          return Deferred.await(bothSampling).pipe(Effect.as(sizeBytes * 2 + GiB));
+        });
+      const reserve = reserveLargeUploadSpace(config.attachmentsDir, sizeBytes);
+      const results = yield* Effect.all([reserve, reserve], { concurrency: "unbounded" }).pipe(
+        Effect.provideService(FreeDiskBytes, readFreeDiskBytes),
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+        Effect.scoped,
+      );
+      expect(results.toSorted((a, b) => Number(b.ok) - Number(a.ok))).toEqual([
+        { ok: true },
+        { ok: false, status: 507, detail: "Not enough disk space for this file." },
+      ]);
     }).pipe(Effect.provide(layerTest));
   });
 });

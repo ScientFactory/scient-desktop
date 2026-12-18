@@ -29,9 +29,9 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import {
   type AttachmentUploadClaims,
-  holdDiskRoom,
   reserveLargeUploadSpace,
   storeAttachmentUpload,
+  takeDiskRoom,
   validateAttachmentUploadToken,
 } from "../../assets/AttachmentUpload.ts";
 import { resolveAttachmentRelativePath } from "../../attachmentPaths.ts";
@@ -49,7 +49,10 @@ const SWEEP_INTERVAL_MS = 60_000;
 const COMPLETED_MEMORY_MS = SCIENT_CHUNKED_UPLOAD_SESSION_IDLE_MS;
 /** A `complete` answers 202 past this, well inside a proxy's response timeout, and is asked again. */
 const COMPLETE_WAIT_MS = 20_000;
-/** A shutdown waits this long for sessions to end; what a hung file system keeps is swept later. */
+/**
+ * A shutdown waits this long for requests to answer and sessions to end; what a hung file system
+ * keeps is swept at the next start.
+ */
 const SHUTDOWN_WAIT_MS = 5_000;
 /** Lookups, waits and takeovers a chunk request goes through before it asks the client to retry. */
 const CHUNK_SLOT_ATTEMPTS = 16;
@@ -137,6 +140,8 @@ const missing = (missingChunks: ReadonlyArray<number>): ChunkedUploadResult => (
 
 const wasAborted = fail(409, "Upload was aborted.");
 
+const shuttingDown = fail(503, "The server is shutting down.");
+
 const sha256Hex = () => NodeCrypto.createHash("sha256");
 
 /** Runs `step` with the current time as one synchronous step: no other request runs during it. */
@@ -166,9 +171,20 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
   const withAttachmentLock = makeKeyedLock();
   /** Session directories a session still removes itself; a sweep leaves them alone. */
   const ownedDirectories = new Set<string>();
-  /** Directories that could not be removed, each holding its disk room until a sweep removes it. */
-  const orphans = new Map<string, Scope.Closeable>();
+  /**
+   * Directories that could not be removed, each with what gives back the disk room it holds until
+   * a sweep removes it. Given back when the service closes: a later one counts what it finds.
+   */
+  const orphans = new Map<string, () => void>();
   let directorySweep: Fiber.Fiber<void> | null = null;
+  /** Set as a shutdown starts, in the step that takes the sessions it ends. */
+  let closing = false;
+  /** Set once the shutdown gave back the room orphans held; none is held after. */
+  let closed = false;
+  /** Done as a shutdown starts: requests still waiting answer at once. */
+  const shutdown = yield* Deferred.make<void>();
+  /** The requests in progress, each done once it has answered. */
+  const inFlight = new Set<Deferred.Deferred<void>>();
 
   const chunkPath = (directory: string, index: number) => path.join(directory, String(index));
   const chunkLength = (claims: AttachmentUploadClaims, index: number) =>
@@ -187,30 +203,44 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       ? wasAborted
       : claims.expiresAt <= nowMs
         ? fail(404, "Upload expired.")
-        : null;
+        : closing
+          ? shuttingDown
+          : null;
 
-  /** Counts a directory against the disk room until a sweep removes it. */
-  const holdOrphan = (directory: string, bytes: number) =>
+  /**
+   * Runs a request's work, unless a shutdown has started: then, or once one starts, it answers
+   * `closed` at once, and the work stops where it can.
+   */
+  const whileOpen = <A, E, R>(work: Effect.Effect<A, E, R>, closed: A) =>
     Effect.suspend(() => {
-      if (orphans.has(directory)) return Effect.void;
-      const held = Scope.makeUnsafe();
-      orphans.set(directory, held);
-      return holdDiskRoom(attachmentsDirectory, bytes).pipe(Scope.provide(held));
+      if (closing) return Effect.succeed(closed);
+      const answered = Deferred.makeUnsafe<void>();
+      inFlight.add(answered);
+      return Effect.raceFirst(work, Deferred.await(shutdown).pipe(Effect.as(closed))).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            inFlight.delete(answered);
+            Deferred.doneUnsafe(answered, Exit.void);
+          }),
+        ),
+      );
     });
 
-  /** Removes a session's directory, or keeps counting what it may hold until a sweep can. */
-  const releaseDirectory = (directory: string, bytes: number) =>
-    fileSystem.remove(directory, { recursive: true, force: true }).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Failed to remove an upload session's directory; a sweep retries.", {
-          directory,
-          cause,
-        }).pipe(Effect.andThen(holdOrphan(directory, bytes))),
-      ),
-    );
+  /** Counts a directory's bytes against the disk room until a sweep removes it. Call in a step. */
+  const holdOrphan = (directory: string, bytes: number) => {
+    if (!orphans.has(directory) && !closed) {
+      orphans.set(directory, takeDiskRoom(attachmentsDirectory, bytes));
+    }
+  };
 
-  /** What a directory left from an earlier run holds, or the most a session can leave. */
-  const measure = (target: string) =>
+  /** Gives back the room of a directory a sweep removed. Call in a step. */
+  const releaseOrphan = (directory: string) => {
+    orphans.get(directory)?.();
+    orphans.delete(directory);
+  };
+
+  /** What a directory or file holds, or `fallbackBytes` when that cannot be read. */
+  const measure = (target: string, fallbackBytes: number) =>
     fileSystem.stat(target).pipe(
       Effect.flatMap((info) =>
         info.type !== "Directory"
@@ -222,7 +252,24 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
               Effect.map((infos) => infos.reduce((sum, entry) => sum + Number(entry.size), 0)),
             ),
       ),
-      Effect.orElseSucceed(() => 2 * SCIENT_CHUNKED_UPLOAD_MAX_FILE_BYTES),
+      Effect.orElseSucceed(() => fallbackBytes),
+    );
+
+  /**
+   * Removes a session's directory, or keeps counting what is left in it until a sweep can remove
+   * it: `claimedBytes`, the session's claim, if that cannot be measured.
+   */
+  const releaseDirectory = (directory: string, claimedBytes: number) =>
+    fileSystem.remove(directory, { recursive: true, force: true }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to remove an upload session's directory; a sweep retries.", {
+          directory,
+          cause,
+        }).pipe(
+          Effect.andThen(measure(directory, claimedBytes)),
+          Effect.flatMap((bytes) => Effect.sync(() => holdOrphan(directory, bytes))),
+        ),
+      ),
     );
 
   /**
@@ -246,13 +293,11 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       const removed = yield* Effect.exit(
         fileSystem.remove(directory, { recursive: true, force: true }),
       );
-      const held = orphans.get(directory);
       if (Exit.isSuccess(removed)) {
-        if (held === undefined) continue;
-        orphans.delete(directory);
-        yield* Scope.close(held, Exit.void);
-      } else if (held === undefined) {
-        yield* holdOrphan(directory, yield* measure(directory));
+        releaseOrphan(directory);
+      } else if (!orphans.has(directory)) {
+        const bytes = yield* measure(directory, 2 * SCIENT_CHUNKED_UPLOAD_MAX_FILE_BYTES);
+        holdOrphan(directory, bytes);
       }
     }
   });
@@ -356,10 +401,9 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
                 const room = yield* reserveLargeUploadSpace(attachmentsDirectory, claims.sizeBytes);
                 if (!room.ok) return fail(room.status, room.detail);
               }
-              yield* Effect.acquireRelease(
-                fileSystem.makeDirectory(directory, { recursive: true }),
-                () => releaseDirectory(directory, claims.sizeBytes * 2),
-              );
+              // Removed however far its creation got, which a shutdown can stop.
+              yield* Effect.addFinalizer(() => releaseDirectory(directory, claims.sizeBytes * 2));
+              yield* fileSystem.makeDirectory(directory, { recursive: true });
               return null;
             }).pipe(Scope.provide(session.scope)),
           ),
@@ -761,7 +805,7 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       return fail(400, "Chunk SHA-256 is missing or malformed.");
     }
     // Uninterruptible until the request is tied to its writer, so a dropped request stops it.
-    return yield* Effect.uninterruptibleMask((restore) =>
+    const work = Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const started = yield* startWriter(claims, input, restore).pipe(
           Effect.catch((cause) =>
@@ -789,6 +833,7 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
         return fail(500, "Failed to store chunk.");
       }),
     );
+    return yield* whileOpen(work, shuttingDown);
   });
 
   /**
@@ -870,7 +915,7 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       Effect.forkChild({ startImmediately: true }),
     );
     return yield* Effect.raceFirst(
-      completeNow(input),
+      whileOpen(completeNow(input), shuttingDown),
       Fiber.join(deadline).pipe(Effect.as(fail(202, "Upload is being assembled."))),
     ).pipe(Effect.ensuring(Fiber.interrupt(deadline)));
   });
@@ -886,8 +931,10 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       return sessions.get(claims.attachmentId);
     });
     if (!session) return;
-    yield* endSession(session);
-    yield* Deferred.await(session.ended);
+    yield* whileOpen(
+      endSession(session).pipe(Effect.andThen(Deferred.await(session.ended))),
+      undefined,
+    );
   });
 
   /**
@@ -936,12 +983,24 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
   // Sessions live in memory, so chunks left from an earlier run belong to none.
   yield* sweepDirectories;
   yield* sweep.pipe(Effect.delay(SWEEP_INTERVAL_MS), Effect.forever, Effect.forkScoped);
-  // A shutdown ends every session, but a file system call that never returns must not hold it up:
-  // what is left is swept at the next start, and the disk claims end with the process.
+  // A shutdown refuses new work, answers the requests still waiting and ends every session, but a
+  // file system call that never returns must not hold it up: what is left is swept at the next
+  // start, and the room orphans hold is given back, as a later service counts what it finds.
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
-      for (const session of Array.from(sessions.values())) yield* endSession(session);
-      yield* settled.pipe(Effect.timeoutOption(SHUTDOWN_WAIT_MS));
+      const open = yield* atomically(() => {
+        closing = true;
+        return Array.from(sessions.values());
+      });
+      yield* Deferred.succeed(shutdown, undefined);
+      for (const session of open) yield* endSession(session);
+      yield* Effect.suspend(() =>
+        Effect.forEach(Array.from(inFlight), Deferred.await, { discard: true }),
+      ).pipe(Effect.andThen(settled), Effect.timeoutOption(SHUTDOWN_WAIT_MS));
+      yield* atomically(() => {
+        closed = true;
+        for (const directory of Array.from(orphans.keys())) releaseOrphan(directory);
+      });
     }),
   );
 
