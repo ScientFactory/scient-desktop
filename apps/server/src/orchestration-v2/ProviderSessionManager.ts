@@ -481,6 +481,7 @@ interface LiveSessionEntry {
   // SCIENT-FORK: the generation also identifies the idle check for startup holds.
   readonly idleGeneration: number;
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
+  readonly superseded: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
@@ -4666,7 +4667,17 @@ export const layerWithOptions = (
                       ),
                     );
                   // SCIENT-FORK:END
-                  const existing = (yield* Ref.get(sessions)).get(key);
+                  let existing = (yield* Ref.get(sessions)).get(key);
+                  if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
+                    // Pins such as a listening dev server must not keep a new turn on a stale catalog.
+                    yield* releaseEntry({
+                      providerSessionId: input.providerSessionId,
+                      reason: "manual_shutdown",
+                      detail: `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
+                      keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                    });
+                    existing = (yield* Ref.get(sessions)).get(key);
+                  }
                   const target = {
                     providerSessionId: input.providerSessionId,
                     instanceId: input.modelSelection.instanceId,
@@ -4888,9 +4899,20 @@ export const layerWithOptions = (
                       // A previous native owner must not explain this session's failures.
                       yield* agentScope.clear(input.threadId);
                       const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
-                      const requestIdleRelease = adapter.requiresInstallationWhileRunning
-                        ? yield* Deferred.make<void>()
-                        : undefined;
+                      const requestIdleRelease =
+                        adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
+                          ? yield* Deferred.make<void>()
+                          : undefined;
+                      const superseded =
+                        adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
+                      if (requestIdleRelease && adapter.superseded && superseded) {
+                        // A model-list edit lets the running turn finish, then reopens on the new catalog.
+                        yield* adapter.superseded.pipe(
+                          Effect.andThen(Deferred.succeed(superseded, undefined)),
+                          Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
+                          Effect.forkIn(sessionScope),
+                        );
+                      }
                       const runtime = yield* restore(
                         installationGate
                           .execute(
@@ -4918,11 +4940,9 @@ export const layerWithOptions = (
                                       input.initialProviderItemIdentityVersion,
                                   }),
                             }),
-                            requestIdleRelease && {
-                              scope: sessionScope,
-                              requestIdleRelease,
-                              closed: sessionClosed,
-                            },
+                            requestIdleRelease && adapter.requiresInstallationWhileRunning
+                              ? { scope: sessionScope, requestIdleRelease, closed: sessionClosed }
+                              : undefined,
                           )
                           .pipe(
                             withMetrics({
@@ -4972,6 +4992,14 @@ export const layerWithOptions = (
                           const shared =
                             runtime.providerSession.capabilities.sessions
                               .supportsMultipleProviderThreadsPerSession;
+                          // SCIENT-FORK:START — replaced model keys also release the session when a
+                          // newer configuration's idle release already owns the signal.
+                          if (requestIdleRelease && runtime.replacementRequested)
+                            yield* Deferred.await(runtime.replacementRequested).pipe(
+                              Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
+                              Effect.forkIn(sessionScope),
+                            );
+                          // SCIENT-FORK:END
                           const entry: LiveSessionEntry = {
                             attachedThreadIds: new Set([input.threadId]),
                             loadedProviderThreadKeyByThread: new Map(),
@@ -5003,6 +5031,7 @@ export const layerWithOptions = (
                             idleGeneration: 0,
                             // SCIENT-FORK: replaced model keys close a session the way an update does.
                             requestIdleRelease: requestIdleRelease ?? runtime.replacementRequested,
+                            superseded,
                             busyTurns: new Set(),
                             idleFiber: null,
                             pinnedSinceMs: null,

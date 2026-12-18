@@ -3077,7 +3077,6 @@
   "fa8574804caba656": ["Dormindo em ", ["step"]],
   "2f83677044ff3a39": ["Na fila de ", ["pool"]],
   "9857884318f5d36c": ["Executa ", ["run"]],
-  "b587ba15d20394a8": [["count"], " execuções em andamento"],
   "6826ad7049c1da32": "Aguardando",
   "3f4c4394275ba960": ["Aguardando ", ["step"]],
   "96e261ec462ae465": "Concluída",
@@ -4508,7 +4507,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " e ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " e ", ["last"]],
   "645318050ff9cf71": "Raciocínio",
   "fa44b4c161a9e427": ["Raciocínio (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -10355,7 +10353,6 @@
   "d3287679a6193a80": "Executando",
   "2188eee8f81b0f51": "Abrir subagente",
   "b90e87f4b7125237": "Detalhes",
-  "16dc67f5429d8bae": "Trabalho em segundo plano",
   "cd4d7b3556bc9fdf": "A imagem colada ainda não terminou de ser copiada. Cole novamente em instantes.",
   "3a630343c380cc91": "A saída do terminal não pode ser adicionada à resposta de uma pergunta.",
   "f18898795b277134": "Responda ou dispense a pergunta primeiro e depois adicione ao chat.",
@@ -11637,7 +11634,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "O trabalho espera por uma CPU livre ou pelo disco, então os agentes ficam lentos.",
   "74e11fa4858279e7": "Memória",
   "1c528b5b00db717f": [["available"], " disponíveis"],
   "2a38ecc77815d9a8": "Os agentes ficam esperando enquanto o sistema libera memória.",
@@ -23241,8 +23237,6 @@
     ["free"],
     " onde o Scient guarda seus dados e worktrees. Os agentes falham quando ele enche. Remova os worktrees de que você não precisa mais."
   ],
-  "79c1175191d93fb9": "O trabalho espera por uma CPU livre a maior parte do tempo, então agentes e builds ficam lentos.",
-  "a6932d527b6e3772": "O trabalho espera por leituras e gravações no disco a maior parte do tempo, então os agentes ficam lentos.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -28507,7 +28501,7 @@
   "7198b46e64ff60e9": "Mostrando a linha registrada. Não foi possível verificar a localização exata.",
   "560d61cf59cb2c9a": "A seleção mudou",
   "7899d4f4a7fbad93": "Selecione a fonte novamente para citar a versão atual.",
-  "8ee720af9d54a762": "Pré-visualização indisponível",
+  "8ee720af9d54a762": "Prévia indisponível",
   "d36f4918c830db90": "No PC onde está o arquivo, verifique Propriedades → Segurança do arquivo e das pastas. Se a organização gerencia o acesso, fale com o administrador.",
   "8bc18f1c07e33f75": "O sistema operacional negou acesso a este arquivo. Verifique as permissões do arquivo e das pastas dele no computador que o contém.",
   "773416c27bf76ff0": "O macOS no computador que contém este arquivo não permitiu que o Scient o lesse. Se ele estiver em uma pasta protegida, permita o acesso em Ajustes do Sistema → Privacidade e Segurança nesse computador.",
@@ -38540,5 +38534,42 @@
   "df5832874b1f91e7": "Não foi possível adicionar o perfil salvo. Verifique se há espaço na sua lista de perfis.",
   "7ecc91290d904871": "Você pode fechar esta caixa de diálogo. Volte a “Perfis do navegador” para revogar o link.",
   "c92529ee81315ae8": "Página pública de login via HTTPS",
-  "9ad99fb3e9e872d7": "Tentar adicionar o perfil novamente"
+  "9ad99fb3e9e872d7": "Tentar adicionar o perfil novamente",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução em andamento"],
+        "other": [["count"], " execuções em andamento"]
+      }
+    ]
+  ],
+  "a3a757da09429992": "Trabalho em segundo plano",
+  "f375755981ab2e2b": "Resolva os nomes de chave duplicados antes de enviar.",
+  "32137d14e14a2f21": "Proteja ou remova as chaves pendentes antes de enviar.",
+  "107939c6a1f8b95e": "Esta resposta exige uma seleção. Confira as chaves coladas no rascunho depois de responder.",
+  "ceb38970ff933095": "Não foi possível proteger todas as chaves. Tente novamente.",
+  "6f4555929091e289": "Proteger chave",
+  "c26bcadea290b1d5": ["Proteger todas (", ["count"], ")"],
+  "e899a947a2091ee6": "Nome da chave",
+  "0754bbb9be3c7dbc": "Colar como está",
+  "8cbef9d49220e19b": "Nome de chave duplicado",
+  "8322e484448eb9c1": "Substituir a existente",
+  "fe7cbb7c366db384": "A chave completa aparecerá no rascunho e, se você o enviar, no histórico do chat.",
+  "fca93266dde179b4": "Proteja ou remova as chaves pendentes antes de guardar o rascunho.",
+  "21143872c444ccc5": "Não foi possível carregar os artefatos",
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "5eb8c8980296dbfb": "Próximo",
+  "c317fa79a76d4963": "Código-fonte",
+  "552a619e54d5a384": "Nenhum artefato para esta revisão",
+  "fbbc0fcfaa7c13a2": "Artefatos",
+  "5941295d99a5750d": ["Espera por E/S de disco em ", ["count"], " máquinas"],
+  "761dcc4ab9495a43": "Espera por E/S de disco",
+  "7a223883fd320bba": ["Espera por E/S de disco em ", ["name"]],
+  "a2ef71d438eccb33": "Algumas tarefas aguardam uma CPU livre.",
+  "17fa2f20e4ca5c3f": "Algumas tarefas aguardam a conclusão de leituras ou gravações em disco.",
+  "1e8399e4f616e26d": "E/S de disco",
+  "e8b1eff0331c7115": "Espera alta",
+  "4c87b38125336ea7": "Espera moderada"
 }

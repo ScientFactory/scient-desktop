@@ -76,6 +76,17 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [157, "HomeWidgets"],
       [158, "HomeWidgetInlineWorkOutput"],
       [159, "ActiveThreadGroupIndex"],
+      [160, "WebhookTaskDueIndex"],
+      [161, "GuestShareLookupIndex"],
+      [162, "RunUpdatedEventIndex"],
+      [163, "WorkflowRunsByWorkflowIndex"],
+      [164, "WorkflowExpiryIndexes"],
+      [165, "WorkflowRunningStepIndex"],
+      [166, "FreshContextRunIndex"],
+      [167, "WorkflowRunsParentWaitIndex"],
+      [168, "LiveRunForkIndex"],
+      [169, "ProjectSettledThreadsIndex"],
+      [170, "TimelineHistoryReadIndexes"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

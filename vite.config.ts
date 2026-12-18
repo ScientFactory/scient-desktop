@@ -2,13 +2,7 @@ import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
-// SCIENT-FORK:START — support T3_CACHED_TESTS_FILE for large cached test selections on Linux.
-import {
-  cachedTestInclude,
-  cachedTestTasks,
-  readCachedTestRequest,
-} from "./scripts/lib/cached-tests.ts";
-// SCIENT-FORK:END
+import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 
 const TEST_EXCLUDE = [
@@ -151,15 +145,57 @@ const taskCacheConfig = {
   ...(cacheUrl ? { remote: { url: cacheUrl } } : {}),
 };
 
+export const lintIgnorePatterns = [
+  ".repos",
+  ".repos/**",
+  "infra/task-cache/vendor/**",
+  "dist",
+  "dist-electron",
+  "node_modules",
+  "pnpm-lock.yaml",
+  "*.tsbuildinfo",
+  "**/routeTree.gen.ts",
+  "**/*.graphql.ts",
+  "packages/source-control-github/schema/**",
+  "apps/server/schema/**",
+  "apps/mobile/android/**",
+  "apps/mobile/ios/**",
+  "apps/mobile/uniwind-types.d.ts",
+  // These re-export nitrogen output, which exists only after a native prepare.
+  "apps/mobile-nitro/Modules/**/*.nitro.ts",
+  // SCIENT-FORK:START — skill templates are example programs agents copy, not Scient code.
+  "apps/server/src/scient/skills/built-ins/*/templates/**",
+  // SCIENT-FORK:END
+];
+
+// Registered always so a disable comment for intentional English counts as used.
+// `vp run i18n:untranslated` runs it alone through vite.i18n-audit.config.ts.
+export const untranslatedCopy = {
+  files: [
+    "apps/web/src/**",
+    "apps/mobile/src/**",
+    "apps/mobile-nitro/src/**",
+    "packages/client-runtime/src/**",
+  ],
+  excludeFiles: [
+    "**/*.{test,spec,story,bench}.{ts,tsx}",
+    "**/{test,testkit,testing,fixtures}/**",
+    "**/*.test-fixtures.ts",
+    "**/{test-fixtures,*TestFixtures}.ts",
+    "apps/mobile/src/features/development/**",
+    "packages/client-runtime/src/rpc/**",
+    // SCIENT-FORK:START — release notes stay English.
+    ...SCIENT_ENGLISH_ONLY_FILES,
+    // SCIENT-FORK:END
+  ],
+  rules: { "t3code/no-untranslated-copy": "error" as const },
+};
+
 export default defineConfig({
   run: {
     cache: taskCacheConfig,
     tasks: {
-      // SCIENT-FORK:START — support T3_CACHED_TESTS_FILE for large cached test selections on Linux.
-      ...cachedTestTasks(
-        readCachedTestRequest(process.env.T3_CACHED_TESTS, process.env.T3_CACHED_TESTS_FILE),
-      ),
-      // SCIENT-FORK:END
+      ...cachedTestTasks(process.env.T3_CACHED_TESTS_FILE),
     },
   },
   resolve: {
@@ -270,26 +306,7 @@ export default defineConfig({
     ],
   },
   lint: {
-    ignorePatterns: [
-      ".repos",
-      ".repos/**",
-      "infra/task-cache/vendor/**",
-      "dist",
-      "dist-electron",
-      "node_modules",
-      "pnpm-lock.yaml",
-      "*.tsbuildinfo",
-      "**/routeTree.gen.ts",
-      "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
-      "apps/mobile/android/**",
-      "apps/mobile/ios/**",
-      "apps/mobile/uniwind-types.d.ts",
-      // SCIENT-FORK:START — skill templates are example programs agents copy, not Scient code.
-      "apps/server/src/scient/skills/built-ins/*/templates/**",
-      // SCIENT-FORK:END
-    ],
+    ignorePatterns: lintIgnorePatterns,
     plugins: ["eslint", "oxc", "react", "unicorn", "typescript"],
     jsPlugins: ["./oxlint-plugin-t3code/index.ts", "@shadcn/lint"],
     settings: {
@@ -677,31 +694,7 @@ export default defineConfig({
         },
       },
       // SCIENT-FORK:END
-      // Registered always so a disable comment for intentional English counts as used.
-      // `vp run i18n:untranslated` counts what it flags.
-      {
-        files: [
-          "apps/web/src/**",
-          "apps/mobile/src/**",
-          "apps/mobile-nitro/src/**",
-          "packages/client-runtime/src/**",
-        ],
-        excludeFiles: [
-          "**/*.{test,spec,story,bench}.{ts,tsx}",
-          "**/{test,testkit,testing,fixtures}/**",
-          "**/*.test-fixtures.ts",
-          "**/{test-fixtures,*TestFixtures}.ts",
-          "apps/mobile/src/features/development/**",
-          "packages/client-runtime/src/rpc/**",
-        ],
-        rules: { "t3code/no-untranslated-copy": "error" },
-      },
-      // SCIENT-FORK:START — release notes stay English.
-      {
-        files: [...SCIENT_ENGLISH_ONLY_FILES],
-        rules: { "t3code/no-untranslated-copy": "off" },
-      },
-      // SCIENT-FORK:END
+      untranslatedCopy,
       {
         // React Compiler owns memoization; upstream rules do not ban redundant useMemo/useCallback.
         files: ["apps/web/src/**/*.{ts,tsx}"],

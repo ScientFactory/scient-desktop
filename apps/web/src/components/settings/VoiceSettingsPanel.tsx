@@ -82,7 +82,10 @@ import {
   resolveAppModelSelectionState,
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
-import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import {
+  useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironments,
+} from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import {
@@ -488,7 +491,7 @@ export function CleanupModelRow({
     : "speechPostProcessingModelSelection";
   const dedicatedSelection = settings[modelKey] ?? null;
   const updateSettings = useUpdateScopedSettings();
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const providers =
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)

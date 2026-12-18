@@ -2,7 +2,11 @@
 const PACKAGED_DEFAULT_LANGUAGE = "en-US";
 
 const normalizeLanguageTag = (tag: string): string =>
-  tag.split(/[.@]/)[0]!.replace(/_/g, "-").toLowerCase();
+  tag
+    .split(/[.@]/)[0]!
+    .replace(/_/g, "-")
+    .replace(/-[a-z0-9]-.*/i, "")
+    .toLowerCase();
 
 // SCIENT-FORK:START spelling-locale-tags — Scient's system spellcheck languages read OS locales too.
 export { normalizeLanguageTag };

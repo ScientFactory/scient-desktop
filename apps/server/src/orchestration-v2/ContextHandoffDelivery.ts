@@ -1,4 +1,7 @@
-import { OrchestrationConversationImportOmission } from "@t3tools/contracts";
+import {
+  isCompactionCommandMessage,
+  OrchestrationConversationImportOmission,
+} from "@t3tools/contracts";
 import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
@@ -138,14 +141,24 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         "\nThis is a partial snapshot of unfinished work. The source may still be running in this same folder; inspect current files before changing them.";
     const eagerMessages = () => {
       const seen = new Set(input.alreadyDeliveredItemIds);
-      return pending
-        .flatMap((handoff) => handoff.history?.messages ?? [])
-        .filter((message) => {
-          if (seen.has(message.itemId)) return false;
-          seen.add(message.itemId);
-          return true;
-        })
-        .map((message) => ({ ...message, text: quoteSlashCommands(message.text) }));
+      return (
+        pending
+          .flatMap((handoff) => handoff.history?.messages ?? [])
+          .filter((message) => {
+            if (seen.has(message.itemId)) return false;
+            seen.add(message.itemId);
+            return true;
+          })
+          // Quoting breaks the command match, so classify first. A record stored without the flag may
+          // have lost its attachments, so it keeps its place as an instruction.
+          .map((message) => ({
+            ...message,
+            ...(isCompactionCommandMessage(message)
+              ? { compactionCommand: message.compactionCommand === true }
+              : {}),
+            text: quoteSlashCommands(message.text),
+          }))
+      );
     };
     const oldContext = quoteSlashCommands(
       pending

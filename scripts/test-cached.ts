@@ -6,6 +6,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { vitePlusCommand } from "./check-changed-command.ts";
@@ -117,8 +122,8 @@ const filters = positionals.map((path) => toPosix(NodePath.relative(root, NodePa
 const isSelectable = (file: string) =>
   /\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(file) &&
   !file.startsWith(".repos/") &&
-  NodeFS.existsSync(NodePath.join(root, file)) &&
-  matchesTestPath(file, filters);
+  matchesTestPath(file, filters) &&
+  NodeFS.existsSync(NodePath.join(root, file));
 if (values.shard) {
   const rejected = candidates.filter((file) => !isSelectable(file));
   if (rejected.length)
@@ -133,34 +138,31 @@ console.log(
   `Cached tests: ${files.length} files, ${groupSize} per task, concurrency ${concurrency}`,
 );
 const run = NodeCrypto.randomBytes(16).toString("hex");
-// SCIENT-FORK:START — pass cached test selection via T3_CACHED_TESTS_FILE so full-repo runs
-// stay below Linux's 128 KiB per-environment-entry limit (MAX_ARG_STRLEN). Tests that spawn nested
-// `vp run` with auto-input tracking cannot run under an outer cached `vp run` file tracker.
+// SCIENT-FORK:START — tests that spawn nested `vp run` with auto-input tracking cannot run under an
+// outer cached `vp run` file tracker.
 const DEFAULT_UNCACHED_TESTS = [
   "scripts/lib/cached-tests.test.ts",
   "scripts/test-affected.test.ts",
 ];
-const requestDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cached-tests-"));
-const requestFile = NodePath.join(requestDir, "request.json");
-NodeFS.writeFileSync(
-  requestFile,
-  JSON.stringify({
-    run,
-    files,
-    groupSize,
-    packageDir: values.package,
-    uncached: [
-      ...new Set([
-        ...DEFAULT_UNCACHED_TESTS.filter((file) => files.includes(file)),
-        ...values.uncached.map((file) => toPosix(NodePath.relative(root, NodePath.resolve(file)))),
-      ]),
-    ],
-  }),
-);
-const env: NodeJS.ProcessEnv = { ...process.env, T3_CACHED_TESTS_FILE: requestFile };
-delete env.T3_CACHED_TESTS;
-try {
+// SCIENT-FORK:END
+const request = JSON.stringify({
+  run,
+  files,
+  groupSize,
+  // SCIENT-FORK:START — package runs keep their own directory; uncached paths are POSIX.
+  packageDir: values.package,
+  uncached: [
+    ...new Set([
+      ...DEFAULT_UNCACHED_TESTS.filter((file) => files.includes(file)),
+      ...values.uncached.map((file) => toPosix(NodePath.relative(root, NodePath.resolve(file)))),
+    ]),
+  ],
+  // SCIENT-FORK:END
+});
+function runCachedTests(requestFile: string) {
+  const env = { ...process.env, T3_CACHED_TESTS_FILE: requestFile };
   const started = performance.now();
+  // SCIENT-FORK:START — resolve vp per platform.
   const [vpCmd, vpArgs] = resolveVpCommand([
     "run",
     "--concurrency-limit",
@@ -172,6 +174,7 @@ try {
     env,
     stdio: "inherit",
   });
+  // SCIENT-FORK:END
   if (result.error) throw result.error;
   const cacheRunMs = performance.now() - started;
   process.exitCode = result.status ?? 1;
@@ -198,6 +201,7 @@ try {
       for (const task of verify) {
         console.log(`Verifying cached result without cache: ${task.task_name}`);
         const start = performance.now();
+        // SCIENT-FORK:START — resolve vp per platform.
         const [auditCmd, auditArgs] = resolveVpCommand([
           "run",
           "--no-cache",
@@ -210,6 +214,7 @@ try {
           env,
           stdio: "inherit",
         });
+        // SCIENT-FORK:END
         if (audit.error) throw audit.error;
         verification.push({
           task: task.task_name,
@@ -233,7 +238,16 @@ try {
       );
     }
   }
-} finally {
-  NodeFS.rmSync(requestDir, { recursive: true, force: true });
 }
-// SCIENT-FORK:END
+
+// Hit verification re-reads the request through vite.config.ts, so the directory outlives the first run.
+await Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const requestFile = path.join(
+    yield* fs.makeTempDirectoryScoped({ prefix: "t3-cached-tests-" }),
+    "request.json",
+  );
+  yield* fs.writeFileString(requestFile, request);
+  runCachedTests(requestFile);
+}).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);

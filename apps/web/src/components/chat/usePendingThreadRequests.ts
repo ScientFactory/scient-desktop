@@ -497,6 +497,7 @@ export function usePendingThreadRequests(input: {
         // SCIENT-FORK:END
         return;
       }
+      if (questionDrafts.some(({ target }) => notifyIfDraftWorkPending(target, m))) return;
       const result = await respondToThreadUserInput({
         environmentId,
         input: {

@@ -19,6 +19,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftId,
+  composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
@@ -35,6 +36,7 @@ import {
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
+  composerFilesHaveSameBytes,
   composerImageSourceKey,
   normalizeComposerImageFileMimeType,
 } from "./composerAttachmentFiles";
@@ -101,7 +103,10 @@ export function useComposerAttachmentIntake(input: {
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
   };
@@ -240,7 +245,7 @@ export function useComposerAttachmentIntake(input: {
       return {
         type: "file",
         id: randomUUID(),
-        name: attachmentFile.name || "file",
+        name: attachmentFile.name.trim() ? attachmentFile.name : "file",
         mimeType,
         sizeBytes: attachmentFile.size,
         file: attachmentFile,
@@ -273,7 +278,7 @@ export function useComposerAttachmentIntake(input: {
               (marker) =>
                 !replacedReattachMarkerIds.has(marker.id) &&
                 composerFileMatchesReattachMarker(marker, {
-                  name: file.name || "file",
+                  name: file.name.trim() ? file.name : "file",
                   mimeType: fileMimeType,
                   sizeBytes: file.size,
                 }),
@@ -349,7 +354,7 @@ export function useComposerAttachmentIntake(input: {
       const sourceKey = composerImageSourceKey(file);
       const hidden = imageSourceKeys.has(sourceKey);
       imageSourceKeys.add(sourceKey);
-      return { id: randomUUID(), name: file.name || "image", file, hidden };
+      return { id: randomUUID(), name: file.name.trim() ? file.name : "image", file, hidden };
     });
     if (preparingImages.length > 0)
       addPreparingComposerImages(attachmentTargetKey, preparingImages);
@@ -466,7 +471,7 @@ export function useComposerAttachmentIntake(input: {
           const nextImages: ComposerImageAttachment[] = images.map(({ id, file }) => ({
             type: "image",
             id,
-            name: file.name || "image",
+            name: file.name.trim() ? file.name : "image",
             mimeType: file.type,
             sizeBytes: file.size,
             previewUrl: URL.createObjectURL(file),
@@ -519,6 +524,11 @@ export function useComposerAttachmentIntake(input: {
       const errors = [staged.error, unrestoredImagesError].filter(
         (message): message is string => message !== null,
       );
+      // The draft drops a file whose name, type and size match one it holds. Only those files are
+      // read, so an edited copy is kept and a byte-for-byte repeat is still dropped. A question
+      // answer keeps the drop: an option picked during the read sets its attachments aside.
+      const heldFileIds = new Set(getComposerDraft(attachmentDraftTarget)?.files.map((f) => f.id));
+      const repeatedFiles = acceptedFiles.filter((file) => !heldFileIds.has(file.id));
       // SCIENT-FORK:START — files too large to stage, or past the usual cap on a direct route, go
       // in as local paths once the batch lands.
       let inserted = staged.inserted;
@@ -581,6 +591,53 @@ export function useComposerAttachmentIntake(input: {
             if (failure !== undefined) errors.push(failure);
           }
           return stagedCount - stagedBefore === localPathFallbacks.length;
+        });
+      }
+      // SCIENT-FORK:END
+      // SCIENT-FORK:START — the batch drops a file matching a held one by name, type and size;
+      // read those bytes so an edited copy is kept and only a true repeat is dropped.
+      if (repeatedFiles.length > 0 && !questionAttachmentTarget) {
+        await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+          let storedAll = true;
+          for (const file of repeatedFiles) {
+            // Another paste can add a match during a read, so read until none is left unread.
+            const compared = new Set<string>();
+            const nextHeld = () =>
+              getComposerDraft(attachmentDraftTarget)?.files.find(
+                (held) =>
+                  !compared.has(held.id) &&
+                  composerFileDedupKey(held) === composerFileDedupKey(file),
+              );
+            let held = nextHeld();
+            let drop = held === undefined;
+            while (held && !drop) {
+              compared.add(held.id);
+              drop =
+                !held.file ||
+                !file.file ||
+                (await composerFilesHaveSameBytes(held.file, file.file));
+              held = nextHeld();
+            }
+            if (drop) continue;
+            // Another paste may have taken the last slot during the read.
+            const { addedIds, committedIds } = addComposerFilesToDraft([file], {
+              allowDuplicates: true,
+            });
+            stagedCount += committedIds.length;
+            if (addedIds.length === 0) {
+              errors.push(attachmentLimitError);
+              storedAll = false;
+              continue;
+            }
+            inserted =
+              insertAttachmentReferences(
+                [fileContextReference(file)],
+                undefined,
+                undefined,
+                options?.focus,
+              ) || inserted;
+          }
+          return storedAll;
         });
       }
       // SCIENT-FORK:END

@@ -69,9 +69,11 @@ hand show up too.
 
 Git actions run in one repository at a time.
 
-- **Web and desktop:** the thread details panel lists the repositories the thread changed, most
-  recent first, each with its branch and uncommitted changes. Expand one to commit, push, or open a
-  pull request there. **Other repositories...** adds any other repository of the project.
+- **Web and desktop:** [turn on Git actions](source-control.md#show-git-actions) first. The
+  thread details panel then lists the repositories the thread changed, most recent first, each with
+  its branch and uncommitted changes. If the list is hidden, turn on **Repositories** too. Expand
+  one to commit, push, or open a pull request there. **Other repositories...** adds any other
+  repository of the project.
 - **Mobile:** open **Git controls** in the thread. The sheet lists the repositories under
   **Repositories**; tap one for its own commit, push, and pull request actions.
 

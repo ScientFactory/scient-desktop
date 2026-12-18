@@ -1496,6 +1496,32 @@ it.effect("keeps the user's instruction ahead of a usage-limit resume in capture
   }).pipe(Effect.provide(TestLayer)),
 );
 
+it.effect("keeps the user's instruction ahead of a bare /compact in captured history", () =>
+  Effect.gen(function* () {
+    const items = [
+      item(0, "Rename the parser module"),
+      item(1, "Working on it. ".repeat(20)),
+      item(3, "/compact"),
+      item(4, "Compacted. ".repeat(20)),
+    ];
+    const { store, handoff } = yield* fixture(items);
+    const coverage = "Earlier history";
+    const messages = items.map((source) => historicalMessage(source)!);
+    // Room for one short user message after the history's reservations: the instruction.
+    const budget = historyCost(messages.slice(0, 1), coverage) + 400;
+    const result = yield* store.resolveContextHistory({
+      handoffs: [handoff],
+      budget,
+      coverage,
+      alreadyDeliveredItemIds: new Set(),
+    });
+    assert.deepEqual(result.messages, selectHistory({ messages, budget, coverage }).messages);
+    const kept = result.messages.map((message) => message.itemId);
+    assert.include(kept, items[0]!.id);
+    assert.notInclude(kept, items[2]!.id);
+  }).pipe(Effect.provide(TestLayer)),
+);
+
 it.effect(
   "keeps the usage-limit resume mark in a stored inline handoff, before and after sharing",
   () =>
