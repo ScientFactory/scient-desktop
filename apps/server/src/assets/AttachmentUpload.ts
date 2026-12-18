@@ -15,8 +15,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
@@ -204,6 +204,31 @@ export type StoreAttachmentUploadResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly status: number; readonly detail: string };
 
+// SCIENT-FORK:START — publishing where hard links are unsupported.
+/** Taken to move an upload into place, so two uploads of one file cannot both find it free. */
+const moveIntoPlaceLock = Semaphore.makeUnsafe(1);
+
+/**
+ * Renames a finished upload into place where hard links are unsupported, unless a file is already
+ * there: the file appears whole or not at all. Once started, the move runs to its end, so the
+ * upload's disk claim is held until it settles.
+ */
+const moveIntoPlace = (fileSystem: FileSystem.FileSystem, partPath: string, finalPath: string) =>
+  moveIntoPlaceLock.withPermits(1)(
+    Effect.uninterruptible(
+      fileSystem
+        .exists(finalPath)
+        .pipe(
+          Effect.flatMap((taken) =>
+            taken
+              ? Effect.succeed(false)
+              : fileSystem.rename(partPath, finalPath).pipe(Effect.as(true)),
+          ),
+        ),
+    ),
+  );
+// SCIENT-FORK:END
+
 export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(function* (
   claims: AttachmentUploadClaims,
   body: Uint8Array | HttpServerRequest.HttpServerRequest["stream"],
@@ -278,26 +303,8 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       Effect.as(true),
       Effect.catch((error) => {
         if (error.reason._tag === "AlreadyExists") return Effect.succeed(false);
-        return Effect.tryPromise({
-          try: () => NodeFSP.copyFile(partPath, finalPath, NodeFSP.constants.COPYFILE_EXCL),
-          catch: (cause) =>
-            PlatformError.systemError({
-              _tag:
-                cause instanceof Error && "code" in cause && cause.code === "EEXIST"
-                  ? "AlreadyExists"
-                  : "Unknown",
-              module: "FileSystem",
-              method: "copyFile",
-              pathOrDescriptor: finalPath,
-              cause,
-            }),
-        }).pipe(
-          Effect.as(true),
-          Effect.catchIf(
-            (error) => error.reason._tag === "AlreadyExists",
-            () => Effect.succeed(false),
-          ),
-        );
+        // SCIENT-FORK: moved whole, not copied, so a crash or an abort leaves no partial file.
+        return moveIntoPlace(fileSystem, partPath, finalPath);
       }),
     );
     if (!published) {
