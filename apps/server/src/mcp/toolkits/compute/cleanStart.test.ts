@@ -49,7 +49,7 @@ const finished = (sessionId: string, executionId: string) =>
       executionId,
       sessionId,
       code: "print(1)",
-      source: { _tag: "document", origin: "file", path: "analysis.py" },
+      source: { _tag: "document", origin: "file", path: "analysis.py", range: null },
       actor: { _tag: "agent", threadId: THREAD },
       submittedAt: "2026-12-18T10:00:01.000Z",
     },
