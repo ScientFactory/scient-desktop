@@ -16,9 +16,13 @@ import type {
   ClientSettings,
   EnvironmentId,
   EnvironmentSpeechStatus,
+  // SCIENT-FORK:START — the project's Words are read from its environment when recording starts.
   ProjectId,
+  // SCIENT-FORK:END
   SpeechPostProcessingOptions,
   SpeechStreamText,
+  // SCIENT-FORK:START
+  // SCIENT-FORK:END
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
 // SCIENT-FORK:START — Words, ChatGPT and Accounts engines, provider clean-up and analytics.
@@ -187,7 +191,9 @@ export class VoiceInputSession {
     const hasAudioConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
     let recordingPreferences:
       | {
+          // SCIENT-FORK:START
           readonly applySpelling: (text: string) => string;
+          // SCIENT-FORK:END
           readonly cleanup: SpeechPostProcessingOptions | null;
           readonly cleanupGrant: string | null;
           readonly cleanupPrepared: PreparedConnection | null;
@@ -203,7 +209,9 @@ export class VoiceInputSession {
         this.target?.readContext().clientSettings.speechStreaming ??
         DEFAULT_CLIENT_SETTINGS.speechStreaming,
       getPartialText: () => this.target?.readContext().partialText ?? true,
+      // SCIENT-FORK:START — Words are read from the environment before each recording.
       getTranscriptionOptions: async (signal: AbortSignal) => {
+        // SCIENT-FORK:END
         const context = this.target?.readContext();
         if (!context) throw translatableError(msg("Voice input has no draft to record into."));
         const settings = context.clientSettings;
@@ -226,26 +234,36 @@ export class VoiceInputSession {
             : null;
         // SCIENT-FORK:END
         recordingPreferences = {
+          // SCIENT-FORK:START
           applySpelling,
+          // SCIENT-FORK:END
           cleanupGrant,
           cleanupPrepared: context.cleanupPrepared,
           cleanup: cleanupEnabled
             ? {
+                // SCIENT-FORK:START
                 speechHints: hints,
+                // SCIENT-FORK:END
                 speechPostProcessingPrompt: settings.speechPostProcessingPrompt,
                 ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
               }
             : null,
+          // SCIENT-FORK:START
           scientCleanup,
+          // SCIENT-FORK:END
         };
         return {
           speechLanguage: settings.speechLanguage,
           speechTranslateToEnglish: settings.speechTranslateToEnglish,
+          // SCIENT-FORK:START
+          // SCIENT-FORK:END
           ...(speechHints.length > 0 ? { speechHints } : {}),
           speechRemoveFillerWords: settings.speechRemoveFillerWords,
           ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
           speechSilenceFiltering: settings.speechSilenceFiltering,
+          // SCIENT-FORK:START
           applySpelling,
+          // SCIENT-FORK:END
         };
       },
       getMicrophoneId: chooseRecordingMicrophone,
@@ -259,7 +277,7 @@ export class VoiceInputSession {
         if (!this.disposed) void this.controller.interruptRecording(failure);
       },
     };
-    // SCIENT-FORK:START
+    // SCIENT-FORK:START — ChatGPT and Accounts engines dictate through `voice.dictate`.
     const scient = key.scient;
     const platform = scient
       ? createScientDictationPlatform({
@@ -267,8 +285,7 @@ export class VoiceInputSession {
           destination: scient,
           getContext: () => this.target?.readContext().scient ?? null,
         })
-      : // SCIENT-FORK:END
-        key.prepared
+      : key.prepared
         ? createBrowserVoiceInputPlatform({
             ...platformInput,
             prepared: key.prepared,
@@ -279,6 +296,7 @@ export class VoiceInputSession {
             },
           })
         : createAppleSpeechVoiceInputPlatform(platformInput);
+    // SCIENT-FORK:END
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
       options,
@@ -305,6 +323,7 @@ export class VoiceInputSession {
         return Promise.reject(
           translatableError(msg("The draft's environment is unavailable for transcript cleanup.")),
         );
+      // SCIENT-FORK:START — the Words' spellings apply to the cleaned transcript too.
       return runEnvironmentSpeech(
         postProcessEnvironmentTranscript(
           preferences.cleanupPrepared,
@@ -315,6 +334,7 @@ export class VoiceInputSession {
         ),
         options,
       ).then((result) => preferences.applySpelling(result.text));
+      // SCIENT-FORK:END
     };
     this.controller = new VoiceInputController({
       retryFailedRecording: true,
@@ -335,8 +355,9 @@ export class VoiceInputSession {
         };
       },
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
-      // SCIENT-FORK: the desktop app asks the system for the microphone before capture.
+      // SCIENT-FORK:START — the desktop app asks the system for the microphone before capture.
       requestPermission: requestDesktopMicrophonePermission,
+      // SCIENT-FORK:END
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
@@ -562,14 +583,12 @@ function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
     session.key.prepared === key.prepared &&
     session.key.grantId === key.grantId &&
     session.key.cloudProvider === key.cloudProvider &&
-    session.key.cloudModel === key.cloudModel &&
     // SCIENT-FORK:START
+    session.key.cloudModel === key.cloudModel &&
     sameScientDestination(session.key.scient, key.scient)
-    // SCIENT-FORK:END
   );
 }
 
-// SCIENT-FORK:START
 function scientDestination(
   kind: ScientDictationDestination["kind"] | undefined,
   environmentId: EnvironmentId | undefined,
@@ -659,9 +678,8 @@ export function useRetainedVoiceInputSession(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || typeof navigator === "undefined") return;
-    // SCIENT-FORK:START
+    // SCIENT-FORK:START — the session is also keyed by its ChatGPT or Accounts engine.
     const scient = scientDestination(scientKind, scientEnvironment, scientEngine);
-    // SCIENT-FORK:END
     return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel, scient });
   }, [
     ready,
@@ -669,11 +687,9 @@ export function useRetainedVoiceInputSession(input: {
     grantId,
     cloudProvider,
     cloudModel,
-    // SCIENT-FORK:START
     scientKind,
     scientEnvironment,
     scientEngine,
-    // SCIENT-FORK:END
   ]);
   const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
     ready
@@ -682,12 +698,11 @@ export function useRetainedVoiceInputSession(input: {
           grantId,
           cloudProvider,
           cloudModel,
-          // SCIENT-FORK:START
           scient: scientDestination(scientKind, scientEnvironment, scientEngine),
-          // SCIENT-FORK:END
         })
       : null,
   );
+  // SCIENT-FORK:END
   return { session: recording ?? destinationSession, destinationSession };
 }
 

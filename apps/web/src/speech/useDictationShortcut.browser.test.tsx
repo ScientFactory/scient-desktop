@@ -42,7 +42,9 @@ function Probe({
     onKeyDown: (event) => onSubmitKey?.(event),
   });
   useDictationShortcut({
-    keybindings: DICTATION_KEYBINDINGS, // SCIENT-FORK: T3's chord, bound above.
+    // SCIENT-FORK:START — T3's chord, bound above.
+    keybindings: DICTATION_KEYBINDINGS,
+    // SCIENT-FORK:END
     speech,
     disabled: false,
     terminalOpen: false,

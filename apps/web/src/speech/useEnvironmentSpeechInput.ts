@@ -16,9 +16,13 @@ import type {
   EnvironmentSpeechModel,
   EnvironmentSpeechStatus,
   ProjectId,
+  // SCIENT-FORK:START
   ProviderInstanceId,
+  // SCIENT-FORK:END
   SpeechBenchmarkTier,
 } from "@t3tools/contracts";
+// SCIENT-FORK:START — the project's Words are read from its environment when recording starts.
+// SCIENT-FORK:END
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
@@ -29,7 +33,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
 
-import { useClientSettings, useClientSettingsHydrated } from "../hooks/useSettings";
+import {
+  useClientSettings,
+  useClientSettingsHydrated,
+  // SCIENT-FORK:START — the project's Words are read from its environment when recording starts.
+  // SCIENT-FORK:END
+} from "../hooks/useSettings";
 // SCIENT-FORK:START — ChatGPT and Accounts engines, and the first-use ChatGPT offer.
 import { isScientDictationDestination } from "../scient/voice/dictationDestination";
 import { requestDictationOffer } from "../scient/voice/DictationOffer";
@@ -186,12 +195,12 @@ export function useVoiceTranscriptionDestination() {
   const primaryDictates = useScientDictationSupported(primaryEnvironmentId);
   const primaryChatGpt = useScientDictationContext(primaryEnvironmentId).chatGptInstanceId;
   const offerChatGpt = hydrated && choice === null && primaryDictates && primaryChatGpt !== null;
-  // SCIENT-FORK:END
   const supported = scient
     ? scientSupported
     : environment?.serverConfig?.environment.capabilities[
         provider ? "cloudVoiceTranscription" : "voiceTranscription"
       ] === true;
+  // SCIENT-FORK:END
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
     ...(hydrated && choice === null && primaryIsClientHost && primaryTranscribes
@@ -210,15 +219,15 @@ export function useVoiceTranscriptionDestination() {
     ...(provider ? { cloudProvider: provider } : {}),
     ...(model ? { cloudModel: model } : {}),
     grantId: grant?.id ?? null,
+    // SCIENT-FORK:START — ChatGPT names itself.
     label: device
       ? APPLE_SPEECH_LABEL
-      : // SCIENT-FORK:START
-        scient?.kind === "chatgpt"
+      : scient?.kind === "chatgpt"
         ? "ChatGPT"
-        : // SCIENT-FORK:END
-          provider && environment
+        : provider && environment
           ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environment.label }}`
           : (environment?.label ?? null),
+    // SCIENT-FORK:END
     prepared: supported && canDictate ? connection : null,
   };
 }
@@ -253,6 +262,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       ? originatingConnection
       : null;
   const clientSettings = useClientSettings();
+  // SCIENT-FORK:START — the project's Words are read from its environment when recording starts.
+  // SCIENT-FORK:END
   const [status, setStatus] = useState<{
     readonly prepared: PreparedConnection;
     readonly value: EnvironmentSpeechStatus | null;
@@ -356,7 +367,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
   useEffect(() => {
+    // SCIENT-FORK:START — ChatGPT and Accounts engines have no speech status.
     if (rawAudio || !prepared || cloudProvider || scient) return;
+    // SCIENT-FORK:END
     let disposed = false;
     void probeSpeechStatus(prepared)
       .then((value) => {
@@ -368,9 +381,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return () => {
       disposed = true;
     };
+    // SCIENT-FORK:START
   }, [prepared, cloudProvider, scient, rawAudio]);
   const currentStatus =
     !cloudProvider && !scient && status?.prepared === prepared ? status.value : null;
+  // SCIENT-FORK:END
   const setupModelId = setup.model?.id;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls download progress while setup owns an active model download
@@ -677,8 +692,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         return;
       }
       if (destination.offerFirstRunSetup && latestRef.current.input.offerSetup !== false)
-        // SCIENT-FORK: Scient's voice settings page is Transcription.
+        // SCIENT-FORK:START — Scient's voice settings page is Transcription.
         await navigate({ to: "/settings/transcription", hash: "voice-transcription-destination" });
+      // SCIENT-FORK:END
       return;
     }
     if (!destinationSession) return;
@@ -690,14 +706,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         timeout: 8000,
         actionProps: {
           children: m(msg("Voice settings")),
-          // SCIENT-FORK: Scient's voice settings page is Transcription.
+          // SCIENT-FORK:START — Scient's voice settings page is Transcription.
           onClick: () => void navigate({ to: "/settings/transcription", hash: "voice-raw-audio" }),
+          // SCIENT-FORK:END
         },
       });
     }
     const request = ++startRequestRef.current;
     const owner = latestRef.current.input.ownerKey;
+    // SCIENT-FORK:START — ChatGPT and Accounts engines record like cloud providers.
     if (onDevice || cloudProvider || scient) {
+      // SCIENT-FORK:END
       await destinationSession.start(createTarget());
       return;
     }
@@ -757,16 +776,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (!press) return;
     const canResume = press.owner === input.ownerKey && !input.disabled && !rawAudio;
     // The status probe decides between recording and the model download, so the press waits for it.
+    // SCIENT-FORK:START — ChatGPT and Accounts engines have no speech status to wait for.
     if (
       canResume &&
-      (!grantId ||
-        !destinationSession ||
-        !prepared ||
-        // SCIENT-FORK:START — ChatGPT and Accounts engines have no speech status to wait for.
-        (!scient && status?.prepared !== prepared))
-      // SCIENT-FORK:END
+      (!grantId || !destinationSession || !prepared || (!scient && status?.prepared !== prepared))
     )
       return;
+    // SCIENT-FORK:END
     grantedPressRef.current = null;
     if (canResume) void start().finally(press.settle);
     else press.settle();
@@ -779,7 +795,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.disabled,
     rawAudio,
     start,
+    // SCIENT-FORK:START
     scient,
+    // SCIENT-FORK:END
   ]);
 
   const destinationReady =
@@ -792,7 +810,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       : onDevice ||
         (prepared !== null &&
           (cloudProvider !== undefined ||
+            // SCIENT-FORK:START
             scient !== undefined ||
+            // SCIENT-FORK:END
             (status?.prepared === prepared && status.value?.supported !== false)));
   const { inline: inlineSetup, ...setupState } = setup;
   return {
@@ -848,6 +868,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     start,
     rawAudio,
     prewarm: useStableCallback(() => {
+      // SCIENT-FORK:START — ChatGPT and Accounts engines have nothing to warm.
       if (
         rawAudio ||
         !grantId ||
@@ -858,6 +879,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         state.phase !== "idle"
       )
         return;
+      // SCIENT-FORK:END
       // A cached missing-model status can predate a model selection; the environment decides.
       if (currentStatus?.supported === false) return;
       prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));

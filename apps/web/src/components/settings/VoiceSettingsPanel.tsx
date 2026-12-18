@@ -73,7 +73,9 @@ import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages"
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
-  useAudioChoice, // SCIENT-FORK: the settings catalog marks the model dictation uses.
+  // SCIENT-FORK:START — the settings catalog marks the model dictation uses.
+  useAudioChoice,
+  // SCIENT-FORK:END
   useCleanupGrant,
 } from "../../speech/voiceConsent";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";

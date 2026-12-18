@@ -87,7 +87,6 @@ function replaceChoice(choice: AudioChoice, previous = readChoice()) {
 export function chooseAudioDestination(destination: AudioDestination | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
 }
-
 // SCIENT-FORK:START — "Automatic" returns to the first-use state, where a mic press chooses.
 export function resetAudioDestination() {
   replaceChoice(null);

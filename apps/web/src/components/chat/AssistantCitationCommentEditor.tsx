@@ -7,7 +7,9 @@ import { T, useGT, Var } from "gt-react";
 import {
   use,
   useEffect,
+  // SCIENT-FORK:START
   useId,
+  // SCIENT-FORK:END
   useImperativeHandle,
   useRef,
   useState,
@@ -50,8 +52,9 @@ export type AssistantCitationSpeechTarget = {
 
 export function AssistantCitationCommentEditor({
   citation,
-  // SCIENT-FORK: the Markdown editor creates a citation from the same popover.
+  // SCIENT-FORK:START — the Markdown editor creates a citation from the same popover.
   mode = "edit",
+  // SCIENT-FORK:END
   inputRef,
   speechTarget,
   onSubmit,
@@ -104,8 +107,8 @@ export function AssistantCitationCommentEditor({
   };
   const speech = useTextFieldSpeech({
     environmentId: environmentId ?? citation.environmentId,
-    projectId: projectId ?? sourceThread?.projectId ?? null, // SCIENT-FORK: see above.
     // SCIENT-FORK:START — see above.
+    projectId: projectId ?? sourceThread?.projectId ?? null,
     activeProviderInstanceId:
       sourceThread?.modelSelection?.instanceId ?? sourceThread?.providerInstanceId,
     ownerKey: speechTarget?.ownerKey ?? `citation:${fallbackOwnerKey}`,
@@ -198,7 +201,9 @@ export function AssistantCitationCommentEditor({
           ref={textareaRef}
           readOnly={speech.freezesEditor}
           aria-label={gt`Comment on selected text`}
-          aria-description={keyboardDescription} // SCIENT-FORK: create mode.
+          // SCIENT-FORK:START — create mode.
+          aria-description={keyboardDescription}
+          // SCIENT-FORK:END
           aria-invalid={commentTooLong || undefined}
           placeholder={gt`Add an optional comment...`}
           rows={2}
@@ -294,7 +299,9 @@ export function AssistantCitationCommentEditor({
                 gt`Shorten comment`
               ) : (
                 <>
-                  {submitLabel /* SCIENT-FORK: create mode. */}
+                  {/* SCIENT-FORK:START — create mode. */}
+                  {submitLabel}
+                  {/* SCIENT-FORK:END */}
                   {canSend ? (
                     <span
                       aria-hidden="true"

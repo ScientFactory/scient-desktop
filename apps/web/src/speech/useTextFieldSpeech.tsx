@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+// SCIENT-FORK:START
+import type { ProviderInstanceId } from "@t3tools/contracts";
+// SCIENT-FORK:END
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import {
@@ -20,8 +23,9 @@ import {
 export function useTextFieldSpeech(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | null | undefined;
-  // SCIENT-FORK: ChatGPT dictation follows this sign-in when the field belongs to one.
+  // SCIENT-FORK:START — ChatGPT dictation follows this sign-in when the field belongs to one.
   readonly activeProviderInstanceId?: ProviderInstanceId | undefined;
+  // SCIENT-FORK:END
   readonly ownerKey: string;
   readonly label?: string | null | undefined;
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
@@ -39,10 +43,11 @@ export function useTextFieldSpeech(input: {
   const speech = useEnvironmentSpeechInput({
     environmentId: input.environmentId,
     projectId: input.projectId,
-    // SCIENT-FORK: see above.
+    // SCIENT-FORK:START — see above.
     ...(input.activeProviderInstanceId
       ? { activeProviderInstanceId: input.activeProviderInstanceId }
       : {}),
+    // SCIENT-FORK:END
     ownerKey: input.ownerKey,
     label: input.label,
     persistentDraft: input.persistentDraft,

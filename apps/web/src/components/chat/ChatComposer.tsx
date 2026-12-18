@@ -49,7 +49,6 @@ import { createComposerModelPickerFork } from "./composerModelPickerFork";
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
-import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -166,8 +165,8 @@ import {
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
   composerRequiresModifier,
-  composerStateAtPromptEnd,
   composerSubmissionIntentForKey,
+  composerStateAtPromptEnd,
   detectComposerTrigger,
   expandCollapsedComposerCursor,
   isPathSuggestionCurrent,
@@ -205,6 +204,7 @@ import {
   useComposerDraftStore,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
+import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -252,17 +252,20 @@ import {
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
+// SCIENT-FORK:START — citation comments keep their own voice draft (AssistantCitationCommentEditor).
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
+// SCIENT-FORK:END
 import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
-// SCIENT-FORK: a transcript that lands in a draft on another screen says where it went.
+// SCIENT-FORK:START — a transcript that lands in a draft on another screen says where it went.
 import {
   queuedVoiceSendStillLive,
   showStoredVoiceTranscriptNotice,
 } from "../../scient/voice/voiceDraftDelivery.ts";
+// SCIENT-FORK:END
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -1808,6 +1811,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const isComposerApprovalState = activePendingApproval !== null;
+  // SCIENT-FORK:START — the follow-up behaviour is resolved earlier, from the shown approvals.
+  // SCIENT-FORK:END
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
@@ -2647,8 +2652,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : undefined;
   const acceptsAudio =
     !activePendingProgress &&
-    // SCIENT-FORK: a post to the room has no agent to hear a recording.
+    // SCIENT-FORK:START — a post to the room has no agent to hear a recording.
     !draftRoutesToRoom &&
+    // SCIENT-FORK:END
     fileStagingLimit !== null &&
     multipleModelSelections === null &&
     selectedProviderStatus !== null &&
@@ -2674,8 +2680,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     projectId: activeProjectId,
     projectName,
-    // SCIENT-FORK: ChatGPT dictation follows the sign-in this composer uses.
+    // SCIENT-FORK:START — ChatGPT dictation follows the sign-in this composer uses.
     activeProviderInstanceId: selectedModelSelection.instanceId,
+    // SCIENT-FORK:END
     ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
     disabled: dictationDisabled,
     label: activeThread?.title ?? null,
@@ -2729,7 +2736,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacement(0, snapshot.value.length, text, {
         expectedText: snapshot.value,
         selectionAfterReplace: selection,
-        focusEditorAfterReplace, // SCIENT-FORK: see above.
+        // SCIENT-FORK:START — see above.
+        focusEditorAfterReplace,
+        // SCIENT-FORK:END
       });
     },
   });
@@ -2758,6 +2767,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         isComplete: Boolean(activePendingResolvedAnswers),
       }
     : null;
+  // SCIENT-FORK:START — citation comments keep their own voice draft (AssistantCitationCommentEditor).
+  // SCIENT-FORK:END
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
@@ -3271,10 +3282,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         // SCIENT-FORK:END
         if (stillLive) {
+          // SCIENT-FORK:START — the queued Send keeps its own options, such as steering.
           submitComposerRef.current(dispatchMode, submissionIntent, {
             ...options,
             afterDictation: true,
           });
+          // SCIENT-FORK:END
           return;
         }
         // SCIENT-FORK:START
@@ -5236,8 +5249,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       getSendContext: () => ({
-        // Images still compressing do not block: the send waits for them (holdComposerSend).
+        // SCIENT-FORK:START — images still compressing do not block: the send waits for them
+        // (holdComposerSend).
         pendingAttachments: pendingDraftWork.has(attachmentTargetKeyRef.current),
+        // SCIENT-FORK:END
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
           .map((approval) => approval.requestId)
@@ -5982,7 +5997,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
+                    // SCIENT-FORK:START
                     className={composerFooterPickerGroupClassName}
+                    // SCIENT-FORK:END
                   >
                     {composerControls}
                   </div>
@@ -6010,8 +6027,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     followUpBehavior={followUpBehavior}
                     canSteer={canSteer}
                     alternateShortcutLabel={alternateSendShortcutLabel}
-                    voiceInputActive={voiceInputActive}
                     stopShortcutLabel={stopShortcutLabel}
+                    voiceInputActive={voiceInputActive}
                     isSendBusy={isSendBusy}
                     isSendHeld={composerSendHeld}
                     sendDisabledReason={primaryActionSendDisabledReason}

@@ -78,6 +78,7 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
+// SCIENT-FORK:START — Scient's voice modules also read the host-environment atom.
 vi.mock("../state/clientHostEnvironment", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -85,9 +86,12 @@ vi.mock("../state/clientHostEnvironment", async () => {
     useIsClientHostEnvironment: () => false,
   };
 });
+// SCIENT-FORK:END
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
-  useEnvironmentProviders: () => new Map(), // SCIENT-FORK: no ChatGPT sign-in to offer.
+  // SCIENT-FORK:START — no ChatGPT sign-in to offer.
+  useEnvironmentProviders: () => new Map(),
+  // SCIENT-FORK:END
   useEnvironment: (environmentId: string | null) =>
     environmentId && mocks.connected.has(environmentId)
       ? {
