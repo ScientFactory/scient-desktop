@@ -5,9 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 
-import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
+import { threadShellFromProjection } from "../orchestration-v2/ProjectionStore.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   claudeInstanceId,
   codexSelection,
@@ -304,9 +303,9 @@ describe("orchestrator MCP access", () => {
           expect(
             (yield* fx.orchestrator.getThreadShell(parentThreadId))?.pendingRuntimeRequest,
           ).toMatchObject({ kind: "user_input" });
-          expect(
-            threadShellFromProjection(asked, threadPullRequestsOf).pendingRuntimeRequest,
-          ).toMatchObject({ kind: "user_input" });
+          expect(threadShellFromProjection(asked).pendingRuntimeRequest).toMatchObject({
+            kind: "user_input",
+          });
 
           yield* secretRequests.answer({
             threadId: parentThreadId,

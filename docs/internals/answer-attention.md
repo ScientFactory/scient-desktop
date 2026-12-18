@@ -22,7 +22,7 @@ The shell query walks this key newest first and re-checks every condition on the
 live rows, so the table only has to hold a superset. Runs that never answered,
 such as quiet scheduled checks, are never read. An upstream migration that
 rebuilds the message or run table drops these triggers and must recreate them.
-`ProjectionStore.scient.test.ts` then fails: it compares the query with the run
+`ProjectionStore.latest-answer.scient.test.ts` then fails: it compares the query with the run
 walk it replaced and checks the query plan.
 
 Shell and detail snapshots expose the same optional contract. The shell's marker

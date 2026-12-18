@@ -53,8 +53,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -9759,7 +9757,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       )!;
       for (const stoppedShell of [
         stoppedSqlShell,
-        threadShellFromProjection(stoppedProjection, threadPullRequestsOf),
+        ProjectionStore.threadShellFromProjection(stoppedProjection),
       ]) {
         assert.equal(stoppedShell.latestRunId, runId);
         assert.isTrue(stoppedShell.latestRunStopRequested);
@@ -9858,7 +9856,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           const sqlShell = (yield* projectionStore.getShellSnapshot()).threads.find(
             (row) => row.id === threadId,
           )!;
-          const memoryShell = threadShellFromProjection(projection, threadPullRequestsOf);
+          const memoryShell = ProjectionStore.threadShellFromProjection(projection);
           const expected = activityStatus === "completed" ? null : DateTime.toEpochMillis(now);
           const timestamp = (value: DateTime.Utc | null | undefined) =>
             value == null ? null : DateTime.toEpochMillis(value);
@@ -9912,7 +9910,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       )!;
       for (const heldShell of [
         heldSqlShell,
-        threadShellFromProjection(heldProjection, threadPullRequestsOf),
+        ProjectionStore.threadShellFromProjection(heldProjection),
       ]) {
         assert.equal(heldShell.latestRunId, runId);
         assert.equal(heldShell.status, "completed");
@@ -10211,7 +10209,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         lastErrorClass: string | null,
       ) {
         const projection = yield* store.getThreadProjection(threadId);
-        const memoryShell = threadShellFromProjection(projection, threadPullRequestsOf);
+        const memoryShell = ProjectionStore.threadShellFromProjection(projection);
         const shells = yield* store.getShellSnapshot();
         const sqlShell = shells.threads.find((row) => row.id === threadId)!;
         for (const shell of [memoryShell, sqlShell]) {
@@ -10281,7 +10279,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       yield* assertSummary("Plan limit reached.", "usage_limit");
       const queuedProjection = yield* store.getThreadProjection(threadId);
-      const queuedMemoryShell = threadShellFromProjection(queuedProjection, threadPullRequestsOf);
+      const queuedMemoryShell = ProjectionStore.threadShellFromProjection(queuedProjection);
       const queuedSqlShell = (yield* store.getShellSnapshot()).threads.find(
         (row) => row.id === threadId,
       )!;
