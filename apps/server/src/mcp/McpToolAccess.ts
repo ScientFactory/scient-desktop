@@ -247,12 +247,23 @@ export const writesOwnerWork = <P, A, E, R>(
   );
 };
 
-/** Requires handler capability checks, not thread control; linked work is refused the same way. */
-export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+/**
+ * Requires handler capability checks, not thread control; linked work is refused the same way.
+ * `fullAccessFor` names a refusal for calls that reach past the caller's own limits, such as
+ * reading any file on this computer; those need full access.
+ */
+export const writesWithCapability = <P, A, E, R>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+  options?: { readonly fullAccessFor?: (params: P) => string | undefined },
+) =>
   declare(
     (params: P) =>
       writingCaller.pipe(
         Effect.tap((caller) => assertNotLinked(caller, "start work here that is not its link's")),
+        Effect.tap((caller) => {
+          const refusal = options?.fullAccessFor?.(params);
+          return refusal === undefined ? Effect.void : assertFullAccess(caller, refusal);
+        }),
         Effect.flatMap(() => handle(params)),
       ),
     () => writingCaller,

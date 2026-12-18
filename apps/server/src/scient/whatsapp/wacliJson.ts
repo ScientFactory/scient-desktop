@@ -144,6 +144,16 @@ const decodeOwnerPage = Schema.decodeUnknownOption(
   }),
 );
 
+const decodeMessagePage = Schema.decodeUnknownOption(
+  Schema.Struct({ messages: Schema.NullOr(Schema.Array(MessageRow)) }),
+);
+
+/** The ids a `messages list` page names, in its order; never their content. */
+export function readMessageIds(data: unknown) {
+  const page = Option.getOrUndefined(decodeMessagePage(data));
+  return page?.messages?.map((m) => ({ chat: m.ChatJID, id: m.MsgID }));
+}
+
 /** Only a complete owner page can rule out a changed row. Always recheck candidates by ID. */
 export function readOwnerMessageKeys(data: unknown) {
   const page = Option.getOrUndefined(decodeOwnerPage(data));
