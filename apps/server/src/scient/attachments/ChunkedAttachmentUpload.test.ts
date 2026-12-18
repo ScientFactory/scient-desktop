@@ -1690,6 +1690,56 @@ describe("ChunkedAttachmentUpload", () => {
     },
   );
 
+  it.effect("counts only what a leftover still holds once a sweep removes part of it", () => {
+    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+    // Room for one large upload and one chunk.
+    let freeDiskBytes = sizeBytes * 2 + GiB + CHUNK;
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const path = yield* Path.Path;
+      const sessionsRoot = path.join(config.stateDir, "attachment-upload-sessions");
+      const leftover = path.join(sessionsRoot, "pending-earlier.0");
+      yield* fileSystem.makeDirectory(leftover, { recursive: true });
+      yield* fileSystem.writeFile(path.join(leftover, "0"), new Uint8Array(CHUNK));
+      yield* fileSystem.writeFile(path.join(leftover, "1"), new Uint8Array(CHUNK));
+      // Removing the leftover removes every chunk but the held ones, then fails.
+      const held = new Set(["0", "1"]);
+      const partlyStuck: FileSystem.FileSystem = {
+        ...fileSystem,
+        remove: (target, options) =>
+          target === leftover && held.size > 0
+            ? Effect.forEach(
+                ["0", "1"].filter((name) => !held.has(name)),
+                (name) => fileSystem.remove(path.join(leftover, name), { force: true }),
+              ).pipe(Effect.andThen(busyRemoval(target)))
+            : fileSystem.remove(target, options),
+      };
+      const uploads = yield* makeChunkedAttachmentUploads.pipe(
+        Effect.provideService(FileSystem.FileSystem, partlyStuck),
+      );
+      const fits = reserveLargeUploadSpace(path.resolve(config.attachmentsDir), sizeBytes).pipe(
+        Effect.scoped,
+        Effect.map((room) => room.ok),
+      );
+      // Both chunks count.
+      expect(yield* fits).toBe(false);
+
+      // A sweep removes one of them; only the other still counts.
+      held.delete("0");
+      yield* uploads.sweep;
+      yield* uploads.settled;
+      expect(yield* fileSystem.readDirectory(leftover)).toEqual(["1"]);
+      expect(yield* fits).toBe(true);
+      freeDiskBytes -= 1;
+      expect(yield* fits).toBe(false);
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(FreeDiskBytes, () => Effect.sync(() => freeDiskBytes)),
+      Effect.provide(layerTest),
+    );
+  });
+
   it.effect(
     "refuses a session still sampling the disk as a shutdown starts, keeping no room",
     () => {

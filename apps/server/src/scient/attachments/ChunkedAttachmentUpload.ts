@@ -172,10 +172,10 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
   /** Session directories a session still removes itself; a sweep leaves them alone. */
   const ownedDirectories = new Set<string>();
   /**
-   * Directories that could not be removed, each with what gives back the disk room it holds until
-   * a sweep removes it. Given back when the service closes: a later one counts what it finds.
+   * Directories that could not be removed, each with the bytes it counts against the disk room
+   * until a sweep removes it. Given back when the service closes: a later one counts what it finds.
    */
-  const orphans = new Map<string, () => void>();
+  const orphans = new Map<string, { readonly bytes: number; readonly release: () => void }>();
   let directorySweep: Fiber.Fiber<void> | null = null;
   /** Set as a shutdown starts, in the step that takes the sessions it ends. */
   let closing = false;
@@ -226,16 +226,20 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       );
     });
 
-  /** Counts a directory's bytes against the disk room until a sweep removes it. Call in a step. */
+  /**
+   * Counts a directory's bytes against the disk room until a sweep removes it, in place of what it
+   * counted before. Call in a step.
+   */
   const holdOrphan = (directory: string, bytes: number) => {
-    if (!orphans.has(directory) && !closed) {
-      orphans.set(directory, takeDiskRoom(attachmentsDirectory, bytes));
-    }
+    const held = orphans.get(directory);
+    if (closed || held?.bytes === bytes) return;
+    orphans.set(directory, { bytes, release: takeDiskRoom(attachmentsDirectory, bytes) });
+    held?.release();
   };
 
   /** Gives back the room of a directory a sweep removed. Call in a step. */
   const releaseOrphan = (directory: string) => {
-    orphans.get(directory)?.();
+    orphans.get(directory)?.release();
     orphans.delete(directory);
   };
 
@@ -295,9 +299,10 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       );
       if (Exit.isSuccess(removed)) {
         releaseOrphan(directory);
-      } else if (!orphans.has(directory)) {
-        const bytes = yield* measure(directory, 2 * SCIENT_CHUNKED_UPLOAD_MAX_FILE_BYTES);
-        holdOrphan(directory, bytes);
+      } else {
+        // Measured again, since a removal that failed part way freed what it did remove.
+        const counted = orphans.get(directory)?.bytes ?? 2 * SCIENT_CHUNKED_UPLOAD_MAX_FILE_BYTES;
+        holdOrphan(directory, yield* measure(directory, counted));
       }
     }
   });
