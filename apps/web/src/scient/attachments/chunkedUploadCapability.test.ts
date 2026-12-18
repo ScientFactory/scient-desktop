@@ -1,0 +1,82 @@
+import {
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY,
+  type ServerConfig,
+} from "@t3tools/contracts";
+import { BearerConnectionTarget, RelayConnectionTarget } from "@t3tools/client-runtime/connection";
+import { describe, expect, it } from "vite-plus/test";
+
+import { environmentFileAttachmentBytes } from "../../components/chat/composerAttachmentFiles";
+import { scientChunkedUploadCapability } from "./chunkedUploadCapability";
+
+const environmentId = EnvironmentId.make("environment-1");
+
+const relay = {
+  target: new RelayConnectionTarget({ environmentId, label: "Desk" }),
+  httpBaseUrl: "https://prod-abc123.scientusercontent.com/",
+};
+const loopback = {
+  target: new BearerConnectionTarget({ environmentId, label: "Desk", connectionId: "lo" }),
+  httpBaseUrl: "http://127.0.0.1:3773/",
+};
+const lan = {
+  target: new BearerConnectionTarget({ environmentId, label: "Desk", connectionId: "lan" }),
+  httpBaseUrl: "http://192.168.1.10:3773/",
+};
+
+const config = (
+  capabilities: Partial<ServerConfig["environment"]["capabilities"]>,
+): Pick<ServerConfig, "environment"> =>
+  ({
+    environment: { capabilities: { repositoryIdentity: true, ...capabilities } },
+  }) as Pick<ServerConfig, "environment">;
+
+const olderServer = config({
+  fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
+});
+const chunkingServer = config({
+  fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
+  scientChunkedFileUploads: SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY,
+});
+
+describe("chunked upload capability", () => {
+  it("keeps the single-request limit against an older server", () => {
+    expect(scientChunkedUploadCapability(olderServer, relay)).toBeNull();
+    expect(environmentFileAttachmentBytes(olderServer, relay)).toBe(
+      PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    );
+    expect(environmentFileAttachmentBytes(olderServer, lan)).toBe(
+      PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    );
+  });
+
+  it("takes files up to the direct limit through the relay and on a LAN", () => {
+    expect(scientChunkedUploadCapability(chunkingServer, relay)).toEqual(
+      SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY,
+    );
+    expect(environmentFileAttachmentBytes(chunkingServer, relay)).toBe(
+      PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+    );
+    expect(environmentFileAttachmentBytes(chunkingServer, lan)).toBe(
+      PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+    );
+  });
+
+  it("leaves a direct route to its single request", () => {
+    const direct = config({
+      fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES },
+      scientChunkedFileUploads: SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY,
+    });
+    expect(scientChunkedUploadCapability(direct, loopback)).toBeNull();
+    expect(environmentFileAttachmentBytes(direct, loopback)).toBe(
+      PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+    );
+  });
+
+  it("takes nothing from a server without file attachments", () => {
+    expect(scientChunkedUploadCapability(null, relay)).toBeNull();
+    expect(environmentFileAttachmentBytes(null, relay)).toBeNull();
+  });
+});

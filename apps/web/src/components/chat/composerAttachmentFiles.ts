@@ -21,6 +21,11 @@ import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
 import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
+// SCIENT-FORK: chunked file uploads (new file).
+import {
+  scientChunkedFileAttachmentBytes,
+  scientChunkedUploadCapability,
+} from "../../scient/attachments/chunkedUploadCapability";
 
 type ComposerAttachmentFileKind = "image" | "file";
 
@@ -73,6 +78,10 @@ export function environmentFileAttachmentBytes(
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
 ): number | null {
   const advertised = config?.environment.capabilities.fileAttachments;
+  // SCIENT-FORK:START — a server that takes chunked uploads takes large files on any route.
+  const chunked = scientChunkedUploadCapability(config, connection);
+  if (chunked !== null) return scientChunkedFileAttachmentBytes(chunked);
+  // SCIENT-FORK:END
   return advertised === undefined
     ? null
     : directFileAttachmentUploadBytes(

@@ -39,6 +39,10 @@ import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
+// SCIENT-FORK:START — chunked file uploads (new files).
+import { uploadFileInChunks } from "../scient/attachments/chunkedAttachmentUpload";
+import { scientChunkedUploadChunkBytes } from "../scient/attachments/environmentChunkedUpload";
+// SCIENT-FORK:END
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
@@ -271,6 +275,8 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
 
   let lastStep = -1;
   let transportFailed = false;
+  // SCIENT-FORK: decided before minting, so the route and size check agree for the whole upload.
+  const chunkBytes = scientChunkedUploadChunkBytes(job.environmentId, file.size);
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentEnvironment.createUploadUrl,
@@ -290,9 +296,12 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     transport: (url) =>
       Effect.tryPromise({
         try: (signal) =>
-          uploadBytes({
+          // SCIENT-FORK: a file past a relay or tunnel's body limit goes in chunks.
+          (chunkBytes === null ? uploadBytes : uploadFileInChunks)({
             url,
+            uploadUrl: url,
             file,
+            chunkBytes: chunkBytes ?? 0,
             mimeType,
             signal,
             onTransportFailure: () => {
