@@ -230,7 +230,7 @@ describe("Python discovery on Windows", () => {
       [
         `${windowsApps}\\python.exe`,
         "path",
-        null,
+        "Microsoft Store",
         expect.stringContaining("Microsoft Store shortcut"),
       ],
       ["D:\\Tools\\Python311\\python.exe", "conventional", "Python launcher", null],
@@ -255,8 +255,31 @@ describe("Python discovery on Windows", () => {
       { projectRoot: null, windowsRegistrations: ["c:\\PYTHON312\\python.exe"] },
     );
     expect(summary(runtimes)).toEqual([
-      [`${windowsApps}\\python.exe`, "path", null, null],
+      [`${windowsApps}\\python.exe`, "path", "Microsoft Store", null],
       ["C:\\Python312\\python.exe", "path", "Python launcher", null],
+    ]);
+  });
+
+  // The registry names the package's own folder; the alias on PATH is what people run.
+  it("lists a Store Python once, by the alias on PATH", () => {
+    const family = "PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0";
+    const packaged =
+      "C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\\python3.13.exe";
+    const host = fakeDiscoveryHost({
+      separator: "\\",
+      files: [
+        `${windowsApps}\\python.exe`,
+        `${windowsApps}\\${family}\\python.exe`,
+        `${local}\\Packages\\${family}\\x`,
+        packaged,
+      ],
+    });
+    const runtimes = enumeratePythonRuntimes(
+      fakeDiscoveryContext("win32", host, { Path: windowsApps, LOCALAPPDATA: local }),
+      { projectRoot: null, windowsRegistrations: [packaged] },
+    );
+    expect(summary(runtimes)).toEqual([
+      [`${windowsApps}\\python.exe`, "path", "Microsoft Store", null],
     ]);
   });
 
