@@ -2262,7 +2262,8 @@ const make = Effect.gen(function* () {
             NEMOTRON_MAX_SPEAKERS,
           );
           if (!engine || job.transcriptOnly) return undefined;
-          report({ phase: "download", progress: 0 });
+          // A model already on disk reports no download, so the step reads as listening at once.
+          report({ phase: "listen", progress: 0 });
           const finder = await speech.openSpeakerFinder(engine, signal, (progress) =>
             report({ phase: "download", progress }),
           );
@@ -2593,7 +2594,7 @@ const make = Effect.gen(function* () {
             const initial: State = {
               stage: "writing",
               completed: parent.state.completed,
-              speakers: { phase: "download", progress: 0 },
+              speakers: { phase: "listen", progress: 0 },
             };
             await atomicWrite(NodePath.join(directory, "job.json"), JSON.stringify(job));
             await atomicWrite(NodePath.join(directory, "state.json"), JSON.stringify(initial));

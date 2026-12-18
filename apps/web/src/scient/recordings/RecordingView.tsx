@@ -333,10 +333,11 @@ export function RecordingView({
   const canFindSpeakers = !!prepared?.descriptor?.capabilities.speakerFinders?.length;
   // A run that fails leaves no version behind, so its own status says why the labels never came.
   const [speakerJob, setSpeakerJob] = useState<{ id: string; ended?: RecordingStatus }>();
+  const watchedSpeakerJob = speakerJob && !speakerJob.ended ? speakerJob.id : "";
   useRecordingRead(
-    speakerJob && !speakerJob.ended ? speakerJob.id : "",
+    watchedSpeakerJob,
     async (signal) => {
-      const id = speakerJob!.id;
+      const id = watchedSpeakerJob;
       const status = await transcriptionCommand("status", project.workspaceRoot, { id }, signal);
       if (!running(status.state.stage))
         setSpeakerJob((job) => (job?.id === id ? { id, ended: status } : job));
