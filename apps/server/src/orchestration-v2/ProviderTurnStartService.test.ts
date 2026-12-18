@@ -93,6 +93,14 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ResourceCleanup from "./ResourceCleanupService.ts";
 import { ConversationForkService } from "./scient-fork/ConversationForkService.ts";
 import * as DelegateLaunchesTestkit from "./DelegateLaunches.scient.testkit.ts";
+// SCIENT-FORK:START — session-open failures that need sign-in, and their shared text.
+import * as EffectAcpErrors from "effect-acp/errors";
+import { PROVIDER_SIGN_IN_REQUIRED_MESSAGE } from "@t3tools/provider-core/server/failure";
+import {
+  ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+  isAntigravitySignInRequiredError,
+} from "../provider/antigravityAuthSupport.ts";
+// SCIENT-FORK:END
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
 
@@ -3177,12 +3185,79 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         status: "failed",
         failure: {
           class: "provider_error",
-          message: "Failed to open antigravity provider session new-provider-session.",
+          // SCIENT-FORK: the sign-in step, not the internal session ID.
+          message: PROVIDER_SIGN_IN_REQUIRED_MESSAGE,
         },
       },
     ]);
   }),
 );
+
+// SCIENT-FORK:START — a failed open shows what to do, never the internal provider session ID.
+const syntheticOpenSessionId = ProviderSessionId.make("provider-session:synthetic-open:aaaa");
+const antigravityOpenFailure = (cause: unknown) =>
+  new ProviderAdapter.ProviderAdapterOpenSessionError({
+    driver: ProviderDriverKind.make("antigravity"),
+    providerSessionId: syntheticOpenSessionId,
+    ...(isAntigravitySignInRequiredError(cause) ? { requiresSignIn: true as const } : {}),
+    cause,
+  });
+const openFailureMessage = (cause: unknown) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: antigravityOpenFailure(cause),
+    });
+    yield* harness.start;
+    const item = harness.projection().turnItems.at(-1);
+    expect(item).toMatchObject({ type: "error", status: "failed" });
+    return item?.type === "error" ? item.failure.message : undefined;
+  });
+
+effectIt.effect.each([
+  {
+    name: "sign-in link printed",
+    cause: new EffectAcpErrors.AcpTransportError({
+      detail: ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+      cause: undefined,
+    }),
+  },
+  {
+    name: "no browser to sign in",
+    cause: new EffectAcpErrors.AcpRequestError({
+      code: -32603,
+      errorMessage: "No browser is available here to complete sign-in.",
+      method: "authenticate",
+    }),
+  },
+])("asks for sign-in when a session open needs it ($name)", ({ cause }) =>
+  Effect.gen(function* () {
+    expect(yield* openFailureMessage(cause)).toBe(PROVIDER_SIGN_IN_REQUIRED_MESSAGE);
+  }),
+);
+
+effectIt.effect.each([
+  { name: "input stream ended", cause: new EffectAcpErrors.AcpInputStreamEndedError() },
+  {
+    name: "internal error",
+    cause: new EffectAcpErrors.AcpRequestError({
+      code: -32603,
+      errorMessage: "internal error",
+      method: "session/new",
+    }),
+  },
+  { name: "timeout", cause: new Cause.TimeoutError() },
+  { name: "string cause", cause: "The configured provider instance has been retired." },
+])("explains an uncurated session open failure without its ID ($name)", ({ cause }) =>
+  Effect.gen(function* () {
+    const message = yield* openFailureMessage(cause);
+    expect(message).not.toContain(syntheticOpenSessionId);
+    expect(message).toBe(
+      "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
+    );
+  }),
+);
+// SCIENT-FORK:END
 
 effectIt.effect("fails the run instead of replacing a native thread another client holds", () =>
   Effect.gen(function* () {
