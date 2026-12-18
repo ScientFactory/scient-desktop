@@ -218,9 +218,11 @@ describe("storage cleanup keeps worktrees of threads with queued runs", () => {
                   if (input.operation === "StorageCleanup.branchChanged") {
                     assert.deepEqual(
                       input.args,
-                      input.args[0] === "rev-parse"
-                        ? ["rev-parse", ...gitPaths.flatMap((file) => ["--git-path", file])]
-                        : ["symbolic-ref", "--quiet", "HEAD"],
+                      input.args[0] === "symbolic-ref"
+                        ? ["symbolic-ref", "--quiet", "HEAD"]
+                        : input.args[1] === "--verify"
+                          ? ["rev-parse", "--verify", "--quiet", "refs/heads/feature"]
+                          : ["rev-parse", ...gitPaths.flatMap((file) => ["--git-path", file])],
                     );
                   }
                   if (

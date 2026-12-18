@@ -1688,14 +1688,18 @@ it.effect("waits on a thread's unanswered forge lookup once, not once per MCP re
 
       // The handshake's next request answers at once, with forge tools listed, while the
       // lookup is still out.
-      expect(yield* listTools).toContain("pull_request_read");
+      // SCIENT-FORK:START — Scient lists pull_request_read without a forge; review is forge-only.
+      expect(yield* listTools).toContain("pull_request_review");
+      // SCIENT-FORK:END
       expect(lookups).toBe(1);
 
       // Once the cached answer expires, a new lookup gets its own wait.
       yield* Deferred.succeed(firstAnswer, true);
       yield* TestClock.adjust("1 millis");
       yield* TestClock.adjust("61 seconds");
-      expect(yield* listTools).not.toContain("pull_request_read");
+      // SCIENT-FORK:START — Scient lists pull_request_read without a forge; review is forge-only.
+      expect(yield* listTools).not.toContain("pull_request_review");
+      // SCIENT-FORK:END
       expect(lookups).toBe(2);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

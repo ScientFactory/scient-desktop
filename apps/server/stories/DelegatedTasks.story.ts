@@ -348,7 +348,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
             resetInMs: 60 * 60_000,
           }),
         ),
-        Story.runs(child, ["failed", "queued"]),
+        // SCIENT-FORK:START terminal-queue-hold — the failure already holds the queue.
+        Story.runs(child, ["failed", "queued:held"]),
+        // SCIENT-FORK:END terminal-queue-hold
 
         // Stopping the child holds the queued agent run, so the parent must receive the failure.
         Story.when(Thread.stop(child)),

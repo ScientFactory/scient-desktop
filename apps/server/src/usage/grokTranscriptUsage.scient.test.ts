@@ -184,9 +184,18 @@ describe("parseGrokLine on saved transcripts", () => {
   it("ignores non-turn lines and empty usage", () => {
     expect(parseGrokLine(JSON.stringify({ method: "session/update", params: {} }))).toEqual([]);
     expect(parseGrokLine("not json")).toEqual([]);
+    // All-zero model counts fall back to the turn totals, so empty usage is empty at both levels.
     expect(
       parseGrokLine(
         turnCompleted({
+          usage: {
+            inputTokens: 0,
+            outputTokens: 0,
+            totalTokens: 0,
+            cachedReadTokens: 0,
+            reasoningTokens: 0,
+            costUsdTicks: 0,
+          },
           modelUsage: {
             "grok-4.5-build": {
               inputTokens: 0,
