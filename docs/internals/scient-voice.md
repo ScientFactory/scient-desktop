@@ -48,28 +48,28 @@ it once the sign-in is ready and fails the same way before, and Sign in opens
 Providers without dropping it. Consent is checked again after every wait, just
 before a piece is sent, so withdrawing it while a piece waits sends nothing.
 
-Every editor that dictates keeps such a recording: the chat composer, the comment
-fields (citations, issues, pull request comments, reviews and review replies,
-diff and file comments) and preview annotations, in the web app and on desktop.
-Sign in opens Settings, which can close the editor: it hides the thread and with
-it a quote comment, closes open popups such as the pull request composer, and
-replaces a standalone Issues or Pull Requests page. So while Settings covers the
-window, a recording kept for a sign-in is held. The window's indicator takes the
-hold in a layout effect as it hides for Settings, before the editors Settings
-closes release their recordings. A navigation that never reaches Settings, such
-as one a failed file save cancels, holds nothing, so the editor's × still
-works. Until Settings closes, neither closing the editor nor the editor's own
-cancel releases the recording, and Settings shows it at the top with **Retry**
-and **Sign in**. A field kept mounted out of sight, as in the closed pull
-request composer, is not on screen, so Settings shows its recording too. The
-hold ends when Settings closes, when the recording leaves its failure, or on the
-indicator's ×. An editor that comes back (the pull request composer reopened,
-the Issues page returned to) owns the recording again, and Retry lands in its
-field. A Retry for a draft that cannot take the text, because no editor shows it
-or its editor is disabled, puts the transcript on the clipboard and shows
-**Copied**, never "This draft is no longer available". If the clipboard refuses,
-the indicator keeps the text behind **Copy** until it is copied or dismissed; a
-new recording does not discard it. The composer's draft is stored, so
+Every editor that dictates keeps such a recording: the chat composer, the
+comment fields (citations, issues, pull request comments, reviews and review
+replies, diff and file comments) and preview annotations, in the web app and on
+desktop. Sign in opens Settings, which can close the editor: it hides the thread
+and with it a quote comment, closes open popups such as the pull request
+composer, and replaces a standalone Issues or Pull Requests page. So a recording
+kept for a sign-in ends only when the person ends it: **Retry**, the editor's ×,
+Escape or the indicator's ×. An editor that closes, unmounts or turns inactive
+leaves it in place, and nothing else holds it, so a pop-out window's × works
+while Settings is open in the main window. Off screen, the indicator at the top
+(in Settings, the one Settings shows) offers **Retry** and **Sign in**. A field
+kept mounted out of sight, as in the closed pull request composer, is not on
+screen, so the indicator shows its recording too. An editor that comes back (the
+pull request composer reopened, the Issues or Pull Requests page returned to)
+owns the recording again, and Retry lands in its field. A Retry for a draft that
+cannot take the text, because no editor shows it or its editor is disabled, puts
+that Retry's transcript alone on the clipboard and shows **Copied**, never "This
+draft is no longer available". If the clipboard refuses, the indicator keeps the
+text on that Retry's own pill, behind **Copy**, until it is copied or dismissed.
+A new recording does not discard it, and a later Retry's copy never joins it. No
+signal reaches dictation when a thread is deleted, so its refused text stays
+until its pill's ×. The composer's draft is stored, so
 its recording also outlives the composer, and **Retry** on the indicator at the
 top of the window lands it in that draft. Outside a sign-in, closing any other
 editor releases its recording, as in T3. The preview guest has one button: while
