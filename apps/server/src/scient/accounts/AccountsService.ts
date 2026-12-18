@@ -491,6 +491,11 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<CliPasswordStoreResult, AccountsError>;
   readonly migrateCustomModelKeys?: Effect.Effect<void>;
   readonly snapshot: Effect.Effect<AccountsSnapshot, AccountsError>;
+  /**
+   * A row's summary as it is held, without the lock or a snapshot's work: for facts that must not
+   * slow the action they describe, such as a fill's analytics.
+   */
+  readonly summaryOf?: (accountId: AccountId) => Effect.Effect<AccountSummary | undefined>;
   readonly verifyVault: Effect.Effect<boolean>;
   readonly probeVault?:
     | Effect.Effect<import("./AccountVault.ts").KeychainCheck | undefined>

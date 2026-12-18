@@ -277,16 +277,20 @@ export const makeAccountsRpcHandlers = ({
       ...(variant === undefined ? {} : { variant }),
       ...(surface === undefined ? {} : { surface }),
     });
-  /** A filled row's kind and sign-in health; nothing when Accounts can't be read. */
+  /**
+   * A filled row's kind and sign-in health, read from the row as held: never a snapshot, which
+   * would make every fill wait on Accounts' lock and checks.
+   */
   const fillFacts = (accountId: AccountId) =>
-    accounts.snapshot.pipe(
-      Effect.map((snapshot) => {
-        const row = snapshot.accounts.find((account) => account.accountId === accountId);
-        return row === undefined
+    (analytics === undefined || accounts.summaryOf === undefined
+      ? Effect.undefined
+      : accounts.summaryOf(accountId)
+    ).pipe(
+      Effect.map((row) =>
+        row === undefined
           ? {}
-          : { accountKind: accountKind(row.details), signInState: signInHealth(row.signIn) };
-      }),
-      Effect.orElseSucceed(() => ({})),
+          : { accountKind: accountKind(row.details), signInState: signInHealth(row.signIn) },
+      ),
     );
   /** Right after start, key consumers wait for Accounts' first read of them, for at most 10 s. */
   const consumersKnown = accounts.snapshot.pipe(

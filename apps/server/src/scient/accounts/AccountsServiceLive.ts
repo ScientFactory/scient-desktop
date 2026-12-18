@@ -5743,6 +5743,9 @@ export const layer = Layer.effect(
         }),
       ),
       snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
+      summaryOf: Effect.fn("AccountsService.summaryOf")((accountId: AccountId) =>
+        Effect.sync(() => findAccount(accountId)?.summary),
+      ),
       verifyVault: vault.verify,
       probeVault: vault.probe,
       apiKeys: locked(
