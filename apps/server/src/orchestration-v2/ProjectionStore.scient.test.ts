@@ -92,6 +92,7 @@ const putRun = Effect.fn("putRun")(function* (
   ordinal: number,
   status: OrchestrationV2RunStatus,
   completedAt: DateTime.Utc | null = at(ordinal + 0.5),
+  rootNodeId: NodeId | null = rootNodeOf(threadId, name),
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const runId = runIdOf(threadId, name);
@@ -113,7 +114,7 @@ const putRun = Effect.fn("putRun")(function* (
       modelSelection,
       providerThreadId: null,
       userMessageId: MessageId.make(`message:${threadId}:${name}:prompt`),
-      rootNodeId: rootNodeOf(threadId, name),
+      rootNodeId,
       activeAttemptId: null,
       status,
       requestedAt: at(ordinal),
@@ -630,6 +631,36 @@ it.effect("the indexed latest answer matches the run walk it replaced on every h
       `message:${subagent}:reply`,
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+// The web acknowledges the answer it finds in memory and the sidebar shows the shell's; both must
+// pick the same one. Like T3's root-node matches (SQL `IS`, JS `===`), a run without a root node
+// owns the messages without a node.
+it.effect(
+  "the shell and the in-memory lookup agree on an answer with no node in a rootless run",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:latest-answer:rootless");
+      const answerId = `message:${threadId}:rootless:answer`;
+      yield* addThread(threadId);
+      const runId = yield* putRun(threadId, "rootless", 1, "completed", at(1.5), null);
+      yield* putMessage({
+        threadId,
+        id: answerId,
+        runId,
+        nodeId: null,
+        text: "Answer",
+        createdAt: 1.25,
+      });
+
+      const shell = yield* store.getThreadShell(threadId);
+      const memory = ProjectionStore.threadShellFromProjection(
+        yield* store.getThreadProjection(threadId),
+      );
+      assert.equal(memory.latestCompletedAnswer?.messageId ?? null, answerId);
+      assert.deepStrictEqual(shell?.latestCompletedAnswer ?? null, memory.latestCompletedAnswer);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 // Quiet scheduled checks can add thousands of runs that never answer. The shell must find the
