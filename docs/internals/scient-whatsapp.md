@@ -326,9 +326,10 @@ collecting and looking for runs don't.
   it.
 - **Started:** collect the answer. A finished answer is added as the marked
   "About this chat" section of the notes, keeping everything else, and never
-  replaces a section already there: Scient's marked one or any Markdown
-  heading "About this chat" (`hasAboutSection`, shared by the check before the
-  read and the write). The write is refused if the file changed
+  replaces a section already there: Scient's marked one or a `#`-style
+  heading line "About this chat", any level or case (`hasAboutSection`, shared
+  by the check before the read and the write). Underlined and indented headings
+  aren't recognized, and a matching line inside a code block counts. The write is refused if the file changed
   meanwhile. The bridge asks whether the read is still wanted before comparing
   and again right before the rename; without a lock every editor honours, a
   change in that instant is the one edit it can miss. The temporary file sits next to the notes file; it is created
