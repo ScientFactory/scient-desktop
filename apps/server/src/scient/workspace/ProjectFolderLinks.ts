@@ -8,14 +8,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-/**
- * A worktree for a project folder that is not a repository stands in for it with links to the
- * folder's entries. Windows lets a process make a symbolic link only with Developer Mode on or
- * as an administrator, so without either every such worktree used to fail. There, a folder is
- * linked with a junction and a file with a hard link instead: neither needs a privilege, Node and
- * Git treat a junction as a link (removing one never removes what it leads to), and a hard link
- * shares the original's data, so a change written in place shows in both.
- */
+/** An entry of a plain project folder could not be linked into its worktree in any way. */
 export class ProjectFolderLinkError extends Schema.TaggedError<ProjectFolderLinkError>()(
   "ProjectFolderLinkError",
   {
@@ -50,9 +43,9 @@ const refused = (entry: string, why: string, advice: string, cause?: unknown) =>
   });
 
 /**
- * Links `link` to `source`: a symbolic link where the system allows one, as before. On Windows
- * without the privilege, a junction for a folder or a hard link for a file. Anything else fails
- * with what went wrong and how to fix it.
+ * Links `link` to `source` with a symbolic link where the system allows one. Windows allows one
+ * only with Developer Mode or as an administrator; without either, a folder gets a junction and a
+ * file a hard link. Removing either never removes the original.
  */
 export const linkProjectEntry = (input: {
   readonly fileSystem: FileSystem.FileSystem;
