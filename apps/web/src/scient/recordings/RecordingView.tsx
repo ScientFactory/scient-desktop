@@ -45,7 +45,6 @@ import { languageLabel } from "../../lib/languageLabel";
 import { randomUUID } from "../../lib/utils";
 import {
   linkRecordingThread,
-  listRecordingNotes,
   transcriptionCommand,
   type RecordingStatus,
 } from "../../rpc/transcription";
@@ -53,7 +52,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import { AskRecordingButton } from "./AskRecordingButton";
 import { InlineTitle } from "./InlineTitle";
-import { RecordingNotesPane } from "./RecordingNotesPane";
+import { RecordingNotes, useRecordingNotes } from "./RecordingNotes";
 import { RecordingPlayer } from "./RecordingPlayer";
 import { RecordingSelect } from "./RecordingSelect";
 import {
@@ -64,7 +63,6 @@ import {
 } from "./recordingPresentation";
 import { fileName, type Project } from "./recordingTypes";
 import { SessionMaterial } from "./SessionMaterial";
-import { SessionNotes } from "./SessionNotes";
 import { useSessionTypeOptions } from "./sessionTypeOptions";
 import { followNewest } from "./startTranscription";
 import { TranscribeAgainMenu } from "./TranscribeAgainMenu";
@@ -377,11 +375,6 @@ export function RecordingView({
   const [showFind, setShowFind] = useState(Boolean(match));
   const [find, setFind] = useState(match?.query ?? "");
   const [findMatch, setFindMatch] = useState(0);
-  const notes = useRecordingRead(
-    current && !citation ? current.job.id : "",
-    (signal) => listRecordingNotes(project.workspaceRoot, current!.job.id, signal),
-    5000,
-  );
   const [tab, setTab] = useState<"transcript" | "notes" | "material">("transcript");
   const [raw, setRaw] = useState(false);
   const [theater, setTheater] = useState(false);
@@ -557,6 +550,14 @@ export function RecordingView({
       return revision ? { ...entry, revision } : entry;
     }),
   };
+  const [notesMade, setNotesMade] = useState(0);
+  const completedId = current?.state.stage === "completed" ? current.job.id : undefined;
+  const notes = useRecordingNotes(
+    project.workspaceRoot,
+    citation ? undefined : notesSession,
+    citation ? undefined : completedId,
+    notesMade,
+  );
   return (
     <div
       className="@container/recording flex h-full min-h-0 flex-col overflow-auto scrollbar-gutter-both"
@@ -1068,7 +1069,7 @@ export function RecordingView({
                 <Toggle value="transcript">{gt`Transcript`}</Toggle>
                 <Toggle value="notes">
                   {gt`Notes`}
-                  {!multipart && notes.data?.length ? (
+                  {notes.data?.length ? (
                     <span className="text-muted-foreground tabular-nums">{notes.data.length}</span>
                   ) : null}
                 </Toggle>
@@ -1420,23 +1421,21 @@ export function RecordingView({
               />
             </div>
           )}
-          {tab === "notes" &&
-            (multipart && notesSession ? (
-              <SessionNotes
-                project={project.workspaceRoot}
-                threadRef={threadRef}
-                session={notesSession}
-              />
-            ) : current ? (
-              <RecordingNotesPane
-                project={project.workspaceRoot}
-                id={current.job.id}
-                environmentId={project.environmentId}
-                completed={current.state.stage === "completed"}
-              />
-            ) : null)}
+          {tab === "notes" && (
+            <RecordingNotes
+              project={project}
+              session={citation ? undefined : notesSession}
+              revision={citation ? undefined : completedId}
+              notes={notes.data}
+              failed={notes.isError}
+              ready={askReady}
+              readOnly={readOnly}
+              onMade={() => setNotesMade((value) => value + 1)}
+            />
+          )}
           {tab === "material" && sessionNow && (
             <SessionMaterial
+              project={project}
               session={sessionNow}
               moment={
                 part.recordingId ? { recordingId: part.recordingId, time: playingTime } : undefined

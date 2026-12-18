@@ -109,6 +109,22 @@ title generator for a name from the start of a completed transcript and saves
 the answer as `title-suggestion.json` in the revision, so the text model is
 asked once per transcript.
 
+`list` with `includeCreated` names the voices of each completed transcript as
+`speakers`, in order of their first words, with "Name:" prefixes read for
+imported transcripts. Like the review count, the facts are parsed once per
+version of `transcript.json` (keyed by size and modification time). The Sessions
+list maps them through the session's names and shows the names, or a count when
+every voice is unnamed.
+
+The page's one notes screen lists the session's notes, those of the sessions it
+was combined from and those of each part's transcript, each file once. With a
+session it makes notes through `session-make`, which reads every part and the
+selected material; `recipe` and `modelSelection` are optional there and default
+to the session type's notes and the project's notes model. A page without a
+session uses the per-revision `make`. Material uses the Podcasts source picker;
+uploads are copied into the project first, since material references project
+files.
+
 A local diarization step ("Find speakers", see the speaker spike notes) is not
 built. It would add labels to a transcript without them as a new revision, and
 the names above then work unchanged.

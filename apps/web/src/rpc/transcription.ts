@@ -40,6 +40,8 @@ export type RecordingStatus = {
   job: Job;
   created?: number;
   reviewCount?: number;
+  /** The voices a completed transcript names, in order of first word. */
+  speakers?: string[];
   duration?: number;
   modelName?: string;
   snippet?: string;
@@ -365,12 +367,20 @@ export function listSessionNotes(project: string, id: string, signal: AbortSigna
   ) as Promise<RecordingNote[]>;
 }
 
-export function makeSessionNotes(project: string, id: string, version: number) {
+export function makeSessionNotes(
+  project: string,
+  id: string,
+  version: number,
+  recipe?: RecordingNoteRecipe,
+  modelSelection?: ModelSelection,
+) {
   return postTranscription("/api/transcription/notes", {
     action: "session-make",
     project,
     id,
     version,
+    ...(recipe ? { recipe } : {}),
+    ...(modelSelection ? { modelSelection } : {}),
   }) as Promise<{ threadId: string } | { needsModel: true }>;
 }
 

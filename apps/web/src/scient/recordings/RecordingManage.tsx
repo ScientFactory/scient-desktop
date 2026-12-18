@@ -1,13 +1,11 @@
 // Renaming a recording in its row and moving it to the Trash, from its menu or a right-click.
 import type { ContextMenuItem } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { type MouseEvent, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { Input } from "../../components/ui/input";
 import { Popover, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
-import { MenuItem, MenuSeparator } from "../../components/ui/menu";
 import { toastManager } from "../../components/ui/toast";
-import { readLocalApi } from "../../localApi";
 import { transcriptionCommand } from "../../rpc/transcription";
 
 type Point = { readonly x: number; readonly y: number };
@@ -15,32 +13,6 @@ type Point = { readonly x: number; readonly y: number };
 export type RecordingAction = Omit<ContextMenuItem, "children"> & {
   readonly run: (at?: Point) => void;
 };
-
-/** The same actions as the row's menu, at the pointer. */
-export async function showRecordingMenu(event: MouseEvent, actions: readonly RecordingAction[]) {
-  const api = readLocalApi();
-  if (!api) return;
-  event.preventDefault();
-  const id = await api.contextMenu.show(
-    actions.map(({ run: _run, ...item }) => item),
-    { x: event.clientX, y: event.clientY },
-  );
-  actions.find((action) => action.id === id)?.run({ x: event.clientX, y: event.clientY });
-}
-
-export function RecordingMenuItems({ actions }: { readonly actions: readonly RecordingAction[] }) {
-  return actions.map((action) => [
-    action.separatorBefore ? <MenuSeparator key={`${action.id}-separator`} /> : null,
-    <MenuItem
-      key={action.id}
-      disabled={action.disabled}
-      variant={action.destructive ? "destructive" : "default"}
-      onClick={() => action.run()}
-    >
-      {action.label}
-    </MenuItem>,
-  ]);
-}
 
 export type ManagedRecording = {
   readonly workspaceRoot: string;

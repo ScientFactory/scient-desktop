@@ -118,6 +118,15 @@ A session's page holds its player, transcript, notes and material, at full heigh
 - A session of two or more recordings plays them as one timeline and shows
   **Part 1**, **Part 2**… to switch between them. **⋯** moves, removes or splits
   parts.
+- **Notes** makes notes of the kind you choose: the session type's own notes
+  (lesson, meeting or interview), **Summary**, **Study notes** or **Action items**.
+  Notes read every part and the selected material. **Rewrite** writes the shown
+  notes again as a new version, **New notes** adds another kind, and **Edit**
+  opens them as a document. Earlier versions stay in the list.
+- **Material** uses the same picker as Podcasts: **Add** chooses project files or
+  Library papers, and **Upload files** or dropping files on it copies them into
+  the project. A check mark includes an item when making notes or asking in chat.
+  Point at an item and click the link button to tie it to the playing moment.
 
 ### Ask a question out loud
 
@@ -142,17 +151,27 @@ the file type decides. **Add → From your projects…** finds audio and video
 already in a project. Added recordings are transcribed with your Recordings
 settings, one after another. **Transcribe** in the file viewer does the same.
 
+The list works like Podcasts. Each row shows the project, the speakers' names
+(or how many speakers there are) and the date, with sections by date when sorted
+by newest.
+
+- The play button plays a recording under its row without opening it.
+- The filter button narrows the list by state or project, and opens
+  **Archive** and **Trash**. The sort menu orders by newest, oldest, length or
+  title. The grid button shows cards instead of rows.
+- Right-click a row, or click its **⋯**, to open, select, transcribe, import a
+  transcript, show info, rename or move it to the Trash.
+- ⌘-click (Ctrl-click on Windows and Linux) or **Select** starts selecting; then every
+  row has a check box. The bar above the list combines, transcribes or trashes
+  the selected sessions.
 - Select recordings in one project and choose **Combine** to play them in order
   on one timeline. On the session's page, **⋯** reorders or removes the part
   being played, or **Split into sessions** restores the earlier sessions.
-- **Material** links files and Library sources, with optional pages and a recording moment.
-  A check mark includes an item when making notes or asking in chat.
-- **Notes → Make notes** uses the session type. Earlier versions remain available.
 - **Ask in chat** attaches the chosen transcript versions, saved session and
   recording notes, and selected material.
   Timestamp links from that context continue to use the saved transcript after reorder or split.
 - **Move to Trash** puts the session's files in its project's recoverable session Trash.
-  **Sessions → Trash → Restore** puts the files back. Linked material stays in its original location.
+  **Filter → Trash → Restore** puts the files back. Linked material stays in its original location.
 
 ## Recordings settings
 

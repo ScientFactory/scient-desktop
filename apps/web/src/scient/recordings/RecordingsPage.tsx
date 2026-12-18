@@ -1,7 +1,35 @@
 import { ImportTranscriptDialog, type TranscriptMedia } from "./ImportTranscriptDialog";
 import { openRecordingCapture } from "./recordingCaptureStore";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
-import { recordingTime } from "./recordingPresentation";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../../components/ui/menu";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../../components/ui/select";
+import { recordingTime, unnamedSpeaker } from "./recordingPresentation";
+import { readLocalApi } from "../../localApi";
+import { AudioPreviewUnmountContext } from "../../components/files/AudioPreview";
+import { WorkspaceAudioPreview } from "../../components/files/FilePreviewPanel";
+import { CollectionSelectionBar } from "../sources/CollectionSelectionBar";
+import {
+  CenteredState,
+  COLLECTION_ROW,
+  COLLECTION_ROW_BUTTON,
+  CollectionListRow,
+  CollectionSearchBar,
+} from "../sources/PanelChrome";
+import { SourcesSectionHeading } from "../sources/SourcesList";
+import { collectionDateHeading } from "../sources/sourceSections";
 import { useRouter } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -32,17 +60,27 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { useGT, useLocale, select, part } from "gt-react";
+import { useGT, useLocale, useMessages, select, part } from "gt-react";
 import {
+  ArchiveIcon,
+  ArrowDownUp,
   AudioLinesIcon,
   ChevronDownIcon,
   ClapperboardIcon,
-  EllipsisIcon,
+  CombineIcon,
   FileAudioIcon,
+  FileTextIcon,
   FolderSearchIcon,
+  LayersIcon,
+  LayoutGridIcon,
+  ListFilterIcon,
+  ListIcon,
+  MoreVertical,
+  PauseIcon,
+  PlayIcon,
   PlusIcon,
-  SearchIcon,
-  XIcon,
+  RotateCcwIcon,
+  Trash2Icon,
 } from "lucide-react";
 import { useDeferredValue, useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -54,29 +92,24 @@ import { startTranscription } from "./startTranscription";
 import { toastManager } from "../../components/ui/toast";
 import {
   RecordingInfo,
-  RecordingMenuItems,
   RecordingNameInput,
   type RecordingDetails,
-  showRecordingMenu,
   trashRecording,
   type ManagedRecording,
   type RecordingAction,
 } from "./RecordingManage";
 import { useRecycleBin } from "./serverPlatform";
-import { ProjectMediaFinder, SelectionBar } from "./ProjectMediaFinder";
+import { ProjectMediaFinder } from "./ProjectMediaFinder";
 import { WorkspacePageContainer } from "../../components/WorkspacePageContainer";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "../../components/ui/empty";
 import { Checkbox } from "../../components/ui/checkbox";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
 import { MiddleTruncate } from "../../components/ui/middle-truncate";
 import {
   linkRecordingThread,
   listRecordingThreads,
-  TranscriptionRequestError,
+  isTranscriptionRequestError,
   transcriptionCommand,
-  type RecordingStatus,
 } from "../../rpc/transcription";
 import { readThreadShell, useProjects } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -84,70 +117,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useRecordingRead } from "./useRecordingRead";
 import { andFinally, fail } from "../../lib/compilerSafe";
 
-function RecordingProgress({ state }: { state: RecordingStatus["state"] }) {
-  const gt = useGT();
-  if (!state.total || !["transcribing", "paused", "interrupted"].includes(state.stage)) return null;
-  const percent = Math.min(100, Math.round((state.completed / state.total) * 100));
-  return (
-    <span className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
-      <span
-        className="h-1 min-w-16 flex-1 rounded-full bg-muted-foreground/20"
-        role="progressbar"
-        aria-label={gt`Transcription progress`}
-        aria-valuenow={percent}
-      >
-        <span
-          className="block h-full rounded-full bg-primary motion-safe:transition-[width]"
-          style={{ width: `${percent}%` }}
-        />
-      </span>
-      {percent}%
-    </span>
-  );
-}
-
-function RecordingRowEnd({
-  duration,
-  date,
-  actions,
-}: {
-  duration: number | undefined;
-  date: string | undefined;
-  actions: readonly RecordingAction[];
-}) {
-  const gt = useGT();
-  return (
-    <>
-      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-        {[duration ? recordingTime(duration) : undefined, date].filter(Boolean).join(" · ")}
-      </span>
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button size="icon-sm" variant="ghost-muted-row" aria-label={gt`Recording actions`} />
-          }
-        >
-          <EllipsisIcon />
-        </MenuTrigger>
-        <MenuPopup>
-          <RecordingMenuItems actions={actions} />
-        </MenuPopup>
-      </Menu>
-    </>
-  );
-}
-
 const TRANSCRIPT_FILE = /\.(srt|vtt|ass|ssa|docx)$/i;
-
-/** A click on a row's own control (checkbox, button, menu, name field) is not a click to open it. */
-const fromControl = (event: React.MouseEvent) =>
-  event.target instanceof Element &&
-  event.target !== event.currentTarget &&
-  Boolean(
-    event.target.closest(
-      "button, a, input, label, [role=checkbox], [role=menu], [role=menuitem], [data-row-control]",
-    ),
-  );
 
 /** Starts each project's recordings, 20 at a time; stops when no engine is ready. */
 async function startGroups(
@@ -172,6 +142,7 @@ export function RecordingsPage({
   fromThread,
 }: { lockedProject?: string; openSource?: string; fromThread?: string } = {}) {
   const gt = useGT();
+  const messages = useMessages();
   const locale = useLocale();
   const environmentId = usePrimaryEnvironmentId();
   const read = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
@@ -194,6 +165,20 @@ export function RecordingsPage({
     setStatusFilter("");
   };
   const [sort, setSort] = useState("newest");
+  const sorts = [
+    { value: "newest", label: gt`Newest` },
+    { value: "oldest", label: gt`Oldest` },
+    { value: "longest", label: gt`Longest` },
+    { value: "name", label: gt`Title` },
+  ];
+  const [view, setView] = useState<"list" | "cards">("list");
+  // Date sections are placed from when the page opened.
+  const [now] = useState(() => Date.now());
+  // The row whose recording plays under it, as in Podcasts.
+  const [playingKey, setPlayingKey] = useState<string>();
+  const [playing, setPlaying] = useState(false);
+  const rowAudio = useRef<HTMLAudioElement | null>(null);
+  const playRequest = useRef<string | undefined>(undefined);
   const [dragging, setDragging] = useState(false);
   const formatDate = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
   const recordingTitle = useRecordingTitle();
@@ -213,8 +198,6 @@ export function RecordingsPage({
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
   const [combining, setCombining] = useState(false);
   const [sessionError, setSessionError] = useState(false);
-  const [showTrash, setShowTrash] = useState(false);
-  const [showArchive, setShowArchive] = useState(false);
   // Audio and video already in the projects are browsed apart from the recordings.
   const [finding, setFinding] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -417,7 +400,7 @@ export function RecordingsPage({
       toastManager.add({
         type: "error",
         title:
-          cause instanceof TranscriptionRequestError && cause.code === "io"
+          isTranscriptionRequestError(cause) && cause.code === "io"
             ? gt`Could not read this recording`
             : gt`Could not start the transcription`,
       });
@@ -775,10 +758,8 @@ export function RecordingsPage({
             ? left.title.localeCompare(right.title, locale)
             : right.created - left.created,
     );
-  // The project is named on each row only when the list mixes projects.
-  const manyProjects = new Set(rows.map((row) => row.project.id)).size > 1;
   const statusOptions = [
-    { value: "", label: gt`All recordings` },
+    { value: "", label: gt`All sessions` },
     { value: "completed", label: gt`Transcribed` },
     { value: "queued", label: gt`Queued` },
     { value: "transcribing", label: gt`Transcribing` },
@@ -836,11 +817,12 @@ export function RecordingsPage({
         Boolean(duration) &&
         !recording?.revisions[0]?.job.transcriptOnly,
     );
-  const toggleSelection = (key: string, checked: boolean) =>
+  const selecting = selection.size > 0;
+  const toggleSelected = (key: string) =>
     setSelection((current) => {
       const next = new Set(current);
-      if (checked && next.size < 20) next.add(key);
-      else if (!checked) next.delete(key);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   const combine = async () => {
@@ -887,13 +869,418 @@ export function RecordingsPage({
     }
     refreshList();
   };
+  type Row = (typeof rows)[number];
+  /** The menu a row shows on right-click and from its ⋯ button. */
+  const rowActions = (item: Row): RecordingAction[] => {
+    const { key, project, source, title, recording, session } = item;
+    const queued = item.queued === true;
+    const latest = recording?.revisions[0];
+    const job = latest?.job;
+    const stage = latest?.state.stage;
+    const working =
+      queued || (stage !== undefined && ["decoding", "transcribing", "writing"].includes(stage));
+    const transcript: RecordingAction[] =
+      session && session.parts.length > 1
+        ? []
+        : !job
+          ? [
+              {
+                id: "transcribe",
+                label: gt`Transcribe`,
+                disabled: queued,
+                run: () => transcribeOne(project, source),
+              },
+              {
+                id: "import",
+                label: gt`Import transcript`,
+                disabled: !canAdd || queued,
+                run: () => chooseTranscript({ project, source }),
+              },
+            ]
+          : [
+              ...(!queued && !job.transcriptOnly && (stage === "completed" || stage === "failed")
+                ? [
+                    {
+                      id: "again",
+                      label: gt`Transcribe again`,
+                      run: () => transcribeOne(project, source, job.id),
+                    },
+                  ]
+                : []),
+              ...(!queued && (stage === "decoding" || stage === "transcribing")
+                ? [
+                    {
+                      id: "pause",
+                      label: gt`Pause`,
+                      disabled: jobActionPending,
+                      run: () => void runJobAction(recording!, "pause"),
+                    },
+                  ]
+                : []),
+              ...(job.transcriptOnly
+                ? []
+                : [
+                    {
+                      id: "import",
+                      label: gt`Import transcript`,
+                      disabled: !canAdd || queued,
+                      run: () => chooseTranscript({ project, source, revision: job.id }),
+                    },
+                  ]),
+            ];
+    return [
+      {
+        id: "open",
+        label: gt`Open`,
+        run: () => void openRecording({ project, source, revisions: recording?.revisions ?? [] }),
+      },
+      {
+        id: "select",
+        label: selection.has(key) ? gt`Deselect` : gt`Select`,
+        run: () => toggleSelected(key),
+      },
+      ...transcript.map((action, index) => (index ? action : { ...action, separatorBefore: true })),
+      ...manageActions(
+        key,
+        { workspaceRoot: project.workspaceRoot, source, title },
+        working,
+        recordingDetails({
+          ...item,
+          ...(job
+            ? {
+                language:
+                  job.settings.language === "auto"
+                    ? undefined
+                    : languageLabel(job.settings.language, locale),
+                versions: recording!.revisions.length,
+              }
+            : {}),
+        }),
+      ),
+    ];
+  };
+  const showActions = (item: Row, point: { x: number; y: number }) => {
+    const api = readLocalApi();
+    if (!api) return;
+    const actions = rowActions(item);
+    void api.contextMenu
+      .show(
+        actions.map(({ run: _run, ...action }) => action),
+        point,
+      )
+      .then((id) => actions.find((action) => action.id === id)?.run(point));
+  };
+  /** The voices a row names: the names people gave, else how many there are. */
+  const speakersOf = (item: Row) => {
+    const parts = item.session?.parts.map(({ source }) => source) ?? [item.source];
+    const names = new Map(item.session?.speakers?.map(({ speaker, name }) => [speaker, name]));
+    const voices = new Set<string>();
+    for (const source of parts)
+      for (const speaker of grouped
+        .get(`${item.project.id}/${source}`)
+        ?.revisions.find(({ state }) => state.stage === "completed")?.speakers ?? [])
+        voices.add(speaker);
+    const named = [...voices].flatMap((voice) => {
+      const name = names.get(voice) ?? (unnamedSpeaker(voice) === undefined ? voice : undefined);
+      return name ? [name] : [];
+    });
+    if (named.length)
+      return named.length > 3
+        ? gt`${{ names: named.slice(0, 3).join(", ") }} +${{ count: named.length - 3 }}`
+        : named.join(", ");
+    return voices.size > 1 ? gt`${{ count: voices.size }} speakers` : undefined;
+  };
+  const togglePlay = (key: string) => {
+    const audio = rowAudio.current;
+    if (playingKey === key && audio) {
+      if (audio.paused) void audio.play().catch(() => setPlaying(false));
+      else audio.pause();
+      return;
+    }
+    rowAudio.current = null;
+    playRequest.current = key;
+    setPlaying(false);
+    setPlayingKey(key);
+  };
+  const heading = collectionDateHeading(now, messages);
+  const sections = rows.map((row, index) => {
+    const label = sort === "newest" ? heading(row.created > 0 ? row.created : null) : "";
+    const previous = rows[index - 1];
+    const opens =
+      label && (!previous || heading(previous.created > 0 ? previous.created : null) !== label);
+    return { row, label, opens: Boolean(opens), index };
+  });
+  const sectionCounts = new Map<string, number>();
+  for (const { label } of sections) sectionCounts.set(label, (sectionCounts.get(label) ?? 0) + 1);
+  const sectionStarts = sections.filter(({ opens }) => opens).map(({ label }) => label);
+  const sectionHeading = (label: string) => (
+    <SourcesSectionHeading
+      section={{
+        label,
+        count: sectionCounts.get(label) ?? 0,
+        start: sectionStarts.indexOf(label),
+      }}
+    />
+  );
+  const filtered = Boolean(statusFilter || projectFilter);
+  const shownSessions =
+    statusFilter === "archive" ? archive : statusFilter === "trash" ? trash : undefined;
+  const shownHidden = (shownSessions ?? []).filter(
+    ({ project, session }) =>
+      (!projectFilter || projectFilter === project.id) &&
+      session.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
+  );
+  const renderRow = (item: Row, card: boolean) => {
+    const { key, project, source, title, recording, duration, snippet, matchedRevision, session } =
+      item;
+    const selected = selection.has(key);
+    const queued = item.queued === true;
+    const multipart = (session?.parts.length ?? 0) > 1;
+    const latest = recording?.revisions[0];
+    const stage = latest?.state.stage;
+    const playable = !multipart && !latest?.job.transcriptOnly;
+    const opened = playingKey === key;
+    const RowIcon = multipart
+      ? LayersIcon
+      : latest?.job.transcriptOnly
+        ? FileTextIcon
+        : /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(source)
+          ? ClapperboardIcon
+          : AudioLinesIcon;
+    const open = () =>
+      void openRecording({ project, source, revisions: recording?.revisions ?? [] });
+    const meta = [
+      lockedProject ? undefined : project.title,
+      multipart ? gt`${{ count: session!.parts.length }} parts` : undefined,
+      speakersOf(item),
+      item.created > 0 ? formatDate.format(item.created) : undefined,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const renameSession = session
+      ? (name: string) =>
+          transcriptionCommand("session", project.workspaceRoot, {
+            command: { kind: "edit", id: session.id, version: session.version, title: name },
+          })
+      : undefined;
+    const primary =
+      matchedRevision?.matchTime !== undefined ? (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() =>
+            void openRecording(
+              { ...recording!, source },
+              {
+                version: matchedRevision.job.id,
+                time: matchedRevision.matchTime!,
+                query,
+              },
+            )
+          }
+        >
+          {gt`Open at ${{ time: recordingTime(matchedRevision.matchTime) }}`}
+        </Button>
+      ) : queued ? (
+        <Badge variant="secondary" size="sm">
+          {gt`Queued`}
+        </Badge>
+      ) : latest ? (
+        <>
+          <RecordingBadge state={latest.state} reviewCount={latest.reviewCount} />
+          {stage === "failed" ? (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => transcribeOne(project, source, latest.job.id)}
+            >
+              {gt`Try again`}
+            </Button>
+          ) : (stage === "interrupted" || stage === "paused") &&
+            (latest.job.settings.engine === "local" || latest.job.settings.engine === "chatgpt") &&
+            latest.job.correction?.mode !== "thorough" ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={jobActionPending}
+              onClick={() => void runJobAction(recording!, "resume")}
+            >
+              {gt`Resume`}
+            </Button>
+          ) : null}
+        </>
+      ) : multipart ? null : (
+        <span className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
+          <Button size="xs" variant="ghost" onClick={() => transcribeOne(project, source)}>
+            {gt`Transcribe`}
+          </Button>
+        </span>
+      );
+    const tail = (
+      <div
+        className={
+          card
+            ? "col-span-full mt-1 flex min-w-0 flex-wrap items-center justify-end gap-1 border-t border-border/60 pt-2"
+            : "me-1 flex min-w-0 shrink-0 items-center gap-1"
+        }
+      >
+        {primary}
+        {duration ? (
+          <span
+            className={`w-12 text-end text-xs tabular-nums text-muted-foreground ${card ? "me-auto order-first w-auto text-start" : "@max-[26rem]/row:hidden"}`}
+          >
+            {recordingTime(duration)}
+          </span>
+        ) : null}
+        {playable ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={opened && playing ? gt`Pause ${{ title }}` : gt`Play ${{ title }}`}
+            onClick={() => togglePlay(key)}
+          >
+            {opened && playing ? <PauseIcon /> : <PlayIcon />}
+          </Button>
+        ) : (
+          !card && <span aria-hidden className="size-6" />
+        )}
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={gt`Actions for ${{ title }}`}
+          onClick={(event) => {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            showActions(item, { x: bounds.right, y: bounds.bottom });
+          }}
+        >
+          <MoreVertical />
+        </Button>
+      </div>
+    );
+    const label = (
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">
+          {renaming === key ? (
+            <RecordingNameInput
+              recording={{ workspaceRoot: project.workspaceRoot, source, title }}
+              onDone={(changed) => {
+                setRenaming(undefined);
+                if (changed) refreshList();
+              }}
+              {...(renameSession ? { onRename: renameSession } : {})}
+            />
+          ) : (
+            <MiddleTruncate value={title} valueDirection="auto" />
+          )}
+        </span>
+        {meta && (
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground">{meta}</span>
+        )}
+        {snippet && (
+          <bdi className="mt-0.5 block truncate text-xs text-muted-foreground">{snippet}</bdi>
+        )}
+      </span>
+    );
+    const body = (
+      <div
+        data-recording={key}
+        className={
+          card
+            ? "group grid min-w-0 flex-1 grid-cols-[1.5rem_minmax(0,1fr)] grid-rows-[1fr_auto] items-start gap-x-2 gap-y-1 p-3"
+            : COLLECTION_ROW + (selected ? " bg-accent/35" : "")
+        }
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          showActions(item, { x: event.clientX, y: event.clientY });
+        }}
+      >
+        {(card || selecting) && (
+          <span className={card ? "flex h-8 items-center justify-center" : "ms-1 flex shrink-0"}>
+            {selecting ? (
+              <Checkbox
+                checked={selected}
+                aria-label={gt`Select ${{ recording: title }}`}
+                onCheckedChange={() => toggleSelected(key)}
+              />
+            ) : (
+              <RowIcon className="size-5 text-muted-foreground" aria-hidden />
+            )}
+          </span>
+        )}
+        {renaming === key ? (
+          <div className="flex min-w-0 flex-1 items-center gap-3 px-1 py-1.5">
+            {!card && <RowIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />}
+            {label}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={COLLECTION_ROW_BUTTON}
+            onClick={(event) =>
+              selecting || event.metaKey || event.ctrlKey || event.shiftKey
+                ? toggleSelected(key)
+                : open()
+            }
+          >
+            {!card && <RowIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />}
+            {label}
+          </button>
+        )}
+        {tail}
+      </div>
+    );
+    const player = opened && (
+      <div
+        className={card ? "min-w-0 px-3 pb-3" : "px-3 pb-2"}
+        onLoadedMetadataCapture={(event) => {
+          const element = event.target;
+          if (!(element instanceof HTMLAudioElement)) return;
+          rowAudio.current = element;
+          if (playRequest.current !== key) return;
+          playRequest.current = undefined;
+          void element.play().catch(() => setPlaying(false));
+        }}
+        onPlayCapture={() => setPlaying(true)}
+        onPauseCapture={() => setPlaying(false)}
+        onEndedCapture={() => setPlaying(false)}
+      >
+        <AudioPreviewUnmountContext value={(element) => element.pause()}>
+          <WorkspaceAudioPreview
+            environmentId={project.environmentId}
+            draft
+            absolutePath={source}
+            workspaceRoot={project.workspaceRoot}
+            name={fileName(source)}
+            workspaceMutationId={null}
+            refreshKey={0}
+          />
+        </AudioPreviewUnmountContext>
+      </div>
+    );
+    return card ? (
+      <div
+        key={key}
+        className={`flex min-w-0 flex-col rounded-lg border transition-colors ${selected ? "border-primary/65 bg-primary/5" : "border-border bg-card"}`}
+      >
+        {body}
+        {player}
+      </div>
+    ) : (
+      <>
+        {body}
+        {player}
+      </>
+    );
+  };
+  const selectedKeys = rows.filter(({ key }) => selection.has(key));
   return (
     <WorkspacePageContainer
       width="readable"
       className={
         lockedProject
-          ? "relative h-full min-h-0 gap-3! px-3! pt-3! pb-4"
-          : "relative h-full min-h-0 pb-4"
+          ? "relative h-full min-h-0 gap-1! px-0! pt-3! pb-0"
+          : "relative h-full min-h-0 gap-1! px-0! pb-0"
       }
       onDragOver={(event) => {
         if (canAdd && event.dataTransfer.types.includes("Files")) {
@@ -927,32 +1314,14 @@ export function RecordingsPage({
         />
       ) : (
         <>
-          <div className="flex items-center justify-between gap-3">
+          <div className="mx-3 flex items-center justify-between gap-3 px-2">
             <h1 className="text-lg font-medium">
               {gt`Sessions`}{" "}
-              <span className="text-sm tabular-nums text-muted-foreground">{rows.length}</span>
+              <span className="text-sm tabular-nums text-muted-foreground">
+                {shownSessions ? shownHidden.length : rows.length}
+              </span>
             </h1>
             <div className="flex items-center gap-1.5">
-              {archive.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-pressed={showArchive}
-                  onClick={() => setShowArchive((value) => !value)}
-                >
-                  {gt`Archive`}
-                </Button>
-              )}
-              {trash.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-pressed={showTrash}
-                  onClick={() => setShowTrash((value) => !value)}
-                >
-                  {gt`Trash`}
-                </Button>
-              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -1012,70 +1381,156 @@ export function RecordingsPage({
               />
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-            {/* A pill, like Extensions: the control radius is a theme variable the input group reads. */}
-            <div className="w-full [--control-radius:9999px] sm:w-60">
-              <InputGroup>
-                <InputGroupAddon>
-                  <SearchIcon aria-hidden />
-                </InputGroupAddon>
-                <InputGroupInput
-                  size="sm"
-                  value={search}
-                  onChange={(event) => setSearch(event.currentTarget.value)}
-                  aria-label={gt`Search recordings and transcripts`}
-                  placeholder={gt`Search`}
-                />
-                {search && (
-                  <InputGroupAddon align="inline-end">
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={gt`Clear search`}
-                      onClick={() => setSearch("")}
-                    >
-                      <XIcon />
-                    </Button>
-                  </InputGroupAddon>
-                )}
-              </InputGroup>
-            </div>
-            <div className="flex flex-wrap items-center gap-1">
-              {!lockedProject && (
-                <RecordingSelect
-                  label={gt`Project`}
-                  value={projectFilter}
-                  onChange={setProjectFilter}
-                  options={[
-                    { value: "", label: gt`All projects` },
-                    ...projects.map((project) => ({ value: project.id, label: project.title })),
-                  ]}
-                />
-              )}
-              <RecordingSelect
-                label={gt`Status`}
-                value={statusFilter}
-                options={statusOptions}
-                onChange={setStatusFilter}
-              />
-              <RecordingSelect
-                label={gt`Sort recordings`}
-                value={sort}
-                onChange={setSort}
-                options={[
-                  { value: "newest", label: gt`Newest` },
-                  { value: "oldest", label: gt`Oldest` },
-                  { value: "longest", label: gt`Longest` },
-                  { value: "name", label: gt`Title` },
-                ]}
-              />
-              {(query || projectFilter || statusFilter) && (
-                <Button size="xs" variant="ghost" onClick={clearFilters}>
-                  {gt`Clear filters`}
+          {selecting ? (
+            <CollectionSelectionBar
+              count={selectedKeys.length}
+              allVisibleSelected={rows.length > 0 && selectedKeys.length === rows.length}
+              selectAllLabel={gt`Select all shown sessions`}
+              onToggleAll={() =>
+                setSelection(
+                  selectedKeys.length === rows.length
+                    ? new Set()
+                    : new Set(rows.map(({ key }) => key)),
+                )
+              }
+              onClear={() => setSelection(new Set())}
+            >
+              {canCombine && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={combining}
+                  onClick={() => void combine()}
+                >
+                  <CombineIcon />
+                  {gt`Combine`}
                 </Button>
               )}
-            </div>
-          </div>
+              {selectedFiles.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() =>
+                    void transcribeAll(
+                      [...new Set(selectedFiles.map(({ project }) => project))].map((project) => ({
+                        project,
+                        sources: selectedFiles
+                          .filter((file) => file.project.id === project.id)
+                          .map(({ source }) => source),
+                      })),
+                    )
+                  }
+                >
+                  <AudioLinesIcon />
+                  {gt`Transcribe`}
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={gt`Move selected sessions to the Trash`}
+                onClick={() => {
+                  for (const row of selectedKeys)
+                    rowActions(row)
+                      .find(({ id }) => id === "trash")
+                      ?.run();
+                  setSelection(new Set());
+                }}
+              >
+                <Trash2Icon />
+              </Button>
+            </CollectionSelectionBar>
+          ) : (
+            <CollectionSearchBar
+              label={gt`Search recordings and transcripts`}
+              placeholder={gt`Search`}
+              clearLabel={gt`Clear search`}
+              value={search}
+              onChange={setSearch}
+            >
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant={filtered ? "selected" : "ghost"}
+                      aria-label={gt`Filter sessions`}
+                    />
+                  }
+                >
+                  <ListFilterIcon />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuRadioGroup
+                    value={statusFilter}
+                    onValueChange={(value) => {
+                      setSelection(new Set());
+                      setStatusFilter(value);
+                    }}
+                  >
+                    {statusOptions.map(({ value, label }) => (
+                      <MenuRadioItem key={value} value={value}>
+                        {label}
+                      </MenuRadioItem>
+                    ))}
+                    {(archive.length > 0 || trash.length > 0) && <MenuSeparator />}
+                    {archive.length > 0 && (
+                      <MenuRadioItem value="archive">{gt`Archive`}</MenuRadioItem>
+                    )}
+                    {trash.length > 0 && <MenuRadioItem value="trash">{gt`Trash`}</MenuRadioItem>}
+                  </MenuRadioGroup>
+                  {!lockedProject && projects.length > 1 && (
+                    <>
+                      <MenuSeparator />
+                      <MenuRadioGroup value={projectFilter} onValueChange={setProjectFilter}>
+                        <MenuRadioItem value="">{gt`All projects`}</MenuRadioItem>
+                        {projects.map((project) => (
+                          <MenuRadioItem key={project.id} value={project.id}>
+                            {project.title}
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </>
+                  )}
+                </MenuPopup>
+              </Menu>
+              <Select
+                value={sort}
+                items={sorts}
+                onValueChange={(value) => {
+                  if (value) setSort(value);
+                }}
+              >
+                <SelectTrigger
+                  size="compact"
+                  variant="ghost"
+                  className="w-auto shrink-0 cursor-pointer"
+                  aria-label={gt`Sort sessions`}
+                >
+                  <ArrowDownUp className="size-3.5" />
+                  <SelectValue className="max-w-20 @max-[20rem]:hidden" />
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {sorts.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={view === "list" ? gt`Show as cards` : gt`Show as a list`}
+                onClick={() => {
+                  setPlayingKey(undefined);
+                  setView(view === "list" ? "cards" : "list");
+                }}
+              >
+                {view === "list" ? <LayoutGridIcon /> : <ListIcon />}
+              </Button>
+            </CollectionSearchBar>
+          )}
           {dragging && (
             <div className="pointer-events-none absolute inset-3 z-10 grid place-items-center rounded-xl border border-dashed border-primary bg-background/95 text-sm">
               {destination
@@ -1148,504 +1603,137 @@ export function RecordingsPage({
             />
           )}
           {sessionError && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="mx-5 text-sm text-muted-foreground">
               {gt`Could not update the selected sessions. Check their files and try again.`}
             </p>
           )}
-          {showArchive && archive.length > 0 && (
-            <section className="rounded-lg border p-2" aria-label={gt`Archived sessions`}>
-              {archive.map(({ project, session }) => (
-                <div
-                  key={`${project.id}:${session.id}`}
-                  className="flex items-center gap-2 px-2 py-1 text-sm"
-                >
-                  <span className="min-w-0 flex-1 truncate">{session.title}</span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const source = session.parts[0]?.source;
-                      if (source)
-                        void openRecording(
-                          { project, source, revisions: [] },
-                          undefined,
-                          false,
-                          session,
-                        );
-                    }}
-                  >
-                    {gt`Open`}
-                  </Button>
-                </div>
-              ))}
-            </section>
-          )}
-          {showTrash && trash.length > 0 && (
-            <section className="rounded-lg border p-2" aria-label={gt`Trashed sessions`}>
-              {trash.map(({ project, session }) => (
-                <div
-                  key={`${project.id}:${session.id}`}
-                  className="flex items-center gap-2 px-2 py-1 text-sm"
-                >
-                  <span className="min-w-0 flex-1 truncate">{session.title}</span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void restore(project, session)}
-                  >
-                    {gt`Restore`}
-                  </Button>
-                </div>
-              ))}
-            </section>
-          )}
           {!available && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="mx-5 text-sm text-muted-foreground">
               {gt`Recordings are unavailable in this session`}
             </p>
           )}
           {list.data?.some((result) => result.status === "rejected") && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="mx-5 text-sm text-muted-foreground">
               {lockedProject
                 ? gt`Could not open recordings.`
                 : gt`Could not load recordings from every project`}
             </p>
           )}
-          {available &&
-            rows.length === 0 &&
-            list.data?.every((result) => result.status === "fulfilled") && (
-              <Empty>
-                <EmptyMedia variant="icon">
-                  <AudioLinesIcon />
-                </EmptyMedia>
-                <EmptyTitle>
-                  {unfilteredRows.length ? gt`No matching recordings` : gt`No recordings yet`}
-                </EmptyTitle>
-                {unfilteredRows.length === 0 && (
-                  <EmptyDescription>
-                    {gt`Add a lecture, meeting or interview. Scient transcribes it here, in its project.`}
-                  </EmptyDescription>
-                )}
-                {unfilteredRows.length === 0 ? (
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <Button disabled={!canAdd || adding} onClick={() => picker.current?.click()}>
-                      {gt`Add recording`}
-                    </Button>
-                    <Button variant="outline" onClick={() => setFinding(true)}>
-                      {gt`From your projects`}
-                    </Button>
-                  </div>
-                ) : (
-                  <Button variant="outline" onClick={clearFilters}>
-                    {gt`Clear filters`}
-                  </Button>
-                )}
-              </Empty>
-            )}
-          <LegendList
-            className="-mx-2 min-h-0 flex-1"
-            data={rows}
-            estimatedItemSize={64}
-            keyExtractor={(row) => row.key}
-            contentContainerStyle={{ paddingBottom: batchProject ? 72 : 0 }}
-            renderItem={({ item }) => {
-              const {
-                key,
-                project,
-                source,
-                title,
-                recording,
-                created,
-                duration,
-                snippet,
-                matchedRevision,
-              } = item;
-              if (item.session && item.session.parts.length > 1) {
-                return (
-                  <div className="flex min-h-14 items-center gap-3 rounded-lg px-2 hover:bg-accent/60">
-                    <Checkbox
-                      aria-label={gt`Select ${{ recording: title }}`}
-                      checked={selection.has(key)}
-                      onCheckedChange={(checked) => toggleSelection(key, checked === true)}
-                    />
-                    <button
-                      type="button"
-                      className="min-w-0 flex-1 py-2 text-start"
-                      onClick={() =>
-                        void openRecording({
-                          project,
-                          source,
-                          revisions: recording?.revisions ?? [],
-                        })
-                      }
-                    >
-                      <span className="block truncate text-sm font-medium">{title}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {gt`${{ count: item.session.parts.length }} parts`} · {project.title}
-                      </span>
-                    </button>
-                    {duration ? (
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {recordingTime(duration)}
-                      </span>
-                    ) : null}
-                  </div>
-                );
-              }
-              const renameSession =
-                item.session !== undefined
-                  ? (title: string) =>
-                      transcriptionCommand("session", project.workspaceRoot, {
-                        command: {
-                          kind: "edit",
-                          id: item.session!.id,
-                          version: item.session!.version,
-                          title,
-                        },
-                      })
-                  : undefined;
-              const MediaIcon = /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(source)
-                ? ClapperboardIcon
-                : AudioLinesIcon;
-              const visibleDate = created > 0 ? formatDate.format(created) : undefined;
-              const queued = "queued" in item && item.queued === true;
-              const managed = { workspaceRoot: project.workspaceRoot, source, title };
-              const renamed = (changed: boolean) => {
-                setRenaming(undefined);
-                if (changed) refreshList();
-              };
-              if (!recording) {
-                const actions: RecordingAction[] = [
-                  {
-                    id: "open",
-                    label: gt`Open`,
-                    run: () => void openRecording({ project, source, revisions: [] }),
-                  },
-                  {
-                    id: "transcribe",
-                    label: gt`Transcribe`,
-                    disabled: queued,
-                    run: () => transcribeOne(project, source),
-                  },
-                  {
-                    id: "import",
-                    label: gt`Import transcript`,
-                    disabled: !canAdd || queued,
-                    run: () => chooseTranscript({ project, source }),
-                  },
-                  ...manageActions(
-                    key,
-                    managed,
-                    queued,
-                    recordingDetails({ ...item, duration: item.duration }),
-                  ),
-                ];
-                return (
-                  <div
-                    data-recording={key}
-                    className="group/recording flex min-h-14 cursor-pointer items-center gap-3 rounded-lg px-2 py-2 hover:bg-accent/60 has-focus-visible:bg-accent/60"
-                    onClick={(event) => {
-                      if (renaming !== key && !fromControl(event))
-                        void openRecording({ project, source, revisions: [] });
-                    }}
-                    onContextMenu={(event) => void showRecordingMenu(event, actions)}
-                  >
-                    {/* The checkbox takes the icon's place while the row is hovered, focused or chosen. */}
-                    <span
-                      data-row-control
-                      className="relative grid size-9 shrink-0 place-items-center text-muted-foreground"
-                    >
-                      <MediaIcon
-                        aria-hidden
-                        className="size-4 group-hover/recording:opacity-0 group-focus-within/recording:opacity-0 group-has-[[aria-checked=true]]/recording:opacity-0 pointer-coarse:opacity-0"
-                      />
-                      <span className="absolute inset-0 grid place-items-center opacity-0 group-hover/recording:opacity-100 group-focus-within/recording:opacity-100 has-[[aria-checked=true]]:opacity-100 pointer-coarse:opacity-100">
-                        <Checkbox
-                          aria-label={gt`Select ${{ recording: fileName(source) }}`}
-                          checked={selection.has(key)}
-                          disabled={queued || (!selection.has(key) && selectedFiles.length >= 20)}
-                          onCheckedChange={(checked) =>
-                            setSelection((current) => {
-                              const next = new Set(current);
-                              if (checked) next.add(key);
-                              else next.delete(key);
-                              return next;
-                            })
-                          }
-                        />
-                      </span>
-                    </span>
-                    {renaming === key ? (
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium">
-                          <RecordingNameInput
-                            recording={managed}
-                            onDone={renamed}
-                            {...(renameSession ? { onRename: renameSession } : {})}
-                          />
-                        </p>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="min-w-0 flex-1 self-stretch text-start outline-none"
-                        onClick={() => void openRecording({ project, source, revisions: [] })}
-                      >
-                        <span className="block text-sm font-medium">
-                          <MiddleTruncate value={title} valueDirection="auto" />
+          {shownSessions ? (
+            <div className="min-h-0 flex-1 overflow-auto">
+              {shownHidden.length === 0 && (
+                <CenteredState
+                  icon={statusFilter === "trash" ? <Trash2Icon /> : <ArchiveIcon />}
+                  title={statusFilter === "trash" ? gt`Trash is empty` : gt`No archived sessions`}
+                />
+              )}
+              {shownHidden.map(({ project, session }, index) => (
+                <CollectionListRow key={`${project.id}:${session.id}`} divided={index > 0}>
+                  <div className={COLLECTION_ROW}>
+                    <span className="flex min-w-0 flex-1 items-center gap-3 px-1 py-1.5">
+                      <LayersIcon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{session.title}</span>
+                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                          {[
+                            lockedProject ? undefined : project.title,
+                            session.parts.length > 1
+                              ? gt`${{ count: session.parts.length }} parts`
+                              : undefined,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </span>
-                        {manyProjects && (
-                          <span className="block text-xs text-muted-foreground">
-                            {project.title}
-                          </span>
-                        )}
-                      </button>
-                    )}
-                    {queued ? (
-                      <Badge variant="secondary" size="sm">
-                        {gt`Queued`}
-                      </Badge>
-                    ) : (
-                      <span className="opacity-0 group-hover/recording:opacity-100 group-focus-within/recording:opacity-100 pointer-coarse:opacity-100">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => transcribeOne(project, source)}
-                        >
-                          {gt`Transcribe`}
-                        </Button>
                       </span>
-                    )}
-                    <RecordingRowEnd duration={duration} date={visibleDate} actions={actions} />
-                  </div>
-                );
-              }
-              const { job, state, reviewCount } = recording.revisions[0]!;
-              const working =
-                queued || ["decoding", "transcribing", "writing"].includes(state.stage);
-              const actions: RecordingAction[] = [
-                {
-                  id: "open",
-                  label: gt`Open`,
-                  run: () => void openRecording({ ...recording, source }),
-                },
-                ...(job.transcriptOnly
-                  ? []
-                  : [
-                      {
-                        id: "import",
-                        label: gt`Import transcript`,
-                        disabled: !canAdd || queued,
-                        run: () => chooseTranscript({ project, source, revision: job.id }),
-                      },
-                    ]),
-                ...(!queued &&
-                !job.transcriptOnly &&
-                (state.stage === "completed" || state.stage === "failed")
-                  ? [
-                      {
-                        id: "again",
-                        label: gt`Transcribe again`,
-                        run: () => transcribeOne(project, source, job.id),
-                      },
-                    ]
-                  : []),
-                ...manageActions(
-                  key,
-                  managed,
-                  working,
-                  recordingDetails({
-                    ...item,
-                    language:
-                      job.settings.language === "auto"
-                        ? undefined
-                        : languageLabel(job.settings.language, locale),
-                    versions: recording.revisions.length,
-                  }),
-                ),
-              ];
-              const opener =
-                "flex min-w-0 flex-1 items-center gap-3 rounded-lg py-2 text-start outline-none";
-              const content = (
-                <>
-                  <span className="min-w-0 flex-1 space-y-1">
-                    <span className="block text-sm font-medium">
-                      {renaming === key ? (
-                        <RecordingNameInput
-                          recording={managed}
-                          onDone={renamed}
-                          {...(renameSession ? { onRename: renameSession } : {})}
-                        />
-                      ) : (
-                        <MiddleTruncate value={title} valueDirection="auto" />
-                      )}
                     </span>
-                    {(manyProjects || job.settings.language !== "auto") && (
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {[
-                          manyProjects ? project.title : undefined,
-                          job.settings.language === "auto"
-                            ? undefined
-                            : languageLabel(job.settings.language, locale),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </span>
-                    )}
-                    {snippet && (
-                      <bdi className="block truncate text-xs text-muted-foreground">{snippet}</bdi>
-                    )}
-                    {!queued && <RecordingProgress state={state} />}
-                    {!queued && (state.stage === "paused" || state.stage === "interrupted") && (
-                      <span className="block text-xs text-muted-foreground">
-                        {gt`Paused. Resumes where it stopped`}
-                      </span>
-                    )}
-                  </span>
-                  {queued ? (
-                    <Badge variant="secondary" size="sm">
-                      {gt`Queued`}
-                    </Badge>
-                  ) : (
-                    <RecordingBadge state={state} reviewCount={reviewCount} />
-                  )}
-                </>
-              );
-              return (
-                <div
-                  data-recording={key}
-                  className="group/recording flex min-h-14 cursor-pointer items-center gap-3 rounded-lg px-2 hover:bg-accent/60 has-focus-visible:bg-accent/60"
-                  onClick={(event) => {
-                    if (renaming !== key && !fromControl(event))
-                      void openRecording({ ...recording, source });
-                  }}
-                  onContextMenu={(event) => void showRecordingMenu(event, actions)}
-                >
-                  {/* Every row selects the same way: the checkbox takes the icon's place. */}
-                  <span
-                    data-row-control
-                    className="relative grid size-9 shrink-0 place-items-center text-muted-foreground"
-                  >
-                    <MediaIcon
-                      aria-hidden
-                      className={`size-4 ${sessionProjects.has(project.id) ? "group-hover/recording:opacity-0 group-focus-within/recording:opacity-0 group-has-[[aria-checked=true]]/recording:opacity-0 pointer-coarse:opacity-0" : ""}`}
-                    />
-                    {sessionProjects.has(project.id) && (
-                      <span className="absolute inset-0 grid place-items-center opacity-0 group-hover/recording:opacity-100 group-focus-within/recording:opacity-100 has-[[aria-checked=true]]:opacity-100 pointer-coarse:opacity-100">
-                        <Checkbox
-                          aria-label={gt`Select ${{ recording: title }}`}
-                          checked={selection.has(key)}
-                          disabled={working || (!selection.has(key) && selection.size >= 20)}
-                          onCheckedChange={(checked) => toggleSelection(key, checked === true)}
-                        />
-                      </span>
-                    )}
-                  </span>
-                  {renaming === key ? (
-                    <div className={opener}>{content}</div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void openRecording({ ...recording, source })}
-                      className={opener}
-                    >
-                      {content}
-                    </button>
-                  )}
-                  {matchedRevision?.matchTime !== undefined ? (
                     <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        void openRecording(
-                          { ...recording, source },
-                          {
-                            version: matchedRevision.job.id,
-                            time: matchedRevision.matchTime!,
-                            query,
-                          },
-                        )
-                      }
-                    >
-                      {gt`Open match · ${{ time: recordingTime(matchedRevision.matchTime) }}`}
-                    </Button>
-                  ) : queued ? null : ["decoding", "transcribing"].includes(state.stage) ? (
-                    <Button
-                      size="sm"
+                      size="xs"
                       variant="ghost"
-                      disabled={jobActionPending}
-                      onClick={() => void runJobAction(recording, "pause")}
+                      className="me-1"
+                      onClick={() => {
+                        if (statusFilter === "trash") {
+                          void restore(project, session);
+                          return;
+                        }
+                        const source = session.parts[0]?.source;
+                        if (source)
+                          void openRecording(
+                            { project, source, revisions: [] },
+                            undefined,
+                            false,
+                            session,
+                          );
+                      }}
                     >
-                      {gt`Pause`}
+                      {statusFilter === "trash" ? <RotateCcwIcon /> : null}
+                      {statusFilter === "trash" ? gt`Restore` : gt`Open`}
                     </Button>
-                  ) : (state.stage === "interrupted" || state.stage === "paused") &&
-                    (job.settings.engine === "local" || job.settings.engine === "chatgpt") &&
-                    job.correction?.mode !== "thorough" ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={jobActionPending}
-                      onClick={() => void runJobAction(recording, "resume")}
-                    >
-                      {gt`Resume`}
-                    </Button>
-                  ) : state.stage === "failed" ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => transcribeOne(project, source, job.id)}
-                    >
-                      {gt`Try again`}
-                    </Button>
-                  ) : reviewCount ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void openRecording({ ...recording, source })}
-                    >
-                      {gt`Review`}
-                    </Button>
-                  ) : null}
-                  <RecordingRowEnd duration={duration} date={visibleDate} actions={actions} />
+                  </div>
+                </CollectionListRow>
+              ))}
+            </div>
+          ) : (
+            <>
+              {available &&
+                rows.length === 0 &&
+                list.data?.every((result) => result.status === "fulfilled") && (
+                  <CenteredState
+                    icon={<AudioLinesIcon />}
+                    title={
+                      unfilteredRows.length ? gt`No matching recordings` : gt`No recordings yet`
+                    }
+                    action={
+                      unfilteredRows.length === 0 ? (
+                        <div className="flex flex-wrap justify-center gap-2">
+                          <Button
+                            disabled={!canAdd || adding}
+                            onClick={() => picker.current?.click()}
+                          >
+                            {gt`Add recording`}
+                          </Button>
+                          <Button variant="outline" onClick={() => setFinding(true)}>
+                            {gt`From your projects`}
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button variant="outline" onClick={clearFilters}>
+                          {gt`Clear filters`}
+                        </Button>
+                      )
+                    }
+                  />
+                )}
+              {view === "cards" ? (
+                <div className="min-h-0 flex-1 overflow-auto pb-4">
+                  {[...new Set(sections.map(({ label }) => label))].map((label) => (
+                    <section key={label}>
+                      {label && sectionHeading(label)}
+                      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-3 px-3">
+                        {sections
+                          .filter((section) => section.label === label)
+                          .map(({ row }) => renderRow(row, true))}
+                      </div>
+                    </section>
+                  ))}
                 </div>
-              );
-            }}
-          />
-          {batchProject && (
-            <SelectionBar
-              count={selectedRows.length}
-              clearLabel={gt`Clear selection`}
-              onClear={() => setSelection(new Set())}
-            >
-              {canCombine && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={combining}
-                  onClick={() => void combine()}
-                >
-                  {gt`Combine`}
-                </Button>
+              ) : (
+                <LegendList
+                  className="min-h-0 flex-1"
+                  data={sections}
+                  estimatedItemSize={56}
+                  keyExtractor={({ row }) => row.key}
+                  contentContainerStyle={{ paddingBottom: 16 }}
+                  renderItem={({ item: { row, label, opens, index } }) => (
+                    <CollectionListRow
+                      divided={index > 0 && !opens}
+                      heading={opens ? sectionHeading(label) : null}
+                    >
+                      {renderRow(row, false)}
+                    </CollectionListRow>
+                  )}
+                />
               )}
-              {selectedFiles.length > 0 && (
-                <Button
-                  size="sm"
-                  aria-label={gt`Transcribe selected`}
-                  onClick={() =>
-                    void transcribeAll(
-                      [...new Set(selectedFiles.map(({ project }) => project))].map((project) => ({
-                        project,
-                        sources: selectedFiles
-                          .filter((file) => file.project.id === project.id)
-                          .map(({ source }) => source),
-                      })),
-                    )
-                  }
-                >
-                  {gt`Transcribe`}
-                </Button>
-              )}
-            </SelectionBar>
+            </>
           )}
         </>
       )}
