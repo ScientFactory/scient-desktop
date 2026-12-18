@@ -2,7 +2,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import { aboutBrief, chatNotesPath, conversationRows, makeTalkChatNotes } from "./talkChatNotes.ts";
@@ -116,6 +118,29 @@ it.effect("leaves a temporary file it didn't create", () =>
     );
     expect(Exit.isFailure(result)).toBe(true);
     expect(yield* fs.readFileString(taken)).toBe("someone else's");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leaves no temporary file when a write is interrupted", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const notes = yield* makeTalkChatNotes;
+    const reached = yield* Deferred.make<void>();
+    const fiber = yield* notes
+      .writeAbout(
+        root,
+        DM,
+        "Dana",
+        "- Something.",
+        0,
+        Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never)),
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(reached);
+    yield* Fiber.interrupt(fiber);
+    expect(yield* fs.readDirectory(path.join(root, "chats"))).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

@@ -308,37 +308,38 @@ when they are regular files under 64 KB in a real `chats` folder; links, for
 the file or the folder, are never followed.
 
 With Chat memory on, the first request Scient takes in a direct chat or group
-queues one background read in `aboutWaiting` (in `talk.json`, so a restart
-keeps it). The read starts after the tick checks replies, one chat per tick, so
-it never delays a request: a new thread in the same project, titled "About …",
-with the peer's settings. For a direct chat, `transport.groupsOf` lists the
-groups the person wrote in (`messages list --sender`). The brief asks for a
-short dated note from what the messages show and no actions. The thread and its
-message are keyed, so the read starts first and one save then takes the chat off
-`aboutWaiting`, adds it to `aboutChats` and tracks the run in `abouts`. Each
-attempt is recorded first, with its first start time, so a retry keeps the
-six-hour limit. A failed start, or notes that can't be read (anything but a
-missing file), stays waiting and repeats as the same keyed read on later ticks.
-After the third failure, `threads.sentRun` looks up a run that started despite
-the error, so it is still tracked. Each chat then counts as read once.
+queues a one-time read of that chat. Each read is one record in `reads` (in
+`talk.json`), from the request that queues it until the read is over, with the
+account and home project it belongs to. After the tick checks replies,
+`advanceReads` moves each record one step:
 
-The sync tick collects a finished answer and replaces only the marked "About
-this chat" section, refusing the write if the file changed meanwhile. The
-temporary file sits next to the notes file. Just before the rename, the bridge
-checks again that messaging, @scient anywhere and Chat memory are on and that
-the read is under six hours old.
+- **Not wanted** (messaging paused, @scient anywhere or Chat memory off, another
+  account or home project, or more than six hours since its first start
+  attempt): find its run, by the stored run ID or by the read's keys
+  (`threads.sentRun`), and ask it to stop. `threads.cancel` follows restart
+  continuations and confirms only a run that has ended. The record stays until
+  the run has ended, no run turns out to exist, or a day has passed; a lookup
+  that can't be answered yet keeps it.
+- **Started:** collect the answer. A finished answer replaces only the marked
+  "About this chat" section of the notes, refusing the write if the file
+  changed meanwhile. Just before the rename, the bridge checks again that the
+  read is still wanted. The temporary file sits next to the notes file; it is
+  created exclusively and removed whatever happens after.
+- **Waiting:** start it, one start per tick: a new thread in the same project,
+  titled "About …", with the peer's settings. For a direct chat,
+  `transport.groupsOf` lists the groups the person wrote in (`messages list
+  --sender`). The brief asks for a short dated note from what the messages show
+  and no actions. The attempt is saved first, with its first start time. The
+  thread and its message are keyed, so a failed start, or notes that can't be
+  read (anything but a missing file), repeats as the same read on later ticks.
+  After three failures the bridge only looks for a run that started anyway.
 
-A read is stopped when it passes six hours, when messaging is turned off, when
-@scient anywhere or Chat memory goes off, or when setup moves the home project.
-Its answer is never written after that. `threads.cancel` follows restart
-continuations and reports a run stopped only once it has ended; until then the
-read stays in `abouts`, marked `stopping`, and later ticks ask again for up to a
-day. Turning messaging off clears `talk.json`, so that stop is a single request,
-not a guarantee.
-The read's thread stays visible in the project either way. Setting up the same
-home project again keeps running reads, waiting reads and `aboutChats`; a new
-home project starts a new `aboutChats`. A chat whose notes already have the
-section is skipped.
+A record that was tried adds its chat to `aboutChats` when it ends, so each
+chat gets one read per home project. Settings changes never drop records; the
+next tick stops the ones that no longer belong. Turning messaging off clears
+`talk.json`, so each running read gets a single stop request, not a guarantee;
+its thread stays visible in the project. A new home project starts a new
+`aboutChats`. A chat whose notes already have the section is skipped.
 
 The earlier conversation sits after the request text, and `originalText` strips
 it with the quote and routing blocks, so the memory reviewer and follow-up

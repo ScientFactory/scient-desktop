@@ -102,9 +102,10 @@ export const makeTalkChatNotes = Effect.gen(function* () {
           "\n";
     // Next to the file, so the rename stays on one disk and leaves no folder behind.
     const temp = path.join(directory, `.about-${chat}-${(yield* Random.nextInt).toString(36)}.tmp`);
-    // Clean up only a file this call created: wx refuses one that already exists.
-    yield* fs
-      .writeFileString(temp, next, { mode: 0o600, flag: "wx" })
+    // Created exclusively, without interruption, and removed whatever happens after: never a
+    // file this call didn't create, never one left behind.
+    const created = fs
+      .writeFileString(temp, "", { mode: 0o600, flag: "wx" })
       .pipe(
         Effect.tapError((error) =>
           error.reason._tag === "AlreadyExists"
@@ -112,11 +113,17 @@ export const makeTalkChatNotes = Effect.gen(function* () {
             : fs.remove(temp, { force: true }).pipe(Effect.ignore),
         ),
       );
-    yield* Effect.gen(function* () {
-      // Another writer may have changed the file meanwhile: never overwrite their edit.
-      const now = (yield* fs.exists(file)) ? yield* readFile(file) : "";
-      if (now === old && (yield* allowed)) yield* fs.rename(temp, file);
-    }).pipe(Effect.ensuring(fs.remove(temp, { force: true }).pipe(Effect.ignore)));
+    yield* Effect.acquireUseRelease(
+      created,
+      () =>
+        Effect.gen(function* () {
+          yield* fs.writeFileString(temp, next, { mode: 0o600 });
+          // Another writer may have changed the file meanwhile: never overwrite their edit.
+          const now = (yield* fs.exists(file)) ? yield* readFile(file) : "";
+          if (now === old && (yield* allowed)) yield* fs.rename(temp, file);
+        }),
+      () => fs.remove(temp, { force: true }).pipe(Effect.ignore),
+    );
   }, Effect.mapError(unavailable));
   return { read, hasAbout, writeAbout };
 });

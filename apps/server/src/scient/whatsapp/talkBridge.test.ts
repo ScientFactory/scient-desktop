@@ -21,7 +21,10 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { ThreadManagementRunNotFoundError } from "../../orchestration-v2/ThreadManagementService.ts";
+import {
+  ThreadManagementProjectionLoadError,
+  ThreadManagementRunNotFoundError,
+} from "../../orchestration-v2/ThreadManagementService.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { PrivateSignIns } from "../accounts/agent/PrivateSignIns.ts";
 import { makeTalkHandoffs } from "./WhatsAppTalk.ts";
@@ -93,7 +96,7 @@ const fixture = Effect.gen(function* () {
     progress: "unrelated" as PaperProgress,
     ended: false,
     dieAfterQueue: false,
-    failWrite: undefined as "start" | "receipt" | "about" | undefined,
+    failWrite: undefined as "start" | "receipt" | "about" | "attempt" | undefined,
     offline: false,
     disconnected: false,
     statusFailed: false,
@@ -140,6 +143,8 @@ const fixture = Effect.gen(function* () {
     failReads: 0,
     failReadsAfter: false,
     notesUnreadable: false,
+    /** Looking up a sent message fails, so whether a read started can't be told. */
+    sentRunFails: false,
     /** Runs while a chat's notes file is prepared. */
     onWrite: undefined as Effect.Effect<void> | undefined,
   };
@@ -196,8 +201,16 @@ const fixture = Effect.gen(function* () {
         data.stops++;
         return data.cancels;
       }),
-    sentRun: (_target, key) =>
-      Effect.succeed(calls.some((c) => c.key === key) ? RunId.make(key) : undefined),
+    sentRun: (target, key) =>
+      data.sentRunFails
+        ? Effect.fail(
+            new ThreadManagementProjectionLoadError({
+              projectId: target.projectId,
+              threadId: target.threadId,
+              cause: new Error("unavailable"),
+            }),
+          )
+        : Effect.succeed(calls.some((c) => c.key === key) ? RunId.make(key) : undefined),
     send: (target, key, text, media, _active, context) =>
       Effect.gen(function* () {
         const files: Array<{ media: string; filename: string }> = [];
@@ -493,7 +506,8 @@ const fixture = Effect.gen(function* () {
           if (
             (data.failWrite === "start" && outcome === "attempting") ||
             (data.failWrite === "receipt" && typeof outcome === "object") ||
-            (data.failWrite === "about" && (value?.abouts?.length ?? 0) > 0)
+            (data.failWrite === "about" && !!value?.reads?.some((r) => r.runId)) ||
+            (data.failWrite === "attempt" && !!value?.reads?.some((r) => r.tries))
           )
             return yield* new WhatsAppError({ message: "write failed" });
           data.saved = value;
@@ -3240,7 +3254,8 @@ it.effect("gives a tag in another chat the conversation before it and the chat's
     expect(f.data.aboutWrites).toEqual([
       { chat: dm, name: expect.any(String), text: f.data.result },
     ]);
-    expect(f.data.saved?.abouts).toEqual([]);
+    expect(f.data.saved?.reads).toEqual([]);
+    expect(f.data.saved?.aboutChats).toEqual([dm]);
     f.add("@scient and now?", { chat: dm, id: "ask2", at: start + 1000 });
     yield* TestClock.adjust("2 seconds");
     yield* bridge.tick;
@@ -3248,6 +3263,30 @@ it.effect("gives a tag in another chat the conversation before it and the chat's
     expect(briefs()).toHaveLength(1);
   }),
 );
+
+const briefsOf = (f: { calls: ReadonlyArray<{ text: string; key: string }> }) =>
+  f.calls.filter((c) => c.text.startsWith("Background task"));
+
+// Set up the same home and conversations again, with a new code.
+const reenable = (
+  f: Effect.Success<typeof setupMemory>,
+  bridge: Effect.Success<ReturnType<Effect.Success<typeof setupMemory>["build"]>>,
+  thread = "a",
+) =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust("20 seconds");
+    yield* bridge.command({ action: "test", chat: group, anywhere: true });
+    yield* bridge.command({
+      action: "enable",
+      chat: group,
+      anywhere: true,
+      memory: true,
+      code: f.sent.at(-1)!.text.match(/\d{6}/u)![0],
+      threadIds: [thread],
+      reviews: [reviewOf(thread === "a" ? f.data.shell : shell(thread))],
+      notify: true,
+    });
+  });
 
 it.effect(
   "starts each chat read after the replies, keeps it across setup and stops it when off",
@@ -3262,37 +3301,26 @@ it.effect(
       f.add("@scient first?", { chat: dm, id: "a1", at: start });
       f.add("@scient second?", { chat: other, id: "b1", at: start });
       yield* bridge.tick;
-      const briefs = () => f.calls.filter((c) => c.text.startsWith("Background task"));
       // Both requests go first; one chat read starts per tick.
       expect(f.calls.map((c) => c.text.split("\n")[0]).slice(0, 2)).toEqual(["first?", "second?"]);
-      expect(briefs()).toHaveLength(1);
+      expect(briefsOf(f)).toHaveLength(1);
       yield* bridge.tick;
-      expect(briefs()).toHaveLength(2);
-      expect(f.data.saved?.abouts).toHaveLength(2);
+      expect(briefsOf(f)).toHaveLength(2);
+      expect(f.data.saved?.reads?.filter((r) => r.runId)).toHaveLength(2);
 
       // Setting up the same conversations again keeps the reads.
-      yield* TestClock.adjust("20 seconds");
-      yield* bridge.command({ action: "test", chat: group, anywhere: true });
-      yield* bridge.command({
-        action: "enable",
-        chat: group,
-        anywhere: true,
-        memory: true,
-        code: f.sent.at(-1)!.text.match(/\d{6}/u)![0],
-        threadIds: ["a"],
-        reviews: [reviewOf(f.data.shell)],
-        notify: true,
-      });
-      expect(f.data.saved?.abouts).toHaveLength(2);
-      expect(f.data.saved?.aboutChats).toEqual([dm, other]);
+      yield* reenable(f, bridge);
+      yield* bridge.tick;
+      expect(f.data.saved?.reads?.filter((r) => r.runId)).toHaveLength(2);
       expect(f.data.stops).toBe(0);
 
-      // Turning off @scient anywhere stops them; a later answer is never written.
+      // Turning off @scient anywhere stops them on the next tick; a later answer is never written.
       yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
-      expect(f.data.stops).toBe(2);
-      expect(f.data.saved?.abouts).toEqual([]);
       f.data.ready = true;
       yield* bridge.tick;
+      expect(f.data.stops).toBe(2);
+      expect(f.data.saved?.reads).toEqual([]);
+      expect(f.data.saved?.aboutChats).toEqual([dm, other]);
       expect(f.data.aboutWrites).toEqual([]);
     }),
 );
@@ -3308,8 +3336,8 @@ const startedRead = Effect.gen(function* () {
   f.add("@scient hello?", { chat: dm, id: "a1", at: start });
   yield* bridge.tick;
   yield* bridge.tick;
-  expect(f.data.saved?.abouts).toHaveLength(1);
-  const runId = f.data.saved!.abouts![0]!.runId;
+  expect(f.data.saved?.reads).toMatchObject([{ chat: dm, runId: expect.any(String) }]);
+  const runId = f.data.saved!.reads![0]!.runId!;
   return { f, bridge, start, runId };
 });
 
@@ -3357,16 +3385,15 @@ it.effect("tracks a chat read whose start was cut short, without starting it twi
     const bridge = yield* f.build();
     f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
     yield* bridge.tick;
-    const briefs = () => f.calls.filter((c) => c.text.startsWith("Background task"));
-    expect(briefs()).toHaveLength(1);
-    expect(f.data.saved?.aboutWaiting).toHaveLength(1);
+    expect(briefsOf(f)).toHaveLength(1);
+    expect(f.data.saved?.reads).toMatchObject([{ chat: dm, tries: 1 }]);
+    expect(f.data.saved?.reads?.[0]?.runId).toBeUndefined();
     // After a restart the same keyed read is found again and tracked.
     f.data.failWrite = undefined;
     const restarted = yield* f.build();
     yield* restarted.tick;
-    expect(new Set(briefs().map((c) => c.key)).size).toBe(1);
-    expect(f.data.saved?.aboutWaiting).toEqual([]);
-    expect(f.data.saved?.abouts).toMatchObject([{ runId: briefs()[0]!.key }]);
+    expect(new Set(briefsOf(f).map((c) => c.key)).size).toBe(1);
+    expect(f.data.saved?.reads).toMatchObject([{ runId: briefsOf(f)[0]!.key }]);
   }),
 );
 
@@ -3380,13 +3407,12 @@ it.effect("tries a failed chat read again and keeps its first start time", () =>
     const first = yield* Clock.currentTimeMillis;
     f.add("@scient hello?", { chat: dm, id: "a1", at: first });
     yield* bridge.tick;
-    expect(f.data.saved?.aboutWaiting).toMatchObject([{ chat: dm, tries: 1, at: first }]);
-    expect(f.data.saved?.aboutChats).toBeUndefined();
+    expect(f.data.saved?.reads).toMatchObject([{ chat: dm, tries: 1, at: first }]);
     yield* TestClock.adjust("1 minute");
     yield* bridge.tick;
-    expect(f.data.saved?.aboutWaiting).toEqual([]);
-    expect(f.data.saved?.aboutChats).toEqual([dm]);
-    expect(f.data.saved?.abouts).toMatchObject([{ chat: dm, at: first }]);
+    expect(f.data.saved?.reads).toMatchObject([
+      { chat: dm, at: first, tries: 2, runId: expect.any(String) },
+    ]);
   }),
 );
 
@@ -3401,12 +3427,69 @@ it.effect("tracks a chat read that started although its start reported an error"
     f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
     yield* bridge.tick;
     yield* bridge.tick;
-    expect(f.data.saved?.aboutWaiting).toMatchObject([{ tries: 2 }]);
+    expect(f.data.saved?.reads).toMatchObject([{ tries: 2 }]);
     yield* bridge.tick;
-    const briefs = f.calls.filter((c) => c.text.startsWith("Background task"));
-    expect(briefs).toHaveLength(1);
-    expect(f.data.saved?.aboutWaiting).toEqual([]);
-    expect(f.data.saved?.abouts).toMatchObject([{ chat: dm, runId: briefs[0]!.key }]);
+    expect(briefsOf(f)).toHaveLength(1);
+    expect(f.data.saved?.reads).toMatchObject([{ chat: dm, runId: briefsOf(f)[0]!.key }]);
+  }),
+);
+
+it.effect("keeps looking for a read's run while that can't be told", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    f.data.failReads = 3;
+    f.data.failReadsAfter = true;
+    f.data.sentRunFails = true;
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    yield* bridge.tick;
+    yield* bridge.tick;
+    expect(f.data.saved?.reads).toMatchObject([{ tries: 3 }]);
+    f.data.sentRunFails = false;
+    yield* bridge.tick;
+    expect(briefsOf(f)).toHaveLength(1);
+    expect(f.data.saved?.reads).toMatchObject([{ runId: briefsOf(f)[0]!.key }]);
+  }),
+);
+
+it.effect("starts no read when its attempt can't be saved", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.failWrite = "attempt";
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    expect(briefsOf(f)).toHaveLength(0);
+  }),
+);
+
+it.effect("stops a read that started unconfirmed when @scient anywhere turns off", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    f.data.failReads = 1;
+    f.data.failReadsAfter = true;
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    expect(f.data.saved?.reads?.[0]?.runId).toBeUndefined();
+    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    // Whether it started can't be told yet: the record stays, nothing else starts.
+    f.data.sentRunFails = true;
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(0);
+    expect(f.data.saved?.reads).toHaveLength(1);
+    // Found by its keys, it is stopped before the record goes.
+    f.data.sentRunFails = false;
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(1);
+    expect(f.data.saved?.reads).toEqual([]);
+    expect(briefsOf(f)).toHaveLength(1);
   }),
 );
 
@@ -3418,12 +3501,27 @@ it.effect("waits for unreadable notes instead of reading the chat again", () =>
     const bridge = yield* f.build();
     f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
     yield* bridge.tick;
-    const briefs = () => f.calls.filter((c) => c.text.startsWith("Background task"));
-    expect(briefs()).toHaveLength(0);
-    expect(f.data.saved?.aboutWaiting).toMatchObject([{ tries: 1 }]);
+    expect(briefsOf(f)).toHaveLength(0);
+    expect(f.data.saved?.reads).toMatchObject([{ tries: 1 }]);
     f.data.notesUnreadable = false;
     yield* bridge.tick;
-    expect(briefs()).toHaveLength(1);
+    expect(briefsOf(f)).toHaveLength(1);
+  }),
+);
+
+it.effect("starts no read once its first attempt is past six hours old", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.notesUnreadable = true;
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    f.data.notesUnreadable = false;
+    yield* TestClock.adjust("7 hours");
+    yield* bridge.tick;
+    expect(briefsOf(f)).toHaveLength(0);
+    expect(f.data.saved?.reads).toEqual([]);
   }),
 );
 
@@ -3435,37 +3533,24 @@ it.effect("never writes a chat read that ran past six hours", () =>
     yield* bridge.tick;
     expect(f.data.aboutWrites).toEqual([]);
     expect(f.data.stops).toBe(1);
-    expect(f.data.saved?.abouts).toEqual([]);
+    expect(f.data.saved?.reads).toEqual([]);
   }),
 );
 
-it.effect("keeps retrying a chat read's stop until it is confirmed, never writing it", () =>
+it.effect("keeps asking a chat read to stop until it has ended, never writing it", () =>
   Effect.gen(function* () {
     const { f, bridge } = yield* startedRead;
     f.data.cancels = false;
     yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
-    expect(f.data.saved?.abouts).toMatchObject([{ stopping: true }]);
     f.data.ready = true;
-    // Back on: the read stays stopping and its answer is never written.
-    yield* TestClock.adjust("20 seconds");
-    yield* bridge.command({ action: "test", chat: group, anywhere: true });
-    yield* bridge.command({
-      action: "enable",
-      chat: group,
-      anywhere: true,
-      memory: true,
-      code: f.sent.at(-1)!.text.match(/\d{6}/u)![0],
-      threadIds: ["a"],
-      reviews: [reviewOf(f.data.shell)],
-      notify: true,
-    });
     yield* bridge.tick;
-    expect(f.data.aboutWrites).toEqual([]);
-    expect(f.data.stops).toBe(3);
-    expect(f.data.saved?.abouts).toHaveLength(1);
+    expect(f.data.stops).toBe(1);
+    expect(f.data.saved?.reads).toHaveLength(1);
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(2);
     f.data.cancels = true;
     yield* bridge.tick;
-    expect(f.data.saved?.abouts).toEqual([]);
+    expect(f.data.saved?.reads).toEqual([]);
     expect(f.data.aboutWrites).toEqual([]);
   }),
 );
@@ -3480,47 +3565,43 @@ it.effect("starts a waiting chat read after a restart", () =>
     f.add("@scient first?", { chat: dm, id: "a1", at: start });
     f.add("@scient second?", { chat: "15555550199@s.whatsapp.net", id: "b1", at: start });
     yield* bridge.tick;
-    expect(f.data.saved?.aboutWaiting).toHaveLength(1);
+    expect(f.data.saved?.reads?.filter((r) => !r.runId)).toHaveLength(1);
     // The app restarts before the next tick.
     const restarted = yield* f.build();
     yield* restarted.tick;
-    expect(f.calls.filter((c) => c.text.startsWith("Background task"))).toHaveLength(2);
-    expect(f.data.saved?.aboutWaiting).toEqual([]);
+    expect(briefsOf(f)).toHaveLength(2);
+    expect(f.data.saved?.reads?.filter((r) => !r.runId)).toEqual([]);
   }),
 );
 
 it.effect("starts a new record of chats read when the home project changes", () =>
   Effect.gen(function* () {
     const { f, bridge } = yield* startedRead;
+    f.data.ready = true;
+    yield* bridge.tick;
     expect(f.data.saved?.aboutChats).toEqual([dm]);
-    f.data.home = { projectId: shell("b").projectId, threadId: shell("b").id, workspaceRoot: "/b" };
-    yield* TestClock.adjust("20 seconds");
-    yield* bridge.command({ action: "test", chat: group, anywhere: true });
-    yield* bridge.command({
-      action: "enable",
-      chat: group,
-      anywhere: true,
-      memory: true,
-      code: f.sent.at(-1)!.text.match(/\d{6}/u)![0],
-      threadIds: ["b"],
-      reviews: [reviewOf(shell("b"))],
-      notify: true,
+    f.add("@scient other?", {
+      chat: "15555550199@s.whatsapp.net",
+      id: "b1",
+      at: yield* Clock.currentTimeMillis,
     });
+    f.data.ready = false;
+    yield* bridge.tick;
+    expect(f.data.saved?.reads).toHaveLength(1);
+    f.data.home = { projectId: shell("b").projectId, threadId: shell("b").id, workspaceRoot: "/b" };
+    yield* reenable(f, bridge, "b");
     expect(f.data.saved?.aboutChats).toBeUndefined();
-    expect(f.data.saved?.abouts).toBeUndefined();
+    // The read that belonged to the old home is stopped, and doesn't count for the new one.
+    yield* bridge.tick;
     expect(f.data.stops).toBe(1);
+    expect(f.data.saved?.reads).toEqual([]);
+    expect(f.data.saved?.aboutChats).toBeUndefined();
   }),
 );
 
-it.effect("stops a chat read when messaging is turned off", () =>
+it.effect("asks a chat read to stop when messaging is turned off", () =>
   Effect.gen(function* () {
-    const f = yield* setupMemory;
-    f.data.chatNotes = true;
-    f.data.ready = false;
-    const bridge = yield* f.build();
-    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
-    yield* bridge.tick;
-    expect(f.data.saved?.abouts).toHaveLength(1);
+    const { f, bridge } = yield* startedRead;
     yield* bridge.command({ action: "disable" });
     expect(f.data.stops).toBe(1);
   }),

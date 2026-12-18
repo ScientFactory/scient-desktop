@@ -69,24 +69,22 @@ const Peer = Schema.Struct({
   name: Schema.String,
   at: Schema.Number,
 });
-// The one-time read that gets to know a chat, while it runs in its own thread.
-const About = Schema.Struct({
-  ...Destination.fields,
-  chat: Schema.String,
-  name: Schema.String,
-  runId: RunId,
-  at: Schema.Number,
-  // Stop was requested but not confirmed: never write its answer, retry the stop.
-  stopping: Schema.optionalKey(Schema.Boolean),
-});
-const AboutWaiting = Schema.Struct({
+// A chat's one-time read, from the request that queues it until the read is over.
+const ChatRead = Schema.Struct({
   chat: Schema.String,
   name: Schema.String,
   key: Schema.String,
-  // The first attempt's time, so a retried start keeps the six-hour limit, and the attempts so far.
+  // Where it belongs: a read for another account or home project is stopped, never written.
+  self: Schema.String,
+  projectId: Schema.String,
+  // The first start attempt, which the six-hour limit counts from, and the attempts so far.
   at: Schema.optionalKey(Schema.Number),
   tries: Schema.optionalKey(Schema.Number),
+  // The read's thread and run, once known.
+  thread: Schema.optionalKey(Destination),
+  runId: Schema.optionalKey(RunId),
 });
+type ChatRead = typeof ChatRead.Type;
 const Receipt = Schema.Struct({
   id: Schema.String,
   threadId: ThreadId,
@@ -195,9 +193,8 @@ export const TalkState = Schema.Struct({
   maintenance: Schema.optional(Maintenance),
   pendingReviews: Schema.optionalKey(Schema.Array(PendingReview)),
   peers: Schema.optionalKey(Schema.Array(Peer)),
-  abouts: Schema.optionalKey(Schema.Array(About)),
-  // Chats that took a request and wait for their read, started one per tick.
-  aboutWaiting: Schema.optionalKey(Schema.Array(AboutWaiting)),
+  /** One record per chat whose one-time read is queued, running or being stopped. */
+  reads: Schema.optionalKey(Schema.Array(ChatRead)),
   /** Chats Scient has set out to get to know: each gets one read, whatever its outcome. */
   aboutChats: Schema.optionalKey(Schema.Array(Schema.String)),
   updatesSince: Schema.optionalKey(Schema.Number),
@@ -627,27 +624,45 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         ),
       ),
     );
-  // A chat read that is no longer wanted stops: its result would be thrown away. Returns the
-  // reads whose stop isn't confirmed yet, kept so the next tick tries again and never writes.
-  const stopAbouts = Effect.fn("WhatsApp.stopAbouts")(function* (
-    abouts: ReadonlyArray<typeof About.Type>,
-  ) {
-    const now = yield* Clock.currentTimeMillis;
-    const left: Array<typeof About.Type> = [];
-    for (const about of abouts) {
-      const stopped = yield* threads.cancel(
-        about,
-        keyFor("about-stop", about.runId, String(now)),
-        about.runId,
-      );
-      // After a day, a read that can't be confirmed stopped is no longer tracked.
-      if (!stopped && now - about.at < day) left.push({ ...about, stopping: true });
-    }
-    return left;
+  const readLimit = 6 * 60 * 60_000;
+  const readKeys = (read: ChatRead) => ({
+    thread: keyFor(read.key, "about"),
+    run: keyFor(read.key, "about-run"),
+  });
+  // The run a read started, found by its keys: undefined when none started, "unknown" when
+  // that can't be told now.
+  const findRun = (read: ChatRead) =>
+    read.thread && read.runId
+      ? Effect.succeed({ thread: read.thread, runId: read.runId })
+      : Effect.gen(function* () {
+          const thread = destination(yield* threads.select(readKeys(read).thread));
+          const runId = yield* threads.sentRun(thread, readKeys(read).run);
+          return runId ? { thread, runId } : undefined;
+        }).pipe(
+          // A thread that doesn't exist never ran the read.
+          Effect.catch((error) =>
+            Effect.succeed(isLinkError(error) ? undefined : ("unknown" as const)),
+          ),
+        );
+  // Stops a read that is no longer wanted. Done once nothing of it can run, or after a day.
+  const endRead = Effect.fn("WhatsApp.endRead")(function* (read: ChatRead, now: number) {
+    if (read.at === undefined) return { done: true } as const;
+    const gaveUp = now - read.at >= day;
+    const run = yield* findRun(read);
+    if (run === "unknown") return { done: gaveUp } as const;
+    if (!run) return { done: true } as const;
+    const stopped = yield* threads.cancel(
+      run.thread,
+      keyFor("about-stop", run.runId, String(now)),
+      run.runId,
+    );
+    return { done: stopped || gaveUp, found: run } as const;
   });
   const clear = Effect.gen(function* () {
     disarm();
-    if (state?.abouts?.length) yield* stopAbouts(state.abouts);
+    // talk.json is cleared, so each running read gets one stop request.
+    const now = yield* Clock.currentTimeMillis;
+    for (const read of state?.reads ?? []) yield* endRead(read, now).pipe(Effect.ignore);
     challenge = undefined;
     failedJobs.clear();
     unreadable.clear();
@@ -791,13 +806,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         return yield* fail("WhatsApp settings changed. Reopen setup.");
       challenge = undefined;
       const config = state;
-      // Chat reads only run with @scient anywhere on.
-      const aboutsOff = input.option === "anywhere";
-      const abouts = aboutsOff ? yield* stopAbouts(config.abouts ?? []) : undefined;
       yield* save({
         ...config,
         [input.option]: false,
-        ...(abouts ? { abouts, aboutWaiting: [] } : {}),
         ...(input.option === "anywhere"
           ? {
               pendingReviews:
@@ -931,14 +942,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       memory ? job : { ...job, reviewProvider: undefined },
     );
     const dropped = (state?.jobs.length ?? 0) > jobs.length;
-    // Chat reads belong to the home project: they keep going while it stays home with
-    // memory and @scient anywhere, and a new home starts its own record of chats read.
+    // A new home project starts its own record of chats read. Reads carry over: each tick
+    // stops the ones that no longer belong.
     const sameHome = !!account && account.routes[0]?.projectId === first.projectId;
-    const readsOn = sameHome && memory && pending.anywhere;
-    const keptAbouts = readsOn ? (account?.abouts ?? []).filter((a) => !a.stopping) : [];
-    const stoppingAbouts = yield* stopAbouts(
-      (state?.abouts ?? []).filter((a) => !keptAbouts.includes(a)),
-    );
     yield* save({
       ...start,
       ...(unchanged ? { checkpoint: unchanged.checkpoint } : {}),
@@ -987,10 +993,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       answered: account?.answered ?? [],
       incomplete: account?.incomplete ?? [],
       ...(sameHome && account?.aboutChats ? { aboutChats: account.aboutChats } : {}),
-      ...(keptAbouts.length || stoppingAbouts.length
-        ? { abouts: [...keptAbouts, ...stoppingAbouts] }
-        : {}),
-      ...(readsOn && account?.aboutWaiting?.length ? { aboutWaiting: account.aboutWaiting } : {}),
+      ...(state?.reads?.length ? { reads: state.reads } : {}),
     });
     challenge = undefined;
     warning = undefined;
@@ -1366,115 +1369,129 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       );
   });
 
-  // Once per chat, in its own thread so no request waits: read the history, then keep a note.
-  // The thread and its message are keyed, so a start cut short repeats as the same read.
-  const startAbout = Effect.fn("WhatsApp.startAbout")(
-    function* (waiting: typeof AboutWaiting.Type) {
-      const notes = options.chatNotes;
-      if (!state || !notes) return;
-      const { chat, name, key } = waiting;
-      const route = peersFor(state).find((p) => p.chat === chat);
-      const binding =
-        state.memory && route && state.routes[0]?.projectId === route.projectId && !route.worktree
-          ? yield* options.home.lookup(state.self).pipe(Effect.orElseSucceed(() => undefined))
-          : undefined;
-      const root = binding?.projectId === route?.projectId ? binding?.workspaceRoot : undefined;
-      const done = (about?: typeof About.Type) =>
-        state
-          ? save({
-              ...state,
-              aboutWaiting: (state.aboutWaiting ?? []).filter((w) => w.chat !== chat),
-              ...(root ? { aboutChats: [...(state.aboutChats ?? []), chat].slice(-1000) } : {}),
-              ...(about ? { abouts: [...(state.abouts ?? []), about] } : {}),
-            })
-          : Effect.void;
-      if (!route || !root || !state) return yield* done();
-      // Record the attempt first, so a retry keeps the first start time.
-      const at = waiting.at ?? (yield* Clock.currentTimeMillis);
-      const tries = (waiting.tries ?? 0) + 1;
-      yield* save({
-        ...state,
-        aboutWaiting: (state.aboutWaiting ?? []).map((w) =>
-          w.chat === chat ? { ...w, at, tries } : w,
-        ),
-      });
-      const threadKey = keyFor(key, "about");
-      const runKey = keyFor(key, "about-run");
-      const started = yield* Effect.gen(function* () {
-        if (yield* notes.hasAbout(root, chat)) return "known" as const;
-        const groups =
-          chat.endsWith("@g.us") || !transport.groupsOf
-            ? []
-            : yield* transport
-                .groupsOf(chat)
-                .pipe(
-                  Effect.orElseSucceed(
-                    (): ReadonlyArray<{ readonly jid: string; readonly name: string }> => [],
-                  ),
-                );
-        const target = destination(
-          yield* threads.create(route, threadKey, shortTitle("About " + name)),
-        );
-        const runId = yield* threads.send(
-          target,
-          runKey,
-          aboutBrief({ chat, name, groups }),
-          undefined,
-          () => !paused,
-        );
-        return { ...target, chat, name, runId, at };
-      }).pipe(Effect.orElseSucceed(() => undefined));
-      if (started === "known") return yield* done();
-      if (started) return yield* done(started);
-      // Failed: the same keyed read is tried again on later ticks.
-      if (tries < 3) return;
-      // Last try: a read that started despite the error is still tracked, never lost.
-      const found = yield* Effect.gen(function* () {
-        const target = destination(yield* threads.select(threadKey));
-        const runId = yield* threads.sentRun(target, runKey);
-        return runId ? { ...target, chat, name, runId, at } : undefined;
-      }).pipe(Effect.orElseSucceed(() => undefined));
-      yield* done(found);
-    },
-    (effect) => Effect.ignore(effect),
-  );
+  const wantedRead = (read: ChatRead, now: number) =>
+    !!state &&
+    !paused &&
+    state.anywhere === true &&
+    state.memory === true &&
+    state.self === read.self &&
+    state.routes[0]?.projectId === read.projectId &&
+    (read.at === undefined || now - read.at < readLimit);
 
-  // A finished read becomes the chat's "About this chat" section; a stuck or unwanted one stops.
-  const collectAbouts = Effect.fn("WhatsApp.collectAbouts")(function* () {
-    for (const about of state?.abouts ?? []) {
-      if (!state || paused) return;
-      const now = yield* Clock.currentTimeMillis;
-      const wanted =
-        !about.stopping && now - about.at < 6 * 60 * 60_000 && state.anywhere && state.memory;
-      const result = wanted
-        ? yield* threads.answer(about, about.runId).pipe(Effect.orElseSucceed(() => undefined))
+  // Replaces or removes a chat's record. A read that was tried counts once, whatever its outcome.
+  const putRead = (read: ChatRead, next: ChatRead | undefined) =>
+    state
+      ? save({
+          ...state,
+          reads: next
+            ? (state.reads ?? []).map((r) => (r.chat === read.chat ? next : r))
+            : (state.reads ?? []).filter((r) => r.chat !== read.chat),
+          ...(!next &&
+          read.at !== undefined &&
+          state.self === read.self &&
+          state.routes[0]?.projectId === read.projectId &&
+          !(state.aboutChats ?? []).includes(read.chat)
+            ? { aboutChats: [...(state.aboutChats ?? []), read.chat].slice(-1000) }
+            : {}),
+        })
+      : Effect.void;
+
+  // A read whose start can't be confirmed: keep looking for its run, never start another.
+  const recoverRead = (read: ChatRead) =>
+    findRun(read).pipe(
+      Effect.map((run) => (run === "unknown" ? read : run ? { ...read, ...run } : undefined)),
+    );
+
+  // Starts a chat's read in its own thread, so no request waits for it. The thread and its
+  // message are keyed: a start cut short repeats as the same read, never a second one.
+  const startRead = Effect.fn("WhatsApp.startRead")(function* (read: ChatRead, now: number) {
+    const notes = options.chatNotes;
+    if (!state || !notes) return read;
+    if ((read.tries ?? 0) >= 3) return yield* recoverRead(read);
+    const route = peersFor(state).find((p) => p.chat === read.chat);
+    const binding =
+      route && route.projectId === read.projectId && !route.worktree
+        ? yield* options.home.lookup(state.self).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
-      if (wanted && !result) continue;
-      let left: ReadonlyArray<typeof About.Type> = [];
-      // A run with no written answer leaves nothing worth keeping.
-      if (wanted && result?.completed) {
-        if (result.text.trim().length > 40 && options.chatNotes) {
-          const binding = yield* options.home
-            .lookup(state.self)
-            .pipe(Effect.orElseSucceed(() => undefined));
-          // Messaging may be turned off, or the read run out, while the file is prepared.
-          const allowed = Clock.currentTimeMillis.pipe(
-            Effect.map(
-              (at) =>
-                !paused && !!state?.anywhere && !!state.memory && at - about.at < 6 * 60 * 60_000,
-            ),
-          );
-          if (binding?.projectId === about.projectId)
-            yield* options.chatNotes
-              .writeAbout(binding.workspaceRoot, about.chat, about.name, result.text, now, allowed)
-              .pipe(Effect.ignore);
-        }
-      } else left = yield* stopAbouts([about]);
-      if (!state) return;
-      yield* save({
-        ...state,
-        abouts: [...(state.abouts ?? []).filter((a) => a.runId !== about.runId), ...left],
-      });
+    const root = binding?.projectId === read.projectId ? binding.workspaceRoot : undefined;
+    if (!route || !root) return read.at === undefined ? undefined : yield* recoverRead(read);
+    // Recorded first, so a retry keeps the first start time. A failed save ends this step.
+    const attempt = { ...read, at: read.at ?? now, tries: (read.tries ?? 0) + 1 };
+    yield* putRead(read, attempt);
+    const { chat, name } = read;
+    const started = yield* Effect.gen(function* () {
+      if (yield* notes.hasAbout(root, chat)) return "known" as const;
+      const groups =
+        chat.endsWith("@g.us") || !transport.groupsOf
+          ? []
+          : yield* transport
+              .groupsOf(chat)
+              .pipe(
+                Effect.orElseSucceed(
+                  (): ReadonlyArray<{ readonly jid: string; readonly name: string }> => [],
+                ),
+              );
+      const thread = destination(
+        yield* threads.create(route, readKeys(read).thread, shortTitle("About " + name)),
+      );
+      const runId = yield* threads.send(
+        thread,
+        readKeys(read).run,
+        aboutBrief({ chat, name, groups }),
+        undefined,
+        () => !paused,
+      );
+      return { thread, runId };
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (started === "known") return undefined;
+    if (started) return { ...attempt, ...started };
+    // Failed: try the same keyed read again on a later tick, then only look for its run.
+    return attempt.tries < 3 ? attempt : yield* recoverRead(attempt);
+  });
+
+  // A finished read becomes the chat's "About this chat" section.
+  const collectRead = Effect.fn("WhatsApp.collectRead")(function* (
+    read: ChatRead,
+    run: { readonly thread: Destination; readonly runId: RunId },
+    now: number,
+  ) {
+    const result = yield* threads
+      .answer(run.thread, run.runId)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (!result) return read;
+    // A run with no written answer leaves nothing worth keeping.
+    if (result.completed && result.text.trim().length > 40 && options.chatNotes && state) {
+      const binding = yield* options.home
+        .lookup(state.self)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      // Messaging may be turned off, or the read run out, while the file is prepared.
+      const allowed = Clock.currentTimeMillis.pipe(Effect.map((at) => wantedRead(read, at)));
+      if (binding?.projectId === read.projectId)
+        yield* options.chatNotes
+          .writeAbout(binding.workspaceRoot, read.chat, read.name, result.text, now, allowed)
+          .pipe(Effect.ignore);
+    }
+    return undefined;
+  });
+
+  // Moves each chat's read one step: stop it when it's no longer wanted, collect it when it's
+  // done, or start it, one start per tick. A record stays until its read is over.
+  const advanceReads = Effect.fn("WhatsApp.advanceReads")(function* () {
+    let startedOne = false;
+    for (const read of state?.reads ?? []) {
+      if (!state || paused || writeFailed) return;
+      const now = yield* Clock.currentTimeMillis;
+      let next: ChatRead | undefined = read;
+      if (!wantedRead(read, now)) {
+        const ended = yield* endRead(read, now);
+        next = ended.done ? undefined : { ...read, ...ended.found };
+      } else if (read.thread && read.runId) {
+        next = yield* collectRead(read, { thread: read.thread, runId: read.runId }, now);
+      } else if (!startedOne) {
+        startedOne = true;
+        next = yield* startRead(read, now);
+      }
+      if (next !== read) yield* putRead(read, next);
     }
   });
 
@@ -1979,26 +1996,33 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
             : "Couldn’t confirm this task. Check Scient before trying again.",
       );
     }
-    // The chat's one-time read waits for a later tick, so it never delays this request.
-    const aboutWaiting =
+    // The chat's one-time read starts on a later tick, so it never delays this request.
+    const queueRead =
       peerChat &&
       notesRoot &&
       config.memory &&
       !(next.aboutChats ?? []).includes(chat) &&
-      !(next.aboutWaiting ?? []).some((w) => w.chat === chat)
-        ? [
-            ...(next.aboutWaiting ?? []),
-            {
-              chat,
-              name:
-                (next.peers ?? []).find((p) => p.chat === chat)?.name ?? chat.split("@")[0] ?? chat,
-              key,
-            },
-          ].slice(-50)
-        : undefined;
+      !(next.reads ?? []).some((r) => r.chat === chat) &&
+      (next.reads ?? []).length < 50;
     yield* save({
       ...next,
-      ...(aboutWaiting ? { aboutWaiting } : {}),
+      ...(queueRead
+        ? {
+            reads: [
+              ...(next.reads ?? []),
+              {
+                chat,
+                name:
+                  (next.peers ?? []).find((p) => p.chat === chat)?.name ??
+                  chat.split("@")[0] ??
+                  chat,
+                key,
+                self: config.self,
+                projectId: route.projectId,
+              },
+            ],
+          }
+        : {}),
       // Companions are used only once the request started; a failed one leaves them for a retry.
       seen: [...next.seen, ...companions.map((m) => receipt(config, m.chat, m.id))].slice(-2048),
       jobs: [
@@ -2896,10 +2920,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           ),
         );
       }
-      if (!writeFailed && state?.abouts?.length) yield* collectAbouts().pipe(Effect.ignore);
-      // One new chat read per tick keeps each tick short.
-      const waiting = state?.aboutWaiting?.[0];
-      if (waiting && !writeFailed && !paused && state?.anywhere) yield* startAbout(waiting);
+      if (!writeFailed && state?.reads?.length) yield* advanceReads().pipe(Effect.ignore);
       if (writeFailed)
         warning = "Couldn’t save WhatsApp reply progress. Check the conversation in Scient.";
     }),
