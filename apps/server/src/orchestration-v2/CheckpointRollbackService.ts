@@ -310,6 +310,8 @@ export const layer: Layer.Layer<
         projections,
         projects,
         path,
+        // SCIENT-FORK: retiring-session-worktree-retention
+        providerSessions: sessions,
       });
       const sharedWorkspace = () =>
         new CheckpointRollbackExecutionError({

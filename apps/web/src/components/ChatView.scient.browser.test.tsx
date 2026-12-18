@@ -13,14 +13,13 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
-import { threadPullRequestsOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { EMPTY_THREAD_HISTORY_META } from "@t3tools/client-runtime/state/threads";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render, stubGlobal } from "../../test/render";
 import { makeThreadProjectionFixture } from "../test-fixtures";
+import { makeThreadShellFixture } from "../scient/testing/threadShellFixture";
 import * as entities from "../state/entities";
 import * as session from "../state/session";
 import * as environments from "../state/environments";
@@ -148,10 +147,28 @@ it("does not replay a pending question the shell already showed once the thread 
       ],
     } satisfies OrchestrationV2ThreadProjection;
   };
-  const projection = questionProjection(RuntimeRequestId.make("question-request"));
+  const requestId = RuntimeRequestId.make("question-request");
+  const projection = questionProjection(requestId);
+  // The server's shell for the waiting run and its pending question.
   const shell = presentThreadShell(
     environmentId,
-    threadShellFromProjection(projection, threadPullRequestsOf),
+    makeThreadShellFixture(projection.thread, {
+      latestRunId: runId,
+      latestRunRequestedAt: base.updatedAt,
+      latestRunStartedAt: base.updatedAt,
+      activityRunStatus: "waiting",
+      activityRunStartedAt: base.updatedAt,
+      status: "waiting",
+      pendingRuntimeRequest: {
+        id: requestId,
+        kind: "user_input",
+        createdAt: base.updatedAt,
+        blocking: false,
+      },
+      itemCount: projection.turnItems.length,
+      visibleItemCount: projection.visibleTurnItems.length,
+      updatedAt: projection.updatedAt,
+    }),
   );
   // The uncached thread's shell already shows the question and its run.
   expect(shell).toMatchObject({

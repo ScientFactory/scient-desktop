@@ -10327,6 +10327,7 @@
   "8178a60ae9696668": "Actualiza este servidor para enviar archivos con las respuestas a preguntas",
   "ed9c6eb7c5321dcf": "Vuelve a adjuntar el archivo interrumpido o quítalo",
   "9c1fd8d1616cfe23": "Vuelve a adjuntar los archivos interrumpidos o quítalos",
+  "22bc91fb3e0bfbf7": "Cargando modelos",
   "2221248c726b52db": "Selecciona al menos un modelo.",
   "971b21465081ce11": "Se enviará cuando esté listo",
   "80391d61ed9e0839": "Reanudar hilo",
@@ -12376,6 +12377,7 @@
   "bf9c8cb14ae143ef": "Tu mensaje cambió o saliste de este hilo, así que no se envió.",
   "58d838478a049933": "Ya se está respondiendo a una aprobación, así que tu mensaje no se envió.",
   "1d68310f4882ee9a": "Llegó otra aprobación, así que tu mensaje no se envió.",
+  "320c32081f89acf5": "Aún no se puede enviar",
   "553b48357ec73911": [
     [
       "count",
@@ -12550,6 +12552,7 @@
   "71ee8b6390cd3633": "Vuelve a enviar cuando esté listo.",
   "6d933a30db34b594": "Anotación adjuntada al borrador",
   "e6df81b10404ce9e": "El envío no está disponible ahora mismo. Termina la acción actual y luego envía.",
+  "76c6556a71b526aa": "Cargando ajustes",
   "02da35530eecabd3": "Aún se está enviando tu mensaje anterior.",
   "3c5a55eb59f37122": "Vuelve a enviar cuando se complete o falle.",
   "13e193600720c760": "Chat lateral no iniciado",

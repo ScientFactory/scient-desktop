@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { CommandId, OrchestrationV2DispatchCommandError } from "@t3tools/contracts";
 import {
   acknowledgeQueueSubmission,
   queueSubmissionId,
   composerSubmissionMatchesDraft,
+  retireRejectedQueueSubmission,
 } from "./submission";
 import { createEmptyThreadDraft } from "../../composerDraftStore";
 
@@ -98,6 +100,37 @@ describe("queueSubmissionId", () => {
     acknowledgeQueueSubmission(target, second);
     expect(await queueSubmissionId(target, payload)).toBe(first);
     expect(await queueSubmissionId(target, secondPayload)).not.toBe(second);
+  });
+});
+
+describe("retireRejectedQueueSubmission", () => {
+  const refusal = (commandId: string, rejected: boolean) =>
+    new OrchestrationV2DispatchCommandError({
+      commandId: CommandId.make(commandId),
+      commandType: "message.dispatch",
+      message: "The thread refused this message.",
+      ...(rejected ? { commandDisposition: "rejected" as const } : {}),
+    });
+
+  it("gives the same draft a new identity after a durable rejection", async () => {
+    const first = await queueSubmissionId(target, payload);
+    retireRejectedQueueSubmission(
+      target,
+      first,
+      `composer-submission:${first}`,
+      refusal(`composer-submission:${first}`, true),
+    );
+    expect(await queueSubmissionId(target, payload)).not.toBe(first);
+  });
+
+  it("keeps the identity when the failure may have followed a commit", async () => {
+    const first = await queueSubmissionId(target, payload);
+    const commandId = `composer-submission:${first}`;
+    retireRejectedQueueSubmission(target, first, commandId, refusal(commandId, false));
+    retireRejectedQueueSubmission(target, first, commandId, new Error("Lost acknowledgement"));
+    // A rejection of some other command proves nothing about this one.
+    retireRejectedQueueSubmission(target, first, commandId, refusal("another-command", true));
+    expect(await queueSubmissionId(target, payload)).toBe(first);
   });
 });
 

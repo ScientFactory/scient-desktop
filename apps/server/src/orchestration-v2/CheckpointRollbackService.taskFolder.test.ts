@@ -217,6 +217,8 @@ const layerFor = (state: State) => {
           ServerSettings.layerTest(),
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            // SCIENT-FORK: retiring-session-worktree-retention
+            getClosingSessionFolders: () => Effect.succeed([]),
             checkCompatible: () => Effect.void,
             open: () =>
               Effect.succeed({
@@ -807,7 +809,10 @@ const layerRollbackExecutor = (dispatched: Array<string>) =>
     // SCIENT-FORK: isolate command recording from the replay worker.
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          // SCIENT-FORK: retiring-session-worktree-retention
+          getClosingSessionFolders: () => Effect.succeed([]),
+        }),
         Layer.mock(RunFinalizationService.RunFinalizationService)({}),
         Layer.mock(ProviderTurnControlService.ProviderTurnControlServiceV2)({}),
         Layer.mock(ProviderTurnStartService.ProviderTurnStartServiceV2)({}),

@@ -2847,7 +2847,10 @@ Marked blocks in T3-owned files, to offer upstream and then drop:
   Tested in `ClaudeProcessGroup.scient.test.ts`. Reported as pingdotgg/t3code#34459.
 - `ClaudeAdapterV2.ts` (`makeClaudeDescendantPoll`): a failed exit read is retried twice and an unverified cleanup is logged. The CLI's pid is a root only as the process (pid and start time) first seen there, and a refresh that waited behind the CLI's exit records nothing, so a reused pid's processes are never stopped. Tested in `ClaudeAgentSdkQueryRunner.scient.test.ts`.
 - `storageCleanup.ts` (`removeLeftover`): only a missing `gitdir` back-pointer frees leftover metadata; an unreadable one is kept and reported. A leftover record holds its admin directory's file identity and back-pointer; the directory is deleted only while it is still that one, after being moved aside and checked again, so a worktree Git creates under the reused name is kept and the record dropped. Tested in `storageCleanup.test.ts`.
+- `storageCleanup.ts` (`readActiveSessions` and its path check), `CheckpointRestoreSafety.ts` and `ProviderSessionManager.ts` (`getClosingSessionFolders`): a provider session whose close timed out is recorded stopped, and a deleted thread's binding is gone, while its process can still write to its folder. The manager lists each closing session's folder and attached threads; cleanup keeps a worktree that equals or contains such a folder, and restore refuses when such a folder and the restored folders contain one another, unless the session belongs only to the restoring thread. Cleanup keeps T3's indexed read of unstopped sessions but decodes only live ones, since rows a crash left unstopped are never marked stopped. Tested in `storageCleanup.scient.test.ts`, `CheckpointRestoreSafety.scient.test.ts` and `ProviderSessionManager.scient.test.ts`. T3's manager forgets a session before its close begins, so T3 has the same gap; a patch is prepared but not offered.
+- `storageCleanup.ts` (`occupies`) and `CheckpointRestoreSafety.ts` (`resolve`), with `scient/storage/onDiskPath.ts`: Node's JS realpath keeps the spelling it was given, so on macOS and Windows a session naming a worktree with another letter case did not protect it. Both compare paths by the OS realpath's on-disk spelling as well. Tested in `storageCleanup.scient.test.ts` and `CheckpointRestoreSafety.scient.test.ts`.
 - `McpProviderSessions.ts` and `McpHttpServer.ts` (`withToolResultCapture`): tool-result generations are unique tokens deleted on clear, not per-thread counters kept forever. A generation is issued, and a write naming a provider session accepted, only while that session is the thread's open one, so a call admitted before teardown cannot recreate a closed thread's results. Tested in `McpProviderSessions.scient.test.ts`.
+- `ProviderRegistry.ts` (`mergeProviderSnapshot`, with `scientClaudeModelsFromOtherGateway` in `ScientProviderModelMerge.ts`): a Claude refresh marked `modelsIncomplete` keeps earlier models only when a ready check with the same sign-in type and endpoint listed them, so an instance moved to another gateway with an empty gateway cache does not offer the old gateway's models. Tested in `ProviderRegistry.scient.test.ts`.
 
 When T3 takes an equal change, use its version and delete the block and its `.scient` test.
 
@@ -2986,6 +2989,22 @@ resets the parent's opens, list position and snooze wake, as T3's own fork does.
 `delegatedFrom` itself. The field table in `scient-fork/DelegatedTaskFromFork.test.ts`
 decides every thread field for subagents, so an alignment that adds one fails typecheck until it
 is classified.
+
+## Thread shell
+
+T3 builds the thread shell in `apps/server/src/orchestration-v2/ProjectionStore.ts`:
+`threadShellFromProjection` from a projection and `shellFromState` from the shell query. Both must
+give the same shell. Scient keeps T3's builders and their helpers as T3 writes them, so take T3's
+changes there as they come. Each builder spreads `scientThreadShellFields`
+(`scient-fork/ScientThreadShell.ts`) last for room people, section, conversation import, fork
+lineage and the latest completed answer, and adds room guests' waiting messages to
+`pendingGuestMessageCount` at a marked line. A new Scient shell field goes in that module, which
+both builders call. The shell query computes the completed answer; `latestCompletedAnswerFromProjection`
+in `packages/shared/src/scientCompletedAnswer.ts` mirrors it in memory and holds the unread-answer
+rules the web and client runtime read. The direct-link fallback shell in `ChatView.logic.ts` keeps
+T3's inline code but orders provider history oldest first, as the server does. Tests:
+`ProjectionStore.scient.test.ts` (memory and database parity of Scient's fields) and
+`scientCompletedAnswer.test.ts`.
 
 ## Copied guest links
 

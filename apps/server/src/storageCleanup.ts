@@ -92,6 +92,9 @@ import {
   removeGuardedWorktree,
 } from "./scient/storage/GuardedWorktreeRemoval.ts";
 // SCIENT-FORK:END preserve-racing-worktree-files
+// SCIENT-FORK:START case-insensitive-path-guards
+import { onDiskPath } from "./scient/storage/onDiskPath.ts";
+// SCIENT-FORK:END case-insensitive-path-guards
 import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
@@ -1863,6 +1866,18 @@ const make = Effect.gen(function* () {
       canonicalPaths.set(resolved, key);
       return key;
     });
+    // SCIENT-FORK:START case-insensitive-path-guards
+    const onDiskPaths = new Map<string, string>();
+    const onDiskKey = Effect.fnUntraced(function* (target: string) {
+      if (isWslSharePath(target)) return pathKey(target);
+      const resolved = path.resolve(target);
+      const cached = onDiskPaths.get(resolved);
+      if (cached !== undefined) return cached;
+      const key = pathKey(yield* onDiskPath(resolved));
+      onDiskPaths.set(resolved, key);
+      return key;
+    });
+    // SCIENT-FORK:END case-insensitive-path-guards
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
@@ -1931,6 +1946,10 @@ const make = Effect.gen(function* () {
     ) {
       const targetKey = pathKey(target);
       const canonicalKey = yield* canonical(target);
+      // SCIENT-FORK:START case-insensitive-path-guards — realPath keeps the spelling it was given;
+      // on macOS and Windows another spelling names the same folder.
+      const onDiskTargetKey = yield* onDiskKey(target);
+      // SCIENT-FORK:END case-insensitive-path-guards
       for (const worktree of worktreePaths) {
         const worktreeKey = pathKey(worktree);
         if (
@@ -1940,6 +1959,11 @@ const make = Effect.gen(function* () {
           insideKey(worktreeKey, canonicalKey)
         )
           return true;
+        // SCIENT-FORK:START case-insensitive-path-guards
+        const onDiskWorktreeKey = yield* onDiskKey(worktree);
+        if (onDiskTargetKey === onDiskWorktreeKey || insideKey(onDiskWorktreeKey, onDiskTargetKey))
+          return true;
+        // SCIENT-FORK:END case-insensitive-path-guards
       }
       return false;
     });
@@ -1956,24 +1980,21 @@ const make = Effect.gen(function* () {
       return false;
     });
     const readActiveSessions = Effect.fn("StorageCleanup.readActiveSessions")(function* () {
-      // SCIENT-FORK:START retiring-session-worktree-retention — a session recorded
-      // stopped after its physical close timed out can still run its process, and
-      // isLive reports it; ask every stored session, then read only live payloads.
-      const liveIds = (yield* Effect.filter(
-        yield* sql<{ provider_session_id: string }>`
-          SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions
-        `,
-        (row) => providerSessions.isLive(ProviderSessionId.make(row.provider_session_id)),
-      )).map((row) => row.provider_session_id);
-      const sessionRows =
-        liveIds.length === 0
-          ? []
-          : yield* sql<{ payload_json: string }>`
-        SELECT payload_json FROM orchestration_v2_projection_provider_sessions
-        WHERE provider_session_id IN ${sql.in(liveIds)}
+      // SCIENT-FORK:START retiring-session-worktree-retention — only live sessions protect a
+      // path, and rows a crash left unstopped can number thousands; decode live ones only.
+      const sessionRows = yield* sql<{ provider_session_id: string; payload_json: string }>`
+        SELECT provider_session_id, payload_json FROM orchestration_v2_projection_provider_sessions
+        WHERE rowid IN (
+          SELECT rowid FROM orchestration_v2_projection_provider_sessions
+            INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
+          WHERE status <> 'stopped'
+        )
       `.pipe(NodeSqliteClient.readOnly);
+      const liveRows = yield* Effect.filter(sessionRows, (row) =>
+        providerSessions.isLive(ProviderSessionId.make(row.provider_session_id)),
+      );
       // SCIENT-FORK:END retiring-session-worktree-retention
-      return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
+      return yield* Effect.forEach(liveRows, (row) => decodeCleanupSession(row.payload_json));
     });
     let sweepSessions: Effect.Success<ReturnType<typeof readActiveSessions>> | undefined;
     const liveThreads = snapshot.threads.filter((thread) => thread.worktreePath !== null);
@@ -2242,6 +2263,16 @@ const make = Effect.gen(function* () {
             )
               return waitForStop("provider session is still open");
           }
+          // SCIENT-FORK:START retiring-session-worktree-retention — a session whose close timed
+          // out is recorded stopped, and a deleted thread's binding is gone, while its process
+          // can still write to its folder.
+          for (const closing of yield* (
+            providerSessions.getClosingSessionFolders?.() ?? Effect.succeed([])
+          )) {
+            if (yield* occupies(guardedPaths, closing.cwd))
+              return waitForStop("provider session is still open");
+          }
+          // SCIENT-FORK:END retiring-session-worktree-retention
           return null;
         });
         const settingsChangedSinceCheck = Effect.gen(function* () {

@@ -487,6 +487,18 @@ export class OrchestratorThreadMovedError extends Schema.TaggedError<Orchestrato
   }
 }
 
+// SCIENT-FORK:START — an archived thread refuses sends until it is unarchived. The refusal is not
+// receipted, so the composer's durable command id for the same draft is admitted afterwards.
+export class OrchestratorThreadArchivedError extends Schema.TaggedError<OrchestratorThreadArchivedError>()(
+  "OrchestratorThreadArchivedError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return "This thread is archived. Unarchive it to send a message.";
+  }
+}
+// SCIENT-FORK:END
+
 export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<OrchestratorThreadAboveModeLimitError>()(
   "OrchestratorThreadAboveModeLimitError",
   {
@@ -595,6 +607,8 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorSteerBlockedByQuestionError,
+  // SCIENT-FORK: a send refused until the thread is unarchived.
+  OrchestratorThreadArchivedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -9481,16 +9495,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) {
+    if (projection.thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause:
-          projection.thread.deletedAt !== null
-            ? `Thread ${command.threadId} is deleted.`
-            : `Thread ${command.threadId} is archived.`,
+        cause: `Thread ${command.threadId} is deleted.`,
       });
     }
+    // SCIENT-FORK:START — unarchiving makes the thread sendable again, so this refusal stays retryable.
+    if (projection.thread.archivedAt !== null) {
+      return yield* new OrchestratorThreadArchivedError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+      });
+    }
+    // SCIENT-FORK:END
 
     if (projection.thread.lastVisitedAt === null && !isNativeMaintenanceCommand(command)) {
       const now = yield* DateTime.now;
@@ -18739,6 +18758,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             path,
             fileSystem,
             projections: projectionStore,
+            // SCIENT-FORK: retiring-session-worktree-retention
+            providerSessions,
           },
         ).pipe(
           Effect.mapError(
@@ -21065,7 +21086,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            // SCIENT-FORK: so is an archived thread, by unarchiving it.
+            cause._tag === "OrchestratorThreadArchivedError"
           ) {
             return yield* cause;
           }

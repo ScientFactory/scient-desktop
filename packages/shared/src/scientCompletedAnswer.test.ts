@@ -1,9 +1,6 @@
 import { MessageId, RunId, TurnId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  completedAnswerTimestamp,
-  hasUnreadCompletedAnswer,
-} from "./orchestrationV2ThreadShell.ts";
+import { completedAnswerTimestamp, hasUnreadCompletedAnswer } from "./scientCompletedAnswer.ts";
 
 const answer = {
   turnId: TurnId.make("completed-run"),

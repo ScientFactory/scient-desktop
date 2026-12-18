@@ -10180,6 +10180,7 @@
   "8178a60ae9696668": "Update this server to send files with question answers",
   "ed9c6eb7c5321dcf": "Attach the interrupted file again or remove it",
   "9c1fd8d1616cfe23": "Attach the interrupted files again or remove them",
+  "22bc91fb3e0bfbf7": "Loading models",
   "2221248c726b52db": "Select at least one model.",
   "971b21465081ce11": "Sending when ready",
   "80391d61ed9e0839": "Resume thread",
@@ -12202,6 +12203,7 @@
   "bf9c8cb14ae143ef": "Your message changed or you left this thread, so it wasn't sent.",
   "58d838478a049933": "An approval is already being answered, so your message wasn't sent.",
   "1d68310f4882ee9a": "Another approval arrived, so your message wasn't sent.",
+  "320c32081f89acf5": "Can't send yet",
   "553b48357ec73911": [
     [
       "count",
@@ -12366,6 +12368,7 @@
   "71ee8b6390cd3633": "Send again when it's ready.",
   "6d933a30db34b594": "Annotation attached to draft",
   "e6df81b10404ce9e": "Sending is unavailable right now. Finish the current action, then send.",
+  "76c6556a71b526aa": "Loading settings",
   "02da35530eecabd3": "Still sending your previous message.",
   "3c5a55eb59f37122": "Send again once it goes through or fails.",
   "13e193600720c760": "Side chat not started",

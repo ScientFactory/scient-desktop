@@ -19,6 +19,7 @@ import { collectSelectedScientSkillNames } from "~/scient/skills/selectedSkillNa
 import {
   queueSubmissionId,
   acknowledgeQueueSubmission,
+  retireRejectedQueueSubmission,
   composerSubmissionMatchesDraft,
 } from "../../scient/threadQueue/submission";
 import { CommandId } from "@t3tools/contracts";
@@ -163,6 +164,8 @@ import {
 } from "./preparingComposerImages";
 // SCIENT-FORK: a send held for images re-checks the draft's pending work once they land.
 import { notifyIfDraftWorkPending } from "./pendingDraftWork";
+// SCIENT-FORK: a blocked send says why.
+import { notifyComposerSendBlocked } from "./composerSendBlocked";
 import {
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
@@ -656,21 +659,36 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
-    if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      !activeThread ||
-      // Saving a queued edit is fine; steering or restarting with it starts a turn.
-      (input.workspaceMissing &&
-        (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
-      isRevertingCheckpoint ||
-      !clientSettingsHydrated ||
-      threadDetailLoading ||
-      readPendingEnvironmentChange() !== null ||
-      feedbackUploadsInFlightRef.current.has(routeThreadKey)
-    ) {
-      notifyDirectAnnotationAttached();
+    // SCIENT-FORK:START — a draft send that cannot start yet says why instead of doing nothing.
+    const sendBlockedReason = !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      ? m(msg("This connection cannot change threads."))
+      : // Saving a queued edit is fine; steering or restarting with it starts a turn.
+        input.workspaceMissing &&
+          (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")
+        ? m(msg("Workspace folder missing"))
+        : isRevertingCheckpoint
+          ? m(msg("Rewinding conversation"))
+          : !clientSettingsHydrated
+            ? m(msg("Loading settings"))
+            : threadDetailLoading
+              ? m(msg("Messages loading"))
+              : readPendingEnvironmentChange() !== null
+                ? m(msg("Preparing machine"))
+                : feedbackUploadsInFlightRef.current.has(routeThreadKey)
+                  ? m(msg("Sending feedback"))
+                  : null;
+    if (sendBlockedReason !== null || !activeThread) {
+      if (directAnnotation) {
+        notifyDirectAnnotationAttached();
+      } else if (
+        sendBlockedReason !== null &&
+        (promptAtSend.trim().length > 0 || draftHasNonPromptContent(composerDraftTarget))
+      ) {
+        notifyComposerSendBlocked(sendBlockedReason, m);
+      }
       return;
     }
+    // SCIENT-FORK:END
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
@@ -2090,12 +2108,13 @@ export function useComposerSend(input: ComposerSendInput) {
             }
             // SCIENT-FORK:START — the turn packet carries the submission's durable command id and
             // the selected Scient skills.
+            const commandIdForSend = CommandId.make(
+              submissionId ? `composer-submission:${submissionId}` : randomUUID(),
+            );
             const preparedPacket: Parameters<typeof startThreadTurn>[0] = {
               environmentId,
               input: {
-                commandId: CommandId.make(
-                  submissionId ? `composer-submission:${submissionId}` : randomUUID(),
-                ),
+                commandId: commandIdForSend,
                 threadId: threadIdForSend,
                 selectedScientSkillNames,
                 message: {
@@ -2176,6 +2195,20 @@ export function useComposerSend(input: ComposerSendInput) {
                 : null;
             if (startResult._tag === "Failure" && !streamed) {
               failure = startResult;
+              // A durably rejected identity would refuse this draft forever; a new one can be
+              // admitted once the user resolves the cause.
+              if (submissionId) {
+                try {
+                  retireRejectedQueueSubmission(
+                    submissionTargetKey,
+                    submissionId,
+                    commandIdForSend,
+                    squashAtomCommandFailure(startResult),
+                  );
+                } catch {
+                  // Unwritable storage keeps the identity, which only repeats the rejection.
+                }
+              }
               // SCIENT-FORK:END
             } else {
               turnStartSucceeded = true;

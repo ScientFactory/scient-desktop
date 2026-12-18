@@ -12,6 +12,12 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
+// SCIENT-FORK:START retiring-session-worktree-retention
+import type { ProviderSessionManagerV2Shape } from "./ProviderSessionManager.ts";
+// SCIENT-FORK:END retiring-session-worktree-retention
+// SCIENT-FORK:START case-insensitive-path-guards
+import { onDiskRealPath } from "../scient/storage/onDiskPath.ts";
+// SCIENT-FORK:END case-insensitive-path-guards
 import type * as ProjectStore from "./ProjectStore.ts";
 
 const UNFINISHED_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running", "waiting"]);
@@ -33,6 +39,10 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       readonly projections: ProjectionStoreV2["Service"];
       readonly projects: ProjectStore.ProjectStoreV2["Service"];
       readonly path: Path.Path;
+      // SCIENT-FORK:START retiring-session-worktree-retention
+      /** Its closing sessions count until their process exits, whatever the records say. */
+      readonly providerSessions?: Pick<ProviderSessionManagerV2Shape, "getClosingSessionFolders">;
+      // SCIENT-FORK:END retiring-session-worktree-retention
     },
   ) {
     const { fileSystem, projections, projects, path } = dependencies;
@@ -58,7 +68,11 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             ),
           );
           if (resolved !== null) {
-            return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.toReversed());
+            // SCIENT-FORK:START case-insensitive-path-guards — realPath keeps the spelling it was
+            // given; on macOS and Windows another spelling names the same folder.
+            const onDisk = (yield* onDiskRealPath(resolved)) ?? resolved;
+            return trailing.length === 0 ? onDisk : path.join(onDisk, ...trailing.toReversed());
+            // SCIENT-FORK:END case-insensitive-path-guards
           }
           const parent = path.dirname(cursor);
           if (parent === cursor) {
@@ -103,6 +117,21 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
         >();
         const checkedPaths = new Set<string>();
         const sessionCwds = yield* projections.getLiveSessionCwds();
+        // SCIENT-FORK:START retiring-session-worktree-retention — a session whose close timed
+        // out is recorded stopped, and a deleted thread's binding is gone, while its process can
+        // still write to its folder. Only this thread's own session leaves the folder to it.
+        for (const closing of yield* (
+          dependencies.providerSessions?.getClosingSessionFolders?.() ?? Effect.succeed([])
+        )) {
+          if (closing.threadIds.length > 0 && closing.threadIds.every((id) => id === thread.id))
+            continue;
+          const closingCwd = yield* resolve(closing.cwd);
+          if (
+            restored.some((folder) => contains(folder, closingCwd) || contains(closingCwd, folder))
+          )
+            return false;
+        }
+        // SCIENT-FORK:END retiring-session-worktree-retention
         for (const otherThread of threads) {
           if (otherThread.id === thread.id || otherThread.deletedAt !== null) continue;
           // An idle side chat that only answered questions never touched the shared worktree.

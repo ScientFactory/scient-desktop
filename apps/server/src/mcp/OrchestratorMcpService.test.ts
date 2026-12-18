@@ -2773,6 +2773,174 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  // SCIENT-FORK:START — a project folder that cannot hold a worktree gives a worktree child a
+  // checkout only when it holds a repository or lays the folder out; otherwise the child's
+  // preparation could only fail.
+  type PlainFolderContents =
+    | "nothing"
+    | "a repository"
+    | "an unborn repository"
+    | "an unborn repository with a layout command";
+  const delegateWorktreeFromPlainFolder = (input: {
+    readonly name: string;
+    readonly contents: PlainFolderContents;
+  }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const projects = yield* ProjectService.ProjectService;
+      const workspaceRoot = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-delegate-plain-" }),
+      );
+      if (input.contents === "a repository") {
+        const repository = `${workspaceRoot}/app`;
+        yield* fileSystem.makeDirectory(repository);
+        for (const args of [
+          ["init", "-b", "main"],
+          ["config", "user.email", "delegate@example.test"],
+          ["config", "user.name", "Delegate"],
+          ["commit", "--allow-empty", "-m", "app"],
+        ]) {
+          yield* git.execute({ operation: "delegate-plain-test", cwd: repository, args });
+        }
+      } else if (input.contents !== "nothing") {
+        // No commit, branch or remote: nothing a worktree could start from.
+        yield* git.execute({
+          operation: "delegate-plain-test",
+          cwd: workspaceRoot,
+          args: ["init", "-b", "main"],
+        });
+        if (input.contents === "an unborn repository with a layout command") {
+          yield* fileSystem.writeFileString(
+            `${workspaceRoot}/t3.json`,
+            JSON.stringify({ worktreeLayout: { create: "node layout.cjs" } }),
+          );
+        }
+      }
+      const plainProjectId = ProjectId.make(`project:mcp-plain-${input.name}`);
+      yield* projects.create({
+        commandId: CommandId.make(`command:seed-project:mcp-plain-${input.name}`),
+        projectId: plainProjectId,
+        title: "Plain folder",
+        workspaceRoot,
+      });
+      const commands: Array<OrchestrationV2ServerCommand> = [];
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        childThreadId,
+        providerInstanceId: codexInstanceId,
+        model: "gpt-5.4",
+        status: "running",
+      });
+      const result = yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service
+          .delegateTask(scope, {
+            task: "Review the folder.",
+            isolation: "worktree",
+            mode: "async",
+            clientRequestId: `worktree-plain-folder-${input.name}`,
+          })
+          .pipe(Effect.result);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(
+                    threadId === parentThreadId
+                      ? (() => {
+                          const parent = parentProjection(commands.length > 0 ? [task] : []);
+                          return {
+                            ...parent,
+                            thread: {
+                              ...parent.thread,
+                              projectId: plainProjectId,
+                              worktreePath: null,
+                              branch: null,
+                            },
+                          };
+                        })()
+                      : childProjection,
+                  ),
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    commands.push(command);
+                    return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+                  }),
+              }),
+          }),
+        ),
+      );
+      return { result, commands, workspaceRoot };
+    }).pipe(
+      // A server of its own, so the project it adds stays out of the shared server's database.
+      Effect.provide(
+        Layer.fresh(
+          McpToolkitSupport.makeMcpTestBaseLayer({
+            prefix: "t3-mcp-delegate-plain-",
+            name: `mcp-delegate-plain-${input.name}`,
+            environmentDescriptor: defaultEnvDescriptor,
+          }),
+        ),
+      ),
+    );
+
+  it.effect.each(["nothing", "an unborn repository"] as const)(
+    "refuses a worktree child of a project folder holding %s",
+    (contents) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { result, commands, workspaceRoot } = yield* delegateWorktreeFromPlainFolder({
+            name: contents.replaceAll(" ", "-"),
+            contents,
+          });
+          assert.isTrue(Result.isFailure(result), "the child was launched into a failing worktree");
+          if (Result.isFailure(result)) {
+            assert.equal(result.failure.code, "invalid_request");
+            assert.include(result.failure.message, workspaceRoot);
+            assert.include(result.failure.message, 'Use isolation "shared"');
+          }
+          assert.lengthOf(commands, 0);
+        }),
+      ),
+  );
+
+  it.effect.each(["a repository", "an unborn repository with a layout command"] as const)(
+    "gives a worktree child of a project folder holding %s its own folder",
+    (contents) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { result, commands } = yield* delegateWorktreeFromPlainFolder({
+            name: contents.replaceAll(" ", "-"),
+            contents,
+          });
+          assert.isTrue(
+            Result.isSuccess(result),
+            `worktree isolation was refused: ${Result.isFailure(result) ? result.failure.message : ""}`,
+          );
+          const command = commands[0];
+          assert.equal(command?.type, "delegated_task.request");
+          if (command?.type === "delegated_task.request") {
+            assert.deepInclude(command.workspaceStrategy, { type: "worktree", baseRef: "HEAD" });
+          }
+        }),
+      ),
+  );
+  // SCIENT-FORK:END
+
   // docs/user/multi-repo-projects.md: each repository starts from the thread's base branch
   // where it has one, so the child's launch has to carry the parent's branch, not only its commit.
   it.effect(

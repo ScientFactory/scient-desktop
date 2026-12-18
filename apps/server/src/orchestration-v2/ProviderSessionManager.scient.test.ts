@@ -1260,3 +1260,72 @@ it.effect("keeps silent background work alive past the idle pin cap beside a dev
     );
   }),
 );
+
+// A close that times out records its session stopped while the process can still write to its
+// folder; a detach (as when its thread is deleted) releases it the same way. Storage cleanup and
+// file restore read the folder from this list.
+it.effect.each(["close", "detach"] as const)(
+  "lists a released session's folder while its timed-out %s still runs",
+  (release) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const finishClose = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make(`thread-timed-out-${release}-folder`);
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* sink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.deepEqual(yield* manager.getClosingSessionFolders!(), []);
+
+        const released = yield* (
+          release === "close"
+            ? manager.close(providerSessionId)
+            : manager.detach({ providerSessionId, threadId })
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("31 seconds");
+        yield* Fiber.await(released);
+        if (release === "close") {
+          const recorded = (yield* projections.getThreadProjection(threadId)).providerSessions.find(
+            ({ id }) => id === providerSessionId,
+          );
+          assert.equal(recorded?.status, "stopped");
+          // The recorded status no longer shows its folder; the manager does.
+          assert.isUndefined((yield* projections.getLiveSessionCwds()).get(threadId));
+        }
+        // A detached session keeps its folder listed whatever the records say: deleting a thread
+        // also drops its binding (CheckpointRestoreSafety.scient.test.ts covers that side).
+        assert.deepEqual(yield* manager.getClosingSessionFolders!(), [
+          {
+            providerSessionId,
+            cwd: runtimePolicy.cwd,
+            threadIds: release === "close" ? [threadId] : [],
+          },
+        ]);
+
+        yield* Deferred.succeed(finishClose, undefined);
+        yield* manager.close(providerSessionId);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.deepEqual(yield* manager.getClosingSessionFolders!(), []);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(finishClose, undefined)),
+        Effect.provide(
+          makeTestLayer({
+            state,
+            idleTimeoutMs: 60_000,
+            capabilities: ExclusiveCapabilities,
+            closeSession: () => Deferred.await(finishClose),
+          }),
+        ),
+      );
+    }),
+);

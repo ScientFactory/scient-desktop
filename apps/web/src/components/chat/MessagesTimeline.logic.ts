@@ -214,6 +214,27 @@ export function workEntryPathPresentation(
 }
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — An agent can send the same notice hundreds of times in a burst.
+/** Whether `next` is a plain notice with the same text as `notice`, in the same run. */
+function repeatsNotice(notice: WorkLogEntry, next: TimelineEntry | undefined): boolean {
+  const plain = (entry: WorkLogEntry) =>
+    entry.itemType === "system_notice" &&
+    entry.structuredPayload?.type === "system_notice" &&
+    entry.structuredPayload.mcpSignIn === undefined &&
+    entry.structuredPayload.pluginSignIn === undefined;
+  return (
+    next?.kind === "work" &&
+    plain(notice) &&
+    plain(next.entry) &&
+    next.entry.label === notice.label &&
+    next.entry.structuredPayload?.type === "system_notice" &&
+    notice.structuredPayload?.type === "system_notice" &&
+    next.entry.structuredPayload.level === notice.structuredPayload.level &&
+    (next.entry.runId ?? null) === (notice.runId ?? null)
+  );
+}
+// SCIENT-FORK:END
+
 /** Components pass `useMessages()` so the label follows a language switch. */
 export function workEntryDisplayLabel(
   entry: WorkLogEntry,
@@ -2695,13 +2716,20 @@ export function deriveMessagesTimelineRows(
         timelineEntry.entry.itemType === "todo_list" ||
         timelineEntry.entry.questionAnswer !== undefined
       ) {
+        // SCIENT-FORK:START — A notice repeated back to back is one row with its count.
+        let repeats = 1;
+        while (repeatsNotice(timelineEntry.entry, timelineEntries[index + repeats])) repeats += 1;
         nextRows.push({
           kind: "work",
           id: timelineEntry.id,
           createdAt: timelineEntry.createdAt,
           groupedEntries: [timelineEntry.entry],
           isExpandedToolGroup: false,
+          // The count is language-neutral, like the agent's own notice text.
+          ...(repeats > 1 ? { displayLabel: `${timelineEntry.entry.label} ×${repeats}` } : {}),
         });
+        index += repeats - 1;
+        // SCIENT-FORK:END
         continue;
       }
       // SCIENT-FORK:START — Keep provider narration and other calls out of Compute receipt groups.
