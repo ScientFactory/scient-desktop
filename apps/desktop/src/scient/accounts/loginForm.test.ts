@@ -788,7 +788,13 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
     ),
   };
   // A HUJI page says it isn't the code step, so nothing sent before it is kept.
-  const nothing = { url: location.origin, path: location.pathname, username: "", password: "" };
+  const nothing = {
+    url: location.origin,
+    path: location.pathname,
+    username: "",
+    password: "",
+    page: expect.any(String),
+  };
   expect(captured).toEqual([{ ...nothing, step: "huji-page" }]);
   captured.length = 0;
   // Synthetic values in HUJI's shapes: nine digits, and a HUJI address.
@@ -907,7 +913,13 @@ it("fills HUJI's email alone where no ID is saved yet, and keeps no ID that isn'
   };
   const address = `${NodeCrypto.randomBytes(6).toString("hex")}@mail.huji.ac.il`;
   const options = { documentId: loginDocumentState()!.documentId, automatic: true };
-  const nothing = { url: location.origin, path: location.pathname, username: "", password: "" };
+  const nothing = {
+    url: location.origin,
+    path: location.pathname,
+    username: "",
+    password: "",
+    page: expect.any(String),
+  };
   expect(captured).toEqual([{ ...nothing, step: "huji-page" }]);
   captured.length = 0;
   // No address, or a tab that isn't the texted code: nothing.
@@ -959,6 +971,7 @@ it("says on each HUJI page whether HUJI asks for the code it texted, and nothing
       step: "huji-confirmed",
       username: "",
       password: "",
+      page: expect.any(String),
     },
   ]);
   expect(
@@ -970,9 +983,48 @@ it("says on each HUJI page whether HUJI asks for the code it texted, and nothing
       step: "huji-page",
       username: "",
       password: "",
+      page: expect.any(String),
     },
   ]);
   expect(page("https://example.com/login", verify)).toEqual([]);
+});
+
+it("names the document a HUJI submission and its late load come from, and none on return from history", () => {
+  const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+  const before = location.href;
+  happy.setURL("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login");
+  document.body.innerHTML =
+    '<form id="hujicc-form-sms-request" method="post"><input type="password" inputmode="numeric" id="hujicc-tz9" name="tz9" minlength="9" maxlength="9"><input type="email" id="hujicc-sms-email" name="email"></form>';
+  const [tz9, email] = [...document.querySelectorAll("input")];
+  const stack = new DisposableStack();
+  for (const input of [tz9!, email!])
+    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
+  // Still loading: the person sends before the page's own load event.
+  stack.use(vi.spyOn(document, "readyState", "get").mockReturnValue("loading"));
+  stack.defer(() => {
+    document.body.replaceChildren();
+    happy.setURL(before);
+  });
+  using _page = stack;
+  const captured: Array<{ step: string; page?: string }> = [];
+  using _capture = {
+    [Symbol.dispose]: installSignInCapture(
+      () => true,
+      (value) => captured.push(value),
+    ),
+  };
+  tz9!.value = String(NodeCrypto.randomInt(100_000_000, 1_000_000_000));
+  email!.value = `${NodeCrypto.randomBytes(6).toString("hex")}@mail.huji.ac.il`;
+  const submit = new Event("submit", { bubbles: true, cancelable: true });
+  Object.defineProperty(submit, "isTrusted", { value: true });
+  tz9!.form!.dispatchEvent(submit);
+  document.dispatchEvent(new Event("DOMContentLoaded"));
+  const restored = new Event("pageshow") as PageTransitionEvent;
+  Object.defineProperty(restored, "persisted", { value: true });
+  window.dispatchEvent(restored);
+  expect(captured.map(({ step }) => step)).toEqual(["huji-id", "huji-page", "huji-page"]);
+  expect(captured[1]!.page).toBe(captured[0]!.page);
+  expect(captured[2]).not.toHaveProperty("page");
 });
 
 it("chooses HUJI's With OTP once for proven codes, fills its ID and code, and refreshes only its own", () => {

@@ -152,6 +152,7 @@ const Capture = Schema.Struct({
   password: Value,
   newPassword: Schema.optional(Value),
   hujiId: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{9}$/))),
+  page: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
 });
 
 const decodeTrialResult = Schema.decodeUnknownOption(
@@ -1281,28 +1282,32 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   if (contents !== event.sender || !isCaptureGuest(event)) return;
   const origin = safeHttpOrigin(contents.getURL());
   if (origin === null || decoded.value.url !== origin) return;
-  const { step, username, password, path, newPassword, hujiId } = decoded.value;
-  // An ID typed beside an email on HUJI's texted-code tab: for the HUJI login, never a password
-  // or a later step's name. It is kept only when the very next HUJI page in this tab asks for the
-  // code HUJI texted, which it does only when the two match. Any other submission or page, or
-  // closing the tab, drops it.
+  const { step, username, password, path, newPassword, hujiId, page } = decoded.value;
+  // A typed HUJI ID is never a password. It is kept only if the next HUJI document in this tab
+  // asks for HUJI's texted code (HUJI's match of ID and email). Anything else sent or shown, a
+  // history restore, leaving HUJI, or closing the tab drops it; the sender's own late load doesn't.
   const hujiKey = `${tabId}\u0000${origin}`;
   const now = yield* Clock.currentTimeMillis;
   if (step === "huji-id" || step === "huji-confirmed" || step === "huji-page") {
     for (const [stale, { at }] of hujiIdsSent)
       if (now - at >= HUJI_CONFIRM_MS) hujiIdsSent.delete(stale);
     const sent = hujiIdsSent.get(hujiKey);
+    if (step !== "huji-id" && sent && page !== undefined && page === sent.page) return;
     hujiIdsSent.delete(hujiKey);
     if (origin !== "https://idp.cc.huji.ac.il") return;
     if (step === "huji-id") {
-      if (!hujiId || !username) return;
-      hujiIdsSent.set(hujiKey, { hujiId, email: username, at: now });
+      if (!hujiId || !username || !page) return;
+      hujiIdsSent.set(hujiKey, { hujiId, email: username, page, at: now });
       if (!hujiTabsWatched.has(contents)) {
         hujiTabsWatched.add(contents);
-        contents.once("destroyed", () => {
+        const drop = () => {
           for (const key of hujiIdsSent.keys())
             if (key.startsWith(`${tabId}\u0000`)) hujiIdsSent.delete(key);
+        };
+        contents.on("did-navigate", (_event, url) => {
+          if (safeHttpOrigin(url) !== "https://idp.cc.huji.ac.il") drop();
         });
+        contents.once("destroyed", drop);
       }
       return;
     }
@@ -1357,7 +1362,7 @@ const hujiTabsWatched = new WeakSet<Electron.WebContents>();
 /** The ID and email a HUJI texted-code request sent from each tab, until HUJI's next page. */
 const hujiIdsSent = new Map<
   string,
-  { readonly hujiId: string; readonly email: string; readonly at: number }
+  { readonly hujiId: string; readonly email: string; readonly page: string; readonly at: number }
 >();
 const earlierUsernames = new Map<string, { readonly username: string; readonly at: number }>();
 

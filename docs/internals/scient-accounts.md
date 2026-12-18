@@ -2448,13 +2448,15 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   box. Capture never keeps these tabs as a login. Each submission there goes as `huji-id`: with
   `hujiId` and the email beside it when the person typed a 9-digit ID on the texted-code tab, and
   empty otherwise (Scient's own fill, "With OTP", no ID), which drops any earlier one. The desktop
-  holds the last one per tab. The next HUJI page in that tab settles it: the code step
-  (`hujicc-form-sms-verify`, `huji-confirmed`), which HUJI shows only when the ID and email match,
-  sends it to `rememberHujiId` once; any other page (`huji-page`), three minutes, or closing the
-  tab drops it. The server saves it in Scient as `hujiId` on each HUJI login whose username is
-  that email, skipping those with a codes setup and those whose setup was removed in the last five
-  minutes, and replaces an older ID. Such a `hujiId` must be a 9-digit value kept in Scient, and
-  changing the login's username clears it. Removing the codes setup removes it too. HUJI's code
+  holds the last one per tab, with the document that sent it. The next HUJI document in that tab
+  settles it: the code step (`hujicc-form-sms-verify`, `huji-confirmed`), which HUJI shows only
+  when the ID and email match, sends it to `rememberHujiId` once. Any other HUJI document
+  (`huji-page`), a page restored from history, leaving HUJI, three minutes, or closing the tab
+  drops it; the sending document's own late load decides nothing. The server saves it in Scient
+  as `hujiId` on each HUJI login whose username is that email and that has no codes setup, and
+  replaces an older ID. Such a `hujiId` must be a 9-digit value kept in Scient, and changing the
+  login's username clears it. Removing the codes setup removes its ID; the next one HUJI confirms
+  is kept again. HUJI's code
   step itself is any site's code step, as before 0.6.42. Scient's own sign-in
   passes `skipHujiIdBoxes` and reads these forms by id, so it never sends a text by itself.
   On a `hujiStep` form in the person's own tab, any profile, autofill asks `hujiTabLogin` with a

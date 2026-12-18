@@ -91,6 +91,7 @@ function fixture() {
   rememberAccountsSession(session, JSON.stringify(["remote", "work"]), true, "profile");
   let url = "https://example.test/login";
   const destroyed: Array<() => void> = [];
+  const navigated: Array<(event: unknown, url: string) => void> = [];
   const guest = {
     id: 2,
     session,
@@ -101,7 +102,9 @@ function fixture() {
     getURL: () => url,
     executeJavaScriptInIsolatedWorld: async (worldId: number) => worldId === 999,
     // A filled password listens for the page's "Stay signed in?" step.
-    on: () => undefined,
+    on: (event: string, listener: (event: unknown, url: string) => void) => {
+      if (event === "did-navigate") navigated.push(listener);
+    },
     removeListener: () => undefined,
     once: (event: string, listener: () => void) => {
       if (event === "destroyed") destroyed.push(listener);
@@ -160,6 +163,11 @@ function fixture() {
     },
     navigate: (to = "https://other.test/login") => {
       url = to;
+    },
+    /** The tab's main frame committed `to`, as Electron reports it. */
+    commit: (to: string) => {
+      url = to;
+      for (const listener of navigated) listener({}, to);
     },
     destroy: () => {
       for (const listener of destroyed.splice(0)) listener();
@@ -223,8 +231,9 @@ it.effect(
             ...patch,
           }),
         );
-      const typed = () => step({ step: "huji-id", username: email, hujiId });
-      const confirmed = () => step({ step: "huji-confirmed" });
+      const login = "submitting-document";
+      const typed = () => step({ step: "huji-id", username: email, hujiId, page: login });
+      const confirmed = () => step({ step: "huji-confirmed", page: "next-document" });
       // HUJI turned the ID down: its next page isn't the code step. A later code step, after
       // Scient's own fill was sent, confirms nothing.
       yield* typed();
@@ -234,6 +243,14 @@ it.effect(
       yield* typed();
       yield* step({ step: "huji-id" });
       yield* confirmed();
+      // A page back from history answers nothing; nor does leaving HUJI and coming back.
+      yield* typed();
+      yield* step({ step: "huji-page" });
+      yield* confirmed();
+      yield* typed();
+      f.commit("https://moodle.example.test/");
+      f.commit(`${origin}/simplesaml/module.php/hujicc/login`);
+      yield* confirmed();
       // Too late, or the tab closed: nothing.
       yield* typed();
       yield* TestClock.adjust("3 minutes");
@@ -242,8 +259,11 @@ it.effect(
       f.destroy();
       yield* confirmed();
       expect(f.sent).toEqual([]);
-      // HUJI asks for its code: the ID goes once, with the profile the tab belongs to.
+      // HUJI asks for its code: the ID goes once, with the profile the tab belongs to. The sending
+      // document's own late load decides nothing, and moves within HUJI keep it.
       yield* typed();
+      yield* step({ step: "huji-page", page: login });
+      f.commit(`${origin}/simplesaml/module.php/hujicc/login`);
       yield* confirmed();
       yield* confirmed();
       expect(f.sent).toEqual([{ tabId: "tab", profileId: "work", url: origin, hujiId, email }]);

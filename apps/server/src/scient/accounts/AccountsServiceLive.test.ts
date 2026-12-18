@@ -7619,8 +7619,7 @@ it.effect(
       });
       expect(yield* remember("222222226", "coded@mail.huji.ac.il")).toBe(true);
       expect([yield* idOf(coded), yield* idOf(lab)]).toEqual(["111111118", "222222226"]);
-      // Removing the codes setup removes its ID, and an ID HUJI matched before then never brings
-      // it back; one sent later does.
+      // Removing the codes setup removes its ID; the next one HUJI matches is kept at once.
       yield* service.save({
         ...base,
         accountId: coded,
@@ -7630,10 +7629,7 @@ it.effect(
       });
       expect(yield* idOf(coded)).toBe(undefined);
       expect(yield* remember("333333334", "coded@mail.huji.ac.il")).toBe(true);
-      expect([yield* idOf(coded), yield* idOf(lab)]).toEqual([undefined, "333333334"]);
-      yield* TestClock.adjust("5 minutes");
-      expect(yield* remember("333333334", "coded@mail.huji.ac.il")).toBe(true);
-      expect(yield* idOf(coded)).toBe("333333334");
+      expect([yield* idOf(coded), yield* idOf(lab)]).toEqual(["333333334", "333333334"]);
     }),
 );
 
