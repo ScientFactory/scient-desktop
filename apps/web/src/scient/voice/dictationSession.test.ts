@@ -160,3 +160,101 @@ describe("DictationAnalytics", () => {
     expect(await names()).toEqual(["voice.transcription.started", "voice.transcription.completed"]);
   });
 });
+
+describe("a failed dictation's recovery", () => {
+  function failedDictation() {
+    const analytics = new DictationAnalytics("chatgpt");
+    analytics.begin(ENVIRONMENT, "auto");
+    analytics.observe(state("preparing"));
+    analytics.observe(state("recording"));
+    analytics.observe(state("transcribing"));
+    analytics.observe(state("error", "transcription-failed"));
+    return analytics;
+  }
+
+  /** T3's Retry: the session starts again, and the saved recording is transcribed again. */
+  function retry(analytics: InstanceType<typeof DictationAnalytics>) {
+    analytics.begin(ENVIRONMENT, "auto");
+    analytics.observe(state("preparing"));
+    analytics.observe(state("transcribing"));
+  }
+
+  it("reports a Retry that succeeds as a job of its own, marked as a retry", async () => {
+    const analytics = failedDictation();
+    retry(analytics);
+    analytics.draftCommitted();
+    analytics.observe(state("idle"));
+
+    expect(await names()).toEqual([
+      "voice.transcription.started",
+      "voice.transcription.failed",
+      "voice.transcription.started",
+      "voice.transcription.completed",
+    ]);
+    expect(properties(0)).not.toHaveProperty("recovery");
+    expect(properties(1)).not.toHaveProperty("recovery");
+    expect(properties(2)).toMatchObject({ recovery: "retry", engineClass: "chatgpt" });
+    expect(properties(3)).toMatchObject({ recovery: "retry" });
+  });
+
+  it("reports a Retry that fails again", async () => {
+    const analytics = failedDictation();
+    retry(analytics);
+    analytics.observe(state("error", "transcription-failed"));
+
+    expect(await names()).toEqual([
+      "voice.transcription.started",
+      "voice.transcription.failed",
+      "voice.transcription.started",
+      "voice.transcription.failed",
+    ]);
+    expect(properties(3)).toMatchObject({ recovery: "retry", failureClass: "engine" });
+  });
+
+  it("reports heard text kept on Dismiss as partial, never as a whole transcription", async () => {
+    const analytics = failedDictation();
+    analytics.keptHeard();
+    analytics.observe(state("idle"));
+
+    expect(await names()).toEqual([
+      "voice.transcription.started",
+      "voice.transcription.failed",
+      "voice.transcription.started",
+      "voice.transcription.cancelled",
+    ]);
+    expect(properties(2)).toMatchObject({ recovery: "partial" });
+    expect(properties(3)).toMatchObject({ recovery: "partial", stage: "transcribing" });
+  });
+
+  it("reports a Retry closed before it finished, then the heard text it kept", async () => {
+    const analytics = failedDictation();
+    retry(analytics);
+    analytics.observe(state("idle"));
+    analytics.keptHeard();
+
+    expect(await names()).toEqual([
+      "voice.transcription.started",
+      "voice.transcription.failed",
+      "voice.transcription.started",
+      "voice.transcription.cancelled",
+      "voice.transcription.started",
+      "voice.transcription.cancelled",
+    ]);
+    expect(properties(3)).toMatchObject({ recovery: "retry", stage: "transcribing" });
+    expect(properties(5)).toMatchObject({ recovery: "partial" });
+  });
+
+  it("starts the next dictation without a recovery mark", async () => {
+    const analytics = failedDictation();
+    retry(analytics);
+    analytics.draftCommitted();
+    analytics.observe(state("idle"));
+    analytics.begin(ENVIRONMENT, "auto");
+    analytics.observe(state("preparing"));
+    analytics.observe(state("recording"));
+    analytics.observe(state("transcribing"));
+
+    await names();
+    expect(properties(4)).not.toHaveProperty("recovery");
+  });
+});

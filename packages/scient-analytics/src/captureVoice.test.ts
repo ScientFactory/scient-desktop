@@ -155,4 +155,30 @@ describe("capture and voice outcome metadata", () => {
     expect(cancelled.properties.stage).toBe("correcting");
     expect(cancelled.privacyLevel).not.toBe("essential");
   });
+  it("tells a Retry and kept partial text apart from a whole transcription", () => {
+    const retried = normalizeInheritedEvent(
+      "voice.transcription.completed",
+      { voiceSchemaVersion: 2, engineClass: "chatgpt", durationMs: 900, recovery: "retry" },
+      context,
+    )!;
+    const partial = normalizeInheritedEvent(
+      "voice.transcription.cancelled",
+      { voiceSchemaVersion: 2, stage: "transcribing", durationMs: 900, recovery: "partial" },
+      context,
+    )!;
+    const whole = normalizeInheritedEvent(
+      "voice.transcription.completed",
+      { voiceSchemaVersion: 2, engineClass: "chatgpt", durationMs: 900 },
+      context,
+    )!;
+    const unknown = normalizeInheritedEvent(
+      "voice.transcription.failed",
+      { voiceSchemaVersion: 2, failureClass: "engine", recovery: "the heard text" },
+      context,
+    )!;
+    expect(retried.properties.recovery).toBe("retry");
+    expect(partial.properties.recovery).toBe("partial");
+    expect(whole.properties).not.toHaveProperty("recovery");
+    expect(unknown.properties.recovery).toBe("unknown");
+  });
 });

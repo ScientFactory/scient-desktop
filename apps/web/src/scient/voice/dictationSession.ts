@@ -86,7 +86,11 @@ const RECORDING_ERRORS = new Set<VoiceInputErrorCode | undefined>([
   "microphone-disconnected",
 ]);
 
-/** Reports one session's dictations from the controller's phases. */
+/**
+ * Reports one session's dictations from the controller's phases. A Retry of a failed dictation is
+ * a job of its own marked `retry`; the heard text kept from a failed one is a `partial` job that
+ * ends cancelled, so it never counts as a whole transcription.
+ */
 export class DictationAnalytics {
   private phase: VoiceInputState["phase"] = "idle";
   private environmentId: EnvironmentId | null = null;
@@ -99,6 +103,7 @@ export class DictationAnalytics {
   private correctionStartedAt: number | undefined;
   private correctionOutcome: CorrectionOutcome = "disabled";
   private committed = false;
+  private recovery: "retry" | undefined;
 
   constructor(private readonly engineClass: DictationEngineClass) {}
 
@@ -110,6 +115,7 @@ export class DictationAnalytics {
     this.transcriptionDurationMs = undefined;
     this.correctionStartedAt = undefined;
     this.correctionOutcome = "disabled";
+    this.recovery = undefined;
   }
 
   corrected(outcome: CorrectionOutcome): void {
@@ -118,6 +124,25 @@ export class DictationAnalytics {
 
   draftCommitted(): void {
     this.committed = true;
+  }
+
+  /** What a failed dictation heard went to its draft instead of a whole transcript. */
+  keptHeard(): void {
+    try {
+      this.record = this.environmentId ? beginVoiceAnalytics(this.environmentId) : () => {};
+      this.emit("voice.transcription.started", {
+        engineClass: this.engineClass,
+        languageMode: this.languageMode,
+        recovery: "partial",
+      });
+      this.emit("voice.transcription.cancelled", {
+        stage: "transcribing",
+        durationMs: performance.now() - this.startedAt,
+        recovery: "partial",
+      });
+    } catch {
+      // Dropped: the draft already has the text.
+    }
   }
 
   /** Analytics never interrupts dictation: a failure here must not reach the controller. */
@@ -139,8 +164,10 @@ export class DictationAnalytics {
       this.recordingStartedAt = now;
       return;
     }
-    if (next === "transcribing" && previous === "recording") {
-      this.audioDurationMs = now - this.recordingStartedAt;
+    // A Retry transcribes the failed recording again without recording.
+    if (next === "transcribing" && (previous === "recording" || previous === "preparing")) {
+      if (previous === "recording") this.audioDurationMs = now - this.recordingStartedAt;
+      if (previous === "preparing") this.recovery = "retry";
       this.startedAt = now;
       this.record = this.environmentId ? beginVoiceAnalytics(this.environmentId) : () => {};
       this.emit("voice.transcription.started", {
@@ -216,7 +243,11 @@ export class DictationAnalytics {
     try {
       this.record({
         name,
-        properties: { voiceSchemaVersion: 2, ...properties },
+        properties: {
+          voiceSchemaVersion: 2,
+          ...(this.recovery ? { recovery: this.recovery } : {}),
+          ...properties,
+        },
       } as ScientAnalyticsUiEvent);
     } catch {
       // Analytics never interrupts dictation.
