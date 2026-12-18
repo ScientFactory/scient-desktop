@@ -81,7 +81,7 @@ async function renderBrowserMiniPlayer(stack: AsyncDisposableStack, desktopBridg
   return { toolbar, surface };
 }
 
-it("shows the controls above a native page, which would cover a hover pill", async () => {
+it("floats the controls in a bubble above a native page, which would cover a hover pill", async () => {
   await using stack = new AsyncDisposableStack();
   const { toolbar, surface } = await renderBrowserMiniPlayer(stack, {
     previewSurface: vi.fn(),
@@ -92,10 +92,15 @@ it("shows the controls above a native page, which would cover a hover pill", asy
   expect(getComputedStyle(toolbar).opacity).toBe("1");
   expect(getComputedStyle(toolbar).pointerEvents).not.toBe("none");
   await expect.element(page.getByRole("button", { name: "Close floating preview" })).toBeVisible();
-  // The native page is laid out from the slot, so the slot must stay clear of the controls.
-  expect(surface.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-    toolbar.getBoundingClientRect().bottom,
-  );
+  // The native page is laid out from the slot, so the bubble must sit wholly above it,
+  // at its end corner, and inside the area the player may use.
+  const bubble = toolbar.getBoundingClientRect();
+  const slot = surface.getBoundingClientRect();
+  expect(slot.top).toBeGreaterThan(bubble.bottom);
+  expect(bubble.right).toBe(slot.right);
+  const area = document.querySelector("[data-preview-mini-player]")!.parentElement!;
+  expect(bubble.top).toBeGreaterThanOrEqual(area.getBoundingClientRect().top);
+  // ZZSHOT
 });
 
 it("keeps the hover pill over an in-page browser", async () => {

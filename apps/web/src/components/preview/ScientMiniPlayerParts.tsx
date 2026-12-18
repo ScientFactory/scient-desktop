@@ -35,20 +35,20 @@ import { StaticImageCopyButton, StaticImageDownloadButton } from "./StaticImageA
 /*
  * Scient additions to the floating preview: a player that lays itself out
  * beside the docked composer, free-sized players, keyboard moves and resizes,
- * the control bar over a native page, and the copy and download actions of a
- * floating image.
+ * the controls bubble over a native page, and the copy and download actions
+ * of a floating image.
  */
 
 /*
- * A native browser page paints above the renderer and takes the pointer, so the
- * hover pill would sit under it. Its floating player shows the controls in a bar
- * 2rem tall (`h-8`); the page slot starts below it (`top-8`), so the page never
- * overlaps them.
+ * A native page paints over DOM controls, so over one they float in a bubble
+ * above the frame's top-end corner. The frame's top lane (the 2rem bubble and
+ * its 6px gap) holds it, so drag limits keep it on screen.
  */
-export const MINI_PLAYER_CONTROL_BAR =
-  "group pointer-events-auto absolute inset-x-0 top-0 z-[50] flex h-8 touch-none cursor-grab items-center justify-end rounded-t-[inherit] border border-border/80 bg-popover active:cursor-grabbing";
-export const MINI_PLAYER_CONTROL_BAR_PILL =
-  "flex h-full cursor-grab items-center gap-0.5 px-1 active:cursor-grabbing";
+export const MINI_PLAYER_BUBBLE_LANE = 38;
+export const MINI_PLAYER_BUBBLE =
+  "group pointer-events-auto absolute end-0 bottom-[calc(100%+6px)] z-[49] touch-none cursor-grab active:cursor-grabbing";
+export const MINI_PLAYER_BUBBLE_PILL =
+  "flex h-8 cursor-grab items-center gap-0.5 rounded-full border border-border/80 bg-popover p-0.5 shadow-lg/20 active:cursor-grabbing";
 
 export interface Layout {
   readonly container: PreviewMiniPlayerSize;

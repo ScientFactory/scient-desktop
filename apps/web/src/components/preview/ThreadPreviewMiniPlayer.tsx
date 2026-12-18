@@ -56,8 +56,9 @@ import { previewBridge } from "./previewBridge";
 import {
   FloatingStaticArtifactActions,
   type Layout,
-  MINI_PLAYER_CONTROL_BAR,
-  MINI_PLAYER_CONTROL_BAR_PILL,
+  MINI_PLAYER_BUBBLE,
+  MINI_PLAYER_BUBBLE_LANE,
+  MINI_PLAYER_BUBBLE_PILL,
   miniPlayerKeyDownHandler,
   miniPlayerResizer,
   resolveMiniPlayerShellFrame,
@@ -233,7 +234,7 @@ function BrowserMiniPlayer({
   const canPopOut = serverTab
     ? poppedOut || (pdfUrl === null && supportsServerPictureInPicture())
     : true;
-  // SCIENT-FORK:START — a native page paints above DOM controls, so they get their own bar.
+  // SCIENT-FORK:START — a native page paints above DOM controls, so they float outside it.
   const nativePage = !serverTab && Boolean(window.desktopBridge?.previewSurface);
   // SCIENT-FORK:END
 
@@ -247,7 +248,7 @@ function BrowserMiniPlayer({
       recording={recording}
       onOpenInPanel={foreign ? undefined : openInPanel}
       // SCIENT-FORK: the page cannot cover controls it does not overlap.
-      controlBar={nativePage}
+      bubbleControls={nativePage}
       pillActions={
         canPopOut ? (
           <SharedTooltipTrigger
@@ -318,8 +319,7 @@ function BrowserMiniPlayer({
               zIndex={PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX}
               fitSourceContent
               layoutVersion={`${frame.x}:${frame.y}`}
-              // SCIENT-FORK: below the control bar, which a native page would cover.
-              className={nativePage ? "absolute inset-x-0 top-8 bottom-0" : "absolute inset-0"}
+              className="absolute inset-0"
             />
             {loadFailed ? (
               <div className="pointer-events-auto absolute inset-0 z-[48] overflow-hidden rounded-[inherit]">
@@ -456,7 +456,7 @@ function MiniPlayerShell({
   freeSize = false,
   fixed = false,
   // SCIENT-FORK:START
-  controlBar = false,
+  bubbleControls = false,
   // SCIENT-FORK:END
   children,
 }: {
@@ -475,10 +475,10 @@ function MiniPlayerShell({
   readonly fixed?: boolean;
   // SCIENT-FORK:START
   /**
-   * Shows the controls in a bar above the content instead of on hover. A native page
+   * Shows the controls in a bubble above the frame instead of on hover. A native page
    * paints above DOM controls and takes the pointer, so it would hide the hover pill.
    */
-  readonly controlBar?: boolean;
+  readonly bubbleControls?: boolean;
   // SCIENT-FORK:END
   readonly cornerRadius?: (frame: PreviewMiniPlayerSize) => number;
   readonly children: (frame: PreviewMiniPlayerFrame) => ReactNode;
@@ -526,6 +526,8 @@ function MiniPlayerShell({
 
   const radius = frame ? cornerRadius(frame) : PREVIEW_MINI_PLAYER_CORNER_RADIUS;
   const pillInset = Math.max(8, Math.round(radius * 0.55));
+  // SCIENT-FORK: the frame's top lane holds the bubble, so it stays inside the drag limits.
+  const bubbleLane = bubbleControls ? MINI_PLAYER_BUBBLE_LANE : 0;
 
   const close = () => {
     usePreviewMiniPlayerStore.getState().close(threadRef);
@@ -661,9 +663,11 @@ function MiniPlayerShell({
           className="pointer-events-none absolute select-none"
           style={{
             left: frame.x,
-            top: frame.y,
+            // SCIENT-FORK:START — the bubble sits in a lane at the top of the frame.
+            top: frame.y + bubbleLane,
             width: frame.width,
-            height: frame.height,
+            height: frame.height - bubbleLane,
+            // SCIENT-FORK:END
             borderRadius: radius,
           }}
           onKeyDownCapture={(event) => {
@@ -677,13 +681,13 @@ function MiniPlayerShell({
             ref={handleRef}
             data-pill-open={pillOpen ? "" : undefined}
             className={
-              // SCIENT-FORK: a bar across the top, above the page and its overlays.
-              controlBar
-                ? MINI_PLAYER_CONTROL_BAR
+              // SCIENT-FORK: a bubble above the top-end corner, outside the page.
+              bubbleControls
+                ? MINI_PLAYER_BUBBLE
                 : "group pointer-events-auto absolute z-[49] size-3 touch-none cursor-grab active:cursor-grabbing pointer-coarse:-m-2.5 pointer-coarse:size-8"
             }
             // SCIENT-FORK: at the frame's reading end, like the controls it holds.
-            style={controlBar ? undefined : { insetInlineEnd: pillInset, top: pillInset }}
+            style={bubbleControls ? undefined : { insetInlineEnd: pillInset, top: pillInset }}
             onPointerDown={(event) => beginGesture(event, null)}
             onPointerMove={handlePointerMove}
             onPointerUp={endGesture}
@@ -700,8 +704,8 @@ function MiniPlayerShell({
               aria-hidden={!recording}
               className={cn(
                 "absolute end-0 top-0 size-2 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-pill-open:opacity-0 pointer-coarse:end-2.5 pointer-coarse:top-2.5",
-                // SCIENT-FORK: the bar's controls show the recording dot.
-                controlBar && "sr-only",
+                // SCIENT-FORK: the bubble's controls show the recording dot.
+                bubbleControls && "sr-only",
               )}
             >
               <span
@@ -715,9 +719,9 @@ function MiniPlayerShell({
             </div>
             <div
               className={
-                // SCIENT-FORK: always shown inside the bar.
-                controlBar
-                  ? MINI_PLAYER_CONTROL_BAR_PILL
+                // SCIENT-FORK: always shown in the bubble.
+                bubbleControls
+                  ? MINI_PLAYER_BUBBLE_PILL
                   : "pointer-events-none absolute end-0 top-0 flex h-8 cursor-grab items-center gap-0.5 rounded-lg border border-border/80 bg-popover/92 p-0.5 opacity-0 shadow-lg/20 backdrop-blur-xl transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-pill-open:pointer-events-auto group-data-pill-open:opacity-100 active:cursor-grabbing pointer-coarse:end-2.5 pointer-coarse:top-2.5"
               }
               onPointerDown={(event) => beginGesture(event, null)}
