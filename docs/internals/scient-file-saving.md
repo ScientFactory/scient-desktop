@@ -103,9 +103,9 @@ upstream ships them, unused, so T3's save fixes can be read and ported
 - **Try again** after a transient failure only sends that request again. It
   joins the request while it is out, for example one a folder flush sent, and
   does nothing once it has settled, even if its notice is still on screen, so
-  it can never write over another change. Only the conflict notice's own
-  choice can. A save that failed while disconnected does not go again by
-  itself on reconnect yet; see
+  it can never write over another change. After any other failure it keeps the
+  draft over the current file, as before. A save that failed while
+  disconnected does not go again by itself on reconnect yet; see
   [the upstream notes](../../UPSTREAM.md#files-panel-saves-and-t3s-save-mirror).
 - After a failed refresh, keep an unsaved draft and its editing base. A clean
   editor drops the previous contents so it cannot recreate a deleted file.

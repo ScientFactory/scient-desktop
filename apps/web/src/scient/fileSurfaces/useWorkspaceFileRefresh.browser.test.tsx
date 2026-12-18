@@ -423,6 +423,40 @@ describe("workspace refresh ownership", () => {
     expect(result.saveResolution).toMatchObject({ relativePath: "report.md", action: "resend" });
     expect(result.saveError).toBeNull();
   });
+
+  it("keeps Try again after a failure that is not transient a choice over the current file", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    mocks.file = {
+      authoritativeData: file("External", "r1"),
+      data: file("My draft", "r0"),
+      error: null,
+      isPending: false,
+    };
+    let result = await render(_fixture, { sourcePending: true });
+    // A refusal that names no current revision leaves the save notice, not the conflict notice.
+    await act(() =>
+      result.handleSaveFailure(
+        "report.md",
+        new ProjectWriteFileError({
+          cwd: "/workspace",
+          relativePath: "report.md",
+          failure: "revision_conflict",
+        }),
+      ),
+    );
+    result = await render(_fixture, { sourcePending: true });
+    expect(result.saveRetryReady).toBe(true);
+    await act(() => result.requestRetrySave());
+    result = await render(_fixture, { sourcePending: true });
+    expect(result.saveResolution).toMatchObject({
+      relativePath: "report.md",
+      action: "retry",
+      revision: "r1",
+    });
+  });
 });
 
 function _createFixture() {
