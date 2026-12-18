@@ -107,8 +107,8 @@ function fillLoginForm(
       )
     )
       return false;
-    // With proven codes, the texted-code tab gives way to "With OTP", once a page: its form
-    // reports then. A person who goes back to the texted code gets the ID and email there.
+    // With proven codes, the texted-code tab gives way to "With OTP", once a page and never after
+    // it showed: its form reports then. Back on the texted code, the ID and email go there.
     const otpTab = document.getElementById("hujicc-otp-tab");
     if (
       options.hujiStep === "sms" &&
@@ -489,6 +489,9 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
   // On HUJI's ID tabs, every box of the form counts, its PIN-and-code box included: one the person
   // typed in, or filled, leaves the whole sign-in to them.
   const hujiForm = fields.hujiStep ? fields.inputs[fields.username]?.form : undefined;
+  // "With OTP" once on show, by the page's memory or the person's choice, is never chosen again.
+  const otpTab = document.getElementById("hujicc-otp-tab");
+  if (fields.hujiStep === "otp" && otpTab) state.filled.add(otpTab);
   const inputs = hujiForm
     ? Array.from(hujiForm.querySelectorAll("input")).filter(
         (input) =>

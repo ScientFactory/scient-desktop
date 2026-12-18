@@ -464,17 +464,17 @@ export function signInsForTab<A extends SignInRow>(
 
 /**
  * The HUJI login whose ID fills the person's tab on HUJI's code tabs, any profile, and whether
- * its codes go in too (`codes`). The tab profile's own login, else the only one saved; two people's
- * never mix. Another copy's proven codes only under the same saved username.
+ * its codes go in too (`codes`). The tab profile's own login, else the only one saved, unless this
+ * profile keeps a sign-in there under another username; two people's never mix. Another copy's
+ * proven codes only under the same saved username.
  */
 export function hujiTabLogin(rows: ReadonlyArray<AccountSummary>, profileId: string) {
-  const huji = matchingSignIns(
-    rows.filter(({ details }) => hujiAccount(details)),
-    HUJI_SIGN_IN_ORIGIN,
-    profileId,
-  );
+  const here = matchingSignIns(rows, HUJI_SIGN_IN_ORIGIN, profileId);
+  const huji = here.filter(({ details }) => hujiAccount(details));
   const userOf = ({ details }: AccountSummary) =>
     details.kind === "website" && details.username ? loginUserKey(details.username) : undefined;
+  const inProfile = ({ details }: AccountSummary) =>
+    details.kind === "website" && (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId;
   /** The one person `list` saves, by a username all its rows share, or its single row. */
   const one = (list: ReadonlyArray<AccountSummary>) => {
     if (list.length <= 1) return list[0];
@@ -483,13 +483,16 @@ export function hujiTabLogin(rows: ReadonlyArray<AccountSummary>, profileId: str
       ? (list.find(hujiCodesReady) ?? list[0])
       : undefined;
   };
-  const own = huji.filter(
-    ({ details }) =>
-      details.kind === "website" && (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId,
-  );
+  const own = huji.filter(inProfile);
   const chosen = one(own.length > 0 ? own : huji);
   if (chosen === undefined || chosen.details.kind !== "website") return undefined;
   const user = userOf(chosen);
+  // Another profile's login, where this one signs in to HUJI as somebody else: that person's.
+  if (
+    own.length === 0 &&
+    here.some((row) => inProfile(row) && userOf(row) !== undefined && userOf(row) !== user)
+  )
+    return undefined;
   const account = hujiCodesReady(chosen)
     ? chosen
     : (huji.find((row) => user !== undefined && userOf(row) === user && hujiCodesReady(row)) ??

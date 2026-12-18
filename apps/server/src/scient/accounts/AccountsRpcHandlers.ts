@@ -801,6 +801,7 @@ export const makeAccountsRpcHandlers = ({
                 input.tab,
                 recordAs,
                 input.autoSubmit === true,
+                input.hujiTab === true,
               ),
             ),
           ),

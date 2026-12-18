@@ -9429,7 +9429,7 @@ export const layer = Layer.effect(
         },
       ),
       fillValues: Effect.fn("AccountsService.fillValues")(
-        function* (accountId, origin, tab, recordAs, autoSubmit) {
+        function* (accountId, origin, tab, recordAs, autoSubmit, hujiTab) {
           const matching = Effect.suspend(() => {
             const account = findAccount(accountId);
             if (!account) return missing();
@@ -9440,12 +9440,15 @@ export const layer = Layer.effect(
           });
           const found = yield* locked(matching);
           // HUJI's code tabs take the saved national ID, never a password, and with proven codes
-          // the PIN and the authenticator's current code.
+          // the PIN and the authenticator's current code. Read alone: a password store that is
+          // locked, or a broken site code, never blocks them.
           const hujiPage =
-            hujiAccount(found.details) && URL.parse(origin)?.origin === "https://idp.cc.huji.ac.il";
-          const fields = hujiPage
-            ? ["password", "totp", "hujiId", "hujiPin", "hujiKey"]
-            : ["password", "totp"];
+            hujiTab === true &&
+            hujiAccount(found.details) &&
+            URL.parse(origin)?.origin === "https://idp.cc.huji.ac.il";
+          if (hujiTab === true && !hujiPage)
+            return yield* fail("denied", "Only HUJI's sign-in takes a HUJI login's ID.");
+          const fields = hujiPage ? ["hujiId", "hujiPin", "hujiKey"] : ["password", "totp"];
           const { values, version } = yield* readOutside(accountId, fields);
           return yield* locked(
             Effect.gen(function* () {
@@ -9471,8 +9474,8 @@ export const layer = Layer.effect(
                   catch: () => fail("unavailable", "A one-time password could not be generated."),
                 });
               }
-              // Typed now: in use, for the history's bound.
-              const ref = account.values["password"];
+              // Typed now: in use, for the history's bound. HUJI's code tabs type no password.
+              const ref = hujiPage ? undefined : account.values["password"];
               const stamp = yield* now;
               const typed = historyOf(accountId).some((entry) => entry.ref === ref);
               yield* commit({

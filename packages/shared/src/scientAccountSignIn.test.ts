@@ -387,5 +387,14 @@ describe("HUJI in every profile", () => {
     });
     // Two people saved in a fresh profile's view: nothing fills.
     expect(hujiTabLogin([connected, bo(proven, "bo@mail.huji.ac.il")], "fresh")).toBeUndefined();
+    // A profile signing in to HUJI's page as somebody else, by a password saved there: not Main's
+    // login. One saved without a username says nothing; other profiles still get Main's.
+    const plain = (username?: string) =>
+      row("plain", { sites: ["https://idp.cc.huji.ac.il"], profileId: "lab", username });
+    expect(hujiTabLogin([connected, plain("bo@mail.huji.ac.il")], "lab")).toBeUndefined();
+    expect(hujiTabLogin([connected, plain("bo@mail.huji.ac.il")], "fresh")?.account).toBe(
+      connected,
+    );
+    expect(hujiTabLogin([connected, plain()], "lab")?.account).toBe(connected);
   });
 });

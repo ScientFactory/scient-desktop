@@ -177,6 +177,8 @@ export function watchAccountAutofill(
       last = next.value.code;
     }
   };
+  /** Each tab's HUJI code refresh, woken when its "With OTP" tab shows again in that document. */
+  const hujiRefreshes = new Map<string, { readonly documentId: string; wake: () => void }>();
   /**
    * HUJI's code tabs in the person's own tab, any profile: the login's ID into its ID box, its
    * email beside it on the texted-code tab, and with proven codes "With OTP" chosen and its PIN and
@@ -195,7 +197,10 @@ export function watchAccountAutofill(
         accountId: chosen.account.accountId,
         origin: form.url,
         tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
+        hujiTab: true,
       });
+    // A code lasts from the period it was read in: the next is due then, however long filling took.
+    let readAt = Date.now();
     const values = await read();
     if (values._tag !== "Success" || !(await stillShows(form.tabId, form.documentId, form.url)))
       return;
@@ -222,14 +227,36 @@ export function watchAccountAutofill(
     if (form.hujiStep !== "otp" || hujiCode === undefined || hujiPeriod === undefined) return;
     let last = hujiCode;
     const periodMs = hujiPeriod * 1000;
-    for (let turn = 0; turn < OTP_REFRESHES; turn++) {
-      await new Promise((settled) => setTimeout(settled, periodMs - (Date.now() % periodMs) + 500));
-      if (!(await stillShows(form.tabId, form.documentId, form.url))) return;
-      const next = await read();
-      if (next._tag !== "Success" || next.value.hujiCode === undefined) return;
-      if (next.value.hujiCode === last) continue;
-      if (!(await fill({ hujiCode: next.value.hujiCode, hujiCodeExpected: last }))) return;
-      last = next.value.hujiCode;
+    const refresh = { documentId: form.documentId, wake: () => {} };
+    hujiRefreshes.set(form.tabId, refresh);
+    try {
+      for (let turn = 0; turn < OTP_REFRESHES; turn++) {
+        const due = (Math.floor(readAt / periodMs) + 1) * periodMs + 500;
+        await new Promise<void>((settled) => {
+          const timer = setTimeout(settled, Math.max(0, due - Date.now()));
+          refresh.wake = () => {
+            clearTimeout(timer);
+            settled();
+          };
+        });
+        refresh.wake = () => {};
+        if (
+          hujiRefreshes.get(form.tabId) !== refresh ||
+          !(await stillShows(form.tabId, form.documentId, form.url))
+        )
+          return;
+        readAt = Date.now();
+        const next = await read();
+        // Another ID saved meanwhile is another person: never beside this one's.
+        if (next._tag !== "Success" || next.value.hujiId !== hujiId) return;
+        if (next.value.hujiCode === undefined) return;
+        if (next.value.hujiCode === last) continue;
+        // Refused while another tab shows or the person typed: tried again next period.
+        if (await fill({ hujiCode: next.value.hujiCode, hujiCodeExpected: last }))
+          last = next.value.hujiCode;
+      }
+    } finally {
+      if (hujiRefreshes.get(form.tabId) === refresh) hujiRefreshes.delete(form.tabId);
     }
   };
   /** What Scient last typed as a password in each tab, and in which document. */
@@ -345,6 +372,8 @@ export function watchAccountAutofill(
     // connection's tab, and reads those forms itself.
     const { hujiStep } = form;
     if (hujiStep) {
+      const refresh = hujiRefreshes.get(form.tabId);
+      if (hujiStep === "otp" && refresh?.documentId === form.documentId) refresh.wake();
       if (!agentTab && automaticSignIn(form)) await fillHuji({ ...form, hujiStep });
       return;
     }

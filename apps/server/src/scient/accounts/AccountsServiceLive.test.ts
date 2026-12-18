@@ -7479,14 +7479,17 @@ it.effect(
         ...base,
         details,
         secrets: {
+          password: { type: "scient" as const, value: "test-password" },
           hujiId: { type: "scient" as const, value: "123456789" },
           hujiPin: { type: "scient" as const, value: "test-pin" },
           hujiKey: { type: "scient" as const, value: new TOTP({ period: 60 }).toString() },
         },
       };
       const { accountId } = yield* service.save(input);
-      const onHuji = yield* service.fillValues(accountId, "https://idp.cc.huji.ac.il");
-      // Codes HUJI hasn't accepted yet stay out: the ID alone.
+      const hujiTab = (id: typeof accountId, origin = "https://idp.cc.huji.ac.il") =>
+        service.fillValues(id, origin, undefined, undefined, false, true);
+      const onHuji = yield* hujiTab(accountId);
+      // Codes HUJI hasn't accepted yet stay out: the ID alone, and never the password.
       expect([
         onHuji.username,
         onHuji.hujiId,
@@ -7499,23 +7502,29 @@ it.effect(
         (row) => row.accountId === accountId,
       )!.updatedAt;
       yield* service.save({ ...input, accountId }, version);
-      const proven = yield* service.fillValues(accountId, "https://idp.cc.huji.ac.il");
+      const proven = yield* hujiTab(accountId);
       expect(proven.hujiCode).toMatch(/^test-pin\d{6}$/);
       expect(proven.hujiPeriod).toBe(60);
-      expect((yield* service.fillValues(accountId, "https://moodle.huji.ac.il")).hujiCode).toBe(
-        undefined,
-      );
-      expect((yield* service.fillValues(accountId, "https://moodle.huji.ac.il")).hujiId).toBe(
-        undefined,
+      expect(proven.password).toBe(undefined);
+      // An ordinary fill, there or anywhere, gives the password and none of HUJI's own values.
+      for (const origin of ["https://idp.cc.huji.ac.il", "https://moodle.huji.ac.il"]) {
+        const plain = yield* service.fillValues(accountId, origin);
+        expect([plain.password, plain.hujiId, plain.hujiCode]).toEqual([
+          "test-password",
+          undefined,
+          undefined,
+        ]);
+      }
+      // HUJI's values on any other page: refused.
+      expect((yield* Effect.flip(hujiTab(accountId, "https://moodle.huji.ac.il"))).reason).toBe(
+        "denied",
       );
       // An older login whose username is the ID gives that.
       const { accountId: older } = yield* service.save({
         ...base,
         details: { ...details, username: "987654321", hujiOtp: undefined },
       });
-      expect((yield* service.fillValues(older, "https://idp.cc.huji.ac.il")).hujiId).toBe(
-        "987654321",
-      );
+      expect((yield* hujiTab(older)).hujiId).toBe("987654321");
     }),
 );
 
@@ -7542,6 +7551,7 @@ it.effect(
         ...base,
         details,
         secrets: {
+          password: { type: "scient" as const, value: "test-password" },
           hujiId: { type: "scient" as const, value: "123456789" },
           hujiPin: { type: "scient" as const, value: "test-pin" },
           hujiKey: { type: "scient" as const, value: key },

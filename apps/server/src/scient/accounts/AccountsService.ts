@@ -851,6 +851,8 @@ export interface AccountsServiceShape {
      * login by itself (`automaticSignInBlocks`), within the site's budget.
      */
     autoSubmit?: boolean,
+    /** For HUJI's code tabs on its sign-in: the ID and proven codes alone, no password. */
+    hujiTab?: boolean,
   ) => Effect.Effect<AccountFillValues, AccountsError>;
   /**
    * The one fallback a sign-in on `key` (from `attemptKeys`) may make, another password, route or

@@ -2067,8 +2067,8 @@ export const ACCOUNTS_PROTOCOL_10 = 10;
 /** Continue a successful HUJI trial in the selected profile with a fresh code. */
 export const ACCOUNTS_PROTOCOL_11 = 11;
 /**
- * 12: HUJI's code tabs in the person's own tab: `fillValues` gives the saved national ID
- * (`hujiId`), and with proven codes the PIN and current code (`hujiCode`, `hujiPeriod`).
+ * 12: HUJI's code tabs in the person's own tab: `fillValues` with `hujiTab` gives the saved
+ * national ID (`hujiId`), and with proven codes the PIN and current code (`hujiCode`, `hujiPeriod`).
  */
 export const ACCOUNTS_PROTOCOL_12 = 12;
 const AccountSpeechConsumer = Schema.Struct({
@@ -2707,6 +2707,8 @@ export const AccountFillValuesInput = Schema.Struct({
    * it (`AccountFillValues.submit`), and counts it if so.
    */
   autoSubmit: Schema.optional(Schema.Literal(true)),
+  /** HUJI's code tabs on its sign-in: the login's ID and proven codes alone, never a password. */
+  hujiTab: Schema.optional(Schema.Literal(true)),
 });
 
 export const AccountFillValues = Schema.Struct({

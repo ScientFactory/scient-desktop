@@ -912,6 +912,61 @@ it("chooses HUJI's With OTP once for proven codes, fills its ID and code, and re
   expect([tz9!.value, email!.value]).toEqual([id, address]);
 });
 
+it("never switches HUJI back to With OTP once the page showed it and the person left it", () => {
+  const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+  const before = location.href;
+  happy.setURL("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login?AuthState=x");
+  // HUJI remembered With OTP: the page opens on it.
+  document.body.innerHTML =
+    '<a class="nav-link" id="hujicc-sms-tab" href="#hujicc-sms" role="tab">With temporary code</a><a class="nav-link active" id="hujicc-otp-tab" href="#hujicc-otp" role="tab">With OTP</a>' +
+    '<form id="hujicc-form-sms-request" method="post" hidden><input type="password" inputmode="numeric" id="hujicc-tz9" name="tz9" autocomplete="username" minlength="9" maxlength="9"><input type="email" id="hujicc-sms-email" name="email" autocomplete="email"><button type="submit">Send</button></form>' +
+    '<form id="hujicc-form-otp" method="post"><input type="password" inputmode="numeric" id="hujicc-otp-username" name="username" autocomplete="username" pattern="[0-9]{9}"><input type="password" inputmode="numeric" id="hujicc-otp-password" name="o_password" autocomplete="off" title="OTP code"><button type="submit">Enter</button></form>';
+  const [tz9, email, otpId, otpCode] = [...document.querySelectorAll("input")];
+  const [smsTab, otpTab] = [...document.querySelectorAll<HTMLElement>("a")];
+  const stack = new DisposableStack();
+  for (const element of [tz9!, email!, otpId!, otpCode!, smsTab!, otpTab!])
+    stack.use(vi.spyOn(element, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
+  stack.defer(() => {
+    document.body.replaceChildren();
+    happy.setURL(before);
+  });
+  using _page = stack;
+  const chose = vi.fn(() => {
+    tz9!.form!.hidden = true;
+    otpId!.form!.hidden = false;
+  });
+  otpTab!.addEventListener("click", chose);
+  smsTab!.addEventListener("click", () => {
+    tz9!.form!.hidden = false;
+    otpId!.form!.hidden = true;
+  });
+  using _detection = {
+    [Symbol.dispose]: installLoginFormDetection(
+      () => true,
+      () => {},
+    ),
+  };
+  expect(window.eval(loginFormReportScript)?.hujiStep).toBe("otp");
+  // The person picks the texted code: Scient fills the ID and email there, and stays.
+  smsTab!.click();
+  expect(window.eval(loginFormReportScript)?.hujiStep).toBe("sms");
+  const id = String(NodeCrypto.randomInt(100_000_000, 1_000_000_000));
+  const address = `${NodeCrypto.randomBytes(6).toString("hex")}@mail.huji.ac.il`;
+  const code = String(NodeCrypto.randomInt(10_000_000, 100_000_000));
+  const sms = {
+    documentId: loginDocumentState()!.documentId,
+    automatic: true,
+    hujiStep: "sms" as const,
+  };
+  expect(
+    window.eval(
+      loginFillScript({ hujiId: id, hujiEmail: address, hujiCode: code }, location.origin, sms),
+    ),
+  ).toBe(true);
+  expect(chose).not.toHaveBeenCalled();
+  expect([tz9!.value, email!.value, otpId!.value, otpCode!.value]).toEqual([id, address, "", ""]);
+});
+
 it("fills and keeps HUJI's password tab, where a service shows one, as any site's", () => {
   const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
   const before = location.href;
