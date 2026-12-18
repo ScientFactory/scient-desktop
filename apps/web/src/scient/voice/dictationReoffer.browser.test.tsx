@@ -304,6 +304,14 @@ function ChatComposerMic() {
     commitDraft: (text) => {
       mocks.draft = text;
     },
+    // The thread's draft is stored, so a recording outlives the composer showing it.
+    persistentDraft: {
+      readStoredText: () => mocks.draft,
+      commitStoredText: (text) => {
+        mocks.draft = text;
+      },
+      open: () => {},
+    },
   });
   useLayoutEffect(() => {
     mocks.voice = voice;
@@ -662,21 +670,50 @@ it("keeps a comment field's recording for a ChatGPT sign-in, with Retry and Sign
   await signInThenRetry(screen.router);
 });
 
-it("keeps a recording for a ChatGPT sign-in after its editor goes away, offering Retry and Sign in at the top", async () => {
+it("releases a comment field's recording with the field, so the top pill never offers a Retry without a draft", async () => {
   choose({ kind: "chatgpt", environmentId: PRIMARY });
   setProviders([codex("unknown")]);
   await using screen = await render(
     <>
-      <Composer />
+      <CommentField />
       <GlobalVoiceInputIndicator />
       <DictationOffer />
     </>,
   );
-  await page.getByRole("button", { name: "Dictate", exact: true }).click();
+  await page.getByRole("button", { name: "Start voice input" }).click();
   await failForSignIn();
 
-  // Its editor goes away, as a settings page's test field does when Sign in leaves the page; the
-  // indicator stays mounted, as it does at the app's root.
+  // The field closes (its form is dismissed, or another thread is opened). The indicator stays
+  // mounted, as it does at the app's root.
+  await screen.rerender(
+    <>
+      {null}
+      <GlobalVoiceInputIndicator />
+      <DictationOffer />
+    </>,
+  );
+  await expect.element(page.getByText("Transcription failed")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Retry transcription" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByText("This draft is no longer available."))
+    .not.toBeInTheDocument();
+});
+
+it("retries the composer's kept recording from the top pill while the composer is away, into its stored draft", async () => {
+  choose({ kind: "chatgpt", environmentId: PRIMARY });
+  setProviders([codex("unknown")]);
+  await using screen = await render(
+    <>
+      <ChatComposerMic />
+      <GlobalVoiceInputIndicator />
+      <DictationOffer />
+    </>,
+  );
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await failForSignIn();
+
   await screen.rerender(
     <>
       {null}
@@ -685,18 +722,17 @@ it("keeps a recording for a ChatGPT sign-in after its editor goes away, offering
     </>,
   );
   await expect.element(page.getByText("Transcription failed")).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Retry transcription" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Sign in to ChatGPT" })).toBeVisible();
 
-  // Back in its editor, the kept recording lands once signed in.
-  await screen.rerender(
-    <>
-      <Composer />
-      <GlobalVoiceInputIndicator />
-      <DictationOffer />
-    </>,
-  );
-  await signInThenRetry(screen.router);
+  // Signed in, Retry on the top pill lands the text in the stored draft, composer still away.
+  await act(() => setProviders([codex("authenticated")]));
+  await page.getByRole("button", { name: "Retry transcription" }).click();
+
+  await vi.waitFor(() => expect(mocks.draft).toBe("dictated"));
+  expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
+  await expect
+    .element(page.getByText("This draft is no longer available."))
+    .not.toBeInTheDocument();
 });
 
 it("keeps a preview annotation's recording for a ChatGPT sign-in: its button opens Providers, then retries", async () => {

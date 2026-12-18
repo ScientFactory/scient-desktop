@@ -568,11 +568,6 @@ export class VoiceInputSession {
   ownerChanged(ownerKey: string): void {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
-    // SCIENT-FORK:START — a recording kept for a ChatGPT sign-in outlives its editor: signing in
-    // can close it, and Retry or dismissing it later still reaches its draft.
-    if (this.controller.currentState.phase === "error" && this.scientPlatform?.signInNeeded())
-      return;
-    // SCIENT-FORK:END
     this.pendingSubmission = null;
     // SCIENT-FORK:START
     this.retireUnclaimedRetry();
