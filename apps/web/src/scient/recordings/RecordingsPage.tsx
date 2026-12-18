@@ -1430,9 +1430,10 @@ export function RecordingsPage({
                 size="icon-xs"
                 aria-label={gt`Move selected sessions to the Trash`}
                 onClick={() => {
+                  // A recording still being transcribed stays, as its own menu would keep it.
                   for (const row of selectedKeys)
                     rowActions(row)
-                      .find(({ id }) => id === "trash")
+                      .find(({ id, disabled }) => id === "trash" && !disabled)
                       ?.run();
                   setSelection(new Set());
                 }}
