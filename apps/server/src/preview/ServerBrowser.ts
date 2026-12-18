@@ -3615,8 +3615,9 @@ const make = Effect.gen(function* () {
     }
     if (
       !READ_OPERATIONS.has(request.operation) &&
-      // SCIENT-FORK: the thread's agent may close any of its tabs when asked, as the person can.
+      // SCIENT-FORK:START — the thread's agent may close any of its tabs when asked, as the person can.
       !agentAskedToClose(request) &&
+      // SCIENT-FORK:END
       !tab.control.agentMayAct(request.agentSessionId)
     )
       throw new BrowserControlInterrupted({
@@ -4018,12 +4019,13 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:END
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
-      // SCIENT-FORK: the agent closes the person's own tab when asked; Scient's cleanup doesn't.
+      // SCIENT-FORK:START — the agent closes the person's own tab when asked; Scient's cleanup doesn't.
       if (tab.control.agentId === null && !agentAskedToClose(request))
         throw new BrowserControlInterrupted({
           message: "This tab has no agent owner. Ask the user to close it in the browser panel.",
           reason: "unclaimedTab",
         });
+      // SCIENT-FORK:END
       if (tab.control.controller !== null)
         throw new BrowserControlInterrupted({
           message: "A human controls this tab.",

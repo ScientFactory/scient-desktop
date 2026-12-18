@@ -50,14 +50,22 @@ export const MINI_PLAYER_BUBBLE =
 export const MINI_PLAYER_BUBBLE_PILL =
   "flex h-8 cursor-grab items-center gap-0.5 rounded-full border border-border/80 bg-popover p-0.5 ps-0 shadow-lg/20 active:cursor-grabbing";
 
-/** Whether the bubble goes below the frame: only when there is no room above and there is below. */
-export const miniPlayerBubbleBelow = (
+/**
+ * Where the bubble goes: above the frame, else below it. When neither side has room, it takes
+ * the roomier side and the page gives up what the bubble still needs, so it stays on screen.
+ */
+export const miniPlayerBubblePlacement = (
   frame: { readonly y: number; readonly height: number },
   containerHeight: number | null,
-) =>
-  frame.y < MINI_PLAYER_BUBBLE_SPACE &&
-  (containerHeight === null ||
-    frame.y + frame.height + MINI_PLAYER_BUBBLE_SPACE <= containerHeight);
+): { readonly below: boolean; readonly inset: number } => {
+  const above = frame.y;
+  const below =
+    containerHeight === null ? Number.POSITIVE_INFINITY : containerHeight - frame.y - frame.height;
+  if (above >= MINI_PLAYER_BUBBLE_SPACE) return { below: false, inset: 0 };
+  if (below >= MINI_PLAYER_BUBBLE_SPACE) return { below: true, inset: 0 };
+  const room = Math.max(0, above, below);
+  return { below: below > above, inset: MINI_PLAYER_BUBBLE_SPACE - room };
+};
 
 export interface Layout {
   readonly container: PreviewMiniPlayerSize;
