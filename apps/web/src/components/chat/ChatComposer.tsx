@@ -266,6 +266,9 @@ import {
   showStoredVoiceTranscriptNotice,
 } from "../../scient/voice/voiceDraftDelivery.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Esc dismisses a failed dictation, keeping what it heard in the draft.
+import { dismissDictationErrorOnEscape } from "../../scient/voice/dictationEscape.ts";
+// SCIENT-FORK:END
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -5487,6 +5490,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           event.preventDefault();
           cancelHeldSend();
         }
+        // SCIENT-FORK:START — Esc dismisses a failed dictation, keeping what it heard in the draft.
+        dismissDictationErrorOnEscape(event, speechInput);
+        // SCIENT-FORK:END
       }}
       onFocusCapture={(event) => {
         const activeElement = event.target;
