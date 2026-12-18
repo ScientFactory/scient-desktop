@@ -6,6 +6,7 @@ import {
   GitCommandError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
+  ProviderSessionId,
   StorageCleanupReportEntry,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
@@ -1955,15 +1956,21 @@ const make = Effect.gen(function* () {
       return false;
     });
     const readActiveSessions = Effect.fn("StorageCleanup.readActiveSessions")(function* () {
-      const sessionRows = yield* sql<{ payload_json: string }>`
-        SELECT payload_json FROM orchestration_v2_projection_provider_sessions
+      // SCIENT-FORK:START retiring-session-worktree-retention — only live sessions protect a
+      // path, and rows a crash left unstopped can number thousands; decode live ones only.
+      const sessionRows = yield* sql<{ provider_session_id: string; payload_json: string }>`
+        SELECT provider_session_id, payload_json FROM orchestration_v2_projection_provider_sessions
         WHERE rowid IN (
           SELECT rowid FROM orchestration_v2_projection_provider_sessions
             INDEXED BY orchestration_v2_projection_provider_sessions_instance_status_idx
           WHERE status <> 'stopped'
         )
       `.pipe(NodeSqliteClient.readOnly);
-      return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
+      const liveRows = yield* Effect.filter(sessionRows, (row) =>
+        providerSessions.isLive(ProviderSessionId.make(row.provider_session_id)),
+      );
+      // SCIENT-FORK:END retiring-session-worktree-retention
+      return yield* Effect.forEach(liveRows, (row) => decodeCleanupSession(row.payload_json));
     });
     let sweepSessions: Effect.Success<ReturnType<typeof readActiveSessions>> | undefined;
     const liveThreads = snapshot.threads.filter((thread) => thread.worktreePath !== null);
