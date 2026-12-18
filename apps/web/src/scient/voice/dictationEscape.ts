@@ -7,21 +7,21 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { ESCAPE_LAYER_SELECTOR } from "../../components/chat/composerFocusRedirect";
 import { threadFindStoreOf } from "../../components/chat/threadFindStore";
 
+type EscapeOwner = {
+  readonly querySelector: (selectors: string) => Element | null;
+  readonly defaultView: Window | null;
+};
+
 type EscapeEvent = {
   readonly key: string;
   readonly defaultPrevented: boolean;
   readonly nativeEvent: { readonly isComposing: boolean };
-  readonly currentTarget: {
-    readonly ownerDocument: Pick<Document, "querySelector" | "defaultView">;
-  };
+  readonly currentTarget: { readonly ownerDocument: EscapeOwner };
   readonly preventDefault: () => void;
 };
 
 /** Whether Esc closes an open layer or this thread's find before it reaches the composer's dictation. */
-function escapeClosesAnotherLayer(
-  owner: Pick<Document, "querySelector" | "defaultView">,
-  threadKey: string,
-): boolean {
+function escapeClosesAnotherLayer(owner: EscapeOwner, threadKey: string): boolean {
   if (owner.querySelector(ESCAPE_LAYER_SELECTOR) !== null) return true;
   const view = owner.defaultView;
   return view !== null && threadFindStoreOf(view).getState().threadKey === threadKey;
