@@ -777,6 +777,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`379b2c99e457084c4ebec8c16f6019bd4f523009` is recorded in
+[the 2026-12-18 379b2c99e45 receipt](docs/internals/t3-upstream-sync-20261218-379b2c99e45.md), Scient PR #1483.
+Literal merge `088d75f195a0fd8515e3bd50df26087693a11a5a` retains the 492 official commits after
+`51c6141ec4c` from owned base `3e26d29849949df68912fd7e3e16f8a951f7a5b9`.
+T3's migrations 151–161 are 160–170 here. Scient's relay keeps unsealed Alchemy state until an AWS
+account exists for T3's KMS state key.
+
+The previous committed alignment through
 `51c6141ec4cea07d399ae36befd7e3f4fb0b8e1d` is recorded in
 [the 2026-12-17 51c6141ec4c receipt](docs/internals/t3-upstream-sync-20261217-51c6141ec4c.md), Scient PR #1467.
 Literal merge `5bba8b21cad590cb58f9b39d7f6cf8f693f6f692` retains the 419 official commits after
