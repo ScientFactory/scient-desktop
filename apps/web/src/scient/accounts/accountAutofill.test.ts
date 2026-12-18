@@ -202,13 +202,14 @@ function shopTab() {
     state,
     fills,
     stop,
-    /** The person submitted `hujiId` on HUJI's ID tabs, with `email` beside it. */
+    /** HUJI accepted the `hujiId` the person typed with `email` beside it. */
     typesHujiId: async (typed: Partial<DesktopHujiIdTyped>) => {
       typedId({
         tabId,
         profileId: "default",
         url: "https://idp.cc.huji.ac.il",
         hujiId: "000000018",
+        email: "ada@mail.huji.ac.il",
         ...typed,
       });
       await vi.advanceTimersByTimeAsync(0);
@@ -750,7 +751,6 @@ describe("HUJI's sign-in in the person's own tab", () => {
         "rememberHujiId",
         {
           origin: "https://idp.cc.huji.ac.il",
-          profileId: "lab",
           id: "000000018",
           email: "ada@mail.huji.ac.il",
         },

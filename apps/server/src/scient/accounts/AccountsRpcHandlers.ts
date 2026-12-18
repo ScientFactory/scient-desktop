@@ -788,9 +788,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsRememberHujiId]: (input) =>
       observe(
         WS_METHODS.accountsRememberHujiId,
-        feature("accounts.fill")(
-          accounts.rememberHujiId(input.origin, input.profileId, input.id, input.email),
-        ),
+        feature("accounts.fill")(accounts.rememberHujiId(input.origin, input.id, input.email)),
       ),
     [WS_METHODS.accountsFillValues]: (input) =>
       observe(

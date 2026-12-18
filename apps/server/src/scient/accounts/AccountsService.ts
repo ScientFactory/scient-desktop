@@ -855,14 +855,13 @@ export interface AccountsServiceShape {
     hujiTab?: boolean,
   ) => Effect.Effect<AccountFillValues, AccountsError>;
   /**
-   * The ID a person typed on HUJI's ID tabs, kept as the HUJI login's own (`hujiId`) when that login
-   * has none and is clearly theirs: by the `email` typed beside it, else this profile's own login.
+   * The ID a person typed beside `email` on HUJI's texted-code tab, once HUJI matched the two: kept
+   * as the ID (`hujiId`) of the HUJI logins saved under that email that have no codes setup.
    */
   readonly rememberHujiId: (
     origin: string,
-    profileId: string,
     id: string,
-    email?: string,
+    email: string,
   ) => Effect.Effect<boolean, AccountsError>;
   /**
    * The one fallback a sign-in on `key` (from `attemptKeys`) may make, another password, route or

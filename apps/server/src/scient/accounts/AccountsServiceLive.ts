@@ -198,7 +198,6 @@ import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import {
   attemptKeys,
   automaticSignInBlocks,
-  hujiTabLogin,
   loginSignIn,
   refusalCounts,
   signInStopped,
@@ -2744,8 +2743,25 @@ export const layer = Layer.effect(
       const idOnly =
         period === undefined && oldWebsite?.hujiOtp === undefined && hujiAccount(input.details);
       const id = input.secrets.hujiId;
-      if (idOnly && id && (id.type !== "scient" || !/^\d{9}$/.test(id.value)))
+      // Kept in Scient alone, like the codes setup's ID.
+      if (
+        idOnly &&
+        id &&
+        id.type !== "clear" &&
+        (id.type !== "scient" || !/^\d{9}$/.test(id.value) || id.saveTo !== undefined)
+      )
         return yield* fail("invalid-input", "Use your 9-digit HUJI ID.");
+      // Another username is another person: their ID never stays beside it.
+      if (
+        idOnly &&
+        !id &&
+        existing?.summary.secrets.hujiId &&
+        (oldWebsite?.username ? loginUserKey(oldWebsite.username) : undefined) !==
+          (input.details.kind === "website" && input.details.username
+            ? loginUserKey(input.details.username)
+            : undefined)
+      )
+        input = { ...input, secrets: { ...input.secrets, hujiId: { type: "clear" } } };
       const permitted = period
         ? [...ACCOUNT_SECRET_FIELDS.website, ...HUJI_SIGN_IN_FIELDS]
         : idOnly
@@ -9578,43 +9594,52 @@ export const layer = Layer.effect(
           );
         },
       ),
-      rememberHujiId: Effect.fn("AccountsService.rememberHujiId")((origin, profileId, id, email) =>
+      rememberHujiId: Effect.fn("AccountsService.rememberHujiId")((origin, id, email) =>
         locked(
           Effect.gen(function* () {
             if (URL.parse(origin)?.origin !== "https://idp.cc.huji.ac.il" || !/^\d{9}$/.test(id))
               return false;
-            const chosen = hujiTabLogin(
-              state.accounts.map((row) => row.summary),
-              profileId,
-            )?.account;
-            if (chosen?.details.kind !== "website") return false;
-            const { details } = chosen;
-            const user = details.username ? loginUserKey(details.username) : undefined;
-            // Whose ID it is: the email typed beside it names the login, else this profile's own.
-            const theirs =
-              email !== undefined
-                ? user !== undefined && loginUserKey(email) === user
-                : (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId;
-            // A saved ID is never replaced from a page: another person may have typed theirs.
+            const person = loginUserKey(email);
+            // HUJI texted a code for this ID and email: the logins saved under that email, in any
+            // profile. One with codes keeps the ID it was set up with.
+            const theirs = state.accounts
+              .map((row) => row.summary)
+              .filter(
+                ({ details }) =>
+                  details.kind === "website" &&
+                  hujiAccount(details) &&
+                  siteMatches(details.sites, origin) &&
+                  !!details.username &&
+                  loginUserKey(details.username) === person,
+              );
             if (
-              !theirs ||
-              chosen.secrets.hujiId !== undefined ||
-              /^\d{9}$/.test(details.username ?? "")
+              theirs.length === 0 ||
+              theirs.some(
+                ({ details }) => details.kind === "website" && details.hujiOtp !== undefined,
+              )
             )
               return false;
-            yield* save({
-              accountId: chosen.accountId,
-              name: chosen.name,
-              details,
-              secrets: { hujiId: { type: "scient", value: id } },
-            });
-            yield* appendActivity({
-              target: { type: "account", accountId: chosen.accountId },
-              action: "credentials",
-              decision: "allowed",
-              detail: "HUJI ID remembered from HUJI's sign-in",
-            });
-            return true;
+            let saved = false;
+            for (const row of theirs) {
+              if (row.details.kind !== "website" || /^\d{9}$/.test(row.details.username ?? ""))
+                continue;
+              const current = findAccount(row.accountId)?.values.hujiId;
+              if (current && Redacted.value(yield* readValue(current)) === id) continue;
+              yield* save({
+                accountId: row.accountId,
+                name: row.name,
+                details: row.details,
+                secrets: { hujiId: { type: "scient", value: id } },
+              });
+              yield* appendActivity({
+                target: { type: "account", accountId: row.accountId },
+                action: "credentials",
+                decision: "allowed",
+                detail: "HUJI ID kept from HUJI's sign-in",
+              });
+              saved = true;
+            }
+            return saved;
           }),
         ),
       ),

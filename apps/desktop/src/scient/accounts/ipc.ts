@@ -147,7 +147,7 @@ const Sites = Schema.Struct({
 const Capture = Schema.Struct({
   url: Schema.String.check(Schema.isMaxLength(2048)),
   path: Schema.String.check(Schema.isMaxLength(2048)),
-  step: Schema.Literals(["password", "username", "huji-id"]),
+  step: Schema.Literals(["password", "username", "huji-id", "huji-confirmed"]),
   username: Value,
   password: Value,
   newPassword: Schema.optional(Value),
@@ -1282,22 +1282,33 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   const origin = safeHttpOrigin(contents.getURL());
   if (origin === null || decoded.value.url !== origin) return;
   const { step, username, password, path, newPassword, hujiId } = decoded.value;
-  // An ID typed on HUJI's ID tabs: for the HUJI login, never a password or a later step's name.
+  // An ID typed beside an email on HUJI's texted-code tab: for the HUJI login, never a password
+  // or a later step's name, and only once HUJI matched the two and asks for its code.
+  const hujiKey = `${tabId}\u0000${origin}`;
+  const now = yield* Clock.currentTimeMillis;
   if (step === "huji-id") {
-    if (hujiId && origin === "https://idp.cc.huji.ac.il")
+    for (const [stale, { at }] of hujiIdsSent)
+      if (now - at >= USERNAME_STEP_MS) hujiIdsSent.delete(stale);
+    if (hujiId && username && origin === "https://idp.cc.huji.ac.il")
+      hujiIdsSent.set(hujiKey, { hujiId, email: username, at: now });
+    return;
+  }
+  if (step === "huji-confirmed") {
+    const sent = hujiIdsSent.get(hujiKey);
+    hujiIdsSent.delete(hujiKey);
+    if (sent && now - sent.at < USERNAME_STEP_MS)
       hostWindow.value.webContents.send(Channels.HUJI_ID_TYPED, {
         tabId,
         profileId: identity.profileId,
         url: origin,
-        hujiId,
-        ...(username ? { email: username } : {}),
+        hujiId: sent.hujiId,
+        email: sent.email,
       } satisfies DesktopHujiIdTyped);
     return;
   }
   // A change or sign-in form was sent: its own request is looked for (see `armFill`), briefly.
   if (newPassword || password) submitSeen(contents.id);
-  const key = `${tabId}\u0000${origin}`;
-  const now = yield* Clock.currentTimeMillis;
+  const key = hujiKey;
   // A username step is kept for the password step that follows, in this process: a page's own
   // memory ends with the page. It is never sent on its own.
   if (step === "username" && !newPassword) {
@@ -1326,6 +1337,11 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
 });
 
 const USERNAME_STEP_MS = 10 * 60_000;
+/** The ID and email a HUJI texted-code request sent from each tab, until HUJI asks for the code. */
+const hujiIdsSent = new Map<
+  string,
+  { readonly hujiId: string; readonly email: string; readonly at: number }
+>();
 const earlierUsernames = new Map<string, { readonly username: string; readonly at: number }>();
 
 const FormReport = Schema.Struct({

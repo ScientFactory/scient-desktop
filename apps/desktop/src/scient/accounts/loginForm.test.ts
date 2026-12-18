@@ -809,10 +809,20 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
   expect([tz9!.value, email!.value]).toEqual([id, address]);
   // Each box once: a second report of the same form fills nothing over it.
   expect(window.eval(loginFillScript(values, location.origin, sms))).toBe(false);
-  // Sending the code request keeps no password: the ID goes as an ID, with the address beside it.
-  const send = new Event("submit", { bubbles: true, cancelable: true });
-  Object.defineProperty(send, "isTrusted", { value: true });
-  tz9!.form!.dispatchEvent(send);
+  // Sending the code request keeps no password, and Scient's own fill isn't kept again.
+  const trusted = <E extends Event>(event: E) => {
+    Object.defineProperty(event, "isTrusted", { value: true });
+    return event;
+  };
+  const send = () =>
+    tz9!.form!.dispatchEvent(trusted(new Event("submit", { bubbles: true, cancelable: true })));
+  send();
+  expect(captured).toEqual([]);
+  // The ID the person typed goes as an ID alone, with the address beside it.
+  const typed = String(NodeCrypto.randomInt(100_000_000, 1_000_000_000));
+  tz9!.value = typed;
+  tz9!.dispatchEvent(trusted(new Event("input", { bubbles: true })));
+  send();
   expect(captured).toEqual([
     {
       url: location.origin,
@@ -820,9 +830,10 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
       step: "huji-id",
       username: address,
       password: "",
-      hujiId: id,
+      hujiId: typed,
     },
   ]);
+  captured.length = 0;
   // With OTP, without proven codes: the ID alone; the PIN and code are the person's.
   tz9!.form!.hidden = true;
   otpId!.form!.hidden = false;
@@ -842,6 +853,14 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
   expect(window.eval(loginFormReportScript)).toMatchObject({ hasValues: false });
   expect(window.eval(loginFillScript(values, location.origin, otp))).toBe(true);
   expect([otpId!.value, otpCode!.value]).toEqual([id, ""]);
+  // An ID sent from With OTP is never kept: no address says whose it is.
+  otpId!.value = typed;
+  otpId!.dispatchEvent(trusted(new Event("input", { bubbles: true })));
+  otpCode!.value = "1234567890";
+  otpId!.form!.dispatchEvent(trusted(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(captured).toEqual([]);
+  otpId!.value = id;
+  otpCode!.value = "";
   expect(window.eval(loginFillScript({ password: id }, location.origin))).toBe(false);
   expect(otpCode!.value).toBe("");
   // Scient's own sign-in reads these forms by id, and never sends a text by itself.
@@ -902,6 +921,40 @@ it("fills HUJI's email alone where no ID is saved yet, and keeps no ID that isn'
   Object.defineProperty(send, "isTrusted", { value: true });
   tz9!.form!.dispatchEvent(send);
   expect(captured).toEqual([]);
+});
+
+it("says when HUJI asks for the code it texted, and nothing on any other page", () => {
+  const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+  const before = location.href;
+  using _url = { [Symbol.dispose]: () => happy.setURL(before) };
+  const sent: unknown[] = [];
+  const page = (url: string, html: string) => {
+    happy.setURL(url);
+    document.body.innerHTML = html;
+    sent.length = 0;
+    const stop = installSignInCapture(
+      () => true,
+      (value) => sent.push(value),
+    );
+    stop();
+    document.body.replaceChildren();
+    return [...sent];
+  };
+  const verify =
+    '<form id="hujicc-form-sms-verify" method="post"><input id="hujicc-sms-code" name="code"></form>';
+  expect(page("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login", verify)).toEqual([
+    {
+      url: "https://idp.cc.huji.ac.il",
+      path: "/simplesaml/module.php/hujicc/login",
+      step: "huji-confirmed",
+      username: "",
+      password: "",
+    },
+  ]);
+  expect(
+    page("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login", "<form></form>"),
+  ).toEqual([]);
+  expect(page("https://example.com/login", verify)).toEqual([]);
 });
 
 it("chooses HUJI's With OTP once for proven codes, fills its ID and code, and refreshes only its own", () => {

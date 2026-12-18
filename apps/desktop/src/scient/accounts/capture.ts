@@ -1,13 +1,17 @@
 import { collectLoginFields, loginFieldsKit } from "@t3tools/shared/scientLoginFields";
 
+import { loginDocumentState } from "./loginFields.ts";
+
 /**
  * What a submit sent: the password step, or a username step before it (empty password). On HUJI's
- * ID tabs (`huji-id`), the ID typed (`hujiId`) and the email beside it (`username`), never a password.
+ * texted-code tab (`huji-id`), the ID the person typed (`hujiId`) and the email beside it
+ * (`username`), never a password; `huji-confirmed` when HUJI then asks for the code it sent them,
+ * having matched the two.
  */
 export interface CapturedStep {
   readonly url: string;
   readonly path: string;
-  readonly step: "password" | "username" | "huji-id";
+  readonly step: "password" | "username" | "huji-id" | "huji-confirmed";
   readonly hujiId?: string;
   readonly username: string;
   readonly password: string;
@@ -51,16 +55,25 @@ export function installSignInCapture(
     const inputs = Array.from(form.querySelectorAll("input"));
     const fields = collectLoginFields(inputs);
     // A national ID is never a username or password to keep, even for a later step's login: only
-    // the HUJI login's own ID, by itself.
+    // the ID the person typed beside an email, never Scient's own fill, and never "With OTP".
     if (fields.hujiStep) {
-      const id = fields.inputs[fields.username]?.value.trim() ?? "";
+      const idBox = fields.inputs[fields.username];
+      const id = idBox?.value.trim() ?? "";
       const email = fields.inputs[fields.other]?.value.trim() ?? "";
-      if (!/^\d{9}$/.test(id)) return;
+      const state = loginDocumentState();
+      if (
+        fields.hujiStep !== "sms" ||
+        !/^\d{9}$/.test(id) ||
+        !email ||
+        !idBox ||
+        (state?.filled.has(idBox) && !state.edited.has(idBox))
+      )
+        return;
       const value: CapturedStep = {
         url: location.origin,
         path: location.pathname,
         step: "huji-id",
-        username: fields.hujiStep === "sms" ? email : "",
+        username: email,
         password: "",
         hujiId: id,
       };
@@ -99,10 +112,30 @@ export function installSignInCapture(
     if (target instanceof HTMLInputElement || target instanceof HTMLButtonElement)
       capture(target.form);
   };
+  // HUJI asking for the code it texted: it matched the ID and email just sent from this tab.
+  const confirmed = () => {
+    if (
+      !allowed() ||
+      location.origin !== "https://idp.cc.huji.ac.il" ||
+      !document.getElementById("hujicc-form-sms-verify")
+    )
+      return;
+    send({
+      url: location.origin,
+      path: location.pathname,
+      step: "huji-confirmed",
+      username: "",
+      password: "",
+    });
+  };
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", confirmed, { once: true });
+  else confirmed();
   document.addEventListener("submit", submit, true);
   document.addEventListener("click", click, true);
   document.addEventListener("keydown", key, true);
   return () => {
+    document.removeEventListener("DOMContentLoaded", confirmed);
     document.removeEventListener("submit", submit, true);
     document.removeEventListener("click", click, true);
     document.removeEventListener("keydown", key, true);

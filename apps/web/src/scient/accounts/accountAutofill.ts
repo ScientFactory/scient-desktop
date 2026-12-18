@@ -628,8 +628,8 @@ export function watchAccountAutofill(
     await fill(form, typed?.documentId === form.documentId ? { expected: typed.password } : {});
   };
   const stopForms = bridge.onLoginFormDetected((form) => void onForm(form));
-  // The ID the person submitted on HUJI's ID tabs, in their own tab: kept as their HUJI login's
-  // own, so the next sign-in fills it, in any profile. The server decides whose login it is.
+  // The ID the person typed beside an email on HUJI's texted-code tab, once HUJI matched the two,
+  // in their own tab: kept for the HUJI login saved under that email, so every profile fills it.
   const stopHujiIds =
     bridge.onHujiIdTyped?.((typed) => {
       const tab = runtimeTab(typed.tabId);
@@ -643,9 +643,8 @@ export function watchAccountAutofill(
         if (stopped || (accounts?.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_12) return;
         await runQuietly(registry, accountsState.rememberHujiId, environmentId, {
           origin: typed.url,
-          profileId: typed.profileId,
           id: typed.hujiId,
-          ...(typed.email ? { email: typed.email } : {}),
+          email: typed.email,
         });
       })();
     }) ?? (() => {});

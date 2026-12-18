@@ -53,13 +53,16 @@ export interface DesktopCapturedSignIn {
   readonly usernameFrom: "form" | "earlier-step";
 }
 
-/** An ID the person submitted on HUJI's ID tabs, and the email beside it on the texted-code tab. */
+/**
+ * An ID the person typed beside an email on HUJI's texted-code tab, sent once HUJI matched the two
+ * and asked for the code it texted.
+ */
 export interface DesktopHujiIdTyped {
   readonly tabId: string;
   readonly profileId: string;
   readonly url: string;
   readonly hujiId: string;
-  readonly email?: string;
+  readonly email: string;
 }
 
 export interface DesktopSignInPage {
