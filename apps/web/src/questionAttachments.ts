@@ -74,6 +74,23 @@ function pruneResolvedTrackedPendingRequests(
   }
 }
 
+// SCIENT-FORK:START — text a failed dictation keeps after its answer was sent goes to the thread's
+// own draft: the sent answer no longer takes it, and resolution prunes it with the request.
+const submittedPendingUserInputRequests = new Set<string>();
+
+/** Marks an answer as sent, or as not sent after all when its response failed. */
+export function markPendingUserInputSubmitted(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+  submitted: boolean,
+): void {
+  const key = userInputDraftKey(environmentId, threadId, requestId);
+  if (submitted) submittedPendingUserInputRequests.add(key);
+  else submittedPendingUserInputRequests.delete(key);
+}
+
+// SCIENT-FORK:END
 function isPendingUserInputRequestLive(
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -156,12 +173,20 @@ export function createPendingUserInputVoicePersistentDraft(input: {
 }) {
   const { environmentId, threadId, requestId, question, questionIndex, onOpen } = input;
   const requestKey = userInputDraftKey(environmentId, threadId, requestId);
+  // SCIENT-FORK:START
+  const threadTarget = scopeThreadRef(environmentId, threadId);
+  const sent = () => submittedPendingUserInputRequests.has(requestKey);
   return {
     readStoredText: () =>
-      readStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question),
+      sent()
+        ? (useComposerDraftStore.getState().getComposerDraft(threadTarget)?.prompt ?? "")
+        : readStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question),
     commitStoredText: (text: string) => {
-      writeStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question, text);
+      if (sent()) useComposerDraftStore.getState().setPrompt(threadTarget, text);
+      else
+        writeStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question, text);
     },
+    // SCIENT-FORK:END
     open: () => {
       usePendingUserInputQuestionIndex.setState((existing) => ({
         ...existing,
