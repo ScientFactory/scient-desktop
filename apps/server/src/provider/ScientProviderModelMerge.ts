@@ -1,7 +1,6 @@
 /**
  * Scient's model-merge policy for providers whose catalogs are authoritative:
- * Claude's curated catalog, and the live inventories of Droid, Pi and Scient
- * Agent.
+ * the live inventories of Droid, Pi and Scient Agent.
  */
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 
@@ -9,13 +8,6 @@ import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 export const scientRetainMissingProviderModels = (
   provider: ServerProvider,
 ): boolean | undefined => {
-  // Claude's probe returns T3's curated versioned catalog together with the
-  // current settings-defined custom models. Treat it as authoritative so SDK
-  // aliases or models from an older catalog cannot survive a refresh.
-  if (provider.driver === ProviderDriverKind.make("claudeAgent")) {
-    return false;
-  }
-
   // Successful Droid/Scient Agent discovery is authoritative: revoked models must disappear. Retain
   // models only through pending initial or failed installed probes.
   if (

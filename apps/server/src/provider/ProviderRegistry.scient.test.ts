@@ -940,6 +940,62 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
         ),
       );
 
+      // Claude keeps models a refresh omits only through a gateway whose model cache may lack
+      // some, or through a check that is not ready. A ready first-party list is complete.
+      it.effect("drops an older catalog's alias after a ready first-party check", () =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(defaultClaudeSettings, () =>
+            Effect.succeed({
+              email: undefined,
+              subscriptionType: undefined,
+              tokenSource: undefined,
+              apiKeySource: undefined,
+              apiProvider: undefined,
+              slashCommands: [],
+              models: [],
+            }),
+          );
+          assert.strictEqual(status.status, "ready");
+          assert.strictEqual(status.modelsIncomplete, undefined);
+          const refreshed: ServerProvider = {
+            ...status,
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            driver: ProviderDriverKind.make("claudeAgent"),
+          };
+          const oldAlias = "claude-3-7-sonnet-latest";
+          assert.isFalse(refreshed.models.some((model) => model.slug === oldAlias));
+          const previous: ServerProvider = {
+            ...refreshed,
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [
+              ...refreshed.models,
+              { slug: oldAlias, name: "Claude Sonnet 3.7", isCustom: false, capabilities: null },
+            ],
+          };
+
+          assert.deepStrictEqual(
+            mergeProviderSnapshot(previous, refreshed).models.map((model) => model.slug),
+            refreshed.models.map((model) => model.slug),
+          );
+          // Through a gateway whose list may be incomplete, the same refresh keeps it.
+          assert.isTrue(
+            mergeProviderSnapshot(previous, { ...refreshed, modelsIncomplete: true }).models.some(
+              (model) => model.slug === oldAlias,
+            ),
+          );
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "2.1.219\n", stderr: "", code: 0 };
+              if (joined === "auth status --json")
+                return { stdout: '{"loggedIn":true}\n', stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
+      );
+
       it.effect("retains unknown first-party authentication after malformed CLI status", () =>
         Effect.gen(function* () {
           const status = yield* checkClaudeProviderStatus(
