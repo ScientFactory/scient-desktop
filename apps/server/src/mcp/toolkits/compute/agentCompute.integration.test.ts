@@ -119,6 +119,7 @@ describe.runIf(Boolean(TEST_PYTHON))("agent compute tools", () => {
               startFileRun: () => Effect.die("not used"),
               subscribeFileRuns: () => Effect.die("not used"),
               readFile: workspaceFileSystem.readFile,
+              searchEntries: () => Effect.succeed({ entries: [], truncated: false }),
               profileDataset: () => Effect.die("not used"),
               previewDataView: () => Effect.die("not used"),
               saveDataView: () => Effect.die("not used"),

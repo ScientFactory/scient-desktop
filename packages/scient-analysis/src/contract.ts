@@ -259,7 +259,8 @@ export const AnalysisRunStorage = Schema.Struct({
 });
 export type AnalysisRunStorage = typeof AnalysisRunStorage.Type;
 
-const AnalysisAgentThread = Schema.optional(Identifier);
+/** Host thread ids have no length limit; a delegated task id runs past Identifier. */
+const AnalysisAgentThread = Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4096)));
 
 const AnalysisRunBase = Schema.Struct({
   contractVersion: Schema.Literal(ANALYSIS_CONTRACT_VERSION),

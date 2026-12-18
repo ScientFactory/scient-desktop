@@ -28,6 +28,8 @@ import {
 } from "@scientfactory/compute";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { CommandId } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
@@ -1001,6 +1003,48 @@ describe("compute session startup", () => {
           }),
         );
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("records and runs an agent session owned by a delegated task", () =>
+    Effect.gen(function* () {
+      // A delegate_task call without clientRequestId: two UUIDs, encoded twice, as on 2026-11.
+      const commandId = CommandId.make(
+        "command:mcp:cfa2a2a9-0676-4514-8bcc-e48299b33d35:delegate-task:166310fb-5d83-4e12-b995-b8ae95ab4d13",
+      );
+      const threadId = IdAllocator.derive.delegatedTaskThread({ commandId });
+      // Host thread ids are unbounded; this one is past the 128 characters an entity id allows.
+      expect(threadId.length).toBeGreaterThan(128);
+      const test = yield* harness();
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const started = yield* service.startSession(
+            startInput({ owner: { _tag: "agent", threadId } }),
+          );
+          expect(started.owner).toEqual({ _tag: "agent", threadId });
+          yield* waitForSession("ready");
+          yield* service.submitExecution({
+            projectId: PROJECT_ID,
+            sessionId: SESSION_ID,
+            executionId: ComputeExecutionId.make("delegated-run"),
+            expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
+            code: "print(1)",
+            source: { _tag: "console" },
+            actor: { _tag: "agent", threadId },
+          });
+          const finished = yield* waitForExecution(
+            ComputeExecutionId.make("delegated-run"),
+            "succeeded",
+          );
+          expect(finished.request.actor).toEqual({ _tag: "agent", threadId });
+          const store = yield* LocalComputeStore.LocalComputeStore;
+          expect((yield* store.loadSession(PROJECT_ID, SESSION_ID))?.owner).toEqual({
+            _tag: "agent",
+            threadId,
+          });
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("a full host ends the session idle longest instead of refusing the next run", () =>
