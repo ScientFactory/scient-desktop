@@ -43,11 +43,9 @@ const PythonEnvironment = Schema.Struct({
 const decodeEnvironment = Schema.decodeEffect(Schema.fromJsonString(PythonEnvironment));
 
 /**
- * Lists what a kernel can import, in its lookup order (environment with user site, private kernel
- * folder, each addition): `name<TAB>version` for every package, and a constraint for each version
- * an index can serve, a local build by its public version. A package installed from a path or URL
- * is pinned too: conda builds most packages that way, and leaving them free let the resolver pick
- * newer versions, which the plan then had to refuse.
+ * Lists what a kernel can import, in its lookup order: `name<TAB>version` per package, and a pin
+ * at each servable public version. Path and URL installs are pinned too: conda builds most
+ * packages that way, and unpinned they let the resolver pick versions the plan then refused.
  */
 export const INSTALLED_SCRIPT = [
   "import importlib.metadata as metadata, re, sys",
@@ -359,29 +357,28 @@ export function makePythonLibraries(input: {
     );
 
   /** Lists what the Python can import, with the `paths` after its own: a constraints file and text. */
-  const listInstalled = (
+  const listInstalled = Effect.fn("PythonLibraries.listInstalled")(function* (
     executable: string,
     work: string,
     paths: ReadonlyArray<string>,
     failed: (cause: { readonly message: string }) => ComputeRuntimeError,
-  ) =>
-    Effect.gen(function* () {
-      const id = NodeCrypto.randomUUID();
-      const constraints = NodePath.join(work, `constraints-${id}.txt`);
-      const present = NodePath.join(work, `present-${id}.txt`);
-      yield* run(
-        "installed",
-        executable,
-        ["-c", INSTALLED_SCRIPT, constraints, present, ...paths],
-        input.computeDir,
-        input.environment,
-      ).pipe(Effect.mapError(failed));
-      const presentText = yield* Effect.tryPromise({
-        try: () => NodeFSP.readFile(present, "utf8"),
-        catch: (cause) => librariesError("Scient could not read the installed packages.", cause),
-      });
-      return { constraints, present: presentText };
+  ) {
+    const id = NodeCrypto.randomUUID();
+    const constraints = NodePath.join(work, `constraints-${id}.txt`);
+    const present = NodePath.join(work, `present-${id}.txt`);
+    yield* run(
+      "installed",
+      executable,
+      ["-c", INSTALLED_SCRIPT, constraints, present, ...paths],
+      input.computeDir,
+      input.environment,
+    ).pipe(Effect.mapError(failed));
+    const presentText = yield* Effect.tryPromise({
+      try: () => NodeFSP.readFile(present, "utf8"),
+      catch: (cause) => librariesError("Scient could not read the installed packages.", cause),
     });
+    return { constraints, present: presentText };
+  });
 
   /**
    * The person's own environment for uv run on their behalf: their uv settings and indexes apply,
@@ -447,7 +444,8 @@ export function makePythonLibraries(input: {
               if (next !== null) await NodeFSP.writeFile(file, next);
               return "requirements.txt";
             },
-            catch: (cause) => cause,
+            catch: (cause) => librariesError("Scient could not update requirements.txt.", cause),
+            // The package is installed either way; the note then says nothing records it.
           }).pipe(Effect.orElseSucceed(() => null));
         }
         const where = NodePath.relative(root, target.prefix) || ".";
