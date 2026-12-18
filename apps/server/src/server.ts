@@ -420,8 +420,23 @@ const layerServerEnvironment = ServerEnvironment.layer.pipe(
 const layerNativeTelemetry = NativeTelemetryClient.layer.pipe(
   Layer.provide(ResourceMonitorBinary.layer),
 );
-const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
+// SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer. One reference,
+// so every build site below shares one analytics runtime.
+/** The analytics the server composes; T3's PostHog layer is never built. */
+export const layerAnalytics = ScientAnalytics.layer satisfies Layer.Layer<
+  AnalyticsService.AnalyticsService,
+  unknown,
+  unknown
+>;
+const layerScientAnalytics = layerAnalytics.pipe(Layer.provide(ManagedPolicy.layer));
+// SCIENT-FORK:END
+/** @internal Exported for the analytics composition test. */
+export const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
   Layer.provideMerge(layerServerSettings),
+  // SCIENT-FORK: the receiver reads analytics once, when built, and its first build site (the
+  // external launcher) sits outside the runtime's analytics. Without this it falls back to the
+  // never-sent ingest, so desktop-journaled facts and app.health terminations are dropped.
+  Layer.provide(layerScientAnalytics),
 );
 
 // The launcher reads the receiver optionally, so the dependency has to be provided by hand.
@@ -1092,15 +1107,6 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-// SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer
-/** The analytics the server composes; T3's PostHog layer is never built. */
-export const layerAnalytics = ScientAnalytics.layer satisfies Layer.Layer<
-  AnalyticsService.AnalyticsService,
-  unknown,
-  unknown
->;
-// SCIENT-FORK:END
-
 const layerRuntimeBaseDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
@@ -1113,7 +1119,7 @@ const layerRuntimeBaseDependencies = layerRuntimeCoreDependencies.pipe(
   // SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer; credential
   // lifecycles (sign-ins, connectors, keys) share one ledger above it.
   Layer.provideMerge(CredentialAnalytics.layer),
-  Layer.provideMerge(layerAnalytics.pipe(Layer.provide(ManagedPolicy.layer))),
+  Layer.provideMerge(layerScientAnalytics),
   // SCIENT-FORK:END
   Layer.provideMerge(GeneratedDocumentStore.layer.pipe(Layer.provide(layerServerEnvironment))),
   Layer.provideMerge(layerExternalLauncher),
