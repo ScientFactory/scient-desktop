@@ -148,6 +148,9 @@ import type {
  * replay after restart; mark in-flight work lost and queued work cancelled.
  */
 
+/** How long after startup every project's leftover sessions are settled. */
+const STARTUP_RECOVERY_DELAY = Duration.seconds(5);
+
 /** How long the idle sweep waits between passes, however short the timeout is. */
 const IDLE_SWEEP_MINIMUM_MS = 1_000;
 
@@ -288,15 +291,20 @@ export interface ComputeRuntimeVerificationRequest {
 }
 
 /**
- * Default idle reclamation stays disabled because discarding a user's namespace requires server
- * policy. Keep execution/session output ceilings separate so runaway cells and accumulated session
- * output report distinct causes.
+ * A person's own sessions are never closed for being idle: they come back to the tab expecting
+ * their variables. An agent's session is, because the agent is told on its next call and starting
+ * one again takes about a second, while an idle kernel keeps its memory until someone stops it.
+ * Keep execution/session output ceilings separate so runaway cells and accumulated session output
+ * report distinct causes.
  */
 export interface ComputeSessionServiceOptions {
   readonly maximumConcurrentStarts: number;
   readonly maximumPendingExecutions?: number;
   readonly maximumExecutionSources?: number;
+  /** Idle time after which any session is stopped; null keeps people's sessions open. */
   readonly idleTimeoutMs: number | null;
+  /** Idle time after which an agent's own session is stopped; null keeps them open. */
+  readonly agentIdleTimeoutMs?: number | null;
   readonly maximumExecutionOutputBytes: number;
   readonly maximumSessionOutputBytes: number;
 }
@@ -304,9 +312,19 @@ export interface ComputeSessionServiceOptions {
 export const DEFAULT_COMPUTE_SESSION_SERVICE_OPTIONS: ComputeSessionServiceOptions = {
   maximumConcurrentStarts: 2,
   idleTimeoutMs: null,
+  agentIdleTimeoutMs: 60 * 60 * 1000,
   maximumExecutionOutputBytes: 8 * 1024 * 1024,
   maximumSessionOutputBytes: 32 * 1024 * 1024,
 };
+
+/**
+ * How recently an agent must have used its session for another agent to leave it alone when the
+ * host is full. Without it two chats on a small machine take turns closing each other's session.
+ */
+const AGENT_SESSION_IN_USE_MS = 10 * 60 * 1000;
+const CLOSED_FOR_ROOM_REASON = "Closed to make room for another session.";
+const closedAfterIdleReason = (idleMs: number) =>
+  `Closed after ${Math.round(idleMs / 60_000)} minutes idle to free memory.`;
 
 const DEFAULT_MAXIMUM_EXECUTION_SOURCES = 256;
 
@@ -2802,9 +2820,9 @@ const make = Effect.gen(function* () {
   /**
    * Settles what a previous run of this server left behind, once per project.
    *
-   * Lazy rather than eager at startup: a machine with fifty projects should not
-   * read fifty session histories to open one of them, and a project nobody
-   * touches costs nothing.
+   * Every caller awaits it, so opening a project never waits on the others. A
+   * background pass at startup visits the rest; it reads each session record,
+   * and a history only for a session that was still open.
    */
   const ensureProjectRecovered = Effect.fn("ComputeSessionService.ensureProjectRecovered")(
     function* (operation: ComputeOperation, projectId: ComputeProjectId) {
@@ -3321,7 +3339,9 @@ const make = Effect.gen(function* () {
         // Once ownership is persisted, interruption of the requesting RPC must
         // not strand a reservation before its independent startup fiber exists.
         return yield* Effect.gen(function* () {
-          const releaseCapacity = yield* hostCapacity.acquire();
+          const releaseCapacity = yield* hostCapacity.acquire(
+            input.owner?._tag === "agent" || input.runOnce?.actor !== undefined ? "agent" : "person",
+          );
           return yield* withComputeWorkspaceReservation(
             input.workingDirectory,
             (releaseWorkspace) => reserveSession(input, binding, releaseCapacity, releaseWorkspace),
@@ -4227,53 +4247,39 @@ const make = Effect.gen(function* () {
   });
 
   const idleTimeoutMs = options.idleTimeoutMs;
+  const agentIdleTimeoutMs = options.agentIdleTimeoutMs ?? null;
+  /** The shorter of the limits that apply to this session, or null when none does. */
+  const idleLimitFor = (record: ComputeSessionRecord): number | null => {
+    const limits = [idleTimeoutMs, record.owner?._tag === "agent" ? agentIdleTimeoutMs : null];
+    const set = limits.filter((limit): limit is number => limit !== null);
+    return set.length === 0 ? null : Math.min(...set);
+  };
 
-  const sweepIdleSessions = Effect.gen(function* () {
-    if (idleTimeoutMs === null) return;
-    const now = yield* Clock.currentTimeMillis;
-    for (const live of (yield* Ref.get(sessionsRef)).values()) {
-      const record = yield* Ref.get(live.recordRef);
-      if (record.status !== "ready" || record.activity !== "idle") continue;
-      const queue = yield* Ref.get(live.queueRef);
-      if (queue.active !== null || queue.pending.length > 0) continue;
-      const idleForMs = now - Date.parse(record.lastActivityAt);
-      if (Number.isNaN(idleForMs) || idleForMs < idleTimeoutMs) continue;
-      yield* Effect.logInfo("compute session stopped after being idle", {
-        projectId: live.projectId,
-        sessionId: live.sessionId,
-        idleForMs,
-      });
-      yield* stopSession({
-        projectId: live.projectId,
-        sessionId: live.sessionId,
-        expectedGeneration: record.generation,
-      }).pipe(Effect.ignore);
-    }
-  });
-
-  /**
-   * Ends the script tab idle longest, so a full host never stops the next Run. A Console, a
-   * notebook and an agent's session hold work built up by hand, so they are never chosen.
-   */
-  const reclaimIdleSession = Effect.gen(function* () {
-    const idle: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
-    for (const live of (yield* Ref.get(sessionsRef)).values()) {
+  /** Ready, nothing running or queued, and not a one-run lifetime that ends by itself. */
+  const isIdle = (live: LiveComputeSession) =>
+    Effect.gen(function* () {
       const record = yield* Ref.get(live.recordRef);
       const queue = yield* Ref.get(live.queueRef);
-      if (
-        record.owner?._tag === "file" &&
-        !record.owner.path.toLowerCase().endsWith(".ipynb") &&
+      const idle =
+        record.lifetime !== "fresh" &&
         record.status === "ready" &&
         record.activity === "idle" &&
         queue.active === null &&
-        queue.pending.length === 0
-      )
-        idle.push({ live, record });
-    }
-    idle.sort((left, right) =>
-      left.record.lastActivityAt.localeCompare(right.record.lastActivityAt),
-    );
-    for (const { live, record } of idle) {
+        queue.pending.length === 0;
+      return idle ? record : null;
+    });
+
+  /**
+   * Stops an idle session and records why, so its owner learns what happened: a person on the
+   * tab, an agent on its next call. Stop is admitted only if it is still idle, so a run that
+   * arrived after the check is never cancelled.
+   */
+  const closeIdleSession = (
+    live: LiveComputeSession,
+    record: ComputeSessionRecord,
+    reason: string,
+  ) =>
+    Effect.gen(function* () {
       const stopped = yield* stopSession({
         projectId: live.projectId,
         sessionId: live.sessionId,
@@ -4283,31 +4289,87 @@ const make = Effect.gen(function* () {
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       );
-      if (!stopped) continue;
-      yield* Effect.logInfo("compute session stopped to make room", {
-        projectId: live.projectId,
-        sessionId: live.sessionId,
-      });
-      const closed = {
-        ...(yield* Ref.get(live.recordRef)),
-        lostReason: shortText(
-          "Closed to make room. Run the file again to bring its variables back.",
-        ),
-      };
+      if (!stopped) return false;
+      const closed = { ...(yield* Ref.get(live.recordRef)), lostReason: shortText(reason) };
       yield* persistSession("stop", closed).pipe(Effect.ignoreCause({ log: true }));
       yield* Ref.set(live.recordRef, closed);
       yield* publishSession(closed);
       return true;
+    });
+
+  const sweepIdleSessions = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    for (const live of (yield* Ref.get(sessionsRef)).values()) {
+      const record = yield* isIdle(live);
+      if (record === null) continue;
+      const limit = idleLimitFor(record);
+      if (limit === null) continue;
+      const idleForMs = now - Date.parse(record.lastActivityAt);
+      if (Number.isNaN(idleForMs) || idleForMs < limit) continue;
+      const closed = yield* closeIdleSession(live, record, closedAfterIdleReason(limit));
+      if (closed)
+        yield* Effect.logInfo("compute session stopped after being idle", {
+          projectId: live.projectId,
+          sessionId: live.sessionId,
+          owner: record.owner?._tag ?? "console",
+          idleForMs,
+        });
     }
-    return false;
   });
+
+  /**
+   * Makes room on a full host by ending the reclaimable session idle longest.
+   *
+   * A Console and a notebook hold work a person built up by hand and are never chosen. A script
+   * tab gets its variables back by running the file again. An agent's session is told to its agent
+   * on the next call, so a person's Run never fails because an agent's session sits idle. An agent
+   * asking for room leaves alone an agent session used in the last few minutes, or two chats on a
+   * small machine would keep closing each other's work.
+   */
+  const reclaimIdleSession = (requester: ComputeHostCapacity.ComputeCapacityRequester) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const candidates: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
+      for (const live of (yield* Ref.get(sessionsRef)).values()) {
+        const record = yield* isIdle(live);
+        if (record === null) continue;
+        const owner = record.owner;
+        const reclaimable =
+          owner?._tag === "agent"
+            ? requester === "person" ||
+              now - Date.parse(record.lastActivityAt) >= AGENT_SESSION_IN_USE_MS
+            : owner?._tag === "file" && !owner.path.toLowerCase().endsWith(".ipynb");
+        if (reclaimable) candidates.push({ live, record });
+      }
+      candidates.sort((left, right) =>
+        left.record.lastActivityAt.localeCompare(right.record.lastActivityAt),
+      );
+      for (const { live, record } of candidates) {
+        const reason =
+          record.owner?._tag === "agent"
+            ? CLOSED_FOR_ROOM_REASON
+            : "Closed to make room. Run the file again to bring its variables back.";
+        if (!(yield* closeIdleSession(live, record, reason))) continue;
+        yield* Effect.logInfo("compute session stopped to make room", {
+          projectId: live.projectId,
+          sessionId: live.sessionId,
+          owner: record.owner?._tag ?? "console",
+          requester,
+        });
+        return true;
+      }
+      return false;
+    });
   yield* hostCapacity.setReclaim(reclaimIdleSession);
 
-  if (idleTimeoutMs !== null) {
+  const shortestIdleLimit = [idleTimeoutMs, agentIdleTimeoutMs].filter(
+    (limit): limit is number => limit !== null,
+  );
+  if (shortestIdleLimit.length > 0) {
     // A pass every quarter of the timeout keeps the check cheap and bounds how
-    // late a session is reclaimed to a fraction of the window a user chose.
+    // late a session is reclaimed to a fraction of the window.
     const interval = Duration.millis(
-      Math.max(IDLE_SWEEP_MINIMUM_MS, Math.floor(idleTimeoutMs / 4)),
+      Math.max(IDLE_SWEEP_MINIMUM_MS, Math.floor(Math.min(...shortestIdleLimit) / 4)),
     );
     const sweepLoop: Effect.Effect<never> = Effect.sleep(interval).pipe(
       Effect.andThen(
@@ -4319,6 +4381,28 @@ const make = Effect.gen(function* () {
     );
     yield* sweepLoop.pipe(Effect.forkIn(serviceScope));
   }
+
+  // Settle what an earlier server left behind in every project, not only the ones someone opens
+  // again: otherwise a session in an untouched project says "ready" forever with no process behind
+  // it. In the background and a little after startup, so the app's own startup reads go first;
+  // each project still recovers under the same lock its first reader takes, so nothing is admitted
+  // into a project before it is settled.
+  yield* Effect.gen(function* () {
+    yield* Effect.sleep(STARTUP_RECOVERY_DELAY);
+    const projectIds = yield* store.loadProjectIds();
+    for (const projectId of projectIds)
+      yield* ensureProjectRecovered("list", projectId).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("compute sessions of a project could not be recovered", {
+            projectId,
+            cause,
+          }),
+        ),
+      );
+  }).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("compute startup recovery failed", { cause })),
+    Effect.forkIn(serviceScope),
+  );
 
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {

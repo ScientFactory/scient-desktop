@@ -1030,9 +1030,9 @@ describe("compute session startup", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("a full host leaves Consoles, notebooks and agents' sessions alone", () =>
+  it.effect("a full host leaves Consoles and notebooks alone", () =>
     Effect.gen(function* () {
-      const test = yield* harness({ capacity: 3 });
+      const test = yield* harness({ capacity: 2 });
       yield* test.use(
         Effect.gen(function* () {
           const service = yield* ComputeSessionService;
@@ -1041,10 +1041,6 @@ describe("compute session startup", () => {
             startInput({
               sessionId: ComputeSessionId.make("notebook"),
               owner: { _tag: "file", path: "study.ipynb" },
-            }),
-            startInput({
-              sessionId: ComputeSessionId.make("agent"),
-              owner: { _tag: "agent", threadId: "thread" as never },
             }),
           ];
           yield* Effect.forEach(held, service.startSession);
@@ -1055,6 +1051,121 @@ describe("compute session startup", () => {
           ).toBe("capacity-reached");
           const sessions = yield* service.listSessions({ projectId: PROJECT_ID });
           expect(sessions.every((session) => session.status === "ready")).toBe(true);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  // regression: two idle agent chats on an 8 GB machine made a person's own Run fail.
+  it.effect("a person's run takes the slot of an idle agent session, even a recent one", () =>
+    Effect.gen(function* () {
+      const test = yield* harness({ capacity: 3 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const agent = ComputeSessionId.make("agent");
+          yield* Effect.forEach(
+            [
+              startInput({ sessionId: ComputeSessionId.make("console") }),
+              startInput({
+                sessionId: ComputeSessionId.make("notebook"),
+                owner: { _tag: "file", path: "study.ipynb" },
+              }),
+              startInput({ sessionId: agent, owner: { _tag: "agent", threadId: "a" as never } }),
+            ],
+            service.startSession,
+          );
+          yield* TestClock.adjust("1 minute");
+          const next = yield* service.startSession(
+            startInput({
+              sessionId: ComputeSessionId.make("next"),
+              owner: { _tag: "file", path: "analysis.py" },
+            }),
+          );
+          expect(next.status).toBe("ready");
+          const sessions = yield* service.listSessions({ projectId: PROJECT_ID });
+          const byId = new Map(sessions.map((session) => [session.sessionId, session] as const));
+          expect(byId.get(agent)).toMatchObject({
+            status: "stopped",
+            lostReason: "Closed to make room for another session.",
+          });
+          expect(byId.get(ComputeSessionId.make("console"))?.status).toBe("ready");
+          expect(byId.get(ComputeSessionId.make("notebook"))?.status).toBe("ready");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("an agent leaves another chat's session alone while that chat is using it", () =>
+    Effect.gen(function* () {
+      const test = yield* harness({ capacity: 1 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const first = ComputeSessionId.make("agent-a");
+          yield* service.startSession(
+            startInput({ sessionId: first, owner: { _tag: "agent", threadId: "a" as never } }),
+          );
+          yield* TestClock.adjust("2 minutes");
+          const second = startInput({
+            sessionId: ComputeSessionId.make("agent-b"),
+            owner: { _tag: "agent", threadId: "b" as never },
+          });
+          // Without the guard the two chats would close each other's session on every call.
+          expect((yield* Effect.flip(service.startSession(second))).reason).toBe(
+            "capacity-reached",
+          );
+          expect(
+            (yield* service.getSession({ projectId: PROJECT_ID, sessionId: first }))?.status,
+          ).toBe("ready");
+          yield* TestClock.adjust("10 minutes");
+          expect((yield* service.startSession(second)).status).toBe("ready");
+          expect(
+            (yield* service.getSession({ projectId: PROJECT_ID, sessionId: first }))?.status,
+          ).toBe("stopped");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("an agent's session closes after an hour idle and a person's sessions stay", () =>
+    Effect.gen(function* () {
+      const test = yield* harness();
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const agent = ComputeSessionId.make("agent");
+          const script = ComputeSessionId.make("script");
+          yield* service.startSession(
+            startInput({ sessionId: agent, owner: { _tag: "agent", threadId: "a" as never } }),
+          );
+          yield* service.startSession(
+            startInput({ sessionId: script, owner: { _tag: "file", path: "analysis.py" } }),
+          );
+          yield* service.startSession(startInput({ sessionId: ComputeSessionId.make("console") }));
+          yield* TestClock.adjust("59 minutes");
+          expect(
+            (yield* service.getSession({ projectId: PROJECT_ID, sessionId: agent }))?.status,
+          ).toBe("ready");
+          yield* TestClock.adjust("16 minutes");
+          const closedFor = (session: ComputeSessionRecord | null) =>
+            session?.sessionId === agent && session.lostReason !== null ? session : null;
+          const closed = yield* waitForComputeEvent(
+            service.getSession({ projectId: PROJECT_ID, sessionId: agent }).pipe(
+              Effect.map(closedFor),
+            ),
+            (event) => (event._tag === "session-updated" ? closedFor(event.session) : null),
+          );
+          expect(closed).toMatchObject({
+            status: "stopped",
+            lostReason: "Closed after 60 minutes idle to free memory.",
+          });
+          const sessions = yield* service.listSessions({ projectId: PROJECT_ID });
+          expect(
+            sessions
+              .filter((session) => session.sessionId !== agent)
+              .map((session) => session.status),
+          ).toEqual(["ready", "ready"]);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -1554,6 +1665,66 @@ describe("compute session endings", () => {
 });
 
 describe("compute session recovery", () => {
+  // regression: a session claimed "ready" for weeks with no process behind it, because nothing
+  // opened its project again and recovery waited for someone to.
+  it.effect("settles every project's leftover sessions at startup, opened or not", () =>
+    Effect.gen(function* () {
+      const test = yield* harness();
+      const stale: ComputeSessionRecord = {
+        sessionId: SESSION_ID,
+        projectId: OTHER_PROJECT_ID,
+        label: "Analysis",
+        owner: { _tag: "agent", threadId: "a" as never },
+        languageId: PYTHON,
+        transportKind: BRIDGE,
+        workingDirectory: process.cwd(),
+        runtime: PROFILE,
+        identity: IDENTITY,
+        environmentFingerprint: null,
+        generation: INITIAL_COMPUTE_SESSION_GENERATION,
+        status: "ready",
+        activity: "idle",
+        activeExecutionId: null,
+        pendingCount: 0,
+        storage: {
+          status: "retained",
+          outputBytes: 0,
+          imageBytes: 0,
+          totalBytes: 0,
+          removedAt: null,
+        },
+        createdAt: OBSERVED_AT,
+        lastActivityAt: OBSERVED_AT,
+        closedAt: null,
+        lostReason: null,
+      };
+      yield* test.use(
+        Effect.gen(function* () {
+          yield* (yield* LocalComputeStore.LocalComputeStore).writeSession(stale);
+        }),
+      );
+      yield* test.use(
+        Effect.gen(function* () {
+          const store = yield* LocalComputeStore.LocalComputeStore;
+          // Only the other project is used; the stale one is read from disk, never through the
+          // service, so nothing but the startup pass can settle it.
+          yield* (yield* ComputeSessionService).listSessions({ projectId: PROJECT_ID });
+          yield* TestClock.adjust("5 seconds");
+          let settled: ComputeSessionRecord | null = null;
+          for (let attempt = 0; attempt < 500; attempt += 1) {
+            settled = yield* store.loadSession(OTHER_PROJECT_ID, SESSION_ID);
+            if (settled?.status === "lost") break;
+            yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+          }
+          expect(settled).toMatchObject({
+            status: "lost",
+            lostReason: "The server restarted while this session was running.",
+          });
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.effect("reports what a previous run left behind as lost, and replays none of it", () =>
     Effect.gen(function* () {
       const test = yield* harness();
