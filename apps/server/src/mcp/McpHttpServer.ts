@@ -1700,12 +1700,11 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
-              // SCIENT-FORK:START — the run working in the calling thread as the call starts.
+              // SCIENT-FORK:START — the calling thread's run generation as the call starts.
               const callingThread = Option.getOrUndefined(
                 yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
               )?.thread?.threadId;
-              const startedIn =
-                callingThread === undefined ? undefined : toolCalls.runOf(callingThread);
+              const startedIn = callingThread === undefined ? 0 : toolCalls.stamp(callingThread);
               // SCIENT-FORK:END
               // SCIENT-FORK: the handler notes its typed failure here.
               const failure: ToolFailureFacts = {};
@@ -1736,7 +1735,12 @@ const withToolAnalytics =
                     )?.thread;
                     // SCIENT-FORK:START — each call's outcome and time, counted per turn: the
                     // browser's with its site, every other tool's for its success rate.
-                    if (collecting.available && invocation !== undefined) {
+                    // A call whose run ended or was replaced while it ran counts in no run.
+                    if (
+                      collecting.available &&
+                      invocation !== undefined &&
+                      toolCalls.current(invocation.threadId, startedIn)
+                    ) {
                       if (isBrowserTool(tool))
                         recordBrowserCall(browserCalls, invocation.threadId, {
                           tool,

@@ -791,7 +791,7 @@ describe("native V2 analytics", () => {
   it("summarizes every Scient tool call of the turn, successes included", () => {
     const ledger = new ToolCallLedger();
     const call = (tool: string, outcome: "ok" | "error") =>
-      ledger.record(threadId, { tool, outcome, durationMs: 200 }, ledger.runOf(threadId));
+      ledger.record(threadId, { tool, outcome, durationMs: 200 }, ledger.stamp(threadId));
     call("scient_theme_set", "error");
     call("scient_theme_set", "ok");
     call("scient_sources_list", "ok");
@@ -821,7 +821,7 @@ describe("native V2 analytics", () => {
     tools.record(
       threadId,
       { tool: "scient_compute_run", outcome: "ok", durationMs: 10 },
-      tools.runOf(threadId),
+      tools.stamp(threadId),
     );
     browser.record(threadId, {
       at: endedAt - 1,
@@ -858,8 +858,9 @@ describe("native V2 analytics", () => {
     tools.record(
       threadId,
       { tool: "scient_compute_run", outcome: "ok", durationMs: 10 },
-      tools.runOf(threadId),
+      tools.stamp(threadId),
     );
+    const late = tools.stamp(threadId);
     expect(
       mapper.event(runEvent("cancelled")).find((entry) => entry.name === "mcp.turn.summary")
         ?.properties,
@@ -868,14 +869,14 @@ describe("native V2 analytics", () => {
     tools.record(
       threadId,
       { tool: "scient_compute_run", outcome: "cancelled", durationMs: 9_000 },
-      tools.runOf(threadId),
+      late,
     );
     const next = { ...run, id: RunId.make("run-next") };
     mapper.event({ ...runEvent("running"), payload: { ...next, status: "running" } });
     tools.record(
       threadId,
       { tool: "scient_sources_list", outcome: "ok", durationMs: 10 },
-      tools.runOf(threadId),
+      tools.stamp(threadId),
     );
     const output = mapper.event({
       ...runEvent("completed"),
@@ -892,7 +893,7 @@ describe("native V2 analytics", () => {
     const mapper = createV2AnalyticsEventMapper(undefined, tools);
     mapper.event(runEvent("running"));
     // A long call starts in the first run, which is cancelled while it runs.
-    const startedIn = tools.runOf(threadId);
+    const startedIn = tools.stamp(threadId);
     mapper.event(runEvent("cancelled"));
     // The next message's run starts, and only then does the first run's call return.
     const next = { ...run, id: RunId.make("run-next") };
@@ -905,7 +906,7 @@ describe("native V2 analytics", () => {
     tools.record(
       threadId,
       { tool: "scient_sources_list", outcome: "ok", durationMs: 10 },
-      tools.runOf(threadId),
+      tools.stamp(threadId),
     );
     const summary = mapper
       .event({ ...runEvent("completed"), payload: { ...next, status: "completed" } })
@@ -916,6 +917,34 @@ describe("native V2 analytics", () => {
         buildChannel: "stable",
       })?.properties,
     ).toMatchObject({ calls: 1, cancelled: 0, tools: ["scient_sources_list"] });
+  });
+  it("counts a call that started before its run was seen in that run, and never in the next", () => {
+    const tools = new ToolCallLedger();
+    const mapper = createV2AnalyticsEventMapper(undefined, tools);
+    // Two calls start before the observer has seen the run begin.
+    const early = tools.stamp(threadId);
+    const stale = tools.stamp(threadId);
+    mapper.event(runEvent("running"));
+    tools.record(threadId, { tool: "scient_compute_run", outcome: "ok", durationMs: 10 }, early);
+    expect(
+      mapper.event(runEvent("cancelled")).find((entry) => entry.name === "mcp.turn.summary")
+        ?.properties,
+    ).toMatchObject({ calls: 1, tools: ["scient_compute_run"] });
+    // The second returns only once the next run is working: it counts in neither run.
+    const next = { ...run, id: RunId.make("run-next") };
+    mapper.event({ ...runEvent("running"), payload: { ...next, status: "running" } });
+    expect(tools.current(threadId, stale)).toBe(false);
+    tools.record(threadId, { tool: "scient_theme_set", outcome: "ok", durationMs: 60_000 }, stale);
+    tools.record(
+      threadId,
+      { tool: "scient_sources_list", outcome: "ok", durationMs: 10 },
+      tools.stamp(threadId),
+    );
+    expect(
+      mapper
+        .event({ ...runEvent("completed"), payload: { ...next, status: "completed" } })
+        .find((entry) => entry.name === "mcp.turn.summary")?.properties,
+    ).toMatchObject({ calls: 1, tools: ["scient_sources_list"] });
   });
   it("ignores restored terminals and workspace-preparation failures", () => {
     const mapper = createV2AnalyticsEventMapper();

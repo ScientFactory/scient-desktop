@@ -80,32 +80,33 @@ describe("toolTurnSummary", () => {
 describe("ToolCallLedger", () => {
   it("keeps each thread's totals until its turn ends, then starts over", () => {
     const ledger = new ToolCallLedger();
-    ledger.record("thread", call("scient_compute_run", "ok", 10), ledger.runOf("thread"));
-    ledger.record("thread", call("scient_compute_run", "error", 10), ledger.runOf("thread"));
+    ledger.record("thread", call("scient_compute_run", "ok", 10), ledger.stamp("thread"));
+    ledger.record("thread", call("scient_compute_run", "error", 10), ledger.stamp("thread"));
     ledger.record(
       "other-thread",
       call("scient_compute_run", "ok", 10),
-      ledger.runOf("other-thread"),
+      ledger.stamp("other-thread"),
     );
     expect(ledger.take("thread", "run-1")).toMatchObject({ calls: 2, endedOnFailure: true });
     expect(ledger.take("thread", "run-1")).toBeUndefined();
     expect(ledger.take("other-thread", "run-2")).toMatchObject({ calls: 1 });
   });
 
-  it("gives each call to the run working when it was recorded", () => {
+  it("gives each call to the run working when it started", () => {
     const ledger = new ToolCallLedger();
-    // A call recorded before its run is seen starting is that run's.
-    ledger.record("thread", call("scient_compute_run", "ok"), ledger.runOf("thread"));
+    // A call that starts before its run is seen starting is that run's.
+    ledger.record("thread", call("scient_compute_run", "ok"), ledger.stamp("thread"));
     ledger.begin("thread", "run-1");
-    ledger.record("thread", call("scient_compute_run", "ok"), ledger.runOf("thread"));
+    ledger.record("thread", call("scient_compute_run", "ok"), ledger.stamp("thread"));
+    const late = ledger.stamp("thread");
+    const later = ledger.stamp("thread");
     expect(ledger.take("thread", "run-1")).toMatchObject({ calls: 2 });
-    // A call of run-1 recorded after run-1 ended counts in neither run.
-    ledger.record("thread", call("scient_compute_run", "error"), ledger.runOf("thread"));
+    // A call of run-1 that returns after run-1 ended counts in neither run.
+    ledger.record("thread", call("scient_compute_run", "error"), late);
     // Nor does one that started in run-1 and only returned once run-2 was working.
-    const startedIn = ledger.runOf("thread");
     ledger.begin("thread", "run-2");
-    ledger.record("thread", call("scient_compute_run", "cancelled"), startedIn);
-    ledger.record("thread", call("scient_sources_list", "ok"), ledger.runOf("thread"));
+    ledger.record("thread", call("scient_compute_run", "cancelled"), later);
+    ledger.record("thread", call("scient_sources_list", "ok"), ledger.stamp("thread"));
     // Another run's end leaves run-2's calls where they are.
     expect(ledger.take("thread", "run-1")).toBeUndefined();
     const turn = ledger.take("thread", "run-2");
@@ -119,9 +120,9 @@ describe("ToolCallLedger", () => {
   it("counts every call of a long turn without keeping the calls", () => {
     const ledger = new ToolCallLedger();
     // One failure before ten thousand successes of another tool is still one failure.
-    ledger.record("thread", call("scient_compute_run", "error"), ledger.runOf("thread"));
+    ledger.record("thread", call("scient_compute_run", "error"), ledger.stamp("thread"));
     for (let index = 0; index < 10_000; index += 1)
-      ledger.record("thread", call("scient_thread_inspect", "ok"), ledger.runOf("thread"));
+      ledger.record("thread", call("scient_thread_inspect", "ok"), ledger.stamp("thread"));
     const turn = ledger.take("thread", "run-1");
     expect(turn === undefined ? undefined : toolTurnSummary(turn)).toMatchObject({
       calls: 10_001,

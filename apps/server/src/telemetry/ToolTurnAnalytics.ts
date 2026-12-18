@@ -88,10 +88,25 @@ export class ToolCallLedger {
   >();
   /** The run each thread last started. */
   private readonly working = new Map<string, string>();
+  /**
+   * Each thread's generation, from one counter for all threads: it moves when a working run ends or
+   * another replaces it, so a call that started in an earlier generation counts in no run.
+   */
+  private readonly generations = new Map<string, number>();
+  private nextGeneration = 1;
+
+  private advance(threadId: string): void {
+    this.generations.delete(threadId);
+    rememberBounded(this.generations, threadId, this.nextGeneration++, MAX_TRACKED_THREADS);
+  }
 
   /** A thread's run started: its calls from now on are this run's, and a previous run's are let go. */
   begin(threadId: string, runId: string): void {
-    if (this.working.get(threadId) === runId) return;
+    const previous = this.working.get(threadId);
+    if (previous === runId) return;
+    // A run that replaces a working one ends that run's generation; one after an idle spell keeps
+    // it, so calls that started before the run was seen are its own.
+    if (previous !== undefined) this.advance(threadId);
     this.working.delete(threadId);
     rememberBounded(this.working, threadId, runId, MAX_TRACKED_THREADS);
     const turn = this.turns.get(threadId);
@@ -102,18 +117,23 @@ export class ToolCallLedger {
     else this.turns.delete(threadId);
   }
 
-  /** The run a thread is working on now: a call reads it when it starts, and is recorded with it. */
-  runOf(threadId: string): string | undefined {
-    return this.working.get(threadId);
+  /** The thread's generation as a call starts; `current` tells whether it still holds at the end. */
+  stamp(threadId: string): number {
+    return this.generations.get(threadId) ?? 0;
+  }
+
+  /** Whether a call stamped at its start still belongs to the thread's current run. */
+  current(threadId: string, stamp: number): boolean {
+    return this.stamp(threadId) === stamp;
   }
 
   /**
-   * Counts a call for the run that was working when it started (`startedIn`, from `runOf`). A call
-   * whose run has since ended, cancelled while the call ran, counts in no run.
+   * Counts a call for the run that was working when it started (`stamp`, from `stamp`). A call
+   * whose run has since ended or been replaced counts in no run.
    */
-  record(threadId: string, call: ToolCall, startedIn: string | undefined): void {
+  record(threadId: string, call: ToolCall, stamp: number): void {
+    if (!this.current(threadId, stamp)) return;
     const runId = this.working.get(threadId);
-    if (startedIn !== undefined && startedIn !== runId) return;
     let turn = this.turns.get(threadId);
     if (turn === undefined || turn.runId !== runId) {
       this.turns.delete(threadId);
@@ -123,8 +143,15 @@ export class ToolCallLedger {
     turn.calls.add(call);
   }
 
-  /** The calls a run made, which then start over; another run's calls stay where they are. */
+  /**
+   * The calls a run made, which then start over; another run's calls stay where they are. The
+   * working run's end closes its generation, so its calls still running count nowhere.
+   */
   take(threadId: string, runId: string): TurnToolCalls | undefined {
+    if (this.working.get(threadId) === runId) {
+      this.working.delete(threadId);
+      this.advance(threadId);
+    }
     const turn = this.turns.get(threadId);
     if (turn === undefined || (turn.runId !== undefined && turn.runId !== runId)) return undefined;
     this.turns.delete(threadId);
@@ -134,6 +161,7 @@ export class ToolCallLedger {
   clear(): void {
     this.turns.clear();
     this.working.clear();
+    this.generations.clear();
   }
 }
 
