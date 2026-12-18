@@ -25,12 +25,20 @@ where to dictate when the primary environment has a ChatGPT sign-in
 transcribes, or opens setup.
 
 A press whose saved destination cannot run asks the same way instead of
-recording and failing: ChatGPT without a ready sign-in, or an Accounts engine no
-longer listed with its key and upload consent. The offer lists ChatGPT (its
-sign-in, in Providers, while it has none), this computer, and the other engines
-in Transcription settings. A choice replaces the grant and records, as the first
-press does. Where no offer can show, the press fails with **Voice input
-unavailable** and a Settings button, as does any other unavailable failure.
+recording and failing: ChatGPT without a sign-in, or an Accounts engine no
+longer listed with its key and upload consent. The press decides at once, so a
+held shortcut never waits. Each environment's engines are listed in the
+background, when an editor shows an engine choice and again on every press; until
+they were listed once, the press records as before. A ChatGPT sign-in still being
+checked records too and is chosen when the first piece is sent, which retries
+while the check lasts. The offer lists ChatGPT (its sign-in, in Providers, while
+it has none, or the **ChatGPT connection** setting when the one pinned there is
+gone), this computer, and the other engines in Transcription settings. It updates
+while open as the sign-in becomes known, and closes when its editor shows
+another draft or goes away. A choice replaces the grant and records as a press of
+its own, so releasing a held shortcut does not stop it. Where no offer can show,
+the press fails with **Voice input unavailable** and a Settings button, as does
+any other unavailable failure.
 
 `DictationSettingsMigration` moves the choice saved by Scient's earlier voice
 controls into the grant once per device, after settings load. A grant chosen
@@ -77,8 +85,10 @@ Its fate is decided once:
 Deciding releases the recording's audio. A draft with a stored copy (a chat
 draft or a question's answer) takes the text there at once, even while its
 editor is disabled, so it is saved, follows the draft into the thread it becomes,
-and goes when the draft is deleted. Once a question's answer is sent, its text
-goes to the thread's own draft instead, since resolution prunes the answer. An
+and goes when the draft is deleted. When a question's answer is sent while a
+failed dictation still holds text for it, that text goes to the thread's own
+draft instead, since resolution prunes the answer; the mark lives on that
+recovery and goes with it. An
 editor with no stored draft keeps the text in memory until an editor showing
 that draft, on the same environment, can take it. In the composer, an open menu,
 dialog, stash drawer or thread find takes Esc before the failed dictation does,
