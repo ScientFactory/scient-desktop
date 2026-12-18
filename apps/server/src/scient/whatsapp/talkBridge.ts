@@ -83,6 +83,9 @@ const AboutWaiting = Schema.Struct({
   chat: Schema.String,
   name: Schema.String,
   key: Schema.String,
+  // The first attempt's time, so a retried start keeps the six-hour limit, and the attempts so far.
+  at: Schema.optionalKey(Schema.Number),
+  tries: Schema.optionalKey(Schema.Number),
 });
 const Receipt = Schema.Struct({
   id: Schema.String,
@@ -1376,47 +1379,62 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           ? yield* options.home.lookup(state.self).pipe(Effect.orElseSucceed(() => undefined))
           : undefined;
       const root = binding?.projectId === route?.projectId ? binding?.workspaceRoot : undefined;
-      const known = root
-        ? yield* notes.hasAbout(root, chat).pipe(Effect.orElseSucceed(() => true))
-        : true;
-      const started =
-        route && !known
-          ? yield* Effect.gen(function* () {
-              const groups =
-                chat.endsWith("@g.us") || !transport.groupsOf
-                  ? []
-                  : yield* transport
-                      .groupsOf(chat)
-                      .pipe(
-                        Effect.orElseSucceed(
-                          (): ReadonlyArray<{ readonly jid: string; readonly name: string }> => [],
-                        ),
-                      );
-              const created = yield* threads.create(
-                route,
-                keyFor(key, "about"),
-                shortTitle("About " + name),
-              );
-              const target = destination(created);
-              const runId = yield* threads.send(
-                target,
-                keyFor(key, "about-run"),
-                aboutBrief({ chat, name, groups }),
-                undefined,
-                () => !paused,
-              );
-              const at = yield* Clock.currentTimeMillis;
-              return { ...target, chat, name, runId, at };
-            }).pipe(Effect.orElseSucceed(() => undefined))
-          : undefined;
-      if (!state) return;
-      // One save takes the chat off the waiting list, records it as read once, and tracks the run.
+      const done = (about?: typeof About.Type) =>
+        state
+          ? save({
+              ...state,
+              aboutWaiting: (state.aboutWaiting ?? []).filter((w) => w.chat !== chat),
+              ...(root ? { aboutChats: [...(state.aboutChats ?? []), chat].slice(-1000) } : {}),
+              ...(about ? { abouts: [...(state.abouts ?? []), about] } : {}),
+            })
+          : Effect.void;
+      if (!route || !root || !state) return yield* done();
+      // Record the attempt first, so a retry keeps the first start time.
+      const at = waiting.at ?? (yield* Clock.currentTimeMillis);
+      const tries = (waiting.tries ?? 0) + 1;
       yield* save({
         ...state,
-        aboutWaiting: (state.aboutWaiting ?? []).filter((w) => w.chat !== chat),
-        ...(root ? { aboutChats: [...(state.aboutChats ?? []), chat].slice(-1000) } : {}),
-        ...(started ? { abouts: [...(state.abouts ?? []), started] } : {}),
+        aboutWaiting: (state.aboutWaiting ?? []).map((w) =>
+          w.chat === chat ? { ...w, at, tries } : w,
+        ),
       });
+      const threadKey = keyFor(key, "about");
+      const runKey = keyFor(key, "about-run");
+      const started = yield* Effect.gen(function* () {
+        if (yield* notes.hasAbout(root, chat)) return "known" as const;
+        const groups =
+          chat.endsWith("@g.us") || !transport.groupsOf
+            ? []
+            : yield* transport
+                .groupsOf(chat)
+                .pipe(
+                  Effect.orElseSucceed(
+                    (): ReadonlyArray<{ readonly jid: string; readonly name: string }> => [],
+                  ),
+                );
+        const target = destination(
+          yield* threads.create(route, threadKey, shortTitle("About " + name)),
+        );
+        const runId = yield* threads.send(
+          target,
+          runKey,
+          aboutBrief({ chat, name, groups }),
+          undefined,
+          () => !paused,
+        );
+        return { ...target, chat, name, runId, at };
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      if (started === "known") return yield* done();
+      if (started) return yield* done(started);
+      // Failed: the same keyed read is tried again on later ticks.
+      if (tries < 3) return;
+      // Last try: a read that started despite the error is still tracked, never lost.
+      const found = yield* Effect.gen(function* () {
+        const target = destination(yield* threads.select(threadKey));
+        const runId = yield* threads.sentRun(target, runKey);
+        return runId ? { ...target, chat, name, runId, at } : undefined;
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      yield* done(found);
     },
     (effect) => Effect.ignore(effect),
   );

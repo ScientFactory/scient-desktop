@@ -168,20 +168,16 @@ export function readOwnerMessageKeys(data: unknown) {
 const nonEmpty = (value: string | null | undefined) =>
   value === null || value === undefined || value === "" ? undefined : value;
 
-/** `data.messages` of `messages list` and `messages search`. */
+/**
+ * `data.messages` of `messages list` and `messages search`, as the owner sees the chat:
+ * deleted messages left out, forwards marked.
+ */
 export function readMessages(data: unknown): Array<WhatsAppMessage> {
-  return readRows(data).map(({ message }) => message);
-}
-
-/** A chat's history for the agent: deleted messages left out, forwards marked. */
-export function readConversation(
-  data: unknown,
-): Array<WhatsAppMessage & { readonly forwarded?: true }> {
   return readRows(data)
     .filter(({ row }) => row.Revoked !== true && row.DeletedForMe !== true)
     .map(({ row, message }) =>
       row.IsForwarded === true || (row.ForwardingScore ?? 0) > 0
-        ? { ...message, forwarded: true as const }
+        ? { ...message, forwarded: true }
         : message,
     );
 }

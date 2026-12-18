@@ -2,7 +2,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import { aboutBrief, chatNotesPath, conversationRows, makeTalkChatNotes } from "./talkChatNotes.ts";
 
 const DM = "15555550100@s.whatsapp.net";
@@ -75,6 +77,45 @@ it.effect("starts a new file with the chat's name and never follows a link", () 
     // Only a real chat id names a file.
     expect(chatNotesPath("../secrets@s.whatsapp.net")).toBeUndefined();
     expect(yield* notes.read(root, "../x")).toBeUndefined();
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// Only POSIX systems (getuid exists there, not on Windows) have permission bits; root reads all.
+it.effect.skipIf(process.getuid === undefined || process.getuid() === 0)(
+  "fails instead of reporting no notes when they can't be read",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const notes = yield* makeTalkChatNotes;
+      const chats = path.join(root, "chats");
+      yield* fs.makeDirectory(chats);
+      yield* fs.writeFileString(path.join(chats, DM + ".md"), "# Dana\n");
+      yield* fs.chmod(chats, 0o000);
+      const result = yield* Effect.exit(notes.hasAbout(root, DM));
+      yield* fs.chmod(chats, 0o700);
+      expect(Exit.isFailure(result)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leaves a temporary file it didn't create", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const notes = yield* makeTalkChatNotes;
+    const chats = path.join(root, "chats");
+    yield* fs.makeDirectory(chats);
+    // The same seed gives the same name, so the write finds this file already there.
+    const name = (yield* Random.nextInt.pipe(Random.withSeed("taken"))).toString(36);
+    const taken = path.join(chats, `.about-${DM}-${name}.tmp`);
+    yield* fs.writeFileString(taken, "someone else's");
+    const result = yield* Effect.exit(
+      notes.writeAbout(root, DM, "Dana", "- Something.", 0, yes).pipe(Random.withSeed("taken")),
+    );
+    expect(Exit.isFailure(result)).toBe(true);
+    expect(yield* fs.readFileString(taken)).toBe("someone else's");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

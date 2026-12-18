@@ -294,9 +294,11 @@ earlier messages included; only the request asks for anything.
 `transport.conversation` reads it with `messages list --chat --before`. wacli
 compares whole seconds and excludes the bound, so the read asks up to the next
 second and drops later rows; a message sent in the same second as the request
-stays. Messages deleted for everyone or for the owner are left out, and forwards
-are marked `[forwarded]`, so a forward the owner sent on never reads as their
-own words. The agent pages further back with `whatsapp_messages`.
+stays. `readMessages` leaves out messages deleted for everyone or for the owner
+and sets `forwarded` on forwards, for this block and for `whatsapp_messages` and
+`whatsapp_search` alike. The block marks them `[forwarded]`, so a forward the
+owner sent on never reads as their own words. The agent pages further back with
+`whatsapp_messages`.
 
 Per-chat notes live in the bound WhatsApp project at `chats/<chat JID>.md`
 (`talkChatNotes.ts`). Requests from that chat carry the file, up to 8,000
@@ -313,8 +315,12 @@ with the peer's settings. For a direct chat, `transport.groupsOf` lists the
 groups the person wrote in (`messages list --sender`). The brief asks for a
 short dated note from what the messages show and no actions. The thread and its
 message are keyed, so the read starts first and one save then takes the chat off
-`aboutWaiting`, adds it to `aboutChats` and tracks the run in `abouts`. A start
-cut short repeats as the same read. Each chat gets one attempt.
+`aboutWaiting`, adds it to `aboutChats` and tracks the run in `abouts`. Each
+attempt is recorded first, with its first start time, so a retry keeps the
+six-hour limit. A failed start, or notes that can't be read (anything but a
+missing file), stays waiting and repeats as the same keyed read on later ticks.
+After the third failure, `threads.sentRun` looks up a run that started despite
+the error, so it is still tracked. Each chat then counts as read once.
 
 The sync tick collects a finished answer and replaces only the marked "About
 this chat" section, refusing the write if the file changed meanwhile. The
@@ -327,7 +333,8 @@ A read is stopped when it passes six hours, when messaging is turned off, when
 Its answer is never written after that. `threads.cancel` follows restart
 continuations and reports a run stopped only once it has ended; until then the
 read stays in `abouts`, marked `stopping`, and later ticks ask again for up to a
-day. Turning messaging off clears `talk.json`, so that stop is a single request.
+day. Turning messaging off clears `talk.json`, so that stop is a single request,
+not a guarantee.
 The read's thread stays visible in the project either way. Setting up the same
 home project again keeps running reads, waiting reads and `aboutChats`; a new
 home project starts a new `aboutChats`. A chat whose notes already have the

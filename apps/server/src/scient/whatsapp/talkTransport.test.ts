@@ -908,6 +908,7 @@ it.effect("reads the conversation before a request and the groups a person write
         messages: [
           // wacli lists newest first and compares whole seconds.
           row({ MsgID: "late", ChatJID: DANA, Timestamp: iso(NOW + 1_000), Text: "After" }),
+          row({ MsgID: "timeless", ChatJID: DANA, Timestamp: "", Text: "No time" }),
           row({ MsgID: "same", ChatJID: DANA, Timestamp: iso(NOW + 300), Text: "Same second" }),
           row({ MsgID: "gone", ChatJID: DANA, Revoked: true, Text: "Deleted for everyone" }),
           row({ MsgID: "mine", ChatJID: DANA, DeletedForMe: true, Text: "Deleted for me" }),

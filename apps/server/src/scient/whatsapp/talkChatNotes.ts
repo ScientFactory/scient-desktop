@@ -29,10 +29,12 @@ export const makeTalkChatNotes = Effect.gen(function* () {
     return relative === undefined ? undefined : path.join(root, relative);
   };
   // `chats` must be a real folder of the project: a link could lead reads and writes elsewhere.
+  // Only a missing path counts as absent: an unreadable one is an error, never "no notes yet".
+  const statOf = (file: string) =>
+    fs.lstat(file).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
   const folderOf = (root: string) =>
-    fs.lstat(path.join(root, "chats")).pipe(
-      Effect.map((stat) => (stat.type === "Directory" ? "folder" : "other")),
-      Effect.orElseSucceed(() => "missing" as const),
+    statOf(path.join(root, "chats")).pipe(
+      Effect.map((stat) => (!stat ? "missing" : stat.type === "Directory" ? "folder" : "other")),
     );
   // Only a regular file the owner or an agent wrote: never follow a link out of the project.
   const readFile = Effect.fn("WhatsApp.chatNotes.readFile")(function* (file: string) {
@@ -43,19 +45,26 @@ export const makeTalkChatNotes = Effect.gen(function* () {
   /** The chat's notes, cut to a prompt-sized excerpt; undefined when there are none. */
   const read = Effect.fn("WhatsApp.chatNotes.read")(function* (root: string, chat: string) {
     const file = fileOf(root, chat);
-    if (!file || (yield* folderOf(root)) !== "folder") return undefined;
+    if (!file) return undefined;
+    if ((yield* folderOf(root).pipe(Effect.orElseSucceed(() => "other"))) !== "folder")
+      return undefined;
     const text = (yield* readFile(file))?.trim();
     if (!text) return undefined;
     return text.length <= MAX_CONTEXT_CHARS ? text : text.slice(0, MAX_CONTEXT_CHARS) + "\n…";
   });
+  /** Fails when the notes can't be read, so the caller can try again later. */
   const hasAbout = Effect.fn("WhatsApp.chatNotes.hasAbout")(function* (root: string, chat: string) {
     const file = fileOf(root, chat);
     if (!file) return true;
     const folder = yield* folderOf(root);
     // A linked folder can't take Scient's section, so there is nothing to read the chat for.
     if (folder !== "folder") return folder === "other";
-    return (yield* readFile(file))?.includes(START) ?? false;
-  });
+    const stat = yield* statOf(file);
+    if (!stat) return false;
+    // A link, folder or oversized file can't take the section either.
+    if (stat.type !== "File" || stat.size > MAX_NOTES_BYTES) return true;
+    return (yield* fs.readFileString(file)).includes(START);
+  }, Effect.mapError(unavailable));
   /** Add or replace Scient's section, keeping everything else the owner or an agent wrote. */
   const writeAbout = Effect.fn("WhatsApp.chatNotes.writeAbout")(function* (
     root: string,
@@ -93,8 +102,17 @@ export const makeTalkChatNotes = Effect.gen(function* () {
           "\n";
     // Next to the file, so the rename stays on one disk and leaves no folder behind.
     const temp = path.join(directory, `.about-${chat}-${(yield* Random.nextInt).toString(36)}.tmp`);
+    // Clean up only a file this call created: wx refuses one that already exists.
+    yield* fs
+      .writeFileString(temp, next, { mode: 0o600, flag: "wx" })
+      .pipe(
+        Effect.tapError((error) =>
+          error.reason._tag === "AlreadyExists"
+            ? Effect.void
+            : fs.remove(temp, { force: true }).pipe(Effect.ignore),
+        ),
+      );
     yield* Effect.gen(function* () {
-      yield* fs.writeFileString(temp, next, { mode: 0o600, flag: "wx" });
       // Another writer may have changed the file meanwhile: never overwrite their edit.
       const now = (yield* fs.exists(file)) ? yield* readFile(file) : "";
       if (now === old && (yield* allowed)) yield* fs.rename(temp, file);
@@ -106,7 +124,7 @@ export type TalkChatNotes = Effect.Success<typeof makeTalkChatNotes>;
 
 /** Who said what before a request, for the agent: dated, named, clipped. */
 export function conversationRows(
-  rows: ReadonlyArray<WhatsAppMessage & { readonly forwarded?: true }>,
+  rows: ReadonlyArray<WhatsAppMessage>,
   options: { readonly exclude: string; readonly scient: (text: string) => boolean },
 ) {
   const lines = rows

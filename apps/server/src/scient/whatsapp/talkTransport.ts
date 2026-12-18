@@ -23,7 +23,6 @@ import {
   readShownChat,
   readShownMessage,
   readMessageIds,
-  readConversation,
   readMessages,
   readOwnerMessageKeys,
   type WacliDoctor,
@@ -62,8 +61,6 @@ export interface TalkChanges {
 }
 
 export type TalkGroup = { readonly chat: string; readonly name: string };
-/** A message of a chat's history; `forwarded` marks words someone else wrote first. */
-export type ConversationMessage = WhatsAppMessage & { readonly forwarded?: true };
 
 export interface TalkMedia {
   readonly bytes: Uint8Array;
@@ -149,7 +146,7 @@ export interface WhatsAppTalkTransport {
     chat: string,
     before: number,
     limit: number,
-  ) => Effect.Effect<ReadonlyArray<ConversationMessage>, WhatsAppToolError>;
+  ) => Effect.Effect<ReadonlyArray<WhatsAppMessage>, WhatsAppToolError>;
   /** Groups where `person` wrote, most recent first: where the owner and they meet. */
   readonly groupsOf?: (
     person: string,
@@ -746,7 +743,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       // wacli compares whole seconds and excludes the bound, so ask up to the next second
       // and drop anything later: a message sent in the same second as the request stays.
       const second = Math.floor(before / 1000) * 1000;
-      const rows = readConversation(
+      const rows = readMessages(
         yield* readOk(
           [
             "messages",
@@ -758,9 +755,12 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           "messages list",
         ),
       );
-      return rows
-        .filter((m) => m.chatJid === chat && !(Date.parse(m.timestamp) >= second + 1000))
-        .toReversed();
+      return (
+        rows
+          // A row without a readable time can't be placed before the request.
+          .filter((m) => m.chatJid === chat && Date.parse(m.timestamp) < second + 1000)
+          .toReversed()
+      );
     }),
     groupsOf: Effect.fn("WhatsAppTalk.groupsOf")(function* (person: string) {
       if (!/^\d+@(?:s\.whatsapp\.net|lid)$/u.test(person)) return [];

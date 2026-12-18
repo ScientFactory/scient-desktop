@@ -136,6 +136,10 @@ const fixture = Effect.gen(function* () {
     cancels: true,
     /** Runs while the answer of this run is read. */
     onAnswer: undefined as { runId: string; effect: Effect.Effect<void> } | undefined,
+    /** Chat-read starts that fail; "after" fails once the message is in. */
+    failReads: 0,
+    failReadsAfter: false,
+    notesUnreadable: false,
     /** Runs while a chat's notes file is prepared. */
     onWrite: undefined as Effect.Effect<void> | undefined,
   };
@@ -204,6 +208,15 @@ const fixture = Effect.gen(function* () {
           else missing++;
         }
         if (data.failSend) return yield* new WhatsAppError({ message: "Unavailable" });
+        const failRead = text.startsWith("Background task") && data.failReads > 0;
+        if (failRead) data.failReads--;
+        if (failRead && !data.failReadsAfter)
+          return yield* new WhatsAppError({ message: "Unavailable" });
+        // Keyed: the same message is sent once, then found again.
+        if (calls.some((c) => c.key === key))
+          return failRead
+            ? yield* new WhatsAppError({ message: "Lost the reply" })
+            : RunId.make(key);
         calls.push({
           threadId: target.threadId,
           key,
@@ -213,6 +226,7 @@ const fixture = Effect.gen(function* () {
           ...(context ? { context } : {}),
         });
         if (data.dieAfterQueue) throw new Error("stopped after queue acceptance");
+        if (failRead) return yield* new WhatsAppError({ message: "Lost the reply" });
         return RunId.make(key);
       }),
     delegationStatus: () => Effect.succeed(new Map()),
@@ -369,7 +383,9 @@ const fixture = Effect.gen(function* () {
             chatNotes: {
               read: (_root: string, chat: string) => Effect.succeed(data.notes.get(chat)),
               hasAbout: (_root: string, chat: string) =>
-                Effect.succeed(data.notes.get(chat)?.includes("About this chat") ?? false),
+                data.notesUnreadable
+                  ? Effect.fail(new WhatsAppError({ message: "Unreadable" }))
+                  : Effect.succeed(data.notes.get(chat)?.includes("About this chat") ?? false),
               writeAbout: (
                 _root: string,
                 chat: string,
@@ -3351,6 +3367,63 @@ it.effect("tracks a chat read whose start was cut short, without starting it twi
     expect(new Set(briefs().map((c) => c.key)).size).toBe(1);
     expect(f.data.saved?.aboutWaiting).toEqual([]);
     expect(f.data.saved?.abouts).toMatchObject([{ runId: briefs()[0]!.key }]);
+  }),
+);
+
+it.effect("tries a failed chat read again and keeps its first start time", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    f.data.failReads = 1;
+    const bridge = yield* f.build();
+    const first = yield* Clock.currentTimeMillis;
+    f.add("@scient hello?", { chat: dm, id: "a1", at: first });
+    yield* bridge.tick;
+    expect(f.data.saved?.aboutWaiting).toMatchObject([{ chat: dm, tries: 1, at: first }]);
+    expect(f.data.saved?.aboutChats).toBeUndefined();
+    yield* TestClock.adjust("1 minute");
+    yield* bridge.tick;
+    expect(f.data.saved?.aboutWaiting).toEqual([]);
+    expect(f.data.saved?.aboutChats).toEqual([dm]);
+    expect(f.data.saved?.abouts).toMatchObject([{ chat: dm, at: first }]);
+  }),
+);
+
+it.effect("tracks a chat read that started although its start reported an error", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    f.data.failReads = 3;
+    f.data.failReadsAfter = true;
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    yield* bridge.tick;
+    expect(f.data.saved?.aboutWaiting).toMatchObject([{ tries: 2 }]);
+    yield* bridge.tick;
+    const briefs = f.calls.filter((c) => c.text.startsWith("Background task"));
+    expect(briefs).toHaveLength(1);
+    expect(f.data.saved?.aboutWaiting).toEqual([]);
+    expect(f.data.saved?.abouts).toMatchObject([{ chat: dm, runId: briefs[0]!.key }]);
+  }),
+);
+
+it.effect("waits for unreadable notes instead of reading the chat again", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.notesUnreadable = true;
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    const briefs = () => f.calls.filter((c) => c.text.startsWith("Background task"));
+    expect(briefs()).toHaveLength(0);
+    expect(f.data.saved?.aboutWaiting).toMatchObject([{ tries: 1 }]);
+    f.data.notesUnreadable = false;
+    yield* bridge.tick;
+    expect(briefs()).toHaveLength(1);
   }),
 );
 

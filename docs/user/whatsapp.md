@@ -2,7 +2,8 @@
 
 Link your WhatsApp account to Scient as a device so your agents can work with
 your messages. The link runs on the computer running the Scient environment you
-choose in **Tools on**.
+choose in **Tools on**. Agents see your chats as you do: deleted messages are left
+out, and forwarded messages are marked as forwarded.
 
 ## Link WhatsApp
 
@@ -129,8 +130,9 @@ treats them as background, never as requests, and marks forwarded messages so
 they aren't taken as yours. Deleted messages are left out. It can read further
 back when it needs to.
 
-Turning off messaging, **@scient anywhere** or **Chat memory** stops a chat
-reading that is still running, and its result isn't saved.
+Turning off messaging, **@scient anywhere** or **Chat memory** asks a chat
+reading that is still running to stop, and its result isn't saved. The reading
+stays visible as an "About …" conversation in the WhatsApp project.
 
 ### Daily review
 
