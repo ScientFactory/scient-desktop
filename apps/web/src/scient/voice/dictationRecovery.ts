@@ -1,0 +1,111 @@
+// SCIENT-OWNED: what a failed ChatGPT or Accounts dictation heard belongs to its draft, not to the
+// session or controller that recorded it. A Retry that reaches the draft supersedes it; any other end
+// (Dismiss, closing, a disabled editor, dictating elsewhere) puts the heard text in the draft as it
+// is: spelled, never cleaned up, never sent. Its audio is released the moment its fate is decided.
+
+import { resolveTranscriptCommit } from "@t3tools/client-runtime/voice-input";
+
+import type { VoiceInputTarget } from "../../speech/voiceInputSession";
+
+/** The draft a recovery lands in: the target that recorded it, or an editor showing that draft. */
+export type DictationRecoveryDraft = Pick<
+  VoiceInputTarget,
+  "ownerKey" | "readContext" | "readDraft" | "commitDraft" | "accepts"
+>;
+
+type Source = {
+  /** The spelled text the pieces transcribed so far. */
+  readonly heard: () => string;
+  /** Drops the audio kept for Retry. */
+  readonly release: () => void;
+};
+
+export class DictationRecovery {
+  readonly ownerKey: string;
+  readonly environmentId: string;
+  /** Until its fate is decided, the failed dictation's pieces. */
+  source: Source | null;
+  /** The text the draft still has to take once decided; empty when nothing is owed. */
+  text: string | null = null;
+
+  constructor(
+    /** The draft the dictation was for. */
+    readonly draft: DictationRecoveryDraft,
+    readonly locale: string,
+    source: Source,
+  ) {
+    this.ownerKey = draft.ownerKey;
+    this.environmentId = draft.readContext().environmentId;
+    this.source = source;
+  }
+
+  /** Its fate is not decided yet: its pieces may still be retried. */
+  get open(): boolean {
+    return this.source !== null;
+  }
+}
+
+/** Decided recoveries whose draft has not taken their text yet. */
+const owed = new Set<DictationRecovery>();
+const listeners = new Set<() => void>();
+
+/** Lands `recovery` in `draft` if it shows the original draft and can take text now. */
+function deliver(recovery: DictationRecovery, draft: DictationRecoveryDraft): boolean {
+  const text = recovery.text ?? "";
+  if (text.trim()) {
+    if (
+      draft.ownerKey !== recovery.ownerKey ||
+      draft.readContext().environmentId !== recovery.environmentId ||
+      draft.accepts?.() === false
+    )
+      return false;
+    const current = draft.readDraft();
+    if (!current) return false;
+    // Lands after the selection, so text the person selected is never replaced.
+    const at = {
+      ownerKey: recovery.ownerKey,
+      text: current.text,
+      selection: { start: current.selection.end, end: current.selection.end },
+    };
+    const result = resolveTranscriptCommit(at, at, text, recovery.locale);
+    if (result.kind === "commit") draft.commitDraft(result.text, result.selection);
+  }
+  recovery.text = "";
+  owed.delete(recovery);
+  return true;
+}
+
+/**
+ * Decides a failed dictation's fate once: `retried` when a Retry's transcript reached the draft,
+ * `kept` otherwise. Returns the heard text this call kept, if any. Calling it again only retries
+ * the delivery, so nothing is inserted twice.
+ */
+export function settleDictationRecovery(
+  recovery: DictationRecovery,
+  outcome: "retried" | "kept",
+): string | null {
+  let kept: string | null = null;
+  const source = recovery.source;
+  if (source) {
+    recovery.source = null;
+    kept = outcome === "kept" ? source.heard() : "";
+    recovery.text = kept;
+    source.release();
+  }
+  if (!deliver(recovery, recovery.draft) && !owed.has(recovery)) {
+    owed.add(recovery);
+    for (const listener of listeners) listener();
+  }
+  return kept?.trim() ? kept : null;
+}
+
+/** An editor that can take text collects what failed dictations kept for its draft. */
+export function deliverDictationRecoveries(draft: DictationRecoveryDraft): void {
+  for (const recovery of owed) deliver(recovery, draft);
+}
+
+/** Notifies when a recovery's text starts waiting for its draft. */
+export function subscribeDictationRecoveries(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}

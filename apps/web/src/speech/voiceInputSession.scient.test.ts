@@ -7,6 +7,8 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { deliverDictationRecoveries } from "../scient/voice/dictationRecovery";
+import type { createScientDictationPlatform } from "../scient/voice/scientDictationPlatform";
 import { VoiceInputSession, type VoiceInputTarget } from "./voiceInputSession";
 
 type Prepare = (
@@ -25,7 +27,17 @@ const capture = vi.hoisted(() => ({
   feed: null as ((pcm: Float32Array) => void) | null,
   microphoneOpened: 0,
 }));
-const engine = vi.hoisted(() => ({ sent: [] as string[], refuse: new Set<string>() }));
+const engine = vi.hoisted(() => ({
+  sent: [] as string[],
+  refuse: new Set<string>(),
+  /** Words whose request waits until it is aborted. */
+  hold: new Set<string>(),
+  held: Promise.withResolvers<void>(),
+}));
+const platforms = vi.hoisted(() => [] as ReturnType<typeof createScientDictationPlatform>[]);
+const cleanUp = vi.hoisted(() =>
+  vi.fn(async () => ({ kind: "corrected" as const, text: "PROVIDER REWRITE" })),
+);
 
 // Like T3's capture while it streams: no recording file, every chunk goes to the pieces.
 vi.mock("./browserPcmCapture", () => ({
@@ -65,21 +77,42 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
     _registry: unknown,
     _command: unknown,
     target: { readonly input: { readonly audioBase64: string } },
+    options?: { readonly signal?: AbortSignal },
   ) => {
     const seconds = (target.input.audioBase64.length * 0.75 - 44) / 48_000;
     const word = seconds < 5 ? "three" : seconds < 13.75 ? "one" : "two";
     engine.sent.push(word);
+    if (engine.hold.has(word)) {
+      engine.held.resolve();
+      await new Promise((_resolve, reject) =>
+        options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+          once: true,
+        }),
+      );
+    }
     return engine.refuse.has(word)
       ? AsyncResult.failure(Cause.fail(new DictationError({ reason: "rate-limited" })))
       : AsyncResult.success({ text: word });
   },
 }));
 
+// The real platform, kept to read the audio it still holds.
+vi.mock("../scient/voice/scientDictationPlatform", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../scient/voice/scientDictationPlatform")>();
+  return {
+    ...actual,
+    createScientDictationPlatform: (input: Parameters<typeof createScientDictationPlatform>[0]) => {
+      const platform = actual.createScientDictationPlatform(input);
+      platforms.push(platform);
+      return platform;
+    },
+  };
+});
 vi.mock("../scient/voice/microphoneAccess", () => ({
   requestDesktopMicrophonePermission: async () => ({ granted: true, canAskAgain: true }),
 }));
 vi.mock("../scient/voice/dictationSession", () => ({
-  cleanUpTranscript: vi.fn(),
+  cleanUpTranscript: cleanUp,
   readDictationVocabulary: async () => ({
     applySpelling: (text: string) => text,
     speechHints: [],
@@ -90,6 +123,7 @@ vi.mock("../scient/voice/dictationSession", () => ({
     observe() {}
     corrected() {}
     draftCommitted() {}
+    keptHeard() {}
   },
 }));
 vi.mock("./voiceConsent", () => ({
@@ -121,8 +155,10 @@ function speak() {
 
 const drafts = new Map<string, string>();
 let committed = Promise.withResolvers<void>();
+/** Like a disabled composer: it shows the draft but takes no text. */
+const disabled = new Set<string>();
 
-function target(ownerKey: string): VoiceInputTarget {
+function target(ownerKey: string, options: { readonly cleanup?: boolean } = {}): VoiceInputTarget {
   return {
     ownerKey,
     label: null,
@@ -133,16 +169,22 @@ function target(ownerKey: string): VoiceInputTarget {
       return text === undefined ? null : { text, selection: { start: 0, end: 0 } };
     },
     commitDraft: (text) => {
+      if (disabled.has(ownerKey)) return;
       drafts.set(ownerKey, text);
       committed.resolve();
     },
+    accepts: () => !disabled.has(ownerKey),
     readContext: () => ({
       environmentId: ENVIRONMENT,
       projectName: null,
       projectId: null,
       scient: null,
-      clientSettings: { ...DEFAULT_CLIENT_SETTINGS, speechLanguage: "en" },
-      cleanup: false,
+      clientSettings: {
+        ...DEFAULT_CLIENT_SETTINGS,
+        speechLanguage: "en",
+        voiceTranscriptCorrectionEnabled: options.cleanup === true,
+      },
+      cleanup: options.cleanup === true,
       cleanupPrepared: null,
       partialText: false,
     }),
@@ -173,11 +215,14 @@ function dictation(): VoiceInputSession {
   return session;
 }
 
-async function failedDictation(refused: string): Promise<VoiceInputSession> {
+async function failedDictation(
+  refused: string,
+  options: { readonly cleanup?: boolean } = {},
+): Promise<VoiceInputSession> {
   drafts.set("draft", "");
   engine.refuse.add(refused);
   const session = dictation();
-  await session.start(target("draft"));
+  await session.start(target("draft", options));
   expect(session.state.phase).toBe("recording");
   speak();
   await session.stop();
@@ -199,8 +244,13 @@ afterEach(() => {
     session.dispose();
   }
   drafts.clear();
+  disabled.clear();
+  platforms.length = 0;
+  cleanUp.mockClear();
   engine.sent = [];
   engine.refuse.clear();
+  engine.hold.clear();
+  engine.held = Promise.withResolvers<void>();
   capture.microphoneOpened = 0;
   committed = Promise.withResolvers<void>();
 });
@@ -261,4 +311,101 @@ describe("a dictation piece that fails", () => {
 
     expect(drafts.get("draft")).toBe("one two");
   });
+
+  it.each(["closed", "disposed"] as const)(
+    "keeps what was heard when a Retry is %s before it finishes",
+    async (ending) => {
+      const session = await failedDictation("three");
+      engine.hold.add("three");
+      const retry = session.start(target("draft"));
+      await engine.held.promise;
+      expect(session.state.phase).toBe("transcribing");
+
+      if (ending === "closed") session.cancel();
+      else session.dispose();
+      await retry;
+      await committed.promise;
+
+      expect(drafts.get("draft")).toBe("one two");
+      expect(count("three")).toBe(2);
+    },
+  );
+
+  it("Dismiss twice keeps what was heard once", async () => {
+    const session = await failedDictation("three");
+
+    session.cancel();
+    session.cancel();
+    await committed.promise;
+
+    expect(drafts.get("draft")).toBe("one two");
+    expect(session.state.phase).toBe("idle");
+    expect(engine.sent).toEqual(["one", "two", "three"]);
+  });
+
+  it("holds what was heard while the composer is disabled and adds it once it can take text", async () => {
+    const session = await failedDictation("three");
+    disabled.add("draft");
+
+    // A composer that turns disabled cancels the dictation, as useEnvironmentSpeechInput does.
+    session.cancel();
+    expect(session.state.phase).toBe("idle");
+    expect(drafts.get("draft")).toBe("");
+    deliverDictationRecoveries(target("draft"));
+    expect(drafts.get("draft")).toBe("");
+
+    disabled.delete("draft");
+    deliverDictationRecoveries(target("other"));
+    expect(drafts.get("draft")).toBe("");
+    deliverDictationRecoveries(target("draft"));
+    deliverDictationRecoveries(target("draft"));
+
+    expect(drafts.get("draft")).toBe("one two");
+    expect(engine.sent).toEqual(["one", "two", "three"]);
+  });
+
+  it("never sends incomplete text through the provider's clean-up", async () => {
+    const session = await failedDictation("three", { cleanup: true });
+
+    session.cancel();
+    await committed.promise;
+
+    expect(drafts.get("draft")).toBe("one two");
+    expect(cleanUp).not.toHaveBeenCalled();
+  });
+
+  it("cleans up a Retry's whole transcript, as any finished dictation", async () => {
+    const session = await failedDictation("three", { cleanup: true });
+
+    await session.start(target("draft", { cleanup: true }));
+
+    expect(drafts.get("draft")).toBe("PROVIDER REWRITE");
+    expect(cleanUp).toHaveBeenCalledWith("one two three", expect.anything(), expect.anything());
+  });
+
+  it.each(["dismissed", "disposed"] as const)(
+    "releases the audio kept for Retry once an early failure in a long recording is %s",
+    async (ending) => {
+      drafts.set("draft", "");
+      engine.refuse.add("one");
+      const session = dictation();
+      await session.start(target("draft"));
+      // The first piece fails for good; the recording goes on and its pieces wait for Retry.
+      for (let piece = 0; piece < 4; piece += 1) {
+        capture.feed!(tone(12));
+        capture.feed!(new Float32Array(RATE));
+      }
+      await session.stop();
+      expect(session.state.phase).toBe("error");
+      const platform = platforms[0]!;
+      // Four pieces of about 12.5 s at 16 kHz, four bytes a sample.
+      expect(platform.retainedAudioBytes).toBeGreaterThan(4 * 12 * RATE * 4);
+
+      if (ending === "dismissed") session.cancel();
+      else session.dispose();
+
+      expect(platform.retainedAudioBytes).toBe(0);
+      expect(platform.recovery()).toBeNull();
+    },
+  );
 });

@@ -42,6 +42,10 @@ import {
 // SCIENT-FORK:START — ChatGPT and Accounts engines, and the first-use ChatGPT offer.
 import { isScientDictationDestination } from "../scient/voice/dictationDestination";
 import { requestDictationOffer } from "../scient/voice/DictationOffer";
+import {
+  deliverDictationRecoveries,
+  subscribeDictationRecoveries,
+} from "../scient/voice/dictationRecovery";
 import { markDictationModelChosen } from "../scient/voice/dictationSettingsMigration";
 import {
   useScientDictationContext,
@@ -497,6 +501,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         latestRef.current.input.commitDraft(text, selection);
       },
       readContext: () => (live() ? readContext() : startContext),
+      // SCIENT-FORK:START
+      accepts: () =>
+        live()
+          ? !latestRef.current.input.disabled
+          : (persistent?.readStoredText() ?? null) !== null,
+      // SCIENT-FORK:END
     };
   });
 
@@ -505,6 +515,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (session?.ownerKey === input.ownerKey && voiceInputBlocksSubmission(session.state))
       session.adopt(createTarget());
   }, [session, input.ownerKey, createTarget]);
+  // SCIENT-FORK:START
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- text a failed dictation kept for this draft lands once its editor can take it
+  useEffect(() => {
+    if (input.disabled) return;
+    const deliver = () => deliverDictationRecoveries(createTarget());
+    deliver();
+    return subscribeDictationRecoveries(deliver);
+  }, [input.ownerKey, input.disabled, createTarget]);
+  // SCIENT-FORK:END
   // `modelId` is passed when setup has only just chosen the model and state has not caught up.
   const downloadSetupModel = useStableCallback(async (chosenModelId?: string) => {
     const modelId = chosenModelId ?? setupModelId;

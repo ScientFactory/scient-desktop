@@ -26,6 +26,9 @@ import {
   pendingCloudAudioChoice,
 } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
+// SCIENT-FORK:START
+import { DictationRecovery, settleDictationRecovery } from "../scient/voice/dictationRecovery";
+// SCIENT-FORK:END
 
 const mocks = vi.hoisted(() => ({
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
@@ -282,6 +285,9 @@ function Probe(props: {
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
+  // SCIENT-FORK:START
+  readonly disabled?: boolean;
+  // SCIENT-FORK:END
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -290,6 +296,9 @@ function Probe(props: {
     cleanup: props.cleanup,
     offerSetup: true,
     ownerKey: props.ownerKey ?? "draft",
+    // SCIENT-FORK:START
+    disabled: props.disabled,
+    // SCIENT-FORK:END
     acceptsAudio: props.acceptsAudio === true,
     attachAudio: mocks.committed,
     persistentDraft: props.persistent
@@ -847,3 +856,34 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     localStorage.removeItem(key);
   }
 });
+// SCIENT-FORK:START — a failed dictation's heard text waits for its disabled composer.
+it("adds what a failed dictation kept for this draft once its composer takes text again", async () => {
+  setup();
+  mocks.draft = "Before";
+  // The composer was disabled when the dictation was dismissed, so the text waits for it.
+  const recovery = new DictationRecovery(
+    {
+      ownerKey: "draft",
+      readContext: () => ({ environmentId: THREAD_ENV }) as never,
+      readDraft: () => null,
+      commitDraft: () => {},
+      accepts: () => false,
+    },
+    "en",
+    { heard: () => "one two", release: () => {} },
+  );
+  settleDictationRecovery(recovery, "kept");
+
+  await using screen = await render(<Probe disabled />);
+  await screen.rerender(<Probe ownerKey="another-draft" />);
+  expect(mocks.committed).not.toHaveBeenCalled();
+  await screen.rerender(<Probe />);
+  await screen.rerender(<Probe disabled />);
+  await screen.rerender(<Probe />);
+
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("Before one two", {
+    start: 14,
+    end: 14,
+  });
+});
+// SCIENT-FORK:END

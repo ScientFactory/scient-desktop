@@ -36,6 +36,7 @@ import {
   readDictationVocabulary,
   type ScientCleanup,
 } from "../scient/voice/dictationSession";
+import { settleDictationRecovery } from "../scient/voice/dictationRecovery";
 import { requestDesktopMicrophonePermission } from "../scient/voice/microphoneAccess";
 import { createScientDictationPlatform } from "../scient/voice/scientDictationPlatform";
 // SCIENT-FORK:END
@@ -96,6 +97,10 @@ export type VoiceInputTarget = {
   readonly readDraft: () => DraftInput | null;
   readonly commitDraft: (text: string, selection: DraftInput["selection"]) => void;
   readonly readContext: () => VoiceRecordingContext;
+  // SCIENT-FORK:START
+  /** False while the draft cannot take text: its editor is disabled, or neither shown nor stored. */
+  readonly accepts?: () => boolean;
+  // SCIENT-FORK:END
 };
 
 export type VoiceInputSessionSnapshot = {
@@ -173,7 +178,7 @@ export class VoiceInputSession {
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
   // SCIENT-FORK:START
   private readonly analytics: DictationAnalytics;
-  /** Holds a failed ChatGPT or Accounts dictation's pieces for Retry and its heard text for Dismiss. */
+  /** Holds a failed ChatGPT or Accounts dictation's pieces until its recovery is settled. */
   private readonly scientPlatform: ReturnType<typeof createScientDictationPlatform> | null;
   // SCIENT-FORK:END
 
@@ -286,6 +291,8 @@ export class VoiceInputSession {
           ...platformInput,
           destination: scient,
           getContext: () => this.target?.readContext().scient ?? null,
+          getDraft: () => this.target,
+          onKept: () => this.analytics.keptHeard(),
         })
       : null;
     const platform =
@@ -397,8 +404,12 @@ export class VoiceInputSession {
           this.pendingSubmission.text = text;
         }
       },
-      // SCIENT-FORK:START
-      onDraftCommitted: () => this.analytics.draftCommitted(),
+      // SCIENT-FORK:START — a Retry whose transcript reached the draft supersedes what was heard.
+      onDraftCommitted: () => {
+        this.analytics.draftCommitted();
+        const recovery = this.scientPlatform?.recovery();
+        if (recovery) settleDictationRecovery(recovery, "retried");
+      },
       // SCIENT-FORK:END
       onStateChange: (state) => {
         if (this.disposed) return;
@@ -472,10 +483,6 @@ export class VoiceInputSession {
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
-    // SCIENT-FORK:START — a failed dictation for another draft first leaves what it heard there.
-    const kept = this.target?.ownerKey === target.ownerKey ? null : this.keepHeard();
-    if (kept !== null) return kept.then(() => this.start(target, onSpeechStatus));
-    // SCIENT-FORK:END
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
@@ -521,9 +528,6 @@ export class VoiceInputSession {
 
   cancel(): void {
     this.pendingSubmission = null;
-    // SCIENT-FORK:START — dismissing a failed dictation keeps the text it already heard.
-    if (this.keepHeard() !== null) return;
-    // SCIENT-FORK:END
     this.controller.cancel();
   }
 
@@ -545,20 +549,10 @@ export class VoiceInputSession {
   dispose(): void {
     this.disposed = true;
     this.pendingSubmission = null;
-    // SCIENT-FORK:START — a failed dictation keeps what it heard even as its session goes.
-    if (this.keepHeard() === null) this.controller.dispose();
-    // SCIENT-FORK:END
+    this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
   }
-  // SCIENT-FORK:START
-  /** Puts what a failed dictation heard into its draft, sending nothing again; null if it heard none. */
-  private keepHeard(): Promise<void> | null {
-    if (this.controller.currentState.phase !== "error" || !this.target?.readDraft()) return null;
-    if (!this.scientPlatform?.keepHeard()) return null;
-    return this.controller.start();
-  }
-  // SCIENT-FORK:END
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {
     this.snapshot = snapshot;
@@ -633,8 +627,8 @@ function sameScientDestination(
     (a.kind === "engine" && b.kind === "engine" ? a.engineId === b.engineId : true)
   );
 }
-// SCIENT-FORK:END
 
+// SCIENT-FORK:END
 function findSession(key: SessionKey): VoiceInputSession | null {
   for (const session of sessions.keys()) if (sameKey(session, key)) return session;
   return null;
