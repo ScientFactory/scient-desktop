@@ -971,6 +971,30 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
   `credential.repair` `reconnect` with no `outcome`: whether it worked is that credential's
   `credential.restored`, sent once the provider shows the sign-in working again.
 
+## Breaks and recoveries
+
+Whatever drops and comes back reports both ends the same way: one break event per spell (repeated
+failures of the same spell add nothing), and one recovery event when it works again, with
+`sinceBrokeBucket` (the credential buckets: `under-5m` to `over-90d`) for how long it was broken.
+Spells are kept in memory, except credentials' (their ledger, above): a restart forgets an open
+spell, so its recovery is never reported.
+
+| What                               | Break                                                                       | Recovery                                                                                                        |
+| ---------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Sign-ins, keys, connector sign-ins | `credential.broke`                                                          | `credential.restored` (`sinceBrokeBucket`)                                                                      |
+| WhatsApp's background connection   | `feature.used` `whatsapp.connection_failed`                                 | `feature.used` `whatsapp.reconnected` (`sinceBrokeBucket`, from when the connection went down)                  |
+| An agent provider's readiness      | `provider.readiness.changed` to `warning` or `error`                        | `provider.readiness.changed` to `ready`, with `sinceBrokeBucket` from the first warning or error                |
+| A connector answering agents       | `extension.broke` (`failureClass`: `failed`, `lost`, `not_mcp`, `http` 5xx) | `extension.restored` (`sinceBrokeBucket`, `failedCallsBucket`)                                                  |
+| A LaTeX document building          | `scient.operation.failed` (`latex-build`)                                   | the next `scient.operation.completed` of that document: `recovered`, `sinceBrokeBucket`, `failedAttemptsBucket` |
+
+WhatsApp phone removal and restrictions end an outage with their own state, not a reconnect. A
+provider that is disabled or leaves the snapshot drops its spell. A connector's refused key or
+sign-in is a credential break; a busy connector, an expired session or a tool's own 4xx is not a
+connector break. Connector outage events name the connector only by its registry or catalog name
+(or the plugin it came from) and its hosted service's host, never a name the person chose. A
+LaTeX document is told apart by its local build key, which never leaves the computer; a cancelled
+build neither opens nor ends a spell.
+
 ## Whose failure, and what agents run outside Scient
 
 A failure count mixes Scient's bugs with ordinary bad code. Failed `scient.operation.*` events and
@@ -1407,7 +1431,7 @@ With product analytics enabled, opening WhatsApp settings records a
 `feature.viewed` event for `whatsapp.setup`. The server records `feature.used`
 with the prefix `whatsapp.` for link_started, linked, link_failed, connection_failed
 (once per connection outage, reset after reconnecting; phone removal and account
-restrictions are excluded), enabled (verified messaging setup), request (a new job
+restrictions are excluded), reconnected (the end of that outage, with `sinceBrokeBucket`), enabled (verified messaging setup), request (a new job
 accepted from a chat, including owner follow-ups), reply, reply_unconfirmed
 (delivery uncertain) and reply_failed (definite send failure or answer retrieval
 exhausted). Chat activity uses direct or group only. Reply duration runs from

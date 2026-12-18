@@ -26,6 +26,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
+import { disabledAnalyticsService } from "../../telemetry/ScientAnalytics.ts";
 import { WacliInstall } from "./WacliInstall.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
 import * as WhatsAppServiceLive from "./WhatsAppServiceLive.ts";
@@ -164,6 +166,8 @@ const withService = <A, E>(
     /** A previous unlink could not delete the store. */
     readonly unlinkPending?: boolean;
     readonly onSpawn?: (command: ChildProcess.Command) => Effect.Effect<unknown>;
+    /** Receives what the service records. */
+    readonly analytics?: (properties: Readonly<Record<string, unknown>>) => Effect.Effect<void>;
   },
   body: (input: {
     readonly fake: FakeWacli;
@@ -213,9 +217,24 @@ const withService = <A, E>(
     if (options.unlinkPending === true) {
       NodeFS.writeFileSync(NodePath.join(stateDir, "whatsapp", "unlink-pending"), "");
     }
-    const serviceLayer = options.onSpawn
+    const spawningLayer = options.onSpawn
       ? WhatsAppServiceLive.layer.pipe(Layer.provide(spawnerReporting(options.onSpawn)))
       : WhatsAppServiceLive.layer;
+    const recorded = options.analytics;
+    const serviceLayer =
+      recorded === undefined
+        ? spawningLayer
+        : spawningLayer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                AnalyticsService,
+                AnalyticsService.of({
+                  ...disabledAnalyticsService,
+                  record: (_event, properties) => Effect.as(recorded(properties ?? {}), true),
+                }),
+              ),
+            ),
+          );
     const layer = serviceLayer.pipe(
       Layer.provide(
         Layer.succeed(WacliInstall, { supported: true, executable: Effect.succeed(fake.script) }),
@@ -396,6 +415,47 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
         }),
     ),
   );
+
+  it.effect("reports the end of a connection outage with how long it lasted", () => {
+    const analytics: Array<Readonly<Record<string, unknown>>> = [];
+    const failed = Deferred.makeUnsafe<void>();
+    const record = (properties: Readonly<Record<string, unknown>>) =>
+      Effect.sync(() => analytics.push(properties)).pipe(
+        Effect.andThen(
+          properties.feature === "whatsapp.connection_failed"
+            ? Deferred.succeed(failed, undefined)
+            : Effect.void,
+        ),
+      );
+    return withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        // The first connection drops out; the next one comes back an hour later.
+        "sync.stderr": event("connected"),
+        "sync.exit": "1",
+        "sync2.stderr": event("connected", {}, 3_700_000),
+        "sync2.hold": "",
+      },
+      { linkedStore: true, analytics: record },
+      () =>
+        Effect.gen(function* () {
+          // The dropped connection is reported once its process ends; then the retry waits out
+          // its backoff, which only the test clock moves.
+          yield* Deferred.await(failed);
+          yield* TestClock.adjust(Duration.seconds(2));
+          yield* statusWhere(
+            (state) =>
+              state._tag === "Linked" &&
+              state.connection === "connected" &&
+              state.lastActivityAt === 3_700_000,
+          );
+          const features = analytics.map((properties) => properties.feature);
+          expect(features).toEqual(["whatsapp.connection_failed", "whatsapp.reconnected"]);
+          expect(analytics[1]).toMatchObject({ feature: "whatsapp.reconnected" });
+          expect(analytics[1]?.sinceBrokeMs).toBeGreaterThan(3_600_000);
+        }),
+    );
+  });
 
   it.effect("an unlink that couldn't delete the store isn't resumed after a restart", () =>
     withService(

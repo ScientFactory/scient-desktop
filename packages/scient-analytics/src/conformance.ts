@@ -1032,6 +1032,34 @@ export function buildAnalyticsConformanceFixture() {
     }),
   );
   cases.push(
+    fixtureCase("outage", "extension.broke", {
+      owner: "scient",
+      extensionKind: "connector",
+      connector: "io.github.example/papers",
+      connectorSource: "registry",
+      site: "papers.example.org",
+      failureClass: "http",
+      httpStatus: 503,
+    }),
+    fixtureCase("outage", "extension.restored", {
+      owner: "scient",
+      extensionKind: "connector",
+      connectorSource: "local",
+      localKind: "package",
+      sinceBrokeMs: 900_000,
+      failedCalls: 4,
+    }),
+    fixtureCase("hostile", "extension.broke", {
+      ...privateProperties,
+      connector: "My private lab server",
+      connectorSource: "PRIVATE-CONTENT",
+      site: "https://example.invalid/PRIVATE-CONTENT",
+      plugin: "/private/fixture",
+      failureClass: "PRIVATE CONTENT",
+      httpStatus: 9_999,
+    }),
+  );
+  cases.push(
     fixtureCase("card-answer", "mcp.tool.invoked", {
       tool: "scient_account_add",
       callerProvider: "codex",

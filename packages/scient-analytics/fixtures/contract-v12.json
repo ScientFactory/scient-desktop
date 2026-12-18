@@ -2358,6 +2358,65 @@
       }
     },
     {
+      "case": "extension.broke:fallbacks",
+      "name": "extension.broke",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "unknown",
+        "failureClass": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.broke:representative",
+      "name": "extension.broke",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "unknown",
+        "failureClass": "unknown",
+        "httpStatus": 400,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.restored:fallbacks",
+      "name": "extension.restored",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.restored:representative",
+      "name": "extension.restored",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "credential.broke:fallbacks",
       "name": "credential.broke",
       "privacyLevel": "essential",
@@ -4744,6 +4803,56 @@
         "actActions": ["click"],
         "actActionCalls": [1],
         "errorCodes": ["timeout"],
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.broke:outage",
+      "name": "extension.broke",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "registry",
+        "connector": "io.github.example/papers",
+        "site": "papers.example.org",
+        "failureClass": "http",
+        "httpStatus": 503,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.restored:outage",
+      "name": "extension.restored",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "local",
+        "localKind": "package",
+        "sinceBrokeBucket": "5-30m",
+        "failedCallsBucket": "4-10",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.broke:hostile",
+      "name": "extension.broke",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "unknown",
+        "failureClass": "unknown",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

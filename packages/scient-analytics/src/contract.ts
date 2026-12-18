@@ -103,6 +103,8 @@ export const ANALYTICS_EVENT_NAMES = [
   "browser.site.viewed",
   "browser.turn.summary",
   "mcp.turn.summary",
+  "extension.broke",
+  "extension.restored",
   "credential.broke",
   "credential.restored",
   "credential.inventory",
@@ -1429,6 +1431,53 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
   };
 }
 
+/** A completion after failures of the same document: how long it was broken and how many tries. */
+function operationRecovery(name: string, input: Readonly<Record<string, unknown>>) {
+  const recovery = {
+    ...optionalProperties(input, { recovered: "boolean" }),
+    ...optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket),
+    ...whenPresent(input, "failedAttempts", (value) => ({
+      failedAttemptsBucket: countBucket(value),
+    })),
+  };
+  return name === "scient.operation.completed" ? recovery : {};
+}
+
+const CONNECTOR_SOURCES = ["registry", "catalog", "url", "plugin", "local"];
+const CONNECTOR_OUTAGE_CLASSES = ["failed", "lost", "not_mcp", "http"];
+
+/**
+ * A connector that stopped answering agents' calls, or answers again: its public registry or
+ * catalog name and its service's host only, never a name the person chose.
+ */
+function connectorOutageProperties(name: string, input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const connector = property(input, "connector");
+  const plugin = property(input, "plugin");
+  return {
+    owner: "scient",
+    extensionKind: "connector",
+    connectorSource: closedCategory(property(input, "connectorSource"), CONNECTOR_SOURCES),
+    ...(typeof connector === "string" && CONNECTOR_NAME_PATTERN.test(connector)
+      ? { connector }
+      : {}),
+    ...(isIdentifier(plugin) ? { plugin } : {}),
+    ...siteProperty(input),
+    ...optionalProperties(input, { localKind: "identifier" }),
+    ...(name === "extension.broke"
+      ? {
+          failureClass: closedCategory(property(input, "failureClass"), CONNECTOR_OUTAGE_CLASSES),
+          ...httpStatusProperty(input),
+        }
+      : {
+          ...optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket),
+          ...whenPresent(input, "failedCalls", (value) => ({
+            failedCallsBucket: countBucket(value),
+          })),
+        }),
+  };
+}
+
 /** Tools a turn summary lists by name, most called first; the rest are summed in `otherTool*`. */
 const MAX_TOOL_SUMMARY_ITEMS = 32;
 
@@ -2293,6 +2342,8 @@ function normalizeEvent(
         ...whenPresent(input, "checkFailure", (value) => ({
           checkFailure: normalizedEnum(value, STATUS_CHECK_FAILURES),
         })),
+        // Back to ready: how long it had been in warning or error.
+        ...optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket),
       });
     case "provider.runtime.source.changed":
       return event(name, "product", "core", {
@@ -2375,6 +2426,8 @@ function normalizeEvent(
             entry: COMPUTE_ENTRIES,
             runtimeSource: COMPUTE_RUNTIME_SOURCES,
           }),
+          // A completion after failures of the same document: how long and how many tries.
+          ...operationRecovery(name, input),
         },
       );
     case "provider.commands.observed":
@@ -2494,6 +2547,8 @@ function normalizeEvent(
         ...optionalProperties(input, { variant: "identifier" }),
         // Accounts' and the browser's sign-in events name a site, as credential events do.
         ...siteProperty(input),
+        // A recovery (such as `whatsapp.reconnected`) says how long the thing had been broken.
+        ...optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket),
       });
     case "mcp.tool.invoked":
       return event(name, "product", "summary", {
@@ -2906,6 +2961,9 @@ function normalizeEvent(
       return event(name, "product", "core", browserTurnSummaryProperties(input));
     case "mcp.turn.summary":
       return event(name, "product", "core", toolTurnSummaryProperties(input));
+    case "extension.broke":
+    case "extension.restored":
+      return event(name, "product", "core", connectorOutageProperties(name, input));
     default:
       // Like T3, an event without a Scient normalizer is still sent; its properties pass through.
       return event(name, "product", "core", {});

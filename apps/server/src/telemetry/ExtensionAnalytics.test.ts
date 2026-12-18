@@ -9,6 +9,7 @@ import {
   connectorCredentialChanges,
   connectorFacts,
   createConnectorCredentialCauses,
+  createConnectorOutages,
   createProviderExtensionAnalyticsMapper,
   pluginFacts,
 } from "./ExtensionAnalytics.ts";
@@ -195,5 +196,66 @@ describe("pluginFacts", () => {
     });
     expect(pluginFacts("scient.zotero")).toEqual({ plugin: "scient.zotero" });
     expect(pluginFacts(undefined)).toEqual({});
+  });
+});
+
+describe("createConnectorOutages", () => {
+  const registry = record({
+    serverName: "my-private-lab-server",
+    displayName: "My private lab",
+    url: "https://papers.example.org/mcp?token=secret",
+    source: { type: "registry", name: "io.github.example/papers", version: "1.0.0" },
+  });
+
+  it("reports one break per spell and its end with how long it lasted", () => {
+    const outages = createConnectorOutages();
+    expect(outages.toolCall(registry, "ok", {}, 0)).toEqual([]);
+    expect(outages.toolCall(registry, "error", { failureClass: "failed" }, 1_000)).toEqual([
+      {
+        name: "extension.broke",
+        properties: {
+          owner: "scient",
+          extensionKind: "connector",
+          connector: "io.github.example/papers",
+          connectorSource: "registry",
+          site: "papers.example.org",
+          failureClass: "failed",
+        },
+      },
+    ]);
+    expect(
+      outages.toolCall(registry, "error", { failureClass: "http", httpStatus: 502 }, 2_000),
+    ).toEqual([]);
+    expect(outages.toolCall(registry, "ok", {}, 61_000)).toMatchObject([
+      { name: "extension.restored", properties: { sinceBrokeMs: 60_000, failedCalls: 2 } },
+    ]);
+    expect(outages.toolCall(registry, "ok", {}, 62_000)).toEqual([]);
+    expect(
+      JSON.stringify(outages.toolCall(registry, "error", { failureClass: "lost" }, 0)),
+    ).not.toMatch(/private|secret|token/u);
+  });
+
+  it("does not count a refused key, a busy connector or a tool's own client error as a break", () => {
+    const outages = createConnectorOutages();
+    for (const detail of [
+      { failureClass: "rejected" },
+      { failureClass: "busy" },
+      { failureClass: "session_gone" },
+      { failureClass: "http", httpStatus: 404 },
+    ])
+      expect(outages.toolCall(registry, "error", detail, 0)).toEqual([]);
+    expect(outages.toolCall(registry, "denied", { failureClass: "needs-auth" }, 0)).toEqual([]);
+  });
+
+  it("leaves out a name the person chose", () => {
+    const outages = createConnectorOutages();
+    const [broke] = outages.toolCall(
+      record({ source: { type: "url" }, serverName: "my-private-lab-server" }),
+      "error",
+      { failureClass: "not_mcp" },
+      0,
+    );
+    expect(broke?.properties).not.toHaveProperty("connector");
+    expect(JSON.stringify(broke)).not.toContain("private");
   });
 });

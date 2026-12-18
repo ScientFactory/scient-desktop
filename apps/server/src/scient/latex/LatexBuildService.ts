@@ -754,6 +754,8 @@ export const make = Effect.gen(function* () {
           status,
           startedAt: entry.startedAtEpochMs,
           finishedAt: finishedAtEpochMs,
+          // A document that builds again after failing reports its recovery.
+          subject: key,
           ...(status === "failed" && entry.failureClass != null
             ? { failureClass: entry.failureClass }
             : {}),

@@ -247,6 +247,8 @@ export function createProviderLifecycleAnalyticsMapper() {
   >();
   // Instances seen signed in this server run, the provider status cache's first snapshot included.
   const signedIn = new Set<string>();
+  // Since when each instance has been in warning or error, so a recovery says how long it lasted.
+  const brokenSince = new Map<string, number>();
   let initialized = false;
 
   /**
@@ -256,6 +258,8 @@ export function createProviderLifecycleAnalyticsMapper() {
   const observe = (
     providers: ReadonlyArray<ServerProvider>,
     signedInBefore: ReadonlySet<string> = new Set(),
+    /** The observation time; without it, breaks are not timed. */
+    now?: number,
   ): ReadonlyArray<Event> => {
     const events: Event[] = [];
     const present = new Set<string>();
@@ -326,6 +330,13 @@ export function createProviderLifecycleAnalyticsMapper() {
           },
         });
       }
+      // A break starts at the first observed warning or error and ends when the instance is ready
+      // again; disabling it or leaving the snapshot drops it unreported.
+      const broken = next.state === "error" || next.state === "warning";
+      const since = brokenSince.get(id);
+      if (!next.readinessKnown || next.state === "disabled") brokenSince.delete(id);
+      else if (broken && since === undefined && now !== undefined) brokenSince.set(id, now);
+      else if (next.state === "ready") brokenSince.delete(id);
       if (before) {
         if (before.readinessKnown && next.readinessKnown && before.state !== next.state)
           events.push({
@@ -335,6 +346,9 @@ export function createProviderLifecycleAnalyticsMapper() {
               from: before.state,
               to: next.state,
               ...failure,
+              ...(next.state === "ready" && since !== undefined && now !== undefined
+                ? { sinceBrokeMs: Math.max(0, now - since) }
+                : {}),
             },
           });
         if (before.source !== next.source)
@@ -375,6 +389,7 @@ export function createProviderLifecycleAnalyticsMapper() {
         previous.delete(key);
         observedStarts.delete(key);
         signedIn.delete(key);
+        brokenSince.delete(key);
       }
     initialized = true;
     return events;
@@ -387,6 +402,7 @@ export function createProviderLifecycleAnalyticsMapper() {
       previousInstallations.clear();
       observedStarts.clear();
       signedIn.clear();
+      brokenSince.clear();
       initialized = false;
     },
   };

@@ -164,6 +164,34 @@ describe("Provider lifecycle analytics", () => {
   });
 });
 
+describe("Provider readiness recoveries", () => {
+  it("says how long a provider was broken when it is ready again", () => {
+    const mapper = createProviderLifecycleAnalyticsMapper();
+    const at = (status: ServerProvider["status"]) => ({ ...provider(), status });
+    const minute = 60_000;
+    mapper.observe([at("ready")], new Set(), 0);
+    expect(mapper.observe([at("error")], new Set(), minute)).toEqual([
+      {
+        name: "provider.readiness.changed",
+        properties: { provider: "droid", from: "ready", to: "error" },
+      },
+    ]);
+    // Still broken, only differently: the break began at the error.
+    mapper.observe([at("warning")], new Set(), 10 * minute);
+    expect(mapper.observe([at("ready")], new Set(), 46 * minute)).toEqual([
+      {
+        name: "provider.readiness.changed",
+        properties: { provider: "droid", from: "warning", to: "ready", sinceBrokeMs: 45 * minute },
+      },
+    ]);
+    // A ready provider that becomes ready again after a disable has no break to report.
+    mapper.observe([at("error")], new Set(), 50 * minute);
+    mapper.observe([at("disabled")], new Set(), 51 * minute);
+    const [again] = mapper.observe([at("ready")], new Set(), 52 * minute);
+    expect(again?.properties).not.toHaveProperty("sinceBrokeMs");
+  });
+});
+
 type SignInOperation = NonNullable<NonNullable<ServerProvider["connection"]>["operation"]>;
 
 function signingIn(

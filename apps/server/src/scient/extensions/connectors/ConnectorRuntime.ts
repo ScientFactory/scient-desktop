@@ -170,6 +170,7 @@ import {
   createConnectorCredentialCauses,
   connectorFacts,
   connectorInventoryEvents,
+  createConnectorOutages,
   holdsCredential,
   type ExtensionEvent,
 } from "../../../telemetry/ExtensionAnalytics.ts";
@@ -822,6 +823,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     yield* Effect.serviceOption(CredentialAnalytics),
   );
   const credentialCauses = createConnectorCredentialCauses();
+  /** When each connector stops answering agents' calls, and when it answers again. */
+  const outages = createConnectorOutages();
   /** Names why a connector loses its sign-in or key, around the status write that says so. */
   const brokenBy = (
     connectorId: string,
@@ -3922,7 +3925,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                   ...detail,
                 },
               },
-            ])
+            ]).pipe(
+              Effect.andThen(Clock.currentTimeMillis),
+              Effect.flatMap((at) =>
+                recordExtensionEvents(outages.toolCall(record, outcome, detail, at)),
+              ),
+            )
           : Effect.void;
       const usable =
         record !== undefined &&

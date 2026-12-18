@@ -262,6 +262,88 @@ export function createConnectorCredentialCauses() {
   };
 }
 
+/** Tool-call failures that mean the connector itself stopped working, not the call or a key. */
+const UNREACHABLE_CLASSES: ReadonlySet<string> = new Set(["failed", "lost", "not_mcp"]);
+const MAX_BROKEN_CONNECTORS = 500;
+
+/**
+ * A connector's public identity for its outage events: its registry or catalog name, or the plugin
+ * it came from, and a hosted service's host. A name the person chose is left out.
+ */
+function connectorPublicFacts(record: Pick<ConnectorRecord, "url" | "source" | "local">): Facts {
+  const { source } = record;
+  const connector =
+    source.type === "registry" || source.type === "catalog"
+      ? source.name
+      : source.type === "local"
+        ? source.registry?.name
+        : undefined;
+  return defined({
+    owner: "scient",
+    extensionKind: "connector",
+    connector: label(connector),
+    connectorSource: source.type,
+    site: record.local === undefined ? extensionHost(record.url) : undefined,
+    localKind: record.local?.kind,
+    ...(source.type === "plugin" ? { plugin: label(source.pluginId) } : {}),
+  });
+}
+
+/**
+ * A connector that stops answering agents' calls (unreachable, gone, not MCP, 5xx): one
+ * `extension.broke`, then `extension.restored` at the next answered call. Refused keys are
+ * credential breaks; busy connectors and expired sessions are not breaks. Memory only.
+ */
+export function createConnectorOutages() {
+  const broken = new Map<string, { readonly since: number; failedCalls: number }>();
+  return {
+    clear: () => broken.clear(),
+    toolCall(
+      record: Pick<ConnectorRecord, "connectorId" | "url" | "source" | "local">,
+      outcome: "ok" | "error" | "denied",
+      detail: { readonly failureClass?: string; readonly httpStatus?: number },
+      now: number,
+    ): ReadonlyArray<ExtensionEvent> {
+      const open = broken.get(record.connectorId);
+      if (outcome === "ok") {
+        if (open === undefined) return [];
+        broken.delete(record.connectorId);
+        return [
+          {
+            name: "extension.restored",
+            properties: {
+              ...connectorPublicFacts(record),
+              sinceBrokeMs: Math.max(0, now - open.since),
+              failedCalls: open.failedCalls,
+            },
+          },
+        ];
+      }
+      const unreachable =
+        outcome === "error" &&
+        (UNREACHABLE_CLASSES.has(detail.failureClass ?? "") ||
+          (detail.failureClass === "http" && (detail.httpStatus ?? 0) >= 500));
+      if (!unreachable) return [];
+      if (open !== undefined) {
+        open.failedCalls += 1;
+        return [];
+      }
+      if (broken.size >= MAX_BROKEN_CONNECTORS) return [];
+      broken.set(record.connectorId, { since: now, failedCalls: 1 });
+      return [
+        {
+          name: "extension.broke",
+          properties: defined({
+            ...connectorPublicFacts(record),
+            failureClass: detail.failureClass,
+            httpStatus: detail.httpStatus,
+          }),
+        },
+      ];
+    },
+  };
+}
+
 /**
  * Each agent's own plugins and MCP servers, as the agent reports them: once per run for each
  * state, so a server that becomes signed in reports again.
