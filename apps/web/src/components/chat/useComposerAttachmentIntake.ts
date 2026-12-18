@@ -386,8 +386,6 @@ export function useComposerAttachmentIntake(input: {
       images: ComposerImageAttachment[];
     } | null = null;
     let stagedCount = 0;
-    // SCIENT-FORK: claims the draft from the batch's commit until its late files have landed.
-    let claimedDraft = false;
     const stageAttachments = async () => {
       const staged = await stageComposerAttachmentBatch({
         resize: readResizeImageAttachments(),
@@ -470,23 +468,6 @@ export function useComposerAttachmentIntake(input: {
               });
             }
           }
-          // SCIENT-FORK:START — local paths and the read of a file matching one the draft now holds
-          // finish after this commit, and the images joining the draft below release a send held
-          // for them. Claim the draft first, as T3 does, so that send is refused instead of
-          // leaving those files out. Only the draft as committed shows which files will be read.
-          const draftFileIds = new Set(
-            getComposerDraft(attachmentDraftTarget)?.files.map((file) => file.id),
-          );
-          if (
-            !claimedDraft &&
-            ((localPathFallbacks.length > 0 && insertLocalFileFallbackPaths !== undefined) ||
-              (!questionAttachmentTarget &&
-                acceptedFiles.some((file) => !draftFileIds.has(file.id))))
-          ) {
-            claimedDraft = true;
-            pendingDraftWork.begin(attachmentTargetKey);
-          }
-          // SCIENT-FORK:END
           const nextImages: ComposerImageAttachment[] = images.map(({ id, file }) => ({
             type: "image",
             id,
@@ -671,10 +652,17 @@ export function useComposerAttachmentIntake(input: {
       }
       return { inserted, staged: stagedCount };
     };
+    // SCIENT-FORK:START — as in T3, a batch with files or local paths holds the draft as pending
+    // work from its start: a file matching a held one is read and paths are converted after the
+    // batch commits, so a send meanwhile is refused rather than going without them. An
+    // image-only batch only holds a send until its images are ready.
+    const claimsDraft = acceptedFiles.length > 0 || localPathFallbacks.length > 0;
+    if (claimsDraft) pendingDraftWork.begin(attachmentTargetKey);
+    // SCIENT-FORK:END
     return await stageAttachments().finally(() => {
       pendingInsertion?.dispose();
       releasePreparingImages(true);
-      if (claimedDraft) pendingDraftWork.end(attachmentTargetKey);
+      if (claimsDraft) pendingDraftWork.end(attachmentTargetKey);
     });
   };
 
