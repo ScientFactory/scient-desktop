@@ -408,4 +408,28 @@ describe("a dictation piece that fails", () => {
       expect(platform.recovery()).toBeNull();
     },
   );
+
+  it.each(["closed", "disposed"] as const)(
+    "releases the audio of a recording %s while its pieces are still being sent",
+    async (ending) => {
+      drafts.set("draft", "");
+      engine.hold.add("one");
+      const session = dictation();
+      await session.start(target("draft"));
+      for (let piece = 0; piece < 4; piece += 1) {
+        capture.feed!(tone(12));
+        capture.feed!(new Float32Array(RATE));
+      }
+      await engine.held.promise;
+      const platform = platforms[0]!;
+      // Four pieces of about 12.5 s at 16 kHz, four bytes a sample, none transcribed yet.
+      expect(platform.retainedAudioBytes).toBeGreaterThan(4 * 12 * RATE * 4);
+
+      if (ending === "closed") session.cancel();
+      else session.dispose();
+
+      await vi.waitFor(() => expect(platform.retainedAudioBytes).toBe(0));
+      expect(drafts.get("draft")).toBe("");
+    },
+  );
 });

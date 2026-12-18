@@ -104,8 +104,11 @@ export function createScientDictationPlatform(input: {
   const dictations = new Map<string, Dictation>();
   const recordings = new WeakMap<AbortSignal, string>();
   let count = 0;
-  let current: { readonly uri: string; readonly prepared: PreparedVoiceTranscription } | null =
-    null;
+  let current: {
+    readonly uri: string;
+    readonly prepared: PreparedVoiceTranscription;
+    readonly signal: AbortSignal;
+  } | null = null;
   let stopped: string | null = null;
 
   /** Drops a recording's audio and every reference to it; a failed one first keeps what it heard. */
@@ -239,7 +242,12 @@ export function createScientDictationPlatform(input: {
 
   return {
     recorder,
-    cancelRecording: capture.cancelRecording,
+    cancelRecording: () => {
+      capture.cancelRecording();
+      // T3 collects the URIs to delete before Stop names a streamed recording, so one discarded
+      // while recording is released here, unless it failed and waits for Retry.
+      if (current?.signal.aborted && !dictations.get(current.uri)?.recovery) forget(current.uri);
+    },
     deleteRecording: (uri: string) => {
       forget(uri);
       if (!uri.startsWith(STREAMED_RECORDING)) capture.deleteRecording(uri);
@@ -252,7 +260,7 @@ export function createScientDictationPlatform(input: {
         const uri = `${STREAMED_RECORDING}${(count += 1)}`;
         recordings.set(options.signal, uri);
         const prepared = await capture.transcriber.prepare(options);
-        current = { uri, prepared };
+        current = { uri, prepared, signal: options.signal };
         return {
           get locale() {
             return prepared.locale;
