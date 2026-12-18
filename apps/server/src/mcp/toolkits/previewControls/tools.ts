@@ -45,8 +45,7 @@ const PreviewListTool = Tool.make("scient_preview_list", {
 const PreviewCloseTool = Tool.make("scient_preview_close", {
   ...shared,
   // SCIENT-FORK:START — any of the thread's tabs, not only the caller's.
-  description:
-    "Close one of this thread's browser tabs when done or when the person asks. Borrowed Chrome tabs stay open and are released.",
+  description: "Close a tab when done or asked. Borrowed Chrome tabs stay open and are released.",
   // SCIENT-FORK:END
   parameters: Schema.Struct({ tabId: PreviewTabId }),
   success: Schema.Struct({}),
