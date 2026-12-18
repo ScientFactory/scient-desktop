@@ -269,7 +269,12 @@ it("shows live captions, pauses the lesson while you talk, and opens the lesson 
     );
     expect(mocks.command).toHaveBeenCalledWith("capture-finish", "/class", {
       id: expect.any(String),
-      lesson: { language: "en", sessionType: "lecture" },
+      // Not renamed: it keeps the name its page showed.
+      lesson: {
+        language: "en",
+        sessionType: "lecture",
+        title: expect.stringMatching(/^Recording /),
+      },
     });
     expect(mocks.command).toHaveBeenCalledWith("capture-start", "/class", {
       id: expect.any(String),
@@ -278,6 +283,29 @@ it("shows live captions, pauses the lesson while you talk, and opens the lesson 
     });
   } finally {
     vi.unstubAllGlobals();
+    await context.close();
+  }
+});
+
+it("says when the project can't take the recording, not that the microphone failed", async () => {
+  vi.stubGlobal("MediaRecorder", Recorder);
+  const context = new AudioContext();
+  mocks.microphone.mockResolvedValue(context.createMediaStreamDestination().stream);
+  mocks.command.mockImplementation(async (action: string) => {
+    if (action === "capture-start") throw new Error("Project folder is missing (404)");
+    return { captured: true };
+  });
+  await using screen = await render(<Window />);
+  try {
+    await screen.getByRole("button", { name: "Record", exact: true }).click();
+    await expect
+      .element(page.getByRole("status").filter({ hasText: /Could not record in Quantum course/ }))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect.element(page.getByText("Could not open the microphone.")).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+    await act(() => useCaptureUi.setState({ onPage: false, error: undefined }));
     await context.close();
   }
 });

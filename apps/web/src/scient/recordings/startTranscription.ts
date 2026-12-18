@@ -7,6 +7,9 @@ import { dictationRecordingEngine } from "./recordingCaptureStore";
 
 export type StartOutcome = "started" | "queued" | "no-engine";
 
+/** Recordings saved on Stop with no engine ready: their page opens on the engine choice. */
+export const awaitingEngine = new Set<string>();
+
 /**
  * Transcribes recordings of one project with the saved settings. When none was chosen the server
  * tries the dictation engine, a ready local model and a signed-in ChatGPT; "no-engine" means

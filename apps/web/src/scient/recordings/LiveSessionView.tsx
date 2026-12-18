@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
+import { useProjects } from "../../state/entities";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { MicrophoneHelp } from "../permissions/PermissionHelp";
 import { InlineTitle } from "./InlineTitle";
@@ -33,6 +35,10 @@ export function LiveSessionView() {
   const state = useCaptureUi();
   const { status, controls } = state;
   const capturing = isCapturing(status);
+  const environmentId = usePrimaryEnvironmentId();
+  const projects = useProjects()
+    .filter((project) => !project.isScratch && project.environmentId === environmentId)
+    .map((project) => ({ value: project.id, label: project.title }));
   const readable = gt`Recording ${{
     time: new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(state.startedAt),
   }}`;
@@ -61,12 +67,22 @@ export function LiveSessionView() {
               onCommit={(title) => useCaptureUi.setState({ title })}
             />
           </h1>
-          <p className="truncate text-xs text-muted-foreground">
-            {[
-              state.projectTitle,
-              new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(state.startedAt),
-            ].join(" · ")}
-          </p>
+          {capturing || projects.length < 2 ? (
+            <p className="truncate text-xs text-muted-foreground">
+              {[
+                state.projectTitle,
+                new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(state.startedAt),
+              ].join(" · ")}
+            </p>
+          ) : (
+            // Nothing is saved yet: choosing another project records there.
+            <RecordingSelect
+              label={gt`Project`}
+              options={projects}
+              value={state.projectId}
+              onChange={(projectId) => controls?.start(projectId)}
+            />
+          )}
         </div>
         <RecordingSelect
           label={gt`Session type`}
@@ -177,6 +193,8 @@ export function LiveSessionView() {
                 gt`Could not save the recording. Retrying…`
               ) : state.error === "marker" ? (
                 gt`Could not save this marker.`
+              ) : state.error === "destination" ? (
+                gt`Could not record in ${{ project: state.projectTitle }}.`
               ) : state.error === "project" ? (
                 gt`Add a project to record a session.`
               ) : (
@@ -196,9 +214,11 @@ export function LiveSessionView() {
         )}
       </div>
       <section className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col px-4">
-        <div className="flex min-h-12 items-center pt-5 pb-2">
-          <span className="text-sm font-medium">{gt`Transcript`}</span>
-        </div>
+        {(status === "talking" || state.captions.length > 0) && (
+          <div className="flex min-h-12 items-center pt-5 pb-2">
+            <span className="text-sm font-medium">{gt`Transcript`}</span>
+          </div>
+        )}
         {status === "talking" && state.talking && state.talkRoute ? (
           <div className="space-y-2">
             <LessonTalk

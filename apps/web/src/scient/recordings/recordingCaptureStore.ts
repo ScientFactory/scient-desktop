@@ -11,7 +11,13 @@ import type { LessonCaption } from "./lessonCaptions";
 import type { LessonTalkRoute } from "./LessonTalk";
 
 export type CaptureStatus = "idle" | "starting" | "recording" | "paused" | "talking" | "saving";
-export type CaptureError = "permission" | "microphone" | "save" | "marker" | "project";
+export type CaptureError =
+  | "permission"
+  | "microphone"
+  | "save"
+  | "marker"
+  | "project"
+  | "destination";
 
 type CaptureControls = {
   start: (projectId: string) => void;

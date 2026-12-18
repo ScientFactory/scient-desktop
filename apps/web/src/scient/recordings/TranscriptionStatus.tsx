@@ -12,11 +12,15 @@ import { Button } from "../../components/ui/button";
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import { andFinally, fail } from "../../lib/compilerSafe";
 import { formatBytes } from "../../lib/formatBytes";
-import { transcriptionCommand, type RecordingStatus } from "../../rpc/transcription";
+import {
+  TranscriptionRequestError,
+  transcriptionCommand,
+  type RecordingStatus,
+} from "../../rpc/transcription";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { readPrimaryEnvironmentId } from "../../state/environments";
 import { readPreparedConnection } from "../../state/session";
-import { startTranscription } from "./startTranscription";
+import { awaitingEngine, startTranscription } from "./startTranscription";
 import { useRecordingRead } from "./useRecordingRead";
 
 const running = (stage: RecordingStatus["state"]["stage"]) =>
@@ -43,8 +47,10 @@ export function TranscriptionStatus({
 }) {
   const gt = useGT();
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
-  const [needsEngine, setNeedsEngine] = useState(false);
+  const [error, setError] = useState<"start" | "unreadable">();
+  const [needsEngine, setNeedsEngine] = useState(() =>
+    parts.some(({ source }) => awaitingEngine.has(source)),
+  );
   const active = parts.find(({ latest }) => latest && running(latest.state.stage))?.latest;
   const failed = parts.find(({ latest }) => latest?.state.stage === "failed")?.latest;
   const untranscribed = parts.filter(
@@ -53,7 +59,7 @@ export function TranscriptionStatus({
   const start = async (sources: readonly string[], previousId?: string) => {
     if (pending) return;
     setPending(true);
-    setError(false);
+    setError(undefined);
     await andFinally(
       async () => {
         try {
@@ -62,9 +68,14 @@ export function TranscriptionStatus({
             ...(previousId ? { previousId } : {}),
           });
           setNeedsEngine(outcome === "no-engine");
+          if (outcome !== "no-engine") for (const source of sources) awaitingEngine.delete(source);
           onChange();
-        } catch {
-          setError(true);
+        } catch (cause) {
+          setError(
+            cause instanceof TranscriptionRequestError && cause.code === "io"
+              ? "unreadable"
+              : "start",
+          );
         }
       },
       () => setPending(false),
@@ -78,7 +89,7 @@ export function TranscriptionStatus({
           await transcriptionCommand("cancel", project, { id });
           onChange();
         } catch {
-          setError(true);
+          setError("start");
         }
       },
       () => setPending(false),
@@ -148,14 +159,14 @@ export function TranscriptionStatus({
         >
           {gt`Try again`}
         </Button>
-        {error && <ErrorText />}
+        {error && <ErrorText kind={error} />}
       </StatusRow>
     );
   if (untranscribed.length)
     return (
       <StatusRow>
         <span className="flex-1" />
-        {error && <ErrorText />}
+        {error && <ErrorText kind={error} />}
         <Button
           size="sm"
           disabled={pending}
@@ -176,9 +187,13 @@ function StatusRow({ children }: { children: React.ReactNode }) {
   );
 }
 
-function ErrorText() {
+function ErrorText({ kind }: { kind: "start" | "unreadable" }) {
   const gt = useGT();
-  return <span className="text-sm text-muted-foreground">{gt`Could not start. Try again.`}</span>;
+  return (
+    <span className="text-sm text-muted-foreground">
+      {kind === "unreadable" ? gt`Could not read this recording.` : gt`Could not start. Try again.`}
+    </span>
+  );
 }
 
 /**

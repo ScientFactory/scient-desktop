@@ -74,6 +74,7 @@ import { MiddleTruncate } from "../../components/ui/middle-truncate";
 import {
   linkRecordingThread,
   listRecordingThreads,
+  TranscriptionRequestError,
   transcriptionCommand,
   type RecordingStatus,
 } from "../../rpc/transcription";
@@ -406,8 +407,14 @@ export function RecordingsPage({
           }
         }
       }
-    } catch {
-      toastManager.add({ type: "error", title: gt`Could not start the transcription` });
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title:
+          cause instanceof TranscriptionRequestError && cause.code === "io"
+            ? gt`Could not read this recording`
+            : gt`Could not start the transcription`,
+      });
     } finally {
       setSelection(new Set());
       refreshList();

@@ -1067,36 +1067,34 @@ it.effect("accepts into each scope and resolves recording Words through a later 
   }),
 );
 
-it.effect(
-  "reports unavailable recording defaults without falling back to installed local models",
-  () =>
-    Effect.gen(function* () {
-      const jobs = yield* Jobs.TranscriptionJobs;
-      for (const language of ["auto", "en", "he"]) {
-        const result = yield* jobs
-          .startScoped("/project", { source: "audio.wav", language }, 0)
-          .pipe(Effect.result);
-        expect(result._tag === "Failure" && result.failure.code).toBe("model-unavailable");
-        expect(result._tag === "Failure" && result.failure.detail).toContain("needs attention");
-      }
-    }).pipe(
-      Effect.provide(
-        layerFor(new Set([large]), true, undefined, undefined, undefined, () => ({
-          ...DEFAULT_SERVER_SETTINGS,
-          transcription: { agentsMayUseCloudEngines: true },
-          recordingDefaults: {
-            models: {},
-            engines: {
-              auto: { kind: "cloud", engineId: "missing-binding" },
-              en: { kind: "chatgpt", instanceId: ProviderInstanceId.make("unavailable") },
-              he: { kind: "local", modelId: ivrit },
-            },
-            correction: "off",
-            notify: true,
+it.effect("falls back to an installed local model when the saved recording engine can't run", () =>
+  Effect.gen(function* () {
+    const jobs = yield* Jobs.TranscriptionJobs;
+    for (const language of ["auto", "en", "he"]) {
+      const result = yield* jobs
+        .startScoped("/project", { source: "audio.wav", language }, 0)
+        .pipe(Effect.result);
+      // The job may still fail on the synthetic file, but never for want of an engine.
+      expect(result._tag === "Failure" && result.failure.code).not.toBe("model-unavailable");
+    }
+  }).pipe(
+    Effect.provide(
+      layerFor(new Set([large]), true, undefined, undefined, undefined, () => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        transcription: { agentsMayUseCloudEngines: true },
+        recordingDefaults: {
+          models: {},
+          engines: {
+            auto: { kind: "cloud", engineId: "missing-binding" },
+            en: { kind: "chatgpt", instanceId: ProviderInstanceId.make("unavailable") },
+            he: { kind: "local", modelId: ivrit },
           },
-        })),
-      ),
+          correction: "off",
+          notify: true,
+        },
+      })),
     ),
+  ),
 );
 
 it.effect("imports a standalone Hebrew transcript as a completed recording without media", () =>
@@ -1121,6 +1119,32 @@ it.effect("imports a standalone Hebrew transcript as a completed recording witho
     const transcript = yield* jobs.execute({ action: "revision", project, id: result.job.id });
     expect(transcript).toMatchObject({ segments: [{ start: 12, end: 19, text: "שלום לכולם" }] });
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reports that no engine is ready when nothing can transcribe", () =>
+  Effect.gen(function* () {
+    const jobs = yield* Jobs.TranscriptionJobs;
+    const result = yield* jobs
+      .startScoped("/project", { source: "audio.wav", language: "en" }, 0)
+      .pipe(Effect.result);
+    expect(result._tag === "Failure" && result.failure.code).toBe("model-unavailable");
+    expect(result._tag === "Failure" && result.failure.detail).toBe(
+      "No transcription engine is ready.",
+    );
+  }).pipe(
+    Effect.provide(
+      layerFor(new Set(), true, undefined, undefined, undefined, () => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        transcription: { agentsMayUseCloudEngines: true },
+        recordingDefaults: {
+          models: {},
+          engines: { en: { kind: "local", modelId: ivrit } },
+          correction: "off",
+          notify: true,
+        },
+      })),
+    ),
+  ),
 );
 
 it.effect("checks an agent's cloud key for the agent and its project", () => {

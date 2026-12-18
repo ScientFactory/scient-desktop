@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import { PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { randomUUID } from "../../lib/utils";
@@ -31,6 +31,7 @@ import { captureElapsed, recordingTime } from "./recordingPresentation";
 import { fail } from "../../lib/compilerSafe";
 import { type LessonCaptionsTap, tapLessonCaptions } from "./lessonCaptions";
 import { lessonTalkAgent } from "./LessonTalk";
+import { awaitingEngine } from "./startTranscription";
 import { toastManager } from "../../components/ui/toast";
 
 type Session = {
@@ -103,12 +104,16 @@ const rememberProject = (id: string) => {
 
 const set = useCaptureUi.setState;
 
+/** The project's server would not start a recording there, for example its folder is gone. */
+class ProjectUnavailable extends Error {}
+
 /**
  * Records sessions from the microphone. Mounted once for the window, so a recording goes on while
  * the person moves around; its page and the small recorder at the top only show what it holds.
  */
 export function RecordingCapture() {
   const gt = useGT();
+  const locale = useLocale();
   const router = useRouter();
   const environmentId = usePrimaryEnvironmentId();
   const projects = useProjects().filter(
@@ -304,7 +309,9 @@ export function RecordingCapture() {
       const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64_000 });
       const id = randomUUID();
       const format = mimeType.startsWith("audio/webm") ? "webm" : "m4a";
-      const lesson = await captureStart(target, id);
+      const lesson = await captureStart(target, id).catch(() => {
+        throw new ProjectUnavailable();
+      });
       context = new AudioContext();
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;
@@ -365,9 +372,11 @@ export function RecordingCapture() {
       set({
         status: "idle",
         error:
-          cause instanceof DOMException && cause.name === "NotAllowedError"
-            ? "permission"
-            : "microphone",
+          cause instanceof ProjectUnavailable
+            ? "destination"
+            : cause instanceof DOMException && cause.name === "NotAllowedError"
+              ? "permission"
+              : "microphone",
       });
     }
   };
@@ -493,7 +502,13 @@ export function RecordingCapture() {
       await current.stopped;
       current.stream.getTracks().forEach((track) => track.stop());
       await current.save;
-      const { title, type } = useCaptureUi.getState();
+      const { title, type, startedAt } = useCaptureUi.getState();
+      // Without a typed name the recording keeps the one its page showed, not its file name.
+      const name =
+        title.trim() ||
+        gt`Recording ${{
+          time: new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(startedAt),
+        }}`;
       setSessionType(type);
       const prefer = dictationRecordingEngine(getClientSettings(), environmentId);
       const finished = await transcriptionCommand("capture-finish", current.project.workspaceRoot, {
@@ -501,12 +516,13 @@ export function RecordingCapture() {
         lesson: {
           language: current.language,
           sessionType: type,
-          ...(title.trim() ? { title: title.trim() } : {}),
+          title: name,
           ...(prefer ? { prefer } : {}),
         },
       });
       const { source } = finished;
       if (!source) fail("No recording was saved");
+      if (finished.transcription === "unavailable") awaitingEngine.add(source);
       release(current);
       set({ status: "idle", onPage: false, error: undefined });
       // The session's page opens where the recorder was; it shows the transcription's progress.

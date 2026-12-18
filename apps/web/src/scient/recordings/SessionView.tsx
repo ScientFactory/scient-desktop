@@ -312,6 +312,17 @@ export function SessionView({
                         onStarted={onChange}
                       />
                     )}
+                  {/* One part has no list of parts, so its actions live here. */}
+                  {current.parts.length === 1 && current.parts[0] && onOpenPart && (
+                    <MenuItem onClick={() => onOpenPart(current.parts[0]!.source)}>
+                      {gt`Open recording`}
+                    </MenuItem>
+                  )}
+                  {current.parts.length === 1 && current.parts[0]?.contentHash && (
+                    <MenuItem onClick={() => setLocate({ partId: current.parts[0]!.id, path: "" })}>
+                      {gt`Locate recording`}
+                    </MenuItem>
+                  )}
                   {current.parts.length > 1 && (
                     <MenuItem onClick={() => void apply({ kind: "split" })}>
                       {gt`Split into sessions`}
@@ -423,98 +434,104 @@ export function SessionView({
         )}
         {tab === "transcript" && (
           <>
-            <ul className="divide-y rounded-lg border">
-              {parts.map((part, index) => {
-                const versions = revisions.filter(
-                  ({ job, state }) => job.source === part.source && state.stage === "completed",
-                );
-                return (
-                  <li key={part.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-                    <Button
-                      size="sm"
-                      variant={active?.id === part.id ? "selected" : "ghost"}
-                      onClick={() => seek(part.id, 0)}
+            <ul className="divide-y rounded-lg border empty:hidden">
+              {parts.length > 1 &&
+                parts.map((part, index) => {
+                  const versions = revisions.filter(
+                    ({ job, state }) => job.source === part.source && state.stage === "completed",
+                  );
+                  return (
+                    <li
+                      key={part.id}
+                      className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm"
                     >
-                      {gt`Part ${{ number: index + 1 }}`}
-                    </Button>
-                    <span className="min-w-0 flex-1 truncate">{fileName(part.source)}</span>
-                    {!readOnly && versions.length > 1 && part.revision && (
-                      <RecordingSelect
-                        label={gt`Transcript version`}
-                        value={part.revision}
-                        options={versions.map(({ job }, index) => ({
-                          value: job.id,
-                          label: gt`Version ${{ number: versions.length - index }}`,
-                        }))}
-                        onChange={(revision) =>
-                          void apply({ kind: "select-revision", partId: part.id, revision })
-                        }
-                      />
-                    )}
-                    {!readOnly && (parts.length > 1 || onOpenPart || part.contentHash) && (
-                      <Menu>
-                        <MenuTrigger
-                          render={
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label={gt`Part actions`}
-                              disabled={pending}
-                            />
+                      <Button
+                        size="sm"
+                        variant={active?.id === part.id ? "selected" : "ghost"}
+                        onClick={() => seek(part.id, 0)}
+                      >
+                        {gt`Part ${{ number: index + 1 }}`}
+                      </Button>
+                      <span className="min-w-0 flex-1 truncate">{fileName(part.source)}</span>
+                      {!readOnly && versions.length > 1 && part.revision && (
+                        <RecordingSelect
+                          label={gt`Transcript version`}
+                          value={part.revision}
+                          options={versions.map(({ job }, index) => ({
+                            value: job.id,
+                            label: gt`Version ${{ number: versions.length - index }}`,
+                          }))}
+                          onChange={(revision) =>
+                            void apply({ kind: "select-revision", partId: part.id, revision })
                           }
-                        >
-                          <EllipsisIcon />
-                        </MenuTrigger>
-                        <MenuPopup>
-                          {part.contentHash && (
-                            <MenuItem onClick={() => setLocate({ partId: part.id, path: "" })}>
-                              {gt`Locate recording`}
-                            </MenuItem>
-                          )}
-                          {onOpenPart && (
-                            <MenuItem onClick={() => onOpenPart(part.source)}>
-                              {gt`Open recording`}
-                            </MenuItem>
-                          )}
-                          {parts.length > 1 && (
-                            <>
-                              <MenuItem
-                                disabled={index === 0}
-                                onClick={() =>
-                                  void apply({
-                                    kind: "reorder",
-                                    partId: part.id,
-                                    direction: "earlier",
-                                  })
-                                }
-                              >
-                                {gt`Move earlier`}
+                        />
+                      )}
+                      {!readOnly && (parts.length > 1 || onOpenPart || part.contentHash) && (
+                        <Menu>
+                          <MenuTrigger
+                            render={
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label={gt`Part actions`}
+                                disabled={pending}
+                              />
+                            }
+                          >
+                            <EllipsisIcon />
+                          </MenuTrigger>
+                          <MenuPopup>
+                            {part.contentHash && (
+                              <MenuItem onClick={() => setLocate({ partId: part.id, path: "" })}>
+                                {gt`Locate recording`}
                               </MenuItem>
-                              <MenuItem
-                                disabled={index === parts.length - 1}
-                                onClick={() =>
-                                  void apply({
-                                    kind: "reorder",
-                                    partId: part.id,
-                                    direction: "later",
-                                  })
-                                }
-                              >
-                                {gt`Move later`}
+                            )}
+                            {onOpenPart && (
+                              <MenuItem onClick={() => onOpenPart(part.source)}>
+                                {gt`Open recording`}
                               </MenuItem>
-                              <MenuItem
-                                onClick={() => void apply({ kind: "remove-part", partId: part.id })}
-                              >
-                                {gt`Remove from session`}
-                              </MenuItem>
-                            </>
-                          )}
-                        </MenuPopup>
-                      </Menu>
-                    )}
-                  </li>
-                );
-              })}
+                            )}
+                            {parts.length > 1 && (
+                              <>
+                                <MenuItem
+                                  disabled={index === 0}
+                                  onClick={() =>
+                                    void apply({
+                                      kind: "reorder",
+                                      partId: part.id,
+                                      direction: "earlier",
+                                    })
+                                  }
+                                >
+                                  {gt`Move earlier`}
+                                </MenuItem>
+                                <MenuItem
+                                  disabled={index === parts.length - 1}
+                                  onClick={() =>
+                                    void apply({
+                                      kind: "reorder",
+                                      partId: part.id,
+                                      direction: "later",
+                                    })
+                                  }
+                                >
+                                  {gt`Move later`}
+                                </MenuItem>
+                                <MenuItem
+                                  onClick={() =>
+                                    void apply({ kind: "remove-part", partId: part.id })
+                                  }
+                                >
+                                  {gt`Remove from session`}
+                                </MenuItem>
+                              </>
+                            )}
+                          </MenuPopup>
+                        </Menu>
+                      )}
+                    </li>
+                  );
+                })}
             </ul>
             {locate && (
               <form

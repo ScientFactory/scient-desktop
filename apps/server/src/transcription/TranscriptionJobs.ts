@@ -3061,10 +3061,12 @@ const make = Effect.gen(function* () {
         return { engine: "local" as const, model: candidate.id };
       }
       if (selection.kind === "cloud") {
-        // Only agents start scoped jobs, so the key is checked for this project's agents.
-        const resolved = yield* cloud
-          .resolve(selection.engineId, projectId, "agent")
-          .pipe(Effect.option);
+        // An agent's job needs a key its agents may use in this project.
+        const resolved = yield* (
+          agent
+            ? cloud.resolve(selection.engineId, projectId, "agent")
+            : cloud.resolve(selection.engineId, projectId)
+        ).pipe(Effect.option);
         if (Option.isNone(resolved)) return undefined;
         return {
           engine: "cloud" as const,
@@ -3203,13 +3205,26 @@ const make = Effect.gen(function* () {
         ...(options.projectOnly ? { projectOnly: true } : {}),
         ...(hints.sessionType ? { sessionType: hints.sessionType } : {}),
       }).pipe(Effect.result);
-    const [first, ...rest] = sources;
-    if (!first) return yield* invalid("Choose a recording.");
-    const firstAttempt = yield* attempt(first);
-    if (firstAttempt._tag === "Failure" && firstAttempt.failure.code !== "busy")
-      return yield* firstAttempt.failure;
-    const waiting = firstAttempt._tag === "Success" ? rest : sources;
-    if (!waiting.length) return "started" as const;
+    if (!sources.length) return yield* invalid("Choose a recording.");
+    // A recording that can't start (an unreadable file) doesn't hold up the others.
+    let started = false;
+    let firstFailure: TranscriptionError | undefined;
+    let index = 0;
+    for (; index < sources.length; index += 1) {
+      const result = yield* attempt(sources[index]!);
+      if (result._tag === "Success") {
+        started = true;
+        index += 1;
+        break;
+      }
+      if (result.failure.code === "busy") break;
+      firstFailure ??= result.failure;
+    }
+    const waiting = sources.slice(index);
+    if (!waiting.length) {
+      if (started) return "started" as const;
+      return yield* firstFailure ?? busy();
+    }
     for (const source of waiting) queuedSources.add(source);
     yield* Effect.forkIn(
       Effect.gen(function* () {
@@ -3236,7 +3251,7 @@ const make = Effect.gen(function* () {
       ),
       jobsScope,
     );
-    return firstAttempt._tag === "Success" ? ("started" as const) : ("queued" as const);
+    return started ? ("started" as const) : ("queued" as const);
   });
   /** Transcribes a finished lesson with the recording default; waits its turn when one is running. */
   const startLesson = (project: string, source: string, language: string, hints: EngineHints) =>
