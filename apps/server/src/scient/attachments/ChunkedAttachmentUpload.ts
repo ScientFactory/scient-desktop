@@ -11,9 +11,9 @@ import {
   scientChunkedUploadChunkCount,
   scientChunkedUploadChunkLength,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -58,24 +58,38 @@ type ChunkedUploadResult =
       readonly missingChunks?: ReadonlyArray<number>;
     };
 
+interface ChunkInput {
+  readonly index: number;
+  readonly sha256: string;
+  readonly body: HttpServerRequest.HttpServerRequest["stream"];
+}
+
+/** One request's chunk, written by a fiber of its session. */
 interface ChunkWriter {
-  /** Completed when a resend of the same chunk replaces this request, or the session ends. */
-  readonly stop: Deferred.Deferred<ChunkedUploadResult>;
-  /** Completed once this request has removed its partial copy. */
-  readonly done: Deferred.Deferred<void>;
+  readonly fiber: Fiber.Fiber<ChunkedUploadResult>;
+  /** The answer for its request once a resend replaced it. */
+  replacedWith: ChunkedUploadResult | null;
+}
+
+/** The assembly of a session's chunks, or after a restart the check of a file already stored. */
+interface SessionJob {
+  readonly sha256: string;
+  readonly fiber: Fiber.Fiber<ChunkedUploadResult>;
 }
 
 interface UploadSession {
   readonly claims: AttachmentUploadClaims;
-  readonly directory: string;
-  readonly chunkCount: number;
-  /** Holds the disk room until the session ends. */
+  /** Where its chunks wait; null for a session that only checks a stored file. */
+  readonly directory: string | null;
+  /** Holds the disk claim, the directory and every fiber of the session; closing it ends them. */
   readonly scope: Scope.Closeable;
+  /** Every change to the session takes it, so writers, the job and the end never overlap. */
+  readonly lock: Semaphore.Semaphore;
+  closed: boolean;
   lastActivityMs: number;
-  /** The one request writing each chunk. */
+  /** The one writer of each chunk. */
   readonly writers: Map<number, ChunkWriter>;
-  /** Runs apart from the request that started it, so a dropped connection cannot strand it. */
-  assembly: { readonly sha256: string; readonly fiber: Fiber.Fiber<ChunkedUploadResult> } | null;
+  job: SessionJob | null;
 }
 
 const ok: ChunkedUploadResult = { ok: true };
@@ -104,217 +118,169 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Each session's scope is a child of this one, so a shutdown ends every session.
   const uploadsScope = yield* Effect.scope;
   const sessionsRoot = path.join(config.stateDir, SESSIONS_DIRECTORY);
   // The directory `storeAttachmentUpload` keys its disk claims by, so both see each other's.
   const attachmentsDirectory = path.resolve(config.attachmentsDir);
   const sessions = new Map<string, UploadSession>();
   const completed = new Map<string, { readonly expiresAtMs: number; readonly sha256: string }>();
-  const transitions = yield* Semaphore.make(1);
+  /** Taken to find or open a session, so an attachment never has two. */
+  const registry = yield* Semaphore.make(1);
 
   // Sessions live in memory, so chunks left from an earlier run belong to none.
   yield* fileSystem
     .remove(sessionsRoot, { recursive: true, force: true })
     .pipe(Effect.orElseSucceed(() => undefined));
 
-  const chunkPath = (session: UploadSession, index: number) =>
-    path.join(session.directory, String(index));
+  const chunkPath = (directory: string, index: number) => path.join(directory, String(index));
   const chunkLength = (claims: AttachmentUploadClaims, index: number) =>
     scientChunkedUploadChunkLength(claims.sizeBytes, SCIENT_CHUNKED_UPLOAD_CHUNK_BYTES, index);
+  const chunkIndexes = (claims: AttachmentUploadClaims) =>
+    Array.from(
+      {
+        length: scientChunkedUploadChunkCount(claims.sizeBytes, SCIENT_CHUNKED_UPLOAD_CHUNK_BYTES),
+      },
+      (_, index) => index,
+    );
   const removeQuietly = (target: string) =>
     fileSystem
       .remove(target, { recursive: true, force: true })
       .pipe(Effect.orElseSucceed(() => undefined));
 
-  /** Call while holding `transitions`. Whole, so the disk claim is always given back. */
-  const endSessionLocked = (attachmentId: string, session: UploadSession) =>
-    Effect.uninterruptible(
-      Effect.gen(function* () {
-        if (sessions.get(attachmentId) === session) sessions.delete(attachmentId);
-        for (const writer of session.writers.values()) {
-          yield* Deferred.succeed(writer.stop, fail(409, "Upload session ended."));
-        }
-        yield* Scope.close(session.scope, Exit.void);
-        yield* removeQuietly(session.directory);
-      }),
-    );
-  const endSession = (attachmentId: string, session: UploadSession) =>
-    transitions.withPermits(1)(endSessionLocked(attachmentId, session));
+  /** Ends a session: its fibers stop, then its directory and its disk claim go. */
+  const closeSession = (session: UploadSession) =>
+    Effect.suspend(() => {
+      session.closed = true;
+      return Scope.close(session.scope, Exit.void);
+    });
 
-  /** Call while holding `transitions`, uninterruptibly: a claim is either registered or released. */
-  const openSession = Effect.fnUntraced(function* (claims: AttachmentUploadClaims, nowMs: number) {
-    // The token only starts a session; an active session outlives it.
-    if (claims.expiresAt <= nowMs) return fail(404, "Upload expired.");
-    const random = yield* SecureRandom.SecureRandom;
-    // One directory per session, so an ended session's requests never touch a later one's.
-    const directory = path.join(sessionsRoot, `${claims.attachmentId}.${yield* random.uuidV4()}`);
-    yield* fileSystem.makeDirectory(attachmentsDirectory, { recursive: true });
-    yield* fileSystem.makeDirectory(directory, { recursive: true });
-    const scope = yield* Scope.make();
-    // The same claim a direct upload holds: the file and its send copy, on top of the reserve.
-    // One request per chunk, and chunks dropped as they are assembled, keep the session within it.
-    const reserved =
-      claims.sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES ||
-      (yield* reserveLargeUploadSpace(attachmentsDirectory, claims.sizeBytes).pipe(
-        Scope.provide(scope),
-      ));
-    if (!reserved) {
-      yield* Scope.close(scope, Exit.void);
-      yield* removeQuietly(directory);
-      return fail(507, "Not enough disk space for this file.");
-    }
+  /**
+   * A session whose scope unlists it from `sessions` last, after its fibers, directory and claim:
+   * whoever finds a closing session waits on its lock until the close is done.
+   */
+  const makeSession = Effect.fnUntraced(function* (
+    claims: AttachmentUploadClaims,
+    scope: Scope.Closeable,
+    directory: string | null,
+  ) {
     const session: UploadSession = {
       claims,
       directory,
-      chunkCount: scientChunkedUploadChunkCount(
-        claims.sizeBytes,
-        SCIENT_CHUNKED_UPLOAD_CHUNK_BYTES,
-      ),
       scope,
-      lastActivityMs: nowMs,
+      lock: yield* Semaphore.make(1),
+      closed: false,
+      lastActivityMs: yield* Clock.currentTimeMillis,
       writers: new Map(),
-      assembly: null,
+      job: null,
     };
-    sessions.set(claims.attachmentId, session);
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.sync(() => {
+        session.closed = true;
+        if (sessions.get(claims.attachmentId) === session) sessions.delete(claims.attachmentId);
+      }),
+    );
     return session;
   });
 
   /**
-   * Finds or opens the session and makes this request the chunk's only writer, under the lock
-   * the sweep and `complete` take, so neither ends or assembles a session while a chunk arrives.
-   * A resend replaces the request before it: that one may be stalled on a connection that is
-   * already gone, and it removes its partial copy before the resend writes.
+   * Opens a session's scope with its disk claim and directory in it, and lists the session. Call
+   * holding `registry`, uninterruptibly: a claim is either a listed session's or given back.
    */
-  const enterSession = (claims: AttachmentUploadClaims, index: number) =>
-    transitions.withPermits(1)(
-      Effect.uninterruptible(
-        Effect.gen(function* () {
-          const nowMs = yield* Clock.currentTimeMillis;
-          const existing = sessions.get(claims.attachmentId);
-          if (existing?.assembly) return fail(409, "Upload is being assembled.");
-          const session = existing ?? (yield* openSession(claims, nowMs));
-          if ("ok" in session) return session;
-          const writer: ChunkWriter = {
-            stop: yield* Deferred.make<ChunkedUploadResult>(),
-            done: yield* Deferred.make<void>(),
-          };
-          const previous = session.writers.get(index);
-          session.writers.set(index, writer);
-          session.lastActivityMs = nowMs;
-          if (previous) yield* Deferred.succeed(previous.stop, fail(503, "Chunk was sent again."));
-          return { session, writer, previous };
-        }),
-      ),
+  const openUploadSession = Effect.fnUntraced(function* (claims: AttachmentUploadClaims) {
+    // The token only starts a session; an active session outlives it.
+    if (claims.expiresAt <= (yield* Clock.currentTimeMillis)) return fail(404, "Upload expired.");
+    const scope = yield* Scope.fork(uploadsScope);
+    const opened = yield* Effect.exit(
+      Effect.gen(function* () {
+        const random = yield* SecureRandom.SecureRandom;
+        // One directory per session, so an ended session's writers never touch a later one's.
+        const directory = path.join(
+          sessionsRoot,
+          `${claims.attachmentId}.${yield* random.uuidV4()}`,
+        );
+        const session = yield* makeSession(claims, scope, directory);
+        yield* fileSystem.makeDirectory(attachmentsDirectory, { recursive: true });
+        // The claim a direct upload holds: the file and its send copy, on top of the reserve.
+        const reserved =
+          claims.sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES ||
+          (yield* reserveLargeUploadSpace(attachmentsDirectory, claims.sizeBytes));
+        if (!reserved) return fail(507, "Not enough disk space for this file.");
+        yield* Effect.acquireRelease(fileSystem.makeDirectory(directory, { recursive: true }), () =>
+          removeQuietly(directory),
+        );
+        sessions.set(claims.attachmentId, session);
+        return session;
+      }).pipe(Scope.provide(scope)),
     );
-
-  const claimsFor = Effect.fn("ChunkedAttachmentUploads.claimsFor")(function* (token: string) {
-    const claims = yield* validateAttachmentUploadToken(token, { acceptExpired: true });
-    if (
-      !claims ||
-      claims.type !== "file" ||
-      !ATTACHMENT_ID_PATTERN.test(claims.attachmentId) ||
-      claims.sizeBytes > SCIENT_CHUNKED_UPLOAD_MAX_FILE_BYTES
-    ) {
-      return null;
-    }
-    return claims;
+    if (Exit.isSuccess(opened) && !("ok" in opened.value)) return opened.value;
+    yield* Scope.close(scope, Exit.void);
+    return Exit.isSuccess(opened) ? opened.value : yield* Effect.failCause(opened.cause);
   });
 
-  const touch = (session: UploadSession) =>
-    Effect.map(Clock.currentTimeMillis, (nowMs) => {
-      session.lastActivityMs = nowMs;
-    });
-
-  /** Stores one chunk once its bytes match its SHA-256; a resend replaces it. */
-  const receiveChunk = Effect.fn("ChunkedAttachmentUploads.receiveChunk")(function* (input: {
-    readonly token: string;
-    readonly index: number;
-    readonly sha256: string;
-    readonly body: HttpServerRequest.HttpServerRequest["stream"];
-  }) {
-    const claims = yield* claimsFor(input.token);
-    if (!claims) return fail(404, "Not Found");
-    if (completed.has(claims.attachmentId)) return fail(409, "Upload already complete.");
-    const chunkCount = scientChunkedUploadChunkCount(
-      claims.sizeBytes,
-      SCIENT_CHUNKED_UPLOAD_CHUNK_BYTES,
-    );
-    if (!Number.isSafeInteger(input.index) || input.index < 0 || input.index >= chunkCount) {
-      return fail(400, "Chunk index is out of range.");
+  /** Ends the session after its job, unless chunks are missing for the client to send. */
+  const settleJob = Effect.fnUntraced(function* <E>(
+    session: UploadSession,
+    sha256: string,
+    exit: Exit.Exit<ChunkedUploadResult, E>,
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    session.job = null;
+    session.lastActivityMs = nowMs;
+    if (Exit.isFailure(exit)) {
+      yield* Effect.logError("Failed to assemble a chunked upload.", {
+        attachmentId: session.claims.attachmentId,
+        cause: exit.cause,
+      });
     }
-    if (!SCIENT_CHUNKED_UPLOAD_SHA256_PATTERN.test(input.sha256)) {
-      return fail(400, "Chunk SHA-256 is missing or malformed.");
+    const result = Exit.isSuccess(exit) ? exit.value : fail(500, "Failed to assemble upload.");
+    if (result.ok) {
+      completed.set(session.claims.attachmentId, {
+        expiresAtMs: nowMs + COMPLETED_MEMORY_MS,
+        sha256,
+      });
     }
-    const entered = yield* enterSession(claims, input.index).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Failed to open an upload session.", {
-          attachmentId: claims.attachmentId,
-          cause,
-        }).pipe(Effect.as(fail(500, "Failed to store chunk."))),
-      ),
-    );
-    if ("ok" in entered) return entered;
-    const { session, writer, previous } = entered;
-
-    const expectedBytes = chunkLength(claims, input.index);
-    let partPath: string | undefined;
-    const write = Effect.gen(function* () {
-      if (previous) yield* Deferred.await(previous.done);
-      const random = yield* SecureRandom.SecureRandom;
-      partPath = path.join(session.directory, `${input.index}.${yield* random.uuidV4()}.part`);
-      const hash = sha256Hex();
-      let receivedBytes = 0;
-      yield* Stream.run(
-        input.body.pipe(
-          Stream.takeWhile((bytes) => {
-            receivedBytes += bytes.byteLength;
-            return receivedBytes <= expectedBytes;
-          }),
-          Stream.tap((bytes) => Effect.sync(() => hash.update(bytes))),
-        ),
-        fileSystem.sink(partPath),
-      );
-      if (receivedBytes !== expectedBytes) {
-        return fail(400, `Chunk was ${receivedBytes} bytes, expected ${expectedBytes}.`);
-      }
-      if (hash.digest("hex") !== input.sha256) {
-        return fail(422, "Chunk SHA-256 does not match its bytes.");
-      }
-      if (sessions.get(claims.attachmentId) !== session) return fail(409, "Upload session ended.");
-      yield* fileSystem.rename(partPath, chunkPath(session, input.index));
-      return ok;
-    });
-    return yield* Effect.raceFirst(write, Deferred.await(writer.stop)).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Failed to store an upload chunk.", {
-          attachmentId: claims.attachmentId,
-          index: input.index,
-          cause,
-        }).pipe(Effect.as(fail(500, "Failed to store chunk."))),
-      ),
-      Effect.ensuring(
-        Effect.all([
-          // Read when the request ends: the part path is chosen once the chunk starts.
-          Effect.suspend(() => (partPath === undefined ? Effect.void : removeQuietly(partPath))),
-          Effect.suspend(() => {
-            if (session.writers.get(input.index) === writer) session.writers.delete(input.index);
-            // A session that ended while this chunk arrived may have kept its directory for it.
-            return sessions.get(claims.attachmentId) === session
-              ? touch(session)
-              : removeQuietly(session.directory);
-          }),
-          Deferred.succeed(writer.done, undefined),
-        ]),
-      ),
-    );
+    if (!result.ok && result.missingChunks && session.directory !== null) return result;
+    yield* closeSession(session);
+    return result;
   });
 
-  /** The whole file's SHA-256 once every chunk is present; chunks are dropped as they are read. */
-  const assemble = Effect.fnUntraced(function* (session: UploadSession, sha256: string) {
-    const { claims } = session;
+  /**
+   * Runs the session's job as a fiber of its scope, apart from the request that asked, so a
+   * dropped connection cannot strand it and ending the session stops it. Call holding its lock,
+   * or before the session is listed.
+   */
+  const startJob = <E, R>(
+    session: UploadSession,
+    sha256: string,
+    work: Effect.Effect<ChunkedUploadResult, E, R>,
+  ) =>
+    Effect.exit(work).pipe(
+      Effect.flatMap((exit) =>
+        session.lock.withPermits(1)(Effect.uninterruptible(settleJob(session, sha256, exit))),
+      ),
+      Effect.forkIn(session.scope),
+      Effect.map((fiber) => {
+        const job: SessionJob = { sha256, fiber };
+        session.job = job;
+        return job;
+      }),
+    );
+
+  /**
+   * The whole file's SHA-256 once every chunk is present. Each chunk is removed once read, and
+   * nothing is published while one is left, so chunks and copies stay within the session's claim.
+   */
+  const assemble = Effect.fnUntraced(function* (
+    claims: AttachmentUploadClaims,
+    directory: string,
+    sha256: string,
+  ) {
+    const indexes = chunkIndexes(claims);
     const missingChunks: Array<number> = [];
-    for (let index = 0; index < session.chunkCount; index++) {
-      const size = yield* fileSystem.stat(chunkPath(session, index)).pipe(
+    for (const index of indexes) {
+      const size = yield* fileSystem.stat(chunkPath(directory, index)).pipe(
         Effect.map((info) => Number(info.size)),
         Effect.orElseSucceed(() => -1),
       );
@@ -324,24 +290,32 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
 
     const hash = sha256Hex();
     let checksumMismatch = false;
-    // The store's body type admits no typed failure, so a read error or a wrong checksum ends
-    // the stream as a defect; the store publishes nothing and removes its partial copy.
-    // Each chunk goes once it is read, so the chunks, the store's copy and a published copy
-    // that a file system without hard links needs never take more than the file twice over.
-    const indexes = Array.from({ length: session.chunkCount }, (_, index) => index);
+    // The store's body type admits no typed failure, so a read error, a chunk that cannot be
+    // removed or a wrong checksum ends the stream as a defect; the store publishes nothing and
+    // removes its partial copy.
     const assembled = Stream.fromIterable(indexes).pipe(
       Stream.flatMap((index) =>
         fileSystem
-          .stream(chunkPath(session, index))
-          .pipe(Stream.concat(Stream.fromEffectDrain(removeQuietly(chunkPath(session, index))))),
+          .stream(chunkPath(directory, index))
+          .pipe(
+            Stream.concat(Stream.fromEffectDrain(fileSystem.remove(chunkPath(directory, index)))),
+          ),
       ),
       Stream.tap((bytes) => Effect.sync(() => hash.update(bytes))),
       Stream.concat(
         Stream.fromEffectDrain(
-          Effect.suspend(() => {
-            if (hash.digest("hex") === sha256) return Effect.void;
-            checksumMismatch = true;
-            return Effect.fail("checksum-mismatch" as const);
+          Effect.gen(function* () {
+            if (hash.digest("hex") !== sha256) {
+              checksumMismatch = true;
+              return yield* Effect.fail("checksum-mismatch" as const);
+            }
+            // The store may publish by copying the file, which fits the claim only alone.
+            for (const index of indexes) {
+              const left = yield* fileSystem
+                .exists(chunkPath(directory, index))
+                .pipe(Effect.orElseSucceed(() => true));
+              if (left) return yield* Effect.fail("chunk-left" as const);
+            }
           }),
         ),
       ),
@@ -362,39 +336,11 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
     return result;
   });
 
-  /** Keeps a session whose chunks are missing for the client to fill in; ends it otherwise. */
-  const runAssembly = (session: UploadSession, sha256: string) =>
-    assemble(session, sha256).pipe(
-      Effect.onExit((exit) =>
-        transitions.withPermits(1)(
-          Effect.gen(function* () {
-            const nowMs = yield* Clock.currentTimeMillis;
-            session.assembly = null;
-            const result = Exit.isSuccess(exit) ? exit.value : null;
-            if (result?.ok) {
-              completed.set(session.claims.attachmentId, {
-                expiresAtMs: nowMs + COMPLETED_MEMORY_MS,
-                sha256,
-              });
-            }
-            if (result && !result.ok && result.missingChunks) {
-              session.lastActivityMs = nowMs;
-              return;
-            }
-            yield* endSessionLocked(session.claims.attachmentId, session);
-          }),
-        ),
-      ),
-    );
-
   /**
-   * No session: a restart lost it, or the file was stored and the response lost. A stored file
-   * that matches is the answer; otherwise every chunk is missing while the token can start one.
+   * With no session, a restart lost it or the file was stored and the response lost. A stored
+   * file that matches is the answer; otherwise every chunk is missing while the token can start one.
    */
-  const recoverSession = Effect.fnUntraced(function* (
-    claims: AttachmentUploadClaims,
-    sha256: string,
-  ) {
+  const checkStored = Effect.fnUntraced(function* (claims: AttachmentUploadClaims, sha256: string) {
     const finalPath = resolveAttachmentRelativePath({
       attachmentsDir: config.attachmentsDir,
       relativePath: `${claims.attachmentId}${attachmentFileExtension(claims.name)}`,
@@ -414,24 +360,253 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       // A restart between publishing and reading the file's text would have skipped this.
       const documents = yield* DocumentText.DocumentText;
       yield* documents.ensure(finalPath);
-      completed.set(claims.attachmentId, {
-        expiresAtMs: (yield* Clock.currentTimeMillis) + COMPLETED_MEMORY_MS,
-        sha256,
-      });
       return ok;
     }
     if (claims.expiresAt <= (yield* Clock.currentTimeMillis)) return fail(404, "Upload expired.");
+    return missing(chunkIndexes(claims));
+  });
+
+  /** Lists a session whose only job checks a stored file. Call holding `registry`, uninterruptibly. */
+  const openStoredCheck = Effect.fnUntraced(function* (
+    claims: AttachmentUploadClaims,
+    sha256: string,
+  ) {
+    const session = yield* makeSession(claims, yield* Scope.fork(uploadsScope), null);
+    yield* startJob(session, sha256, checkStored(claims, sha256));
+    sessions.set(claims.attachmentId, session);
+    return session;
+  });
+
+  const claimsFor = Effect.fn("ChunkedAttachmentUploads.claimsFor")(function* (token: string) {
+    const claims = yield* validateAttachmentUploadToken(token, { acceptExpired: true });
+    if (
+      !claims ||
+      claims.type !== "file" ||
+      !ATTACHMENT_ID_PATTERN.test(claims.attachmentId) ||
+      claims.sizeBytes > SCIENT_CHUNKED_UPLOAD_MAX_FILE_BYTES
+    ) {
+      return null;
+    }
+    return claims;
+  });
+
+  /** Streams a chunk to `partPath`, checking its length and its SHA-256. */
+  const receiveChunkBytes = Effect.fnUntraced(function* (
+    claims: AttachmentUploadClaims,
+    chunk: ChunkInput,
+    partPath: string,
+  ) {
+    const expectedBytes = chunkLength(claims, chunk.index);
+    const hash = sha256Hex();
+    let receivedBytes = 0;
+    yield* Stream.run(
+      chunk.body.pipe(
+        Stream.takeWhile((bytes) => {
+          receivedBytes += bytes.byteLength;
+          return receivedBytes <= expectedBytes;
+        }),
+        Stream.tap((bytes) => Effect.sync(() => hash.update(bytes))),
+      ),
+      fileSystem.sink(partPath),
+    );
+    if (receivedBytes !== expectedBytes) {
+      return fail(400, `Chunk was ${receivedBytes} bytes, expected ${expectedBytes}.`);
+    }
+    if (hash.digest("hex") !== chunk.sha256) {
+      return fail(422, "Chunk SHA-256 does not match its bytes.");
+    }
+    return ok;
+  });
+
+  /**
+   * Streams a chunk to a partial copy of its own, then, holding the session's lock, puts it in
+   * place. A writer that is stopped removes its partial copy before the stop completes.
+   */
+  const writeChunk = Effect.fnUntraced(function* (
+    session: UploadSession,
+    directory: string,
+    claims: AttachmentUploadClaims,
+    chunk: ChunkInput,
+  ) {
+    const random = yield* SecureRandom.SecureRandom;
+    const partPath = path.join(directory, `${chunk.index}.${yield* random.uuidV4()}.part`);
+    const failed = (cause: unknown) =>
+      Effect.logWarning("Failed to store an upload chunk.", {
+        attachmentId: claims.attachmentId,
+        index: chunk.index,
+        cause,
+      }).pipe(Effect.as(fail(500, "Failed to store chunk.")));
+    const place = (received: Exit.Exit<ChunkedUploadResult, unknown>) =>
+      session.lock.withPermits(1)(
+        Effect.uninterruptible(
+          Effect.withFiber((self) =>
+            Effect.gen(function* () {
+              if (session.writers.get(chunk.index)?.fiber === self) {
+                session.writers.delete(chunk.index);
+              }
+              session.lastActivityMs = yield* Clock.currentTimeMillis;
+              if (Exit.isFailure(received)) return yield* failed(received.cause);
+              if (!received.value.ok) return received.value;
+              if (session.closed) return fail(409, "Upload session ended.");
+              return yield* fileSystem
+                .rename(partPath, chunkPath(directory, chunk.index))
+                .pipe(Effect.as(ok), Effect.catch(failed));
+            }),
+          ),
+        ),
+      );
+    return yield* Effect.exit(receiveChunkBytes(claims, chunk, partPath)).pipe(
+      Effect.flatMap(place),
+      Effect.ensuring(removeQuietly(partPath)),
+    );
+  });
+
+  /**
+   * Makes a new writer the chunk's only one, holding the session's lock: a writer it replaces has
+   * stopped and removed its partial copy before the new one starts. Call uninterruptibly.
+   */
+  const startWriter = Effect.fnUntraced(function* (
+    claims: AttachmentUploadClaims,
+    chunk: ChunkInput,
+  ) {
+    // A session that ends between finding it and taking its lock is looked up again.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const session = yield* registry.withPermits(1)(
+        Effect.suspend(() => {
+          const existing = sessions.get(claims.attachmentId);
+          return existing ? Effect.succeed(existing) : openUploadSession(claims);
+        }),
+      );
+      if ("ok" in session) return session;
+      const started = yield* session.lock.withPermits(1)(
+        Effect.gen(function* () {
+          if (session.closed) return null;
+          const directory = session.directory;
+          if (session.job || directory === null) return fail(409, "Upload is being assembled.");
+          const previous = session.writers.get(chunk.index);
+          if (previous) {
+            previous.replacedWith = fail(503, "Chunk was sent again.");
+            session.writers.delete(chunk.index);
+            yield* Fiber.interrupt(previous.fiber);
+          }
+          const writer: ChunkWriter = {
+            fiber: yield* writeChunk(session, directory, claims, chunk).pipe(
+              Effect.forkIn(session.scope),
+            ),
+            replacedWith: null,
+          };
+          session.writers.set(chunk.index, writer);
+          session.lastActivityMs = yield* Clock.currentTimeMillis;
+          return { session, writer };
+        }),
+      );
+      if (started !== null) return started;
+    }
+    return fail(409, "Upload session ended.");
+  });
+
+  /** Stops the writer of a request that went away, unless a resend or its own end came first. */
+  const stopWriter = (session: UploadSession, index: number, writer: ChunkWriter) =>
+    session.lock.withPermits(1)(
+      Effect.suspend(() => {
+        if (session.writers.get(index) !== writer) return Effect.void;
+        session.writers.delete(index);
+        return Fiber.interrupt(writer.fiber);
+      }),
+    );
+
+  /** Stores one chunk once its bytes match its SHA-256; a resend replaces it. */
+  const receiveChunk = Effect.fn("ChunkedAttachmentUploads.receiveChunk")(function* (
+    input: ChunkInput & { readonly token: string },
+  ) {
+    const claims = yield* claimsFor(input.token);
+    if (!claims) return fail(404, "Not Found");
+    if (completed.has(claims.attachmentId)) return fail(409, "Upload already complete.");
     const chunkCount = scientChunkedUploadChunkCount(
       claims.sizeBytes,
       SCIENT_CHUNKED_UPLOAD_CHUNK_BYTES,
     );
-    return missing(Array.from({ length: chunkCount }, (_, index) => index));
+    if (!Number.isSafeInteger(input.index) || input.index < 0 || input.index >= chunkCount) {
+      return fail(400, "Chunk index is out of range.");
+    }
+    if (!SCIENT_CHUNKED_UPLOAD_SHA256_PATTERN.test(input.sha256)) {
+      return fail(400, "Chunk SHA-256 is missing or malformed.");
+    }
+    // Uninterruptible until the request is tied to its writer, so a dropped request stops it.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const started = yield* startWriter(claims, input).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to open an upload session.", {
+              attachmentId: claims.attachmentId,
+              cause,
+            }).pipe(Effect.as(fail(500, "Failed to store chunk."))),
+          ),
+        );
+        if ("ok" in started) return started;
+        const { session, writer } = started;
+        const exit = yield* restore(Fiber.await(writer.fiber)).pipe(
+          Effect.onInterrupt(() => stopWriter(session, input.index, writer)),
+        );
+        if (Exit.isSuccess(exit)) return exit.value;
+        if (writer.replacedWith) return writer.replacedWith;
+        if (Cause.hasInterruptsOnly(exit.cause)) return fail(409, "Upload session ended.");
+        yield* Effect.logWarning("Failed to store an upload chunk.", {
+          attachmentId: claims.attachmentId,
+          index: input.index,
+          cause: exit.cause,
+        });
+        return fail(500, "Failed to store chunk.");
+      }),
+    );
+  });
+
+  /**
+   * The session's job for this SHA-256, started if need be: the assembly of its chunks, or with no
+   * session, the check of a file a lost `complete` may have stored.
+   */
+  const startOrJoinJob = Effect.fnUntraced(function* (
+    claims: AttachmentUploadClaims,
+    sha256: string,
+  ) {
+    // A session that ends between finding it and taking its lock is looked up again.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const session = yield* registry.withPermits(1)(
+        Effect.uninterruptible(
+          Effect.suspend(() => {
+            const existing = sessions.get(claims.attachmentId);
+            return existing ? Effect.succeed(existing) : openStoredCheck(claims, sha256);
+          }),
+        ),
+      );
+      const job = yield* session.lock.withPermits(1)(
+        Effect.uninterruptible(
+          Effect.suspend(() => {
+            const directory = session.directory;
+            if (session.job) {
+              return Effect.succeed(
+                session.job.sha256 === sha256
+                  ? session.job
+                  : fail(409, "Upload is being assembled."),
+              );
+            }
+            if (session.closed || directory === null) return Effect.succeed(null);
+            if (session.writers.size > 0) {
+              return Effect.succeed(fail(503, "Upload is still receiving chunks."));
+            }
+            return startJob(session, sha256, assemble(session.claims, directory, sha256));
+          }),
+        ),
+      );
+      if (job !== null) return job;
+    }
+    return fail(503, "Upload assembly was interrupted.");
   });
 
   /**
    * Assembles the chunks into the attachment store once every one is present and the whole file
    * matches its SHA-256. Missing chunks are named, so the client sends them and completes again.
-   * A long assembly answers 202 and keeps going; the client asks again.
+   * A long assembly or check answers 202 and keeps going; the client asks again.
    */
   const complete = Effect.fn("ChunkedAttachmentUploads.complete")(function* (input: {
     readonly token: string;
@@ -446,26 +621,9 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
     if (remembered) {
       return remembered.sha256 === input.sha256 ? ok : fail(409, "Attachment already uploaded.");
     }
-    const assembly = yield* transitions.withPermits(1)(
-      Effect.uninterruptible(
-        Effect.gen(function* () {
-          const session = sessions.get(claims.attachmentId);
-          if (!session) return null;
-          if (session.assembly) {
-            return session.assembly.sha256 === input.sha256
-              ? session.assembly
-              : fail(409, "Upload is being assembled.");
-          }
-          if (session.writers.size > 0) return fail(503, "Upload is still receiving chunks.");
-          const fiber = yield* runAssembly(session, input.sha256).pipe(Effect.forkIn(uploadsScope));
-          session.assembly = { sha256: input.sha256, fiber };
-          return session.assembly;
-        }),
-      ),
-    );
-    if (assembly === null) return yield* recoverSession(claims, input.sha256);
-    if ("ok" in assembly) return assembly;
-    const exit = yield* Fiber.await(assembly.fiber).pipe(Effect.timeoutOption(COMPLETE_WAIT_MS));
+    const job = yield* startOrJoinJob(claims, input.sha256);
+    if ("ok" in job) return job;
+    const exit = yield* Fiber.await(job.fiber).pipe(Effect.timeoutOption(COMPLETE_WAIT_MS));
     if (Option.isNone(exit)) return fail(202, "Upload is being assembled.");
     // Stopped by an abort or a shutdown; asking again finds out which.
     return Exit.isSuccess(exit.value)
@@ -473,52 +631,38 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       : fail(503, "Upload assembly was interrupted.");
   });
 
-  /** Drops a session the client gave up on, stopping its assembly if one is running. */
+  /** Ends a session the client gave up on, with its writers and its job. */
   const abort = Effect.fn("ChunkedAttachmentUploads.abort")(function* (token: string) {
     const claims = yield* claimsFor(token);
     if (!claims) return;
-    const assembling = yield* transitions.withPermits(1)(
-      Effect.gen(function* () {
-        const session = sessions.get(claims.attachmentId);
-        if (!session) return null;
-        if (session.assembly) return session.assembly.fiber;
-        yield* endSessionLocked(claims.attachmentId, session);
-        return null;
-      }),
-    );
-    // The assembly ends its session as it stops.
-    if (assembling) yield* Fiber.interrupt(assembling);
+    const session = sessions.get(claims.attachmentId);
+    if (session) yield* session.lock.withPermits(1)(closeSession(session));
   });
 
   /** Ends sessions idle past their limit, so abandoned chunks and disk claims do not stay. */
-  const sweep = transitions.withPermits(1)(
-    Effect.gen(function* () {
-      const nowMs = yield* Clock.currentTimeMillis;
-      for (const [attachmentId, session] of Array.from(sessions)) {
-        if (
-          session.assembly === null &&
+  const sweep = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    for (const session of Array.from(sessions.values())) {
+      yield* session.lock.withPermits(1)(
+        Effect.suspend(() =>
+          !session.closed &&
+          session.job === null &&
           session.writers.size === 0 &&
           nowMs - session.lastActivityMs >= SCIENT_CHUNKED_UPLOAD_SESSION_IDLE_MS
-        ) {
-          yield* endSessionLocked(attachmentId, session);
-        }
-      }
-      for (const [attachmentId, { expiresAtMs }] of Array.from(completed)) {
-        if (expiresAtMs <= nowMs) completed.delete(attachmentId);
-      }
-    }),
-  );
+            ? closeSession(session)
+            : Effect.void,
+        ),
+      );
+    }
+    for (const [attachmentId, { expiresAtMs }] of Array.from(completed)) {
+      if (expiresAtMs <= nowMs) completed.delete(attachmentId);
+    }
+  });
 
   yield* sweep.pipe(
     Effect.repeat(Schedule.spaced(SWEEP_INTERVAL_MS)),
     Effect.ignore,
     Effect.forkScoped,
-  );
-  // Assemblies forked later stop first and end their own sessions.
-  yield* Effect.addFinalizer(() =>
-    Effect.forEach(Array.from(sessions), ([attachmentId, session]) =>
-      endSession(attachmentId, session),
-    ),
   );
 
   return {
