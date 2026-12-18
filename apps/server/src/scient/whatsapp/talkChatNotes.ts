@@ -15,6 +15,9 @@ const MAX_NOTES_BYTES = 64 * 1024;
 const MAX_CONTEXT_CHARS = 8000;
 const START = "<!-- scient-whatsapp-about -->";
 const END = "<!-- /scient-whatsapp-about -->";
+/** Whether notes already have an About section: Scient's marked one, or an owner's own heading. */
+export const hasAboutSection = (text: string) =>
+  text.includes(START) || /^#{1,6}[ \t]+About this chat[ \t#]*$/imu.test(text);
 
 export const chatNotesPath = (chat: string) =>
   SAFE_CHAT.test(chat) ? `chats/${chat}.md` : undefined;
@@ -63,7 +66,7 @@ export const makeTalkChatNotes = Effect.gen(function* () {
     if (!stat) return false;
     // A link, folder or oversized file can't take the section either.
     if (stat.type !== "File" || stat.size > MAX_NOTES_BYTES) return true;
-    return (yield* fs.readFileString(file)).includes(START);
+    return hasAboutSection(yield* fs.readFileString(file));
   }, Effect.mapError(unavailable));
   /** Add or replace Scient's section, keeping everything else the owner or an agent wrote. */
   const writeAbout = Effect.fn("WhatsApp.chatNotes.writeAbout")(function* (
@@ -84,7 +87,7 @@ export const makeTalkChatNotes = Effect.gen(function* () {
     if (exists && (yield* fs.lstat(file)).type !== "File") return;
     const old = exists ? ((yield* readFile(file)) ?? undefined) : "";
     // A section already there, the owner's or an earlier read's, is never replaced.
-    if (old === undefined || old.includes(START)) return;
+    if (old === undefined || hasAboutSection(old)) return;
     const block =
       START +
       "\n## About this chat\n\n_Written by Scient from the chat's history on " +

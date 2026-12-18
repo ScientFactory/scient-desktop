@@ -683,7 +683,10 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   });
   const clear = Effect.gen(function* () {
     disarm();
-    // talk.json is cleared, so each running read gets one stop request.
+    // talk.json is cleared, so each running read gets one stop request. They are stopping from
+    // here on, even if the clear fails, so none is collected.
+    if (state?.reads?.length)
+      state = { ...state, reads: state.reads.map((read) => ({ ...read, stopping: true })) };
     const now = yield* Clock.currentTimeMillis;
     for (const read of state?.reads ?? []) yield* endRead(read, now).pipe(Effect.ignore);
     challenge = undefined;
@@ -2971,6 +2974,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       if (paused || !state?.reads?.length) return;
       if (!polled) writeFailed = false;
       yield* advanceReads(polled).pipe(Effect.ignore);
+      if (writeFailed) warning ??= "Couldn’t save WhatsApp chat reading progress. Check the disk.";
     }),
   );
   let reviewing = false;

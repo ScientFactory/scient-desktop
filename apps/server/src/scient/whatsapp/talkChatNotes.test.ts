@@ -44,6 +44,25 @@ it.effect("keeps the owner's brief and never replaces a section already there", 
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("recognizes the owner's own About heading and leaves it alone", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const notes = yield* makeTalkChatNotes;
+    const file = path.join(root, "chats", DM + ".md");
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    const own = "# Dana\n\n## About this chat\n\nMy co-author.\n";
+    yield* fs.writeFileString(file, own);
+    expect(yield* notes.hasAbout(root, DM)).toBe(true);
+    yield* notes.writeAbout(root, DM, "Dana", "- Something.", 0, yes);
+    expect(yield* fs.readFileString(file)).toBe(own);
+    // Words in a sentence aren't a heading.
+    yield* fs.writeFileString(file, "# Dana\n\nAdd About this chat later.\n");
+    expect(yield* notes.hasAbout(root, DM)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("keeps an edit made while the write was being allowed, and asks again last", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

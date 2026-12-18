@@ -121,7 +121,9 @@ delayed. It reads the stored history, all of it when the conversation is short
 and the beginning and recent months when it's long, and looks at the groups you
 share with the person. It then adds a short, dated **About this chat** section
 to that chat's notes, with only what the messages show. Edit or delete anything
-there. Scient never rereads a chat it already knows. It can only read the
+there. If the notes already have an **About this chat** heading, yours or
+Scient's, Scient leaves it as it is. Scient never rereads a chat it already
+knows. It can only read the
 history WhatsApp synced to your computer when you linked it.
 
 When you tag Scient in another chat, it also gets the messages just before your

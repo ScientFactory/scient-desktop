@@ -29,6 +29,7 @@ import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { PrivateSignIns } from "../accounts/agent/PrivateSignIns.ts";
 import { makeTalkHandoffs } from "./WhatsAppTalk.ts";
 import { paperSite } from "./paperHandoff.testkit.ts";
+import { hasAboutSection } from "./talkChatNotes.ts";
 import {
   makeBridge,
   TalkState,
@@ -404,7 +405,7 @@ const fixture = Effect.gen(function* () {
               hasAbout: (_root: string, chat: string) =>
                 data.notesUnreadable
                   ? Effect.fail(new WhatsAppError({ message: "Unreadable" }))
-                  : Effect.succeed(data.notes.get(chat)?.includes("About this chat") ?? false),
+                  : Effect.succeed(hasAboutSection(data.notes.get(chat) ?? "")),
               writeAbout: (
                 _root: string,
                 chat: string,
@@ -3624,6 +3625,32 @@ it.effect("stops reads when WhatsApp's change feed fails", () =>
     yield* bridge.tick;
     expect(f.data.stops).toBe(1);
     expect(f.data.saved?.reads).toEqual([]);
+  }),
+);
+
+it.effect("never collects a read once WhatsApp changed, even if clearing fails", () =>
+  Effect.gen(function* () {
+    const { f, bridge } = yield* startedRead;
+    f.data.ready = true;
+    f.data.storeId = "two";
+    f.data.failSaves = 1;
+    yield* bridge.tick;
+    expect(f.data.stops).toBeGreaterThan(0);
+    expect(f.data.aboutWrites).toEqual([]);
+    yield* bridge.tick;
+    expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("warns when a chat read's progress can't be saved", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.failWrite = "attempt";
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    expect((yield* bridge.command({ action: "inspect" })).problem).toContain("chat reading");
   }),
 );
 

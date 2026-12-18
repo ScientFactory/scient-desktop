@@ -326,7 +326,9 @@ collecting and looking for runs don't.
   it.
 - **Started:** collect the answer. A finished answer is added as the marked
   "About this chat" section of the notes, keeping everything else, and never
-  replaces a section already there. The write is refused if the file changed
+  replaces a section already there: Scient's marked one or any Markdown
+  heading "About this chat" (`hasAboutSection`, shared by the check before the
+  read and the write). The write is refused if the file changed
   meanwhile. The bridge asks whether the read is still wanted before comparing
   and again right before the rename; without a lock every editor honours, a
   change in that instant is the one edit it can miss. The temporary file sits next to the notes file; it is created
@@ -345,7 +347,9 @@ collecting and looking for runs don't.
 
 A record that was tried adds its chat to `aboutChats` when it ends, so each
 chat gets one read per home project. Settings changes never drop records. Turning messaging off clears
-`talk.json`, so each running read gets a single stop request, not a guarantee;
+`talk.json`, so each running read gets a single stop request, not a guarantee,
+and is marked `stopping` in memory first, so a clear that fails to save never
+lets one be collected;
 its thread stays visible in the project. A new home project starts a new
 `aboutChats`. A chat whose notes already have the section is skipped.
 
