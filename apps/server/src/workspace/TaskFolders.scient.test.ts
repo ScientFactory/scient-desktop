@@ -317,7 +317,7 @@ const withSymlinksRefused = <A, E>(
 
 /** A plain folder of repositories beside the agents' own folders and guidance. */
 const multiRepositoryFolder = Effect.gen(function* () {
-  const { fileSystem, path, tmp, repository } = yield* fixture;
+  const { fileSystem, path, tmp, run, repository } = yield* fixture;
   const shop = path.join(tmp, "shop");
   const api = yield* repository("shop/api");
   const web = yield* repository("shop/web");
@@ -334,13 +334,24 @@ const multiRepositoryFolder = Effect.gen(function* () {
     assert.equal(yield* fileSystem.readFileString(path.join(shop, "AGENTS.md")), "guidance\n");
     assert.equal(yield* fileSystem.readFileString(path.join(api, "README.md")), "shop/api\n");
   });
-  return { fileSystem, path, shop, api, web, originalsIntact };
+  // A storage sweep's own checkout removal; outside the app, the default one cannot read Windows
+  // file identities, and the links beside the checkouts are what these tests remove.
+  const removeCheckout = (checkout: {
+    readonly repositoryPath: string;
+    readonly worktreePath: string;
+  }) =>
+    run(checkout.repositoryPath, "worktree", "remove", "--force", checkout.worktreePath).pipe(
+      Effect.as(null),
+      Effect.orDie,
+    );
+  return { fileSystem, path, shop, api, web, originalsIntact, removeCheckout };
 });
 
 it.live("links a plain project folder into a worktree when Windows refuses symbolic links", () =>
   withSymlinksRefused((state) =>
     Effect.gen(function* () {
-      const { fileSystem, path, shop, api, web, originalsIntact } = yield* multiRepositoryFolder;
+      const { fileSystem, path, shop, api, web, originalsIntact, removeCheckout } =
+        yield* multiRepositoryFolder;
       state.workspaceRoot = shop;
       state.trackedFolders = tracked(api, web);
       const { taskFolder } = yield* create("feature");
@@ -372,6 +383,7 @@ it.live("links a plain project folder into a worktree when Windows refuses symbo
         force: false,
         forget: true,
         projectCommands: "permitted",
+        removeCheckout,
       });
       assert.deepEqual(kept, []);
       assert.isFalse(yield* fileSystem.exists(taskFolder.root));
@@ -389,7 +401,8 @@ it.live(
   () =>
     withSymlinksRefused((state) =>
       Effect.gen(function* () {
-        const { fileSystem, path, shop, api, originalsIntact } = yield* multiRepositoryFolder;
+        const { fileSystem, path, shop, api, originalsIntact, removeCheckout } =
+          yield* multiRepositoryFolder;
         state.workspaceRoot = shop;
         state.trackedFolders = tracked(api);
         const { taskFolder } = yield* create("feature");
@@ -407,6 +420,7 @@ it.live(
           force: false,
           forget: false,
           projectCommands: "permitted",
+          removeCheckout,
         });
         assert.deepEqual(
           kept.map((entry) => entry.reason),
@@ -422,6 +436,7 @@ it.live(
           force: true,
           forget: true,
           projectCommands: "permitted",
+          removeCheckout,
         });
         assert.isFalse(yield* fileSystem.exists(taskFolder.root));
         yield* originalsIntact;
