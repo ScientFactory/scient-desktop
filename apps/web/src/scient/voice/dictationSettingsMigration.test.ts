@@ -1,7 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  type DictationMigrationIo,
   legacyDictationCatalogModel,
+  migrateDictationSettings,
   planDictationSettingsMigration,
 } from "./dictationSettingsMigration";
 
@@ -124,5 +126,111 @@ describe("dictation settings migration", () => {
         hasGrant: true,
       }),
     ).toEqual({ speechLanguage: "he" });
+  });
+});
+
+/** One computer across app starts: its storage, saved settings and speech environment persist. */
+function computer(saved: Settings, selectedModel: string | null) {
+  const stored = new Map<string, string>();
+  const environment = { selected: selectedModel, busy: 0 };
+  const select = vi.fn(async (modelId: string) => {
+    if (environment.busy > 0) {
+      environment.busy -= 1;
+      throw new Error("Another model download is running.");
+    }
+    environment.selected = modelId;
+  });
+  const io: DictationMigrationIo = {
+    storage: {
+      getItem: (key) => stored.get(key) ?? null,
+      setItem: (key, value) => void stored.set(key, value),
+      removeItem: (key) => void stored.delete(key),
+    },
+    settings: () => saved,
+    setSpeechLanguage: async () => undefined,
+    hasGrant: () => stored.has("grant"),
+    chooseDestination: () => void stored.set("grant", "chosen"),
+    hadLegacySelection: async () => false,
+    preferredLanguages: () => ["en"],
+    localEnvironmentId: LOCAL,
+    primaryEnvironmentId: PRIMARY,
+    localModels: { selected: async () => environment.selected, select },
+  };
+  return { io, environment, select };
+}
+
+describe("dictation settings migration across starts", () => {
+  it("selects the saved local model on a later start when the environment was busy", async () => {
+    const device = computer(
+      settings({ voiceDictationEngine: "local", voiceCatalogModelId: "model-b" }),
+      "model-a",
+    );
+    device.environment.busy = 1;
+
+    await migrateDictationSettings(device.io);
+    expect(device.environment.selected).toBe("model-a");
+    await migrateDictationSettings(device.io);
+
+    expect(device.environment.selected).toBe("model-b");
+  });
+
+  it("never replaces a model the person chose after the migration", async () => {
+    const device = computer(
+      settings({ voiceDictationEngine: "local", voiceCatalogModelId: "model-b" }),
+      "model-a",
+    );
+    device.environment.busy = 1;
+
+    await migrateDictationSettings(device.io);
+    device.environment.selected = "model-c";
+    await migrateDictationSettings(device.io);
+    await migrateDictationSettings(device.io);
+
+    expect(device.environment.selected).toBe("model-c");
+    expect(device.select).toHaveBeenCalledOnce();
+  });
+});
+
+describe("dictation settings migration steps", () => {
+  it("copies the language on a later start only while the person left it automatic", async () => {
+    let saved = settings({ voiceLanguagePreference: "he" });
+    const device = computer(saved, null);
+    let busy = true;
+    const setSpeechLanguage = vi.fn(async (_language: string): Promise<void> => {
+      if (busy) throw new Error("Settings are busy.");
+    });
+    const io = { ...device.io, settings: () => saved, setSpeechLanguage };
+    await migrateDictationSettings(io);
+    saved = { ...saved, speechLanguage: "fr" };
+    busy = false;
+    await migrateDictationSettings(io);
+
+    expect(setSpeechLanguage).toHaveBeenCalledOnce();
+  });
+
+  it("stops trying a model that never selects after a few starts", async () => {
+    const device = computer(
+      settings({ voiceDictationEngine: "local", voiceCatalogModelId: "model-b" }),
+      "model-a",
+    );
+    device.environment.busy = 100;
+
+    for (let start = 0; start < 8; start += 1) await migrateDictationSettings(device.io);
+
+    expect(device.select).toHaveBeenCalledTimes(5);
+  });
+
+  it("waits for this computer's environment without counting the start", async () => {
+    const device = computer(
+      settings({ voiceDictationEngine: "local", voiceCatalogModelId: "model-b" }),
+      "model-a",
+    );
+    device.environment.busy = 1;
+    await migrateDictationSettings(device.io);
+    for (let start = 0; start < 6; start += 1)
+      await migrateDictationSettings({ ...device.io, localModels: null });
+    await migrateDictationSettings(device.io);
+
+    expect(device.environment.selected).toBe("model-b");
   });
 });
