@@ -1,6 +1,9 @@
 import { useGT, useMessages } from "gt-react";
-// SCIENT-FORK:START — Retries that went to the clipboard.
+// SCIENT-FORK:START — text that went, or can go, to the clipboard.
+import { CopyIcon } from "lucide-react";
 import { CopiedTranscriptPill } from "../../scient/voice/CopiedTranscriptPill";
+import { useCopiedTranscripts } from "../../scient/voice/copiedTranscripts";
+import { useChosenAudioGrant } from "../../speech/voiceInputSession";
 // SCIENT-FORK:END
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -28,8 +31,10 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const gt = useGT();
   const m = useMessages();
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { state, target } = useVoiceInputSessionSnapshot(session);
   // SCIENT-FORK:START
-  const { state, target, scientCopies = [] } = useVoiceInputSessionSnapshot(session);
+  const copies = useCopiedTranscripts();
+  const chosenGrant = useChosenAudioGrant();
   // SCIENT-FORK:END
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   // The draft's own composer shows this note while it is on screen; off screen it shows here.
@@ -40,15 +45,14 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   // SCIENT-FORK:START — a recording on screen or under way keeps its own pill; copies wait behind it.
   if (
     !hidden &&
-    session &&
-    scientCopies.length > 0 &&
-    (!target || state.phase === "idle" || presented)
+    copies.length > 0 &&
+    (!session || !target || state.phase === "idle" || presented)
   ) {
     return (
       <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex flex-col items-center gap-2 px-4">
-        {scientCopies.map((copy) => (
+        {copies.map((copy) => (
           <div key={copy.id} className="pointer-events-auto [-webkit-app-region:no-drag]">
-            <CopiedTranscriptPill session={session} copy={copy} />
+            <CopiedTranscriptPill copy={copy} />
           </div>
         ))}
       </div>
@@ -161,6 +165,22 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
           </Button>
         ) : null}
+        {/* SCIENT-FORK:START — a sign-in failure that can no longer be retried offers its text. */}
+        {state.phase === "error" &&
+        !session.scientRetryRuns(chosenGrant) &&
+        session.scientHeard() ? (
+          <Button
+            type="button"
+            size="sm-pill"
+            variant="ghost"
+            onClick={() => session.scientCopyHeard()}
+            className="shrink-0"
+          >
+            <CopyIcon aria-hidden />
+            {gt`Copy`}
+          </Button>
+        ) : null}
+        {/* SCIENT-FORK:END */}
       </div>
     </div>
   );

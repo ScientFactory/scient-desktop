@@ -4,7 +4,11 @@ import { useEffect } from "react";
 
 import { Button } from "../../components/ui/button";
 import { VoiceInputPill } from "../../components/chat/VoiceInputPill";
-import type { ScientCopy, VoiceInputSession } from "../../speech/voiceInputSession";
+import {
+  copyTranscriptAgain,
+  dismissCopiedTranscript,
+  type CopiedTranscript,
+} from "./copiedTranscripts";
 
 const COPIED_SHOWN_MS = 2_500;
 
@@ -13,20 +17,14 @@ const COPIED_SHOWN_MS = 2_500;
  * copy the clipboard refused keeps the text here, behind a Copy button, until it is copied or
  * dismissed. Each Retry has its own pill.
  */
-export function CopiedTranscriptPill({
-  session,
-  copy,
-}: {
-  readonly session: VoiceInputSession;
-  readonly copy: ScientCopy;
-}) {
+export function CopiedTranscriptPill({ copy }: { readonly copy: CopiedTranscript }) {
   const gt = useGT();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a copied transcript's note leaves on its own
   useEffect(() => {
     if (!copy.copied) return;
-    const timer = window.setTimeout(() => session.dismissCopiedTranscript(copy), COPIED_SHOWN_MS);
+    const timer = window.setTimeout(() => dismissCopiedTranscript(copy), COPIED_SHOWN_MS);
     return () => window.clearTimeout(timer);
-  }, [copy, session]);
+  }, [copy]);
   return (
     <VoiceInputPill>
       <Button
@@ -34,7 +32,7 @@ export function CopiedTranscriptPill({
         size="icon-sm-pill"
         variant="ghost"
         aria-label={gt`Dismiss`}
-        onClick={() => session.dismissCopiedTranscript(copy)}
+        onClick={() => dismissCopiedTranscript(copy)}
         className="shrink-0"
       >
         <XIcon />
@@ -49,7 +47,7 @@ export function CopiedTranscriptPill({
           type="button"
           size="sm-pill"
           variant="ghost"
-          onClick={() => session.copyTranscriptAgain(copy)}
+          onClick={() => copyTranscriptAgain(copy)}
           className="shrink-0"
         >
           <CopyIcon aria-hidden />

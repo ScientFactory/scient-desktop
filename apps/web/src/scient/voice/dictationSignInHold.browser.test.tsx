@@ -718,6 +718,13 @@ it("keeps a standalone pull request page's recording through Settings, so reopen
   expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
 });
 
+/** Copies outlive their sessions, so each test that makes some dismisses them before the next. */
+async function dismissCopies() {
+  const dismiss = page.getByRole("button", { name: "Dismiss", exact: true });
+  for (const button of dismiss.elements()) (button as HTMLButtonElement).click();
+  await expect.element(dismiss.first()).not.toBeInTheDocument();
+}
+
 it("copies a Retry started in Settings for a standalone pull request page, though the page comes back before it finishes", async () => {
   chooseChatGpt();
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
@@ -746,5 +753,90 @@ it("copies a Retry started in Settings for a standalone pull request page, thoug
 
   await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("dictated"));
   await expect.element(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  await dismissCopies();
+  writeText.mockRestore();
+});
+
+/** The person picks another destination, as in Settings instead of signing in. */
+async function chooseThisComputer() {
+  await act(() => chooseAudioDestination({ kind: "environment", environmentId: PRIMARY }));
+}
+
+it("keeps a sign-in failure when another destination is chosen, with × only, and × dismisses it", async () => {
+  chooseChatGpt();
+  await using _screen = await render(<ChatLayout>{() => <IssueComposer />}</ChatLayout>);
+  await dictateSignedOut();
+
+  await chooseThisComputer();
+  // Its audio was meant for ChatGPT, which is no longer chosen: no Retry, no Sign in.
+  await expect.element(page.getByText("Voice input failed")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Retry transcription" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Sign in to ChatGPT" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Dismiss voice input error" }).click();
+  await expect.element(page.getByText("Voice input failed")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
+});
+
+it("keeps a closed field's sign-in failure when another destination is chosen in Settings, and copies what it heard", async () => {
+  chooseChatGpt();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await using screen = await render(
+    <ChatLayout>{(settingsOpen) => (settingsOpen ? null : <IssueComposer />)}</ChatLayout>,
+  );
+  // Signed in while the first ten seconds and a pause are heard, so that piece is transcribed.
+  await act(() => setProviders([codex("authenticated")]));
+  mocks.transcript = "heard before the sign-out";
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await vi.waitFor(() => expect(mocks.streaming).not.toBeNull());
+  mocks.streaming?.feed(new Float32Array(16_000 * 11).fill(0.1));
+  mocks.streaming?.feed(new Float32Array(16_000));
+  await vi.waitFor(() => expect(mocks.dictated).toHaveLength(1));
+  // Signed out before the rest is sent.
+  await act(() => setProviders([codex("unauthenticated")]));
+  mocks.streaming?.feed(new Float32Array(16_000).fill(0.1));
+  await page.getByRole("button", { name: "Stop voice input" }).click();
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+  await signIn(screen.router);
+
+  await chooseThisComputer();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings.getByText("Voice input failed")).toBeVisible();
+  await expect.element(inSettings("Retry transcription")).not.toBeInTheDocument();
+  await expectReachable(inSettings("Dismiss voice input error"));
+  await pressInSettings("Copy");
+
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("heard before the sign-out"));
+  await expect.element(settings.getByText("Voice input failed")).not.toBeInTheDocument();
+  await expect.element(settings.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  await dismissCopies();
+  writeText.mockRestore();
+});
+
+it("keeps text the clipboard refused when another destination is chosen", async () => {
+  chooseChatGpt();
+  const writeText = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new Error("Clipboard refused"));
+  await using screen = await render(
+    <ChatLayout>{(settingsOpen) => (settingsOpen ? null : <IssueComposer />)}</ChatLayout>,
+  );
+  mocks.transcript = "refused by the clipboard";
+  await dictateSignedOut();
+  await signIn(screen.router);
+  await act(() => setProviders([codex("authenticated")]));
+  await pressInSettings("Retry transcription");
+  await expect.element(inSettings("Copy")).toBeVisible();
+
+  await chooseThisComputer();
+  await act(() => screen.router?.navigate({ to: "/" }));
+  writeText.mockResolvedValue(undefined);
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("refused by the clipboard"));
+  await expect.element(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  await dismissCopies();
   writeText.mockRestore();
 });

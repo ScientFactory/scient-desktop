@@ -38,9 +38,10 @@ import {
   type ScientCleanup,
 } from "../scient/voice/dictationSession";
 import { settleDictationRecovery } from "../scient/voice/dictationRecovery";
-import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
+import { copyTranscript, dropCopiedTranscripts } from "../scient/voice/copiedTranscripts";
 import { requestDesktopMicrophonePermission } from "../scient/voice/microphoneAccess";
 import { createScientDictationPlatform } from "../scient/voice/scientDictationPlatform";
+import { useAudioChoice } from "./voiceConsent";
 // SCIENT-FORK:END
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
@@ -120,10 +121,6 @@ export type VoiceInputSessionSnapshot = {
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
   readonly sendPending: boolean;
-  // SCIENT-FORK:START
-  /** Retries whose draft could not take the text, each put on the clipboard on its own. */
-  readonly scientCopies?: readonly ScientCopy[];
-  // SCIENT-FORK:END
 };
 
 export type VoiceInputSessionActivity = {
@@ -195,7 +192,6 @@ export class VoiceInputSession {
   private readonly scientPlatform: ReturnType<typeof createScientDictationPlatform> | null;
   /** What the last press was for, read at once: its recording never looks at the editor again. */
   private pressedScient: ScientDictationContext | null = null;
-  private nextCopyId = 0;
   // SCIENT-FORK:END
 
   constructor(key: SessionKey) {
@@ -457,6 +453,9 @@ export class VoiceInputSession {
         if (this.target?.attachRecording) {
           for (const listener of registryListeners) listener();
         }
+        // SCIENT-FORK:START — a recording only the person ends is held like a raw one.
+        else if (this.scientPlatform) for (const listener of registryListeners) listener();
+        // SCIENT-FORK:END
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
@@ -519,7 +518,7 @@ export class VoiceInputSession {
       (target.readDraft() === null || target.accepts?.() === false)
     )
       target = this.clipboardTarget(target);
-    this.setCopies((copies) => copies.filter((copy) => !copy.copied));
+    dropCopiedTranscripts();
     // SCIENT-FORK:END
     const busyElsewhere =
       voiceInputBlocksSubmission(this.controller.currentState) &&
@@ -635,13 +634,26 @@ export class VoiceInputSession {
     );
   }
 
-  /** Copies a Retry's text again, from a click, after the clipboard refused it. */
-  copyTranscriptAgain(copy: ScientCopy): void {
-    this.writeCopy(copy);
+  /**
+   * Whether a recording kept for a sign-in can still go where it was pressed for. Once another
+   * destination is chosen, its audio grant is gone, so it offers × only, and Copy for its text.
+   */
+  scientRetryRuns(chosenGrant: string | null): boolean {
+    return !this.scientPlatform?.signInNeeded() || chosenGrant === this.key.grantId;
   }
 
-  dismissCopiedTranscript(copy: ScientCopy): void {
-    this.setCopies((copies) => copies.filter((waiting) => waiting.id !== copy.id));
+  /** The text a failed recording's pieces transcribed before it failed, if any. */
+  scientHeard(): string | null {
+    return this.scientPlatform?.recovery()?.source?.heard().trim() || null;
+  }
+
+  /** Puts what a recording that can no longer be retried heard on the clipboard, and ends it. */
+  scientCopyHeard(): void {
+    const recovery = this.scientPlatform?.recovery();
+    const heard = this.scientHeard();
+    if (recovery) settleDictationRecovery(recovery, "retried");
+    this.cancel();
+    if (heard) copyTranscript(heard);
   }
 
   /** Stands in for a draft no editor shows: it reads empty and puts the text on the clipboard. */
@@ -654,36 +666,10 @@ export class VoiceInputSession {
       open: pressed.open,
       readContext: pressed.readContext,
       readDraft: () => empty,
-      commitDraft: (text) => this.copyTranscript(text),
+      commitDraft: (text) => copyTranscript(text),
       accepts: () => true,
       scientClipboard: true,
     };
-  }
-
-  /** The clipboard gets this Retry's text alone; earlier text the clipboard refused keeps its own pill. */
-  private copyTranscript(text: string): void {
-    const copy = { id: this.nextCopyId++, text, copied: false };
-    this.setCopies((copies) => [...copies, copy]);
-    this.writeCopy(copy);
-  }
-
-  private writeCopy(copy: ScientCopy): void {
-    void writeTextToClipboard(copy.text).then(
-      (copied) => {
-        if (copied)
-          this.setCopies((copies) =>
-            copies.map((waiting) => (waiting.id === copy.id ? { ...copy, copied } : waiting)),
-          );
-      },
-      () => undefined,
-    );
-  }
-
-  private setCopies(update: (copies: readonly ScientCopy[]) => readonly ScientCopy[]): void {
-    const copies = this.snapshot.scientCopies ?? [];
-    const next = update(copies);
-    if (next.length !== copies.length || next.some((copy, index) => copy !== copies[index]))
-      this.publish({ ...this.snapshot, scientCopies: next });
   }
 
   /**
@@ -808,6 +794,11 @@ function activeRecording() {
     if (session.getSnapshot().target?.attachRecording && session.state.phase !== "idle")
       return session;
   }
+  // SCIENT-FORK:START — so is a recording only the person ends, even once another destination is
+  // chosen: every editor keeps its session, its own editor and the indicator still show it, and a
+  // new press elsewhere replaces it as T3 replaces a failed raw one.
+  for (const session of sessions.keys()) if (session.scientKept()) return session;
+  // SCIENT-FORK:END
   return null;
 }
 
@@ -882,7 +873,16 @@ export function useVoiceInputSessionSnapshot(
     session?.subscribe ?? noSubscription,
     session ? session.getSnapshot : () => IDLE_SNAPSHOT,
   );
-  const state = resolveVoiceInputState(snapshot.state, m);
+  // SCIENT-FORK:START — a sign-in failure whose destination is no longer chosen is no longer a
+  // transcription to retry, by the pill or the mic: it offers × only, and a press records anew.
+  const chosenGrant = useChosenAudioGrant();
+  const resolved = resolveVoiceInputState(snapshot.state, m);
+  const { errorCode: _retried, ...withoutRetry } = resolved;
+  const state =
+    resolved.phase === "error" && session?.scientRetryRuns(chosenGrant) === false
+      ? { ...withoutRetry, errorAction: null }
+      : resolved;
+  // SCIENT-FORK:END
   return state === snapshot.state ? snapshot : { ...snapshot, state };
 }
 
@@ -942,18 +942,17 @@ export function backgroundVoiceInput() {
 }
 
 // SCIENT-FORK:START
-/** One Retry's text on its way to the clipboard; text the clipboard refused waits for Copy or ×. */
-export type ScientCopy = {
-  readonly id: number;
-  readonly text: string;
-  readonly copied: boolean;
-};
-
 /** Whether `ownerKey`'s recording is one only the person ends, which an editor going inactive keeps. */
 export function voiceInputKept(ownerKey: string): boolean {
   for (const session of sessions.keys())
     if (session.ownerKey === ownerKey && session.scientKept()) return true;
   return false;
+}
+
+/** The audio grant the person has chosen now, which a kept sign-in failure's Retry needs. */
+export function useChosenAudioGrant(): string | null {
+  const choice = useAudioChoice();
+  return choice && choice !== "off" ? choice.id : null;
 }
 
 // SCIENT-FORK:END
