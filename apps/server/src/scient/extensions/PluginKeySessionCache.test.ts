@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic state and credential values only.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic state and credential values only.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

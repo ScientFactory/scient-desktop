@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- workflow contract tests read checked-in YAML only.
+// oxlint-disable effecttsgo/node-builtin-import -- workflow contract tests read checked-in YAML only.
 import * as NodeFS from "node:fs";
 import * as NodeVM from "node:vm";
 import { describe, expect, it } from "@effect/vitest";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Scient's open-file watch: native filesystem hints for one file a client has
  * open, so an editor learns when the file changed on disk.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque credential references use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque credential references use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import { ExtensionsError, VaultSecretRef } from "@t3tools/contracts";
 import { Effect, Layer, Option, Redacted, Schema, Semaphore } from "effect";

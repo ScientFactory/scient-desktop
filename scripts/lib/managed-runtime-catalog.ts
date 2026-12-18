@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Release discovery is a bounded CI-only network boundary; app runtime policy stays in @scientfactory/provider-runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Release discovery is a bounded CI-only network boundary; app runtime policy stays in @scientfactory/provider-runtime.
 import * as NodeCrypto from "node:crypto";
 
 import {

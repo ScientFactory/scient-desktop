@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Engine discovery inspects one selected installation.
+// oxlint-disable effecttsgo/node-builtin-import -- Engine discovery inspects one selected installation.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

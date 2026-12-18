@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- canonical path validation needs node:path.
+// oxlint-disable effecttsgo/node-builtin-import -- canonical path validation needs node:path.
 import * as NodePath from "node:path";
 
 import {

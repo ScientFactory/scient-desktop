@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The notice watch keeps one small file in the library.
+// oxlint-disable effecttsgo/node-builtin-import -- The notice watch keeps one small file in the library.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 

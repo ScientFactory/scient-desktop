@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise real project, library and git folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise real project, library and git folders.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

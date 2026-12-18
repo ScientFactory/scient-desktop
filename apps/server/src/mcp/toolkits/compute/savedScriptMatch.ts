@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a bounded walk finds freshly saved files before the workspace index sees them.
+// oxlint-disable effecttsgo/node-builtin-import -- a bounded walk finds freshly saved files before the workspace index sees them.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { COMPUTE_SESSION_FILE_EXTENSIONS } from "@t3tools/contracts";

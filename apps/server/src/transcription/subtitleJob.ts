@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Shares the transcription ledger's Promise boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Shares the transcription ledger's Promise boundary.
 import * as NodePath from "node:path";
 import * as NodeFSP from "node:fs/promises";
 import { atomicWrite, fingerprint, openLedger, timestamp, type Segment } from "./ledger.ts";

@@ -3,7 +3,7 @@
  * confirmed boundary, Extensions connectors beside the thread's own MCP server, and pooled
  * native projects.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Expected connector names are computed synchronously, independent of the adapter's own hashing.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Expected connector names are computed synchronously, independent of the adapter's own hashing.
 import * as NodeCrypto from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
 import {

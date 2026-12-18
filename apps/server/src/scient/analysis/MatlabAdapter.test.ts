@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests create temporary executable fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- tests create temporary executable fixtures.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

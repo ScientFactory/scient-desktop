@@ -85,7 +85,7 @@ export const layer = Layer.effect(
           .respond({ ...response, clientId: clientKey(response.clientId) })
           .pipe(Effect.as({ accepted: true }));
       }),
-      // @effect-diagnostics-next-line effectFnOpportunity:off - Effect.fn would erase the caller-selected result type.
+      // oxlint-disable-next-line effecttsgo/effect-fn-opportunity -- Effect.fn would erase the caller-selected result type.
       invoke: (input) =>
         Effect.suspend(() => {
           if (!documentHostOperations.some((operation) => operation === input.operation)) {

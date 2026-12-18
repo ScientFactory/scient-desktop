@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- browser cookies use wall time.
+// oxlint-disable effecttsgo/global-date -- browser cookies use wall time.
 import type { ThreadId } from "@t3tools/contracts";
 import type { Effect } from "effect";
 import type { BrowserContext, Page } from "playwright-core";

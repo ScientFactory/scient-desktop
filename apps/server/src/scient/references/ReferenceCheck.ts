@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reference checks read project files and keep an ignore list on disk.
-// @effect-diagnostics globalDate:off -- Reports and ignore entries carry interoperable timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Reference checks read project files and keep an ignore list on disk.
+// oxlint-disable effecttsgo/global-date -- Reports and ignore entries carry interoperable timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

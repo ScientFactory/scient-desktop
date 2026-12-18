@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Journal covers are fetched and cached by the host.
-// @effect-diagnostics globalDate:off -- Cache freshness uses persisted wall-clock resolution times.
-// @effect-diagnostics globalTimers:off -- This Promise-based HTTPS boundary aborts native requests at its deadline.
+// oxlint-disable effecttsgo/node-builtin-import -- Journal covers are fetched and cached by the host.
+// oxlint-disable effecttsgo/global-date -- Cache freshness uses persisted wall-clock resolution times.
+// oxlint-disable effecttsgo/global-timers -- This Promise-based HTTPS boundary aborts native requests at its deadline.
 import * as NodeCrypto from "node:crypto";
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeFSP from "node:fs/promises";

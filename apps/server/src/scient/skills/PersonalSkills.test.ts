@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds skill folders, archives and an agent home in a scratch folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds skill folders, archives and an agent home in a scratch folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -293,7 +293,7 @@ export function makeScientAgentConnectionActions(input: {
       else question ??= prompt;
     };
     take(first.value);
-    // oxlint-disable-next-line no-unmodified-loop-condition -- take(next.value) fills link or question on each iteration.
+    // take(next.value) fills link or question on each iteration.
     while (link === undefined || question === undefined) {
       const next = yield* Queue.take(prompts).pipe(
         Effect.timeoutOption(input.promptSettle ?? PROMPT_SETTLE),

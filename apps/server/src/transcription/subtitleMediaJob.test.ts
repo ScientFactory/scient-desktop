@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises the media pipeline with disposable local files.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the media pipeline with disposable local files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";

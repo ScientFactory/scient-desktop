@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Dedicated PDF validation worker boundary.
 import type * as NodeWorkerThreads from "node:worker_threads";
 
 import { validatePdfBytes } from "./validate.ts";

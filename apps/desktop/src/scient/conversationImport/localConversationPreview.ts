@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- local preview reads one explicitly selected regular file.
+// oxlint-disable effecttsgo/node-builtin-import -- local preview reads one explicitly selected regular file.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import type * as NodeStream from "node:stream";

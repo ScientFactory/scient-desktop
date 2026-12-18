@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests build plugin bundles on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests build plugin bundles on disk.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

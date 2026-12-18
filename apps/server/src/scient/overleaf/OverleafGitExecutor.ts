@@ -3,7 +3,7 @@
  * cleanup; inherit no hooks/config/credentials/proxies. Hand tokens only through per-command
  * askpass files removed with their own scratch, never args/URLs/env/logs/errors.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Native child streams need an error listener before stdin writes.
+// oxlint-disable effecttsgo/node-builtin-import -- Native child streams need an error listener before stdin writes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 

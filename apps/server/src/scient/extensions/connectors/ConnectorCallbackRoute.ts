@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Server-only nonce generation for the standalone callback page.
+// oxlint-disable effecttsgo/node-builtin-import -- Server-only nonce generation for the standalone callback page.
 /**
  * `GET /oauth/connectors/callback`: where a vendor's authorization server
  * returns the user after connector sign-in. Unauthenticated by design: the

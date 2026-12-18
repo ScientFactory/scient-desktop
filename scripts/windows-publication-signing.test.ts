@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Rehearse the publication gate with temporary files and a local gh fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Rehearse the publication gate with temporary files and a local gh fixture.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Engine detection has to happen at
+// oxlint-disable effecttsgo/node-builtin-import -- Engine detection has to happen at
 // collection time, before any Effect runtime exists, so the suite can skip itself.
 /**
  * Opt in through installed latexmk/tectonic on PATH. A real compile is required to prove invocation

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- checks the bootstrap file's mode on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- checks the bootstrap file's mode on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";

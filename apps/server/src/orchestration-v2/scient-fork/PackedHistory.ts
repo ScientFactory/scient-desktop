@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- lossless SQLite history frames, encoded off the writer.
+// oxlint-disable effecttsgo/node-builtin-import -- lossless SQLite history frames, encoded off the writer.
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";

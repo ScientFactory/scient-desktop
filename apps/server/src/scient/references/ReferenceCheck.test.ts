@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reference check tests exercise the real project filesystem boundary.
-// @effect-diagnostics globalDate:off -- A fixed clock makes report timestamps deterministic.
+// oxlint-disable effecttsgo/node-builtin-import -- Reference check tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/global-date -- A fixed clock makes report timestamps deterministic.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";

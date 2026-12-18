@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a synchronous hash of local credential ids.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous hash of local credential ids.
 /**
  * One shape for every credential Scient keeps: when it breaks, comes back, is renewed or checked,
  * and a daily count of those still working. A local ledger (`analytics/credentials.json`) keeps the
@@ -514,6 +514,7 @@ export const layer = Layer.effect(
           return undefined;
         });
       }),
+      // oxlint-disable-next-line eslint/require-yield -- reads the in-memory ledger; Effect.fn keeps the same traced shape as the methods around it
       known: Effect.fn("CredentialAnalytics.known")(function* (credential) {
         return available && ledger.known(credential);
       }),

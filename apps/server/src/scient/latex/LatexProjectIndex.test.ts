@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Temporary workspaces exercise the Node index directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Temporary workspaces exercise the Node index directly.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

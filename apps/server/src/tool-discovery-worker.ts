@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Packaged entry for the Compute tool scan.
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import { makeNodeRuntimeDiscoveryHost } from "./scient/compute/RuntimeDiscovery.ts";

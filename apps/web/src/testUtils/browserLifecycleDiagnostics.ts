@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vitest loads this outside the app runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Vitest loads this outside the app runtime.
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import type * as NodeHttp from "node:http";

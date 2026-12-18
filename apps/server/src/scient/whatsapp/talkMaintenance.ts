@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fingerprints protect edits and suppress duplicate reviews.
+// oxlint-disable effecttsgo/node-builtin-import -- fingerprints protect edits and suppress duplicate reviews.
 import * as NodeCrypto from "node:crypto";
 import { RunId, WhatsAppError, type ModelSelection } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

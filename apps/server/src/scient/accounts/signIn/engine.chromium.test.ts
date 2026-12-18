@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Full Chromium, which keeps pages for Back, is on some machines only.
+// oxlint-disable effecttsgo/node-builtin-import -- Full Chromium, which keeps pages for Back, is on some machines only.
 import * as NodeFS from "node:fs";
 import {
   AccountId,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This store owns its app-private state file.
+// oxlint-disable effecttsgo/node-builtin-import -- This store owns its app-private state file.
 /**
  * Preserve undecodable entries verbatim and refuse mutations when the file cannot load, rather than
  * overwriting recoverable state. Migrate format 1 to 2 atomically on load.

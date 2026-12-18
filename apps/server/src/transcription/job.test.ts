@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - These fixtures exercise real files and the host media process.
+// oxlint-disable effecttsgo/node-builtin-import -- These fixtures exercise real files and the host media process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

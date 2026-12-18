@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO or intercept the native open during a save.
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO or intercept the native open during a save.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

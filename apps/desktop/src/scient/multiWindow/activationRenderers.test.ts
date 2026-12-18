@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Stands in for an Electron webContents.
 import * as NodeEvents from "node:events";
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- App-private binding persistence, never credential material.
+// oxlint-disable effecttsgo/node-builtin-import -- App-private binding persistence, never credential material.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

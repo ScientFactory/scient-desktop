@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Live boundary tests use git without a shell.
+// oxlint-disable effecttsgo/node-builtin-import -- Live boundary tests use git without a shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 

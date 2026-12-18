@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Digests of synthetic followed values.
+// oxlint-disable effecttsgo/node-builtin-import -- Digests of synthetic followed values.
 import * as NodeCrypto from "node:crypto";
 import {
   AccountId,

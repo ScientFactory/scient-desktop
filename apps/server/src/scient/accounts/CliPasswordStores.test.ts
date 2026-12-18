@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic executables isolate CLI protocol tests from real vaults.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic executables isolate CLI protocol tests from real vaults.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

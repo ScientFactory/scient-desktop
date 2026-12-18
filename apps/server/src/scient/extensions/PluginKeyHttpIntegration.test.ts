@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real loopback HTTP servers, synthetic plugin manifest and keys only.
+// oxlint-disable effecttsgo/node-builtin-import -- Real loopback HTTP servers, synthetic plugin manifest and keys only.
 import * as NodeHttp from "node:http";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

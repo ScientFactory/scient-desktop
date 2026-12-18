@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests run the native status fixture on a loopback HTTP server and sqlite step logs.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests run the native status fixture on a loopback HTTP server and sqlite step logs.
 import * as NodeHttp from "node:http";
 import * as NodeSqlite from "node:sqlite";
 

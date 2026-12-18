@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the real project filesystem boundary.
-// @effect-diagnostics globalDate:off -- Lookups take a fixed ISO clock, as stored entries do.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/global-date -- Lookups take a fixed ISO clock, as stored entries do.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

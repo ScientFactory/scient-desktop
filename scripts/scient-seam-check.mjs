@@ -206,6 +206,8 @@ function supportingPath(path, name) {
     // Generated translation catalogs hold UI text keyed by hash; their source strings are audited.
     /^apps\/[a-z]+\/src\/i18n\/translations\/[^/]+\.json$/u.test(path) ||
     /^scient-[a-z0-9-]+-seams\.json$/u.test(path) ||
+    // Lint allowlists name files by path; each named file is audited on its own.
+    /^oxlint-plugin-t3code\/[^/]+-allowlist\.json$/u.test(path) ||
     /^scripts\/verify-scient-[a-z0-9-]+-seams\.mjs$/u.test(path) ||
     path === "scripts/scient-seam-check.mjs"
   )

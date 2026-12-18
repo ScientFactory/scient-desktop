@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import { createPackage } from "@electron/asar";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

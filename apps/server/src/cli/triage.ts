@@ -1,6 +1,6 @@
 /** The user's agent investigates with its own permission prompts.
  * Without a CLI, retain the context and prompt on disk for another agent. */
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- hands the user's terminal to a spawned agent CLI and prompts through readline
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

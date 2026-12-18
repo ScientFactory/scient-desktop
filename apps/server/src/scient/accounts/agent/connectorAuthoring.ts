@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resolves an agent's folder against the chat's own folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Resolves an agent's folder against the chat's own folder.
 /**
  * Agents make and fix local connectors in the chat's own folder; Scient checks and installs them.
  * The tools stay thin: they find the chat's folder and call the connector runtime.

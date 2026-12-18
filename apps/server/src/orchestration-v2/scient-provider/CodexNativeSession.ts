@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The pure native-session launch key preserves its persisted identity.
+// oxlint-disable effecttsgo/node-builtin-import -- The pure native-session launch key preserves its persisted identity.
 import * as NodeCrypto from "node:crypto";
 
 import {

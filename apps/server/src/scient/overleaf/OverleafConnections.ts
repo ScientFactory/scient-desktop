@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Folder identities and the folder walk.
+// oxlint-disable effecttsgo/node-builtin-import -- Folder identities and the folder walk.
 /** Connect/disconnect/relink a folder and read status offline. Connect writes no
  * manuscript file and sends nothing; the first sync does both. Disconnect archives
  * with history and kept copies; reconnecting the same folder/project reactivates it.

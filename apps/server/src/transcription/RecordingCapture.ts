@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Recording chunks are committed alongside the project transcript ledger.
+// oxlint-disable effecttsgo/node-builtin-import -- Recording chunks are committed alongside the project transcript ledger.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { RecordingSessionType } from "@t3tools/contracts";

@@ -1,6 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalFetch:off -- The broker is exercised as Droid uses it: plain HTTP clients.
-// @effect-diagnostics globalTimers:off -- Polls a Node server callback, outside any Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-fetch -- The broker is exercised as Droid uses it: plain HTTP clients.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -686,7 +685,7 @@ describe("Droid key broker", () => {
         startUpstream((_request, response) => {
           response.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
           // Two-byte characters in odd-sized writes: writes and the bound split them.
-          const text = Buffer.from(`${"é".repeat(60_000)}`);
+          const text = Buffer.from("é".repeat(60_000));
           for (let offset = 0; offset < text.length; offset += 4_099)
             response.write(text.subarray(offset, offset + 4_099));
           response.end();

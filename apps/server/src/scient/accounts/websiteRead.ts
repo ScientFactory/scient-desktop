@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Undici's fetch keeps every Set-Cookie header apart.
 /**
  * One read Scient makes itself on a signed-in site, for a connector: an exact-origin GET that
  * follows no redirect and takes no caller headers. Its answer says whether the session worked,

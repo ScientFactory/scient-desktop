@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Inspects raw HTTP Content-Encoding bytes and incremental stream flush before stream close.
+// oxlint-disable effecttsgo/node-builtin-import -- Inspects raw HTTP Content-Encoding bytes and incremental stream flush before stream close.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

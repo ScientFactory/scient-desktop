@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics preferSchemaOverJson:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * The installed agent's own usage report reaches the provider turn: a stub model answers with
  * OpenAI-style usage, and the turn's usage carries the counts and timing the agent's /stats reads.

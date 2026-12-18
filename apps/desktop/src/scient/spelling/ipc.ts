@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The choices file is read before any window opens and written from menu clicks, outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- The choices file is read before any window opens and written from menu clicks, outside Effect.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

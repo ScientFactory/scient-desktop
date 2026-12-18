@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The state folder path only; nothing is written there.
+// oxlint-disable effecttsgo/node-builtin-import -- The state folder path only; nothing is written there.
 import * as NodePath from "node:path";
 import { expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";

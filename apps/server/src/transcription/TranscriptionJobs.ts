@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off processEnvInEffect:off - Promise job admission owns filesystem paths and atomic publication.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Promise job admission owns filesystem paths and atomic publication.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

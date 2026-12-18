@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The session ledger uses the transcription service filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- The session ledger uses the transcription service filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

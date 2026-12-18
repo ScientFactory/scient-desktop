@@ -275,6 +275,9 @@ const REMOTE_SERVER_INPUTS = new Set([
   "tsconfig.base.json",
   "pnpm-workspace.yaml",
   "vite.config.ts",
+  // vite.config.ts imports the lint allowlists.
+  "oxlint-plugin-t3code/legacy-mock-soup-allowlist.json",
+  "oxlint-plugin-t3code/scient-legacy-mock-soup-allowlist.json",
   "infra/task-cache/src/remoteCache.ts",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/desktop/package.json",

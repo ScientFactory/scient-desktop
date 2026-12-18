@@ -1,6 +1,5 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as DocumentText from "../../provider/DocumentText.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- SQLite's supported backup API snapshots both disposable databases, including their WALs.
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";

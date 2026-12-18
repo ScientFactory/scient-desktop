@@ -5,7 +5,7 @@
  * extraction, launch, environment, host, and support decision stays compiled
  * into the app and is re-applied by `hydrateManagedRuntimeArtifact`.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Pure plan identity needs a synchronous digest; Effect Crypto is asynchronous.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Pure plan identity needs a synchronous digest; Effect Crypto is asynchronous.
 import * as NodeCrypto from "node:crypto";
 
 import {

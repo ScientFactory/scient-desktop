@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native Pi tests use isolated loopback fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Native Pi tests use isolated loopback fixtures.
 import type * as NodeHttp from "node:http";
 
 /** Keep Pi's endpoint probe separate from the model requests under test. */

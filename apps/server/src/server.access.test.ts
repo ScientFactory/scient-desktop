@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import { initializeScientProject } from "@scientfactory/project-init";
 import { importScientSource } from "@scientfactory/scient-sources/store";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";

@@ -1,5 +1,5 @@
 import * as Base64Url from "effect/encoding/Base64Url";
-// @effect-diagnostics nodeBuiltinImport:off -- Filesystem authority and content hashing stay server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- Filesystem authority and content hashing stay server-owned.
 import {
   ArtifactProducerId,
   LogicalDocumentKey,

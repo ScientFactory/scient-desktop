@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests run a real local MCP server and authorization server.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests run a real local MCP server and authorization server.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

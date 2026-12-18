@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Review conflicts are files in the project folder.
-// @effect-diagnostics globalDate:off -- Project files use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Review conflicts are files in the project folder.
+// oxlint-disable effecttsgo/global-date -- Project files use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

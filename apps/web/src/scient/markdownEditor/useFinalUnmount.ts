@@ -1,5 +1,4 @@
 import { useLayoutEffect } from "react";
-// @effect-diagnostics globalTimers:off -- One zero-delay turn distinguishes Strict Mode rehearsal from final unmount.
 import { useEffect, useRef } from "react";
 
 /**

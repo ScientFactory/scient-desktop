@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SQLite has no hash function; bodies are addressed by SHA-256.
+// oxlint-disable effecttsgo/node-builtin-import -- SQLite has no hash function; bodies are addressed by SHA-256.
 /** SCIENT-OWNED. Archived handoff history keeps each exact body once.
  * Hashes are computed over the stored bytes (read as BLOBs), and bodies are copied
  * inside SQLite, so no body is decoded and re-encoded on the way. Equality is checked

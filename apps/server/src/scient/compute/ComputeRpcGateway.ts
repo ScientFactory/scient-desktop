@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- environment inspection needs a stable host cwd.
 import * as NodeOS from "node:os";
 
 import { inspectScientProject, readScientProjectIdentity } from "@scientfactory/project-init";

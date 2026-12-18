@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Random material is generated at the encrypted storage boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Random material is generated at the encrypted storage boundary.
 import * as NodeCrypto from "node:crypto";
 import { Context, Effect, Layer, Option, Redacted, Semaphore } from "effect";
 import {

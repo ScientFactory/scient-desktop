@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Inspects the executor's scratch directory on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Inspects the executor's scratch directory on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

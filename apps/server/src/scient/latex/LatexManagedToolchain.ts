@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- The reviewed download boundary for the pinned distribution, matching `@scientfactory/provider-runtime`: a streamed body with progress and a host allowlist over compile-time-constant URLs, hashed by the host.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- The reviewed download boundary for the pinned distribution, matching `@scientfactory/provider-runtime`: a streamed body with progress and a host allowlist over compile-time-constant URLs, hashed by the host.
 /**
  * Supervise single-flight install because it outlives the initiating request. Verify the pinned
  * bundle before activation inside managed state; preserve fully capable system TeX precedence and

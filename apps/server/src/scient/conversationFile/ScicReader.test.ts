@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixtures are ZIP files built and patched on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- fixtures are ZIP files built and patched on disk.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

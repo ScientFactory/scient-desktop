@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The alias fallback hashes a skill URI synchronously.
+// oxlint-disable effecttsgo/node-builtin-import -- The alias fallback hashes a skill URI synchronously.
 /**
  * Developer pilot, imported only by its script and tests: read-only skills from one connector
  * (SEP-2640) over effect/ai's verifying McpClient and a caller's egress-checked `ConnectorFetch`.

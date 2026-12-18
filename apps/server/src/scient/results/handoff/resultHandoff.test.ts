@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- synthetic package and runtime outputs live in temporary folders.
+// oxlint-disable effecttsgo/node-builtin-import -- synthetic package and runtime outputs live in temporary folders.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

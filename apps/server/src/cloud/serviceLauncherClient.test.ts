@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Only Node can create the Windows junction exercised here.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Only Node can create the Windows junction exercised here.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";

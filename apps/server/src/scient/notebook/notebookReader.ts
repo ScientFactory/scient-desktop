@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- preview bytes are read from the retained result record.
+// oxlint-disable effecttsgo/node-builtin-import -- preview bytes are read from the retained result record.
 import * as NodeFSP from "node:fs/promises";
 
 import {

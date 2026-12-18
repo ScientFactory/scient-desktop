@@ -77,7 +77,7 @@ export function providerOnboardingStatusLabel(
 /** Resolve the first model a newly connected provider can safely hand to T3's composer. */
 export function readyProviderDefaultModel(
   entry: ProviderInstanceEntry | undefined,
-  hiddenModels: ReadonlyArray<string> | undefined = undefined,
+  hiddenModels?: ReadonlyArray<string>,
 ): string | null {
   if (!entry || !isProviderInstancePickerReady(entry) || entry.models.length === 0) return null;
   const hidden = hiddenModels ?? getDefaultHiddenAgentModels(entry.driverKind, entry.models);

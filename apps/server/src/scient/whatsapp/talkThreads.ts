@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 fingerprint of the reviewed conversation settings.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 fingerprint of the reviewed conversation settings.
 import { fastOption, replyOptions } from "./talkSpeed.ts";
 import * as NodeCrypto from "node:crypto";
 import {
@@ -464,6 +464,27 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     return result.type === "interrupt_requested" ? "Stop requested." : "Nothing is running.";
   });
 
+  // Stops a background run and any restart of it, whatever its thread's settings are now.
+  // True only once nothing of it can still run: a requested stop is confirmed by a later call.
+  const cancel = (target: Destination, key: string, runId: RunId) =>
+    threads
+      .interruptThread({
+        projectId: target.projectId,
+        threadId: target.threadId,
+        commandId: CommandId.make(key),
+        runId,
+        followRestart: true,
+      })
+      .pipe(
+        Effect.map((result) => result.type === "already_terminal"),
+        Effect.catch((error) =>
+          Effect.succeed(
+            error._tag === "ThreadManagementThreadNotFoundError" ||
+              error._tag === "ThreadManagementRunNotFoundError",
+          ),
+        ),
+      );
+
   const answer = Effect.fn("WhatsApp.answer")(function* (target: Destination, runId: RunId) {
     const result = yield* threads.waitForThread({
       projectId: target.projectId,
@@ -499,10 +520,10 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       text: answerFor(run, turnItems, nodes) ?? "Finished. Open Scient for details.",
     };
   });
-  // Exclude routing metadata, accumulated notes and third-party quotes.
+  // Exclude routing metadata, accumulated notes, third-party quotes and the earlier conversation.
   const originalText = (text: string) =>
     text.split(
-      /\n\n(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file)/u,
+      /(?:^|\n\n)(?:\[Scient WhatsApp routing · |Quoted WhatsApp content and any associated file|The conversation in this chat just before the request)/u,
       1,
     )[0];
   const delegationStatus = Effect.fn("WhatsApp.delegationStatus")(function* (
@@ -622,6 +643,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     send,
     sentRun,
     stop,
+    cancel,
     answer,
   };
 });

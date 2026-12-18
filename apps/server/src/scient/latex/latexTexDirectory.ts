@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The private folder's name is a host random value.
+// oxlint-disable effecttsgo/node-builtin-import -- The private folder's name is a host random value.
 /**
  * Windows TeX cannot handle non-ASCII profile paths, even via short names. Move a pre-locked
  * private folder on the same volume into ProgramData and persist its NTFS identity; never adopt a

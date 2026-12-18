@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests change the file system while a search runs.
+// oxlint-disable effecttsgo/node-builtin-import -- tests change the file system while a search runs.
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- The reviewed download boundary for the pinned Pandoc release, matching the TinyTeX installer: a streamed body with progress and a host allowlist over compile-time-constant URLs, hashed by the host.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- The reviewed download boundary for the pinned Pandoc release, matching the TinyTeX installer: a streamed body with progress and a host allowlist over compile-time-constant URLs, hashed by the host.
 /**
  * Verify exact archive bytes and binary version before atomic managed activation; never use system
  * Pandoc. Supervise one install and preserve prior state on failure for retry. Invalidate damaged

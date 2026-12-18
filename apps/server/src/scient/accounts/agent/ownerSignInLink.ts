@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- random ids for new, isolated profiles.
+// oxlint-disable effecttsgo/node-builtin-import -- random ids for new, isolated profiles.
 import * as NodeCrypto from "node:crypto";
 import {
   BrowserProfileId,

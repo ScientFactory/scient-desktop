@@ -279,9 +279,9 @@ describe("sync", () => {
         { computer, body: bytes },
       );
       expect(wrongHash.status).toBe(400);
-      expect(
-        (yield* call("PUT", `${cloudPaths.blob(sha)}`, { computer, body: bytes })).status,
-      ).toBe(400);
+      expect((yield* call("PUT", cloudPaths.blob(sha), { computer, body: bytes })).status).toBe(
+        400,
+      );
       expect((yield* call("PUT", blobPath, { computer, body: bytes })).status).toBe(200);
       expect((yield* call("HEAD", blobPath, { computer })).status).toBe(200);
 

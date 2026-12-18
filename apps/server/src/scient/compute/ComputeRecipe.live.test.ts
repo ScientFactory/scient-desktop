@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- isolated native provisioner qualification.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated native provisioner qualification.
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeServices from "@effect/platform-node/NodeServices";

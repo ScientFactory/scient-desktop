@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- this opt-in qualification provisions real pinned artifacts.
 import * as NodeModule from "node:module";
 import * as NodeProcess from "node:process";
 

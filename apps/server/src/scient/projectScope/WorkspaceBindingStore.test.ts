@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Persistence restart proof uses a real temporary database.
+// oxlint-disable effecttsgo/node-builtin-import -- Persistence restart proof uses a real temporary database.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

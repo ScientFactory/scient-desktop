@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a notebook is held as its bytes, keyed by size and mtime.
+// oxlint-disable effecttsgo/node-builtin-import -- a notebook is held as its bytes, keyed by size and mtime.
 import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
