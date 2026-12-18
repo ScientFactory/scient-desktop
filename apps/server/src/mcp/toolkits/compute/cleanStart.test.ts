@@ -218,17 +218,14 @@ it.effect("passes parameters and declared inputs to the clean run", () =>
 it.effect("reports why a clean run that succeeded published nothing", () =>
   Effect.gen(function* () {
     const { gateway } = fakeGateway();
-    const result = yield* inProject(
-      runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }),
-      {
-        ...gateway,
-        resultPublication: () =>
-          Effect.succeed({
-            _tag: "failed",
-            message: "The script wrote nothing to SCIENT_RESULTS_DIR.",
-          }),
-      },
-    );
+    const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }), {
+      ...gateway,
+      resultPublication: () =>
+        Effect.succeed({
+          _tag: "failed",
+          message: "The script wrote nothing to SCIENT_RESULTS_DIR.",
+        }),
+    });
     const success = result._tag === "Success" ? result.success : undefined;
     expect(success?.unpublished).toContain("SCIENT_RESULTS_DIR");
     expect(success).not.toHaveProperty("published");

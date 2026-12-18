@@ -117,6 +117,13 @@ export function consoleScriptDocument(input: {
   ].join("\n")}\n`;
 }
 
+type NotebookOutputsEffect = ReturnType<ReturnType<typeof makeComputeNotebookOutputs>>;
+const NO_OUTPUTS: Effect.Success<NotebookOutputsEffect> = {
+  outputs: [],
+  executionCount: null,
+  truncated: false,
+};
+
 type ConsoleExportDependencies = {
   readonly gateway: Pick<ComputeRpcGateway, "getSession" | "listAllExecutions">;
   readonly notebookOutputs: ReturnType<typeof makeComputeNotebookOutputs>;
@@ -138,9 +145,9 @@ const keptCells = (
 ) =>
   Effect.forEach(sessionIds, (sessionId) =>
     // Every run, not the feed's newest: a later cell can depend on the first one.
-    input.gateway.listAllExecutions({ cwd, sessionId }).pipe(
-      Effect.map((executions) => ({ sessionId, runs: consoleRunsWorthKeeping(executions) })),
-    ),
+    input.gateway
+      .listAllExecutions({ cwd, sessionId })
+      .pipe(Effect.map((executions) => ({ sessionId, runs: consoleRunsWorthKeeping(executions) }))),
   ).pipe(
     Effect.flatMap((sessions) => {
       const ordered = sessions.flatMap(({ sessionId, runs: kept }) =>
@@ -159,15 +166,15 @@ const keptCells = (
       });
       return Effect.forEach(
         runs,
-        ({ sessionId, run, afterRestart }) =>
-          (withOutputs
+        ({ sessionId, run, afterRestart }) => {
+          // A script keeps only code, so it reads no outputs.
+          const outputs: NotebookOutputsEffect = withOutputs
             ? input.notebookOutputs({ cwd, sessionId, executionId: run.request.executionId })
-            : Effect.succeed<ComputeNotebookOutputsResult>({
-                outputs: [],
-                executionCount: null,
-                truncated: false,
-              })
-          ).pipe(Effect.map((outputs) => ({ code: run.request.code, outputs, afterRestart }))),
+            : Effect.succeed(NO_OUTPUTS);
+          return outputs.pipe(
+            Effect.map((kept) => ({ code: run.request.code, outputs: kept, afterRestart })),
+          );
+        },
         { concurrency: 4 },
       );
     }),
@@ -252,7 +259,7 @@ export function makeComputeSessionSave(input: ConsoleExportDependencies) {
           ],
           cells,
         });
-    return yield* input.workspaceFileSystem
+    const written = yield* input.workspaceFileSystem
       .createBinaryFile({
         cwd: request.cwd,
         relativePath: request.relativePath,
@@ -260,17 +267,15 @@ export function makeComputeSessionSave(input: ConsoleExportDependencies) {
       })
       .pipe(
         Effect.map((result) => ({ relativePath: result.relativePath, cells: cells.length })),
-        Effect.catchTags({
-          WorkspaceFileExistsError: () =>
-            consoleNotebookError(
-              `${request.relativePath} already exists. Choose a new path; this never replaces a file.`,
-            ),
-        }),
+        Effect.catchTags({ WorkspaceFileExistsError: () => Effect.succeed(null) }),
         Effect.mapError((cause) =>
-          cause instanceof ComputeGatewayError
-            ? cause
-            : consoleNotebookError("The file could not be saved in the project.", cause),
+          consoleNotebookError("The file could not be saved in the project.", cause),
         ),
       );
+    if (written === null)
+      return yield* consoleNotebookError(
+        `${request.relativePath} already exists. Choose a new path; this never replaces a file.`,
+      );
+    return written;
   });
 }
