@@ -269,6 +269,7 @@ it.live("keeps a worktree whose name ends in whitespace while a project lies ins
 );
 
 // Windows without Developer Mode refuses a symbolic link to anyone but an administrator (EPERM).
+// Only the service sees this host: Git and its processes still run on the real one.
 const layerRefusingSymlinks = Layer.mergeAll(
   Layer.effect(
     FileSystem.FileSystem,
@@ -302,8 +303,7 @@ const withSymlinksRefused = <A, E>(
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
   return test(state).pipe(
     Effect.provide(
-      layerTaskFoldersWithGit(state).pipe(
-        Layer.provide(layerRefusingSymlinks),
+      layerTaskFoldersWithGit(state, undefined, layerRefusingSymlinks).pipe(
         Layer.provideMerge(
           GitVcsDriver.layer.pipe(
             Layer.provideMerge(
