@@ -1,4 +1,3 @@
-// @effect-diagnostics processEnvInEffect:off - Uses the same host FFmpeg setting as transcription jobs.
 import { MAX_PODCAST_AUDIO_BYTES, PodcastNarrationError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -9,6 +8,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { pcm24kHzWav } from "../../speech/pcm24kHzWav.ts";
 import { MediaToolUnavailable, runMediaTool } from "../../transcription/subtitleMedia.ts";
+import { MediaTools } from "../media/MediaTools.ts";
 
 const pcmBytesPerSecond = 48_000;
 const passageSeconds = 125;
@@ -50,9 +50,10 @@ export class PodcastMedia extends Context.Service<
 export const make = Effect.fn("PodcastMedia.make")(function* (run: MediaRunner) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const ffmpeg = process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
+  const mediaTools = yield* MediaTools;
   const tool = Effect.fn("PodcastMedia.ffmpeg")(
     (
+      ffmpeg: string,
       args: string[],
       failures: { readonly failed: string; readonly timedOut: string },
       deadline: Duration.Duration,
@@ -76,7 +77,11 @@ export const make = Effect.fn("PodcastMedia.make")(function* (run: MediaRunner) 
   const encode = Effect.fn("PodcastMedia.encode")(
     function* (source: Source) {
       // Fail before any narration when FFmpeg is missing, not after the last passage.
+      const { ffmpeg } = yield* mediaTools.ensure.pipe(
+        Effect.mapError((error) => new PodcastNarrationError({ detail: error.message })),
+      );
       yield* tool(
+        ffmpeg,
         ["-version"],
         {
           failed: "Could not start FFmpeg for podcast narration.",
@@ -96,6 +101,7 @@ export const make = Effect.fn("PodcastMedia.make")(function* (run: MediaRunner) 
         const wave = audio[0] === 82 && audio[1] === 73 && audio[2] === 70 && audio[3] === 70;
         yield* fs.writeFile(incoming, audio);
         yield* tool(
+          ffmpeg,
           [
             "-nostdin",
             "-loglevel",
@@ -162,6 +168,7 @@ export const make = Effect.fn("PodcastMedia.make")(function* (run: MediaRunner) 
       // The input is our own PCM; -xerror stops on any frame FFmpeg cannot read, and an encoder
       // or write failure exits non-zero, so the MP3 needs no separate decode pass.
       yield* tool(
+        ffmpeg,
         [
           "-nostdin",
           "-loglevel",

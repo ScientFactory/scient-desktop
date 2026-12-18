@@ -30,6 +30,7 @@ import * as Speech from "../speech/SpeechService.ts";
 import * as ChatGpt from "./chatgpt.ts";
 import { TextGeneration } from "../textGeneration/TextGeneration.ts";
 import * as Jobs from "./TranscriptionJobs.ts";
+import { MediaTools, MediaToolsError, type MediaToolPaths } from "../scient/media/MediaTools.ts";
 import { runMediaTool } from "./subtitleMedia.ts";
 
 vi.mock("./media.ts", async (load) => ({
@@ -64,6 +65,18 @@ const projectRow = (workspaceRoot: string) =>
     updatedAt: "2026-11-22T00:00:00Z",
     deletedAt: null,
   }) satisfies ProjectRow;
+const hostTools: MediaToolPaths = {
+  ffmpeg: process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg",
+  ffprobe: "ffprobe",
+  source: "system",
+};
+/** The host's FFmpeg, as CI and developer machines have it. */
+const hostMediaTools = MediaTools.of({
+  installable: false,
+  current: Effect.succeedSome(hostTools),
+  ensure: Effect.succeed(hostTools),
+});
+
 const layerFor = (
   installed?: ReadonlySet<string>,
   cloudEnabled = false,
@@ -73,11 +86,13 @@ const layerFor = (
   readSettings?: () => Settings,
   writeSettings?: ServerSettings.ServerSettingsService["Service"]["updateSettings"],
   cloudBinding?: Cloud.CloudEngines["Service"]["resolve"],
+  mediaTools: MediaTools["Service"] = hostMediaTools,
 ) =>
   Jobs.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         NodeServices.layer,
+        Layer.succeed(MediaTools, mediaTools),
         Layer.mock(TextGeneration)({}),
         Layer.mock(ServerSettings.ServerSettingsService)({
           ...(writeSettings ? { updateSettings: writeSettings } : {}),
@@ -1215,4 +1230,63 @@ it.effect(
         })),
       ),
     ),
+);
+
+it.effect("downloads FFmpeg only when a job needs it and reports a failed download", () =>
+  Effect.gen(function* () {
+    const project = yield* Effect.acquireRelease(
+      Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "media-tools-"))),
+      (directory) => Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
+    );
+    const source = NodePath.join(project, "lecture.wav");
+    yield* Effect.promise(() => NodeFSP.writeFile(source, "RIFF"));
+    const ensured: Array<string> = [];
+    const offline = (installable: boolean) =>
+      MediaTools.of({
+        installable,
+        current: Effect.succeedNone,
+        ensure: Effect.sync(() => void ensured.push("ensure")).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new MediaToolsError({
+                reason: "install-failed",
+                message: "Scient could not download its audio tools.",
+              }),
+            ),
+          ),
+        ),
+      });
+    const run = (installable: boolean) =>
+      Effect.gen(function* () {
+        const jobs = yield* Jobs.TranscriptionJobs;
+        const inventory = yield* jobs.engines(project, {});
+        const failure = yield* jobs
+          .execute({ action: "discover-subtitles", project, source })
+          .pipe(Effect.flip);
+        return { inventory, failure };
+      }).pipe(
+        Effect.provide(
+          layerFor(
+            undefined,
+            false,
+            {},
+            [],
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            offline(installable),
+          ),
+        ),
+      );
+
+    const installable = yield* run(true);
+    expect(installable.inventory.mediaAvailable).toBe(true);
+    expect(installable.failure).toMatchObject({
+      code: "tool-unavailable",
+      detail: "Scient could not download its audio tools.",
+    });
+    expect(ensured).toEqual(["ensure"]);
+    expect((yield* run(false)).inventory.mediaAvailable).toBe(false);
+  }),
 );

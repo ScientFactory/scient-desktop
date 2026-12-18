@@ -17,6 +17,7 @@ import { attachmentHasReservations } from "../../orchestration-v2/AttachmentFile
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as SpeechService from "../../speech/SpeechService.ts";
 import * as TranscriptionJobs from "../../transcription/TranscriptionJobs.ts";
+import { MediaTools, type MediaToolPaths } from "../media/MediaTools.ts";
 import {
   makeTalkAttachments,
   TalkAttachmentError,
@@ -66,6 +67,13 @@ const base = {
 const calls: Array<{ bytes: number; options: SpeechTranscriptionOptions }> = [];
 const ensured: Array<string> = [];
 
+/** The host's FFmpeg, as CI and developer machines have it. */
+const hostTools: MediaToolPaths = {
+  ffmpeg: process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg",
+  ffprobe: "ffprobe",
+  source: "system",
+};
+
 const layer = (transcribe: SpeechService.SpeechService["Service"]["transcribe"]) =>
   Layer.mergeAll(
     ServerConfig.layerTest(process.cwd(), { prefix: "scient-wa-talk-" }),
@@ -80,6 +88,14 @@ const layer = (transcribe: SpeechService.SpeechService["Service"]["transcribe"])
     Layer.mock(DocumentText.DocumentText)({
       ensure: (path) => Effect.sync(() => void ensured.push(path)).pipe(Effect.as(undefined)),
     }),
+    Layer.succeed(
+      MediaTools,
+      MediaTools.of({
+        installable: false,
+        current: Effect.succeedSome(hostTools),
+        ensure: Effect.succeed(hostTools),
+      }),
+    ),
   ).pipe(Layer.provideMerge(NodeServices.layer), Layer.orDie);
 
 const recordingSpeech = layer((pcm, options) =>

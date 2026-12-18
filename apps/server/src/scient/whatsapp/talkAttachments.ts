@@ -16,7 +16,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -36,6 +35,7 @@ import { reserveAttachment } from "../../orchestration-v2/AttachmentFileUse.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as SpeechService from "../../speech/SpeechService.ts";
 import { decodePcm } from "../../transcription/media.ts";
+import { MediaTools } from "../media/MediaTools.ts";
 import * as TranscriptionJobs from "../../transcription/TranscriptionJobs.ts";
 import { sampleRate } from "../../transcription/windows.ts";
 
@@ -222,7 +222,7 @@ export const makeTalkAttachments = Effect.gen(function* () {
   const speech = yield* SpeechService.SpeechService;
   const transcriptionJobs = yield* TranscriptionJobs.TranscriptionJobs;
   const documents = yield* DocumentText.DocumentText;
-  const ffmpeg = (yield* HostProcess.Environment).SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
+  const mediaTools = yield* MediaTools;
   const decodeLock = yield* Semaphore.make(VOICE_DECODE_CONCURRENCY);
 
   const storeFailed = (cause: unknown) =>
@@ -291,32 +291,39 @@ export const makeTalkAttachments = Effect.gen(function* () {
 
   const decodeVoice = (source: string) =>
     decodeLock.withPermits(1)(
-      Effect.tryPromise({
-        try: async (signal) => {
-          const frames: Array<Float32Array> = [];
-          let samples = 0;
-          for await (const frame of decodePcm(
-            ffmpeg,
-            source,
-            signal,
-            0,
-            TALK_VOICE_MAX_SECONDS,
-            true,
-          )) {
-            frames.push(frame);
-            samples += frame.length;
-          }
-          const pcm = new Float32Array(samples);
-          let offset = 0;
-          for (const frame of frames) {
-            pcm.set(frame, offset);
-            offset += frame.length;
-          }
-          return pcm;
-        },
-        catch: () => new VoiceDecodeError(),
-      }).pipe(Effect.timeout(VOICE_DECODE_TIMEOUT)),
+      Effect.gen(function* () {
+        const { ffmpeg } = yield* mediaTools.ensure.pipe(
+          Effect.mapError(() => new VoiceDecodeError()),
+        );
+        return yield* decodePcmSamples(ffmpeg, source);
+      }),
     );
+  const decodePcmSamples = (ffmpeg: string, source: string) =>
+    Effect.tryPromise({
+      try: async (signal) => {
+        const frames: Array<Float32Array> = [];
+        let samples = 0;
+        for await (const frame of decodePcm(
+          ffmpeg,
+          source,
+          signal,
+          0,
+          TALK_VOICE_MAX_SECONDS,
+          true,
+        )) {
+          frames.push(frame);
+          samples += frame.length;
+        }
+        const pcm = new Float32Array(samples);
+        let offset = 0;
+        for (const frame of frames) {
+          pcm.set(frame, offset);
+          offset += frame.length;
+        }
+        return pcm;
+      },
+      catch: () => new VoiceDecodeError(),
+    }).pipe(Effect.timeout(VOICE_DECODE_TIMEOUT));
 
   /** A transcript, or a note why there is none: a voice note still reaches the chat. */
   const transcribe = Effect.fn("TalkAttachments.transcribe")(function* (

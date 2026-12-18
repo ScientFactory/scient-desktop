@@ -66,10 +66,13 @@ const sameFields = <T extends object>(left: T, right: T) =>
   (Object.keys(right) as (keyof T)[]).every((key) => left[key] === right[key]);
 
 export function canResume(previous: Job, candidate: Pick<Job, "source" | "input" | "settings">) {
+  // The FFmpeg path may move (Scient's own copy is reinstalled per release); the decoder version
+  // still has to match.
   const recognitionSettings = ({
     accountName: _name,
     endpointOrigin: _origin,
     uploadConsent: _consent,
+    ffmpeg: _ffmpeg,
     ...settings
   }: Settings) => settings;
   return (
