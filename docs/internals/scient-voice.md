@@ -51,14 +51,23 @@ before a piece is sent, so withdrawing it while a piece waits sends nothing.
 Every editor that dictates keeps such a recording: the chat composer, the comment
 fields (citations, issues, pull request comments, reviews and review replies,
 diff and file comments) and preview annotations, in the web app and on desktop.
-Sign in opens Settings over the thread, which keeps all of them mounted, so the
-recording waits in its editor. The composer's draft is stored, so its recording
-also outlives the composer, and **Retry** on the indicator at the top of the
-window lands it in that draft. The other editors keep nothing once they close,
-as in T3: closing one releases its recording, and the indicator never offers a
-Retry with no draft behind it. The preview guest has one button: while the
-sign-in is needed it opens Providers (its label stays "Open voice settings"),
-and once signed in it retries. The offer lists ChatGPT (its sign-in, in Providers, while
+Sign in opens Settings, which can close the editor: it hides the thread and with
+it a quote comment, closes open popups such as the pull request composer, and
+replaces a standalone Issues or Pull Requests page. So Sign in holds the
+recording. Until Settings closes, neither closing the editor nor the editor's
+own cancel releases it, and Settings shows it at the top with **Retry** and
+**Sign in**. The hold ends when Settings closes, when the recording leaves its
+failure, or on the indicator's ×. An editor that comes back (the pull request
+composer reopened, the Issues page returned to) owns the recording again, and
+Retry lands in its field. A Retry with no draft behind it puts the transcript on
+the clipboard and shows **Copied**, or **Copy** if the clipboard refused it,
+never "This draft is no longer available". The composer's draft is stored, so
+its recording also outlives the composer, and **Retry** on the indicator at the
+top of the window lands it in that draft. Outside a sign-in, closing any other
+editor releases its recording, as in T3. The preview guest has one button: while
+the sign-in is needed it opens Providers (its label stays "Open voice
+settings"), and once signed in it retries. Its voice events go to the window
+that shows it, not to the window opened last. The offer lists ChatGPT (its sign-in, in Providers, while
 it has none, or the **ChatGPT connection** setting when the one pinned there is
 gone), this computer, and the other engines in Transcription settings. It updates
 while open as the sign-in becomes known, and closes when its editor shows
