@@ -70,6 +70,8 @@
         "document-lab-office.mjs",
         // Documented manual refresh of the claude.ai connectors Scient links to.
         "generate-claude-connectors.mjs",
+        // Documented, re-runnable codemod for older branches' Effect diagnostics comments.
+        "migrate-effect-diagnostics-comments.ts",
       ],
     },
     "apps/server": {
