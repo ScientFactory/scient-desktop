@@ -1,5 +1,15 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import {
+  type ComposerThreadTarget,
+  composerTargetKey,
+  DraftId,
+  readComposerDraftPrompt,
+  resolveLiveComposerDraftTarget,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import {
   DictationRecovery,
   type DictationRecoveryDraft,
@@ -79,5 +89,86 @@ describe("a failed dictation's recovery", () => {
     deliverDictationRecoveries(original.value);
     deliverDictationRecoveries(original.value);
     expect(original.state.text).toBe("one two");
+  });
+});
+
+describe("a draft kept in storage", () => {
+  const ENVIRONMENT = EnvironmentId.make("environment-local");
+  const draftId = DraftId.make("draft-dictation-recovery");
+  const thread = scopeThreadRef(ENVIRONMENT, ThreadId.make("thread-dictation-recovery"));
+  const store = () => useComposerDraftStore.getState();
+
+  afterEach(() => {
+    store().clearDraftThread(draftId);
+    store().clearDraftThread(thread);
+    useComposerDraftStore.setState({ promotedDraftRedirects: {} });
+  });
+
+  /** A new chat's draft, as ChatComposer stores it. */
+  function storedDraft(prompt: string) {
+    store().setProjectDraftThreadId(
+      scopeProjectRef(ENVIRONMENT, ProjectId.make("project-dictation")),
+      draftId,
+      { threadId: thread.threadId },
+    );
+    store().setPrompt(draftId, prompt);
+  }
+
+  /** ChatComposer's target while its editor shows the draft but is disabled. */
+  function disabledComposer(target: ComposerThreadTarget): DictationRecoveryDraft {
+    const read = () => readComposerDraftPrompt(target);
+    return {
+      ownerKey: composerTargetKey(target),
+      readContext: () => ({ environmentId: ENVIRONMENT }) as never,
+      readDraft: () => ({ text: read() ?? "", selection: { start: 0, end: 0 } }),
+      commitDraft: () => {},
+      accepts: () => false,
+      stored: {
+        read,
+        commit: (text) => {
+          const live = resolveLiveComposerDraftTarget(target);
+          if (live !== null) store().setPrompt(live, text);
+        },
+      },
+    };
+  }
+
+  /** An editor for that draft that can take text again. */
+  function editorFor(target: ComposerThreadTarget) {
+    const shown = draft("", { start: 0, end: 0 }, { environmentId: ENVIRONMENT });
+    return { ...shown, value: { ...shown.value, ownerKey: composerTargetKey(target) } };
+  }
+
+  it("takes the text while its editor cannot, so the draft saves it and nothing waits in memory", () => {
+    storedDraft("Before");
+    settleDictationRecovery(recovery(disabledComposer(draftId)).recovery, "kept");
+
+    expect(readComposerDraftPrompt(draftId)).toBe("Before one two");
+    const editor = editorFor(draftId);
+    deliverDictationRecoveries(editor.value);
+    expect(editor.state.text).toBe("");
+  });
+
+  it("puts the text in the thread a sent draft became", () => {
+    storedDraft("Before");
+    store().markDraftThreadPromoting(draftId, thread);
+    store().finalizePromotedDraftThread(draftId);
+
+    settleDictationRecovery(recovery(disabledComposer(draftId)).recovery, "kept");
+
+    expect(readComposerDraftPrompt(thread)).toBe("Before one two");
+  });
+
+  it("drops the text of a deleted draft instead of keeping it for an editor that never comes", () => {
+    storedDraft("Before");
+    const failed = recovery(disabledComposer(draftId)).recovery;
+    store().clearDraftThread(draftId);
+
+    settleDictationRecovery(failed, "kept");
+
+    expect(readComposerDraftPrompt(draftId)).toBeNull();
+    const editor = editorFor(draftId);
+    deliverDictationRecoveries(editor.value);
+    expect(editor.state.text).toBe("");
   });
 });

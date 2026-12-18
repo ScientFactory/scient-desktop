@@ -100,6 +100,11 @@ export type VoiceInputTarget = {
   // SCIENT-FORK:START
   /** False while the draft cannot take text: its editor is disabled, or neither shown nor stored. */
   readonly accepts?: () => boolean;
+  /** The stored copy of a draft that outlives its editor; it reads null once the draft is gone. */
+  readonly stored?: {
+    readonly read: () => string | null;
+    readonly commit: (text: string) => void;
+  };
   // SCIENT-FORK:END
 };
 

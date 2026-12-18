@@ -1,7 +1,7 @@
-// SCIENT-OWNED: what a failed ChatGPT or Accounts dictation heard belongs to its draft, not to the
-// session or controller that recorded it. A Retry that reaches the draft supersedes it; any other end
-// (Dismiss, closing, a disabled editor, dictating elsewhere) puts the heard text in the draft as it
-// is: spelled, never cleaned up, never sent. Its audio is released the moment its fate is decided.
+// SCIENT-OWNED: what a failed ChatGPT or Accounts dictation heard belongs to its draft. A Retry that
+// reaches the draft supersedes it; any other end adds the heard text as it is (spelled, never cleaned
+// up or sent) and releases its audio. A stored draft takes it at once, so it is saved, promoted and
+// deleted with the draft; a draft with no stored copy waits in memory for an editor that shows it.
 
 import { resolveTranscriptCommit } from "@t3tools/client-runtime/voice-input";
 
@@ -10,8 +10,10 @@ import type { VoiceInputTarget } from "../../speech/voiceInputSession";
 /** The draft a recovery lands in: the target that recorded it, or an editor showing that draft. */
 export type DictationRecoveryDraft = Pick<
   VoiceInputTarget,
-  "ownerKey" | "readContext" | "readDraft" | "commitDraft" | "accepts"
+  "ownerKey" | "readContext" | "readDraft" | "commitDraft" | "accepts" | "stored"
 >;
+
+type DraftText = NonNullable<ReturnType<VoiceInputTarget["readDraft"]>>;
 
 type Source = {
   /** The spelled text the pieces transcribed so far. */
@@ -49,26 +51,41 @@ export class DictationRecovery {
 const owed = new Set<DictationRecovery>();
 const listeners = new Set<() => void>();
 
-/** Lands `recovery` in `draft` if it shows the original draft and can take text now. */
+/** Adds `text` after the selection, so text the person selected is never replaced. */
+function insert(
+  recovery: DictationRecovery,
+  current: DraftText,
+  text: string,
+  commit: (text: string, selection: DraftText["selection"]) => void,
+): void {
+  const at = {
+    ownerKey: recovery.ownerKey,
+    text: current.text,
+    selection: { start: current.selection.end, end: current.selection.end },
+  };
+  const result = resolveTranscriptCommit(at, at, text, recovery.locale);
+  if (result.kind === "commit") commit(result.text, result.selection);
+}
+
+/** Lands `recovery` in `draft` if it is the original draft and can take text now. */
 function deliver(recovery: DictationRecovery, draft: DictationRecoveryDraft): boolean {
   const text = recovery.text ?? "";
   if (text.trim()) {
-    if (
-      draft.ownerKey !== recovery.ownerKey ||
-      draft.readContext().environmentId !== recovery.environmentId ||
-      draft.accepts?.() === false
-    )
-      return false;
-    const current = draft.readDraft();
-    if (!current) return false;
-    // Lands after the selection, so text the person selected is never replaced.
-    const at = {
-      ownerKey: recovery.ownerKey,
-      text: current.text,
-      selection: { start: current.selection.end, end: current.selection.end },
-    };
-    const result = resolveTranscriptCommit(at, at, text, recovery.locale);
-    if (result.kind === "commit") draft.commitDraft(result.text, result.selection);
+    if (draft.ownerKey !== recovery.ownerKey) return false;
+    const shown =
+      draft.readContext().environmentId === recovery.environmentId && draft.accepts?.() !== false
+        ? draft.readDraft()
+        : null;
+    if (shown) insert(recovery, shown, text, draft.commitDraft);
+    else if (draft.stored) {
+      // Its stored copy keeps the text: it follows a promoted draft, and a deleted one has none.
+      const { read, commit } = draft.stored;
+      const stored = read();
+      if (stored !== null) {
+        const end = { start: stored.length, end: stored.length };
+        insert(recovery, { text: stored, selection: end }, text, (next) => commit(next));
+      }
+    } else return false;
   }
   recovery.text = "";
   owed.delete(recovery);

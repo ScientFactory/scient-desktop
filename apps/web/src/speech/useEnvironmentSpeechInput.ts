@@ -506,6 +506,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         live()
           ? !latestRef.current.input.disabled
           : (persistent?.readStoredText() ?? null) !== null,
+      ...(persistent
+        ? { stored: { read: persistent.readStoredText, commit: persistent.commitStoredText } }
+        : {}),
       // SCIENT-FORK:END
     };
   });
@@ -522,7 +525,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const deliver = () => deliverDictationRecoveries(createTarget());
     deliver();
     return subscribeDictationRecoveries(deliver);
-  }, [input.ownerKey, input.disabled, createTarget]);
+  }, [input.ownerKey, input.environmentId, input.disabled, createTarget]);
   // SCIENT-FORK:END
   // `modelId` is passed when setup has only just chosen the model and state has not caught up.
   const downloadSetupModel = useStableCallback(async (chosenModelId?: string) => {

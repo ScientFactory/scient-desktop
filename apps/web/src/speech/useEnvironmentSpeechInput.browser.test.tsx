@@ -287,10 +287,13 @@ function Probe(props: {
   readonly acceptsAudio?: boolean;
   // SCIENT-FORK:START
   readonly disabled?: boolean;
+  readonly environmentId?: string;
   // SCIENT-FORK:END
 }) {
   const value = useEnvironmentSpeechInput({
-    environmentId: THREAD_ENV as EnvironmentId,
+    // SCIENT-FORK:START
+    environmentId: (props.environmentId ?? THREAD_ENV) as EnvironmentId,
+    // SCIENT-FORK:END
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
     cleanup: props.cleanup,
@@ -880,6 +883,33 @@ it("adds what a failed dictation kept for this draft once its composer takes tex
   await screen.rerender(<Probe />);
   await screen.rerender(<Probe disabled />);
   await screen.rerender(<Probe />);
+
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("Before one two", {
+    start: 14,
+    end: 14,
+  });
+});
+
+it("adds what a failed dictation kept once its draft is back on that dictation's environment", async () => {
+  setup();
+  mocks.draft = "Before";
+  const recovery = new DictationRecovery(
+    {
+      ownerKey: "draft",
+      readContext: () => ({ environmentId: "env-a" }) as never,
+      readDraft: () => null,
+      commitDraft: () => {},
+      accepts: () => false,
+    },
+    "en",
+    { heard: () => "one two", release: () => {} },
+  );
+
+  // The draft is shown on another environment when the dictation is dismissed.
+  await using screen = await render(<Probe environmentId="env-b" />);
+  settleDictationRecovery(recovery, "kept");
+  expect(mocks.committed).not.toHaveBeenCalled();
+  await screen.rerender(<Probe environmentId="env-a" />);
 
   expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("Before one two", {
     start: 14,
