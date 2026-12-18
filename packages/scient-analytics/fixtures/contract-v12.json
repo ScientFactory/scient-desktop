@@ -2958,6 +2958,25 @@
       }
     },
     {
+      "case": "app.update.outcome:install-skipped-pending-open",
+      "name": "app.update.outcome",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "step": "install",
+        "outcome": "skipped",
+        "trigger": "background",
+        "targetVersion": "0.6.43",
+        "packageKind": "zip",
+        "attemptRef": "4a0b1d2e3f5c6b78",
+        "installMode": "launch",
+        "skipReason": "pending-open",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "app.update.outcome:outcome-hostile",
       "name": "app.update.outcome",
       "privacyLevel": "essential",

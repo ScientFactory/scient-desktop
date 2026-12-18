@@ -1423,6 +1423,7 @@ const UPDATE_SKIP_REASONS = [
   "launch-tried",
   "not-ready",
   "newer-offer",
+  "pending-open",
 ];
 
 function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {

@@ -452,6 +452,16 @@ export function buildAnalyticsConformanceFixture() {
       installMode: "launch",
       skipReason: "launch-tried",
     }),
+    fixtureCase("install-skipped-pending-open", "app.update.outcome", {
+      step: "install",
+      outcome: "skipped",
+      trigger: "background",
+      targetVersion: "0.6.43",
+      packageKind: "zip",
+      attemptRef: "4a0b1d2e3f5c6b78",
+      installMode: "launch",
+      skipReason: "pending-open",
+    }),
     fixtureCase("outcome-hostile", "app.update.outcome", {
       step: "install",
       outcome: "completed",
