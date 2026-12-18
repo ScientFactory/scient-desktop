@@ -8,6 +8,9 @@ import {
   summarizeAnalysisRun,
 } from "./index.ts";
 
+const encodeRun = Schema.encodeSync(AnalysisRunSnapshot);
+const decodeRun = Schema.decodeSync(AnalysisRunSnapshot);
+
 const run = {
   contractVersion: 1,
   projectId: "project-1",
@@ -83,9 +86,7 @@ describe("analysis run record", () => {
     const agentThreadId =
       "thread:delegated-task:command%3Amcp%3Acfa2a2a9-0676-4514-8bcc-e48299b33d35%3Adelegate-task%3A166310fb-5d83-4e12-b995-b8ae95ab4d13";
     expect(agentThreadId.length).toBeGreaterThan(128);
-    const encoded = Schema.encodeUnknownSync(AnalysisRunSnapshot)({ ...run, agentThreadId });
-    expect(Schema.decodeUnknownSync(AnalysisRunSnapshot)(encoded).agentThreadId).toBe(
-      agentThreadId,
-    );
+    const encoded = encodeRun({ ...run, agentThreadId });
+    expect(decodeRun(encoded).agentThreadId).toBe(agentThreadId);
   });
 });
