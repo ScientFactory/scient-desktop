@@ -29,6 +29,7 @@ import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerConfig from "../config.ts";
 // SCIENT-FORK:START — drivers share the process-wide lifecycle coordinator.
 import * as ProviderLifecycleCoordinator from "../scient/providerLifecycle/ProviderLifecycleCoordinator.ts";
+import { agentShellHostEnvironment } from "../scient/compute/agentShell/AgentShellHostEnvironment.ts";
 // SCIENT-FORK:END
 
 export const deriveProviderInstanceConfigMap = (
@@ -178,10 +179,14 @@ export const layer = Layer.unwrap(
         : deriveProviderInstanceConfigMap(initialSettings);
 
     // Drivers launch from the host environment, minus launch overrides a policy ignores.
-    const hostEnvironment = ManagedProviders.providerHostEnvironment(
-      serverSettings.managedPolicy,
-      yield* HostProcess.Environment,
+    // SCIENT-FORK:START — agent shell Python puts Scient's python first on agents' PATH when on.
+    const hostEnvironment = yield* agentShellHostEnvironment(
+      ManagedProviders.providerHostEnvironment(
+        serverSettings.managedPolicy,
+        yield* HostProcess.Environment,
+      ),
     );
+    // SCIENT-FORK:END
     // Instances of drivers the policy leaves out stay listed, as unavailable, so their threads
     // explain why instead of losing their provider.
     const layerMutable = ProviderInstanceRegistry.layer({
