@@ -1500,7 +1500,11 @@ its `stage` (`completed`, `failed`, `canceled`, `interrupted`), `engine` (`local
 `xai`, `openrouter`, `cloud`, `chatgpt`), a failed job's `failureCode` (its closed `error.code`:
 `tool-unavailable`, `decode-failed`, `recognition-failed`, `provider-key-rejected` …),
 `durationBucket` (wall time), and whether it `resumed`, was started `byAgent` or is a `lesson`,
-with its `subtitleMode`. Before this, file transcription had no signal but agents' tool calls,
+with its `subtitleMode`. A start that passed its input checks but failed before its job existed
+(FFmpeg could not be downloaded, no model, no engine) sends the same event with `beforeJob:
+true`, so every accepted start ends in exactly one event and the share FFmpeg stopped counts
+those too; starts refused for their input send nothing. Before this, file transcription had no
+signal but agents' tool calls,
 so the share of jobs FFmpeg stopped could not be seen. Since Scient downloads its own FFmpeg
 (#1484), each download sends `feature.used` `media_tools.install` with its `outcome`,
 `durationMs` and, when it fails, the step (`failureClass`: `download`, `verify`, `setup`,

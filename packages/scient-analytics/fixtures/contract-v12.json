@@ -5110,6 +5110,23 @@
       }
     },
     {
+      "case": "transcription.job.finished:decoder-missing-before-job",
+      "name": "transcription.job.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "stage": "failed",
+        "engine": "local",
+        "failureCode": "tool-unavailable",
+        "durationBucket": "1-5s",
+        "byAgent": false,
+        "beforeJob": true,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "transcription.job.finished:completed",
       "name": "transcription.job.finished",
       "privacyLevel": "product",

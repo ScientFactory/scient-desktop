@@ -16,12 +16,14 @@ export interface TranscriptionJobFacts {
   /** When the job started, by Effect's clock; its wall time is measured from here. */
   readonly startedAt: number;
   /** It continued an interrupted revision rather than starting over. */
-  readonly resumed: boolean;
+  readonly resumed?: boolean;
   /** An agent started it, not the person. */
   readonly byAgent: boolean;
   /** A lesson's job, whose notes follow. */
   readonly lesson: boolean;
   readonly subtitleMode?: string | undefined;
+  /** It failed before its job existed: preparing the decoder, model or engine. */
+  readonly beforeJob?: boolean;
 }
 
 /**
@@ -41,10 +43,11 @@ export const makeTranscriptionJobRecorder = Effect.map(
               engine: facts.engine,
               ...(facts.failureCode === undefined ? {} : { failureCode: facts.failureCode }),
               durationMs: Math.max(0, now - facts.startedAt),
-              resumed: facts.resumed,
+              ...(facts.resumed === undefined ? {} : { resumed: facts.resumed }),
               byAgent: facts.byAgent,
               lesson: facts.lesson,
               ...(facts.subtitleMode === undefined ? {} : { subtitleMode: facts.subtitleMode }),
+              ...(facts.beforeJob === true ? { beforeJob: true } : {}),
             }),
           ).pipe(Effect.ignoreCause),
       }),

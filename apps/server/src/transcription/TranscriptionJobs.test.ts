@@ -1,3 +1,4 @@
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import { ServerSettings as ServerSettingsSchema } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 // @effect-diagnostics nodeBuiltinImport:off - The test verifies real project directory side effects.
@@ -31,6 +32,7 @@ import * as ChatGpt from "./chatgpt.ts";
 import { TextGeneration } from "../textGeneration/TextGeneration.ts";
 import * as Jobs from "./TranscriptionJobs.ts";
 import { MediaTools, MediaToolsError, type MediaToolPaths } from "../scient/media/MediaTools.ts";
+import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { runMediaTool } from "./subtitleMedia.ts";
 
 vi.mock("./media.ts", async (load) => ({
@@ -1288,5 +1290,82 @@ it.effect("downloads FFmpeg only when a job needs it and reports a failed downlo
     });
     expect(ensured).toEqual(["ensure"]);
     expect((yield* run(false)).inventory.mediaAvailable).toBe(false);
+  }),
+);
+
+it.effect("reports a start that failed before its job existed, as it leaves the machine", () =>
+  Effect.gen(function* () {
+    const project = yield* Effect.acquireRelease(
+      Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "media-tools-"))),
+      (directory) => Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
+    );
+    const source = NodePath.join(project, "private-lecture.wav");
+    yield* Effect.promise(() => NodeFSP.writeFile(source, "RIFF"));
+    const sent: Array<unknown> = [];
+    const analytics = Layer.succeed(
+      AnalyticsService,
+      AnalyticsService.of({
+        record: (name, properties) =>
+          Effect.sync(() => {
+            sent.push(
+              normalizeInheritedEvent(name, properties, {
+                appVersion: "1.0.0",
+                buildChannel: "stable",
+              }),
+            );
+            return true;
+          }),
+        flush: Effect.void,
+        recordOwners: () => Effect.void,
+      }),
+    );
+    const offline = MediaTools.of({
+      installable: true,
+      current: Effect.succeedNone,
+      ensure: Effect.fail(
+        new MediaToolsError({ reason: "install-failed", message: "No audio tools." }),
+      ),
+    });
+    const failure = yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.TranscriptionJobs;
+      return yield* jobs
+        .execute({
+          action: "start",
+          project,
+          source,
+          model: "private-model",
+          engine: "local",
+          language: "en",
+        })
+        .pipe(Effect.flip);
+    }).pipe(
+      Effect.provide(
+        layerFor(
+          undefined,
+          false,
+          {},
+          [],
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          offline,
+        ).pipe(Layer.provide(analytics)),
+      ),
+    );
+    expect(failure).toMatchObject({ code: "tool-unavailable" });
+    expect(sent).toEqual([
+      expect.objectContaining({
+        name: "transcription.job.finished",
+        properties: expect.objectContaining({
+          stage: "failed",
+          engine: "local",
+          failureCode: "tool-unavailable",
+          beforeJob: true,
+          byAgent: false,
+        }),
+      }),
+    ]);
+    expect(JSON.stringify(sent)).not.toContain("private");
   }),
 );

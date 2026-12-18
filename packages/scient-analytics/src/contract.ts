@@ -2907,7 +2907,13 @@ function normalizeEvent(
             }
           : {}),
         durationBucket: durationBucket(property(input, "durationMs")),
-        ...optionalProperties(input, { resumed: "boolean", byAgent: "boolean", lesson: "boolean" }),
+        ...optionalProperties(input, {
+          resumed: "boolean",
+          byAgent: "boolean",
+          lesson: "boolean",
+          // An accepted start that failed before its job existed, such as with no FFmpeg.
+          beforeJob: "boolean",
+        }),
         ...optionalClosed(input, "subtitleMode", ["transcribe-only", "both", "assess-subtitles"]),
       });
     }

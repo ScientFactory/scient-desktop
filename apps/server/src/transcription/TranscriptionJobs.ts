@@ -2424,6 +2424,8 @@ const make = Effect.gen(function* () {
         const current: Active = { root, controller };
         active = current;
         const signal = controller.signal;
+        // SCIENT-FORK: an accepted start's wall time, from before its decoder is prepared.
+        const startedAt = await run(Clock.currentTimeMillis);
         try {
           const userSettings = await readSettings();
           const acceleration = userSettings.speechAcceleration;
@@ -2650,7 +2652,6 @@ const make = Effect.gen(function* () {
             const permission = await run(requireCloudUpload().pipe(Effect.result), { signal });
             if (permission._tag === "Failure") throw permission.failure;
           };
-          const startedAt = await run(Clock.currentTimeMillis); // SCIENT-FORK: the job's wall time, for analytics.
           const background = Effect.scoped(
             Effect.gen(function* () {
               const hold = yield* Scope.Scope;
@@ -2882,6 +2883,21 @@ const make = Effect.gen(function* () {
           return { job, state: initial };
         } catch (error) {
           active = undefined;
+          // SCIENT-FORK:START — a start that failed before its job existed (no FFmpeg, no model,
+          // no engine) is an outcome too; a job's own end is recorded when it ends.
+          await run(
+            recordJob({
+              stage: signal.aborted ? "canceled" : "failed",
+              engine: input.engine,
+              failureCode: jobFailure(error, undefined).code,
+              startedAt,
+              byAgent: agent,
+              lesson: opts?.lesson === true,
+              subtitleMode: input.subtitleMode,
+              beforeJob: true,
+            }),
+          );
+          // SCIENT-FORK:END
           throw error;
         }
       },

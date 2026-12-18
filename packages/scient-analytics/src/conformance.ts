@@ -1142,6 +1142,14 @@ export function buildAnalyticsConformanceFixture() {
       byAgent: true,
       lesson: false,
     }),
+    fixtureCase("decoder-missing-before-job", "transcription.job.finished", {
+      stage: "failed",
+      engine: "local",
+      failureCode: "tool-unavailable",
+      durationMs: 2_000,
+      byAgent: false,
+      beforeJob: true,
+    }),
     fixtureCase("completed", "transcription.job.finished", {
       stage: "completed",
       engine: "openai",
