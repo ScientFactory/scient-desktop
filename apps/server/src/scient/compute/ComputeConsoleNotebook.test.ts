@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ComputeExecutionRecord, ComputeSessionId } from "@t3tools/contracts";
+import type {
+  ComputeExecutionRecord,
+  ComputeSessionId,
+  ComputeSessionRecord,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import {
@@ -178,7 +182,7 @@ describe("console notebook", () => {
       } as unknown as Parameters<typeof makeComputeSessionSave>[0]);
       const sessions = ["first", "second"].map((sessionId) => ({
         sessionId: sessionId as ComputeSessionId,
-        languageId: "python",
+        languageId: "python" as ComputeSessionRecord["languageId"],
         label: "Python",
       }));
       const saved = yield* save({ cwd: "/project", sessions, relativePath: "explore.py" });

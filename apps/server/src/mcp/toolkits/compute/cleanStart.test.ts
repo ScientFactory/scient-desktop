@@ -227,7 +227,9 @@ it.effect("reports why a clean run that succeeded published nothing", () =>
         }),
     });
     const success = result._tag === "Success" ? result.success : undefined;
-    expect(success?.unpublished).toContain("SCIENT_RESULTS_DIR");
+    expect(success !== undefined && "unpublished" in success ? success.unpublished : "").toContain(
+      "SCIENT_RESULTS_DIR",
+    );
     expect(success).not.toHaveProperty("published");
   }),
 );
