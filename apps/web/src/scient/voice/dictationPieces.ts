@@ -20,8 +20,15 @@ const QUIETEST_SEARCH_SECONDS = 5;
 const FRAME_SECONDS = 0.02;
 /** Frame loudness below this is quiet. */
 const QUIET_RMS = 0.01;
-/** A piece this loud for this long holds speech, so an empty transcript for it is a failure. */
+/** A piece this long above the spoken level holds speech, so an empty transcript for it fails. */
 const SPOKEN_SECONDS = 0.5;
+/** Speech stands this far above the recording's quietest frames, so a noisy microphone is not speech. */
+const SPOKEN_OVER_NOISE = 3;
+/** The quietest fiftieth of frames: room noise even when someone talks almost without pause. */
+const NOISE_PERCENTILE = 0.02;
+/** Frame levels are counted in half-decibel steps from -120 dB, the floor of the noise estimate. */
+const LEVEL_STEPS_PER_DB = 2;
+const LEVEL_FLOOR_DB = -120;
 /** Waits before the second and third attempt at a piece. */
 const RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000];
 
@@ -48,7 +55,9 @@ export type DictationPiece = {
   readonly samples: Float32Array<ArrayBuffer>;
   /** Some frame crossed the speech level. */
   readonly speech: boolean;
-  /** Enough of it crossed the level that an empty transcript means a lost answer. */
+  /** Samples above the spoken level, which stands clear of the microphone's own noise. */
+  readonly voiced: number;
+  /** Enough of it is voiced that an empty transcript means a lost answer. */
   readonly spoken: boolean;
 };
 
@@ -56,6 +65,29 @@ function rms(samples: Float32Array, start: number, end: number): number {
   let sum = 0;
   for (let index = start; index < end; index += 1) sum += samples[index]! * samples[index]!;
   return end > start ? Math.sqrt(sum / (end - start)) : 0;
+}
+
+/** The level the quietest frames of a recording stay under: its noise floor. */
+class NoiseFloor {
+  private readonly counts = new Uint32Array(-LEVEL_FLOOR_DB * LEVEL_STEPS_PER_DB + 1);
+  private total = 0;
+
+  add(level: number): void {
+    const db = 20 * Math.log10(Math.max(level, 1e-6));
+    const step = Math.round((db - LEVEL_FLOOR_DB) * LEVEL_STEPS_PER_DB);
+    this.counts[Math.max(0, Math.min(this.counts.length - 1, step))]! += 1;
+    this.total += 1;
+  }
+
+  get level(): number {
+    let seen = 0;
+    for (let step = 0; step < this.counts.length; step += 1) {
+      seen += this.counts[step]!;
+      if (seen >= this.total * NOISE_PERCENTILE && seen > 0)
+        return 10 ** ((step / LEVEL_STEPS_PER_DB + LEVEL_FLOOR_DB) / 20);
+    }
+    return 0;
+  }
 }
 
 function concat(first: Float32Array, second: Float32Array): Float32Array<ArrayBuffer> {
@@ -80,6 +112,7 @@ export class DictationPieceCutter {
   private readonly buffer: Float32Array<ArrayBuffer>;
   /** Loudness of each analyzed frame of the piece being cut. */
   private readonly levels: Float32Array;
+  private readonly noise = new NoiseFloor();
   /** Recording offset of `buffer[0]`. */
   private offset = 0;
   private length = 0;
@@ -127,15 +160,16 @@ export class DictationPieceCutter {
       const tail = this.buffer.slice(0, this.length);
       const end = this.offset + this.length;
       const held = this.held;
-      const speech = this.voiced > 0;
-      const spoken = this.voiced >= this.spokenLength;
+      const { speech, voiced } = this.measure(this.frames);
       if (held && tail.length < this.min && held.samples.length + tail.length <= this.max) {
+        // Two short stretches of speech can make one spoken piece together.
         this.held = {
           start: held.start,
           end,
           samples: concat(held.samples, tail),
           speech: held.speech || speech,
-          spoken: held.spoken || spoken,
+          voiced: held.voiced + voiced,
+          spoken: held.voiced + voiced >= this.spokenLength,
         };
       } else {
         this.release({
@@ -144,7 +178,8 @@ export class DictationPieceCutter {
           samples:
             tail.length < this.min ? concat(tail, new Float32Array(this.min - tail.length)) : tail,
           speech,
-          spoken,
+          voiced,
+          spoken: voiced >= this.spokenLength,
         });
       }
     }
@@ -173,6 +208,7 @@ export class DictationPieceCutter {
       const level = rms(this.buffer, this.analyzed, end);
       this.levels[this.frames] = level;
       this.frames += 1;
+      this.noise.add(level);
       if (level >= QUIET_RMS) {
         this.voiced += end - this.analyzed;
         this.quiet = 0;
@@ -201,18 +237,28 @@ export class DictationPieceCutter {
     this.cut(at, quietest + 1);
   }
 
-  /** Emits `[0, at)`; `frames` of it were analyzed. What follows is analyzed again as a new piece. */
-  private cut(at: number, frames: number): void {
+  /** Whether the first `frames` frames cross the speech level, and how much stands above the noise. */
+  private measure(frames: number): { readonly speech: boolean; readonly voiced: number } {
+    const spokenLevel = Math.max(QUIET_RMS, SPOKEN_OVER_NOISE * this.noise.level);
+    let speech = false;
     let voiced = 0;
     for (let index = 0; index < frames; index += 1) {
-      if (this.levels[index]! >= QUIET_RMS)
-        voiced += Math.min(this.frame, this.length - index * this.frame);
+      const level = this.levels[index]!;
+      if (level >= QUIET_RMS) speech = true;
+      if (level >= spokenLevel) voiced += Math.min(this.frame, this.length - index * this.frame);
     }
+    return { speech, voiced };
+  }
+
+  /** Emits `[0, at)`; `frames` of it were analyzed. What follows is analyzed again as a new piece. */
+  private cut(at: number, frames: number): void {
+    const { speech, voiced } = this.measure(frames);
     const piece = {
       start: this.offset,
       end: this.offset + at,
       samples: this.buffer.slice(0, at),
-      speech: voiced > 0,
+      speech,
+      voiced,
       spoken: voiced >= this.spokenLength,
     };
     this.buffer.copyWithin(0, at, this.length);
@@ -287,7 +333,8 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
  * failed audio, and `retry` sends only what is missing.
  */
 export class DictationPieceStream {
-  private readonly cutter: DictationPieceCutter;
+  /** Gone once released: nothing more is cut or kept. */
+  private cutter: DictationPieceCutter | null;
   private readonly slots: Slot[] = [];
   /** Pieces before any speech, sent only if the recording never has any. */
   private silent: Slot[] = [];
@@ -313,7 +360,14 @@ export class DictationPieceStream {
 
   /** Audio held in memory: the pieces being cut and the ones being sent. */
   get retainedSamples(): number {
-    return this.cutter.retainedSamples + this.decoded;
+    return (this.cutter?.retainedSamples ?? 0) + this.decoded;
+  }
+
+  /** Bytes of the pieces kept as Blobs: waiting to be sent, or failed and kept for `retry`. */
+  get retainedBytes(): number {
+    let bytes = 0;
+    for (const slot of [...this.slots, ...this.silent]) bytes += slot.audio?.size ?? 0;
+    return bytes;
   }
 
   /** What the pieces transcribed so far say, in order. */
@@ -322,18 +376,27 @@ export class DictationPieceStream {
   }
 
   feed(samples: Float32Array): void {
-    if (this.recording && !this.signal.aborted) this.cutter.push(samples);
+    if (this.recording && !this.signal.aborted) this.cutter?.push(samples);
   }
 
   /** Ends the recording; fails if a piece could not be transcribed, keeping it for `retry`. */
   finish(signal: AbortSignal): Promise<string> {
     if (this.recording) {
       this.recording = false;
-      this.cutter.finish();
+      this.cutter?.finish();
       if (!this.heardSpeech) this.slots.push(...this.silent);
       this.silent = [];
     }
     return this.settle(AbortSignal.any([signal, this.signal]));
+  }
+
+  /** Drops every piece's audio and sends nothing more; what was heard stays readable. */
+  release(): void {
+    this.recording = false;
+    this.halted = true;
+    this.cutter = null;
+    this.silent = [];
+    for (const slot of this.slots) slot.audio = null;
   }
 
   /** Sends again only the pieces without a transcript. */

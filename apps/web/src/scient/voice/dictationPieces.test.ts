@@ -30,6 +30,17 @@ function recording(parts: readonly (readonly ["speech" | "pause", number])[]): F
   return samples;
 }
 
+/** Steady microphone noise with this loudness, the same on every run. */
+function noise(seconds: number, level: number): Float32Array {
+  const samples = new Float32Array(Math.round(seconds * RATE));
+  let seed = 1;
+  for (let index = 0; index < samples.length; index += 1) {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    samples[index] = (seed / 1_073_741_824 - 1) * level * Math.sqrt(3);
+  }
+  return samples;
+}
+
 /** Every piece starts where the one before ended, fits one request, and the last ends the audio. */
 function expectContiguous(pieces: readonly DictationPiece[], length: number): void {
   expect(pieces[0]!.start).toBe(0);
@@ -288,10 +299,12 @@ describe("DictationPieceStream", () => {
     const called = Array.from({ length: 300 }, () => Promise.withResolvers<void>());
     let pieces = 0;
     let peak = 0;
+    let peakBytes = 0;
     const stream: DictationPieceStream = new DictationPieceStream(
       RATE,
       async () => {
         peak = Math.max(peak, stream.retainedSamples);
+        peakBytes = Math.max(peakBytes, stream.retainedBytes);
         called[pieces]!.resolve();
         pieces += 1;
         return `p${pieces}`;
@@ -308,6 +321,7 @@ describe("DictationPieceStream", () => {
       for (let offset = 0; offset < pattern.length; offset += 2_048) {
         stream.feed(pattern.subarray(offset, offset + 2_048));
         peak = Math.max(peak, stream.retainedSamples);
+        peakBytes = Math.max(peakBytes, stream.retainedBytes);
       }
       // Each piece goes out while the next is still being recorded.
       await called[index]!.promise;
@@ -319,6 +333,35 @@ describe("DictationPieceStream", () => {
     expect(text.split(" ")).toHaveLength(patterns);
     // The piece being cut, the one kept back for a short ending, and three being sent.
     expect(peak / RATE).toBeLessThanOrEqual(5 * 30);
+    // Waiting pieces are Blobs: a few at a time, and none once every piece has its text.
+    expect(peakBytes / (RATE * 4)).toBeLessThanOrEqual(5 * 30);
+    expect(stream.retainedBytes).toBe(0);
+  });
+
+  it("keeps the pieces after an early failure for Retry, and holds no audio once released", async () => {
+    const signal = new AbortController().signal;
+    const stream = new DictationPieceStream(
+      RATE,
+      async () => {
+        throw new LastingDictationError({ message: "Sign in to dictate." });
+      },
+      signal,
+    );
+    // Ten minutes after the first piece failed for good: nothing more is sent, all of it waits.
+    const pattern = recording([
+      ["speech", 12],
+      ["pause", 1],
+    ]);
+    for (let index = 0; index < 46; index += 1) stream.feed(pattern);
+    await expect(stream.finish(signal)).rejects.toThrow("Sign in to dictate.");
+    expect(stream.retainedBytes / (RATE * 4)).toBeGreaterThan(46 * 12);
+
+    stream.release();
+
+    expect(stream.retainedBytes).toBe(0);
+    expect(stream.retainedSamples).toBe(0);
+    stream.feed(pattern);
+    expect(stream.retainedBytes).toBe(0);
   });
 });
 
@@ -379,5 +422,50 @@ describe("a piece that fails", () => {
 
     failing.clear();
     await expect(stream.retry(new AbortController().signal)).resolves.toBe("p0 p1 p2");
+  });
+
+  it("counts two short stretches of speech joined into one ending as spoken", async () => {
+    const audio = recording([
+      ["speech", 12],
+      ["pause", 0.5],
+      ["speech", 0.3],
+      ["pause", 9.7],
+      ["speech", 0.3],
+    ]);
+    const pieces = cutDictationPieces(audio, RATE);
+    expect(pieces.map((piece) => piece.samples.length / RATE)).toEqual([12.5, 10.3]);
+    expect(pieces[1]).toMatchObject({ voiced: 0.6 * RATE, spoken: true });
+
+    const signal = new AbortController().signal;
+    const stream = new DictationPieceStream(
+      RATE,
+      async (samples) => (samples.length / RATE > 12 ? "p0" : ""),
+      signal,
+      { retryDelaysMs: [0, 0] },
+    );
+    stream.feed(audio);
+    await expect(stream.finish(signal)).rejects.toThrow("Could not transcribe this recording.");
+    expect(stream.heard).toBe("p0");
+  });
+
+  it("takes an empty transcript for steady microphone noise as silence, not as a failure", async () => {
+    const audio = noise(70, 0.02);
+    const pieces = cutDictationPieces(audio, RATE);
+    expect(pieces.length).toBeGreaterThan(1);
+    expect(pieces.every((piece) => piece.speech && !piece.spoken)).toBe(true);
+
+    const signal = new AbortController().signal;
+    const stream = new DictationPieceStream(RATE, async () => "", signal);
+    stream.feed(audio);
+    await expect(stream.finish(signal)).resolves.toBe("");
+  });
+
+  it("still counts speech over that noise as spoken", () => {
+    const speech = recording([["speech", 12]]);
+    const audio = noise(16, 0.02);
+    for (let index = 0; index < speech.length; index += 1)
+      audio[2 * RATE + index]! += speech[index]!;
+    const pieces = cutDictationPieces(audio, RATE);
+    expect(pieces.some((piece) => piece.spoken)).toBe(true);
   });
 });
