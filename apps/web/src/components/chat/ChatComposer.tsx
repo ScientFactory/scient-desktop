@@ -5491,7 +5491,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           cancelHeldSend();
         }
         // SCIENT-FORK:START — Esc dismisses a failed dictation, keeping what it heard in the draft.
-        dismissDictationErrorOnEscape(event, speechInput);
+        dismissDictationErrorOnEscape(event, speechInput, scopedThreadKey(routeThreadRef));
         // SCIENT-FORK:END
       }}
       onFocusCapture={(event) => {

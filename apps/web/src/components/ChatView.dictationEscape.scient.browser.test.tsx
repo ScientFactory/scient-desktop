@@ -1,5 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -16,8 +20,10 @@ import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   installFakeEnvironment,
+  threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { openThreadFind, useThreadFindStore } from "./chat/threadFindStore";
 import { render } from "../../test/render";
 
 const speech = vi.hoisted(() => ({ cancel: vi.fn() }));
@@ -30,6 +36,16 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
     import("effect/Layer"),
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+// The fake server does not offer thread find; this chat offers it as a server that does.
+vi.mock("./chat/threadFindStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./chat/threadFindStore")>();
+  return {
+    ...actual,
+    useThreadFindOpen: (thread: Parameters<typeof actual.useThreadFindOpen>[0]) =>
+      actual.useThreadFindOpen(thread, true),
+  };
 });
 
 // The composer's dictation has just failed; Dismiss is what is watched.
@@ -50,7 +66,7 @@ vi.mock("../speech/useEnvironmentSpeechInput", async (importOriginal) => {
   };
 });
 
-async function composerWithFailedDictation() {
+async function composerWithFailedDictation(route?: string) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -61,7 +77,7 @@ async function composerWithFailedDictation() {
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
       threadId: ThreadId.make("thread-dictation-escape"),
     });
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  const router = getRouter(createMemoryHistory({ initialEntries: [route ?? `/draft/${draftId}`] }));
   await router.load();
   const app = await render(<AppRoot router={router} />, { router: false });
   const editor = page.getByTestId("composer-editor");
@@ -92,6 +108,25 @@ it("leaves Esc to an open composer menu first", async () => {
   await expect.element(page.getByRole("listbox")).toBeVisible();
   await userEvent.keyboard("{Escape}");
 
+  expect(speech.cancel).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Escape}");
+  expect(speech.cancel).toHaveBeenCalledOnce();
+});
+
+it("leaves Esc to the thread's open find first", async () => {
+  using _environment = installFakeEnvironment([threadWithHistory("dictation-find", 1)]);
+  const { app, editor } = await composerWithFailedDictation(`/${ENVIRONMENT_ID}/dictation-find`);
+  await using _app = app;
+  const threadKey = scopedThreadKey(
+    scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("dictation-find")),
+  );
+  openThreadFind(threadKey);
+  await expect.element(page.getByRole("search")).toBeVisible();
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Escape}");
+
+  expect(useThreadFindStore.getState().threadKey).toBeNull();
   expect(speech.cancel).not.toHaveBeenCalled();
   await userEvent.keyboard("{Escape}");
   expect(speech.cancel).toHaveBeenCalledOnce();
