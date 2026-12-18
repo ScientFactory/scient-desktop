@@ -62,6 +62,7 @@ import {
   listScientResults,
   runScientResults,
   scientResultMarkdown,
+  scriptForAgent,
 } from "./resultHandlers.ts";
 import {
   ScientComputeToolkit,
@@ -395,6 +396,35 @@ function parameterJsonText(value: Schema.Json): string {
   return JSON.stringify(value);
 }
 
+/**
+ * What a clean run of a whole saved file published, as Run fresh reports it. A run still going or
+ * one that failed reports nothing: its own output says why.
+ */
+const cleanRunPublication = Effect.fn("ScientComputeToolkit.cleanRunPublication")(function* (
+  scope: AgentScope,
+  scriptPath: string,
+  execution: ComputeExecutionRecord,
+) {
+  if (execution.result?.status !== "succeeded") return {};
+  const outcome = yield* scope.gateway
+    .resultPublication({
+      cwd: scope.cwd,
+      sessionId: execution.request.sessionId,
+      executionId: execution.request.executionId,
+      scriptPath,
+    })
+    .pipe(Effect.orElseSucceed(() => ({ _tag: "unavailable" as const })));
+  if (outcome._tag === "failed") return { unpublished: outcome.message };
+  if (outcome._tag !== "published") return {};
+  const { scripts } = yield* scope.gateway
+    .listResults({ cwd: scope.cwd })
+    .pipe(Effect.orElseSucceed(() => ({ scripts: [] })));
+  const script = scripts.find(({ latest }) => latest.scriptPath === scriptPath);
+  if (script === undefined) return {};
+  const { latest, values, figures, tables } = scriptForAgent(script);
+  return { published: { revision: latest, values, figures, tables } };
+});
+
 export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(function* (input: {
   readonly path: string;
   readonly parameters?: AgentFileParameters | undefined;
@@ -525,7 +555,11 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
       bufferState: "saved",
       range: null,
     } as const;
-    if (hasSetup) {
+    // A saved script runs from a clean start unless the caller names a session to run it in, so
+    // what passes here also passes for whoever reruns the file. Like Run fresh, a clean run of
+    // the whole file publishes what it writes to SCIENT_RESULTS_DIR, and omitted parameters or
+    // inputs reuse the last published setup.
+    if (requestedSession === undefined) {
       const sessionId = ComputeSessionId.make(NodeCrypto.randomUUID());
       const executionId = ComputeExecutionId.make(NodeCrypto.randomUUID());
       return yield* Effect.scoped(
@@ -544,7 +578,6 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
               languageId: ComputeLanguageId.make(language),
               executable: null,
               owner: { _tag: "agent", threadId: scope.threadId },
-              publishResults: false,
               runOnce: {
                 executionId,
                 code: file.contents,
@@ -568,6 +601,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
               ...(yield* describeRun(scope, current, execution, input.includeImages ?? true)),
               runtime,
               wrote: execution.result?.writtenFiles ?? [],
+              ...(yield* cleanRunPublication(scope, relativePath, execution)),
             };
           }
           if (TERMINAL_COMPUTE_SESSION_STATUSES.has(current.status)) {
@@ -594,7 +628,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
         }),
       );
     }
-    const session = requestedSession ?? (yield* agentSession(scope, language));
+    const session = requestedSession;
     const execution = yield* submitAgentExecution(scope, session, {
       code: file.contents,
       source,
@@ -625,6 +659,67 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
     }),
   ).pipe(Effect.mapError(computeFailed));
   return describeFileRun(run);
+});
+
+const isNotebookPath = (path: string) => path.toLowerCase().endsWith(".ipynb");
+
+/**
+ * Saves what worked in the chat's own sessions of one language (all of them, oldest first, so work
+ * from before a restart or a closed idle session is kept), or in a named session.
+ */
+export const saveScientComputeSession = Effect.fn("ScientComputeToolkit.save")(function* (input: {
+  readonly path: string;
+  readonly session?: string | undefined;
+}) {
+  const scope = yield* agentScope();
+  const relativePath = projectRelativePath(scope.cwd, input.path);
+  if (NodePath.isAbsolute(relativePath)) {
+    return yield* toolError("compute-failed", "Choose a path inside this project.");
+  }
+  const fileLanguage = isNotebookPath(relativePath) ? null : fileSessionLanguage(relativePath);
+  if (fileLanguage === undefined) {
+    return yield* toolError(
+      "compute-failed",
+      "Save as .ipynb or as a script in a Compute language: .py, .r, .jl, .sql or .m.",
+    );
+  }
+  const sessions: ReadonlyArray<ComputeSessionRecord> =
+    input.session !== undefined
+      ? [yield* requireSession(scope, input.session, "existing")]
+      : yield* scope.gateway.listSessions({ cwd: scope.cwd }).pipe(
+          Effect.mapError(computeFailed),
+          Effect.map((all) => {
+            const mine = all
+              .filter(
+                (session) =>
+                  session.owner?._tag === "agent" &&
+                  session.owner.threadId === scope.threadId &&
+                  session.lifetime !== "fresh",
+              )
+              .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+            const language = fileLanguage ?? mine.at(-1)?.languageId;
+            return mine.filter((session) => session.languageId === language);
+          }),
+        );
+  const language = sessions[0]?.languageId;
+  if (language === undefined) {
+    return yield* toolError(
+      "session-not-found",
+      fileLanguage === null
+        ? "This chat has no Compute session to save yet. Run code with scient_compute_run first."
+        : `This chat has no ${fileLanguage} session to save yet. Run code with scient_compute_run first.`,
+    );
+  }
+  if (fileLanguage !== null && language !== fileLanguage) {
+    return yield* toolError(
+      "compute-failed",
+      `Session '${sessions[0]?.sessionId}' runs ${language}. Save it as .ipynb or with that language's extension.`,
+    );
+  }
+  const saved = yield* scope.gateway
+    .saveSessionFile({ cwd: scope.cwd, sessions, relativePath })
+    .pipe(Effect.mapError(computeFailed));
+  return { path: saved.relativePath, cells: saved.cells };
 });
 
 export const readScientComputeOutput = Effect.fn("ScientComputeToolkit.output")(function* (input: {
@@ -863,6 +958,7 @@ const handlers = {
   scient_notebook_stop: stopScientNotebook,
   scient_compute_run: runScientCompute,
   scient_compute_run_file: runScientComputeFile,
+  scient_compute_save: saveScientComputeSession,
   scient_compute_output: readScientComputeOutput,
   scient_compute_sessions: listScientComputeSessions,
   scient_compute_variables: listScientComputeVariables,

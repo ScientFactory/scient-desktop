@@ -124,7 +124,7 @@ const operation = (id: string): OperationDefinition => ({
 
 const ScientComputeRunTool = Tool.make("scient_compute_run", {
   description:
-    "Run a code snippet in Scient Compute. For a project file, use scient_compute_run_file. Variables persist in your chat's session unless you specify a session. Read a run still going with scient_compute_output.",
+    "Run a code snippet in your chat's Compute session, or in a given session. Variables persist between runs. Save the work with scient_compute_save; run saved scripts with scient_compute_run_file. Read a run still going with scient_compute_output.",
   parameters: Schema.Struct({
     code: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024 * 1024)),
     language: Schema.optional(
@@ -148,6 +148,34 @@ const ScientComputeRunTool = Tool.make("scient_compute_run", {
   .annotate(Tool.OpenWorld, true)
   .annotate(ScientOperation, operation("compute.run"));
 
+export const ComputeToolResultSummary = Schema.Struct({
+  revision: Schema.String,
+  script: Schema.String,
+  finishedAt: Schema.String,
+  /** `observed` (Python) lists the project files the script was seen reading. */
+  inputTracking: Schema.String,
+  inputs: Schema.Array(Schema.String),
+  declaredInputs: Schema.Array(Schema.String),
+  observedDirectories: Schema.optional(Schema.Array(Schema.String)),
+  readsOutsideProject: Schema.optional(Schema.Int),
+  outsideDataPaths: ComputeResultSummary.fields.outsideDataPaths,
+  parameters: Schema.Array(ComputeResultParameter),
+  inputCoverageIncomplete: Schema.Boolean,
+  kind: ComputeResultSourceKind,
+  /** What changed since this revision ran, e.g. `input changed: data/cohort.csv`. Empty if nothing Scient checks has. */
+  outOfDate: Schema.Array(Schema.String),
+  sourceUnconfirmed: Schema.optional(Schema.Boolean),
+  environmentMayDiffer: Schema.optional(Schema.Array(Schema.String)),
+});
+
+export const ComputeToolResultValue = Schema.Struct({
+  output: Schema.String,
+  pointer: Schema.String,
+  value: Schema.String,
+  /** Paste this into a Markdown manuscript as is. */
+  markdown: Schema.String,
+});
+
 const AgentFileParameters = Schema.Record(ComputeResultParameterValues.key, Schema.Json).check(
   Schema.isMaxProperties(200),
 );
@@ -155,16 +183,23 @@ export type AgentFileParameters = typeof AgentFileParameters.Type;
 
 const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
   description:
-    "Run a saved script (e.g. analysis.py) in the project environment and record it under the file. Sweep with one call per parameter set. For parameters or inputs, omit session. The script must read SCIENT_PARAMETERS. Publish with scient_results_run. Read with scient_compute_output, or pass run for a one-shot run.",
+    "Run a saved script from a clean start in the project environment, as Run fresh does, and record it under the file. Values (JSON), CSV tables and figures it writes to SCIENT_RESULTS_DIR are published as a linked result revision. The script reads parameters as JSON from SCIENT_PARAMETERS; sweep with one call per setting. For notebooks use scient_notebook_run.",
   parameters: Schema.Struct({
     path: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)).annotate({
       description: "The file, relative to the project root.",
     }),
     parameters: Schema.optional(AgentFileParameters).annotate({
-      description: 'JSON values by name, for example {"threshold":0.7}.',
+      description:
+        'JSON values by name, for example {"threshold":0.7}. Omit to reuse the last published setup; {} clears.',
     }),
-    inputs: ComputeResultsRerunInput.fields.inputs,
-    session: Schema.optional(SessionId),
+    inputs: ComputeResultsRerunInput.fields.inputs.annotate({
+      description: "Project files it reads, declared for the record. Omit to reuse; [] clears.",
+    }),
+    session: Schema.optional(
+      SessionId.annotate({
+        description: "Run it in this live session instead, using and keeping its variables.",
+      }),
+    ),
     run: Schema.optional(Schema.String.check(Schema.isMaxLength(128))),
     waitSeconds: Schema.optional(WaitSeconds),
     includeImages: Schema.optional(IncludeImages),
@@ -181,6 +216,17 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
       description:
         "Other project files seen changing during the run; another program may have written them.",
     }),
+    /** The linked result revision a clean run published. */
+    published: Schema.optional(
+      Schema.Struct({
+        revision: ComputeToolResultSummary,
+        values: Schema.Array(ComputeToolResultValue),
+        figures: Schema.Array(Schema.String),
+        tables: Schema.Array(Schema.String),
+      }),
+    ),
+    /** Why a clean run that succeeded published nothing. */
+    unpublished: Schema.optional(Schema.String),
   }),
   failure: ScientComputeToolError,
   dependencies,
@@ -191,6 +237,32 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
   .annotate(ScientOperation, operation("compute.runFile"));
+
+const ScientComputeSaveTool = Tool.make("scient_compute_save", {
+  description:
+    "Save the code that succeeded in your chat's Compute session, in the order it ran, as a new project script with %% cells (.py, .r, .jl, .sql, .m) or a notebook with outputs (.ipynb). Then tidy it and run it with scient_compute_run_file.",
+  parameters: Schema.Struct({
+    path: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)).annotate({
+      description: "The new file, relative to the project root. An existing file is refused.",
+    }),
+    session: Schema.optional(
+      SessionId.annotate({ description: "Save this session instead of your chat's own." }),
+    ),
+  }),
+  success: Schema.Struct({
+    path: Schema.String,
+    /** Runs kept, one cell each. */
+    cells: Schema.Int,
+  }),
+  failure: ScientComputeToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Save Compute work as a project file")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(ScientOperation, operation("compute.save"));
 
 const ScientComputeSessionsTool = Tool.make("scient_compute_sessions", {
   description:
@@ -383,7 +455,7 @@ export type ComputeToolInventory = typeof ComputeToolInventory.Type;
 
 const ScientComputeInventoryTool = Tool.make("scient_compute_inventory", {
   description:
-    "List what this computer has for each language: the default runtime, every program found, this project's environments, and how to use each, including tools Scient Compute cannot run yet. Use scient_compute_run_file for saved scripts. Starts nothing.",
+    "List what this computer has for each language: the default runtime, every program found, this project's environments, and how to use each, including tools Scient Compute cannot run yet. Starts nothing.",
   parameters: EmptyToolInput,
   success: ComputeToolInventory,
   failure: ScientComputeToolError,
@@ -607,37 +679,9 @@ const ScientNotebookStopTool = Tool.make("scient_notebook_stop", {
 
 const ResultPath = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096));
 
-export const ComputeToolResultSummary = Schema.Struct({
-  revision: Schema.String,
-  script: Schema.String,
-  finishedAt: Schema.String,
-  /** `observed` (Python) lists the project files the script was seen reading. */
-  inputTracking: Schema.String,
-  inputs: Schema.Array(Schema.String),
-  declaredInputs: Schema.Array(Schema.String),
-  observedDirectories: Schema.optional(Schema.Array(Schema.String)),
-  readsOutsideProject: Schema.optional(Schema.Int),
-  outsideDataPaths: ComputeResultSummary.fields.outsideDataPaths,
-  parameters: Schema.Array(ComputeResultParameter),
-  inputCoverageIncomplete: Schema.Boolean,
-  kind: ComputeResultSourceKind,
-  /** What changed since this revision ran, e.g. `input changed: data/cohort.csv`. Empty if nothing Scient checks has. */
-  outOfDate: Schema.Array(Schema.String),
-  sourceUnconfirmed: Schema.optional(Schema.Boolean),
-  environmentMayDiffer: Schema.optional(Schema.Array(Schema.String)),
-});
-
-export const ComputeToolResultValue = Schema.Struct({
-  output: Schema.String,
-  pointer: Schema.String,
-  value: Schema.String,
-  /** Paste this into a Markdown manuscript as is. */
-  markdown: Schema.String,
-});
-
 const ScientResultsRunTool = Tool.make("scient_results_run", {
   description:
-    "Run a saved analysis from scratch. Write outputs to SCIENT_RESULTS_DIR (JSON object of numbers or strings, PNG/SVG/PDF figures, CSV tables). Overrides arrive as one JSON object in SCIENT_PARAMETERS and take effect only if the script reads it. Inputs declares the project files it reads.",
+    "Older form of scient_compute_run_file, kept for callers that still name it: runs a saved script or notebook from scratch and publishes what it writes to SCIENT_RESULTS_DIR.",
   parameters: Schema.Struct({
     path: ResultPath.annotate({
       description: "The script or notebook, relative to the project root.",
@@ -924,10 +968,17 @@ const ScientResultsVerifyTool = Tool.make("scient_results_verify", {
   .annotate(Tool.OpenWorld, true)
   .annotate(ScientOperation, operation("compute.results.verify"));
 
+/**
+ * Still callable, so agents holding an earlier tool list keep working, but no longer listed:
+ * `scient_compute_run_file` now does what `scient_results_run` did.
+ */
+export const UNLISTED_COMPUTE_TOOLS: ReadonlySet<string> = new Set(["scient_results_run"]);
+
 export const ScientComputeToolkit = Toolkit.make(
   ScientComputeRunTool,
   ScientComputeOutputTool,
   ScientComputeRunFileTool,
+  ScientComputeSaveTool,
   ScientComputeSessionsTool,
   ScientComputeVariablesTool,
   ScientComputeControlTool,

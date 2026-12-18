@@ -123,6 +123,8 @@ describe.runIf(Boolean(TEST_PYTHON))("agent compute tools", () => {
               previewDataView: () => Effect.die("not used"),
               saveDataView: () => Effect.die("not used"),
               materializeDataView: () => Effect.die("not used"),
+              saveSessionFile: () => Effect.die("not used"),
+              resultPublication: () => Effect.succeed({ _tag: "unavailable" as const }),
               readOutput: (ref, kind) =>
                 Effect.gen(function* () {
                   const resolved =
@@ -212,25 +214,40 @@ describe.runIf(Boolean(TEST_PYTHON))("agent compute tools", () => {
         const file = yield* provide(runScientComputeFile({ path }));
         expect(file.run.status).toBe("succeeded");
         expect(file.run.output).toContain(fixture ? "'recall': 0.8" : "42");
-        expect(file.wrote).toContain(fixture ? "results/metrics.json" : "metrics.json");
-        if (fixture) expect(file.wrote).toContain("results/confusion.csv");
+        // The runtime names only figure and table writes itself; the project watch reports others
+        // as changed files.
+        const touched = [...file.wrote, ...("changed" in file ? (file.changed ?? []) : [])];
+        expect(touched).toContain(fixture ? "results/metrics.json" : "metrics.json");
+        if (fixture) expect(touched).toContain("results/confusion.csv");
+        // A saved script runs from a clean start, not in the chat's session.
+        const clean = "session" in file ? file.session.session : "";
+        expect(clean).not.toBe("");
+        expect(clean).not.toBe(first.session.session);
         const retrieved = yield* provide(
           readScientComputeOutput({
-            session: first.session.session,
+            session: clean,
             run: file.run.run,
           }),
         );
         expect(retrieved.wrote).toEqual(file.wrote);
-        expect("session" in file && file.session.session).toBe(first.session.session);
         const history = yield* gateway.listAllExecutions({
           cwd: projectRoot,
-          sessionId: ComputeSessionId.make(first.session.session),
+          sessionId: ComputeSessionId.make(clean),
         });
         expect(history.at(-1)?.request).toMatchObject({
           source: { _tag: "document", origin: "file", path, bufferState: "saved" },
           actor: { _tag: "agent", threadId: "thread-agent-compute" },
         });
         expect(history.at(-1)?.request.source).toHaveProperty("revision", expect.any(String));
+        yield* fs.writeFileString(`${projectRoot}/leans.py`, "print(x)\n");
+        const leansClean = yield* provide(runScientComputeFile({ path: "leans.py" }));
+        expect(leansClean.run.status).toBe("failed");
+        expect(leansClean.run.output).toContain("NameError");
+        const leansInSession = yield* provide(
+          runScientComputeFile({ path: "leans.py", session: first.session.session }),
+        );
+        expect(leansInSession.run.status).toBe("succeeded");
+        expect(leansInSession.run.output).toBe("42");
         const researcher = yield* gateway.startSession({
           cwd: projectRoot,
           sessionId: ComputeSessionId.make("researcher-session"),

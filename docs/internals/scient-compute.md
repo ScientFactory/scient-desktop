@@ -140,25 +140,35 @@ setup, and output files through the same project-scoped operations used by the a
 The `compute` grant gives every provider session these MCP tools
 (`apps/server/src/mcp/toolkits/compute/`):
 
-| Tool                       | Does                                                                                                                                                                                                               |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `scient_compute_run`       | Runs code in the agent's own session for its chat and language (started on first use, Scient-managed Python when installed) or in a given session; waits up to `waitSeconds` and returns text, errors and figures. |
-| `scient_compute_run_file`  | Runs a saved script through the project session gateway used by the editor. Sessionless languages use the one-shot runner.                                                                                         |
-| `scient_compute_output`    | Reads a run's output, by default the session's latest.                                                                                                                                                             |
-| `scient_compute_sessions`  | Lists live sessions in the project with owners and recent runs.                                                                                                                                                    |
-| `scient_compute_variables` | Lists a session's variables without running code.                                                                                                                                                                  |
-| `scient_compute_control`   | Interrupts, restarts or stops a session.                                                                                                                                                                           |
-| `scient_compute_setup`     | Installs Scient-managed Python or adds Toolkits.                                                                                                                                                                   |
-| `scient_compute_inventory` | Lists languages, runtimes and Toolkits.                                                                                                                                                                            |
-| `scient_notebook_read`     | Reads headings, parameter defaults, cells, and saved alternatives.                                                                                                                                                 |
-| `scient_notebook_edit`     | Edits and folds cells, tags a parameters cell, or clears outputs.                                                                                                                                                  |
-| `scient_notebook_run`      | Runs cells in the live session, or the whole notebook in a fresh kernel; that run publishes a linked revision when it writes to `SCIENT_RESULTS_DIR`.                                                              |
-| `scient_notebook_stop`     | Stops a fresh notebook run or sweep by path and run ID; completed sweep settings stay saved.                                                                                                                       |
+| Tool                       | Does                                                                                                                                                                                                                                                |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scient_compute_run`       | Runs code in the agent's own session for its chat and language (started on first use, Scient-managed Python when installed) or in a given session; waits up to `waitSeconds` and returns text, errors and figures.                                  |
+| `scient_compute_run_file`  | Runs a saved script from a clean start (a `runOnce` session the agent owns) and publishes what it writes to `SCIENT_RESULTS_DIR`, as Run fresh does. `session` runs it in that live session instead. Sessionless languages use the one-shot runner. |
+| `scient_compute_save`      | Saves the succeeded Console runs of the chat's own sessions in one language, or of a named session, as a new `%%`-cell script or `.ipynb`, through the Console's notebook export.                                                                   |
+| `scient_compute_output`    | Reads a run's output, by default the session's latest.                                                                                                                                                                                              |
+| `scient_compute_sessions`  | Lists live sessions in the project with owners and recent runs.                                                                                                                                                                                     |
+| `scient_compute_variables` | Lists a session's variables without running code.                                                                                                                                                                                                   |
+| `scient_compute_control`   | Interrupts, restarts or stops a session.                                                                                                                                                                                                            |
+| `scient_compute_setup`     | Installs Scient-managed Python or adds Toolkits.                                                                                                                                                                                                    |
+| `scient_compute_inventory` | Lists languages, runtimes and Toolkits.                                                                                                                                                                                                             |
+| `scient_notebook_read`     | Reads headings, parameter defaults, cells, and saved alternatives.                                                                                                                                                                                  |
+| `scient_notebook_edit`     | Edits and folds cells, tags a parameters cell, or clears outputs.                                                                                                                                                                                   |
+| `scient_notebook_run`      | Runs cells in the live session, or the whole notebook in a fresh kernel; that run publishes a linked revision when it writes to `SCIENT_RESULTS_DIR`.                                                                                               |
+| `scient_notebook_stop`     | Stops a fresh notebook run or sweep by path and run ID; completed sweep settings stay saved.                                                                                                                                                        |
 
-Both execution tools are exposed before discovery on providers that defer tools. File runs
-with parameters or declared inputs use an isolated runtime lifetime and record that setup. The
-runtime receives the same JSON environment variable as a linked-result run. Use
-`scient_results_run` to publish results.
+Both execution tools are exposed before discovery on providers that defer tools.
+
+Agents get one rule for Compute against their shell, in `ScientAwareness.ts` and repeated by the
+tool descriptions and the user guide: analysis whose results the user relies on runs in Compute;
+file edits, inspection, git and orchestration stay in the shell; results that change real data or
+go into a deliverable come from a saved script run from a clean start. Compute's value over the
+shell is the record and the zero-setup runtime, so mechanical runs only bury the record.
+
+A saved file therefore runs from a clean start by default. Omitted parameters and declared inputs
+reuse the last published setup, as Run fresh does, so an agent's run never clears a setup someone
+saved. `scient_results_run` did the same clean, publishing run under another name. It stays
+registered so agents holding an earlier tool list can still call it, but `isUnlistedScientTool`
+keeps it out of tool lists and search.
 
 Figures return to the model as MCP image content (`scientToolImages.ts`). Session runs record the
 agent actor independently of the session owner. One-shot runs store the invoking thread on their
