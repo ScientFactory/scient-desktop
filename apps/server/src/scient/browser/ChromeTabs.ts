@@ -63,11 +63,13 @@ type Loan = Awaited<ReturnType<typeof connectChrome>> & {
   idle: ReturnType<typeof setTimeout>;
 };
 
+// A thread's agent keeps its loans across reissued credentials and provider switches.
 const ownerOf = ({ scope }: Request) =>
   JSON.stringify([
     scope.environmentId,
-    scope.providerInstanceId,
-    scope.providerSessionId,
+    ...(scope.browserOwner === undefined
+      ? [scope.providerInstanceId, scope.providerSessionId]
+      : [scope.browserOwner]),
     scope.threadId,
   ]);
 

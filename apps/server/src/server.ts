@@ -345,6 +345,8 @@ import { finishLibraryRestoreAtStart } from "./scient/sources/LibraryRestoreRuns
 import { generatedImageTempSweepLayer } from "./generatedImageAttachments.ts";
 // SCIENT-FORK:END
 import { conversationImportUploadRouteLayer } from "./scient/conversationImport/http.ts";
+// SCIENT-FORK: chunked file uploads for relay and tunnel routes (new file).
+import { chunkedAttachmentUploadRouteLayer } from "./scient/attachments/ChunkedAttachmentUpload.ts";
 // SCIENT-FORK: update facts over HTTP for a backend without the telemetry pipes.
 import * as DesktopUpdateFactsRoute from "./telemetry/DesktopUpdateFactsRoute.ts";
 import {
@@ -1175,6 +1177,8 @@ export const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     // SCIENT-FORK:START — signed-URL requests that match no route are traced and logged redacted too.
     SignedUrlRouteMisses.layer,
+    // Files past a route's body limit, in chunks under the same signed upload token.
+    chunkedAttachmentUploadRouteLayer,
     // SCIENT-FORK:END
     GuestHttp.layer,
     // SCIENT-FORK: thread room guest routes.

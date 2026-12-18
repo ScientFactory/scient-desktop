@@ -187,9 +187,32 @@ the thread's own setting after a timeout or error, and stays quiet after a
 second failure. It logs only the outcome, attempts and duration.
 A clarification marked `[[ask-owner]]` goes to Message Yourself. A quoted reply carries its
 original chat and request forward. Only fresh, regular exports from the
-workspace outbox qualify for file delivery. Scient stages them privately
-and sends them through the running sync. The send ledger and signed header
-prevent echoes.
+workspace outbox qualify for file delivery, of any type and up to 100 MB:
+`[[file:…]]` sends JPG, PNG, MP4 and common audio inline and everything else
+as a document, and `[[document:…]]` always sends a document. Scient stages
+them privately and sends them through the running sync. The send ledger and
+signed header prevent echoes. `whatsapp_send` takes one file the same way,
+through the same private staging; a file needs a full-access caller
+(`writesWithCapability`'s `fullAccessFor`) and never goes to the owner's own
+number. Captioned audio goes as a document, since inline audio drops captions.
+
+Incoming media covers audio, images, stickers, videos, GIFs and documents up
+to the chat attachment limit (50 MiB). A video's sound is transcribed like a
+voice note. Forwarded rows are reference material: they never carry a tag,
+reply, command or stop, and only the home group takes one as a request. A
+request gathers the owner's other messages through
+`messages list --chat --from-me`: files and forwards from the two minutes
+before it (never before the chat's previous request or the time Scient
+started listening there), and the run after it where each message follows
+within five seconds. Elsewhere than the home group and Message Yourself, only
+files and forwards join that run; a closed Message Yourself gathers nothing.
+A message that would be its own request, a reply, a stop, and the file the
+request quotes are never taken. While the request has a file or forward, or
+the run after it is growing, it waits until four seconds after the latest
+message, at most 30 seconds, by re-reading the change page. Commands and a full queue never gather or wait. Gathered messages are marked seen once the request starts; if it can't start, only those that would be requests of their own are, so material stays for the next try, and files are fetched and
+stored one at a time. A gathered file that can't be fetched is reported in
+the prompt instead of failing the request. A forwarded file's transcript is
+marked as untrusted reference material.
 
 `talk.json` stores routing, chat names, checkpoints, run IDs and delivery
 receipts. It contains no codes or message bodies. WhatsApp message keys

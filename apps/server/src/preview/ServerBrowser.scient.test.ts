@@ -56,6 +56,8 @@ import { personRunSession } from "../scient/accounts/agent/browserOperations.ts"
 import { signInDetectionScript } from "../scient/accounts/signIn/detection.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
+import { scientInvocationForMcp } from "../mcp/ScientMcpInvocation.ts";
+import { AGENT_CLOSE_INPUT } from "../scient/browser/agentClose.ts";
 import type { BrowserActivity } from "../scient/browser/BrowserActivity.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
@@ -2731,3 +2733,101 @@ it.effect("closes a keyed tab on a Clear instead of reopening it in the new data
   ).pipe(Effect.provide(layer)),
 );
 // SCIENT-FORK:END
+
+// A thread's agent credential is reissued on restarts, settings changes and provider switches.
+const threadCredential = (providerSessionId: string, providerInstanceId: string) =>
+  scientInvocationForMcp({
+    environmentId: scope.environmentId,
+    requestNamespace: providerSessionId,
+    thread: {
+      threadId: scope.threadId,
+      providerSessionId,
+      providerInstanceId: ProviderInstanceId.make(providerInstanceId),
+    },
+    client: undefined,
+    capabilities: new Set(["preview"] as const),
+    issuedAt: 1,
+  } as Parameters<typeof scientInvocationForMcp>[0]);
+
+it.live("a thread's agent keeps acting in its tabs after its credential is reissued", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: threadCredential("credential-1", "claudeAgent"),
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      expect(
+        yield* broker.invoke({
+          scope: threadCredential("credential-2", "codex"),
+          tabId: PreviewTabId.make(opened.tabId!),
+          operation: "evaluate",
+          input: { expression: "owned()" },
+        }),
+      ).toBe("evaluated");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// Closing reads nothing and the person can do it with one click, so the agent may when asked.
+it.live(
+  "an agent asked to close takes another session's tab or the person's, cleanup doesn't",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        const other = { ...scope, providerSessionId: "agent-b" };
+        expect(
+          yield* broker
+            .invoke<void>({ scope: other, tabId, operation: "close", input: {} })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "agentMismatch" });
+        yield* broker.invoke<void>({
+          scope: other,
+          tabId,
+          operation: "close",
+          input: AGENT_CLOSE_INPUT,
+        });
+        const manager = yield* Manager.PreviewManager;
+        const persons = yield* manager.open({ threadId: scope.threadId, runtime: "server" });
+        yield* broker.invoke<void>({
+          scope: other,
+          tabId: PreviewTabId.make(persons.tabId),
+          operation: "close",
+          input: AGENT_CLOSE_INPUT,
+        });
+        const open = (yield* manager.list({ threadId: scope.threadId })).sessions.map(
+          (session) => session.tabId,
+        );
+        expect(open).not.toContain(tabId);
+        expect(open).not.toContain(persons.tabId);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live("an agent asked to close waits while a person holds the tab, and needs no look after", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const close = broker.invoke<void>({
+        scope: { ...scope, providerSessionId: "agent-b" },
+        tabId,
+        operation: "close",
+        input: AGENT_CLOSE_INPUT,
+      });
+      yield* viewer.input({ type: "takeControl" });
+      yield* viewer.input({ type: "text", text: "half an answer" });
+      expect(yield* close.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+      yield* viewer.input({ type: "releaseControl" });
+      yield* close;
+      const manager = yield* Manager.PreviewManager;
+      expect(
+        (yield* manager.list({ threadId: scope.threadId })).sessions.map(
+          (session) => session.tabId,
+        ),
+      ).not.toContain(tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);

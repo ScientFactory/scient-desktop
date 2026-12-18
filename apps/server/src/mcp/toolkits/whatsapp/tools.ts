@@ -160,7 +160,7 @@ const ContactsTool = Tool.make("whatsapp_contacts", {
 
 const SendTool = Tool.make("whatsapp_send", {
   description:
-    "Send one WhatsApp text from the user's account to one chat. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
+    "Send one WhatsApp text, or one file with an optional caption, from the user's account to one chat. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     // A JID or one phone number: names and lists of recipients do not match.
@@ -170,7 +170,21 @@ const SendTool = Tool.make("whatsapp_send", {
       description:
         "Chat JID or phone number. Resolve names first with whatsapp_contacts or whatsapp_chats.",
     }),
-    text: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(4096)),
+    text: Schema.optional(
+      Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(4096)).annotate({
+        description: "The message, or the file's caption. Required without a file.",
+      }),
+    ),
+    file: Schema.optional(
+      Schema.String.check(Schema.isNonEmpty()).annotate({
+        description: "Absolute path of one file to send, any type, up to 100 MB.",
+      }),
+    ),
+    asDocument: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Send a photo, video or audio as a document, in original quality.",
+      }),
+    ),
     replyTo: Schema.optional(
       Schema.String.check(Schema.isNonEmpty()).annotate({ description: "Message id to quote." }),
     ),

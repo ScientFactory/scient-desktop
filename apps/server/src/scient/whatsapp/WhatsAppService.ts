@@ -61,6 +61,18 @@ export class WhatsAppService extends Context.Service<
       readonly replyTo?: string | undefined;
     }) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
     /**
+     * One file from this computer to one chat, with an optional caption, paced like a text.
+     * Photos, videos and audio WhatsApp shows inline go as such unless `asDocument`; every other
+     * file goes as a document. Up to 100 MB.
+     */
+    readonly sendFile: (input: {
+      readonly to: string;
+      readonly path: string;
+      readonly caption?: string | undefined;
+      readonly replyTo?: string | undefined;
+      readonly asDocument?: boolean | undefined;
+    }) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
+    /**
      * Owner-initiated requests and replies through the same connection. Absent where the service can't offer it.
      */
     readonly talk?:

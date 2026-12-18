@@ -16,6 +16,7 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { summarizeStatus } from "./handlers.ts";
 
@@ -43,6 +44,10 @@ const layerWhatsAppMock = Layer.mock(WhatsAppService)({
         message: "Send the first message to this person from your phone.",
       }),
     );
+  },
+  sendFile: (input) => {
+    calls.push({ operation: "sendFile", input });
+    return Effect.succeed({ messageId: "F1", to: "972501234567@s.whatsapp.net" });
   },
 });
 
@@ -115,6 +120,65 @@ it.effect("sends to one recipient only", () =>
     }
     expect(calls).toEqual([]);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends one file with its caption, and refuses a send with neither", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    yield* call("whatsapp_send", {
+      to: "+972501234567",
+      file: "/Users/me/outbox/chart.png",
+      text: "The chart",
+      asDocument: true,
+    });
+    yield* call("whatsapp_send", { to: "+972501234567" });
+    expect(calls).toEqual([
+      {
+        operation: "sendFile",
+        input: {
+          to: "+972501234567",
+          path: "/Users/me/outbox/chart.png",
+          caption: "The chart",
+          replyTo: undefined,
+          asDocument: true,
+        },
+      },
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+const layerRestricted = McpHttpServer.layerWhatsAppToolkit.pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provideMerge(
+    Layer.effect(
+      ThreadManagement.ThreadManagementService,
+      Effect.map(ThreadManagement.ThreadManagementService, (real) =>
+        ThreadManagement.ThreadManagementService.of({
+          ...real,
+          getThreadShell: (id) =>
+            Effect.succeed(
+              McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "approval-required" }),
+            ),
+        }),
+      ),
+    ).pipe(Layer.provide(McpToolAccessTestkit.liveThreadsLayer)),
+  ),
+  Layer.provideMerge(layerWhatsAppMock),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-whatsapp-test-" })),
+  Layer.provide(NodeServices.layer),
+);
+
+it.effect("sends a file only for a conversation with full access", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    const refused = yield* call("whatsapp_send", {
+      to: "+972501234567",
+      file: "/Users/me/.ssh/id_ed25519",
+    });
+    yield* call("whatsapp_send", { to: "+972501234567", text: "hi" });
+    expect(JSON.stringify(refused)).toContain("full access");
+    expect(calls.map((c) => c.operation)).toEqual(["sendText"]);
+  }).pipe(Effect.provide(layerRestricted)),
 );
 
 const forwarded: Array<{ readonly tool: string; readonly environmentId: string }> = [];
