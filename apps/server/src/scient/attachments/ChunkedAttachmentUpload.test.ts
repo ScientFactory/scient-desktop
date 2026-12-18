@@ -116,6 +116,80 @@ const gatedChunkStats = (
       : fileSystem.stat(target),
 });
 
+/** Free disk space whose first sample waits until the test lets it finish. */
+const firstSampleWaits = Effect.fn(function* (freeDiskBytes: number) {
+  const sampling = yield* Deferred.make<void>();
+  const sampled = yield* Deferred.make<void>();
+  let samples = 0;
+  const read = () =>
+    Effect.suspend(() => {
+      samples += 1;
+      return samples === 1
+        ? Deferred.succeed(sampling, undefined).pipe(
+            Effect.andThen(Deferred.await(sampled)),
+            Effect.as(freeDiskBytes),
+          )
+        : Effect.succeed(freeDiskBytes);
+    });
+  return { sampling, sampled, read, samples: () => samples };
+});
+
+/** The signer, signalling `checked` once a token is checked: a `complete` past its first step. */
+const signalsTokenCheck = Effect.fn(function* (checked: Deferred.Deferred<void>) {
+  const signer = yield* AssetSigner.AssetSigner;
+  return {
+    ...signer,
+    verify: (payload: string, signature: string) =>
+      signer
+        .verify(payload, signature)
+        .pipe(Effect.tap(() => Deferred.succeed(checked, undefined))),
+  };
+});
+
+/**
+ * A file system that counts the partial chunks on disk as each one starts, and whose first removal
+ * of one once `armed` is set waits for `open`.
+ */
+const trackPartials = Effect.fn(function* (fileSystem: FileSystem.FileSystem) {
+  const partials = new Set<string>();
+  const partialsAtStart: Array<number> = [];
+  const gate = {
+    armed: false,
+    started: yield* Deferred.make<void>(),
+    open: yield* Deferred.make<void>(),
+  };
+  const isPartial = (target: string) =>
+    target.includes("attachment-upload-sessions") && target.endsWith(".part");
+  const tracked: FileSystem.FileSystem = {
+    ...fileSystem,
+    sink: (target, options) => {
+      if (isPartial(target)) {
+        partialsAtStart.push(partials.size);
+        partials.add(target);
+      }
+      return fileSystem.sink(target, options);
+    },
+    // Decided as the removal runs: an effect may be built before its partial exists.
+    remove: (target, options) =>
+      Effect.suspend(() => {
+        const removal = fileSystem
+          .remove(target, options)
+          .pipe(Effect.tap(() => Effect.sync(() => partials.delete(target))));
+        if (!gate.armed || !partials.has(target)) return removal;
+        gate.armed = false;
+        return Deferred.succeed(gate.started, undefined).pipe(
+          Effect.andThen(Deferred.await(gate.open)),
+          Effect.andThen(removal),
+        );
+      }),
+    rename: (fromPath, toPath) =>
+      fileSystem
+        .rename(fromPath, toPath)
+        .pipe(Effect.tap(() => Effect.sync(() => partials.delete(fromPath)))),
+  };
+  return { fileSystem: tracked, partialsAtStart, gate };
+});
+
 const storedBytes = Effect.fn(function* (attachmentId: string) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -388,12 +462,12 @@ describe("ChunkedAttachmentUpload", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("drops each chunk as it is assembled, so a copied file stays within the claim", () =>
+  it.effect("drops each chunk as it is assembled, before the file is published", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const chunksLeftAtPublish: Array<ReadonlyArray<string>> = [];
       let sessionDirectoryPath = "";
-      // A file system without hard links: the store copies the assembled file instead.
+      // A file system without hard links: the store moves the assembled file into place instead.
       const withoutLinks: FileSystem.FileSystem = {
         ...fileSystem,
         link: (fromPath, toPath) =>
@@ -708,11 +782,21 @@ describe("ChunkedAttachmentUpload", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest));
   });
 
-  it.effect("ends a session aborted before its assembly took a step", () => {
+  it.effect("ends a session aborted as its assembly takes its first step", () => {
     const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
     const freeDiskBytes = sizeBytes * 2 + GiB;
     return Effect.gen(function* () {
-      const uploads = yield* makeChunkedAttachmentUploads;
+      const gate = {
+        armed: false,
+        started: yield* Deferred.make<void>(),
+        open: yield* Deferred.make<void>(),
+      };
+      const uploads = yield* makeChunkedAttachmentUploads.pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          gatedChunkStats(yield* FileSystem.FileSystem, gate),
+        ),
+      );
       const firstChunk = new Uint8Array(CHUNK);
       const send = (token: string) =>
         uploads.receiveChunk({
@@ -724,14 +808,17 @@ describe("ChunkedAttachmentUpload", () => {
       const { token } = yield* mint(sizeBytes);
       expect(yield* send(token)).toEqual({ ok: true });
 
-      // The abort arrives before the assembly it started has run at all.
-      yield* Effect.yieldNow;
+      // The abort arrives while the assembly checks its first chunk.
+      gate.armed = true;
       const completing = yield* uploads
         .complete({ token, sha256: "0".repeat(64) })
-        .pipe(Effect.forkChild({ startImmediately: true }));
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(gate.started);
       yield* uploads.abort(token);
       expect(yield* Fiber.join(completing)).toMatchObject({ ok: false, status: 503 });
       expect(uploads.sessionCount()).toBe(0);
+      // An aborted upload stays ended.
+      expect(yield* send(token)).toEqual({ ok: false, status: 409, detail: "Upload was aborted." });
 
       yield* TestClock.adjust(SCIENT_CHUNKED_UPLOAD_SESSION_IDLE_MS);
       yield* uploads.sweep;
@@ -748,43 +835,8 @@ describe("ChunkedAttachmentUpload", () => {
   it.effect("removes a replaced request's partial chunk before any later request writes", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const partials = new Set<string>();
-      const partialsAtStart: Array<number> = [];
-      const gate = {
-        armed: false,
-        started: yield* Deferred.make<void>(),
-        open: yield* Deferred.make<void>(),
-      };
-      const isPartial = (target: string) =>
-        target.includes("attachment-upload-sessions") && target.endsWith(".part");
-      // Counts partial chunks on disk; the first one removed once `armed` is set goes slowly.
-      const tracked: FileSystem.FileSystem = {
-        ...fileSystem,
-        sink: (target, options) => {
-          if (isPartial(target)) {
-            partialsAtStart.push(partials.size);
-            partials.add(target);
-          }
-          return fileSystem.sink(target, options);
-        },
-        // Decided as the removal runs: an effect may be built before its partial exists.
-        remove: (target, options) =>
-          Effect.suspend(() => {
-            const removal = fileSystem
-              .remove(target, options)
-              .pipe(Effect.tap(() => Effect.sync(() => partials.delete(target))));
-            if (!gate.armed || !partials.has(target)) return removal;
-            gate.armed = false;
-            return Deferred.succeed(gate.started, undefined).pipe(
-              Effect.andThen(Deferred.await(gate.open)),
-              Effect.andThen(removal),
-            );
-          }),
-        rename: (fromPath, toPath) =>
-          fileSystem
-            .rename(fromPath, toPath)
-            .pipe(Effect.tap(() => Effect.sync(() => partials.delete(fromPath)))),
-      };
+      // The first partial chunk removed once `armed` is set goes slowly.
+      const { fileSystem: tracked, partialsAtStart, gate } = yield* trackPartials(fileSystem);
       const uploads = yield* makeChunkedAttachmentUploads.pipe(
         Effect.provideService(FileSystem.FileSystem, tracked),
       );
@@ -853,7 +905,7 @@ describe("ChunkedAttachmentUpload", () => {
           pathOrDescriptor: target,
           description,
         });
-      // Chunks cannot be removed, and without hard links the store copies the file.
+      // Chunks cannot be removed, and the store records what is left as it publishes.
       const stuckChunks: FileSystem.FileSystem = {
         ...fileSystem,
         remove: (target, options) =>
@@ -878,7 +930,7 @@ describe("ChunkedAttachmentUpload", () => {
         yield* sendAll(uploads, token, file);
         sessionDirectoryPath = yield* sessionDirectory(uploads);
 
-        // Copying beside the chunks would take the file three times over: the upload fails.
+        // Chunks left beside the file would take more room than the claim holds: the upload fails.
         expect(yield* uploads.complete({ token, sha256: sha256(file) })).toMatchObject({
           ok: false,
           status: 500,
@@ -944,6 +996,265 @@ describe("ChunkedAttachmentUpload", () => {
       expect(uploads.sessionCount()).toBe(0);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+
+  it.effect("keeps a refused chunk's place until its partial copy is gone", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { fileSystem: tracked, partialsAtStart, gate } = yield* trackPartials(fileSystem);
+      const uploads = yield* makeChunkedAttachmentUploads.pipe(
+        Effect.provideService(FileSystem.FileSystem, tracked),
+      );
+      const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK + 5));
+      const { attachmentId, token } = yield* mint(file.byteLength);
+      const first = chunkOf(file, 0);
+      const corrupted = Uint8Array.from(first);
+      corrupted[0] = corrupted[0]! ^ 0xff;
+      return yield* Effect.gen(function* () {
+        // A corrupted chunk is refused, and its partial copy is slow to go.
+        gate.armed = true;
+        const refused = yield* uploads
+          .receiveChunk({ token, index: 0, sha256: sha256(first), body: Stream.make(corrupted) })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(gate.started);
+
+        // Until it is gone the chunk is still arriving, so nothing is assembled around it.
+        expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({
+          ok: false,
+          status: 503,
+          detail: "Upload is still receiving chunks.",
+        });
+        // A resend never writes beside it.
+        const resent = yield* sendChunk(uploads, token, file, 0).pipe(Effect.forkChild);
+        yield* Deferred.succeed(gate.open, undefined);
+        expect(yield* Fiber.join(resent)).toEqual({ ok: true });
+        expect(yield* Fiber.join(refused)).toMatchObject({ ok: false });
+        expect(partialsAtStart.filter((count) => count > 0)).toEqual([]);
+        expect(
+          (yield* fileSystem.readDirectory(yield* sessionDirectory(uploads))).toSorted(),
+        ).toEqual(["0"]);
+
+        expect(yield* sendChunk(uploads, token, file, 1)).toEqual({ ok: true });
+        expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+        expect(sha256((yield* storedBytes(attachmentId))!)).toBe(sha256(file));
+      }).pipe(Effect.ensuring(Deferred.succeed(gate.open, undefined)));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("ends a session whose partial chunk cannot be removed, giving its room back", () => {
+    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+    const freeDiskBytes = sizeBytes * 2 + GiB;
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const stuckPartials: FileSystem.FileSystem = {
+        ...fileSystem,
+        remove: (target, options) =>
+          target.includes("attachment-upload-sessions") && target.endsWith(".part")
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Busy",
+                  module: "FileSystem",
+                  method: "remove",
+                  pathOrDescriptor: target,
+                  description: "The partial chunk is in use.",
+                }),
+              )
+            : fileSystem.remove(target, options),
+      };
+      const uploads = yield* makeChunkedAttachmentUploads.pipe(
+        Effect.provideService(FileSystem.FileSystem, stuckPartials),
+      );
+      const { token } = yield* mint(sizeBytes);
+      const firstChunk = new Uint8Array(CHUNK);
+
+      // A refused chunk's partial copy stays on disk, so the session's disk use is unknown.
+      expect(
+        yield* uploads.receiveChunk({
+          token,
+          index: 0,
+          sha256: "0".repeat(64),
+          body: Stream.make(firstChunk),
+        }),
+      ).toEqual({ ok: false, status: 500, detail: "Failed to store chunk." });
+      expect(uploads.sessionCount()).toBe(0);
+
+      // Its room is free again.
+      const direct = yield* mint(sizeBytes);
+      const directClaims = yield* validateAttachmentUploadToken(direct.token);
+      expect(
+        yield* storeAttachmentUpload(directClaims!, Stream.make(new Uint8Array(1))),
+      ).toMatchObject({ ok: false, status: 400 });
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(FreeDiskBytes, () => Effect.succeed(freeDiskBytes)),
+      Effect.provide(layerTest),
+    );
+  });
+
+  it.effect("publishes nothing while its session holds anything but its chunks", () =>
+    Effect.gen(function* () {
+      const uploads = yield* makeChunkedAttachmentUploads;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK * 2 + 17));
+      const { attachmentId, token } = yield* mint(file.byteLength);
+      yield* sendAll(uploads, token, file);
+
+      // A partial copy no writer accounted for.
+      const directory = yield* sessionDirectory(uploads);
+      yield* fileSystem.writeFile(`${directory}/1.stray.part`, new Uint8Array(16));
+      expect(yield* uploads.complete({ token, sha256: sha256(file) })).toMatchObject({
+        ok: false,
+        status: 500,
+      });
+      expect(yield* storedBytes(attachmentId)).toBeNull();
+      expect(uploads.sessionCount()).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("ends a session whose abort arrived while it was still opening", () => {
+    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+    const freeDiskBytes = sizeBytes * 2 + GiB;
+    return Effect.gen(function* () {
+      const disk = yield* firstSampleWaits(freeDiskBytes);
+      const uploads = yield* makeChunkedAttachmentUploads;
+      const firstChunk = new Uint8Array(CHUNK);
+      const send = (token: string) =>
+        uploads
+          .receiveChunk({
+            token,
+            index: 0,
+            sha256: sha256(firstChunk),
+            body: Stream.make(firstChunk),
+          })
+          .pipe(Effect.provideService(FreeDiskBytes, disk.read));
+      const dropped = yield* mint(sizeBytes);
+      const request = yield* send(dropped.token).pipe(Effect.forkChild);
+
+      // The connection drops, and the client aborts, while the server samples the free space.
+      yield* Deferred.await(disk.sampling);
+      const interrupting = yield* Fiber.interrupt(request).pipe(Effect.forkChild);
+      yield* uploads.abort(dropped.token);
+      yield* Deferred.succeed(disk.sampled, undefined);
+      yield* Fiber.join(interrupting);
+
+      // No session stays to hold its room, and a late chunk cannot open one.
+      expect(uploads.sessionCount()).toBe(0);
+      expect(yield* send(dropped.token)).toEqual({
+        ok: false,
+        status: 409,
+        detail: "Upload was aborted.",
+      });
+      const next = yield* mint(sizeBytes);
+      expect(yield* send(next.token)).toEqual({ ok: true });
+      expect(disk.samples()).toBe(2);
+    }).pipe(Effect.scoped, Effect.provide(layerTest));
+  });
+
+  it.effect("answers a complete while another upload is slow to sample the disk", () => {
+    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+    const freeDiskBytes = sizeBytes * 2 + GiB;
+    return Effect.gen(function* () {
+      const disk = yield* firstSampleWaits(freeDiskBytes);
+      const gate = {
+        armed: false,
+        started: yield* Deferred.make<void>(),
+        open: yield* Deferred.make<void>(),
+      };
+      const uploads = yield* makeChunkedAttachmentUploads.pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          gatedChunkStats(yield* FileSystem.FileSystem, gate),
+        ),
+      );
+      const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK + 5));
+      const ready = yield* mint(file.byteLength);
+      yield* sendAll(uploads, ready.token, file);
+      const slow = yield* mint(sizeBytes);
+      const firstChunk = new Uint8Array(CHUNK);
+      const checked = yield* Deferred.make<void>();
+      return yield* Effect.gen(function* () {
+        // Another upload's first chunk waits on a slow sample of the free space.
+        const slowChunk = yield* uploads
+          .receiveChunk({
+            token: slow.token,
+            index: 0,
+            sha256: sha256(firstChunk),
+            body: Stream.make(firstChunk),
+          })
+          .pipe(Effect.provideService(FreeDiskBytes, disk.read), Effect.forkChild);
+        yield* Deferred.await(disk.sampling);
+
+        // The ready upload's assembly is slow too, and its complete answers in time all the same.
+        gate.armed = true;
+        const completing = yield* uploads
+          .complete({ token: ready.token, sha256: sha256(file) })
+          .pipe(
+            Effect.provideService(AssetSigner.AssetSigner, yield* signalsTokenCheck(checked)),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(checked);
+        yield* TestClock.adjust("20 seconds");
+        const answered = completing.pollUnsafe();
+        expect(answered && Exit.isSuccess(answered) ? answered.value : answered).toMatchObject({
+          ok: false,
+          status: 202,
+        });
+        // Its assembly started while the other upload was still sampling.
+        yield* Deferred.await(gate.started);
+
+        yield* Deferred.succeed(disk.sampled, undefined);
+        expect(yield* Fiber.join(slowChunk)).toEqual({ ok: true });
+        yield* Deferred.succeed(gate.open, undefined);
+        expect(yield* uploads.complete({ token: ready.token, sha256: sha256(file) })).toEqual({
+          ok: true,
+        });
+      }).pipe(
+        Effect.ensuring(
+          Effect.all([
+            Deferred.succeed(disk.sampled, undefined),
+            Deferred.succeed(gate.open, undefined),
+          ]),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest));
+  });
+
+  it.effect("counts the wait for its own session against a complete's deadline", () => {
+    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+    const freeDiskBytes = sizeBytes * 2 + GiB;
+    return Effect.gen(function* () {
+      const disk = yield* firstSampleWaits(freeDiskBytes);
+      const uploads = yield* makeChunkedAttachmentUploads;
+      const file = new Uint8Array(sizeBytes);
+      const { token } = yield* mint(sizeBytes);
+      const checked = yield* Deferred.make<void>();
+      return yield* Effect.gen(function* () {
+        // The first chunk opens the session and waits on a slow sample of the free space.
+        const firstChunk = yield* sendChunk(uploads, token, file, 0).pipe(
+          Effect.provideService(FreeDiskBytes, disk.read),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(disk.sampling);
+
+        // A complete waits for that session, and answers in time all the same.
+        const completing = yield* uploads
+          .complete({ token, sha256: sha256(file) })
+          .pipe(
+            Effect.provideService(AssetSigner.AssetSigner, yield* signalsTokenCheck(checked)),
+            Effect.forkChild,
+          );
+        yield* Deferred.await(checked);
+        yield* TestClock.adjust("20 seconds");
+        const answered = completing.pollUnsafe();
+        expect(answered && Exit.isSuccess(answered) ? answered.value : answered).toMatchObject({
+          ok: false,
+          status: 202,
+        });
+
+        yield* Deferred.succeed(disk.sampled, undefined);
+        expect(yield* Fiber.join(firstChunk)).toEqual({ ok: true });
+      }).pipe(Effect.ensuring(Deferred.succeed(disk.sampled, undefined)));
+    }).pipe(Effect.scoped, Effect.provide(layerTest));
+  });
 
   it.effect("refuses images, bad indexes and malformed checksums", () =>
     Effect.gen(function* () {
