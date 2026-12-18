@@ -3612,7 +3612,12 @@ const make = Effect.gen(function* () {
         message: "No server preview tab is open for this thread. Call preview_open first.",
       });
     }
-    if (!READ_OPERATIONS.has(request.operation) && !tab.control.agentMayAct(request.agentSessionId))
+    if (
+      !READ_OPERATIONS.has(request.operation) &&
+      // SCIENT-FORK: any agent in the thread may close its tabs, as the person can with one click.
+      request.operation !== "close" &&
+      !tab.control.agentMayAct(request.agentSessionId)
+    )
       throw new BrowserControlInterrupted({
         message:
           "This tab belongs to another agent session. You can read it, but open your own tab to act.",
@@ -4008,11 +4013,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:END
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
-      if (tab.control.agentId === null)
-        throw new BrowserControlInterrupted({
-          message: "This tab has no agent owner. Ask the user to close it in the browser panel.",
-          reason: "unclaimedTab",
-        });
+      // SCIENT-FORK: the person's own tabs close too when they ask; a person using one still wins.
       if (tab.control.controller !== null)
         throw new BrowserControlInterrupted({
           message: "A human controls this tab.",

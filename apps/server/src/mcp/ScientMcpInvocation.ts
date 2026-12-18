@@ -33,11 +33,17 @@ export const scientCapabilitiesForMcp = (
     ),
   );
 
+/** Not a person run's `user-run:` session (see `personRun`). */
+export const THREAD_AGENT_BROWSER_OWNER = "thread-agent";
+
 export function scientInvocationForMcp(scope: McpThreadInvocationScope): AgentInvocationScope {
   return {
     environmentId: scope.environmentId,
     threadId: scope.thread.threadId,
     providerSessionId: scope.thread.providerSessionId,
+    // A thread holds one agent credential at a time, and a restart or settings change
+    // reissues it, so its browser tabs belong to the thread's agent, not to one credential.
+    browserOwner: THREAD_AGENT_BROWSER_OWNER,
     providerInstanceId: scope.thread.providerInstanceId,
     capabilities: scientCapabilitiesForMcp(scope.capabilities),
     ...(scope.skillScope === undefined ? {} : { skillScope: scope.skillScope }),

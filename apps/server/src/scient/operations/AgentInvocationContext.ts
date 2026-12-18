@@ -38,6 +38,11 @@ export interface AgentInvocationScope {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
+  /**
+   * Who owns the browser tabs this caller opens, when that outlives `providerSessionId`.
+   * A thread's agent keeps its tabs when its credential is reissued.
+   */
+  readonly browserOwner?: string;
   readonly providerInstanceId: ProviderInstanceId;
   readonly capabilities: ReadonlySet<OperationCapability>;
   readonly skillScope?: AgentSkillScope;

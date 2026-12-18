@@ -56,6 +56,7 @@ import { personRunSession } from "../scient/accounts/agent/browserOperations.ts"
 import { signInDetectionScript } from "../scient/accounts/signIn/detection.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
+import { THREAD_AGENT_BROWSER_OWNER } from "../mcp/ScientMcpInvocation.ts";
 import type { BrowserActivity } from "../scient/browser/BrowserActivity.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
@@ -2731,3 +2732,52 @@ it.effect("closes a keyed tab on a Clear instead of reopening it in the new data
   ).pipe(Effect.provide(layer)),
 );
 // SCIENT-FORK:END
+
+// A thread's agent credential is reissued on restarts and settings changes; its tabs stay its own.
+it.live("a thread's agent keeps acting in its tabs after its credential is reissued", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const first = { ...scope, browserOwner: THREAD_AGENT_BROWSER_OWNER };
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: first,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const reissued = { ...first, providerSessionId: "agent-a-reissued" };
+      expect(
+        yield* broker.invoke({
+          scope: reissued,
+          tabId,
+          operation: "evaluate",
+          input: { expression: "owned()" },
+        }),
+      ).toBe("evaluated");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// Closing is what the person does with one click, so any agent in the thread may do it for them.
+it.live("an agent closes another session's tab and the person's own tab in its thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const other = { ...scope, providerSessionId: "agent-b" };
+      yield* broker.invoke<void>({ scope: other, tabId, operation: "close", input: {} });
+      const manager = yield* Manager.PreviewManager;
+      const persons = yield* manager.open({ threadId: scope.threadId, runtime: "server" });
+      yield* broker.invoke<void>({
+        scope: other,
+        tabId: PreviewTabId.make(persons.tabId),
+        operation: "close",
+        input: {},
+      });
+      const open = (yield* manager.list({ threadId: scope.threadId })).sessions.map(
+        (session) => session.tabId,
+      );
+      expect(open).not.toContain(tabId);
+      expect(open).not.toContain(persons.tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);

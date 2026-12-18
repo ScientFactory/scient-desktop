@@ -1162,24 +1162,17 @@ it.effect("enforces provider ownership and explicit targets when a session has m
         threadId: scope.threadId,
         runtime: "server",
       });
-      const closeUnclaimed = yield* broker
-        .invoke<void>({
-          scope,
-          tabId: PreviewTabId.make(unclaimed.tabId),
-          operation: "close",
-          input: {},
-        })
-        .pipe(Effect.flip);
-      expect(closeUnclaimed).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "unclaimedTab",
+      // SCIENT-FORK:START — an agent closes the person's tab for them (ServerBrowser.scient.test.ts).
+      yield* broker.invoke<void>({
+        scope,
+        tabId: PreviewTabId.make(unclaimed.tabId),
+        operation: "close",
+        input: {},
       });
-      expect(closeUnclaimed.message).toBe(
-        "This tab has no agent owner. Ask the user to close it in the browser panel.",
-      );
-      expect((yield* manager.list({ threadId: scope.threadId })).sessions).toContainEqual(
+      expect((yield* manager.list({ threadId: scope.threadId })).sessions).not.toContainEqual(
         expect.objectContaining({ tabId: unclaimed.tabId }),
       );
+      // SCIENT-FORK:END
     }),
   ).pipe(Effect.provide(layer)),
 );
