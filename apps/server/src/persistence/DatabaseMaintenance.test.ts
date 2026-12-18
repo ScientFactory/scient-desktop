@@ -15,6 +15,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 import * as Sqlite from "./Sqlite.ts";
+// SCIENT-FORK:START — the search rebuild marker lives in a Scient module.
+import { searchRebuildMarker } from "./ScientSearchRebuildRecovery.ts";
+// SCIENT-FORK:END
 
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
   "DatabaseMaintenance",
@@ -181,7 +184,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.equal(yield* autoVacuum, 2);
         // SCIENT-FORK:START — the search rebuild marker lasts only until the repair finishes.
         assert.isFalse(
-          yield* fs.exists(DatabaseMaintenance.searchRebuildMarker(path, dbPath)),
+          yield* fs.exists(searchRebuildMarker(path, dbPath)),
           "a finished repair leaves no search rebuild pending",
         );
         // SCIENT-FORK:END

@@ -27,8 +27,9 @@ import {
 } from "./RetiredThreadAttachmentCleanup.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import { refreshLegacyV1Snapshot } from "./refreshLegacyV1Snapshot.ts";
-// SCIENT-FORK:START — interrupted-repair recovery.
-import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
+// SCIENT-FORK:START — interrupted-repair recovery, apart from DatabaseMaintenance so CLI
+// commands that only open the database do not load the maintenance module.
+import * as ScientSearchRebuildRecovery from "./ScientSearchRebuildRecovery.ts";
 // SCIENT-FORK:END
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -219,7 +220,7 @@ const makeLayerConfig = <E, R>(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
             // A repair that stopped after VACUUM left search pointing at renumbered rows.
-            yield* DatabaseMaintenance.recoverInterruptedRepair(dbPath);
+            yield* ScientSearchRebuildRecovery.recoverInterruptedRepair(dbPath);
             yield* refreshLegacyV1Snapshot(dbPath).pipe(
               Effect.timed,
               Effect.tap(([duration, recoveredThreadCount]) =>
