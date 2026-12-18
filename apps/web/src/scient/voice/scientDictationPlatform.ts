@@ -24,6 +24,7 @@ import { msg } from "gt-react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { createBrowserPcmCapture } from "../../speech/browserPcmCapture";
 import {
+  cloudDictationChoicesCommand,
   dictationCommand,
   makeDictationTranscriber,
   SIGN_IN_TO_DICTATE_MESSAGE,
@@ -81,6 +82,32 @@ export function dictationSelection(
   });
 }
 
+/**
+ * Whether a destination can dictate when the mic is pressed: ChatGPT needs a ready sign-in, and an
+ * Accounts engine must still be listed with its key and upload consent. An engine list that cannot
+ * be read leaves the press to record as before.
+ */
+export async function scientDictationRuns(
+  destination: ScientDictationDestination,
+  context: ScientDictationContext | null,
+): Promise<boolean> {
+  if (destination.kind === "chatgpt") return Boolean(context?.chatGptInstanceId);
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    cloudDictationChoicesCommand,
+    { environmentId: destination.environmentId, input: undefined },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") return true;
+  const engine = result.value.find((choice) => choice.id === destination.engineId);
+  return (
+    engine !== undefined &&
+    !engine.reconnect &&
+    !engine.needsModel &&
+    engine.uploadConsent !== false
+  );
+}
+
 const runDictation: Parameters<typeof makeDictationTranscriber>[0] = (target, options) =>
   runAtomCommand(appAtomRegistry, dictationCommand, target, {
     reportFailure: false,
@@ -112,6 +139,11 @@ export function createScientDictationPlatform(input: {
     readonly signal: AbortSignal;
   } | null = null;
   let stopped: string | null = null;
+  /** The last failure said the destination cannot run, which T3's state carries only as text. */
+  let unavailable = false;
+  const noteFailure = (cause: unknown) => {
+    unavailable = isVoiceTranscriptionError(cause) && cause.code === "unavailable";
+  };
 
   /** Drops a recording's audio and every reference to it; a failed one first keeps what it heard. */
   const forget = (uri: string) => {
@@ -138,6 +170,7 @@ export function createScientDictationPlatform(input: {
       return text;
     } catch (cause) {
       throwIfVoiceTranscriptionAborted(signal);
+      noteFailure(cause);
       const draft = input.getDraft();
       if (!dictation.recovery && draft) {
         dictation.reportKept = input.keptReport();
@@ -262,7 +295,11 @@ export function createScientDictationPlatform(input: {
         for (const uri of dictations.keys()) forget(uri);
         const uri = `${STREAMED_RECORDING}${(count += 1)}`;
         recordings.set(options.signal, uri);
-        const prepared = await capture.transcriber.prepare(options);
+        unavailable = false;
+        const prepared = await capture.transcriber.prepare(options).catch((cause: unknown) => {
+          noteFailure(cause);
+          throw cause;
+        });
         current = { uri, prepared, signal: options.signal };
         return {
           get locale() {
@@ -276,6 +313,8 @@ export function createScientDictationPlatform(input: {
         } satisfies PreparedVoiceTranscription;
       },
     },
+    /** Whether the last failure was a destination that cannot run, such as a missing sign-in. */
+    unavailable: (): boolean => unavailable,
     /** The failed dictation whose fate is still open, if any. */
     recovery: (): DictationRecovery | null => {
       for (const dictation of [...dictations.values()].toReversed())

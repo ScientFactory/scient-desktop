@@ -50,6 +50,12 @@ export const dictationCommand = createEnvironmentRpcCommand(connectionAtomRuntim
   concurrency: { mode: "parallel" },
 });
 
+/** The environment's Accounts engines, with whether each can still dictate. */
+export const cloudDictationChoicesCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:voice:cloud-choices",
+  tag: WS_METHODS.voiceCloudChoices,
+});
+
 function signedInToChatGpt(provider: ServerProvider): boolean {
   if (!provider.enabled) return false;
   if (provider.driver === "scient") return scientAgentChatGptSignedIn(provider) === true;

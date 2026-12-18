@@ -32,11 +32,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { andFinally } from "../../lib/compilerSafe";
 import { accountEditorLink } from "../accounts/accountsLink";
 import { voiceEngineTarget } from "../accounts/keyUses";
-
-const listChoices = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "environment-data:voice:cloud-choices",
-  tag: WS_METHODS.voiceCloudChoices,
-});
+import { cloudDictationChoicesCommand as listChoices } from "./chatGptDictation";
 
 const chooseCloud = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:voice:choose-cloud",

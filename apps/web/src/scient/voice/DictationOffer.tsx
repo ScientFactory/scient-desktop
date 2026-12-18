@@ -1,15 +1,21 @@
 // SCIENT-OWNED: until a dictation destination is chosen, a ChatGPT sign-in makes the first mic press
-// ask where to dictate, beside the mic. Nothing leaves this computer until ChatGPT is chosen.
+// ask where to dictate, beside the mic; so does a press whose saved ChatGPT or engine cannot run.
+// Nothing leaves this computer until ChatGPT is chosen.
 import { useGT } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
 
-export type DictationOfferChoice = "chatgpt" | "local";
+/** "settings" leads to the other engines in Transcription settings. */
+export type DictationOfferChoice = "chatgpt" | "local" | "settings";
+
+/** ChatGPT is offered ready to dictate, or as its sign-in, or not at all. */
+export type DictationOfferChatGpt = "ready" | "sign-in" | null;
 
 type PendingOffer = {
   readonly anchor: Element | null;
+  readonly chatGpt: DictationOfferChatGpt;
   readonly settle: (choice: DictationOfferChoice | null) => void;
 };
 
@@ -43,13 +49,21 @@ function anchorForPress(): Element | null {
   );
 }
 
+/** Whether this window can show the offer. */
+export function canOfferDictation(): boolean {
+  return mountedOffers > 0 && typeof document !== "undefined";
+}
+
 /** Asks where to dictate. Resolves null when dismissed, or at once when no offer can show. */
-export function requestDictationOffer(): Promise<DictationOfferChoice | null> {
-  if (mountedOffers === 0 || typeof document === "undefined") return Promise.resolve(null);
+export function requestDictationOffer(
+  chatGpt: DictationOfferChatGpt = "ready",
+): Promise<DictationOfferChoice | null> {
+  if (!canOfferDictation()) return Promise.resolve(null);
   pending?.settle(null);
   return new Promise((resolve) => {
     const offer: PendingOffer = {
       anchor: anchorForPress(),
+      chatGpt,
       settle: (choice) => {
         if (pending === offer) publish(null);
         resolve(choice);
@@ -90,11 +104,25 @@ export function DictationOffer() {
       <PopoverPopup anchor={offer?.anchor ?? undefined} side="top" align="end" width="sm">
         <div className="flex flex-col gap-2">
           <PopoverTitle size="compact">{gt`Dictate with`}</PopoverTitle>
-          <Button size="sm" autoFocus onClick={() => offer?.settle("chatgpt")}>
-            ChatGPT
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => offer?.settle("local")}>
+          {offer?.chatGpt === "ready" ? (
+            <Button size="sm" autoFocus onClick={() => offer.settle("chatgpt")}>
+              ChatGPT
+            </Button>
+          ) : offer?.chatGpt === "sign-in" ? (
+            <Button size="sm" variant="outline" onClick={() => offer.settle("chatgpt")}>
+              {gt`Sign in to ChatGPT`}
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="outline"
+            autoFocus={offer?.chatGpt !== "ready"}
+            onClick={() => offer?.settle("local")}
+          >
             {gt`This computer`}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => offer?.settle("settings")}>
+            {gt`Other engines`}
           </Button>
         </div>
       </PopoverPopup>

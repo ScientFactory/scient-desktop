@@ -418,7 +418,14 @@ export class VoiceInputSession {
       // SCIENT-FORK:END
       onStateChange: (state) => {
         if (this.disposed) return;
-        // SCIENT-FORK:START
+        // SCIENT-FORK:START — a destination that cannot run says so and leads to its settings,
+        // since recording again would fail the same way.
+        if (
+          state.phase === "error" &&
+          (state.errorCode === "unavailable" ||
+            (state.errorCode === undefined && this.scientPlatform?.unavailable()))
+        )
+          state = { ...state, errorCode: "unavailable", errorAction: "settings" };
         if (!this.target?.attachRecording) this.analytics.observe(state);
         // SCIENT-FORK:END
         const recordingStartedAt =

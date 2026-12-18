@@ -41,12 +41,17 @@ import {
 } from "../hooks/useSettings";
 // SCIENT-FORK:START — ChatGPT and Accounts engines, and the first-use ChatGPT offer.
 import { isScientDictationDestination } from "../scient/voice/dictationDestination";
-import { requestDictationOffer } from "../scient/voice/DictationOffer";
+import {
+  canOfferDictation,
+  type DictationOfferChatGpt,
+  requestDictationOffer,
+} from "../scient/voice/DictationOffer";
 import {
   deliverDictationRecoveries,
   subscribeDictationRecoveries,
 } from "../scient/voice/dictationRecovery";
 import { markDictationModelChosen } from "../scient/voice/dictationSettingsMigration";
+import { scientDictationRuns } from "../scient/voice/scientDictationPlatform";
 import {
   useScientDictationContext,
   useScientDictationSupported,
@@ -200,6 +205,11 @@ export function useVoiceTranscriptionDestination() {
   const primaryDictates = useScientDictationSupported(primaryEnvironmentId);
   const primaryChatGpt = useScientDictationContext(primaryEnvironmentId).chatGptInstanceId;
   const offerChatGpt = hydrated && choice === null && primaryDictates && primaryChatGpt !== null;
+  const reofferChatGpt: DictationOfferChatGpt = primaryDictates
+    ? primaryChatGpt !== null
+      ? "ready"
+      : "sign-in"
+    : null;
   const supported = scient
     ? scientSupported
     : environment?.serverConfig?.environment.capabilities[
@@ -216,6 +226,17 @@ export function useVoiceTranscriptionDestination() {
       ? { chatGptOfferEnvironmentId: primaryEnvironmentId }
       : {}),
     ...(scient ? { scient } : {}),
+    // A saved ChatGPT or engine that cannot run asks again, offering what can.
+    ...(scient && primaryEnvironmentId
+      ? {
+          reoffer: {
+            environmentId: primaryEnvironmentId,
+            chatGpt: reofferChatGpt,
+            localEnvironmentId:
+              primaryIsClientHost && primaryTranscribes ? primaryEnvironmentId : null,
+          },
+        }
+      : {}),
     // SCIENT-FORK:END
     // The chosen environment runs on this machine.
     ...(clientHost ? { clientHost: true } : {}),
@@ -658,6 +679,41 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     },
   );
 
+  // SCIENT-FORK:START — asks where to dictate, beside the mic, and records there once chosen.
+  const askWhereToDictate = useStableCallback(
+    async (offer: {
+      readonly environmentId: EnvironmentId;
+      readonly chatGpt: DictationOfferChatGpt;
+      readonly localEnvironmentId: EnvironmentId | null;
+    }) => {
+      const owner = latestRef.current.input.ownerKey;
+      const offered = await requestDictationOffer(offer.chatGpt);
+      if (!offered || latestRef.current.input.ownerKey !== owner) return;
+      const localEnvironmentId = offer.localEnvironmentId;
+      if (offered === "chatgpt" && offer.chatGpt !== "ready") {
+        await navigate({ to: "/settings/providers" });
+        return;
+      }
+      if (offered === "settings" || (offered === "local" && !localEnvironmentId)) {
+        await navigate({ to: "/settings/transcription", hash: "voice-transcription-destination" });
+        return;
+      }
+      dropGrantedPress();
+      await new Promise<void>((settle) => {
+        const press = { owner, settle };
+        grantedPressRef.current = press;
+        window.setTimeout(() => {
+          if (grantedPressRef.current === press) dropGrantedPress();
+        }, GRANT_RESUME_WINDOW_MS);
+        chooseAudioDestination(
+          offered === "chatgpt" || !localEnvironmentId
+            ? { kind: "chatgpt", environmentId: offer.environmentId }
+            : { kind: "environment", environmentId: localEnvironmentId },
+        );
+      });
+    },
+  );
+  // SCIENT-FORK:END
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
       return;
@@ -675,29 +731,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       // SCIENT-FORK:START — the first press with a ChatGPT sign-in asks where to dictate.
       const offerEnvironmentId = destination.chatGptOfferEnvironmentId;
       if (offerEnvironmentId) {
-        const owner = latestRef.current.input.ownerKey;
-        const offered = await requestDictationOffer();
-        if (!offered || latestRef.current.input.ownerKey !== owner) return;
-        const localEnvironmentId = destination.localDefaultEnvironmentId;
-        if (offered === "local" && !localEnvironmentId) {
-          await navigate({
-            to: "/settings/transcription",
-            hash: "voice-transcription-destination",
-          });
-          return;
-        }
-        dropGrantedPress();
-        await new Promise<void>((settle) => {
-          const press = { owner, settle };
-          grantedPressRef.current = press;
-          window.setTimeout(() => {
-            if (grantedPressRef.current === press) dropGrantedPress();
-          }, GRANT_RESUME_WINDOW_MS);
-          chooseAudioDestination(
-            offered === "chatgpt" || !localEnvironmentId
-              ? { kind: "chatgpt", environmentId: offerEnvironmentId }
-              : { kind: "environment", environmentId: localEnvironmentId },
-          );
+        await askWhereToDictate({
+          environmentId: offerEnvironmentId,
+          chatGpt: "ready",
+          localEnvironmentId: destination.localDefaultEnvironmentId ?? null,
         });
         return;
       }
@@ -743,6 +780,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const owner = latestRef.current.input.ownerKey;
     // SCIENT-FORK:START — ChatGPT and Accounts engines record like cloud providers.
     if (onDevice || cloudProvider || scient) {
+      // A saved ChatGPT or engine that cannot run asks where to dictate instead of failing.
+      const reoffer = destination.reoffer;
+      if (scient && reoffer && canOfferDictation()) {
+        const runs = await scientDictationRuns(scient, latestRef.current.scientContext);
+        if (request !== startRequestRef.current || latestRef.current.input.ownerKey !== owner)
+          return;
+        if (!runs) {
+          await askWhereToDictate(reoffer);
+          return;
+        }
+      }
       // SCIENT-FORK:END
       await destinationSession.start(createTarget());
       return;
