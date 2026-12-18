@@ -19,6 +19,7 @@ import { createRef, useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import "../../index.css";
 import { act, render } from "../../../test/render";
 import { AppRouteModal } from "../../components/AppRouteModal";
 import {
@@ -231,16 +232,26 @@ async function signIn(router: { state: { location: { pathname: string } } } | un
   await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
 }
 
-/**
- * Presses a control inside Settings. Tests load no app styles, so Base UI's inert layer, which
- * the modal's own layer covers in the app, would take a pointer press.
- */
-async function pressInSettings(name: string) {
-  const control = page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name });
+/** A control in Settings, which the app's styles lay out as in the app. */
+function inSettings(name: string) {
+  return page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name });
+}
+
+/** Nothing covers the control, such as the modal's backdrop: a pointer at its centre hits it. */
+async function expectReachable(control: ReturnType<typeof inSettings>) {
   await expect.element(control).toBeVisible();
   const element = control.element();
-  if (!(element instanceof HTMLElement)) throw new Error(`${name} is not a button`);
-  await act(() => element.click());
+  const { x, y, width, height } = element.getBoundingClientRect();
+  const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+  expect(hit !== null && element.contains(hit), `${hit?.outerHTML.slice(0, 120)} covers it`).toBe(
+    true,
+  );
+}
+
+/** Presses a control in Settings with a real pointer, which reaches it only if nothing covers it. */
+async function pressInSettings(name: string) {
+  await expectReachable(inSettings(name));
+  await inSettings(name).click();
 }
 
 const citation = {
@@ -390,24 +401,24 @@ const pullRequest = {
   },
 } as unknown as PullRequestDetailView;
 
+function PrComposer() {
+  return (
+    <PullRequestComposer
+      environmentId={PRIMARY}
+      reference={pullRequest}
+      detail={pullRequest}
+      shownHeadSha={undefined}
+      actionPending={false}
+      onCommentAction={async () => ({ commentPosted: false })}
+      onCommented={() => {}}
+      onReviewSubmitted={() => {}}
+    />
+  );
+}
+
 it("keeps a pull request comment's recording when Settings closes its composer popup, and retries it there", async () => {
   chooseChatGpt();
-  await using screen = await render(
-    <ChatLayout>
-      {() => (
-        <PullRequestComposer
-          environmentId={PRIMARY}
-          reference={pullRequest}
-          detail={pullRequest}
-          shownHeadSha={undefined}
-          actionPending={false}
-          onCommentAction={async () => ({ commentPosted: false })}
-          onCommented={() => {}}
-          onReviewSubmitted={() => {}}
-        />
-      )}
-    </ChatLayout>,
-  );
+  await using screen = await render(<ChatLayout>{() => <PrComposer />}</ChatLayout>);
   const composer = page.getByRole("button", { name: "Comment on pull request" });
   await composer.click();
   await dictateSignedOut();
@@ -436,6 +447,18 @@ const issue: IssueRef = {
   key: "1",
 };
 
+function IssueComposer() {
+  return (
+    <IssueCommentComposer
+      environmentId={PRIMARY}
+      reference={issue}
+      issueUrl="https://github.com/owner/repo/issues/1"
+      blocked={null}
+      audiences={false}
+    />
+  );
+}
+
 it("keeps an issue comment's recording when Settings replaces the Issues page, then copies its Retry", async () => {
   chooseChatGpt();
   const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
@@ -443,15 +466,7 @@ it("keeps an issue comment's recording when Settings replaces the Issues page, t
     <ChatLayout>
       {(settingsOpen) =>
         // With no thread shown, Settings takes the page's place.
-        settingsOpen ? null : (
-          <IssueCommentComposer
-            environmentId={PRIMARY}
-            reference={issue}
-            issueUrl="https://github.com/owner/repo/issues/1"
-            blocked={null}
-            audiences={false}
-          />
-        )
+        settingsOpen ? null : <IssueComposer />
       }
     </ChatLayout>,
   );
@@ -469,4 +484,46 @@ it("keeps an issue comment's recording when Settings replaces the Issues page, t
     .element(page.getByText("This draft is no longer available."))
     .not.toBeInTheDocument();
   writeText.mockRestore();
+});
+
+it("shows a closed pull request composer's recording in Settings, whose Retry copies the text the composer cannot take", async () => {
+  chooseChatGpt();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await using screen = await render(<ChatLayout>{() => <PrComposer />}</ChatLayout>);
+  await page.getByRole("button", { name: "Comment on pull request" }).click();
+  await dictateSignedOut();
+
+  await signIn(screen.router);
+  // The composer popup closed, so its field no longer shows the failure; Settings does.
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings.getByText("Transcription failed")).toBeVisible();
+  await expectReachable(inSettings("Retry transcription"));
+  await expectReachable(inSettings("Dismiss voice input error"));
+
+  await act(() => setProviders([codex("authenticated")]));
+  await pressInSettings("Retry transcription");
+  // The closed composer's field is disabled and would drop the text, so it goes to the clipboard.
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("dictated"));
+  await expect.element(settings.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
+  writeText.mockRestore();
+});
+
+it("dismisses a closed pull request composer's recording from Settings", async () => {
+  chooseChatGpt();
+  await using screen = await render(<ChatLayout>{() => <PrComposer />}</ChatLayout>);
+  const composer = page.getByRole("button", { name: "Comment on pull request" });
+  await composer.click();
+  await dictateSignedOut();
+
+  await signIn(screen.router);
+  await pressInSettings("Dismiss voice input error");
+  await expect
+    .element(page.getByRole("dialog", { name: "Settings" }).getByText("Transcription failed"))
+    .not.toBeInTheDocument();
+
+  await act(() => screen.router?.navigate({ to: "/" }));
+  await composer.click();
+  await expect.element(page.getByLabelText("Comment on this pull request")).toBeVisible();
+  await expect.element(page.getByText("Transcription failed")).not.toBeInTheDocument();
 });

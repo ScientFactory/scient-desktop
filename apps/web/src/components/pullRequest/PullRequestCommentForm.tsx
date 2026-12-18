@@ -67,6 +67,9 @@ export function PullRequestCommentForm({
     textareaRef,
     onTextChange: setBody,
     disabled: !active || locked,
+    // SCIENT-FORK:START — a closed composer popup does not show the field, so the top pill does.
+    presented: active,
+    // SCIENT-FORK:END
   });
   const { cancel } = speech;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards a recording when the hidden form can no longer be submitted

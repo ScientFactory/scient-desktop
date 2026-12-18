@@ -509,12 +509,13 @@ export class VoiceInputSession {
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
   ): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    // SCIENT-FORK:START — a Retry for a draft no editor shows any more lands on the clipboard.
+    // SCIENT-FORK:START — a Retry for a draft that cannot take the text now (no editor shows it,
+    // or its editor is disabled, as a closed popup's is) lands on the clipboard.
     if (
       this.controller.currentState.phase === "error" &&
       this.target?.ownerKey === target.ownerKey &&
       this.scientPlatform?.recovery() &&
-      target.readDraft() === null
+      (target.readDraft() === null || target.accepts?.() === false)
     )
       target = this.clipboardTarget(target);
     if (this.snapshot.scientCopy) this.publish({ ...this.snapshot, scientCopy: null });

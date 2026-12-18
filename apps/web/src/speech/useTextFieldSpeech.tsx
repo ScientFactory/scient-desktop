@@ -33,6 +33,9 @@ export function useTextFieldSpeech(input: {
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
+  // SCIENT-FORK:START — false while the field stays mounted out of sight, as in a closed popup.
+  readonly presented?: boolean | undefined;
+  // SCIENT-FORK:END
 }) {
   const latest = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
@@ -52,6 +55,9 @@ export function useTextFieldSpeech(input: {
     label: input.label,
     persistentDraft: input.persistentDraft,
     disabled: input.disabled,
+    // SCIENT-FORK:START — see above.
+    presented: input.presented,
+    // SCIENT-FORK:END
     offerSetup: false,
     readsActivity: false,
     readDraft: () => {
