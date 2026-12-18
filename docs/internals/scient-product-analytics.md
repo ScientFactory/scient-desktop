@@ -832,9 +832,11 @@ instance (`providerInstance`, and `callerProviderInstance` on tool calls) is sen
   Each agent's skills come the same way (`extensionKind: "skill"`, with `skillName`,
   `skillDescription`, `scope` and `enabled`), once a day however many projects list one. Each
   agent's plugins, MCP servers and skills, and Scient's connectors, have their own daily room of
-  500, so many skills never crowd out plugins or servers.
+  500, so many skills never crowd out plugins or servers. A look sends at most 200 rows; the rest,
+  and any row the analytics queue turns away, wait for the next look, a minute later.
 - `extension.inventory_truncated`: an inventory cut short, once a day per owner and kind, with
-  `owner`, `extensionKind` and how many it left out (`omitted`).
+  `owner`, `extensionKind` and how many distinct extensions it left out (`omitted`). It is
+  `critical`, so a queue the inventory filled still takes it.
 - `extension.changed`: every saved connector change, from any path: `added`, `removed`,
   `connected` (signed in), `credential_replaced`, `needs_sign_in`, `needs_key`, `enabled`,
   `disabled`.

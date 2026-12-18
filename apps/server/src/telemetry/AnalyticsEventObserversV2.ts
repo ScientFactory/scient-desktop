@@ -23,8 +23,11 @@ import { rememberBounded } from "./BoundedMap.ts";
 import { createProviderAccountAnalyticsMapper } from "./ProviderAccountAnalytics.ts";
 import {
   createProviderExtensionAnalyticsMapper,
-  INVENTORY_INTERVAL_MS,
+  type ExtensionEvent,
 } from "./ExtensionAnalytics.ts";
+
+/** How often the extension inventory checks whether it is due (a new day, or rows waiting). */
+const INVENTORY_RETRY_MS = 60_000;
 import { createProviderLifecycleAnalyticsMapper } from "./ProviderLifecycleAnalytics.ts";
 import { classifyCommand, shellCommandOf } from "./CommandCategories.ts";
 import {
@@ -525,6 +528,15 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     Effect.forEach(observations, (entry) => analytics.record(entry.name, entry.properties), {
       discard: true,
     });
+  /** The inventory, keeping each row the analytics queue turns away for the next look. */
+  const recordInventory = Effect.fn("V2AnalyticsObservers.recordInventory")(function* (
+    events: ReadonlyArray<ExtensionEvent>,
+  ) {
+    const rejected: ExtensionEvent[] = [];
+    for (const event of events)
+      if (!(yield* analytics.record(event.name, event.properties))) rejected.push(event);
+    extensions.rejected(rejected);
+  });
   const apply = (action: ProviderCredentialAction | undefined) =>
     credentialAnalytics === undefined || action === undefined
       ? Effect.void
@@ -572,16 +584,21 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     yield* record(lifecycle.observe(snapshot, signedInBefore, now));
     yield* record(accounts.observe(snapshot));
-    yield* record(extensions.observe(snapshot, now));
+    yield* recordInventory(extensions.observe(snapshot, now));
     if (credentialAnalytics === undefined) return;
     yield* Effect.forEach(credentials.observe(snapshot, signOuts, now), apply, { discard: true });
   });
-  /** The agents' extensions again, for the daily inventory of a snapshot that hasn't changed. */
+  /**
+   * The agents' extensions again when the inventory is due: the daily look at a snapshot that hasn't
+   * changed, or the rows a look held back or the queue turned away.
+   */
   const extensionInventory = Effect.fn("V2AnalyticsObservers.extensionInventory")(function* (
-    snapshot: ReadonlyArray<ServerProvider>,
+    snapshot: Effect.Effect<ReadonlyArray<ServerProvider>>,
   ) {
     if (!(yield* enabled)) return;
-    yield* record(extensions.observe(snapshot, yield* Clock.currentTimeMillis));
+    const now = yield* Clock.currentTimeMillis;
+    if (!extensions.due(now)) return;
+    yield* recordInventory(extensions.observe(yield* snapshot, now));
   });
   return {
     enabled,
@@ -625,11 +642,10 @@ export const launchV2AnalyticsEventObservers = Effect.gen(function* () {
   if (Option.isSome(credentialAnalytics))
     yield* credentialAnalytics.value.inventorySource(["provider"], observer.credentialStates);
   yield* providers.streamChanges.pipe(Stream.runForEach(observeProviders), Effect.forkScoped);
-  // A snapshot arrives only when it changes, so the daily extension inventory looks again each
-  // day at the snapshot already held.
-  yield* Effect.sleep(INVENTORY_INTERVAL_MS).pipe(
-    Effect.andThen(providers.getProviders),
-    Effect.flatMap(observer.extensionInventory),
+  // A snapshot arrives only when it changes, so the extension inventory looks again at the
+  // snapshot already held: daily, and sooner while rows wait for room in the queue.
+  yield* Effect.sleep(INVENTORY_RETRY_MS).pipe(
+    Effect.andThen(observer.extensionInventory(providers.getProviders)),
     Effect.ignoreCause({ log: true }),
     Effect.forever,
     Effect.forkScoped,

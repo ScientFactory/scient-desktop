@@ -3502,9 +3502,10 @@ function normalizeEvent(
     case "extension.restored":
       return event(name, "product", "core", connectorOutageProperties(name, input));
     case "extension.inventory_truncated":
-      // An inventory cut short: whose, of which kind, and how many it left out.
+      // An inventory cut short: whose, of which kind, and how many it left out. It is rare and
+      // follows a full inventory, so it takes the queue room the rows before it may have used.
       closedEvent(input);
-      return event(name, "product", "core", {
+      return event(name, "product", "critical", {
         owner: closedCategory(property(input, "owner"), EXTENSION_OWNERS),
         extensionKind: closedCategory(property(input, "extensionKind"), EXTENSION_KINDS),
         ...optionalProperties(input, { omitted: "count" }),

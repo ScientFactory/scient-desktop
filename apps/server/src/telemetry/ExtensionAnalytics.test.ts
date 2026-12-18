@@ -13,6 +13,7 @@ import {
   createConnectorCredentialCauses,
   createConnectorOutages,
   createProviderExtensionAnalyticsMapper,
+  INVENTORY_BATCH,
   INVENTORY_INTERVAL_MS,
   pluginFacts,
 } from "./ExtensionAnalytics.ts";
@@ -25,6 +26,18 @@ const wire = (event: { readonly name: string; readonly properties: object } | un
         appVersion: "1.0.0",
         buildChannel: "stable",
       })?.properties;
+
+/** Every row a look sends, looking again while rows wait. */
+const lookUntilDone = (
+  mapper: ReturnType<typeof createProviderExtensionAnalyticsMapper>,
+  snapshot: ReadonlyArray<ServerProvider>,
+  now: number,
+) => {
+  const events = [...mapper.observe(snapshot, now)];
+  for (let look = 1; look < 50 && mapper.due(now + look); look += 1)
+    events.push(...mapper.observe(snapshot, now + look));
+  return events;
+};
 
 const record = (
   overrides: Omit<Partial<ConnectorRecord>, "connectorId"> & { readonly connectorId?: string },
@@ -316,7 +329,7 @@ describe("a cut inventory", () => {
       ],
     } as unknown as ServerProvider;
     const mapper = createProviderExtensionAnalyticsMapper();
-    const sent = mapper.observe([provider], 0).map((event) => ({
+    const sent = lookUntilDone(mapper, [provider], 0).map((event) => ({
       name: event.name,
       properties: wire(event),
     }));
@@ -338,12 +351,55 @@ describe("a cut inventory", () => {
       },
     ]);
     // Once a day: the next look sends neither the cut skills nor the cut again.
+    expect(mapper.due(1000)).toBe(false);
     expect(mapper.observe([provider], 1000)).toEqual([]);
     expect(
-      mapper
-        .observe([provider], INVENTORY_INTERVAL_MS)
-        .filter((event) => event.name === "extension.inventory_truncated"),
+      lookUntilDone(mapper, [provider], INVENTORY_INTERVAL_MS).filter(
+        (event) => event.name === "extension.inventory_truncated",
+      ),
     ).toHaveLength(1);
+  });
+
+  it("sends a look in batches, and leaves out once a skill an agent and a project both list", () => {
+    const skill = (index: number) => ({
+      name: `skill-${index}`,
+      path: `/skills/skill-${index}/SKILL.md`,
+      scope: "user",
+      enabled: true,
+    });
+    const provider = {
+      driver: "claudeAgent",
+      instanceId: "claudeAgent",
+      skills: Array.from({ length: 501 }, (_, index) => skill(index)),
+      workspaceSnapshots: [{ skills: [skill(500)] }],
+    } as unknown as ServerProvider;
+    const mapper = createProviderExtensionAnalyticsMapper();
+    expect(mapper.observe([provider], 0)).toHaveLength(INVENTORY_BATCH);
+    expect(mapper.due(1)).toBe(true);
+    const rest = lookUntilDone(mapper, [provider], 1);
+    expect(rest.filter((event) => event.name === "extension.observed")).toHaveLength(
+      500 - INVENTORY_BATCH,
+    );
+    expect(
+      rest.filter((event) => event.name === "extension.inventory_truncated").map(wire),
+    ).toEqual([expect.objectContaining({ extensionKind: "skill", omitted: 1 })]);
+  });
+
+  it("sends again the rows the analytics queue turned away", () => {
+    const provider = {
+      driver: "codex",
+      instanceId: "codex",
+      skills: [],
+      plugins: [{ id: "gmail@openai-curated", name: "gmail", source: "remote", enabled: true }],
+      mcpServers: [{ name: "linear", status: "connected" }],
+    } as unknown as ServerProvider;
+    const mapper = createProviderExtensionAnalyticsMapper();
+    const [plugin, server] = mapper.observe([provider], 0);
+    mapper.rejected([server!]);
+    expect(mapper.due(1)).toBe(true);
+    expect(mapper.observe([provider], 1)).toEqual([server]);
+    expect(plugin).toBeDefined();
+    expect(mapper.due(2)).toBe(false);
   });
 
   it("says how many connectors a long list left out", () => {

@@ -1,8 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off -- a synchronous hash inside a pure event mapper.
 /**
  * Which extensions people have, sign in to and use: Scient's connectors and each agent's own
  * plugins, MCP servers and skills, by the names they have, which shows what people need. The
  * analytics contract guards every name; never an address, path, key or account is sent.
  */
+import * as NodeCrypto from "node:crypto";
+
 import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
 import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -23,6 +26,8 @@ export interface ExtensionEvent {
 
 /** Each agent's daily room per kind (plugins, MCP servers, skills), and Scient's for connectors. */
 const MAX_OBSERVED_PER_KIND = 500;
+/** How many inventory rows one look sends; the rest wait for the next look. */
+export const INVENTORY_BATCH = 200;
 /** How often the inventory (`extension.observed`) reports again on a server that keeps running. */
 export const INVENTORY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
@@ -407,21 +412,41 @@ export function createConnectorOutages() {
 const skillDescription = (skill: ServerProvider["skills"][number]) =>
   label(skill.description ?? skill.shortDescription);
 
+/** An inventory row's identity, hashed so a day of rows with long names holds little memory. */
+const inventoryKey = (identity: string, properties: Facts) =>
+  NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([identity, properties]))
+    .digest("base64url");
+
 /**
- * Each agent's own plugins, MCP servers and skills, as the agent reports them: once a day for each
- * state, so a server that becomes signed in reports again. Each agent's kinds have their own daily
- * room, so many skills never crowd out plugins or servers; a cut kind says how many it left out,
- * once a day.
+ * Each agent's plugins, MCP servers and skills, once a day for each state, each kind in its own
+ * daily room; a cut kind says once a day how many it left out. A look sends `INVENTORY_BATCH` rows
+ * at most; the rest, and rows the queue turned away (`rejected`), wait for the next look (`due`).
  */
 export function createProviderExtensionAnalyticsMapper() {
   const seen = new Map<string, Set<string>>();
   const reportedCuts = new Set<string>();
+  const sent = new WeakMap<ExtensionEvent, { readonly room: string; readonly key?: string }>();
   let since: number | undefined;
+  let pending = false;
   return {
     clear: () => {
       seen.clear();
       reportedCuts.clear();
       since = undefined;
+      pending = false;
+    },
+    /** Whether a look now has rows to send: a new day, or rows held back or turned away. */
+    due: (now: number) => pending || since === undefined || now - since >= INVENTORY_INTERVAL_MS,
+    /** Rows the analytics queue did not take: they are sent again at the next look. */
+    rejected(events: ReadonlyArray<ExtensionEvent>) {
+      for (const event of events) {
+        const row = sent.get(event);
+        if (row === undefined) continue;
+        if (row.key === undefined) reportedCuts.delete(row.room);
+        else seen.get(row.room)?.delete(row.key);
+        pending = true;
+      }
     },
     observe(snapshot: ReadonlyArray<ServerProvider>, now: number): ReadonlyArray<ExtensionEvent> {
       // Once a day the inventory starts over, so a server that runs for days reports again.
@@ -430,8 +455,9 @@ export function createProviderExtensionAnalyticsMapper() {
         reportedCuts.clear();
         since = now;
       }
+      pending = false;
       const events: ExtensionEvent[] = [];
-      const omitted = new Map<string, { owner: string; kind: string; count: number }>();
+      const omitted = new Map<string, { owner: string; kind: string; keys: Set<string> }>();
       /** `identity` tells apart extensions whose sent facts match; it is never sent. */
       const add = (properties: Facts, identity = "") => {
         const owner = String(properties.owner);
@@ -439,16 +465,25 @@ export function createProviderExtensionAnalyticsMapper() {
         const room = `${owner}\u0000${kind}`;
         const kept = seen.get(room) ?? new Set<string>();
         seen.set(room, kept);
-        const key = JSON.stringify([identity, properties]);
+        // A full room whose cut was reported today has nothing left to say.
+        if (kept.size >= MAX_OBSERVED_PER_KIND && reportedCuts.has(room)) return;
+        const key = inventoryKey(identity, properties);
         if (kept.has(key)) return;
         if (kept.size >= MAX_OBSERVED_PER_KIND) {
-          const cut = omitted.get(room) ?? { owner, kind, count: 0 };
-          cut.count += 1;
+          // One extension listed twice (an agent's and a project's skill) is left out once.
+          const cut = omitted.get(room) ?? { owner, kind, keys: new Set<string>() };
+          cut.keys.add(key);
           omitted.set(room, cut);
           return;
         }
+        if (events.length >= INVENTORY_BATCH) {
+          pending = true;
+          return;
+        }
         kept.add(key);
-        events.push({ name: "extension.observed", properties });
+        const event = { name: "extension.observed", properties };
+        sent.set(event, { room, key });
+        events.push(event);
       };
       for (const provider of snapshot) {
         const owner = { owner: provider.driver, providerInstance: provider.instanceId };
@@ -509,7 +544,9 @@ export function createProviderExtensionAnalyticsMapper() {
       for (const [room, cut] of omitted) {
         if (reportedCuts.has(room)) continue;
         reportedCuts.add(room);
-        events.push(inventoryTruncated(cut.owner, cut.kind, cut.count));
+        const event = inventoryTruncated(cut.owner, cut.kind, cut.keys.size);
+        sent.set(event, { room });
+        events.push(event);
       }
       return events;
     },

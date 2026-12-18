@@ -999,6 +999,58 @@ describe("native V2 analytics", () => {
       }),
     ),
   );
+  it.effect("sends again within a minute the inventory rows the queue turned away", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = analyticsFixture();
+        let full = true;
+        const withPlugin: ServerProvider = {
+          ...claudeProvider("authenticated"),
+          plugins: [
+            {
+              id: "notion@claude-plugins-official",
+              name: "notion",
+              source: "remote",
+              enabled: true,
+            },
+          ],
+        } as ServerProvider;
+        yield* launchV2AnalyticsEventObservers.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ScientAnalytics.ScientAnalyticsAvailability, fixture.availability),
+              Layer.succeed(AnalyticsService, {
+                ...fixture.service,
+                // The queue is full for extension rows until it drains.
+                record: (name, properties) =>
+                  name === "extension.observed" && full
+                    ? Effect.succeed(false)
+                    : fixture.service.record(name, properties),
+              }),
+              Layer.mock(EventSinkV2)({
+                latestSequence: () => Effect.succeed(0),
+                stream: () => Stream.never,
+              }),
+              Layer.mock(ProviderRegistry)({
+                getProviders: Effect.succeed([withPlugin]),
+                streamChanges: Stream.never,
+              }),
+              Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+              Layer.mock(ProjectionStoreV2)({}),
+            ),
+          ),
+        );
+        const inventory = () =>
+          fixture.events.filter((event) => event.name === "extension.observed").length;
+        expect(inventory()).toBe(0);
+        full = false;
+        yield* TestClock.adjust(60_000);
+        expect(inventory()).toBe(1);
+        yield* TestClock.adjust(60_000);
+        expect(inventory()).toBe(1);
+      }),
+    ),
+  );
   it.effect("does not acquire provider or orchestration observers when unavailable", () =>
     launchV2AnalyticsEventObservers.pipe(
       Effect.provide(
