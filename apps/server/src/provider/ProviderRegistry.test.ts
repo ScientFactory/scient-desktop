@@ -1332,8 +1332,7 @@ it.layer(
 
         assert.deepStrictEqual(
           ProviderRegistry.mergeProviderSnapshot(previousProvider, partialProvider).models,
-          // SCIENT-FORK: Claude's catalog is authoritative in Scient (ScientProviderModelMerge.ts).
-          driver === "claudeAgent" ? [...partialProvider.models] : [...previousProvider.models],
+          [...previousProvider.models],
         );
       },
     );
@@ -3587,7 +3586,7 @@ it.layer(
             ["gateway/kimi-3[1m]", "Kimi (mine)", true],
           ],
         );
-        // SCIENT-FORK: Scient's provider status has no modelsIncomplete; its Claude catalog is authoritative.
+        assert.strictEqual(status.modelsIncomplete, undefined);
         assert.deepStrictEqual(added[0]?.capabilities?.optionDescriptors, []);
         assert.deepStrictEqual(added[1]?.capabilities?.optionDescriptors, [
           {
@@ -3713,7 +3712,7 @@ it.layer(
         assert.strictEqual(status.auth.status, "authenticated");
         assert.strictEqual(status.auth.type, "customEndpoint");
         assert.strictEqual(status.auth.label, "Custom API endpoint");
-        // SCIENT-FORK: Claude's catalog is authoritative in Scient, so it is never incomplete.
+        assert.strictEqual(status.modelsIncomplete, true);
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {
@@ -3812,7 +3811,7 @@ it.layer(
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.status, "authenticated");
         assert.strictEqual(status.auth.label, "Claude API Key");
-        // SCIENT-FORK: Scient's provider status has no modelsIncomplete; its Claude catalog is authoritative.
+        assert.strictEqual(status.modelsIncomplete, undefined);
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {
