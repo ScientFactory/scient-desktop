@@ -262,6 +262,16 @@ commit and path counts, initially unmerged paths reconstructed with the same mer
 simulation as `plan`, the merge tree, and later merges on the branch, each labelled as an
 owned-main catch-up or an official extension.
 
+The merge simulation in `plan`, `facts` and `alignment:trend`, and the merges `start` and
+`extend` run, use the
+[translation-catalog merge driver](./upstream-alignment-protocol.md#translation-catalogs)
+through a one-off `-c` setting, so catalogs count as conflicts only where the driver gives up and
+no other merge or rebase uses it. `pnpm alignment:extend --target <sha>` merges one more official
+target into a committed alignment branch, as `start` does in a new worktree.
+`pnpm alignment:replaced`, run inside an upstream merge started another way, keeps the
+[T3 files Scient replaced](./upstream-alignment-protocol.md#t3-areas-scient-replaced) deleted where
+that is safe and prints their checklist; `start` and `extend` do the same themselves.
+
 Shared model curation and project/settings reducers run before server integration checks.
 Affected compilation and static checks remain separate required composition checks.
 For older target revisions, review the actual assertion bodies too: an existing suite
