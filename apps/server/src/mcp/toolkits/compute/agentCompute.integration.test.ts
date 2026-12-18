@@ -214,8 +214,11 @@ describe.runIf(Boolean(TEST_PYTHON))("agent compute tools", () => {
         const file = yield* provide(runScientComputeFile({ path }));
         expect(file.run.status).toBe("succeeded");
         expect(file.run.output).toContain(fixture ? "'recall': 0.8" : "42");
-        expect(file.wrote).toContain(fixture ? "results/metrics.json" : "metrics.json");
-        if (fixture) expect(file.wrote).toContain("results/confusion.csv");
+        // The runtime names only figure and table writes itself; the project watch reports others
+        // as changed files.
+        const touched = [...file.wrote, ...("changed" in file ? (file.changed ?? []) : [])];
+        expect(touched).toContain(fixture ? "results/metrics.json" : "metrics.json");
+        if (fixture) expect(touched).toContain("results/confusion.csv");
         // A saved script runs from a clean start, not in the chat's session.
         const clean = "session" in file ? file.session.session : "";
         expect(clean).not.toBe("");
