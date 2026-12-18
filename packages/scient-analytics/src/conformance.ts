@@ -1032,6 +1032,29 @@ export function buildAnalyticsConformanceFixture() {
     }),
   );
   cases.push(
+    fixtureCase("tex-error", "scient.operation.failed", {
+      operationKind: "latex-build",
+      trigger: "user",
+      durationMs: 4_000,
+      failureClass: "compile_error",
+      texErrorClass: "undefined_control_sequence",
+    }),
+    fixtureCase("recovered", "scient.operation.completed", {
+      operationKind: "latex-build",
+      trigger: "agent",
+      durationMs: 3_000,
+      recovered: true,
+      sinceBrokeMs: 420_000,
+      failedAttempts: 2,
+    }),
+    fixtureCase("tex-error-hostile", "scient.operation.failed", {
+      operationKind: "latex-build",
+      failureClass: "compile_error",
+      texErrorClass: "Undefined control sequence \\privatecmd",
+      recovered: "PRIVATE-CONTENT",
+    }),
+  );
+  cases.push(
     fixtureCase("outage", "extension.broke", {
       owner: "scient",
       extensionKind: "connector",

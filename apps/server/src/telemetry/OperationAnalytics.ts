@@ -33,6 +33,8 @@ export interface OperationObservation {
   /** How the run entered Compute: the Console, a file, a selection, a notebook cell or Run. */
   readonly entry?: "console" | "file" | "selection" | "cell" | "run-file";
   readonly runtimeSource?: string;
+  /** A failed LaTeX build's first TeX error, as a closed class (`latexErrorClass`). */
+  readonly texErrorClass?: string;
   /**
    * What the operation works on (a document), in local memory only: a success after failures of
    * the same subject is its recovery. Never part of the event payload.
@@ -120,6 +122,7 @@ export const makeOperationAnalytics = Effect.gen(function* () {
           ...(input.actor === undefined ? {} : { actor: input.actor }),
           ...(input.entry === undefined ? {} : { entry: input.entry }),
           ...(input.runtimeSource === undefined ? {} : { runtimeSource: input.runtimeSource }),
+          ...(input.texErrorClass === undefined ? {} : { texErrorClass: input.texErrorClass }),
           ...(input.operationKind === "compute-artifact"
             ? { captureSchemaVersion: 2, captureSource: "run-file" }
             : {}),

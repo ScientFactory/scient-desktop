@@ -74,7 +74,12 @@ import {
 } from "./latexBuildEvidence.ts";
 import { buildLatexInvocation, latexEngineEnvironment } from "./latexCommand.ts";
 import { selectLatexBuildEngine } from "./latexEngineGate.ts";
-import { parseLatexLog, summarizeLatexFailure, transcriptFailureDiagnostic } from "./latexLog.ts";
+import {
+  latexErrorClass,
+  parseLatexLog,
+  summarizeLatexFailure,
+  transcriptFailureDiagnostic,
+} from "./latexLog.ts";
 import { missingLatexPackageInputs } from "./latexMissingPackages.ts";
 import { latexPreambleIncludes, latexPreamblePackages } from "./latexPreamble.ts";
 import { makeLatexProcessRetirementMarkers } from "./latexProcessRetirement.ts";
@@ -758,6 +763,10 @@ export const make = Effect.gen(function* () {
           subject: key,
           ...(status === "failed" && entry.failureClass != null
             ? { failureClass: entry.failureClass }
+            : {}),
+          // What TeX itself stopped on, as a closed class; never the message.
+          ...(status === "failed" && entry.failureClass === "compile_error"
+            ? { texErrorClass: latexErrorClass(entry.diagnostics) }
             : {}),
         });
     }

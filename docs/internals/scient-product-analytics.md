@@ -1033,6 +1033,17 @@ preview that gave up while Scient's browser was still downloading (`preview_brow
 unpacking (`preview_browser_unpacking`) is `scient`. A delegation naming a model its provider does
 not list (`delegate_model_not_offered`) or a name matching several (`delegate_model_ambiguous`) is
 `input`; a model that needs a newer provider CLI (`delegate_model_needs_update`) is `environment`.
+A LaTeX build that failed as `compile_error` also carries `texErrorClass`, what TeX stopped on,
+read from TeX's own fixed wording of the build's first error
+([`latexLog.ts`](../../apps/server/src/scient/latex/latexLog.ts) `latexErrorClass`):
+`undefined_control_sequence`, `missing_package`, `missing_file`, `undefined_environment`,
+`mismatched_environment`, `missing_begin_document`, `already_defined`, `option_clash`,
+`preamble_only`, `no_line_to_end`, `float_error`, `unicode_character`, `missing_dollar`,
+`unbalanced_braces`, `misplaced_alignment`, `runaway_argument`, `missing_number`, `double_script`,
+`missing_control_sequence`, `capacity_exceeded`, `font_error`, `write_failed`, `bibliography`,
+`graphics`, `package_error`, `class_error`, `latex_error`, `emergency_stop` (only when nothing
+before the stop was reported), `other` or `none`. The message, command, file and package names
+never leave the computer.
 Older builds keep their earlier owners, so compare owners by `appVersion`.
 Compute runs also carry `actor` (`user` or `agent`), `entry` (`console`, `file`, `selection`,
 `cell`, `run-file`) and `runtimeSource`.

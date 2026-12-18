@@ -4809,6 +4809,58 @@
       }
     },
     {
+      "case": "scient.operation.failed:tex-error",
+      "name": "scient.operation.failed",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "operationKind": "latex-build",
+        "trigger": "user",
+        "durationBucket": "1-5s",
+        "failureClass": "compile_error",
+        "reviewRequired": false,
+        "texErrorClass": "undefined_control_sequence",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "scient.operation.completed:recovered",
+      "name": "scient.operation.completed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "operationKind": "latex-build",
+        "trigger": "agent",
+        "durationBucket": "1-5s",
+        "failureClass": "unknown",
+        "reviewRequired": false,
+        "recovered": true,
+        "sinceBrokeBucket": "5-30m",
+        "failedAttemptsBucket": "2-3",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "scient.operation.failed:tex-error-hostile",
+      "name": "scient.operation.failed",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "operationKind": "latex-build",
+        "trigger": "other",
+        "durationBucket": "unknown",
+        "failureClass": "compile_error",
+        "reviewRequired": false,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "extension.broke:outage",
       "name": "extension.broke",
       "privacyLevel": "product",

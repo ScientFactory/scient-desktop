@@ -1431,6 +1431,46 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
   };
 }
 
+/** What TeX stopped on in a failed LaTeX build (`latexErrorClass` on the server). */
+const TEX_ERROR_CLASSES = [
+  "undefined_control_sequence",
+  "missing_package",
+  "missing_file",
+  "undefined_environment",
+  "mismatched_environment",
+  "missing_begin_document",
+  "already_defined",
+  "option_clash",
+  "preamble_only",
+  "no_line_to_end",
+  "float_error",
+  "unicode_character",
+  "missing_dollar",
+  "unbalanced_braces",
+  "misplaced_alignment",
+  "runaway_argument",
+  "missing_number",
+  "double_script",
+  "missing_control_sequence",
+  "capacity_exceeded",
+  "font_error",
+  "write_failed",
+  "bibliography",
+  "graphics",
+  "package_error",
+  "class_error",
+  "latex_error",
+  "emergency_stop",
+  "other",
+  "none",
+];
+
+/** A failed build's TeX error class; read on every operation event so it never passes through. */
+function texErrorClassProperty(name: string, input: Readonly<Record<string, unknown>>) {
+  const value = optionalClosed(input, "texErrorClass", TEX_ERROR_CLASSES);
+  return name === "scient.operation.failed" ? value : {};
+}
+
 /** A completion after failures of the same document: how long it was broken and how many tries. */
 function operationRecovery(name: string, input: Readonly<Record<string, unknown>>) {
   const recovery = {
@@ -2428,6 +2468,7 @@ function normalizeEvent(
           }),
           // A completion after failures of the same document: how long and how many tries.
           ...operationRecovery(name, input),
+          ...texErrorClassProperty(name, input),
         },
       );
     case "provider.commands.observed":
