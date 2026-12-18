@@ -367,7 +367,7 @@ import {
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { notifyIfDraftWorkPending, pendingDraftWork } from "./pendingDraftWork";
 // SCIENT-FORK: a blocked send says why.
-import { notifyComposerSendBlocked } from "./composerSendBlocked";
+import { composerEnterWouldSubmit, notifyComposerSendBlocked } from "./composerSendBlocked";
 import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
@@ -3117,7 +3117,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             : (agentSendDisabledReason ?? (noProviderAvailable ? noProviderSendReason : null));
     if (submissionBlockedReason !== null) {
       event?.preventDefault();
-      if (hasMessageToSend || activePendingProgress) {
+      // Only an answer Enter would submit or advance; an unanswered question stays quiet.
+      if (
+        composerEnterWouldSubmit({
+          hasMessageToSend,
+          pendingProgress: activePendingProgress ?? null,
+          pendingAnswersResolved: Boolean(activePendingResolvedAnswers),
+        })
+      ) {
         notifyComposerSendBlocked(submissionBlockedReason, m);
       }
       return false;
