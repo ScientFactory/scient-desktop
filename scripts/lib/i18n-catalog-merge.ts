@@ -1,6 +1,6 @@
-// Key-by-key three-way merge of the generated GT catalogs, dependency-free so the Git merge driver
-// runs in any clone. "Ours" is Scient in an alignment, "incoming" T3. A key one side deleted is kept:
-// `i18n:generate` drops it if unused, while a key dropped here loses its translations for good.
+// Key-by-key three-way merge of the generated GT catalogs, dependency-free for the Git driver. "Ours"
+// is Scient, "incoming" T3. A key T3 deleted, or Scient deleted while T3 changed it, is kept for
+// `i18n:generate` to judge; one Scient deleted that T3 left alone stays deleted, as in Git.
 // Rules: docs/internals/upstream-alignment-protocol.md ("Translation catalogs").
 
 export type Catalog = Record<string, unknown>;
@@ -141,10 +141,8 @@ export function mergeCatalogs(input: {
         take(key, o, false);
       } else take(key, t, true);
     } else if (tJson === bJson) {
-      if (o === UNSET) {
-        keptDeletions.ours += 1;
-        take(key, t, false);
-      } else take(key, o, false);
+      // Ours changed or deleted the key and the incoming side left it: ours stands, as in Git.
+      take(key, o, false);
     } else if (o === UNSET) {
       // Ours deleted a key the incoming side changed: keep the change for the generator to judge.
       keptDeletions.ours += 1;

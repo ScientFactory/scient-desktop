@@ -6,7 +6,13 @@ import * as NodePath from "node:path";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 
 import { type Catalog, formatCatalog, mergeCatalogs } from "./lib/i18n-catalog-merge.ts";
-import { SOURCES_ENV, driverConfig, readTerms, runDriver } from "./merge-i18n-catalogs.ts";
+import {
+  SOURCES_ENV,
+  driverConfig,
+  readTerms,
+  reportCatalogs,
+  runDriver,
+} from "./merge-i18n-catalogs.ts";
 
 const temporary: string[] = [];
 afterAll(() => {
@@ -81,18 +87,28 @@ describe("mergeCatalogs", () => {
     assert.strictEqual(disputes[0]?.base, undefined);
   });
 
-  it("keeps a key one side deleted, with the other side's value, for the generator to judge", () => {
+  it("keeps a key T3 deleted, with Scient's value, for the generator to judge", () => {
     const { catalog, keptDeletions } = mergeCatalogs({
-      base: { t3Gone: "x", scientGone: "y", changedThenGone: "z", gone: "w" },
+      base: { t3Gone: "x", changedThenGone: "z", gone: "w", scientGoneT3Changed: "v" },
       ours: { t3Gone: "x", changedThenGone: "z (Scient)" },
-      incoming: { scientGone: "y" },
+      incoming: { scientGoneT3Changed: "v (T3)" },
     });
     assert.deepStrictEqual(catalog, {
       t3Gone: "x",
       changedThenGone: "z (Scient)",
-      scientGone: "y",
+      scientGoneT3Changed: "v (T3)",
     });
     assert.deepStrictEqual(keptDeletions, { ours: 1, incoming: 2 });
+  });
+
+  it("lets Scient's deletion of a key T3 left as it was stand, as Git does", () => {
+    const { catalog, keptDeletions } = mergeCatalogs({
+      base: { scientGone: "y", kept: "k" },
+      ours: { kept: "k" },
+      incoming: { scientGone: "y", kept: "k" },
+    });
+    assert.deepStrictEqual(catalog, { kept: "k" });
+    assert.deepStrictEqual(keptDeletions, { ours: 0, incoming: 0 });
   });
 
   it("keeps Scient's wording when it uses a Scient term the incoming wording lacks", () => {
@@ -371,7 +387,7 @@ describe("Git merge driver", () => {
       process.execPath,
       [
         NodePath.join(import.meta.dirname, "merge-i18n-catalogs.ts"),
-        "driver",
+        "upstream-driver",
         base,
         ours,
         incoming,
@@ -383,6 +399,7 @@ describe("Git merge driver", () => {
       },
     );
     assert.strictEqual(result.status, 1);
+    assert.include(result.stderr, "; leaving Git's line conflict.");
     assert.include(NodeFS.readFileSync(ours, "utf8"), "<<<<<<< ours");
   });
 
@@ -466,5 +483,128 @@ describe("Git merge driver", () => {
     const unknown = driverFiles(texts);
     assert.strictEqual(unknown.run(catalogFile("pl")), 0);
     assert.deepStrictEqual(JSON.parse(unknown.ours()), { snooze: "Odrocz" });
+  });
+});
+
+describe("reportCatalogs", () => {
+  function repository() {
+    const root = tempDir("scient-i18n-report-");
+    const git = (...args: string[]) => {
+      const result = NodeChildProcess.spawnSync("git", args, { cwd: root, encoding: "utf8" });
+      return { ...result, out: result.stdout.trim() };
+    };
+    const write = (file: string, text: string) => {
+      NodeFS.mkdirSync(NodePath.dirname(NodePath.join(root, file)), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(root, file), text);
+    };
+    const read = (file: string) => NodeFS.readFileSync(NodePath.join(root, file), "utf8");
+    const commit = (message: string) => {
+      git("add", "--all");
+      git("commit", "-qm", message);
+      return git("rev-parse", "HEAD").out;
+    };
+    git("init", "-q", "-b", "main");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
+    const report = () =>
+      withEnv({ SCIENT_I18N_MERGE_LOG: NodePath.join(root, ".git", "report.log") }, () =>
+        reportCatalogs(root),
+      );
+    return { root, git, write, read, commit, report };
+  }
+  const de = "apps/web/src/i18n/translations/de.json";
+  const fr = "apps/web/src/i18n/translations/fr.json";
+
+  it("reports what Git took whole and changes nothing, even after a person edited it", () => {
+    const r = repository();
+    r.write(de, '{\n  "a": "Wert",\n  "gone": "Weg"\n}\n');
+    r.write(fr, '{\n  "a": "Valeur"\n}\n');
+    r.commit("base");
+    r.git("switch", "-q", "-c", "t3");
+    r.write(de, '{\n  "a": "Wert (T3)"\n}\n');
+    NodeFS.rmSync(NodePath.join(r.root, fr));
+    r.commit("t3");
+    r.git("switch", "-q", "main");
+    r.write("other.txt", "Scient\n");
+    r.commit("scient");
+    assert.strictEqual(r.git("merge", "--no-ff", "--no-commit", "t3").status, 0);
+    // A person stages their own German and puts a French catalog back, untracked.
+    r.write(de, '{\n  "a": "Eigener Wert"\n}\n');
+    r.git("add", "--", de);
+    r.write(fr, '{\n  "a": "Ma valeur"\n}\n');
+    const report = r.report();
+    assert.deepStrictEqual(report, {
+      invalid: [],
+      takenWhole: [{ path: de, dropped: ["gone"] }],
+      deletedWhole: [fr],
+    });
+    assert.strictEqual(r.read(de), '{\n  "a": "Eigener Wert"\n}\n');
+    assert.strictEqual(r.read(fr), '{\n  "a": "Ma valeur"\n}\n');
+    assert.strictEqual(r.git("show", `:${de}`).out, '{\n  "a": "Eigener Wert"\n}');
+    assert.strictEqual(r.git("ls-files", "--", fr).out, "");
+    const log = r.read(".git/report.log");
+    assert.include(log, '- `gone`: "Weg"');
+    assert.include(log, `### ${fr}\n\nT3 deleted or renamed this catalog`);
+  });
+
+  it("reports a case-only rename as a deletion and leaves the merge abortable", () => {
+    const r = repository();
+    const upper = "apps/web/src/i18n/translations/pt-BR.json";
+    const lower = "apps/web/src/i18n/translations/pt-br.json";
+    r.write(upper, '{\n  "a": "Valor"\n}\n');
+    const scient = r.commit("base");
+    r.git("switch", "-q", "-c", "t3");
+    r.git("mv", "--", upper, lower);
+    r.commit("t3 renames");
+    r.git("switch", "-q", "main");
+    r.write("other.txt", "Scient\n");
+    r.commit("scient");
+    assert.strictEqual(r.git("merge", "--no-ff", "--no-commit", "t3").status, 0);
+    const indexBefore = r.git("ls-files", "-s").out;
+    assert.deepStrictEqual(r.report().deletedWhole, [upper]);
+    assert.strictEqual(r.git("ls-files", "-s").out, indexBefore);
+    assert.strictEqual(r.git("merge", "--abort").status, 0);
+    assert.strictEqual(r.git("status", "--porcelain").out, "");
+    assert.strictEqual(r.git("show", `${scient}:${upper}`).status, 0);
+  });
+
+  it("refuses to judge catalogs when the merge has several merge bases", () => {
+    const r = repository();
+    r.write(de, '{\n  "a": "Wert",\n  "gone": "Weg"\n}\n');
+    r.commit("base");
+    r.git("switch", "-q", "-c", "t3");
+    r.write("t3.txt", "1\n");
+    const t3 = r.commit("t3 one");
+    r.git("switch", "-q", "main");
+    r.write("scient.txt", "1\n");
+    const scient = r.commit("scient one");
+    // Criss-cross: each side merges the other's first commit.
+    r.git("merge", "-q", "--no-ff", "-m", "scient merges t3", t3);
+    r.git("switch", "-q", "t3");
+    r.git("merge", "-q", "--no-ff", "-m", "t3 merges scient", scient);
+    r.write(de, '{\n  "a": "Wert (T3)"\n}\n');
+    r.commit("t3 drops a key");
+    r.git("switch", "-q", "main");
+    assert.strictEqual(r.git("merge", "--no-ff", "--no-commit", "t3").status, 0);
+    const report = r.report();
+    assert.deepStrictEqual(report.takenWhole, []);
+    assert.match(report.unchecked ?? "", /^2 merge bases/u);
+  });
+
+  it("lists staged catalogs that are not JSON objects", () => {
+    const r = repository();
+    const it_ = "apps/web/src/i18n/translations/it.json";
+    r.write(de, '{\n  "a": "Wert"\n}\n');
+    r.commit("base");
+    r.git("switch", "-q", "-c", "t3");
+    r.write(de, '{\n<<<<<<< ours\n  "a": "Wert (T3)"\n}\n');
+    r.write(it_, "");
+    r.commit("t3 with broken catalogs");
+    r.git("switch", "-q", "main");
+    r.write("other.txt", "Scient\n");
+    r.commit("scient");
+    assert.strictEqual(r.git("merge", "--no-ff", "--no-commit", "t3").status, 0);
+    assert.strictEqual(r.git("diff", "--name-only", "--diff-filter=U").out, "");
+    assert.deepStrictEqual(r.report().invalid, [de, it_]);
   });
 });

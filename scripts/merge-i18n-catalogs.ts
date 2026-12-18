@@ -232,39 +232,66 @@ export function runDriver(args: readonly string[], { upstream = true } = {}): nu
 const gitIn = (cwd: string) => (args: readonly string[]) =>
   NodeChildProcess.spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
-export interface CatalogReconciliation {
-  /** Catalogs Git took from the incoming side whole, now merged key by key and staged. */
-  readonly reconciled: readonly string[];
-  /** Catalogs the incoming side deleted whole, restored from ours and staged. */
-  readonly restored: readonly string[];
-  /** Catalogs that need a person: edited since the merge, or unreadable. */
-  readonly skipped: readonly string[];
+export interface CatalogReport {
+  /** Catalogs staged with content that is not a JSON object, such as conflict markers. */
+  readonly invalid: readonly string[];
+  /** Catalogs Git took whole from T3 because Scient's matched the base, and the keys T3 dropped. */
+  readonly takenWhole: readonly { readonly path: string; readonly dropped: readonly string[] }[];
+  /** Catalogs T3 deleted (or renamed) while Scient left them as in the base. */
+  readonly deletedWhole: readonly string[];
+  /** Why the one-sided check did not run, when it did not. */
+  readonly unchecked?: string;
 }
 
 /**
- * Git skips the driver when ours equals the base and takes the incoming file whole. This applies
- * the driver's rules from the parent blobs instead, so keys T3 dropped keep their translations until
- * `i18n:generate`, and restores a catalog T3 deleted whole. Conflicts and Scient-only locales stay.
+ * Reads the upstream merge in progress in `worktree` and changes nothing. Git runs no driver when
+ * Scient's catalog equals the base, so it takes T3's file whole, dropping keys the driver would keep;
+ * this lists those keys and the catalogs T3 deleted, for a person. It also lists staged catalogs
+ * that are not JSON objects: a one-sided change Git took can carry conflict markers.
  */
-export function reconcileCatalogs(
-  worktree: string,
-  labels = { ours: "HEAD", incoming: "MERGE_HEAD" },
-): CatalogReconciliation {
+export function reportCatalogs(worktree: string): CatalogReport {
   const git = gitIn(worktree);
   const required = (args: readonly string[]) => {
     const result = git(args);
     if (result.status !== 0) throw new Error(result.stderr.trim() || `git ${args[0]} failed`);
     return result.stdout;
   };
+  const paths = (args: readonly string[]) => required(args).split("\0").filter(Boolean);
   const blob = (revision: string, path: string) => {
     const result = git(["rev-parse", "-q", "--verify", `${revision}:${path}`]);
     return result.status === 0 ? result.stdout.trim() : undefined;
   };
-  const mergeBase = required(["merge-base", "HEAD", "MERGE_HEAD"]).trim();
-  const unmerged = new Set(
-    required(["diff", "--name-only", "--diff-filter=U", "-z"]).split("\0").filter(Boolean),
-  );
-  const fields = required([
+  const unmerged = new Set(paths(["diff", "--name-only", "--diff-filter=U", "-z"]));
+  const invalid = paths([
+    "diff",
+    "--cached",
+    "--no-renames",
+    "--name-only",
+    "--diff-filter=d",
+    "-z",
+    "HEAD",
+    "--",
+    ...CATALOG_PATHSPECS,
+  ]).filter((path) => {
+    if (unmerged.has(path)) return false;
+    try {
+      parseCatalog(required(["show", `:${path}`]), path);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  const bases = required(["merge-base", "--all", "HEAD", "MERGE_HEAD"]).split("\n").filter(Boolean);
+  if (bases.length !== 1) {
+    return {
+      invalid,
+      takenWhole: [],
+      deletedWhole: [],
+      unchecked: `${bases.length} merge bases; check every catalog T3 changed by hand`,
+    };
+  }
+  const [mergeBase] = bases as [string];
+  const fields = paths([
     "diff",
     "--no-renames",
     "--name-status",
@@ -273,68 +300,48 @@ export function reconcileCatalogs(
     "MERGE_HEAD",
     "--",
     ...CATALOG_PATHSPECS,
-  ])
-    .split("\0")
-    .filter(Boolean);
-  const reconciled: string[] = [];
-  const restored: string[] = [];
-  const skipped: string[] = [];
-  const log = (entry: string) => NodeFS.appendFileSync(logPath(worktree), entry);
+  ]);
+  const takenWhole: { path: string; dropped: string[] }[] = [];
+  const deletedWhole: string[] = [];
+  const entries: string[] = [];
   for (let index = 0; index + 1 < fields.length; index += 2) {
     const [status, path] = [fields[index], fields[index + 1] as string];
-    if (unmerged.has(path) || SCIENT_ONLY_LOCALES.has(localeOf(path))) continue;
-    const oursBlob = blob("HEAD", path);
-    if (oursBlob === undefined || oursBlob !== blob(mergeBase, path)) continue;
-    // Edited since the merge: the person's version stands.
-    if (git(["diff", "--quiet", "--", path]).status !== 0) {
-      skipped.push(path);
-      continue;
-    }
+    const ours = blob("HEAD", path);
+    if (ours === undefined || ours !== blob(mergeBase, path)) continue;
     if (status === "D") {
-      required(["checkout", "HEAD", "--", path]);
-      restored.push(path);
-      log(
-        `### ${path}\n\nThe incoming side deleted this catalog; kept ours (${labels.ours}). ` +
-          "Delete it if Scient no longer ships this locale.\n\n",
+      deletedWhole.push(path);
+      entries.push(
+        `### ${path}\n\nT3 deleted or renamed this catalog and Scient's matched the base, so the ` +
+          "merge deletes it. Restore it from HEAD if Scient still ships this locale under this name.\n",
       );
       continue;
     }
     if (status !== "M") continue;
+    let dropped: string[];
     try {
-      const show = (revision: string) => required(["show", `${revision}:${path}`]);
-      const oursText = show("HEAD");
-      const incomingText = show("MERGE_HEAD");
-      const ours = parseCatalog(oursText, `${labels.ours}:${path}`);
-      const incoming = parseCatalog(incomingText, `${labels.incoming}:${path}`);
-      const merge = mergeCatalogs({
-        base: ours,
-        ours,
-        incoming,
-        terms: readTerms()[localeOf(path)] ?? [],
-      });
-      const text = sameCatalog(merge.catalog, incoming)
-        ? incomingText
-        : formatCatalog(merge.catalog);
-      if (text !== NodeFS.readFileSync(NodePath.join(worktree, path), "utf8")) {
-        NodeFS.writeFileSync(NodePath.join(worktree, path), text);
-        required(["add", "--", path]);
-        reconciled.push(path);
-      }
-      if (merge.keptDeletions.incoming > 0 || merge.termWarnings.length > 0) {
-        log(
-          logEntry(
-            path,
-            labels,
-            merge,
-            "Ours matched the base, so Git took the incoming catalog whole; reconciled after the merge.",
-          ),
+      const scient = parseCatalog(required(["show", `HEAD:${path}`]), `HEAD:${path}`);
+      const incoming = parseCatalog(required(["show", `MERGE_HEAD:${path}`]), `MERGE_HEAD:${path}`);
+      dropped = Object.keys(scient).filter((key) => !Object.hasOwn(incoming, key));
+      if (dropped.length > 0) {
+        entries.push(
+          [
+            `### ${path}`,
+            "",
+            `Scient's catalog matched the base, so Git took T3's whole: it drops ${dropped.length} ` +
+              "key(s) the driver would have kept for `i18n:generate` to judge. Put back any the " +
+              "composed source still uses:",
+            ...dropped.map((key) => `- \`${key}\`: ${JSON.stringify(scient[key])}`),
+            "",
+          ].join("\n"),
         );
       }
     } catch {
-      skipped.push(path);
+      continue; // An unreadable side: the invalid check or Git's conflict reports it.
     }
+    if (dropped.length > 0) takenWhole.push({ path, dropped });
   }
-  return { reconciled, restored, skipped };
+  if (entries.length > 0) NodeFS.appendFileSync(logPath(worktree), `${entries.join("\n")}\n`);
+  return { invalid, takenWhole, deletedWhole };
 }
 
 /** Values in the committed catalogs that use wording Scient's terms replace. */

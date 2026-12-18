@@ -635,20 +635,50 @@ describe("replaced T3 areas and translation catalogs", () => {
     expect(driverConfigured(worktree)).toBe(false);
   });
 
-  it("keeps translations of catalogs Git took whole from T3 until regeneration", () => {
+  it("reports catalogs Git took whole from T3 and leaves them as Git merged them", () => {
     const f = divergedFixture();
     const worktree = NodePath.join(f.directory, "candidate");
     const result = startIn(f, worktree);
-    expect(result.catalogs).toEqual({ reconciled: [FRENCH], restored: [SWEDISH], skipped: [] });
-    expect(JSON.parse(read(worktree, FRENCH))).toEqual({ x: "Renommer (T3)", gone: "Aperçu" });
-    expect(read(worktree, SWEDISH)).toBe('{\n  "x": "Byt namn"\n}\n');
-    expect(f.run(worktree, "diff", "--name-only")).toBe("");
-    expect(f.run(worktree, "diff", "--cached", "--name-only", "--", FRENCH, SWEDISH)).toBe(FRENCH);
+    expect(result.catalogs).toEqual({
+      invalid: [],
+      takenWhole: [{ path: FRENCH, dropped: ["gone"] }],
+      deletedWhole: [SWEDISH],
+    });
+    expect(read(worktree, FRENCH)).toBe('{\n  "x": "Renommer (T3)"\n}\n');
+    expect(NodeFS.existsSync(NodePath.join(worktree, SWEDISH))).toBe(false);
     const log = NodeFS.readFileSync(result.catalogMergeLog, "utf8");
-    expect(log).toContain(
-      `### ${FRENCH}\n\nOurs matched the base, so Git took the incoming catalog whole`,
+    expect(log).toContain('- `gone`: "Aperçu"');
+    expect(log).toContain(`### ${SWEDISH}\n\nT3 deleted or renamed this catalog`);
+  });
+
+  it("fails start with a non-zero exit when a staged catalog is not a JSON object", () => {
+    const f = divergedFixture();
+    f.git("switch", "-q", "official");
+    f.git("reset", "-q", "--hard", f.target);
+    f.write(FRENCH, '{\n<<<<<<< broken\n  "x": "Renommer (T3)"\n}\n');
+    const broken = f.commit("T3 commits a broken catalog");
+    f.git("update-ref", "refs/remotes/upstream/main", broken);
+    f.git("switch", "-q", "main");
+    const worktree = NodePath.join(f.directory, "broken");
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [
+        NodePath.join(import.meta.dirname, "scient-alignment.mjs"),
+        "start",
+        "--base",
+        f.base,
+        "--target",
+        broken,
+        "--worktree",
+        worktree,
+        "--branch",
+        "codex/broken",
+      ],
+      { cwd: f.root, encoding: "utf8" },
     );
-    expect(log).toContain(`### ${SWEDISH}\n\nThe incoming side deleted this catalog; kept ours`);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(`not a JSON object; resolve it: ${FRENCH}`);
+    expect(result.stdout).toContain("needs-resolution; 0 unmerged paths");
   });
 
   it("leaves ordinary rebases in a linked worktree to Git's own conflicts", () => {
@@ -690,6 +720,61 @@ describe("replaced T3 areas and translation catalogs", () => {
       "node scripts/merge-i18n-catalogs.ts driver %O %A %B %P %X %Y",
     );
     expectGitConflicts();
+  });
+
+  /** `start`, then the merge and the alignment record committed, as `extend` expects. */
+  function committedAlignment(f) {
+    const worktree = NodePath.join(f.directory, "candidate");
+    startIn(f, worktree);
+    const merge = f.commit("Merge T3", worktree);
+    f.write(
+      "upstream-state.json",
+      JSON.stringify({
+        updateMode: "thin-fork-merge",
+        integrationBase: f.target,
+        lastRefreshBranch: "codex/t",
+        lastRefreshMerge: merge,
+      }),
+      worktree,
+    );
+    f.commit("Record the alignment", worktree);
+    /** A new official commit with `files` written, published as upstream/main. */
+    const officialCommit = (files) => {
+      f.git("switch", "-q", "official");
+      for (const [file, text] of Object.entries(files)) f.write(file, text);
+      const next = f.commit("fix(web): more");
+      f.git("update-ref", "refs/remotes/upstream/main", next);
+      f.git("switch", "-q", "main");
+      return next;
+    };
+    return { worktree, officialCommit };
+  }
+
+  it("refuses to extend over untracked or ignored files where T3 writes", () => {
+    const f = divergedFixture();
+    const { worktree, officialCommit } = committedAlignment(f);
+    const next = officialCommit({ "notes/local.txt": "T3\n", "tools/run.sh": "echo T3\n" });
+    const exclude = f.run(
+      worktree,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "info/exclude",
+    );
+    NodeFS.mkdirSync(NodePath.dirname(exclude), { recursive: true });
+    NodeFS.appendFileSync(exclude, "notes/\n");
+    f.write("notes/local.txt", "mine, ignored\n", worktree);
+    f.write("tools", "mine, untracked\n", worktree);
+    expect(() => extendAlignment(next, { cwd: worktree })).toThrow(
+      /Move them away, then retry:\n {2}notes\/local\.txt\n {2}tools$/u,
+    );
+    expect(read(worktree, "notes/local.txt")).toBe("mine, ignored\n");
+    expect(read(worktree, "tools")).toBe("mine, untracked\n");
+    expect(
+      NodeChildProcess.spawnSync("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"], {
+        cwd: worktree,
+      }).status,
+    ).toBe(1);
   });
 
   it("extends a committed alignment with the driver for that merge only", () => {
@@ -784,7 +869,7 @@ describe("replaced T3 areas and translation catalogs", () => {
     const { keptDeleted, kept } = resolveReplaced({ cwd: f.root });
     expect(keptDeleted).toEqual([]);
     expect(kept).toEqual([
-      { path: PDF, reason: "edited during conflict resolution" },
+      { path: PDF, reason: "edited in the working copy during conflict resolution" },
       { path: PDF_LAYOUT, reason: "edited in the working copy" },
     ]);
     expect(read(f.root, PDF)).toBe("export const viewer = 2; // ported by hand\n");
@@ -794,7 +879,33 @@ describe("replaced T3 areas and translation catalogs", () => {
     f.git("add", "--", PDF_LAYOUT);
     expect(resolveReplaced({ cwd: f.root }).kept).toContainEqual({
       path: PDF_LAYOUT,
-      reason: "staged content differs from the incoming side",
+      reason: "staged differently from the incoming side",
     });
+  });
+
+  it("never removes a replaced file whose type or mode differs from T3's", () => {
+    const f = divergedFixture();
+    NodeChildProcess.spawnSync("git", ["merge", "--no-ff", "--no-commit", f.target], {
+      cwd: f.root,
+    });
+    // A symlink to T3's exact content, and an executable bit, in the working copy.
+    const same = NodePath.join(f.directory, "same.ts");
+    NodeFS.writeFileSync(same, "export const viewer = 2;\n");
+    NodeFS.rmSync(NodePath.join(f.root, PDF));
+    NodeFS.symlinkSync(same, NodePath.join(f.root, PDF));
+    NodeFS.chmodSync(NodePath.join(f.root, PDF_LAYOUT), 0o755);
+    expect(resolveReplaced({ cwd: f.root }).kept).toEqual([
+      { path: PDF, reason: "not a regular file in the working copy during conflict resolution" },
+      { path: PDF_LAYOUT, reason: "file mode changed in the working copy" },
+    ]);
+    expect(NodeFS.lstatSync(NodePath.join(f.root, PDF)).isSymbolicLink()).toBe(true);
+    // The executable bit staged instead.
+    NodeFS.chmodSync(NodePath.join(f.root, PDF_LAYOUT), 0o644);
+    f.git("update-index", "--chmod=+x", "--", PDF_LAYOUT);
+    expect(resolveReplaced({ cwd: f.root }).kept).toContainEqual({
+      path: PDF_LAYOUT,
+      reason: "staged differently from the incoming side",
+    });
+    expect(read(f.root, PDF_LAYOUT)).toBe("export const layout = 1;\n");
   });
 });
