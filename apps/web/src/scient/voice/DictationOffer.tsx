@@ -1,21 +1,26 @@
 // SCIENT-OWNED: until a dictation destination is chosen, a ChatGPT sign-in makes the first mic press
 // ask where to dictate, beside the mic; so does a press whose saved ChatGPT or engine cannot run.
-// Nothing leaves this computer until ChatGPT is chosen.
+// Nothing leaves this computer until ChatGPT is chosen. The editor that asked can close the offer.
 import { useGT } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle } from "../../components/ui/popover";
 
-/** "settings" leads to the other engines in Transcription settings. */
-export type DictationOfferChoice = "chatgpt" | "local" | "settings";
+/**
+ * "sign-in" leads to ChatGPT's sign-in, "repair" to the ChatGPT connection pinned in Transcription
+ * settings, and "settings" to the other engines there.
+ */
+export type DictationOfferChoice = "chatgpt" | "sign-in" | "repair" | "local" | "settings";
 
-/** ChatGPT is offered ready to dictate, or as its sign-in, or not at all. */
-export type DictationOfferChatGpt = "ready" | "sign-in" | null;
+/** ChatGPT is offered ready to dictate, as its sign-in, as its gone connection, or not at all. */
+export type DictationOfferChatGpt = "ready" | "sign-in" | "repair" | null;
 
 type PendingOffer = {
   readonly anchor: Element | null;
   readonly chatGpt: DictationOfferChatGpt;
+  /** Closes the offer when the editor that asked no longer can take the choice. */
+  readonly signal: AbortSignal;
   readonly settle: (choice: DictationOfferChoice | null) => void;
 };
 
@@ -54,23 +59,33 @@ export function canOfferDictation(): boolean {
   return mountedOffers > 0 && typeof document !== "undefined";
 }
 
-/** Asks where to dictate. Resolves null when dismissed, or at once when no offer can show. */
+/**
+ * Asks where to dictate. Resolves null when dismissed or aborted, or at once when no offer can show.
+ */
 export function requestDictationOffer(
-  chatGpt: DictationOfferChatGpt = "ready",
+  chatGpt: DictationOfferChatGpt,
+  signal: AbortSignal,
 ): Promise<DictationOfferChoice | null> {
-  if (!canOfferDictation()) return Promise.resolve(null);
+  if (!canOfferDictation() || signal.aborted) return Promise.resolve(null);
   pending?.settle(null);
   return new Promise((resolve) => {
-    const offer: PendingOffer = {
-      anchor: anchorForPress(),
-      chatGpt,
-      settle: (choice) => {
-        if (pending === offer) publish(null);
-        resolve(choice);
-      },
+    let settled = false;
+    const settle = (choice: DictationOfferChoice | null) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", dismiss);
+      if (pending?.signal === signal) publish(null);
+      resolve(choice);
     };
-    publish(offer);
+    const dismiss = () => settle(null);
+    signal.addEventListener("abort", dismiss);
+    publish({ anchor: anchorForPress(), chatGpt, signal, settle });
   });
+}
+
+/** Shows what ChatGPT offers now, while the offer `signal` opened is still open. */
+export function refreshDictationOffer(chatGpt: DictationOfferChatGpt, signal: AbortSignal): void {
+  if (pending?.signal === signal && pending.chatGpt !== chatGpt) publish({ ...pending, chatGpt });
 }
 
 const subscribe = (listener: () => void) => {
@@ -109,8 +124,12 @@ export function DictationOffer() {
               ChatGPT
             </Button>
           ) : offer?.chatGpt === "sign-in" ? (
-            <Button size="sm" variant="outline" onClick={() => offer.settle("chatgpt")}>
+            <Button size="sm" variant="outline" onClick={() => offer.settle("sign-in")}>
               {gt`Sign in to ChatGPT`}
+            </Button>
+          ) : offer?.chatGpt === "repair" ? (
+            <Button size="sm" variant="outline" onClick={() => offer.settle("repair")}>
+              {gt`ChatGPT connection`}
             </Button>
           ) : null}
           <Button

@@ -44,6 +44,7 @@ import { isScientDictationDestination } from "../scient/voice/dictationDestinati
 import {
   canOfferDictation,
   type DictationOfferChatGpt,
+  refreshDictationOffer,
   requestDictationOffer,
 } from "../scient/voice/DictationOffer";
 import {
@@ -51,7 +52,10 @@ import {
   subscribeDictationRecoveries,
 } from "../scient/voice/dictationRecovery";
 import { markDictationModelChosen } from "../scient/voice/dictationSettingsMigration";
-import { scientDictationRuns } from "../scient/voice/scientDictationPlatform";
+import {
+  refreshDictationEngines,
+  scientDictationRuns,
+} from "../scient/voice/scientDictationPlatform";
 import {
   useScientDictationContext,
   useScientDictationSupported,
@@ -203,13 +207,17 @@ export function useVoiceTranscriptionDestination() {
   const scientSupported = useScientDictationSupported(environmentId);
   // Until a destination is chosen, a ChatGPT sign-in is offered beside this computer.
   const primaryDictates = useScientDictationSupported(primaryEnvironmentId);
-  const primaryChatGpt = useScientDictationContext(primaryEnvironmentId).chatGptInstanceId;
+  const primaryContext = useScientDictationContext(primaryEnvironmentId);
+  const primaryChatGpt = primaryContext.chatGptInstanceId;
   const offerChatGpt = hydrated && choice === null && primaryDictates && primaryChatGpt !== null;
-  const reofferChatGpt: DictationOfferChatGpt = primaryDictates
-    ? primaryChatGpt !== null
+  // A sign-in still being checked is offered as ready: it is resolved when the first piece is sent.
+  const chatGptOffer: DictationOfferChatGpt = !primaryDictates
+    ? null
+    : primaryChatGpt !== null || primaryContext.chatGptWait === "pending"
       ? "ready"
-      : "sign-in"
-    : null;
+      : primaryContext.chatGptWait === "pin-missing"
+        ? "repair"
+        : "sign-in";
   const supported = scient
     ? scientSupported
     : environment?.serverConfig?.environment.capabilities[
@@ -226,12 +234,12 @@ export function useVoiceTranscriptionDestination() {
       ? { chatGptOfferEnvironmentId: primaryEnvironmentId }
       : {}),
     ...(scient ? { scient } : {}),
+    ...(chatGptOffer ? { chatGptOffer } : {}),
     // A saved ChatGPT or engine that cannot run asks again, offering what can.
     ...(scient && primaryEnvironmentId
       ? {
           reoffer: {
             environmentId: primaryEnvironmentId,
-            chatGpt: reofferChatGpt,
             localEnvironmentId:
               primaryIsClientHost && primaryTranscribes ? primaryEnvironmentId : null,
           },
@@ -375,12 +383,24 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     latestSetupRef.current = setup;
   });
   const mountedRef = useRef(false);
+  // SCIENT-FORK:START — the offer this editor opened, closed once it can no longer take the choice.
+  const offerRef = useRef<AbortController | null>(null);
+  const closeOffer = () => {
+    offerRef.current?.abort();
+    offerRef.current = null;
+  };
+  // Counts choices made in the offer: each records as a press of its own.
+  const offerChoicesRef = useRef(0);
+  // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate setup requests when their transcription destination changes or the editor unmounts
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       startRequestRef.current += 1;
+      // SCIENT-FORK:START
+      closeOffer();
+      // SCIENT-FORK:END
     };
   }, [destinationSession]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
@@ -450,6 +470,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (previous === input.ownerKey && !input.disabled) return;
     previousOwnerRef.current = input.ownerKey;
     startRequestRef.current += 1;
+    // SCIENT-FORK:START
+    closeOffer();
+    // SCIENT-FORK:END
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
     else if (session?.ownerKey === input.ownerKey) session.cancel();
   }, [input.ownerKey, input.disabled, session]);
@@ -679,40 +702,66 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     },
   );
 
-  // SCIENT-FORK:START — asks where to dictate, beside the mic, and records there once chosen.
+  // SCIENT-FORK:START — asks where to dictate, beside the mic, and records there once chosen. The
+  // press ends once the offer shows, so a choice records as a press of its own: releasing a held
+  // shortcut meanwhile does not stop it.
   const askWhereToDictate = useStableCallback(
-    async (offer: {
+    (offer: {
       readonly environmentId: EnvironmentId;
-      readonly chatGpt: DictationOfferChatGpt;
       readonly localEnvironmentId: EnvironmentId | null;
     }) => {
+      closeOffer();
+      const controller = new AbortController();
+      offerRef.current = controller;
       const owner = latestRef.current.input.ownerKey;
-      const offered = await requestDictationOffer(offer.chatGpt);
-      if (!offered || latestRef.current.input.ownerKey !== owner) return;
-      const localEnvironmentId = offer.localEnvironmentId;
-      if (offered === "chatgpt" && offer.chatGpt !== "ready") {
-        await navigate({ to: "/settings/providers" });
-        return;
-      }
-      if (offered === "settings" || (offered === "local" && !localEnvironmentId)) {
-        await navigate({ to: "/settings/transcription", hash: "voice-transcription-destination" });
-        return;
-      }
-      dropGrantedPress();
-      await new Promise<void>((settle) => {
-        const press = { owner, settle };
-        grantedPressRef.current = press;
-        window.setTimeout(() => {
-          if (grantedPressRef.current === press) dropGrantedPress();
-        }, GRANT_RESUME_WINDOW_MS);
-        chooseAudioDestination(
-          offered === "chatgpt" || !localEnvironmentId
-            ? { kind: "chatgpt", environmentId: offer.environmentId }
-            : { kind: "environment", environmentId: localEnvironmentId },
-        );
-      });
+      const request = ++startRequestRef.current;
+      void requestDictationOffer(destination.chatGptOffer ?? null, controller.signal).then(
+        (offered) => {
+          if (offerRef.current === controller) offerRef.current = null;
+          if (
+            !offered ||
+            controller.signal.aborted ||
+            request !== startRequestRef.current ||
+            !mountedRef.current ||
+            latestRef.current.input.ownerKey !== owner
+          )
+            return;
+          const localEnvironmentId = offer.localEnvironmentId;
+          if (offered === "sign-in") return void navigate({ to: "/settings/providers" });
+          if (offered === "repair")
+            return void navigate({ to: "/settings/transcription", hash: "voice-cloud" });
+          if (offered === "settings" || (offered === "local" && !localEnvironmentId))
+            return void navigate({
+              to: "/settings/transcription",
+              hash: "voice-transcription-destination",
+            });
+          offerChoicesRef.current += 1;
+          dropGrantedPress();
+          const press = { owner, settle: () => {} };
+          grantedPressRef.current = press;
+          window.setTimeout(() => {
+            if (grantedPressRef.current === press) dropGrantedPress();
+          }, GRANT_RESUME_WINDOW_MS);
+          chooseAudioDestination(
+            offered === "chatgpt" || !localEnvironmentId
+              ? { kind: "chatgpt", environmentId: offer.environmentId }
+              : { kind: "environment", environmentId: localEnvironmentId },
+          );
+        },
+      );
     },
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an open offer shows what ChatGPT offers once its sign-in is known
+  useEffect(() => {
+    if (offerRef.current)
+      refreshDictationOffer(destination.chatGptOffer ?? null, offerRef.current.signal);
+  }, [destination.chatGptOffer]);
+  // An engine's readiness is listed in the background, so a press never waits for it.
+  const engineEnvironmentId = scient?.kind === "engine" ? scient.environmentId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lists the chosen engine's environment before the first press
+  useEffect(() => {
+    if (engineEnvironmentId) void refreshDictationEngines(engineEnvironmentId);
+  }, [engineEnvironmentId, grantId]);
   // SCIENT-FORK:END
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
@@ -731,9 +780,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       // SCIENT-FORK:START — the first press with a ChatGPT sign-in asks where to dictate.
       const offerEnvironmentId = destination.chatGptOfferEnvironmentId;
       if (offerEnvironmentId) {
-        await askWhereToDictate({
+        askWhereToDictate({
           environmentId: offerEnvironmentId,
-          chatGpt: "ready",
           localEnvironmentId: destination.localDefaultEnvironmentId ?? null,
         });
         return;
@@ -782,14 +830,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (onDevice || cloudProvider || scient) {
       // A saved ChatGPT or engine that cannot run asks where to dictate instead of failing.
       const reoffer = destination.reoffer;
-      if (scient && reoffer && canOfferDictation()) {
-        const runs = await scientDictationRuns(scient, latestRef.current.scientContext);
-        if (request !== startRequestRef.current || latestRef.current.input.ownerKey !== owner)
-          return;
-        if (!runs) {
-          await askWhereToDictate(reoffer);
-          return;
-        }
+      if (
+        scient &&
+        reoffer &&
+        canOfferDictation() &&
+        !scientDictationRuns(scient, latestRef.current.scientContext)
+      ) {
+        askWhereToDictate(reoffer);
+        return;
       }
       // SCIENT-FORK:END
       await destinationSession.start(createTarget());
@@ -964,8 +1012,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     /** Controls this draft's recording later, even once the editor shows another draft. */
     bindRecording: useStableCallback(() => {
       const owner = latestRef.current.input.ownerKey;
+      // SCIENT-FORK:START — a choice made in the offer since then is a press of its own.
+      const offerChoices = offerChoicesRef.current;
+      // SCIENT-FORK:END
       // Read late: a first press that grants this machine gets its session a moment after binding.
       const bound = () => {
+        // SCIENT-FORK:START
+        if (offerChoicesRef.current !== offerChoices) return null;
+        // SCIENT-FORK:END
         dropGrantedPress(owner);
         const current = latestRef.current.session;
         const target = current?.getSnapshot().target;
@@ -980,6 +1034,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     }),
     cancel: useStableCallback(() => {
       dropGrantedPress();
+      // SCIENT-FORK:START
+      closeOffer();
+      // SCIENT-FORK:END
       if (!rawAudio) {
         startRequestRef.current += 1;
         setSetup(INITIAL_SETUP);

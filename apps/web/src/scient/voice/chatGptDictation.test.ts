@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   chatGptDictationUnavailableMessage,
+  chatGptDictationWait,
   makeDictationTranscriber,
   resolveChatGptConnection,
 } from "./chatGptDictation.ts";
@@ -62,6 +63,37 @@ const automaticInstance = (providers: readonly ServerProvider[]) => {
   const { ready, selected } = resolveChatGptConnection(providers);
   return ready ? (selected?.instanceId ?? null) : null;
 };
+
+describe("a ChatGPT sign-in that is not ready", () => {
+  const wait = (providers: readonly ServerProvider[] | undefined, pinned: string | null = null) => {
+    const pin = pinned === null ? null : ProviderInstanceId.make(pinned);
+    return chatGptDictationWait(providers, pin, resolveChatGptConnection(providers ?? [], pin));
+  };
+  const checking = (provider: ServerProvider): ServerProvider => ({
+    ...provider,
+    probePending: true,
+  });
+
+  it("is still being checked until its providers and their sign-ins are known", () => {
+    expect(wait(undefined)).toBe("pending");
+    expect(wait([checking(codex("codex", undefined))])).toBe("pending");
+    expect(wait([{ ...codex("codex", undefined), auth: { status: "unknown" } }])).toBe("pending");
+    const { connection: _accounts, ...unlisted } = scientAgent("agent", []);
+    expect(wait([unlisted])).toBe("pending");
+  });
+
+  it("is signed out once every sign-in is known, and ready needs no wait", () => {
+    expect(wait([])).toBeNull();
+    expect(wait([codex("codex", undefined), scientAgent("agent", [])])).toBeNull();
+    expect(wait([codex("codex", "chatgpt")])).toBeNull();
+  });
+
+  it("names a pinned connection that is gone, apart from one that is signed out", () => {
+    expect(wait([codex("codex", "chatgpt")], "removed")).toBe("pin-missing");
+    expect(wait([codex("codex", undefined)], "codex")).toBeNull();
+    expect(wait([checking(codex("codex", undefined))], "codex")).toBe("pending");
+  });
+});
 
 describe("automatic ChatGPT dictation", () => {
   it("picks the enabled Scient Agent signed in to ChatGPT", () => {

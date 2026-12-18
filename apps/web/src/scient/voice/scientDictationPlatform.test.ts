@@ -23,7 +23,11 @@ type CapturePrepare = (
 }>;
 
 const capture = vi.hoisted(() => ({ prepare: null as CapturePrepare | null }));
-const engine = vi.hoisted(() => ({ requests: 0, first: Promise.withResolvers<void>() }));
+const engine = vi.hoisted(() => ({
+  requests: 0,
+  first: Promise.withResolvers<void>(),
+  selections: [] as unknown[],
+}));
 
 vi.mock("../../speech/browserPcmCapture", () => ({
   createBrowserPcmCapture: (_input: unknown, prepare: CapturePrepare) => {
@@ -34,7 +38,8 @@ vi.mock("../../speech/browserPcmCapture", () => ({
 
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
-  runAtomCommand: async () => {
+  runAtomCommand: async (_registry: unknown, _command: unknown, target: { input?: unknown }) => {
+    engine.selections.push((target.input as { readonly selection?: unknown }).selection);
     engine.requests += 1;
     engine.first.resolve();
     return { _tag: "Success", value: { text: `piece${engine.requests}` } };
@@ -81,6 +86,43 @@ describe("long dictation", () => {
 
     await expect(streaming!.finish({ signal })).resolves.toBe("piece1 piece2");
     expect(engine.requests).toBe(2);
+  });
+});
+
+describe("a ChatGPT sign-in still being checked", () => {
+  it("records at once and sends the first piece to the sign-in once it is known", async () => {
+    let checks = 0;
+    createScientDictationPlatform({
+      destination: { kind: "chatgpt", environmentId: ENVIRONMENT },
+      hasAudioConsent: () => true,
+      getTranscriptionOptions: () => ({
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "en",
+      }),
+      // Still being checked when recording starts and at the piece's first try.
+      getContext: () =>
+        (checks += 1) <= 2
+          ? {
+              chatGptInstanceId: null,
+              chatGptUnavailableMessage: "Sign in",
+              chatGptWait: "pending",
+            }
+          : { chatGptInstanceId: CODEX, chatGptUnavailableMessage: "" },
+      getMicrophoneId: () => "",
+      onLevel: () => {},
+      onError: () => {},
+      getDraft: () => null,
+      keptReport: () => () => {},
+    });
+    const signal = new AbortController().signal;
+    const prepared = await capture.prepare!({ signal }, () => true, Promise.resolve());
+    engine.selections = [];
+
+    prepared.streaming!.feed(tone(1));
+
+    await expect(prepared.streaming!.finish({ signal })).resolves.toMatch(/^piece\d+$/u);
+    expect(engine.selections).toEqual([{ kind: "chatgpt", instanceId: CODEX }]);
+    expect(checks).toBe(3);
   });
 });
 

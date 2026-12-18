@@ -28,4 +28,6 @@ export type ScientDictationContext = {
   readonly chatGptInstanceId: ProviderInstanceId | null;
   /** Why ChatGPT cannot transcribe while `chatGptInstanceId` is null. */
   readonly chatGptUnavailableMessage: string;
+  /** While none is signed in: a sign-in still being checked, or a pinned connection that is gone. */
+  readonly chatGptWait?: "pending" | "pin-missing" | null;
 };

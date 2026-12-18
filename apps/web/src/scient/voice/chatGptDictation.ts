@@ -200,6 +200,32 @@ export function resolveChatGptConnection(
   };
 }
 
+/** Whether this provider's ChatGPT sign-in is still being checked. */
+function chatGptSignInUnknown(provider: ServerProvider): boolean {
+  if (provider.probePending === true) return true;
+  return provider.driver === "codex"
+    ? provider.auth.status === "unknown"
+    : provider.installed && scientAgentChatGptSignedIn(provider) === undefined;
+}
+
+/**
+ * Why no connection is ready yet: a sign-in still being checked (providers not listed yet count),
+ * or a connection pinned in Transcription settings that is gone.
+ */
+export function chatGptDictationWait(
+  providers: readonly ServerProvider[] | undefined,
+  pinned: ProviderInstanceId | null,
+  connection: ReturnType<typeof resolveChatGptConnection>,
+): "pending" | "pin-missing" | null {
+  if (connection.ready) return null;
+  if (providers === undefined) return "pending";
+  if (pinned && !connection.selected) return "pin-missing";
+  const unknown = connection.selected
+    ? chatGptSignInUnknown(connection.selected)
+    : connection.choices.some(chatGptSignInUnknown);
+  return unknown ? "pending" : null;
+}
+
 export interface ChatGptDictation {
   readonly connection: ReturnType<typeof resolveChatGptConnection>;
   readonly pinned: ProviderInstanceId | null;

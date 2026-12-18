@@ -15,6 +15,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import {
   type DictationInput,
+  type EnvironmentId,
   type SpeechTranscriptionOptions,
   VoiceTranscriptionLanguage,
 } from "@t3tools/contracts";
@@ -82,30 +83,53 @@ export function dictationSelection(
   });
 }
 
-/**
- * Whether a destination can dictate when the mic is pressed: ChatGPT needs a ready sign-in, and an
- * Accounts engine must still be listed with its key and upload consent. An engine list that cannot
- * be read leaves the press to record as before.
- */
-export async function scientDictationRuns(
-  destination: ScientDictationDestination,
-  context: ScientDictationContext | null,
-): Promise<boolean> {
-  if (destination.kind === "chatgpt") return Boolean(context?.chatGptInstanceId);
-  const result = await runAtomCommand(
+/** Each environment's Accounts engines, by id: whether it could dictate when last listed. */
+const listedEngines = new Map<EnvironmentId, ReadonlyMap<string, boolean>>();
+const listingEngines = new Map<EnvironmentId, Promise<void>>();
+
+/** Lists an environment's Accounts engines again, in the background: a press never waits for it. */
+export function refreshDictationEngines(environmentId: EnvironmentId): Promise<void> {
+  const running = listingEngines.get(environmentId);
+  if (running) return running;
+  const listing = runAtomCommand(
     appAtomRegistry,
     cloudDictationChoicesCommand,
-    { environmentId: destination.environmentId, input: undefined },
+    { environmentId, input: undefined },
     { reportFailure: false },
-  );
-  if (result._tag !== "Success") return true;
-  const engine = result.value.find((choice) => choice.id === destination.engineId);
-  return (
-    engine !== undefined &&
-    !engine.reconnect &&
-    !engine.needsModel &&
-    engine.uploadConsent !== false
-  );
+  )
+    .then((result) => {
+      if (result._tag !== "Success") return;
+      listedEngines.set(
+        environmentId,
+        new Map(
+          result.value.map((engine) => [
+            engine.id,
+            !engine.reconnect && !engine.needsModel && engine.uploadConsent !== false,
+          ]),
+        ),
+      );
+    })
+    .catch(() => undefined)
+    .finally(() => listingEngines.delete(environmentId));
+  listingEngines.set(environmentId, listing);
+  return listing;
+}
+
+/**
+ * Whether a destination can dictate when the mic is pressed, decided at once. ChatGPT needs a ready
+ * sign-in, or one still being checked, which is resolved when the first piece is sent. An Accounts
+ * engine must have been listed with its key and upload consent; until its environment's engines were
+ * read, the press records as before. Each check lists them again for the next press.
+ */
+export function scientDictationRuns(
+  destination: ScientDictationDestination,
+  context: ScientDictationContext | null,
+): boolean {
+  if (destination.kind === "chatgpt")
+    return Boolean(context?.chatGptInstanceId) || context?.chatGptWait === "pending";
+  void refreshDictationEngines(destination.environmentId);
+  const engines = listedEngines.get(destination.environmentId);
+  return engines === undefined || engines.get(destination.engineId) === true;
 }
 
 const runDictation: Parameters<typeof makeDictationTranscriber>[0] = (target, options) =>
@@ -192,20 +216,34 @@ export function createScientDictationPlatform(input: {
     const recording = recordings.get(signal) ?? `${STREAMED_RECORDING}${(count += 1)}`;
     const options = await input.getTranscriptionOptions(signal);
     throwIfVoiceTranscriptionAborted(signal);
-    const selection = dictationSelection(input.destination, input.getContext());
     const language = dictationRequestLanguage(options.speechLanguage);
     const applySpelling = options.applySpelling ?? ((text: string) => text);
-    const transcriber = makeDictationTranscriber(
-      runDictation,
-      input.destination.environmentId,
-      selection,
-    );
+    // A ChatGPT sign-in still being checked is chosen when the first piece is sent; until then a
+    // piece fails in a way that is tried again.
+    const transcriberFor = (context: ScientDictationContext | null) => {
+      if (!context?.chatGptInstanceId && context?.chatGptWait === "pending")
+        throw new VoiceTranscriptionError({
+          code: "transcription-failed",
+          message: context.chatGptUnavailableMessage,
+        });
+      return makeDictationTranscriber(
+        runDictation,
+        input.destination.environmentId,
+        dictationSelection(input.destination, context),
+      );
+    };
+    const starting = input.getContext();
+    let transcriber =
+      input.destination.kind === "chatgpt" && starting?.chatGptWait === "pending"
+        ? null
+        : transcriberFor(starting);
     const transcribePiece = async (samples: Float32Array, pieceSignal: AbortSignal) => {
       if (!input.hasAudioConsent())
         throw new VoiceTranscriptionError({
           code: "cancelled",
           ...translatableMessage(msg("Voice transcription was cancelled.")),
         });
+      transcriber ??= transcriberFor(input.getContext());
       const clip = encodeWavClip([samples], CAPTURE_SAMPLE_RATE_HZ);
       const result = await transcriber.transcribe(
         {

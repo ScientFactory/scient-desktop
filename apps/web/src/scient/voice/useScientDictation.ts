@@ -4,7 +4,11 @@ import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
-import { chatGptDictationUnavailableMessage, resolveChatGptConnection } from "./chatGptDictation";
+import {
+  chatGptDictationUnavailableMessage,
+  chatGptDictationWait,
+  resolveChatGptConnection,
+} from "./chatGptDictation";
 import type { ScientDictationContext } from "./dictationDestination";
 
 /** True when the environment can run Scient dictation (`voice.dictate`). */
@@ -27,5 +31,6 @@ export function useScientDictationContext(
   return {
     chatGptInstanceId: connection.ready ? (connection.selected?.instanceId ?? null) : null,
     chatGptUnavailableMessage: chatGptDictationUnavailableMessage(providers),
+    chatGptWait: chatGptDictationWait(providers, pinned, connection),
   };
 }
