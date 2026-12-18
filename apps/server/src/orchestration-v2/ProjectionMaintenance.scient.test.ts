@@ -532,110 +532,184 @@ function branchShape(branch: string) {
 
 const forkedFromRun =
   "'$.forkedFrom.threadId' '$.forkedFrom.type' orchestration_v2_projection_threads";
+interface PurgeBranch {
+  /** How many UNION branches of T3's walk have this shape. A second one needs its own review. */
+  readonly branches: number;
+  readonly hooks: ReadonlyArray<string>;
+  readonly why: string;
+}
 // Each branch of T3's walk, with the Scient hooks that carry it to Scient forks and handoffs.
-const T3_PURGE_BRANCHES = {
+const T3_PURGE_BRANCHES: Record<"shown" | "candidate", Record<string, PurgeBranch>> = {
   shown: {
     [`seed: ${forkedFromRun}`]: {
+      branches: 1,
       hooks: ["scientLiveForkShownThreads"],
       why: "live Scient forks show their deleted sources",
     },
     "seed: orchestration_v2_projection_context_transfers orchestration_v2_projection_threads": {
+      branches: 1,
       hooks: ["scientShownSources"],
       why: "a merge-back names its source; the recursion adds what that source shows as a Scient fork",
     },
     [`step: ${forkedFromRun}`]: {
+      branches: 1,
       hooks: ["scientShownSources"],
       why: "a shown Scient fork shows its own sources",
     },
   },
   candidate: {
-    "seed: the deleted thread": { hooks: [], why: "the deleted thread itself" },
+    "seed: the deleted thread": { branches: 1, hooks: [], why: "the deleted thread itself" },
     [`step: ${forkedFromRun}`]: {
+      branches: 1,
       hooks: ["scientCandidateSources"],
       why: "deleting a Scient fork can release the sources it showed",
     },
   },
-} as const;
+};
 // Scient-only roots with no T3 branch to follow.
 const SCIENT_ONLY_HOOKS = { shown: ["scientHandoffShownThreads"], candidate: [] } as const;
 
-it.effect("every seed and release branch of T3's purge has its Scient counterpart", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-    const now = yield* DateTime.now;
-    const thread = makeThread(ThreadId.make("thread:purge-branches"), now);
-    yield* writeThread(thread, now);
-    yield* deleteThread(thread, now);
-    const statements: Array<string> = [];
-    yield* maintenance.purgeDeletedThread(thread.id).pipe(
-      Effect.provideService(Statement.CurrentTransformer, (statement) => {
-        statements.push(statement.compile()[0]);
-        return Effect.succeed(statement);
-      }),
-    );
-    const graph = statements.find((statement) => statement.includes("shown(thread_id) AS ("));
-    assert.isDefined(graph, "purgeDeletedThread no longer reads T3's shown/candidate graph");
+const newBranchAdvice = (cte: "shown" | "candidate", shape: string) =>
+  `Scient forks show their sources through scient_fork_history and scient_fork_spans ` +
+  `(forkedFrom is null), and saved handoffs read threads by reference. If this branch ` +
+  `keeps or releases a thread because something shows it, add the Scient counterpart ` +
+  `to scient-fork/DeletedThreadPurge.ts and call it beside the other hooks in purgeGraph ` +
+  `(${cte === "shown" ? "seeds next to scientLiveForkShownThreads, recursive branches in scientShownSources" : "release branches in scientCandidateSources"}), ` +
+  `mirror it in scientBatchGraph, add the shape to the fork-chain test above, then ` +
+  `register "${shape}" in T3_PURGE_BRANCHES.${cte} with its hooks.`;
 
-    const hooks = {
-      scientLiveForkShownThreads: scientLiveForkShownThreads(sql),
-      scientHandoffShownThreads: scientHandoffShownThreads(sql),
-      scientShownSources: scientShownSources(sql),
-      scientCandidateSources: scientCandidateSources(sql),
-    };
-    const hookSql = Object.entries(hooks).map(
-      ([name, hook]) => [name, normalizeSql(hook.compile()[0])] as const,
-    );
-    const problems: Array<string> = [];
-    for (const cte of ["shown", "candidate"] as const) {
-      const body = normalizeSql(cteBody(graph!, cte));
-      const known: Record<string, { readonly hooks: ReadonlyArray<string>; readonly why: string }> =
-        T3_PURGE_BRANCHES[cte];
-      const required = new Set([
-        ...Object.values(known).flatMap((branch) => branch.hooks),
-        ...SCIENT_ONLY_HOOKS[cte],
-      ]);
-      let t3Body = body;
-      for (const [name, text] of hookSql) {
-        if (body.includes(text)) t3Body = t3Body.replace(text, " ");
-        else if (required.has(name)) {
-          problems.push(
-            `${name} (scient-fork/DeletedThreadPurge.ts) is missing from the purge's ${cte} CTE. ` +
-              `Restore it in purgeGraph in ProjectionMaintenance.ts, inside its SCIENT-FORK region: ` +
-              Object.entries(known)
-                .filter(([, branch]) => branch.hooks.includes(name))
-                .map(([shape, branch]) => `T3's "${shape}" needs it because ${branch.why}`)
-                .join("; ") || `${name} adds Scient-only roots`,
-          );
-        }
-      }
-      const branches = unionBranches(normalizeSql(t3Body)).map((branch) => ({
-        branch,
-        shape: branchShape(branch),
-      }));
-      for (const { branch, shape } of branches) {
-        if (shape in known) continue;
+/** Every way the purge graph's T3 branches differ from what the Scient hooks were built for. */
+function purgeBranchProblems(
+  graph: string,
+  hookSql: ReadonlyArray<readonly [name: string, sql: string]>,
+) {
+  const problems: Array<string> = [];
+  const statement = normalizeSql(graph);
+  for (const cte of ["shown", "candidate"] as const) {
+    const body = cteBody(statement, cte);
+    const known = T3_PURGE_BRANCHES[cte];
+    const required = new Set([
+      ...Object.values(known).flatMap((branch) => branch.hooks),
+      ...SCIENT_ONLY_HOOKS[cte],
+    ]);
+    let t3Body = body;
+    for (const [name, text] of hookSql) {
+      if (body.includes(text)) t3Body = t3Body.replace(text, " ");
+      else if (required.has(name)) {
         problems.push(
-          `T3's purge has a new ${cte} ${shape.startsWith("step") ? "recursive branch" : "seed"}:\n` +
-            `  ${branch}\n` +
-            `Scient forks show their sources through scient_fork_history and scient_fork_spans ` +
-            `(forkedFrom is null), and saved handoffs read threads by reference. If this branch ` +
-            `keeps or releases a thread because something shows it, add the Scient counterpart ` +
-            `to scient-fork/DeletedThreadPurge.ts and call it beside the other hooks in purgeGraph ` +
-            `(${cte === "shown" ? "seeds next to scientLiveForkShownThreads, recursive branches in scientShownSources" : "release branches in scientCandidateSources"}), ` +
-            `mirror it in scientBatchGraph, add the shape to the fork-chain test above, then ` +
-            `register "${shape}" in T3_PURGE_BRANCHES.${cte} with its hooks.`,
-        );
-      }
-      for (const shape of Object.keys(known)) {
-        if (branches.some((branch) => branch.shape === shape)) continue;
-        problems.push(
-          `T3's purge no longer has the ${cte} branch "${shape}". Find what replaced it, check ` +
-            `that its Scient counterpart (${known[shape]!.hooks.join(", ") || "none"}) still ` +
-            `matches, and update T3_PURGE_BRANCHES.${cte}.`,
+          `${name} (scient-fork/DeletedThreadPurge.ts) is missing from the purge's ${cte} CTE. ` +
+            `Restore it in purgeGraph in ProjectionMaintenance.ts, inside its SCIENT-FORK region: ` +
+            Object.entries(known)
+              .filter(([, branch]) => branch.hooks.includes(name))
+              .map(([shape, branch]) => `T3's "${shape}" needs it because ${branch.why}`)
+              .join("; ") || `${name} adds Scient-only roots`,
         );
       }
     }
-    assert.deepStrictEqual(problems, []);
+    const byShape = new Map<string, Array<string>>();
+    for (const branch of unionBranches(normalizeSql(t3Body))) {
+      const shape = branchShape(branch);
+      byShape.set(shape, [...(byShape.get(shape) ?? []), branch]);
+    }
+    for (const [shape, branches] of byShape) {
+      const kind = shape.startsWith("step") ? "recursive branch" : "seed";
+      const expected = known[shape];
+      if (expected === undefined) {
+        for (const branch of branches) {
+          problems.push(
+            `T3's purge has a new ${cte} ${kind}:\n  ${branch}\n` + newBranchAdvice(cte, shape),
+          );
+        }
+      } else if (branches.length > expected.branches) {
+        // Same tables and paths, different meaning: e.g. a second pending transfer type.
+        problems.push(
+          `T3's purge has ${branches.length} ${cte} branches shaped "${shape}" where Scient ` +
+            `reviewed ${expected.branches}:\n` +
+            branches.map((branch) => `  ${branch}`).join("\n") +
+            `\nIts hooks (${expected.hooks.join(", ") || "none"}) were built because ` +
+            `${expected.why}; a second branch with the same tables can mean something else. ` +
+            newBranchAdvice(cte, shape) +
+            ` Raise its branches count once each one has its counterpart.`,
+        );
+      }
+    }
+    for (const [shape, expected] of Object.entries(known)) {
+      const found = byShape.get(shape)?.length ?? 0;
+      if (found >= expected.branches) continue;
+      problems.push(
+        found === 0
+          ? `T3's purge no longer has the ${cte} branch "${shape}". Find what replaced it, check ` +
+              `that its Scient counterpart (${expected.hooks.join(", ") || "none"}) still ` +
+              `matches, and update T3_PURGE_BRANCHES.${cte}.`
+          : `T3's purge has ${found} ${cte} branches shaped "${shape}" where Scient reviewed ` +
+              `${expected.branches}. Find what was removed, check its Scient counterpart ` +
+              `(${expected.hooks.join(", ") || "none"}), and lower its branches count.`,
+      );
+    }
+  }
+  return problems;
+}
+
+const capturePurgeGraph = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const now = yield* DateTime.now;
+  const thread = makeThread(ThreadId.make("thread:purge-branches"), now);
+  yield* writeThread(thread, now);
+  yield* deleteThread(thread, now);
+  const statements: Array<string> = [];
+  yield* maintenance.purgeDeletedThread(thread.id).pipe(
+    Effect.provideService(Statement.CurrentTransformer, (statement) => {
+      statements.push(statement.compile()[0]);
+      return Effect.succeed(statement);
+    }),
+  );
+  const graph = statements.find((statement) => statement.includes("shown(thread_id) AS ("));
+  assert.isDefined(graph, "purgeDeletedThread no longer reads T3's shown/candidate graph");
+
+  const hooks = {
+    scientLiveForkShownThreads: scientLiveForkShownThreads(sql),
+    scientHandoffShownThreads: scientHandoffShownThreads(sql),
+    scientShownSources: scientShownSources(sql),
+    scientCandidateSources: scientCandidateSources(sql),
+  };
+  const hookSql = Object.entries(hooks).map(
+    ([name, hook]) => [name, normalizeSql(hook.compile()[0])] as const,
+  );
+  return { graph: graph!, hookSql };
+});
+
+it.effect("every seed and release branch of T3's purge has its Scient counterpart", () =>
+  Effect.gen(function* () {
+    const { graph, hookSql } = yield* capturePurgeGraph;
+    assert.deepStrictEqual(purgeBranchProblems(graph, hookSql), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a second T3 seed with a known shape still trips the branch check", () =>
+  Effect.gen(function* () {
+    const { graph, hookSql } = yield* capturePurgeGraph;
+    const mergeBack =
+      "WHERE transfer.type = 'merge_back' AND transfer.status = 'pending' " +
+      "AND target.deleted_at IS NULL";
+    const statement = normalizeSql(graph);
+    assert.include(statement, mergeBack);
+    // A pending provider handoff read like a merge-back: same tables, new meaning, no new hook.
+    const withHandoff = statement.replace(
+      mergeBack,
+      `${mergeBack} UNION SELECT transfer.source_thread_id ` +
+        "FROM orchestration_v2_projection_context_transfers AS transfer " +
+        "JOIN orchestration_v2_projection_threads AS target " +
+        "ON target.thread_id = transfer.target_thread_id " +
+        "WHERE transfer.type = 'provider_handoff' AND transfer.status = 'pending' " +
+        "AND target.deleted_at IS NULL",
+    );
+    const problems = purgeBranchProblems(withHandoff, hookSql);
+    assert.lengthOf(problems, 1);
+    assert.match(
+      problems[0]!,
+      /^T3's purge has 2 shown branches shaped "seed: orchestration_v2_projection_context_transfers orchestration_v2_projection_threads" where Scient reviewed 1:/u,
+    );
+    assert.include(problems[0]!, "'provider_handoff'");
   }).pipe(Effect.provide(layerTest)),
 );
