@@ -10382,6 +10382,7 @@
   "8178a60ae9696668": "Mettez à jour ce serveur pour envoyer des fichiers avec les réponses aux questions",
   "ed9c6eb7c5321dcf": "Joignez à nouveau le fichier interrompu ou retirez-le",
   "9c1fd8d1616cfe23": "Joignez à nouveau les fichiers interrompus ou retirez-les",
+  "22bc91fb3e0bfbf7": "Chargement des modèles",
   "2221248c726b52db": "Sélectionnez au moins un modèle.",
   "971b21465081ce11": "Envoi dès que prêt",
   "80391d61ed9e0839": "Reprendre le fil",
@@ -12448,6 +12449,7 @@
   "bf9c8cb14ae143ef": "Votre message a changé ou vous avez quitté ce fil, il n’a donc pas été envoyé.",
   "58d838478a049933": "Une réponse à une approbation est déjà en cours, votre message n’a donc pas été envoyé.",
   "1d68310f4882ee9a": "Une autre approbation est arrivée, votre message n’a donc pas été envoyé.",
+  "320c32081f89acf5": "Envoi pas encore possible",
   "553b48357ec73911": [
     [
       "count",
@@ -12621,6 +12623,7 @@
   "71ee8b6390cd3633": "Renvoyez quand ce sera prêt.",
   "6d933a30db34b594": "Annotation jointe au brouillon",
   "e6df81b10404ce9e": "L’envoi est indisponible pour le moment. Terminez l’action en cours, puis envoyez.",
+  "76c6556a71b526aa": "Chargement des paramètres",
   "02da35530eecabd3": "Envoi de votre message précédent en cours.",
   "3c5a55eb59f37122": "Renvoyez une fois qu’il a abouti ou échoué.",
   "13e193600720c760": "Discussion annexe non démarrée",

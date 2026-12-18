@@ -555,6 +555,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     ? sql`active.effect_type != 'provider-runtime.continue'`
                     : sql`1 = 1`
                 }
+                -- SCIENT-FORK:START rollback-prune-ordering
+                -- A rollback prune is file cleanup after the rewind committed. Each attempt rechecks
+                -- every owner under the thread lock, and it can defer indefinitely while a native
+                -- reader may hold its files, so a waiting prune must not hold back later turns.
+                AND active.effect_type != 'attachment.rollback-prune'
+                -- SCIENT-FORK:END rollback-prune-ordering
               )
             )
             AND (

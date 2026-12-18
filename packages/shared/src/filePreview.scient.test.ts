@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  filePreviewKind,
+  hostPreviewMimeTypeFromExtension,
   isWorkspaceBrowserPreviewPath,
   isWorkspacePdfPreviewPath,
   isWorkspacePreviewEntryPath,
+  officePreviewKind,
 } from "./filePreview.ts";
 
 describe("workspace file previews", () => {
@@ -30,4 +33,29 @@ describe("workspace file previews", () => {
       expect(isWorkspacePreviewEntryPath(path)).toBe(false);
     },
   );
+
+  // Shows, macro-enabled decks and templates share the .pptx package and open in its viewer.
+  it.each([
+    ["פרק 4א חדש.ppsm", "application/vnd.ms-powerpoint.slideshow.macroEnabled.12"],
+    ["deck.PPSX", "application/vnd.openxmlformats-officedocument.presentationml.slideshow"],
+    ["deck.pptm", "application/vnd.ms-powerpoint.presentation.macroEnabled.12"],
+    ["deck.potx", "application/vnd.openxmlformats-officedocument.presentationml.template"],
+    ["deck.potm", "application/vnd.ms-powerpoint.template.macroEnabled.12"],
+  ])("previews PowerPoint variant %s as a presentation", (name, mimeType) => {
+    expect(officePreviewKind({ name })).toBe("pptx");
+    expect(filePreviewKind({ name, mimeType })).toBe("pptx");
+    expect(filePreviewKind({ name, mimeType: "" })).toBe("pptx");
+    expect(filePreviewKind({ name, mimeType: "application/octet-stream" })).toBe("pptx");
+    expect(filePreviewKind({ name: "download", mimeType })).toBe("pptx");
+    expect(isWorkspacePreviewEntryPath(`slides/${name}`)).toBe(true);
+    const extension = name.slice(name.lastIndexOf("."));
+    expect(hostPreviewMimeTypeFromExtension(extension)?.toLowerCase()).toBe(mimeType.toLowerCase());
+  });
+
+  // Legacy binary decks need a converter the preview does not have.
+  it.each(["deck.ppt", "deck.pps"])("leaves legacy deck %s unsupported", (name) => {
+    expect(officePreviewKind({ name })).toBeNull();
+    expect(filePreviewKind({ name, mimeType: "" })).toBe("unsupported");
+    expect(isWorkspacePreviewEntryPath(name)).toBe(false);
+  });
 });

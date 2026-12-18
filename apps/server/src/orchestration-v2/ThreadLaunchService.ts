@@ -329,6 +329,21 @@ export class ThreadLaunchService extends Context.Service<
           Pick<OrchestrationV2ThreadLaunchInput, "commandId" | "reuseExistingThread" | "threadId">
         >,
     ) => Effect.Effect<ThreadLaunchWorkspaceStrategy, ThreadLaunchBaseRefRequiredError>;
+    // SCIENT-FORK:START — a delegated worktree child that would only fail to check out.
+    /**
+     * True when a worktree with this base would run at the project folder itself, as a plain
+     * folder with no repository or a repository with nothing to branch from does, and no
+     * `worktreeLayout.create` command makes the folder instead.
+     */
+    readonly worktreeHasNothingToCheckOut: (
+      input: Pick<OrchestrationV2ThreadLaunchInput, "projectId"> & {
+        readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy & {
+          readonly type: "worktree";
+          readonly baseRef: string;
+        };
+      },
+    ) => Effect.Effect<boolean>;
+    // SCIENT-FORK:END
     readonly retryPreparation: (
       input: ThreadLaunchPreparationInput,
     ) => Effect.Effect<
@@ -2076,6 +2091,23 @@ const make = Effect.gen(function* () {
       return yield* new ThreadLaunchBaseRefRequiredError();
     });
 
+  // SCIENT-FORK:START — a delegated worktree child that would only fail to check out.
+  const worktreeHasNothingToCheckOut: ThreadLaunchService["Service"]["worktreeHasNothingToCheckOut"] =
+    Effect.fn("ThreadLaunchService.worktreeHasNothingToCheckOut")(function* (input) {
+      const resolved = yield* resolveClientWorkspaceStrategy(input).pipe(
+        // With a base named, resolving never asks for one.
+        Effect.orElseSucceed(() => input.workspaceStrategy),
+      );
+      if (resolved.type === "worktree") return false;
+      // The project's layout command makes the folder, even in a repository with no commit yet.
+      return yield* taskFolders.plan({ projectId: input.projectId }).pipe(
+        Effect.map((plan) => plan === null || !plan.laysOutFolder),
+        // A plan that cannot be read is the launch's to report.
+        Effect.orElseSucceed(() => false),
+      );
+    });
+  // SCIENT-FORK:END
+
   const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =
     Effect.fn("ThreadLaunchService.childWorktreeRepositories")(function* (input) {
       const parentFolder =
@@ -2111,6 +2143,9 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:END
     childWorktreeRepositories,
     resolveClientWorkspaceStrategy,
+    // SCIENT-FORK:START — a delegated worktree child that would only fail to check out.
+    worktreeHasNothingToCheckOut,
+    // SCIENT-FORK:END
     retryPreparation,
     prepareRun,
   });

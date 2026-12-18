@@ -146,6 +146,9 @@ import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
   makeProviderFailure,
+  // SCIENT-FORK:START — the sign-in text shared with ACP auth_required failures.
+  PROVIDER_SIGN_IN_REQUIRED_MESSAGE,
+  // SCIENT-FORK:END
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -420,16 +423,26 @@ const RESUME_PROMPT = "Continue where you left off.";
 const START_GAVE_UP_MESSAGE =
   "Scient could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
-const startFailureMessage = (error: Error): string => {
+// SCIENT-FORK:START — replacing an unusable session failed while closing the previous one.
+const isProviderSessionReleaseError = Schema.is(ProviderSessionManager.ProviderSessionReleaseError);
+const SESSION_RELEASE_FAILED_MESSAGE =
+  "The provider's previous session could not be closed. Retry the turn; if it keeps failing, check the provider and server logs.";
+// SCIENT-FORK:END
+
+const startFailureMessage = (error: Error): string | undefined => {
   const nestedCause = "cause" in error ? error.cause : undefined;
-  return (
-    knownProviderFailureMessage(error) ??
-    (nestedCause instanceof Error
-      ? nestedCause.message
-      : typeof nestedCause === "string"
-        ? nestedCause
-        : error.message)
-  );
+  const known = knownProviderFailureMessage(error);
+  if (known !== undefined) return known;
+  // SCIENT-FORK:START — the open and release wrappers only name the internal session ID: an open
+  // failure gets the provider failure's curated fallback, a release failure its own next step.
+  if (isProviderAdapterOpenSessionError(nestedCause)) return undefined;
+  if (isProviderSessionReleaseError(nestedCause)) return SESSION_RELEASE_FAILED_MESSAGE;
+  // SCIENT-FORK:END
+  return nestedCause instanceof Error
+    ? nestedCause.message
+    : typeof nestedCause === "string"
+      ? nestedCause
+      : error.message;
 };
 
 export interface ProviderTurnStartServiceV2Shape {
@@ -1781,6 +1794,11 @@ export const layer: Layer.Layer<
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
             : {}),
+          // SCIENT-FORK:START — an adapter that needs sign-in says so, not which session failed.
+          ...(!workspaceMissing && requiresSignIn
+            ? { message: PROVIDER_SIGN_IN_REQUIRED_MESSAGE }
+            : {}),
+          // SCIENT-FORK:END
         });
         return;
       }
