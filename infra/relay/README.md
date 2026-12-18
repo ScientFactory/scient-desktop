@@ -201,3 +201,10 @@ See:
 - [T3 Connect setup](../../docs/operations/02_connect-setup.md) for Clerk keys, JWT templates, and sign-up restrictions.
 - [Relay Observability](../../docs/operations/05_relay-observability.md) for deployment tracing and diagnostics.
 - [T3 Connect architecture](../../docs/internals/06_t3-connect.md) for environment linking and trust boundaries.
+
+## Scient
+
+Scient Connect runs this relay with its own settings; see
+[Scient Connect operations](../../docs/operations/scient-connect.md). Scient's relay keeps its
+Alchemy state unsealed in Cloudflare, so the AWS KMS credentials and `ALCHEMY_STATE_ROLE_ARN`
+described above are not used yet ([why](../../docs/operations/scient-connect.md#not-yet-on)).
