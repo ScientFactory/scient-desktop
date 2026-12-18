@@ -36,7 +36,9 @@ ChatGPT connections it may use. That set is the one pinned, or the one ready
 then, or every connection automatic could pick at that moment; when providers
 are not listed yet, the first listing seen fixes it. Every piece and every Retry
 uses only that set, so a pin changed or a connection added later never receives
-the audio. While recording, its pieces wait for one of them to be signed in. An
+the audio. Each try asks again which connection in the set can take it, the same
+question the Retry button's check asks, so a try never goes to a connection that
+has since gone while another in the set is ready. While recording, its pieces wait for one of them to be signed in. An
 engine never waits on a ChatGPT check. Once the recording stops, a sign-in still
 unknown fails with "ChatGPT is still checking its sign-in", and a set with no
 usable connection fails as **Transcription failed** with **Retry** and **Sign
@@ -47,13 +49,16 @@ Providers without dropping it. Consent is checked again after every wait, just
 before a piece is sent, so withdrawing it while a piece waits sends nothing.
 
 Every editor that dictates keeps such a recording: the chat composer, the comment
-fields (citations, issues, pull request comments and reviews, diff comments),
-the test field in Transcription settings and preview annotations. A recording
-kept for a sign-in outlives its editor, so the test field, which goes away when
-Sign in leaves its page, still shows it in the indicator at the top of the
-window with **Retry** and **Sign in**. The preview guest has one button: while
-the sign-in is needed it opens Providers (its label stays "Open voice
-settings"), and once signed in it retries. The offer lists ChatGPT (its sign-in, in Providers, while
+fields (citations, issues, pull request comments, reviews and review replies,
+diff and file comments) and preview annotations, in the web app and on desktop.
+Sign in opens Settings over the thread, which keeps all of them mounted, so the
+recording waits in its editor. The composer's draft is stored, so its recording
+also outlives the composer, and **Retry** on the indicator at the top of the
+window lands it in that draft. The other editors keep nothing once they close,
+as in T3: closing one releases its recording, and the indicator never offers a
+Retry with no draft behind it. The preview guest has one button: while the
+sign-in is needed it opens Providers (its label stays "Open voice settings"),
+and once signed in it retries. The offer lists ChatGPT (its sign-in, in Providers, while
 it has none, or the **ChatGPT connection** setting when the one pinned there is
 gone), this computer, and the other engines in Transcription settings. It updates
 while open as the sign-in becomes known, and closes when its editor shows
