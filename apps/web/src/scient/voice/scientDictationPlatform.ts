@@ -16,6 +16,7 @@ import { translatableMessage } from "@t3tools/client-runtime/errors";
 import {
   type DictationInput,
   type EnvironmentId,
+  type ProviderInstanceId,
   type ServerProvider,
   type SpeechTranscriptionOptions,
   VoiceTranscriptionLanguage,
@@ -254,22 +255,18 @@ export function createScientDictationPlatform(input: {
       destination.kind === "chatgpt" &&
       !pressed?.chatGptInstanceId &&
       pressed?.chatGptWait === "pending";
-    let transcriber: VoiceJobTranscriber | null = waitsForSignIn
-      ? null
-      : makeDictationTranscriber(
-          runDictation,
-          destination.environmentId,
-          dictationSelection(destination, pressed),
-        );
+    // A destination that cannot run fails the press here, before anything is recorded.
+    const selection = waitsForSignIn ? null : dictationSelection(destination, pressed);
+    const engine =
+      selection?.kind === "cloud"
+        ? makeDictationTranscriber(runDictation, destination.environmentId, selection)
+        : null;
     let target: ChatGptDictationTarget | null =
       destination.kind !== "chatgpt"
         ? null
-        : waitsForSignIn
-          ? (pressed?.chatGptTarget ?? { eligible: null, active: null })
-          : {
-              eligible: pressed?.chatGptInstanceId ? [pressed.chatGptInstanceId] : [],
-              active: null,
-            };
+        : selection?.kind === "chatgpt"
+          ? { eligible: [selection.instanceId], active: null }
+          : (pressed?.chatGptTarget ?? { eligible: null, active: null });
     /** Where those connections stand; automatic's are fixed by the first listing it sees. */
     const readiness = (providers: readonly ServerProvider[] | undefined) => {
       if (target?.eligible === null && providers)
@@ -291,17 +288,27 @@ export function createScientDictationPlatform(input: {
       ended = true;
       ending.resolve();
     };
-    /** The engine to send a piece to; consent is checked again after every wait, before sending. */
+    /** One per ChatGPT connection a piece was sent to. */
+    const connections = new Map<ProviderInstanceId, VoiceJobTranscriber>();
+    /**
+     * The engine to send a piece to; consent is checked again after every wait, before sending.
+     * For ChatGPT, each try asks `readiness` again, the same question Retry's check asks, so it goes
+     * to whichever frozen connection can take it now.
+     */
     const transcriberNow = async (pieceSignal: AbortSignal): Promise<VoiceJobTranscriber> => {
       for (;;) {
         consented();
-        if (transcriber) return transcriber;
+        if (engine) return engine;
         const now = readiness(readEnvironmentProviders(destination.environmentId));
         if (now.kind === "ready") {
-          transcriber = makeDictationTranscriber(runDictation, destination.environmentId, {
-            kind: "chatgpt",
-            instanceId: now.instanceId,
-          });
+          const sending =
+            connections.get(now.instanceId) ??
+            makeDictationTranscriber(runDictation, destination.environmentId, {
+              kind: "chatgpt",
+              instanceId: now.instanceId,
+            });
+          connections.set(now.instanceId, sending);
+          return sending;
         } else if (now.kind === "signed-out") {
           throw new LastingDictationError({ message: now.message, reason: now.reason });
         } else if (ended) {

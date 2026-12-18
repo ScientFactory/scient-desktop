@@ -386,6 +386,33 @@ describe("what a press was for, frozen before anything is awaited", () => {
   });
 });
 
+describe("one connection decides readiness and the send", () => {
+  it("sends a Retry to the frozen connection that can take it now, not the one an earlier try used", async () => {
+    listed.providers = [codex("codex-a", "unknown"), codex("codex-b", "unknown")];
+    const dictation = await startDictation({ kind: "chatgpt", environmentId: ENVIRONMENT }, () =>
+      checking(["codex-a", "codex-b"], null),
+    );
+    // A signs in first and takes every try; each fails on the way.
+    listed.providers = [codex("codex-a", "authenticated"), codex("codex-b", "unknown")];
+    engine.refusal = new Error("The connection dropped.");
+    dictation.feed(1);
+    await expect(dictation.finish()).rejects.toBeDefined();
+    expect(engine.selections).toEqual([
+      { kind: "chatgpt", instanceId: "codex-a" },
+      { kind: "chatgpt", instanceId: "codex-a" },
+      { kind: "chatgpt", instanceId: "codex-a" },
+    ]);
+
+    // A is gone and B, frozen at the press too, is signed in.
+    listed.providers = [codex("codex-b", "authenticated")];
+    engine.refusal = null;
+    engine.selections = [];
+
+    await expect(dictation.retry()).resolves.toMatch(/^piece/);
+    expect(engine.selections).toEqual([{ kind: "chatgpt", instanceId: "codex-b" }]);
+  });
+});
+
 describe("one rule for a refusal that needs a sign-in", () => {
   it("offers a sign-in when the engine refuses a connection that was ready at the press", async () => {
     listed.providers = [codex("codex", "authenticated")];
