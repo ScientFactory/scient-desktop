@@ -787,14 +787,11 @@ describe("native V2 analytics", () => {
   );
   it("summarizes every Scient tool call of the turn, successes included", () => {
     const ledger = new ToolCallLedger();
-    const completedAt = DateTime.toEpochMillis(runEvent("completed").occurredAt);
-    const call = (at: number, tool: string, outcome: "ok" | "error") =>
-      ledger.record(threadId, { at, tool, outcome, durationMs: 200 });
-    call(completedAt - 3_000, "scient_theme_set", "error");
-    call(completedAt - 2_000, "scient_theme_set", "ok");
-    call(completedAt - 1_000, "scient_sources_list", "ok");
-    // A call after the terminal belongs to the next turn.
-    call(completedAt + 1, "scient_sources_list", "error");
+    const call = (tool: string, outcome: "ok" | "error") =>
+      ledger.record(threadId, { tool, outcome, durationMs: 200 });
+    call("scient_theme_set", "error");
+    call("scient_theme_set", "ok");
+    call("scient_sources_list", "ok");
     const mapper = createV2AnalyticsEventMapper(undefined, ledger);
     mapper.event(runEvent("running"));
     const output = mapper.event(runEvent("completed"));
@@ -808,8 +805,44 @@ describe("native V2 analytics", () => {
       toolCalls: [2, 1],
       toolFailures: [1, 0],
     });
-    expect(ledger.take(threadId, completedAt + 1)).toMatchObject([{ outcome: "error" }]);
+    // The next turn starts from nothing.
+    expect(ledger.take(threadId)).toBeUndefined();
     expect(JSON.stringify(output)).not.toContain("private");
+  });
+  it("leaves the working run's calls when a queued run in its thread is cancelled", () => {
+    const tools = new ToolCallLedger();
+    const browser = new BrowserToolCallLedger();
+    const endedAt = DateTime.toEpochMillis(runEvent("completed").occurredAt);
+    const mapper = createV2AnalyticsEventMapper(browser, tools);
+    mapper.event(runEvent("running"));
+    tools.record(threadId, { tool: "scient_compute_run", outcome: "ok", durationMs: 10 });
+    browser.record(threadId, {
+      at: endedAt - 1,
+      tool: "preview_act",
+      durationMs: 10,
+      failed: false,
+    });
+    // A message queued behind the working run, then cancelled before it ever started.
+    const queued = { ...run, id: RunId.make("private-queued"), status: "queued" as const };
+    mapper.event({
+      ...runEvent("running"),
+      type: "run.created",
+      payload: { ...queued, startedAt: null },
+    });
+    expect(
+      mapper.event({
+        ...runEvent("cancelled"),
+        payload: { ...queued, status: "cancelled", startedAt: null },
+      }),
+    ).toEqual([]);
+    const output = mapper.event(runEvent("completed"));
+    expect(output.find((entry) => entry.name === "mcp.turn.summary")?.properties).toMatchObject({
+      calls: 1,
+      tools: ["scient_compute_run"],
+    });
+    expect(output.find((entry) => entry.name === "browser.turn.summary")?.properties).toMatchObject(
+      { calls: 1 },
+    );
   });
   it("ignores restored terminals and workspace-preparation failures", () => {
     const mapper = createV2AnalyticsEventMapper();

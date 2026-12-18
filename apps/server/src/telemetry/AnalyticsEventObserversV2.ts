@@ -265,8 +265,13 @@ export function createV2AnalyticsEventMapper(
       if (!ENDED_STATUSES.has(run.status)) return observations;
       runMetadata.delete(key);
       remember(terminals, key, true);
-      const browser = browserCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt));
-      const tools = toolCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt)) ?? [];
+      // Only a run that started made the thread's calls: stopping a queued run must not take
+      // the calls of the run still working in the same thread.
+      const started = run.startedAt !== null;
+      const browser = started
+        ? browserCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt))
+        : undefined;
+      const tools = started ? toolCalls?.take(entry.threadId) : undefined;
       const correlation = runs.get(key);
       runs.delete(key);
       // A historical terminal is not evidence of an observed provider turn.
@@ -374,7 +379,7 @@ export function createV2AnalyticsEventMapper(
             ];
       // One summary per turn that called other agent tools: every call, successes included.
       const toolSummary: Observation[] =
-        tools.length === 0
+        tools === undefined || tools.calls === 0
           ? []
           : [
               {

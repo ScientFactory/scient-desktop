@@ -97,6 +97,7 @@ import {
 } from "../telemetry/ScientMcpAnalytics.ts";
 import { SCIENT_ACTION_TOOLS } from "../telemetry/ScientFeatureUsage.ts";
 import { toolAnswer } from "../telemetry/ToolAnswers.ts";
+import { ScientAnalyticsAvailability } from "../telemetry/ScientAnalytics.ts";
 import { toolCallOutcome, ToolCalls } from "../telemetry/ToolTurnAnalytics.ts";
 // SCIENT-FORK:END
 import {
@@ -1544,8 +1545,10 @@ const withToolAnalytics =
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
     // SCIENT-FORK: browser calls are counted per turn instead of recorded one by one.
     const browserCalls = yield* BrowserToolCalls;
-    // SCIENT-FORK: so are other tools' calls, so a success rate has a denominator.
+    // SCIENT-FORK: so are other tools' calls, so a success rate has a denominator. A host that
+    // collects nothing keeps no per-turn counts: nothing would ever take them.
     const toolCalls = yield* ToolCalls;
+    const collecting = yield* ScientAnalyticsAvailability;
     const failures = yield* ToolFailures.ToolFailures;
     const shellOf = (threadId: string) =>
       Option.isNone(threads)
@@ -1719,24 +1722,25 @@ const withToolAnalytics =
                     const invocation = Option.getOrUndefined(
                       yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
                     )?.thread;
-                    // SCIENT-FORK: each browser call's tool, time, outcome and site, per turn.
-                    if (isBrowserTool(tool) && invocation !== undefined)
-                      recordBrowserCall(browserCalls, invocation.threadId, {
-                        tool,
-                        args: payload,
-                        result: analyticsResult,
-                        failure,
-                        startedAt,
-                        endedAt,
-                      });
-                    // SCIENT-FORK:START — every other call's outcome and time, counted per turn.
-                    else if (invocation !== undefined)
-                      toolCalls.record(invocation.threadId, {
-                        at: endedAt,
-                        tool,
-                        outcome: toolCallOutcome(scientToolOutcome(analyticsResult, failure)),
-                        durationMs: endedAt - startedAt,
-                      });
+                    // SCIENT-FORK:START — each call's outcome and time, counted per turn: the
+                    // browser's with its site, every other tool's for its success rate.
+                    if (collecting.available && invocation !== undefined) {
+                      if (isBrowserTool(tool))
+                        recordBrowserCall(browserCalls, invocation.threadId, {
+                          tool,
+                          args: payload,
+                          result: analyticsResult,
+                          failure,
+                          startedAt,
+                          endedAt,
+                        });
+                      else
+                        toolCalls.record(invocation.threadId, {
+                          tool,
+                          outcome: toolCallOutcome(scientToolOutcome(analyticsResult, failure)),
+                          durationMs: endedAt - startedAt,
+                        });
+                    }
                     // SCIENT-FORK:END
                     yield* record(
                       options.tool.name,

@@ -1,17 +1,25 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ToolCallLedger, toolCallOutcome, toolTurnSummary } from "./ToolTurnAnalytics.ts";
+import {
+  ToolCallLedger,
+  toolCallOutcome,
+  toolTurnSummary,
+  TurnToolCalls,
+  type ToolCall,
+} from "./ToolTurnAnalytics.ts";
 
-const call = (tool: string, outcome: "ok" | "error" | "cancelled", durationMs = 100, at = 0) => ({
-  at,
+const call = (tool: string, outcome: "ok" | "error" | "cancelled", durationMs = 100): ToolCall => ({
   tool,
   outcome,
   durationMs,
 });
 
+const summarize = (calls: ReadonlyArray<ToolCall>) =>
+  toolTurnSummary(calls.reduce((turn, entry) => turn.add(entry), new TurnToolCalls()));
+
 describe("toolTurnSummary", () => {
   it("gives every tool its calls, so a failure has a denominator", () => {
     // A theme change that failed once and worked on the retry is one failure in two calls.
-    const summary = toolTurnSummary([
+    const summary = summarize([
       call("scient_theme_set", "error", 50),
       call("scient_theme_set", "ok", 70),
       call("scient_thread_inspect", "ok", 20),
@@ -35,28 +43,29 @@ describe("toolTurnSummary", () => {
   });
 
   it("does not count a failure as recovered when only another tool worked after it", () => {
-    const summary = toolTurnSummary([
+    const summary = summarize([
       call("scient_background_wait", "ok"),
       call("scient_transcription_start", "error"),
       call("scient_background_wait", "ok"),
     ]);
     expect(summary).toMatchObject({ failures: 1, recoveredFailures: 0, endedOnFailure: false });
-    expect(
-      toolTurnSummary([call("preview_like", "ok"), call("request_secret", "error")]),
-    ).toMatchObject({ endedOnFailure: true });
+    expect(summarize([call("preview_like", "ok"), call("request_secret", "error")])).toMatchObject({
+      endedOnFailure: true,
+    });
   });
 
   it("keeps cancellations apart from failures", () => {
     expect(
-      toolTurnSummary([call("request_secret", "cancelled"), call("request_secret", "ok")]),
+      summarize([call("request_secret", "cancelled"), call("request_secret", "ok")]),
     ).toMatchObject({ failures: 0, cancelled: 1, toolCancelled: [1] });
   });
 
   it("sums tools past the wire's list limit instead of dropping them", () => {
-    const entries = Array.from({ length: 40 }, (_, index) =>
-      call(`tool_${index}`, index % 2 === 0 ? "ok" : "error"),
+    const summary = summarize(
+      Array.from({ length: 40 }, (_, index) =>
+        call(`tool_${index}`, index % 2 === 0 ? "ok" : "error"),
+      ),
     );
-    const summary = toolTurnSummary(entries);
     expect(summary.tools).toHaveLength(32);
     expect(summary).toMatchObject({
       calls: 40,
@@ -69,15 +78,28 @@ describe("toolTurnSummary", () => {
 });
 
 describe("ToolCallLedger", () => {
-  it("hands a turn only the calls made before it ended", () => {
+  it("keeps each thread's totals until its turn ends, then starts over", () => {
     const ledger = new ToolCallLedger();
-    ledger.record("thread", call("scient_compute_run", "ok", 10, 1_000));
-    ledger.record("thread", call("scient_compute_run", "error", 10, 2_000));
-    ledger.record("other-thread", call("scient_compute_run", "ok", 10, 1_500));
-    expect(ledger.take("thread", 1_500)).toHaveLength(1);
-    expect(ledger.take("thread", 3_000)).toMatchObject([{ outcome: "error" }]);
-    expect(ledger.take("thread", 3_000)).toEqual([]);
-    expect(ledger.take("other-thread", 3_000)).toHaveLength(1);
+    ledger.record("thread", call("scient_compute_run", "ok", 10));
+    ledger.record("thread", call("scient_compute_run", "error", 10));
+    ledger.record("other-thread", call("scient_compute_run", "ok", 10));
+    expect(ledger.take("thread")).toMatchObject({ calls: 2, endedOnFailure: true });
+    expect(ledger.take("thread")).toBeUndefined();
+    expect(ledger.take("other-thread")).toMatchObject({ calls: 1 });
+  });
+
+  it("counts every call of a long turn without keeping the calls", () => {
+    const ledger = new ToolCallLedger();
+    // One failure before ten thousand successes of another tool is still one failure.
+    ledger.record("thread", call("scient_compute_run", "error"));
+    for (let index = 0; index < 10_000; index += 1)
+      ledger.record("thread", call("scient_thread_inspect", "ok"));
+    const turn = ledger.take("thread");
+    expect(turn === undefined ? undefined : toolTurnSummary(turn)).toMatchObject({
+      calls: 10_001,
+      failures: 1,
+      toolCount: 2,
+    });
   });
 });
 
