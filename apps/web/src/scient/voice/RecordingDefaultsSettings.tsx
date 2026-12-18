@@ -98,6 +98,10 @@ export function RecordingDefaultsSettings({
   const value = saved ? engineKey(saved) : "";
   const missing = Boolean(value) && !options.some((option) => option.key === value);
   const labels = { off: gt`Off`, quick: gt`Quick`, thorough: gt`Thorough` };
+  // Only the speaker models this computer can run; a saved one it can't shows as Automatic.
+  const speakerFinders = prepared.descriptor?.capabilities.speakerFinders ?? [];
+  const speakerFinder =
+    speakerFinders.find((engine) => engine === defaults.speakerFinder) ?? "auto";
 
   const saveEngine = async (key: string) => {
     const route = options.find((option) => option.key === key)?.selection;
@@ -201,6 +205,33 @@ export function RecordingDefaultsSettings({
         }
       />
       {context && defaults.correction !== "off" ? <CleanupModelRow recordings /> : null}
+      {speakerFinders.length ? (
+        <SettingsRow
+          id="recording-speaker-finder"
+          title={gt`Find speakers with`}
+          control={
+            <TranscriptionSelect
+              label={gt`Find speakers with`}
+              value={speakerFinder}
+              disabled={!canWrite}
+              options={[
+                { value: "auto" as const, label: gt`Automatic` },
+                ...speakerFinders.map((engine) => ({
+                  value: engine,
+                  // oxlint-disable-next-line t3code/no-untranslated-copy -- model names
+                  label: engine === "nemotron" ? "Nemotron" : "pyannote",
+                })),
+              ]}
+              onChange={(next) => {
+                const { speakerFinder: _previous, ...rest } = defaults;
+                update({
+                  recordingDefaults: next === "auto" ? rest : { ...rest, speakerFinder: next },
+                });
+              }}
+            />
+          }
+        />
+      ) : null}
       <RecordingMicrophoneRow />
       <SettingsRow
         id="recording-words"

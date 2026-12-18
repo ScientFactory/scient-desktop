@@ -19,6 +19,8 @@ type Job = {
   recording?: string;
   transcriptOnly?: true;
   correctionOnly?: true;
+  /** A version that only labelled or renamed the speakers of the one before. */
+  speakersOnly?: true;
   input: { size: number };
   settings: {
     language: string;
@@ -59,6 +61,8 @@ export type RecordingStatus = {
     completed: number;
     total?: number;
     error?: { message: string };
+    /** Finding speakers: fetching the model, then listening, each 0–1. */
+    speakers?: { phase: "download" | "listen"; progress: number };
   };
 };
 
@@ -87,6 +91,10 @@ type Commands = {
   "suggest-title": { id: string; response: { title: string | null } };
   /** Corrects the newest transcript with the saved Correction model; Quick unless asked. */
   correct: { id: string; mode?: "quick"; response: RecordingStatus };
+  /** Labels who spoke when with a local speaker model, as the next version. */
+  "find-speakers": { id: string; speakers?: number; response: RecordingStatus };
+  /** Names a speaker on every line; another speaker's name merges the two. */
+  "speaker-rename": { id: string; speaker: string; name: string; response: RecordingStatus };
   inventory: {
     language: string;
     details?: boolean;

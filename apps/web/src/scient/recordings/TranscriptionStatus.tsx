@@ -105,12 +105,22 @@ export function TranscriptionStatus({
       />
     );
   if (active) {
-    const { completed, total } = active.state;
-    const percent = total ? Math.min(100, Math.round((completed / total) * 100)) : undefined;
+    const { completed, total, speakers } = active.state;
+    const percent = speakers
+      ? Math.min(100, Math.round(speakers.progress * 100))
+      : total
+        ? Math.min(100, Math.round((completed / total) * 100))
+        : undefined;
     return (
       <StatusRow>
         <span className="text-sm">
-          {active.job.correctionOnly ? gt`Correcting` : gt`Transcribing`}
+          {speakers?.phase === "download"
+            ? gt`Downloading the speaker model`
+            : speakers || active.job.speakersOnly
+              ? gt`Finding speakers`
+              : active.job.correctionOnly
+                ? gt`Correcting`
+                : gt`Transcribing`}
         </span>
         <span
           role="progressbar"

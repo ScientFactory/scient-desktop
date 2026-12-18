@@ -2,6 +2,8 @@ import { toastManager } from "../../components/ui/toast";
 import { formatTranscript, type TranscriptFormat } from "./transcriptExport";
 import {
   Menu,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuPopup,
   MenuRadioGroup,
@@ -13,6 +15,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import * as Option from "effect/Option";
 import type {
   RecordingSession,
   RecordingSessionCommand,
@@ -24,6 +27,7 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   BookmarkPlusIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   EllipsisIcon,
   LocateFixedIcon,
@@ -71,6 +75,8 @@ import { useRecordingMediaUrl } from "./useRecordingMediaUrl";
 import { useSpeakerLabel } from "./useSpeakerLabel";
 import { useRecordingRead } from "./useRecordingRead";
 import { andFinally, fail } from "../../lib/compilerSafe";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import { usePreparedConnection } from "../../state/session";
 
 type Edit = Exclude<
   RecordingSessionCommand,
@@ -101,6 +107,17 @@ type Transcript = {
 const running = (stage: RecordingStatus["state"]["stage"]) =>
   ["queued", "paused", "interrupted", "decoding", "writing", "transcribing"].includes(stage);
 /** One suggestion per transcript, so reopening a page does not ask the text model again. */
+/** Find speakers' count choices; above Nemotron's 8, Automatic uses pyannote. */
+const speakerCounts = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+/** Each voice once, in order of first word, with the name it shows. */
+const listSpeakers = (
+  segments: readonly { speaker?: string | null }[],
+  label: (speaker: string) => string | null,
+) =>
+  [...new Set(segments.flatMap(({ speaker }) => (speaker ? [speaker] : [])))].map((key) => ({
+    key,
+    label: label(key) ?? key,
+  }));
 const suggestedTitles = new Map<string, string | null>();
 const isVideo = (path: string) => /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(path);
 
@@ -312,6 +329,36 @@ export function RecordingView({
       toastManager.add({ type: "error", title: gt`Could not start the correction` });
     }
   };
+  const prepared = Option.getOrNull(usePreparedConnection(usePrimaryEnvironmentId()));
+  const canFindSpeakers = !!prepared?.descriptor?.capabilities.speakerFinders?.length;
+  // A run that fails leaves no version behind, so its own status says why the labels never came.
+  const [speakerJob, setSpeakerJob] = useState<{ id: string; ended?: RecordingStatus }>();
+  useRecordingRead(
+    speakerJob && !speakerJob.ended ? speakerJob.id : "",
+    async (signal) => {
+      const id = speakerJob!.id;
+      const status = await transcriptionCommand("status", project.workspaceRoot, { id }, signal);
+      if (!running(status.state.stage))
+        setSpeakerJob((job) => (job?.id === id ? { id, ended: status } : job));
+      return status;
+    },
+    1500,
+  );
+  const speakersFailed = speakerJob?.ended?.state.stage === "failed";
+  const findSpeakers = async (speakers?: number) => {
+    if (!current) return;
+    try {
+      const result = await transcriptionCommand("find-speakers", project.workspaceRoot, {
+        id: current.job.id,
+        ...(speakers ? { speakers } : {}),
+      });
+      setSpeakerJob({ id: result.job.id });
+      await followNewest(project.workspaceRoot, [part.source]);
+      started();
+    } catch {
+      toastManager.add({ type: "error", title: gt`Could not find the speakers` });
+    }
+  };
   const ask = async () => {
     if (!threadRef || !sessionNow || pendingRef.current) return;
     pendingRef.current = true;
@@ -431,7 +478,7 @@ export function RecordingView({
         animated: false,
         viewPosition: 0.5,
       });
-  }, [follow, activeParagraph]);
+  }, [follow, activeParagraph, list]);
   const seek = (seconds: number, play = false) => {
     const element = media.current;
     if (!element) return;
@@ -509,6 +556,12 @@ export function RecordingView({
     !!sessionNow &&
     [recordingTitle(part.source), fileName(part.source)].includes(sessionNow.title.trim());
   const newestCompleted = completed[0];
+  // Correct and Find speakers revise the newest transcript, once nothing else is running.
+  const canRevise =
+    !!current &&
+    current.state.stage === "completed" &&
+    current.job.id === newestCompleted?.job.id &&
+    !(!!latest?.job.id && latest.job.id !== current.job.id && running(latest.state.stage));
   const suggestion = useRecordingRead(
     defaultTitle && !readOnly && newestCompleted ? newestCompleted.job.id : "",
     async (signal) => {
@@ -529,6 +582,42 @@ export function RecordingView({
   const canName = !!sessionNow && !readOnly && part.recordingId !== "";
   const nameSpeaker = (speaker: string, name: string) =>
     apply({ kind: "name-speaker", recordingId: part.recordingId, speaker, name });
+  const speakerList = listSpeakers(
+    rawSegments,
+    (speaker) => names.get(speaker) ?? speakerLabel(speaker),
+  );
+  // Labels the transcript itself holds are renamed in a new version of it; a speaker read from an
+  // imported line's prefix keeps the session's name for it.
+  const transcriptSpeakers = new Set(
+    (transcript.data?.segments ?? []).flatMap(({ speaker }) => (speaker ? [speaker] : [])),
+  );
+  const canRename =
+    !readOnly && !citation && current?.state.stage === "completed" && !transcriptOnly;
+  const renameSpeaker = async (speaker: string, name: string) => {
+    if (!canRename || !current || !transcriptSpeakers.has(speaker))
+      return canName ? nameSpeaker(speaker, name) : false;
+    if (!name) return names.has(speaker) ? nameSpeaker(speaker, "") : true;
+    // The name another speaker shows merges this one into theirs.
+    const target =
+      speakerList.find(({ key, label }) => key !== speaker && (label === name || key === name))
+        ?.key ?? name;
+    try {
+      const result = await transcriptionCommand("speaker-rename", project.workspaceRoot, {
+        id: current.job.id,
+        speaker,
+        name: target,
+      });
+      setChosen({ partId: part.id, id: result.job.id });
+      // A session pinned to an older version now shows the renamed one.
+      if (sessionNow && part.revision && !readOnly)
+        void apply({ kind: "select-revision", partId: part.id });
+      else onChange();
+      return true;
+    } catch {
+      toastManager.add({ type: "error", title: gt`Could not rename this speaker` });
+      return false;
+    }
+  };
   const askReady = sessionNow
     ? parts.every(
         (entry) =>
@@ -796,20 +885,21 @@ export function RecordingView({
                     </MenuSubPopup>
                   </MenuSub>
                 )}
-                {/* A local "Find speakers" step for transcripts without speakers goes
-                    here (docs/internals/transcription.md, Sessions). Its labels are named
-                    like any other speaker's, by clicking them. */}
-                <MenuItem
-                  disabled={
-                    !current ||
-                    current.state.stage !== "completed" ||
-                    current.job.id !== newestCompleted?.job.id ||
-                    (!!latest?.job.id &&
-                      latest.job.id !== current.job.id &&
-                      running(latest.state.stage))
-                  }
-                  onClick={() => void correct()}
-                >
+                {canFindSpeakers && playable && (
+                  <MenuSub>
+                    <MenuSubTrigger disabled={!canRevise}>{gt`Find speakers`}</MenuSubTrigger>
+                    <MenuSubPopup>
+                      <MenuItem onClick={() => void findSpeakers()}>{gt`Automatic`}</MenuItem>
+                      <MenuSeparator />
+                      {speakerCounts.map((count) => (
+                        <MenuItem key={count} onClick={() => void findSpeakers(count)}>
+                          {gt`${{ count }} speakers`}
+                        </MenuItem>
+                      ))}
+                    </MenuSubPopup>
+                  </MenuSub>
+                )}
+                <MenuItem disabled={!canRevise} onClick={() => void correct()}>
                   {gt`Correct`}
                 </MenuItem>
                 {playable && (
@@ -1044,9 +1134,9 @@ export function RecordingView({
               />
             </div>
           )}
-          {error && (
+          {(error || speakersFailed) && (
             <p role="status" className="pt-2 text-sm text-muted-foreground">
-              {error}
+              {error || gt`Could not find the speakers in this recording.`}
             </p>
           )}
         </div>
@@ -1241,6 +1331,7 @@ export function RecordingView({
                   findMatch,
                   direction,
                   canName,
+                  canRename,
                   pending,
                 }}
                 estimatedItemSize={52}
@@ -1273,10 +1364,18 @@ export function RecordingView({
                           <SpeakerName
                             label={paragraph.speaker}
                             onRename={
-                              canName && speakerKey
-                                ? (name) => nameSpeaker(speakerKey, name)
+                              (canName || canRename) && speakerKey
+                                ? (name) => renameSpeaker(speakerKey, name)
                                 : undefined
                             }
+                            mergeTargets={
+                              canRename && speakerKey && transcriptSpeakers.has(speakerKey)
+                                ? speakerList.filter(({ key }) => key !== speakerKey)
+                                : []
+                            }
+                            onMerge={(target) => {
+                              if (speakerKey) void renameSpeaker(speakerKey, target);
+                            }}
                           />
                         )}
                         {segments.slice(paragraph.start, paragraph.end).map((item, cueIndex) => {
@@ -1456,14 +1555,18 @@ export function RecordingView({
 
 /**
  * A speaker's name over their words. Clicking it edits the name in place, for every line of theirs
- * in this recording; an empty name goes back to the transcript's label.
+ * in this recording; another speaker's name merges the two. Its menu merges without typing.
  */
 function SpeakerName({
   label,
   onRename,
+  mergeTargets,
+  onMerge,
 }: {
   label: string;
   onRename: ((name: string) => Promise<boolean>) | undefined;
+  mergeTargets: readonly { key: string; label: string }[];
+  onMerge: (key: string) => void;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState<string>();
@@ -1478,7 +1581,7 @@ function SpeakerName({
     );
   if (draft === undefined)
     return (
-      <div>
+      <div className="group/speaker flex items-center gap-0.5">
         <button
           ref={(element) => {
             if (element && refocus.current) {
@@ -1496,6 +1599,33 @@ function SpeakerName({
         >
           <bdi>{label}</bdi>
         </button>
+        {mergeTargets.length > 0 && (
+          <Menu>
+            <span className="opacity-0 group-hover/speaker:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:opacity-100">
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Merge ${{ speaker: label }} into another speaker`}
+                  />
+                }
+              >
+                <ChevronDownIcon />
+              </MenuTrigger>
+            </span>
+            <MenuPopup align="start">
+              <MenuGroup>
+                <MenuGroupLabel>{gt`Merge into`}</MenuGroupLabel>
+                {mergeTargets.map((target) => (
+                  <MenuItem key={target.key} onClick={() => onMerge(target.key)}>
+                    <bdi>{target.label}</bdi>
+                  </MenuItem>
+                ))}
+              </MenuGroup>
+            </MenuPopup>
+          </Menu>
+        )}
       </div>
     );
   return (
