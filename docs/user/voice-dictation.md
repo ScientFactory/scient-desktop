@@ -79,16 +79,20 @@ project chat, choose **+ → Collections → Sessions** in the side panel to see
 just that project's sessions.
 
 Choose **Record** in Sessions or **Record a lesson** from a project's sidebar menu.
-Pick the project, session type, language and microphone, then choose **Start recording**.
-Scient remembers the type and language for next time. Choose Hebrew explicitly for a
-Hebrew lesson.
+Recording starts at once, in the current project or the last one you used, and
+the session's page opens. Edit the title and session type on the page.
 
-- Live captions use the recording engine for the selected language. They are a preview.
+- The recorder sits where the player goes: time, microphone level, **Mark**,
+  **Talk**, **Pause** and **Stop**. **⋯ → Discard recording** deletes it.
+- Live captions fill the transcript area. They are a preview.
+- Away from the page, a small recorder at the top keeps **Pause** and **Stop**.
 - Scient saves the audio to the project every second and recovers it after an interruption.
-- **Mark** saves the current timestamp. **Pause** and **Resume** control the recording.
-- **Stop** saves the recording and starts transcription with the default engine. Lecture notes
-  include concepts, derivations and open questions. Meeting notes include decisions and
-  action items. Interview notes include themes and candidate quotes.
+- **Stop** saves the recording and transcribes it on the same page with your
+  Recordings settings. The page shows progress with **Cancel**, or the reason it
+  failed with **Try again**. Lecture notes include concepts, derivations and open
+  questions. Meeting notes include decisions and action items. Interview notes
+  include themes and candidate quotes.
+- **⋯ → Transcribe again** reruns a recording with another engine or language.
 
 ### Ask a question out loud
 
@@ -108,8 +112,10 @@ Talk is hidden when neither is set up.
 ## Manage sessions
 
 **Sessions** shows recordings you made or added and transcripts you imported.
-Use **Add → From your projects…** to find audio and video already in a project.
-**Add → Audio or video files…** can also copy a file from outside the project.
+**Add → Files…** takes audio, video and transcript files (SRT, VTT, ASS and Word);
+the file type decides. **Add → From your projects…** finds audio and video
+already in a project. Added recordings are transcribed with your Recordings
+settings, one after another. **Transcribe** in the file viewer does the same.
 
 - Select recordings in one project and choose **Combine** to play them in order
   on one timeline. Use the part menus to reorder or remove a part, or choose
@@ -125,7 +131,7 @@ Use **Add → From your projects…** to find audio and video already in a proje
 - **Move to Trash** puts the session's files in its project's recoverable session Trash.
   **Sessions → Trash → Restore** puts the files back. Linked material stays in its original location.
 
-## Recordings defaults
+## Recordings settings
 
 Transcription, podcasts and WhatsApp voice notes read audio with FFmpeg. Scient
 uses the FFmpeg on the computer running its server when there is one. Otherwise
@@ -133,15 +139,19 @@ it downloads its own audio-only copy (about 5 MB) the first time it needs one.
 On Windows on Arm, [install FFmpeg](https://ffmpeg.org/download.html), put
 `ffmpeg` and `ffprobe` on that computer's PATH and restart Scient.
 
-Under **Settings → Voice & Transcription → Recordings**, **Recording engine** sets
-the recording engine for each language. The Recordings dialog preselects that
-engine, and agents use it when starting a transcription without an explicit engine.
-Pick the recording language on the left, or choose **Automatic detection** for
-jobs that let the engine detect the language. Choose an engine on the right or
-leave **Recommended engine** selected. When you start a job from the Recordings
-page, you can override the default for that job. If Scient detects the language,
-the dialog prefers its saved engine and otherwise uses the automatic-detection default.
-Thorough correction still requires an estimate before each job.
+Under **Settings → Voice & Transcription → Recordings**:
+
+- **Transcribe with** picks the engine, grouped by account and then model.
+  **Automatic** lets the session type decide: lectures use your dictation
+  engine; meetings and interviews use a ChatGPT model that tells speakers apart
+  when your ChatGPT sign-in has one. Agents use the same choice.
+- **Language**, **Correction** (with its model), **Microphone** and **Words** apply
+  to every recording.
+
+If the chosen engine can't run, Scient uses your dictation engine, then a
+downloaded local model, then a signed-in ChatGPT. When none is ready, the
+session's page offers one choice and remembers it. Thorough correction needs an
+estimate, so recordings transcribed on Stop use Quick.
 
 For a selected project, enter a notes recipe to generate `notes.md` beside the
 completed transcript. An empty recipe leaves automatic notes off. When notes

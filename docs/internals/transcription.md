@@ -113,11 +113,22 @@ waiting one. `capture-caption` saves each result by window index under the
 capture directory and rewrites `captions.md` there. Captions are provisional
 and are deleted with the capture.
 
-`capture-finish` with `lesson: { language }` publishes the recording, then
-starts a normal transcription job with the recording default, as
-`transcription: "started"`, or `"queued"` behind the running job. The job is
-marked `lesson` in `job.json`. It uses Quick correction when the default is
-Thorough, because nobody is there to approve an estimate. When it completes, the server makes notes with
+`capture-finish` with `lesson: { language, sessionType?, title?, prefer? }`
+saves the type and title to the capture session, publishes the recording (the
+title becomes its readable name), then starts a job through the same path as
+`start-default`, as `transcription: "started"`, or `"queued"` behind the running
+job. `capture-discard` ends a capture and deletes its directory.
+
+`start-default` transcribes up to 20 sources with the saved
+`recordingDefaults`, in order. With no explicit `engine`,
+`resolveDefaultEngine` tries the saved engine (`engines[language]`, then
+`engines.auto`); for a meeting or interview with none saved, a ChatGPT model
+that labels speakers; then the window's dictation engine, passed as `prefer`
+because dictation settings live in the window; then a ready local model; then a
+signed-in ChatGPT. When none is ready it fails with `model-unavailable`, and the
+page offers one choice. `previousId` with one source reruns that job. The job is
+marked `lesson` in `job.json` when it came from a capture. It uses Quick
+correction when the default is Thorough, because nobody is there to approve an estimate. When it completes, the server makes notes with
 the `lesson` recipe, which reads the whole transcript section by section. A
 nonempty project notes recipe replaces the built-in lesson instruction. The
 direct `notes.md` generator skips lesson jobs. Finishing keeps every saved
