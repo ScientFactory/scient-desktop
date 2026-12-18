@@ -55,6 +55,9 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
+// SCIENT-FORK:START settle-refusal-backoff
+import { isSettleRefusal, makeSettleRefusalBackoff } from "./scient-fork/SettleRefusalBackoff.ts";
+// SCIENT-FORK:END settle-refusal-backoff
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt">;
 
@@ -394,6 +397,9 @@ export const make = Effect.gen(function* () {
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
   const settleActionRunAt = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  // SCIENT-FORK:START settle-refusal-backoff
+  const settleRefusals = makeSettleRefusalBackoff();
+  // SCIENT-FORK:END settle-refusal-backoff
   // A run seen completing, kept only until the thread's next targeted sweep. A quiet check settles
   // its thread then or never, so a guard lifted later or a restart does not settle it.
   const completedRunIds = new Map<ThreadId, RunId>();
@@ -413,6 +419,9 @@ export const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
     const threads = yield* projections.getSettlementCandidates(threadId);
+    // SCIENT-FORK:START settle-refusal-backoff
+    if (threadId === undefined) settleRefusals.retain(new Set(threads.map((thread) => thread.id)));
+    // SCIENT-FORK:END settle-refusal-backoff
     if (threads.length === 0) return;
     let projectShells = threadId === undefined ? yield* projectStore.listShells() : [];
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -429,6 +438,14 @@ export const make = Effect.gen(function* () {
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
+        // SCIENT-FORK:START settle-refusal-backoff — the thread's own events still recheck it.
+        if (
+          threadId === undefined &&
+          settleRefusals.holds(thread.id, DateTime.toEpochMillis(thread.updatedAt), nowMs)
+        ) {
+          return null;
+        }
+        // SCIENT-FORK:END settle-refusal-backoff
         if (settlesWithoutTimer(thread)) {
           if (isSnoozed(thread, nowMs)) return null;
           if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
@@ -473,6 +490,15 @@ export const make = Effect.gen(function* () {
       },
       (effect, thread) =>
         effect.pipe(
+          // SCIENT-FORK:START settle-refusal-backoff — a refusal is expected, not a failure.
+          Effect.catchCauseIf(isSettleRefusal, (cause) => {
+            settleRefusals.record(thread.id, DateTime.toEpochMillis(thread.updatedAt), nowMs);
+            return Effect.logDebug("automatic thread settlement refused", {
+              threadId: thread.id,
+              cause: Cause.pretty(cause),
+            }).pipe(Effect.as(null));
+          }),
+          // SCIENT-FORK:END settle-refusal-backoff
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
