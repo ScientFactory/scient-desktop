@@ -52,6 +52,16 @@ const PreviewToolFailure = Schema.Union([
 const presentationFields = { toolIcon: Schema.optional(ToolActivityIcon) };
 
 // SCIENT-FORK:START — Let a sequential caller answer a dialog that paused input in Chrome.
+const InterruptedAction = Schema.Struct({
+  interrupted: Schema.Literal(true),
+  tabId: Schema.String,
+  guidance: Schema.String,
+  snapshot: Schema.Struct({
+    url: Schema.String,
+    title: Schema.String,
+    accessibilityTree: Schema.Unknown,
+  }),
+});
 const PreviewActionResult = Schema.Struct({
   ...presentationFields,
   dialog: PreviewAutomationStatus.fields.dialog,
@@ -76,7 +86,7 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
 const PreviewStatusTool = Tool.make("preview_status", {
   // SCIENT-FORK:START — Prefer Scient and use shared Chrome tabs when relevant.
   description:
-    "Scient tabs and profiles by default. Read any. Act on yours or unclaimed unless human-controlled. Use browser=chrome without asking again if requested or a shared sign-in or tab helps. preview_open(url, profileId) creates, preview_open(tabId) borrows.",
+    "Scient tabs and profiles by default. Act on yours or unclaimed. On control.intervention use preview_snapshot, then resume from user edits. Use browser=chrome without asking again if requested or a shared sign-in or tab helps. preview_open(url, profileId) creates, preview_open(tabId) borrows.",
   parameters: Schema.Struct({
     ...PreviewAutomationTabTargetInput.fields,
     browser: Schema.optional(Schema.Literal("chrome")),
@@ -126,9 +136,10 @@ const PreviewDialogTool = browserTool(
 const PreviewNavigateTool = safeBrowserTool(
   Tool.make("preview_navigate", {
     description:
-      "Navigate the chosen tab. Pass `url` for a website, or `target:{kind:'environment-port',port}` for a dev server. Exactly one of `url` and `target`.",
+      "Navigate with either `url` or `target:{kind:'environment-port',port}` for a dev server.",
     parameters: PreviewAutomationNavigateInput,
-    success: PreviewAutomationStatus,
+    // SCIENT-FORK
+    success: Schema.Union([InterruptedAction, PreviewAutomationStatus]),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Navigate browser preview"),
@@ -137,7 +148,7 @@ const PreviewNavigateTool = safeBrowserTool(
 const PreviewResizeTool = safeBrowserTool(
   Tool.make("preview_resize", {
     description:
-      "Resize the chosen tab: {mode:'fill'}, {mode:'freeform',width,height}, or {mode:'preset',preset,orientation}. Changes CSS size only, not the user agent.",
+      "Resize CSS only: {mode:'fill'}, {mode:'freeform',width,height}, or {mode:'preset',preset,orientation}.",
     parameters: PreviewAutomationResizeInput,
     success: Schema.Struct({ ...PreviewAutomationResizeResult.fields, ...presentationFields }),
     failure: PreviewToolFailure,
@@ -149,8 +160,7 @@ const PreviewResizeTool = safeBrowserTool(
 
 const PreviewSetAppearanceTool = safeBrowserTool(
   Tool.make("preview_set_appearance", {
-    description:
-      "Set `prefers-color-scheme` for the chosen tab: 'dark', 'light', or 'system' to clear the override.",
+    description: "Set `prefers-color-scheme` to 'dark', 'light', or 'system' to reset.",
     parameters: PreviewAutomationSetColorSchemeInput,
     success: Schema.Struct({
       ...PreviewAutomationSetColorSchemeResult.fields,
@@ -194,6 +204,8 @@ const PreviewActTool = browserTool(
       "Act on the chosen tab. Answer a returned `dialog` with `preview_dialog`. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
+      // SCIENT-FORK
+      InterruptedAction,
       Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),
       PreviewActionResult,
     ]),
@@ -215,7 +227,8 @@ const PreviewEvaluateTool = browserTool(
     description:
       "Run JavaScript in the page. It can change page state. Returns `{value}`, up to 64 KB. Needs your tab, or an unclaimed one. To read a tab the user drives, use `preview_snapshot`. Page tools write only on user request. Show results with `html_render`, never page tools.",
     parameters: PreviewAutomationEvaluateInput,
-    success: PreviewEvaluateResult,
+    // SCIENT-FORK
+    success: Schema.Union([InterruptedAction, PreviewEvaluateResult]),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Evaluate JavaScript in preview"),

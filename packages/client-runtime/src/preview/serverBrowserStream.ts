@@ -26,6 +26,8 @@ export interface PreviewStreamControl {
   readonly controllingViewerId?: string;
   // SCIENT-FORK:START — how many other windows watch the page
   readonly otherViewers?: number;
+  /** A gesture takes over only for as long as it lasts. Older servers keep control until release. */
+  readonly gestures?: true;
   // SCIENT-FORK:END
   readonly dialog: null | {
     readonly dialogId?: string;
@@ -35,6 +37,15 @@ export interface PreviewStreamControl {
     readonly authChallengeId?: string;
   };
 }
+
+// SCIENT-FORK:START
+/**
+ * A gesture's takeover is still on its way while the server repeats the state it was sent from,
+ * as when another window opens. Any other owner or generation is the answer.
+ */
+export const stillTaking = (taking: number | null, next: PreviewStreamControl) =>
+  taking !== null && next.canOperate && next.controller === "agent" && next.generation === taking;
+// SCIENT-FORK:END
 
 export const previewStreamControlLabel = (
   control: PreviewStreamControl | null,
@@ -67,6 +78,12 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
 /** Coordinates are page CSS px. */
 export type PreviewStreamInput =
   | { readonly type: "takeControl" }
+  // SCIENT-FORK:START — Carry the observed generation with an implicit gesture.
+  | { readonly type: "takeControl"; readonly temporary: true; readonly generation: number }
+  | { readonly type: "composition"; readonly active: boolean }
+  /** The person is typing a dialog's answer; its text stays in the viewer until they send it. */
+  | { readonly type: "dialogEdit" }
+  // SCIENT-FORK:END
   | { readonly type: "releaseControl" }
   | {
       readonly type: "dialog";
@@ -220,6 +237,8 @@ export interface PreviewStreamTarget {
   readonly access: DeviceHubAccess;
   readonly threadId: string;
   readonly tabId: string;
+  // SCIENT-FORK: The private viewer proves its claim in the first frame of each connection.
+  readonly privateSignIn?: string;
   /** Viewer backing-store size in device px. The server never sends larger frames. */
   readonly maxWidth: number;
   readonly maxHeight: number;
@@ -280,6 +299,8 @@ export function createPreviewStreamClient(
       maxHeight: String(maxHeight),
     });
     if (target.interactive === false) query.set("interactive", "false");
+    // SCIENT-FORK: No claim key in URLs, logs or referrers.
+    if (target.privateSignIn !== undefined) query.set("privateSignIn", "1");
     if (paused) query.set("paused", "true");
     return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   };
@@ -288,6 +309,9 @@ export function createPreviewStreamClient(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
+  // SCIENT-FORK:START
+  let taking: number | null = null;
+  // SCIENT-FORK:END
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
   // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
@@ -318,6 +342,10 @@ export function createPreviewStreamClient(
     let unavailable: string | null = null;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
+      // SCIENT-FORK:START — Authenticate before a pending pause/resume or connected handler.
+      if (target.privateSignIn !== undefined)
+        ws.send(JSON.stringify({ type: "privateSignIn", key: target.privateSignIn }));
+      // SCIENT-FORK:END
       opened = true;
       if (paused !== connectedPaused) ws.send(paused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       events.onConnectedChange(true);
@@ -354,6 +382,7 @@ export function createPreviewStreamClient(
         controllingViewerId,
         // SCIENT-FORK:START
         otherViewers,
+        gestures,
         // SCIENT-FORK:END
         dialog,
         text,
@@ -461,10 +490,14 @@ export function createPreviewStreamClient(
             : {}),
           // SCIENT-FORK:START
           ...(typeof otherViewers === "number" && otherViewers >= 0 ? { otherViewers } : {}),
+          ...(gestures === true ? { gestures } : {}),
           // SCIENT-FORK:END
           dialog,
         };
         control = nextControl;
+        // SCIENT-FORK:START
+        if (!stillTaking(taking, nextControl)) taking = null;
+        // SCIENT-FORK:END
         events.onControl?.(nextControl);
       }
     });
@@ -472,6 +505,9 @@ export function createPreviewStreamClient(
       if (socket !== ws) return;
       socket = null;
       control = null;
+      // SCIENT-FORK:START
+      taking = null;
+      // SCIENT-FORK:END
       pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
@@ -509,13 +545,35 @@ export function createPreviewStreamClient(
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
-      if (input.type !== "takeControl" && control.controller !== "you") return false;
+      // SCIENT-FORK:START — Send the initiating gesture on this socket immediately
+      // behind its reservation. The server checks ownership on every input.
+      if (input.type === "takeControl" && "temporary" in input) {
+        if (
+          paused ||
+          !control.gestures ||
+          control.controller !== "agent" ||
+          input.generation !== control.generation
+        )
+          return false;
+        taking = input.generation;
+      } else if (
+        input.type !== "takeControl" &&
+        control.controller !== "you" &&
+        !(
+          taking !== null &&
+          ["mouse", "key", "probe", "wheel", "text", "composition"].includes(input.type)
+        )
+      )
+        return false;
+      // SCIENT-FORK:END
       socket.send(JSON.stringify(input));
       return true;
     },
     setPaused: (nextPaused) => {
       if (stopped || paused === nextPaused) return;
       paused = nextPaused;
+      // SCIENT-FORK
+      taking = null;
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       }

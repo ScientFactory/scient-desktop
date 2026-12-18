@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
+import { privateSignInMessage } from "./signInMessage.ts";
 
 import {
   accountFromJid,
@@ -57,6 +58,14 @@ export interface TalkMedia {
   readonly bytes: Uint8Array;
   readonly filename: string;
   readonly mimeType: string;
+}
+
+/** Validate the original link under the send lock. Start only after all local
+ * preparations succeeded, immediately before handing the request to wacli. */
+export interface TalkSendGuard {
+  readonly storeId: string;
+  readonly self: string;
+  readonly start: Effect.Effect<void, WhatsAppToolError>;
 }
 
 /**
@@ -132,6 +141,7 @@ export interface WhatsAppTalkTransport {
     chat: string,
     text: string,
     replyTo?: string,
+    guard?: TalkSendGuard,
   ) => Effect.Effect<string, WhatsAppToolError>;
   /**
    * One file from this computer to a chat as {@link sendChat} allows, through the running sync.
@@ -142,6 +152,7 @@ export interface WhatsAppTalkTransport {
     path: string,
     caption: string,
     replyTo?: string,
+    guard?: TalkSendGuard & { readonly sha256: string },
   ) => Effect.Effect<string, WhatsAppToolError>;
   /**
    * The chat's stored name, and whether it is confirmed gone: a group the user left or was
@@ -177,6 +188,7 @@ export interface TalkTransportDeps {
     readonly replyTo?: string | undefined;
     /** Only for the user's own chat: wacli refuses a send to the linked account without it. */
     readonly allowSelf: boolean;
+    readonly start?: TalkSendGuard["start"];
   }) => Effect.Effect<string, WhatsAppToolError>;
   /**
    * One file through the running sync's delegate: the sent message's id. The service copies
@@ -187,6 +199,8 @@ export interface TalkTransportDeps {
     readonly path: string;
     readonly caption: string;
     readonly replyTo?: string | undefined;
+    readonly start?: TalkSendGuard["start"];
+    readonly sha256?: string;
   }) => Effect.Effect<string, WhatsAppToolError>;
   /** One exact message's file, fetched without logging in, capped at `maxBytes`. */
   readonly downloadMedia: (input: {
@@ -493,7 +507,11 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
     if (yield* deps.sent.has(id)) return undefined;
     // Without a prefix, only the sender tells the owner from Scient. A send whose id never came
     // back can't be remembered by id, so its text stands in.
-    if (unprefixed && found.text.trim() !== "" && (yield* deps.sent.unconfirmed(found.text))) {
+    if (
+      (unprefixed || privateSignInMessage(found.text)) &&
+      found.text.trim() !== "" &&
+      (yield* deps.sent.unconfirmed(found.text))
+    ) {
       return undefined;
     }
     return found;
@@ -544,15 +562,30 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
         ? Effect.fail(invalid(`Scient's ${what} can't start with @scient.`))
         : Effect.void;
 
+  const checkpoint = Effect.fn("WhatsAppTalk.checkpoint")(function* () {
+    const reply = yield* deps.read(["messages", "changes", "--checkpoint"], "messages changes");
+    if (!reply.ok) return yield* changesFailure(reply.error);
+    const page = readChangesPage(reply.data);
+    if (page === undefined) return yield* unreadable;
+    return { storeId: page.storeId, checkpoint: page.checkpoint };
+  });
+  const verifyLink = Effect.fn("WhatsAppTalk.verifyLink")(function* (guard?: TalkSendGuard) {
+    if (!guard) return yield* ownChat;
+    const self = yield* ownChat.pipe(Effect.orElseSucceed(() => undefined));
+    if (
+      guard.self !== self ||
+      (yield* checkpoint().pipe(Effect.orElseSucceed(() => undefined)))?.storeId !== guard.storeId
+    )
+      return yield* new WhatsAppToolError({
+        code: "not-connected",
+        message: "Check the WhatsApp link.",
+      });
+    return self;
+  });
+
   const transport: WhatsAppTalkTransport &
     Required<Pick<WhatsAppTalkTransport, "sendFile" | "chatInfo">> = {
-    checkpoint: Effect.fn("WhatsAppTalk.checkpoint")(function* () {
-      const reply = yield* deps.read(["messages", "changes", "--checkpoint"], "messages changes");
-      if (!reply.ok) return yield* changesFailure(reply.error);
-      const page = readChangesPage(reply.data);
-      if (page === undefined) return yield* unreadable;
-      return { storeId: page.storeId, checkpoint: page.checkpoint };
-    }),
+    checkpoint,
     changes: Effect.fn("WhatsAppTalk.changes")(function* (
       checkpoint: string,
       mentions?: MentionScope,
@@ -677,6 +710,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       chat: string,
       text: string,
       replyTo?: string,
+      guard?: TalkSendGuard,
     ) {
       yield* answerChat(chat);
       yield* answerText(text, "message", false);
@@ -684,9 +718,17 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       return yield* sending.withPermits(1)(
         Effect.gen(function* () {
           // wacli refuses the linked account itself unless asked; only the own chat asks.
-          const allowSelf = chat === (yield* ownChat);
+          const allowSelf = chat === (yield* verifyLink(guard));
           return yield* Effect.uninterruptible(
-            deps.sendText({ to: chat, text, replyTo, allowSelf }).pipe(Effect.tap(deps.sent.add)),
+            deps
+              .sendText({
+                to: chat,
+                text,
+                replyTo,
+                allowSelf,
+                ...(guard ? { start: guard.start } : {}),
+              })
+              .pipe(Effect.tap(deps.sent.add)),
           );
         }),
       );
@@ -696,6 +738,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       path: string,
       caption: string,
       replyTo?: string,
+      guard?: TalkSendGuard & { readonly sha256: string },
     ) {
       yield* answerChat(chat);
       yield* answerText(caption, "caption", true);
@@ -706,9 +749,17 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       return yield* sending.withPermits(1)(
         Effect.gen(function* () {
           // Fails on a changed link before anything is sent.
-          yield* ownChat;
+          yield* verifyLink(guard);
           return yield* Effect.uninterruptible(
-            deps.sendFile({ to: chat, path, caption, replyTo }).pipe(Effect.tap(deps.sent.add)),
+            deps
+              .sendFile({
+                to: chat,
+                path,
+                caption,
+                replyTo,
+                ...(guard ? { start: guard.start, sha256: guard.sha256 } : {}),
+              })
+              .pipe(Effect.tap(deps.sent.add)),
           );
         }),
       );
@@ -767,6 +818,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       )
         return yield* unavailable;
       const text = row.text || row.caption;
+      if (privateSignInMessage(text)) return yield* unavailable;
       if (!row.mediaType) {
         if (!text.trim()) return yield* unavailable;
         return { text };

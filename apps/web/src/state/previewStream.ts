@@ -41,14 +41,27 @@ const retryingPreviewStreamAccessAtom = Atom.family((environmentId: EnvironmentI
   }),
 );
 
+// SCIENT-FORK: A sign-in invitation has only a per-tab proof, never an environment ticket.
+const guestStream = Atom.make(() => {
+  const httpBase = window.location.origin + PREVIEW_STREAM_BASE_PATH;
+  return AsyncResult.success<DeviceHubAccess>({
+    httpBase,
+    wsBase: httpBase.replace(/^http/, "ws"),
+    query: { guestSignIn: "1" },
+    credentials: false,
+  });
+});
+// SCIENT-FORK:END
 export function usePreviewStreamAccess(
   environmentId: EnvironmentId,
-  options?: { readonly retry: boolean },
+  options?: { readonly retry: boolean; readonly guest?: boolean },
 ): DeviceHubAccess | null {
   const result = useAtomValue(
-    options?.retry
-      ? retryingPreviewStreamAccessAtom(environmentId)
-      : previewStreamAccessAtom(environmentId),
+    options?.guest
+      ? guestStream
+      : options?.retry
+        ? retryingPreviewStreamAccessAtom(environmentId)
+        : previewStreamAccessAtom(environmentId),
   );
   return AsyncResult.isSuccess(result) ? result.value : null;
 }

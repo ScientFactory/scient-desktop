@@ -6,6 +6,24 @@ so Electron and the installed Chrome adapter keep one implementation. Run both
 Desktop's CdpRelay tests and the server's ChromeTabs tests. Keep external tab
 selection explicit and outside the broker's default thread assignment.
 
+Keep Scient's account checks at the preview boundary. The broker sends a
+keyed request only to ServerBrowser. Manager creates those tabs headless,
+and ServerBrowserContexts checks the profile generation and store identity
+on the host. Preserve the private sign-in and human control checks in
+ServerBrowser, ServerBrowserPage and SessionControl when updating T3's
+input, recording or capture paths. Run the persistent context, Chrome sign-in,
+human control and ServerBrowser tests with the relay tests above.
+
+For private sign-in, keep `/finish` outside the normal app shell and read
+its fragment before routing or telemetry. ServerBrowserStream and the
+client keep the viewer proof in the opening message. Preserve revocation
+on the live stream and the HTTP file routes. Run the FinishSignIn browser,
+private viewer, client permissions and stream tests after upstream changes.
+On managed hosts the same route must stay outside authenticated startup.
+Keep guest approval separate from the locator. A new-profile invitation
+uses a separate, temporary Chromium process and the public-only proxy.
+Preserve both the network boundary and the explicit Finish step.
+
 Scient owns subscription-model policy in `packages/shared/src/scientModel.ts` and quota
 fallback in `packages/shared/src/scientAgentModelFallback.ts` and `packages/shared/src/usageLimits.ts`,
 mounted in `ChatView.tsx`.

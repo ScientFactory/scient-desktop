@@ -43,6 +43,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 // SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ServerConfig } from "../config.ts";
+import { BrowserControlInterrupted } from "../preview/SessionControl.ts";
 import { chromeRegistries, sharedChrome } from "../scient/browser/ChromeRelay.ts";
 import { ChromeTabs, targetsChrome } from "../scient/browser/ChromeTabs.ts";
 import * as AgentInvocationContext from "../scient/operations/AgentInvocationContext.ts";
@@ -60,6 +61,8 @@ export interface PreviewAutomationInvokeInput {
   readonly scope: AgentInvocationContext.AgentInvocationScope;
   /** Server-only. Accounts can end a Chrome loan even when no request is active. */
   readonly chromeLifetime?: AbortController;
+  /** Only Accounts may drive a private sign-in. Never read from tool arguments. */
+  readonly guardedSignIn?: true;
   // SCIENT-FORK:END
   readonly operation: PreviewAutomationOperation;
   readonly input: unknown;
@@ -188,6 +191,8 @@ const hostAssignmentKey = (scope: AgentInvocationContext.AgentInvocationScope): 
 
 const isPreviewTabId = Schema.is(PreviewTabId);
 const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
+// SCIENT-FORK: shared Chrome refuses a step with this while a person uses the tab.
+const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
 const readResultTabId = (result: unknown): PreviewTabId | null | undefined => {
   if (typeof result !== "object" || result === null || !("tabId" in result)) return undefined;
@@ -566,13 +571,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       const requestId = yield* random.uuidV4();
       return yield* Effect.tryPromise({
         try: (signal) => chrome.invoke(input, signal) as Promise<A>,
-        catch: (error) =>
-          new PreviewAutomationExecutionError({
+        catch: (error) => {
+          const failure = {
             operation,
             environmentId: scope.environmentId,
             threadId: scope.threadId,
             providerSessionId: scope.providerSessionId,
             providerInstanceId: scope.providerInstanceId,
+            ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
             clientId: "chrome",
             connectionId: "chrome",
             requestId,
@@ -580,8 +586,17 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             remoteMessageLength: error instanceof Error ? error.message.length : 0,
             cause: error,
             timeoutMs: input.timeoutMs ?? PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS,
-            reason: truncateReason(error instanceof Error ? error.message : "Chrome disconnected."),
-          }),
+          };
+          // A person using the tab is told apart from a failure, as in the server browser.
+          return isBrowserControlInterrupted(error)
+            ? new PreviewAutomationControlInterruptedError({ ...failure, reason: error.reason })
+            : new PreviewAutomationExecutionError({
+                ...failure,
+                reason: truncateReason(
+                  error instanceof Error ? error.message : "Chrome disconnected.",
+                ),
+              });
+        },
       });
     }
     // SCIENT-FORK:END
@@ -597,6 +612,14 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         }),
       );
       const assignmentKey = hostAssignmentKey(input.scope);
+      // SCIENT-FORK:START — Only the server browser knows how to verify a persistent store.
+      const bound =
+        typeof input.input === "object" &&
+        input.input !== null &&
+        "scientPersistentKey" in input.input;
+      const eligible = (host: ClientConnection) =>
+        !bound || (host.preferred && host.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID);
+      // SCIENT-FORK:END
       const assigned = assignments.get(assignmentKey);
       const assignedConnection = assigned ? current.clients.get(assigned.clientId) : undefined;
       const hasLiveAssignment = assignedConnection?.environmentId === input.scope.environmentId;
@@ -610,7 +633,10 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             (input.tabId === undefined || tab.tabId === input.tabId),
         );
       const connection =
-        hasLiveAssignment && supportsOperation(assignedConnection, input.operation)
+        // SCIENT-FORK: Never downgrade a host-bound request to a desktop connection.
+        hasLiveAssignment &&
+        eligible(assignedConnection) &&
+        supportsOperation(assignedConnection, input.operation)
           ? assignedConnection
           : hasLiveAssignment
             ? undefined
@@ -618,6 +644,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
                 .filter(
                   (host) =>
                     host.environmentId === input.scope.environmentId &&
+                    // SCIENT-FORK: The eligible runtime owns this environment's browser store.
+                    eligible(host) &&
                     supportsOperation(host, input.operation),
                 )
                 .sort(
@@ -721,6 +749,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             tabId: requestContext.tabId,
             tabIdExplicit: input.tabId !== undefined,
             agentSessionId: hostAssignmentKey(input.scope),
+            // SCIENT-FORK:START — Never derive this from a page or model-supplied input.
+            ...(input.guardedSignIn &&
+            connection.preferred &&
+            connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+              ? { scientSignIn: true as const }
+              : {}),
+            // SCIENT-FORK:END
             operation: input.operation,
             input: input.input,
             timeoutMs,

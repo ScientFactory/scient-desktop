@@ -65,6 +65,8 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
+  AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
@@ -467,6 +469,7 @@ import {
   accountsUserRunsForRpc,
   makeAccountsRpcHandlers,
 } from "./scient/accounts/AccountsRpcHandlers.ts";
+import { trustedSignInDevice } from "./scient/accounts/agent/signInDevice.ts";
 import { vouchedClientKind } from "./scient/accounts/clientLeases.ts";
 import { linkKeyForRpc } from "./scient/accounts/keyLinks.ts";
 import { restoreKeptKeysForRpc } from "./scient/accounts/keptAgentKeys.ts";
@@ -3717,6 +3720,7 @@ export const layerWsRpc = (
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         // SCIENT-FORK:START — Scient Accounts: share the server-lifetime account owner.
         const accounts = yield* accountsForRpc;
+        const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
         const accountUserRuns = yield* accountsUserRunsForRpc;
         const accountPlainKeys = yield* makePlainKeys(
           accounts,
@@ -5939,6 +5943,11 @@ export const layerWsRpc = (
           WsAccountsRpcGroup.toLayer(
             makeAccountsRpcHandlers({
               accounts,
+              signInDevice: trustedSignInDevice(currentSession, bootstrapCredentials),
+              ...(currentSession.scopes.includes(AuthPreviewOperateScope) &&
+              currentSession.scopes.includes(AuthOrchestrationReadScope)
+                ? { linkBrowser: serverBrowser }
+                : {}),
               analytics,
               ...(typeof clientAnalyticsProps.surface === "string"
                 ? { surface: clientAnalyticsProps.surface }

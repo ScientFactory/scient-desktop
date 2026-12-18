@@ -1405,6 +1405,90 @@ export const AccountSignInEnd = Schema.Struct({
 export type AccountSignInEnd = typeof AccountSignInEnd.Type;
 
 export const AccountHandoffCancelInput = Schema.Struct({ handoffId: TrimmedNonEmptyString });
+/** A locator identifies a challenge only. The host authorizes the connected device separately. */
+export const AccountHandoffAccessInput = Schema.Struct({
+  locator: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/)),
+  action: Schema.Literals(["inspect", "claim", "release"]),
+});
+export type AccountHandoffAccessInput = typeof AccountHandoffAccessInput.Type;
+
+const SignInSite = {
+  site: TrimmedNonEmptyString,
+  profileName: TrimmedNonEmptyString,
+  expiresAt: IsoDateTime,
+};
+export const AccountHandoffAccess = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("unavailable") }),
+  Schema.Struct({ state: Schema.Literals(["pending", "busy"]), ...SignInSite }),
+  Schema.Struct({
+    state: Schema.Literal("claimed"),
+    ...SignInSite,
+    /** Kept in this client only, presented as the first message on the private stream. */
+    viewerKey: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/)),
+    threadId: ThreadId,
+    tabId: PreviewTabId,
+  }),
+]);
+export type AccountHandoffAccess = typeof AccountHandoffAccess.Type;
+/** The owner creates the link or confirms a particular browser on the live card. */
+const approvalCode = Schema.String.check(Schema.isPattern(/^\d{8}$/));
+export const AccountSignInLinkInput = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("new"),
+    url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+  }),
+  Schema.Struct({
+    action: Schema.Literals(["share", "cancel", "status"]),
+    handoffId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("approve"),
+    handoffId: TrimmedNonEmptyString,
+    code: approvalCode,
+  }),
+]);
+export type AccountSignInLinkInput = typeof AccountSignInLinkInput.Type;
+export const AccountSignInLinkResult = Schema.Union([
+  // "offline": this computer has no Scient Connect address a link could point to.
+  Schema.Struct({ state: Schema.Literals(["unavailable", "offline", "approved", "cancelled"]) }),
+  Schema.Struct({
+    state: Schema.Literal("ready"),
+    handoffId: TrimmedNonEmptyString,
+    url: TrimmedNonEmptyString,
+    expiresAt: IsoDateTime,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("saved"),
+    profileId: BrowserProfileId,
+    name: TrimmedNonEmptyString,
+  }),
+]);
+export type AccountSignInLinkResult = typeof AccountSignInLinkResult.Type;
+const guestKey = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
+export const GuestSignInInput = Schema.Struct({
+  locator: guestKey,
+  browserKey: guestKey,
+  action: Schema.Literals(["inspect", "claim", "release", "finish"]),
+});
+export type GuestSignInInput = typeof GuestSignInInput.Type;
+export const GuestSignInResult = Schema.Union([
+  Schema.Struct({ state: Schema.Literals(["unavailable", "busy", "finished"]) }),
+  Schema.Struct({
+    state: Schema.Literal("pending"),
+    site: TrimmedNonEmptyString,
+    computer: TrimmedNonEmptyString,
+    kind: Schema.Literals(["whatsapp", "existing", "new"]),
+    expiresAt: IsoDateTime,
+  }),
+  Schema.Struct({ state: Schema.Literal("approval"), code: approvalCode }),
+  Schema.Struct({
+    state: Schema.Literal("claimed"),
+    viewerKey: guestKey,
+    threadId: ThreadId,
+    tabId: PreviewTabId,
+  }),
+]);
+export type GuestSignInResult = typeof GuestSignInResult.Type;
 export const AccountHandoffUseSavedInput = Schema.Struct({
   handoffId: TrimmedNonEmptyString,
   /** The `useSavedRevision` of the card clicked. */

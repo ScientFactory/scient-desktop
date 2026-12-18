@@ -8,6 +8,10 @@ import { PreviewControlsToolkit } from "./tools.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 // SCIENT-FORK:START — Scient Accounts: hide and protect tabs in profiles this session may not see.
 import {
+  persistentOpen,
+  type PersistentOpen,
+} from "../../../scient/accounts/agent/persistentOpen.ts";
+import {
   authorizePreviewTab,
   profileUnavailable,
   visiblePreviewSessions,
@@ -71,15 +75,25 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
       const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
       // SCIENT-FORK:START — Scient Accounts: refuse closing a tab in a profile this session may not see.
       const target = sessions.find((session) => session.tabId === input.tabId);
-      if (target && (yield* visibleSessions([target])).length === 0)
-        return yield* profileUnavailable();
+      const persistent = yield* withPreviewAccounts(Effect.succeed<PersistentOpen>({}), (session) =>
+        Effect.gen(function* () {
+          if (!target) return {};
+          if ((yield* visiblePreviewSessions(session, [target])).length === 0)
+            return yield* profileUnavailable();
+          const binding = yield* persistentOpen(session, target.profileId);
+          if (binding.scientPersistentKey && target.runtime !== "server")
+            return yield* profileUnavailable();
+          return binding;
+        }),
+      );
       // SCIENT-FORK:END
       if (target?.runtime === "server") {
         const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
         yield* broker.invoke({
           scope: scientInvocationForMcp(scope),
           operation: "close",
-          input: {},
+          // SCIENT-FORK: Check that a background task owns this exact profile store.
+          input: persistent,
           tabId: input.tabId,
         });
         return {};

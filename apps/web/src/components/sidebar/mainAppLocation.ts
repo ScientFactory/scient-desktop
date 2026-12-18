@@ -28,6 +28,9 @@ const SHELL_LESS_PATHS = new Set([
   "/connect",
   "/connect-agent",
   "/approve-agent",
+  // SCIENT-FORK:START — a private sign-in is never a return destination.
+  "/finish",
+  // SCIENT-FORK:END
   GUEST_PAGE_PATH,
 ]);
 

@@ -62,6 +62,8 @@ describe("preview stream control", () => {
     canOperate: true,
     controller: "agent",
     generation: 1,
+    // SCIENT-FORK
+    gestures: true,
     dialog: null,
   };
 
@@ -202,6 +204,89 @@ describe("preview stream control", () => {
     expect(client.send({ type: "dialog", accept: false })).toBe(false);
     client.stop();
   });
+
+  // SCIENT-FORK:START — Uses this suite's private transport fixture.
+  it("proves the private sign-in claim first on every connection, never in the URL", () => {
+    vi.useFakeTimers();
+    try {
+      const proof = "synthetic-viewer-key";
+      const client = createPreviewStreamClient(
+        { ...target, paused: true, privateSignIn: proof },
+        {
+          onFrame: vi.fn(),
+          onViewport: vi.fn(),
+          onConnectedChange: vi.fn(),
+          onUnauthorized: vi.fn(),
+        },
+      );
+      for (const paused of [false, true]) {
+        const socket = FakeSocket.current;
+        expect(new URL(socket.url).searchParams.get("privateSignIn")).toBe("1");
+        expect(socket.url).not.toContain(proof);
+        socket.readyState = 0;
+        client.setPaused(paused);
+        socket.readyState = FakeSocket.OPEN;
+        socket.dispatchEvent(new Event("open"));
+        expect(socket.sent.map((raw) => JSON.parse(raw))).toEqual([
+          { type: "privateSignIn", key: proof },
+          { type: paused ? "pause" : "resume" },
+        ]);
+        socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+        vi.advanceTimersByTime(2_000);
+        expect(FakeSocket.current).not.toBe(socket);
+      }
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends the initiating gesture immediately behind a temporary reservation and respects refusal", () => {
+    const { client, socket } = connect();
+    const take = { type: "takeControl", temporary: true, generation: 1 } as const;
+    const press = {
+      type: "mouse",
+      action: "down",
+      button: "left",
+      x: 10,
+      y: 12,
+      buttons: 1,
+      clickCount: 1,
+      modifiers: 0,
+    } as const;
+    socket.control({ ...agent, canOperate: false });
+    expect(client.send(take)).toBe(false);
+    socket.control(agent);
+    expect(client.send({ ...take, generation: 0 })).toBe(false);
+    expect(client.send(press)).toBe(false);
+    expect(client.send(take)).toBe(true);
+    expect(client.send(press)).toBe(true);
+    // Another window opens before the answer: the same state again refuses nothing.
+    socket.control({ ...agent, otherViewers: 1 });
+    expect(client.send({ ...press, action: "up", buttons: 0 })).toBe(true);
+    expect(client.send({ type: "reload" })).toBe(false);
+    socket.control({ ...agent, controller: "another-viewer", generation: 2 });
+    expect(client.send(press)).toBe(false);
+    expect(socket.sent.map((item) => JSON.parse(item))).toEqual([
+      take,
+      press,
+      { ...press, action: "up", buttons: 0 },
+    ]);
+    client.stop();
+  });
+
+  it("takes over by a gesture only where the server ends it by itself", () => {
+    const { client, socket } = connect();
+    const take = { type: "takeControl", temporary: true, generation: 1 } as const;
+    // An older server would keep control until someone hands it back.
+    socket.message(JSON.stringify({ type: "control", ...agent, gestures: undefined }));
+    expect(client.send(take)).toBe(false);
+    expect(client.send({ type: "takeControl" })).toBe(true);
+    socket.control(agent);
+    expect(client.send(take)).toBe(true);
+    client.stop();
+  });
+  // SCIENT-FORK:END
 });
 
 describe("preview stream downloads", () => {

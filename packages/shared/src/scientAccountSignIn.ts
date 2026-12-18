@@ -5,7 +5,7 @@ import type {
   AccountSummary,
   AutomaticSignInBlock,
 } from "@t3tools/contracts";
-import { hujiAccount, loginGroups, loginUserKey } from "./scientLoginIdentity.ts";
+import { hujiAccount, loginGroups, loginTenant, loginUserKey } from "./scientLoginIdentity.ts";
 import { anySiteMatches, siteMatchesUrl } from "./scientSiteMatch.ts";
 import { membershipKeys } from "./scientUniversityGroups.ts";
 import { parseUrl } from "./url.ts";
@@ -363,20 +363,64 @@ function forProfile<A extends SignInRow>(fitting: ReadonlyArray<A>, profileId: s
   return fitting.length === 1 ? fitting : [];
 }
 
+/** A site must name the saved login. Two absent names are never evidence of identity. */
+export const pageIdentityMatches = (expected: string | undefined, observed: string | undefined) =>
+  !!expected?.trim() && !!observed?.trim() && loginUserKey(expected) === loginUserKey(observed);
+
+/**
+ * The page names somebody else. Most sites name nobody, and one that knows an email can still show a
+ * username, so only two names of the same kind can disagree. Anything less is unknown, not wrong.
+ */
+export const pageIdentityContradicts = (
+  expected: string | undefined,
+  observed: string | undefined,
+) => {
+  const [saved, seen] = [expected?.trim().toLowerCase(), observed?.trim().toLowerCase()];
+  return !!saved && !!seen && saved.includes("@") === seen.includes("@") && saved !== seen;
+};
+
 /**
  * The saved passwords Scient may type on a page in a profile: that profile's, else those of no
  * profile, else another profile's only when it is the only one for the site, so two people's
- * sign-ins never mix. More than one means the caller has to choose.
+ * sign-ins never mix. More than one means the caller has to choose. A login chosen already
+ * (`expected`) is the only one offered, and never outside its own profile.
  */
 export function signInsForPage<A extends SignInRow>(
   accounts: ReadonlyArray<A>,
   url: string,
   profileId: string,
+  {
+    expected,
+    pageUrl = url,
+  }: {
+    readonly expected?: AccountSummary["accountId"] | undefined;
+    readonly pageUrl?: string;
+  } = {},
 ) {
-  return forProfile(
-    matchingSignIns(accounts, url, profileId).filter((row) => row.secrets.password !== undefined),
+  const choices = forProfile(
+    matchingSignIns(accounts, url, profileId).filter(
+      (row) =>
+        row.secrets.password !== undefined &&
+        (expected === undefined || row.accountId === expected),
+    ),
     profileId,
+  ).filter(
+    ({ details }) =>
+      expected === undefined ||
+      !("profileId" in details) ||
+      details.profileId === undefined ||
+      details.profileId === profileId,
   );
+  // An SSO redirect can change the path. A different saved tenant's exact sign-in path, though,
+  // is evidence against typing here, even when the account was found by the original URL.
+  const origin = parseUrl(pageUrl)?.origin;
+  const tenant = loginTenant(pageUrl);
+  const loginHere = ({ details }: A) =>
+    details.kind === "website" && details.loginUrl && parseUrl(details.loginUrl)?.origin === origin
+      ? loginTenant(details.loginUrl)
+      : undefined;
+  if (tenant === "/" || !accounts.some((row) => loginHere(row) === tenant)) return choices;
+  return choices.filter((choice) => (loginHere(choice) ?? tenant) === tenant);
 }
 
 /** What the person may sign in with on a tab, by the same profile rule: rows with something to type. */

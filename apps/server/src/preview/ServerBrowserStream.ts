@@ -24,6 +24,18 @@ import * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+// SCIENT-FORK:START — A private sign-in is visible only to its claimed viewer.
+import { guestSignInHttp, sameHost } from "../scient/accounts/agent/guestSignInHttp.ts";
+import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
+import * as NodeOS from "node:os";
+import { AccountsService } from "../scient/accounts/AccountsService.ts";
+import type { PrivateSignIns } from "../scient/accounts/agent/PrivateSignIns.ts";
+import {
+  privateInput,
+  privateOutput,
+  privateViewerKey,
+} from "../scient/accounts/agent/privateViewer.ts";
+// SCIENT-FORK:END
 import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -84,28 +96,53 @@ const parseMessage = (chunk: Uint8Array | string): unknown => {
 };
 
 // Request middleware owns tracing, including long-lived WebSocket sessions.
-const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBrowser["Service"]) {
+// SCIENT-FORK:START — Use the same live claims as Accounts.
+const makeHandler = Effect.fnUntraced(function* (
+  browser: ServerBrowser.ServerBrowser["Service"],
+  signIns: PrivateSignIns,
+) {
+  // SCIENT-FORK:END
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
   if (Option.isNone(url)) return HttpServerResponse.text("Bad Request", { status: 400 });
+  // SCIENT-FORK:START — Never expose a sign-in page's files through a media link.
+  const fileRequest = <A, E, R>(operation: (signal: AbortSignal) => Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      signIns.view(
+        url.value.searchParams.get("threadId") ?? "",
+        url.value.searchParams.get("tabId") ?? "",
+      ),
+      (access): Effect.Effect<A | HttpServerResponse.HttpServerResponse, E, R> =>
+        access
+          ? operation(access.signal)
+          : Effect.succeed(HttpServerResponse.text("Not Found", { status: 404 })),
+      (access) => Effect.sync(() => access?.close()),
+    );
   if (url.value.pathname === `${PREVIEW_STREAM_ROUTE_PREFIX}/download`) {
-    return yield* serveDownload(browser, url.value.searchParams);
+    return yield* fileRequest((signal) => serveDownload(browser, url.value.searchParams, signal));
   }
   if (url.value.pathname === `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`) {
     return request.method === "POST"
-      ? yield* receiveUpload(browser, url.value.searchParams)
+      ? yield* fileRequest((signal) => receiveUpload(browser, url.value.searchParams, signal))
       : HttpServerResponse.text("Method Not Allowed", { status: 405 });
   }
+  // SCIENT-FORK:END
   if (
     url.value.pathname !== `${PREVIEW_STREAM_ROUTE_PREFIX}/ws` ||
     request.headers.upgrade?.toLowerCase() !== "websocket"
   ) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
-  const session = yield* authenticateMediaRequest(AuthOrchestrationReadScope);
+  // SCIENT-FORK: An unpaired recipient can only attach to a private claim on this host.
   const params = url.value.searchParams;
+  const guest = params.get("guestSignIn") === "1";
+  if (guest && (params.get("privateSignIn") !== "1" || !sameHost(request)))
+    return HttpServerResponse.empty({ status: 403 });
+  const session = guest ? undefined : yield* authenticateMediaRequest(AuthOrchestrationReadScope);
   const canOperate =
-    session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
+    (guest || session?.scopes.includes(AuthPreviewOperateScope) === true) &&
+    params.get("interactive") !== "false";
+  // SCIENT-FORK:END
   const paused = params.get("paused") === "true";
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
@@ -115,10 +152,74 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   const sessions = yield* SessionStore.SessionStore;
   const stream = Effect.scoped(
     Effect.gen(function* () {
+      // SCIENT-FORK:START — Authenticate the phone before attaching a viewer. A media
+      // ticket by itself never grants access, including after a claim has expired.
+      const incoming = NodeHttpServerRequest.toIncomingMessage(request);
+      // JPEGs are already compressed. Disabling deflate also keeps all
+      // pending writes in the socket buffer we bound below, not a zlib queue.
+      delete incoming.headers["sec-websocket-extensions"];
+      const transport = incoming.socket;
+      const socket = yield* request.upgrade;
+      const reader = yield* socket.reader;
+      const writer = yield* socket.writer;
+      // A refused upgrade reads as an auth failure to ticket clients, so a
+      // missing tab is a close code they stop on.
+      const gone = writer.write(new Socket.CloseEvent(TAB_GONE_CODE, "tab closed"));
+      const privatePage = params.get("privateSignIn") === "1";
+      let viewerKey: string | undefined;
+      let remaining: ReadonlyArray<Uint8Array | string> = [];
+      if (privatePage && canOperate && signIns.protected(tabId)) {
+        const first = yield* reader.pull.pipe(
+          Effect.timeoutOption("5 seconds"),
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        if (Option.isSome(first)) {
+          viewerKey = privateViewerKey(parseMessage(first.value[0]));
+          remaining = first.value.slice(1);
+        }
+      }
+      const permit = yield* Effect.acquireRelease(
+        privatePage && !viewerKey
+          ? Effect.undefined
+          : !session
+            ? viewerKey
+              ? signIns.guestView(threadId, tabId, viewerKey)
+              : Effect.undefined
+            : signIns.view(
+                threadId,
+                tabId,
+                viewerKey ? { sessionId: session.sessionId, viewerKey } : undefined,
+              ),
+        (current) => Effect.sync(() => current?.close()),
+      );
+      if (!permit || permit.signal.aborted) {
+        yield* gone;
+        return HttpServerResponse.empty();
+      }
+      const disconnect = () => {
+        transport.destroy();
+      };
+      permit.signal.addEventListener("abort", disconnect, { once: true });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => permit.signal.removeEventListener("abort", disconnect)),
+      );
+      if (permit.expiresAt !== undefined) {
+        const ms = permit.expiresAt - (yield* Clock.currentTimeMillis);
+        if (ms <= 0) {
+          yield* gone;
+          return HttpServerResponse.empty();
+        }
+        yield* Effect.sleep(ms).pipe(Effect.andThen(Effect.sync(disconnect)), Effect.forkScoped);
+      }
+      // SCIENT-FORK:END
       const attached = yield* browser
         .attachViewer({
           threadId,
           tabId,
+          // SCIENT-FORK:START — Recheck permission when a queued gesture reaches the page.
+          signal: permit.signal,
+          ...(permit.private ? { privateSignIn: () => signIns.protected(tabId) } : {}),
+          // SCIENT-FORK:END
           canOperate,
           maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
           maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
@@ -138,17 +239,6 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             },
           }),
         );
-      const incoming = NodeHttpServerRequest.toIncomingMessage(request);
-      // JPEGs are already compressed. Disabling deflate also keeps all
-      // pending writes in the socket buffer we bound below, not a zlib queue.
-      delete incoming.headers["sec-websocket-extensions"];
-      const transport = incoming.socket;
-      const socket = yield* request.upgrade;
-      const reader = yield* socket.reader;
-      const writer = yield* socket.writer;
-      // A refused upgrade reads as an auth failure to ticket clients, so a
-      // missing tab is a close code they stop on.
-      const gone = writer.write(new Socket.CloseEvent(TAB_GONE_CODE, "tab closed"));
       if (attached._tag === "gone") {
         yield* gone;
         return HttpServerResponse.empty();
@@ -187,6 +277,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       );
       const writeAll = (messages: Parameters<typeof writer.writeAll>[0]) =>
         Effect.suspend(() => {
+          // SCIENT-FORK: Ignore queued frames after a sign-in claim ends.
+          if (permit.signal.aborted) return disconnectSlowViewer;
           let bytes = 0;
           for (const data of messages) {
             bytes += (typeof data === "string" ? Buffer.byteLength(data) : data.byteLength) + 14;
@@ -216,6 +308,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       });
       const sendOutput = Effect.zip(Queue.take(viewer.output), Clock.currentTimeMillis).pipe(
         Effect.flatMap(([output, now]) => {
+          // SCIENT-FORK: A private viewer gets the challenge, without popup and download events.
+          if (permit.private && !privateOutput(output._tag)) return Effect.void;
           switch (output._tag) {
             case "frame": {
               if (streamPaused) {
@@ -256,6 +350,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       );
       // Incoming messages share the session span; frame acknowledgements are frequent.
       const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
+        // SCIENT-FORK: Discard stale input before it can be queued for the browser.
+        if (permit.signal.aborted) return yield* disconnectSlowViewer;
         const message = parseMessage(chunk);
         if (isPause(message) || isResume(message)) {
           const nextPaused = isPause(message);
@@ -277,7 +373,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         // Ownership serializes actions in the service. Keep reading so dialog
         // replies and takeover can unblock an action already waiting on the page.
         if (!isAck(message))
-          return yield* canOperate
+          // SCIENT-FORK: The private viewer can only interact with the page.
+          return yield* canOperate && (!permit.private || privateInput(message))
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
         const now = yield* Clock.currentTimeMillis;
@@ -290,6 +387,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           next ? sendFrame(next, now) : Effect.void,
         );
       });
+      // SCIENT-FORK: The first gesture may have arrived with the viewer proof.
+      yield* Effect.forEach(remaining, receive, { discard: true });
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
       );
@@ -306,6 +405,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
     }),
     Effect.orElseSucceed(() => HttpServerResponse.empty()),
   );
+  // SCIENT-FORK: The private claim owns guest socket expiry and revocation.
+  if (!session) return yield* stream;
   return yield* Effect.raceFirst(
     stream,
     sessions.awaitInvalidation(session.sessionId).pipe(
@@ -348,14 +449,20 @@ const closeReason = (setup: PreviewStreamHostSetup) => {
 const serveDownload = Effect.fnUntraced(function* (
   browser: ServerBrowser.ServerBrowser["Service"],
   params: URLSearchParams,
+  // SCIENT-FORK: A private handoff cancels file requests already in progress.
+  signal: AbortSignal,
 ) {
   yield* authenticateMediaRequest(AuthOrchestrationReadScope);
+  // SCIENT-FORK: Refuse a tab protected while authentication was pending.
+  if (signal.aborted) return HttpServerResponse.text("Not Found", { status: 404 });
   const download = yield* browser.openDownload({
     threadId: params.get("threadId") ?? "",
     tabId: params.get("tabId") ?? "",
     downloadId: params.get("id") ?? "",
   });
-  if (Option.isNone(download)) return HttpServerResponse.text("Not Found", { status: 404 });
+  // SCIENT-FORK: No file from a tab that has since become private.
+  if (signal.aborted || Option.isNone(download))
+    return HttpServerResponse.text("Not Found", { status: 404 });
   return yield* HttpServerResponse.file(download.value.path, {
     headers: assetResponseHeaders(download.value.path, {
       download: true,
@@ -369,8 +476,15 @@ const UPLOAD_MAX_FILES = 20;
 
 // The request span already covers this upload route.
 const receiveUpload = Effect.fnUntraced(
-  function* (browser: ServerBrowser.ServerBrowser["Service"], params: URLSearchParams) {
+  // SCIENT-FORK: No file-picker response during a private handoff.
+  function* (
+    browser: ServerBrowser.ServerBrowser["Service"],
+    params: URLSearchParams,
+    signal: AbortSignal,
+  ) {
     yield* authenticateMediaRequest(AuthPreviewOperateScope);
+    // SCIENT-FORK: Check before accepting the request body.
+    if (signal.aborted) return HttpServerResponse.text("Not Found", { status: 404 });
     const request = yield* HttpServerRequest.HttpServerRequest;
     const fs = yield* FileSystem.FileSystem;
     const parts = yield* request.multipart.pipe(
@@ -397,6 +511,8 @@ const receiveUpload = Effect.fnUntraced(
           })),
         ),
     );
+    // SCIENT-FORK: The tab may have changed while reading the files.
+    if (signal.aborted) return HttpServerResponse.text("Not Found", { status: 404 });
     const answered = yield* browser.answerFileChooser({
       threadId: params.get("threadId") ?? "",
       tabId: params.get("tabId") ?? "",
@@ -416,7 +532,24 @@ export const routeLayer = HttpRouter.use((router) =>
     const platform = yield* Effect.context<
       HttpPlatform.HttpPlatform | FileSystem.FileSystem | Path.Path
     >();
-    const handler = makeHandler(browser).pipe(Effect.provideContext(platform));
+    // SCIENT-FORK:START — Same lifetime as Accounts and the authenticated RPC.
+    const { privateSignIns } = yield* (yield* AccountsService).signInAttempts;
+    const endpoint = yield* Effect.serviceOption(CloudManagedEndpointRuntime);
+    if (Option.isSome(endpoint))
+      privateSignIns.configure(
+        endpoint.value.inspectConnector.pipe(
+          Effect.map((facts) => facts?.hostname ?? null),
+          Effect.orElseSucceed(() => null),
+        ),
+        NodeOS.hostname(),
+      );
+    yield* router.add(
+      "POST",
+      `${PREVIEW_STREAM_ROUTE_PREFIX}/sign-in`,
+      guestSignInHttp(privateSignIns),
+    );
+    const handler = makeHandler(browser, privateSignIns).pipe(Effect.provideContext(platform));
+    // SCIENT-FORK:END
     yield* router.add("GET", `${PREVIEW_STREAM_ROUTE_PREFIX}/*`, handler);
     yield* router.add("POST", `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`, handler);
   }),

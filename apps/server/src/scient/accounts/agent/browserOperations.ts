@@ -148,9 +148,13 @@ export async function evaluateInAccountsWorld(
   cdp: CDPSession,
   expression: string,
   timeoutMs: number,
+  assertCurrent?: () => void,
 ) {
+  /** The first try's failure once its script was sent: it may have run before its page went. */
+  let ran: unknown;
   for (let attempt = 0; ; attempt++) {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let sent = false;
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         void cdp.send("Runtime.terminateExecution").catch(() => undefined);
@@ -160,6 +164,13 @@ export async function evaluateInAccountsWorld(
     try {
       // A script dialog stalls the frame tree as well, so the deadline covers finding the world.
       const contextId = await Promise.race([accountsWorld(cdp, attempt > 0), expired]);
+      // Focus and browser ownership can change while looking up the isolated world.
+      try {
+        assertCurrent?.();
+      } catch (interrupted) {
+        throw ran ?? interrupted;
+      }
+      sent = true;
       const result = await Promise.race([
         cdp.send("Runtime.evaluate", {
           expression,
@@ -176,7 +187,10 @@ export async function evaluateInAccountsWorld(
       return "value" in result.result ? result.result.value : null;
     } catch (error) {
       // The document went between finding its world and running in it: once more, in the new one.
-      if (attempt === 0 && /context/i.test(String(error))) continue;
+      if (attempt === 0 && /context/i.test(String(error))) {
+        if (sent) ran = error;
+        continue;
+      }
       throw error;
     } finally {
       clearTimeout(timer);
@@ -184,14 +198,28 @@ export async function evaluateInAccountsWorld(
   }
 }
 
+/** Only these exact, read-only sign-in inspections can settle a private handoff. */
+export const isAccountsDetection = (input: unknown) => {
+  const { expression, world } = (input ?? {}) as { expression?: unknown; world?: unknown };
+  return (
+    world === "accounts" &&
+    (expression === signInDetectionScript || expression === hujiDetectionScript)
+  );
+};
+
+/** Every script Accounts itself runs in its own world. */
+const accountsRead = (input: unknown) => {
+  const { expression, world } = (input ?? {}) as { expression?: unknown; world?: unknown };
+  return isAccountsDetection(input) || (world === "accounts" && expression === selectHujiOtpScript);
+};
+
 /** The sign-in detection in the accounts world, asked for with `world: "accounts"`; else undefined. */
 export const accountsWorldEvaluation = (cdp: CDPSession, input: unknown, timeoutMs: number) => {
-  const { expression, world } = (input ?? {}) as { expression?: unknown; world?: unknown };
-  if (world === "accounts" && expression === selectHujiOtpScript)
+  const { expression } = (input ?? {}) as { expression?: typeof signInDetectionScript };
+  if (accountsRead(input) && expression === selectHujiOtpScript)
     return evaluateInAccountsWorld(cdp, expression, timeoutMs);
-  return world === "accounts" &&
-    (expression === signInDetectionScript || expression === hujiDetectionScript)
-    ? evaluateInAccountsWorld(cdp, expression, timeoutMs).then(async (read) => {
+  return isAccountsDetection(input)
+    ? evaluateInAccountsWorld(cdp, expression!, timeoutMs).then(async (read) => {
         if (typeof read !== "object" || read === null) return read;
         let seen: Record<string, unknown> = { ...read };
         if (!("codeCue" in seen) && (await namedCue(cdp))) seen = { ...seen, codeCue: true };
@@ -358,6 +386,7 @@ export const accountsWorldDispatch = (
   cdp: CDPSession,
   input: unknown,
   deadlineMs = performance.now() + 15_000,
+  assertCurrent?: () => void,
 ) => {
   const { world, instance, mode } = (input ?? {}) as {
     world?: unknown;
@@ -365,9 +394,9 @@ export const accountsWorldDispatch = (
     mode?: unknown;
   };
   if (world !== "accounts") return undefined;
-  if (mode === "huji") return dispatchHuji(page, cdp, input, deadlineMs);
+  if (mode === "huji") return dispatchHuji(page, cdp, input, deadlineMs, assertCurrent);
   if (instance === undefined) return undefined;
-  return dispatchKey(page, cdp, decodeDispatch(input));
+  return dispatchKey(page, cdp, decodeDispatch(input), assertCurrent);
 };
 
 const decodeHujiSubmit = Schema.decodeUnknownSync(
@@ -386,6 +415,7 @@ async function dispatchHuji(
   cdp: CDPSession,
   input: unknown,
   deadlineMs: number,
+  assertCurrent?: () => void,
 ): Promise<KeyDispatch> {
   const expected = decodeHujiSubmit(input);
   type Target = { x: number; y: number } | NonNullable<KeyDispatch["hujiStop"]>;
@@ -419,11 +449,13 @@ async function dispatchHuji(
     if (point === "covered" && attempt < 5) continue;
     if (typeof point === "string") return { hujiStop: point };
     if (performance.now() >= deadlineMs) return { hujiStop: "deadline" };
+    assertCurrent?.();
     await page.mouse.move(point.x, point.y);
     const current = await locate(false);
     if (typeof current === "string") return { hujiStop: current };
     if (current.x !== point.x || current.y !== point.y) continue;
     if (performance.now() >= deadlineMs) return { hujiStop: "deadline" };
+    assertCurrent?.();
     await page.mouse.click(current.x, current.y);
     return {};
   }
@@ -434,6 +466,7 @@ async function dispatchKey(
   page: Page,
   cdp: CDPSession,
   input: typeof DispatchInput.Type,
+  assertCurrent?: () => void,
 ): Promise<KeyDispatch> {
   // Every request the page starts from just before the send, from any origin, its workers and
   // frames in other processes included, but the static files a page loads anyway: a stray one
@@ -485,6 +518,7 @@ async function dispatchKey(
       return "submitted";
     })(${JSON.stringify({ ...input, answerMs: undefined, responseMs: undefined })})`,
       10_000,
+      assertCurrent,
     );
     if (outcome !== "submitted")
       throw new Error(
@@ -799,6 +833,7 @@ export async function typeAccountValue(
   input: unknown,
   recording = false,
   dialog: DialogText = () => null,
+  assertCurrent?: () => void,
 ) {
   const decoded = decodeType(input);
   if (decoded.secret && decoded.text && browserDebugging())
@@ -819,6 +854,15 @@ export async function typeAccountValue(
     (await submitsForDelivery(cdp, decoded.instance))
   )
     throw new Error("The sign-in field changed after Scient read it, so it typed nothing there.");
+  let stopped: unknown;
+  const check = () => {
+    try {
+      assertCurrent?.();
+    } catch (error) {
+      stopped = error;
+      throw error;
+    }
+  };
   try {
     const { secret: _secret, ...fill } = decoded;
     const run = (values: typeof fill) =>
@@ -887,6 +931,7 @@ export async function typeAccountValue(
       return true;
     })(${encodeType(values)}, ${JSON.stringify(unmasked)})`,
         10_000,
+        check,
       );
     // A plain box: focused first, then Chromium's names read again, the classifier run again with
     // them, and only then the value set: a control focus reveals stops it.
@@ -904,7 +949,9 @@ export async function typeAccountValue(
       (await tabShows(page, cdp, fill.expected, dialog))
     )
       filled = false;
-  } catch {
+  } catch (error) {
+    // Only a check made before the value was sent says so: any later failure may have typed it.
+    if (stopped !== undefined && error === stopped) throw error;
     filled = false;
   }
   if (filled === "replaced" || filled === "changed")
@@ -1084,6 +1131,8 @@ export interface PrivacyTab {
   readonly page: Page;
   readonly cdp: CDPSession;
   readonly closing?: boolean;
+  /** A claimed sign-in stays private even when its viewer reconnects. */
+  readonly privateSignIn?: () => boolean;
 }
 
 /**
@@ -1091,13 +1140,16 @@ export interface PrivacyTab {
  * in one at any point from then on. A tab closed since shows nothing more.
  */
 const privateWatch = async (tab: PrivacyTab) => {
+  const privateSignIn = tab.privateSignIn;
   const before = markedPlaces(tab.page);
   const visits = privatePlaces.get(tab.page)?.visits ?? 0;
-  const now = before !== undefined && inPrivatePlace(before, await navigationHistory(tab.cdp));
+  const now =
+    privateSignIn?.() === true ||
+    (before !== undefined && inPrivatePlace(before, await navigationHistory(tab.cdp)));
   return {
     now,
     since: async () => {
-      if (now) return true;
+      if (now || privateSignIn !== tab.privateSignIn || tab.privateSignIn?.()) return true;
       const places = markedPlaces(tab.page);
       if (places === undefined) return false;
       if (places.visits !== visits) return true;
@@ -1147,6 +1199,7 @@ export async function statusOffPrivateHistory(
       ...rest,
       url: null,
       title: null,
+      ...(status.downloads === undefined ? {} : { downloads: [] }),
       ...(dialog === undefined
         ? {}
         : { dialog: dialog && { ...dialog, message: "", defaultValue: "" } }),
@@ -1156,16 +1209,36 @@ export async function statusOffPrivateHistory(
     ? shown
     : {
         ...shown,
-        tabs: status.tabs.map((row) => (withheld.has(row.tabId) ? { ...row, url: null } : row)),
+        tabs: status.tabs.map((row) => {
+          if (!withheld.has(row.tabId)) return row;
+          const { title: _privateTitle, ...rest } = row;
+          return { ...rest, url: null };
+        }),
       };
 }
 
 /** The provider session of the person's own runs in Scient: a code answered in their tab, its hand-off. */
 export const personRunSession = (threadId: string) => `user-run:${threadId}`;
+/** Run by Scient, not an agent. The broker keys a caller as environment, session, thread. */
+export const personRun = (agentSessionId: string | undefined) =>
+  agentSessionId?.split("\u0000")[1]?.startsWith(personRunSession("")) === true;
+
+/**
+ * Work no agent will look at the page for: what Scient runs itself, papers and checks included,
+ * and the end of a sign-in. A sign-in's other steps read the page again first.
+ */
+export const scientOwnWork = (request: {
+  readonly operation: string;
+  readonly agentSessionId?: string | undefined;
+  readonly scientSignIn?: true | undefined;
+}) =>
+  request.scientSignIn
+    ? request.operation === "close" || request.operation === "accountClearCookies"
+    : personRun(request.agentSessionId);
 
 /**
  * Scient's own work on a tab, not an agent's: account operations, its sign-in reading, its keys,
- * and the person's own runs (the broker keys a caller as environment, session, thread).
+ * and the person's own runs.
  */
 export const accountsOwnRequest = (request: {
   readonly operation: string;
@@ -1174,18 +1247,16 @@ export const accountsOwnRequest = (request: {
 }) => {
   const { operation, input, agentSessionId } = request;
   if (operation.startsWith("account")) return true;
-  if (agentSessionId?.split("\u0000")[1]?.startsWith(personRunSession("")) === true) return true;
-  const { world, expression, instance } = (input ?? {}) as {
+  if (personRun(agentSessionId)) return true;
+  const { world, instance } = (input ?? {}) as {
     world?: unknown;
-    expression?: unknown;
     instance?: unknown;
   };
-  if (world !== "accounts") return false;
   return operation === "evaluate"
-    ? expression === signInDetectionScript ||
-        expression === hujiDetectionScript ||
-        expression === selectHujiOtpScript
-    : (operation === "click" || operation === "press") && instance !== undefined;
+    ? accountsRead(input)
+    : world === "accounts" &&
+        (operation === "click" || operation === "press") &&
+        instance !== undefined;
 };
 
 const sessionUrls = (input: unknown) => {

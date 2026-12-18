@@ -41,9 +41,13 @@ export function deriveAccountSessionScope(
   const scheduledTaskId = active
     .map((run) => messages.find((candidate) => candidate.id === run.userMessageId)?.scheduledTaskId)
     .find((id) => id !== undefined);
+  const only = active.length === 1 ? active[0] : undefined;
   return {
     threadId,
     projectId,
+    ...(only && messages.some((message) => message.id === only.userMessageId)
+      ? { runId: only.id }
+      : {}),
     unattended:
       active.length === 0 ||
       active.some((run) => {

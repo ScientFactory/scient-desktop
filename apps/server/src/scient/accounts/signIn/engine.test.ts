@@ -21,7 +21,7 @@ import { AgentInvocationContext } from "../../operations/AgentInvocationContext.
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts } from "../Accounts.testkit.ts";
 import { signInDetectionScript } from "./detection.ts";
-import { signIn } from "./engine.ts";
+import { signIn, type SignInOptions } from "./engine.ts";
 
 it.effect("handles sequential login steps and bounds retries without returning filled values", () =>
   Effect.gen(function* () {
@@ -247,6 +247,7 @@ it.effect(
         ],
       };
       const opens: unknown[] = [];
+      const boundOperations: unknown[] = [];
       const broker = PreviewAutomationBroker.of({
         connect: () => Effect.succeed(Stream.empty),
         focusHost: () => Effect.void,
@@ -254,6 +255,7 @@ it.effect(
         invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
           Effect.sync(() => {
             if (request.operation === "open") opens.push(request.input);
+            if (request.operation !== "status") boundOperations.push(request.input);
             if (request.operation === "evaluate")
               return {
                 origin: "https://example.com",
@@ -267,14 +269,8 @@ it.effect(
             return status as A;
           }),
       });
-      const run = (tabId?: string, options?: { readonly personTab: true }) =>
-        signIn(
-          scope,
-          account,
-          { password: Redacted.make("synthetic-password") },
-          tabId,
-          options,
-        ).pipe(
+      const run = (tabId?: string, options?: SignInOptions, row = account) =>
+        signIn(scope, row, { password: Redacted.make("synthetic-password") }, tabId, options).pipe(
           Effect.provideService(
             AccountsService,
             fakeAccounts({
@@ -329,6 +325,44 @@ it.effect(
       };
       yield* run("tab-person", { personTab: true });
       expect(opens[3]).toMatchObject({ reuseExistingTab: true, tabId: "tab-person" });
+      // No profile saved on this login. The chosen tab, not Main, determines its store.
+      boundOperations.length = 0;
+      status = {
+        ...status,
+        tabId: "tab-work",
+        tabs: [
+          {
+            tabId: "tab-work",
+            url: "https://example.com/login",
+            profileId: work,
+            ownedByCaller: true,
+          },
+        ],
+      };
+      yield* run(
+        "tab-work",
+        {
+          strictProfile: true,
+          persistentFor: (id) => Effect.succeed({ scientPersistentKey: "task:" + id }),
+        },
+        { ...account, details: { kind: "website", sites: ["example.com"] } },
+      );
+      expect(opens[4]).toMatchObject({ tabId: "tab-work", profileId: work });
+      expect(boundOperations.length).toBeGreaterThan(1);
+      for (const input of boundOperations)
+        expect(input).toMatchObject({ scientPersistentKey: "task:work" });
+      // A later self-chat run in the same thread may still see the preceding run's tab.
+      yield* run(undefined, {
+        strictProfile: true,
+        persistentFor: (id) => Effect.succeed({ scientPersistentKey: "next:" + id }),
+      });
+      expect(opens[5]).toMatchObject({
+        reuseExistingTab: false,
+        profileId: work,
+        scientPersistentKey: "next:work",
+        url: "https://example.com",
+      });
+      expect(opens[5]).not.toHaveProperty("tabId");
     }),
 );
 

@@ -110,7 +110,20 @@ it.effect("a sender is trusted for the site once its code worked", () => {
       const codes = yield* signInCodes(scope, one, "login|acc_fixture1");
       const before = yield* codes.codes.look(look);
       expect(before.automatic).toBeUndefined();
-      yield* codes.codes.used(before.offered[0]!);
+      // Typed but left for the person, who may have sent another: that proves nothing.
+      yield* codes.codes.used(before.offered[0]!, false);
+      yield* codes.codes.worked;
+      found.splice(0, found.length, text({ key: "messages:3", code: "771204" }));
+      const still = yield* codes.codes.look(look);
+      expect(still.automatic).toBeUndefined();
+      yield* codes.codes.used(still.offered[0]!, true);
+      // The site refused it, and then took one the person gave.
+      yield* codes.codes.used(undefined, true);
+      yield* codes.codes.worked;
+      found.splice(0, found.length, text({ key: "messages:4", code: "640217" }));
+      const refused = yield* codes.codes.look(look);
+      expect(refused.automatic).toBeUndefined();
+      yield* codes.codes.used(refused.offered[0]!, true);
       yield* codes.codes.worked;
       yield* codes.codes.release;
       // The next code from that sender, naming the service, goes in by itself.

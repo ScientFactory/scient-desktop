@@ -5467,6 +5467,7 @@ export const layer = Layer.effect(
       removeHandoff: Effect.fn("AccountsService.removeHandoff")((handoffId) =>
         locked(
           Effect.gen(function* () {
+            signInAttempts.privateSignIns.endCard(handoffId);
             handoffs.delete(handoffId);
             handoffReveals.delete(handoffId);
             cancelledHandoffs.delete(handoffId);
@@ -5654,6 +5655,7 @@ export const layer = Layer.effect(
             if (!handoffs.has(handoffId))
               return yield* fail("not-found", "The sign-in is no longer waiting.");
             cancelledHandoffs.add(handoffId);
+            signInAttempts.privateSignIns.endCard(handoffId);
             handoffs.delete(handoffId);
             forgetSaved(handoffId);
             yield* publish(false);
@@ -5729,6 +5731,9 @@ export const layer = Layer.effect(
             return true;
           }),
         ).pipe(Effect.orElseSucceed(() => false)),
+      ),
+      releaseHandoffCode: Effect.fn("AccountsService.releaseHandoffCode")((handoffId) =>
+        Effect.sync(() => void claimedCodes.delete(handoffId)),
       ),
       chosenHandoffCode: Effect.fn("AccountsService.chosenHandoffCode")((handoffId) =>
         Effect.sync(() => {
@@ -8038,6 +8043,14 @@ export const layer = Layer.effect(
             return true;
           }),
         ).pipe(Effect.orElseSucceed(() => false)),
+      ),
+      returnFallback: Effect.fn("AccountsService.returnFallback")((key) =>
+        locked(
+          Effect.gen(function* () {
+            const { [key]: taken, ...fallbacks } = state.fallbacks ?? {};
+            if (taken !== undefined) yield* commit({ ...state, fallbacks }, true);
+          }),
+        ).pipe(Effect.ignore),
       ),
       passwordVersion: Effect.fn("AccountsService.passwordVersion")((accountId) =>
         locked(Effect.sync(() => findAccount(accountId)?.values["password"])).pipe(

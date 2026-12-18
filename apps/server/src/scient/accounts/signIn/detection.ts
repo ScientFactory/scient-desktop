@@ -93,6 +93,8 @@ export const SignInDetection = Schema.Struct({
     Schema.Array(Schema.Struct({ email: Schema.String, selector: Schema.String })),
   ),
   signedIn: Schema.Boolean,
+  /** A site's own account marker, used only inside Accounts. */
+  identity: Schema.optional(Schema.String),
   signInControl: Schema.optional(Schema.Boolean),
   /** This page load's start (`performance.timeOrigin`): a new load is the site's answer. */
   document: Schema.optional(Schema.Number),
@@ -643,6 +645,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     ...(session.signInLink || protectedForm ? {signInControl: true} : {}),
     signedIn: authenticated && !username && !password && !otp && !limited &&
       !protectedForm && !managedDevice && !stay && !signInLink && !anotherWay,
+    identity: document.querySelector('meta[name="user-login"],meta[name="ol-usersEmail"]')?.getAttribute("content")?.trim().slice(0,256),
   };
 })()`;
 

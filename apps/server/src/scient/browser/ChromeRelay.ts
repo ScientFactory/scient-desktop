@@ -8,6 +8,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
+import type { CDPSession, Page } from "playwright-core";
+import { BrowserActivity } from "./BrowserActivity.ts";
 import {
   ChromeConnection as Connection,
   queryChromeRelays,
@@ -38,6 +40,7 @@ const endpoint = Effect.fn("ChromeRelay.endpoint")(function* (
   info: PageInfo,
   targetId: string,
   download: (item: ChromeDownload) => void,
+  activity: BrowserActivity,
 ) {
   const secret = NodeCrypto.randomBytes(24).toString("base64url");
   const server = yield* NodeSocketServer.makeWebSocket({
@@ -54,7 +57,11 @@ const endpoint = Effect.fn("ChromeRelay.endpoint")(function* (
     _owner?: string,
     received?: () => void,
   ) => {
-    const result = await link.call("Scient.send", { method, params, sessionId });
+    const result = await link.call("Scient.send", {
+      method,
+      params: activity.command(method, params),
+      sessionId,
+    });
     received?.();
     return result.value ?? {};
   };
@@ -124,6 +131,14 @@ const endpoint = Effect.fn("ChromeRelay.endpoint")(function* (
 
 export type ChromeTarget = { targetId: string } | { url: string };
 
+interface ChromeLease {
+  readonly page: Page;
+  readonly cdp: CDPSession;
+  readonly targetId: string;
+  readonly title: string;
+  readonly release: (close: boolean) => Promise<void>;
+}
+
 export async function connectChrome(
   port: number,
   profileId: string,
@@ -133,7 +148,8 @@ export async function connectChrome(
   lifetime: AbortController,
   download: (item: ChromeDownload) => void,
   stop?: AbortSignal,
-) {
+  watch?: (page: Page, cdp: CDPSession, activity: BrowserActivity) => Promise<void>,
+): Promise<ChromeLease> {
   stop?.throwIfAborted();
   const scope = Scope.makeUnsafe();
   const signal = lifetime.signal;
@@ -146,10 +162,11 @@ export async function connectChrome(
   // Until the caller has a handle, only this socket can clean up a created tab.
   // An actual disconnect or revoked grant ends the loan without closing the page.
   let pendingCreated = false;
+  const activity = new BrowserActivity();
   let cleanup: Promise<unknown> | undefined;
   const disconnected = () => {
     if (signal.aborted || cleanup) return;
-    if (!pendingCreated) return lifetime.abort();
+    if (!pendingCreated || activity.paused) return lifetime.abort();
     const timer = setTimeout(() => lifetime.abort(), 1000);
     cleanup = link
       .call("Scient.release", { close: true })
@@ -178,7 +195,7 @@ export async function connectChrome(
     if (typeof targetId !== "string" || !targetId)
       throw new Error("Chrome did not return a tab. Check Chrome before trying again.");
     const url = await Effect.runPromise(
-      endpoint(link, disconnected, info, targetId, download).pipe(Scope.provide(scope)),
+      endpoint(link, disconnected, info, targetId, download, activity).pipe(Scope.provide(scope)),
       { signal },
     );
     const { chromium } = NodeModule.createRequire(import.meta.url)(
@@ -195,6 +212,9 @@ export async function connectChrome(
     const page = pages[0];
     page.on("close", () => lifetime.abort());
     const cdp = await page.context().newCDPSession(page);
+    // Attach input tracking before handing off the connection so a cancelled setup still
+    // closes a newly created tab and only detaches from a borrowed one.
+    await watch?.(page, cdp, activity);
     if (foreground && !created) await cdp.send("Page.bringToFront");
     const arm = () =>
       link.call("OMP.armDownloads", {

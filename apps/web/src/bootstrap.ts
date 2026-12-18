@@ -1,5 +1,10 @@
 import { showBootError } from "./lib/bootError";
 import { chunkLoadState, handleChunkLoadErrors } from "./lib/chunkReloadGuard";
+// SCIENT-FORK:START — strip a private sign-in link before importing the router and tracing.
+import { captureFinishSignInLink } from "./lib/finishSignInLink";
+
+captureFinishSignInLink(window);
+// SCIENT-FORK:END
 
 handleChunkLoadErrors();
 

@@ -1,6 +1,6 @@
 import * as Queue from "effect/Queue";
 import * as Context from "effect/Context";
-import type * as Deferred from "effect/Deferred";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
@@ -9,6 +9,7 @@ import type { AccountId, PreviewTabId } from "@t3tools/contracts";
 
 import type { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import type { SignInSubmission } from "../signIn/decision.ts";
+import { PrivateSignIns } from "./PrivateSignIns.ts";
 
 type Invocation = AgentInvocationContext["Service"];
 
@@ -22,6 +23,7 @@ export interface Pending {
   readonly accountId: AccountId;
   readonly invocation: Invocation;
   readonly version?: string;
+  readonly persistentKey?: string;
   readonly tabId: PreviewTabId;
   /** The pre-login comparison for a code step, bound to this exact saved login. */
   readonly sessionStart?: {
@@ -97,6 +99,8 @@ export interface HeldCode {
  */
 export interface PrivateHistory {
   readonly invocation: Invocation;
+  /** Keep cleanup and any later reveal in the same store that received the code. */
+  readonly persistent?: { readonly scientPersistentKey: string; readonly profileId: string };
   readonly accountId: AccountId;
   readonly accountName: string;
   readonly codes: Array<HeldCode>;
@@ -137,6 +141,7 @@ export class SignInAttempts extends Context.Service<
   SignInAttempts,
   {
     readonly pending: Map<string, Pending>;
+    readonly privateSignIns: PrivateSignIns;
     readonly typed: Map<string, Typed>;
     /** By registrable site: the sign-ins running now. Two at once can't tell whose a code is. */
     readonly codeWaits: Map<string, Set<string>>;
@@ -167,6 +172,8 @@ export class SignInAttempts extends Context.Service<
     readonly exclusive: <A, E, R>(
       key: string,
       effect: Effect.Effect<A, E, R>,
+      /** Return immediately instead of making a second attempt. The caller may wait elsewhere. */
+      onBusy?: (settled: Effect.Effect<void>) => A,
     ) => Effect.Effect<A, E, R>;
     /** Keys with a lock now: held, or waited for. */
     readonly lockedKeys: () => ReadonlyArray<string>;
@@ -184,8 +191,16 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     { invocation: Invocation; tabId: PreviewTabId; origin: string }
   >();
   const attemptTimes = new Map<string, Array<number>>();
-  const locks = new Map<string, { readonly lock: Semaphore.Semaphore; users: number }>();
+  const locks = new Map<
+    string,
+    {
+      readonly lock: Semaphore.Semaphore;
+      readonly settled: Deferred.Deferred<void>;
+      users: number;
+    }
+  >();
   return SignInAttempts.of({
+    privateSignIns: new PrivateSignIns(),
     pending,
     typed,
     codeWaits,
@@ -198,19 +213,31 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,
       effect: Effect.Effect<A, E, R>,
+      onBusy?: (settled: Effect.Effect<void>) => A,
     ) {
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => {
-          const entry = locks.get(key) ?? { lock: Semaphore.makeUnsafe(1), users: 0 };
+          const current = locks.get(key);
+          if (current && onBusy) return { joined: onBusy(Deferred.await(current.settled)) };
+          const entry = current ?? {
+            lock: Semaphore.makeUnsafe(1),
+            settled: Deferred.makeUnsafe<void>(),
+            users: 0,
+          };
           locks.set(key, entry);
           entry.users++;
           return entry;
         }),
-        (entry) => entry.lock.withPermits(1)(effect),
+        (entry) =>
+          "joined" in entry ? Effect.succeed(entry.joined) : entry.lock.withPermits(1)(effect),
         (entry) =>
           Effect.sync(() => {
+            if ("joined" in entry) return;
             entry.users--;
-            if (entry.users === 0 && locks.get(key) === entry) locks.delete(key);
+            if (entry.users === 0 && locks.get(key) === entry) {
+              locks.delete(key);
+              Deferred.doneUnsafe(entry.settled, Effect.void);
+            }
           }),
       );
     }),

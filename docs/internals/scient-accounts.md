@@ -845,7 +845,61 @@ Ordinary preview calls stay in Scient. For a shared sign-in or live tab, use
 creates a tab in the selected profile. `preview_open(tabId)` borrows an existing
 tab. Both require current sharing, account authorization and exclusive ownership.
 `scient_preview_close` closes only a tab created on that connection and releases
-a borrowed tab in place.
+a borrowed tab in place. Once a person has used the tab, Desktop leaves it
+open even if it created it.
+
+A click or edit pauses only that tab. Leaving ends the pause. Otherwise
+allow five quiet seconds, or 15 with an editor focused. Keep waiting during
+composition or a held press. Navigation starts a fresh quiet period.
+
+An interrupted preview action, navigation or evaluation can wait up to
+25 seconds outside the input queue, as can a snapshot. After checking the
+profile and sign-in again, return a fresh page snapshot to the active
+caller. If editing continues, the caller can take another snapshot to wait.
+Never queue the old action for replay or start a new turn. Stop and revoked
+access still win.
+
+Only an agent has to look again. Scient's own work (`scientOwnWork`: papers,
+checks, connectors, and clearing or closing after a sign-in) goes on as soon
+as the person is done, because nobody would take that snapshot for it.
+In a tab the person opened, what Scient runs for them (a code fill, opening an
+article through their university) never pauses: it answers what they just did.
+A sign-in still joins an agent's tab while the person's streamed view holds it
+(its join only observes), and types once they pause. A page dialog the person
+left open is the agent's to answer once they pause: the first answer is refused
+with the dialog's kind and text, the next goes through, and anything else still
+needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
+page, so the viewer sends a content-free `dialogEdit` that keeps them busy. An
+HTTP sign-in dialog stays the person's.
+
+**Take over** on an agent's tab is the same pause started by a button: it ends by
+the same quiet period, when the person leaves, or with **Hand back**. A streamed
+tab with no agent owner stays the person's until they release it. Hiding the
+stream leaves the tab once the input already sent has landed. The server marks
+its control messages with `gestures`; on an older server a click takes nothing,
+because only the button can hand control back there. A hidden tab a person used
+closes after the same 30 idle minutes as an agent's own.
+
+### Persistent jobs
+
+One profile id names two separate stores: the desktop window's Electron
+partition and the server's own Chromium profile folder. Their cookies differ.
+Scheduled tasks are unkeyed and follow the ordinary order: the open desktop
+window first, then the server's browser.
+
+Only a live Message Yourself job gets a key, because it can need a private
+handoff for hours and must come back to the same signed-in pages. The server
+derives the key from the job and the resolved profile after checking access; no
+model argument can select it. A keyed job also prefers the open desktop window.
+Without one it uses the bound server store, and a tab opened there keeps its
+binding. A key grants no permissions. Read, fill and sign-in paths check the
+same profile and grants, including after a wait.
+
+The server records the profile generation and a random stamp in the profile
+directory before opening the first tab. A changed, quarantined or missing
+store fails the check. Older tabs keep their old identity and cannot read the
+new store. An unreadable binding file blocks new keyed opens in the server's
+browser.
 
 If setup fails after creation, Desktop asks the same connection to close its
 new tab while it still has control. If the connection is lost, the page can
@@ -941,16 +995,78 @@ right there; Scient checks every two seconds for up to three minutes and continu
 automatically, including filling a stored authenticator code after phone approval. The line can
 show a confidently detected phone match number. A client with no view of the tab gets an
 "Open browser" button instead.
-Codes are never requested in chat. Unattended sign-ins return `needs-user` immediately.
+Codes are never requested in chat. Unattended sign-ins normally return
+`needs-user`. A live personal job can offer its owner a private handoff in the
+server browser. When the step is a code Scient can read itself, the link waits 20
+seconds (`CODE_ALONE_MS`) so a code it finds sends no message.
 Hand-offs live only in memory and disappear on completion, cancellation, timeout or interruption;
 only the account name, host, challenge kind and optional match number reach the card.
 Account approvals and hand-offs use the thread notification settings, with desktop notifications
 when the app is unfocused; clicking opens the requesting thread.
 
-`preview_open` and `preview_navigate` run this without an agent call. `previewProfileFallback` first
-looks for another Allowed profile that opens the page (new tabs only), then `signInOnPage` signs in
-with the Allowed website account matching the page or the requested address, on the same
-tab, and navigates back to the requested address. `accountsNote` carries the result. Ask accounts
+A private handoff protects the tab before the first phone connection.
+It cuts off ordinary previews, recordings and file transfers. The guarded
+sign-in can still check the page. The hosted `/finish` page removes the
+random locator from the fragment before routing. It sends it only to the
+computer the person chooses. Inspect, claim and release require a trusted
+personal device with a proof-bound Connect session and both browser
+operation and settings write access. The server checks the job, grants,
+tab and device again. The stream needs the matching session and an
+in-memory viewer key sent in its first message. Page input is allowed.
+Clipboard, popups, uploads and downloads are unavailable. A new claim,
+revocation or expiry ends the old stream. A restart invalidates the link.
+Requests and console messages from a protected tab are never recorded, so a
+code typed there cannot reach an agent later through `preview_network`. This
+holds for the page the person typed into until it loads another one, because
+they can finish on this computer after the link ends. Until then agents can only
+leave that page (`offGuestPage`): a new address, close or stopping a recording.
+Reading or using it, Back included, is refused with a message to open the page
+again, and leaving needs no fresh look first. Its status shows no address, title
+or dialog text meanwhile, since the page can echo what was typed. Once the tab leaves it, the browser
+drops the tab's history (`Page.resetNavigationHistory`), so Back can't bring the
+typed text back for anyone. A link lasts three
+minutes (`LINK_MS`) even when its card waits longer.
+
+While a person uses the page, no code goes in: Scient keeps waiting and tries
+again once they pause. A code box the person started on another device is
+theirs, so a code Scient finds is only offered on the card. A fallback that
+typed nothing goes back to the login (`returnFallback`). It counts as spent
+from just before the typing, because a page can stall after the value landed.
+Only a code Scient typed and submitted teaches it to trust the sender.
+
+If the person arrives after a code was typed but before it was sent, the code
+stays for them to send. Anything given before that is dropped, and only a
+later choice may replace it. Once a person has interrupted, a box they touched
+is theirs in an ordinary tab too.
+
+The browser's transport answers a refused press with a message alone, so
+`keepInterruption` keeps the reason for both Chrome and the desktop window.
+
+Saved logins are used only in Scient's own browser (`refuseChromeTab`). Shared
+Chrome is the person's, with its own sessions and password manager. Closing a
+tab there can leave it open, so Scient couldn't promise that a password or code
+it typed is gone.
+
+A computer with a managed HTTPS endpoint can serve its own `/finish` page.
+The guest page starts no workspace connection. It posts the locator and a
+random per-page key to the same host. Opening a link for a live server tab
+requires a separate eight-digit approval in the original handoff or a
+direct reply to the matching invitation in Message Yourself. The viewer
+key is confined to the resulting browser and goes in the first socket frame.
+The connected-device path remains available.
+
+An owner can also invite someone to a fresh server profile. The host starts
+a separate Chromium process through the public-only rendering proxy.
+At Finish it closes input, checks the requested site and saves only that
+site's cookies in a new profile with agent access off. Cancellation and
+expiry discard the temporary context. A cookie does not prove a successful
+login. Cross-site identity provider cookies and page storage stay behind.
+
+`preview_open` and `preview_navigate` can run this automatically. Only a
+new, unpinned internal tab with no explicit profile or account selection can
+try another Allowed profile. Keyed jobs stay in their selected
+profile, and Chrome tabs are returned as opened. `signInOnPage` checks the destination and current account choice
+on the same tab, then returns to the requested address after sign-in. `accountsNote` carries the result. Ask accounts
 get a note pointing at `scient_account_sign_in`, which asks; a sign-in state of
 `password-rejected` or `code-rejected` stops automatic attempts until the secret changes, since
 retries can lock an account. Login walls include a redirect to `/login`, `/sso` or a sign-in
@@ -1075,11 +1191,17 @@ attempt state (`signInStopped`), so the failure count survives them. Account con
 every resolve of a stored password or 2FA key: an agent through `authorize`, a page and an agent's
 paper request only when Allowed; Check, a person and the user's own paper request always (Off
 governs agents only); renewal unless Off.
-`find` picks the saved sign-in for a page with `signInsForPage` (this profile, else no profile,
-else another profile's only when it is the only one). An attempt stopped at a second factor keeps
+`signInsForPage` narrows the choice to the expected identity first. It
+prefers logins in this profile, then logins without a profile, then another
+profile's when it is the only one. A named identity is never borrowed from
+another profile. A page counts as the wrong account only when it names a
+different identity of the same kind (`pageIdentityContradicts`); a page that
+names nobody stays signed in, with a note to check it when the site has
+several saved logins. An attempt stopped at a second factor keeps
 its tab as the key's pending attempt, in memory, with its submissions; the next person press or
 attended agent call in that tab's thread resumes it (`SignInOptions.resume`) instead of typing
-again. Person mode opens a visible tab and hands whatever Scient can't do to the person for 15
+again. A person's press on a kept tab back at the password form starts over instead; that look
+runs in Accounts' own world, the one read a tab its person still uses allows. Person mode opens a visible tab and hands whatever Scient can't do to the person for 15
 minutes at 400 ms. Website checks and the handoff recognize the same sign-out controls, including
 a same-site logout link inside a collapsed menu with a visible toggle. After a prompt, a fresh
 website check can also confirm a manual return if it sees a sign-out control on the same origin
@@ -2418,6 +2540,18 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A verified login wakes papers waiting on that account. A person can finish a
   pending login from another conversation in the original tab after Scient checks
   the account, profile and sign-out state. Agents still need the original conversation.
+- Recovery keeps each request's original thread, run and project. A
+  host-local receipt covers the exact queue bytes. A project file alone
+  cannot authorize a restart. A paper waiting its turn checks access again
+  before opening a route. A saved sign-in attempt permits a passive check
+  only, so a restart cannot submit the password a second time. A route has
+  90 seconds, plus at most three minutes for a private handoff and a fresh
+  90 seconds to finish.
+- Before publishing a PDF, save the staged hash and chosen filename,
+  including a collision suffix. On recovery, verify the published or
+  staged copy before requesting more bytes. Filing also checks any
+  separate request to add it to a source or the Library. A stopped
+  personal job cannot publish on a later requester's behalf.
 - Browser-sign-in rows name the profile agents use; the usual Signed out / Sign in again applies.
 - **API keys**: Get a key opens the service's key page in the default browser. A pasted key with a
   known prefix picks its catalogue entry and goes straight into the key input, never into search

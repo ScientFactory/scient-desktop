@@ -397,6 +397,15 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     return result.run.id;
   });
 
+  // A queue command can commit before Talk records its run in talk.json.
+  const sentRun = Effect.fn("WhatsApp.sentRun")(function* (target: Destination, key: string) {
+    const messageId = MessageId.make(key);
+    const { messages } = yield* threads.getProjectThreadRecords(target, ["messages"], {
+      messageIds: [messageId],
+    });
+    return messages.find((m) => m.id === messageId && m.role === "user")?.runId ?? undefined;
+  });
+
   const stop = Effect.fn("WhatsApp.stop")(function* (
     target: Destination,
     key: string,
@@ -428,6 +437,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     if (run.status !== "completed")
       return {
         runId: run.id,
+        completed: false,
         text:
           run.status === "failed"
             ? "The task failed. Open Scient for details."
@@ -444,6 +454,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     );
     return {
       runId: run.id,
+      completed: true,
       text: answerFor(run, turnItems, nodes) ?? "Finished. Open Scient for details.",
     };
   });
@@ -568,6 +579,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
     current,
     create,
     send,
+    sentRun,
     stop,
     answer,
   };
