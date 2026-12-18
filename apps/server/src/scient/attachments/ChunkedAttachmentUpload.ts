@@ -800,8 +800,7 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       if (session.writers.get(index) === writer) writer.fiber.interruptUnsafe();
     });
 
-  /** Stores one chunk once its bytes match its SHA-256; a resend replaces it. */
-  const receiveChunk = Effect.fn("ChunkedAttachmentUploads.receiveChunk")(function* (
+  const receiveChunkNow = Effect.fnUntraced(function* (
     input: ChunkInput & { readonly token: string },
   ) {
     const claims = yield* claimsFor(input.token);
@@ -818,7 +817,7 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       return fail(400, "Chunk SHA-256 is missing or malformed.");
     }
     // Uninterruptible until the request is tied to its writer, so a dropped request stops it.
-    const work = Effect.uninterruptibleMask((restore) =>
+    return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const started = yield* startWriter(claims, input, restore).pipe(
           Effect.catch((cause) =>
@@ -846,7 +845,13 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
         return fail(500, "Failed to store chunk.");
       }),
     );
-    return yield* whileOpen(work, shuttingDown);
+  });
+
+  /** Stores one chunk once its bytes match its SHA-256; a resend replaces it. */
+  const receiveChunk = Effect.fn("ChunkedAttachmentUploads.receiveChunk")(function* (
+    input: ChunkInput & { readonly token: string },
+  ) {
+    return yield* whileOpen(receiveChunkNow(input), shuttingDown);
   });
 
   /**
@@ -934,8 +939,7 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
     ).pipe(Effect.ensuring(Fiber.interrupt(deadline)));
   });
 
-  /** Ends a session the client gave up on, with its writers and its job, and frees its room. */
-  const abort = Effect.fn("ChunkedAttachmentUploads.abort")(function* (token: string) {
+  const abortNow = Effect.fnUntraced(function* (token: string) {
     const claims = yield* claimsFor(token);
     if (!claims) return;
     // Marked in the step that finds the session: one still opening sees the mark as it lists.
@@ -945,10 +949,16 @@ export const makeChunkedAttachmentUploads = Effect.gen(function* () {
       return sessions.get(claims.attachmentId);
     });
     if (!session) return;
-    yield* whileOpen(
-      endSession(session).pipe(Effect.andThen(Deferred.await(session.ended))),
-      undefined,
-    );
+    yield* endSession(session);
+    yield* Deferred.await(session.ended);
+  });
+
+  /**
+   * Ends a session the client gave up on, with its writers and its job, and frees its room. During
+   * a shutdown it returns at once, as the shutdown ends every session itself.
+   */
+  const abort = Effect.fn("ChunkedAttachmentUploads.abort")(function* (token: string) {
+    return yield* whileOpen(abortNow(token), undefined);
   });
 
   /**

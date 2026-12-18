@@ -1905,6 +1905,57 @@ describe("ChunkedAttachmentUpload", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "answers chunk and abort requests still checking their tokens as a shutdown starts",
+    () =>
+      Effect.gen(function* () {
+        const signer = yield* AssetSigner.AssetSigner;
+        const checked = yield* Deferred.make<void>();
+        // A signer whose token check signals `checking`, then waits until the test lets it finish.
+        const slowCheck = Effect.fn(function* () {
+          const checking = yield* Deferred.make<void>();
+          const slow: typeof signer = {
+            ...signer,
+            verify: (payload, signature) =>
+              Deferred.succeed(checking, undefined).pipe(
+                Effect.andThen(Deferred.await(checked)),
+                Effect.andThen(signer.verify(payload, signature)),
+              ),
+          };
+          return { checking, slow };
+        });
+        const uploadsScope = yield* Scope.make();
+        const uploads = yield* makeChunkedAttachmentUploads.pipe(Scope.provide(uploadsScope));
+        const { token } = yield* mint(CHUNK + 5);
+        return yield* Effect.gen(function* () {
+          const chunkCheck = yield* slowCheck();
+          const sending = yield* sendFirstChunk(uploads, token).pipe(
+            Effect.provideService(AssetSigner.AssetSigner, chunkCheck.slow),
+            Effect.forkChild,
+          );
+          const abortCheck = yield* slowCheck();
+          const aborting = yield* uploads
+            .abort(token)
+            .pipe(
+              Effect.provideService(AssetSigner.AssetSigner, abortCheck.slow),
+              Effect.forkChild,
+            );
+          yield* Deferred.await(chunkCheck.checking);
+          yield* Deferred.await(abortCheck.checking);
+
+          // Both answer as the shutdown starts, while their token checks still hang.
+          yield* Scope.close(uploadsScope, Exit.void);
+          yield* Effect.promise(() =>
+            expect
+              .poll(() => sending.pollUnsafe() !== undefined && aborting.pollUnsafe() !== undefined)
+              .toBe(true),
+          );
+          expect(yield* Fiber.join(sending)).toEqual(shuttingDown);
+          yield* Fiber.join(aborting);
+        }).pipe(Effect.ensuring(Deferred.succeed(checked, undefined)));
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("assembles a session whose writer died before it began a copy", () =>
     Effect.gen(function* () {
       const uploads = yield* makeChunkedAttachmentUploads;
