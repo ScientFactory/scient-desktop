@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto and sizes the budget with node:os.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes inputs with node:crypto and sizes the budget with node:os.
 // Runs CI's fast checks for this branch's changes: format and lint of the
 // changed files, knip, generated GraphQL operations, i18n catalogs, typecheck of the affected
 // packages and their dependents, the test files beside the changed files, and
@@ -760,9 +760,21 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),
+    // SCIENT-FORK:START — lint the changed files with the Effect rules, which only this build
+    // of Oxlint has; the typecheck step below covers the affected packages.
     ...(code.length > 0
-      ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
+      ? [
+          command("lint", [
+            "exec",
+            "effect-tsgo",
+            "vp",
+            "lint",
+            "--no-error-on-unmatched-pattern",
+            ...code,
+          ]),
+        ]
       : []),
+    // SCIENT-FORK:END
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),

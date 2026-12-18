@@ -247,8 +247,11 @@ jobs:
       - name: Check i18n catalogs
         run: vp run i18n:check
 
+      # SCIENT-FORK:START — format and lint, with the Effect rules, in one pass; the Build and
+      # Typecheck job checks types, as Scient keeps `typeCheck: false` in its lint options.
       - name: Check
-        run: vp check
+        run: vpr check
+      # SCIENT-FORK:END
 
       # SCIENT-FORK:START — product identity stays part of lint qualification.
       - name: Verify Scient product identity
