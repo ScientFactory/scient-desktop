@@ -107,6 +107,8 @@ export type VoiceInputTarget = {
     readonly read: () => string | null;
     readonly commit: (text: string) => void;
   };
+  /** A Retry's stand-in for a draft that cannot take its text, which goes to the clipboard. */
+  readonly scientClipboard?: true;
   // SCIENT-FORK:END
 };
 
@@ -542,6 +544,10 @@ export class VoiceInputSession {
   /** A newly mounted editor for the recording's draft replaces the target that started it. */
   adopt(target: VoiceInputTarget): void {
     if (this.disposed || this.target?.ownerKey !== target.ownerKey) return;
+    // SCIENT-FORK:START — a Retry on its way to the clipboard keeps going there, unless the
+    // editor that comes back can take its text.
+    if (this.target.scientClipboard && target.accepts?.() === false) return;
+    // SCIENT-FORK:END
     this.target = target;
     this.publish({ ...this.snapshot, target });
   }
@@ -587,7 +593,7 @@ export class VoiceInputSession {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
     // SCIENT-FORK:START
-    if (this.scientKeptForSignIn()) return;
+    if (this.scientKept()) return;
     // SCIENT-FORK:END
     this.pendingSubmission = null;
     // SCIENT-FORK:START
@@ -614,13 +620,18 @@ export class VoiceInputSession {
   }
 
   /**
-   * A recording that failed for a ChatGPT sign-in. Only the person's dismissal (× or Esc) or a
-   * Retry ends it: an editor that closes, unmounts or turns inactive leaves it in place.
+   * A recording that failed for a ChatGPT sign-in, and a Retry of it or one going to the clipboard
+   * until that Retry completes. Only the person ends it: Retry, × or Esc, or a new recording,
+   * which replaces it as in T3. An editor that closes, unmounts or turns inactive leaves it.
    */
-  scientKeptForSignIn(): boolean {
+  scientKept(): boolean {
+    const { phase } = this.controller.currentState;
+    const signIn = this.scientPlatform?.signInNeeded() ?? false;
+    if (phase === "error") return signIn;
+    if (phase === "idle" || phase === "recording") return false;
     return (
-      this.controller.currentState.phase === "error" &&
-      (this.scientPlatform?.signInNeeded() ?? false)
+      (signIn || this.target?.scientClipboard === true) &&
+      this.scientPlatform?.recovery()?.ownerKey === this.target?.ownerKey
     );
   }
 
@@ -645,6 +656,7 @@ export class VoiceInputSession {
       readDraft: () => empty,
       commitDraft: (text) => this.copyTranscript(text),
       accepts: () => true,
+      scientClipboard: true,
     };
   }
 
@@ -937,10 +949,10 @@ export type ScientCopy = {
   readonly copied: boolean;
 };
 
-/** Whether `ownerKey`'s recording failed for a sign-in, which an editor going inactive must keep. */
-export function voiceInputKeptForSignIn(ownerKey: string): boolean {
+/** Whether `ownerKey`'s recording is one only the person ends, which an editor going inactive keeps. */
+export function voiceInputKept(ownerKey: string): boolean {
   for (const session of sessions.keys())
-    if (session.ownerKey === ownerKey && session.scientKeptForSignIn()) return true;
+    if (session.ownerKey === ownerKey && session.scientKept()) return true;
   return false;
 }
 

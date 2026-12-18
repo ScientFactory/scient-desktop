@@ -9,8 +9,8 @@ import {
   TextFieldSpeechControls,
   useTextFieldSpeech,
 } from "~/speech/useTextFieldSpeech";
-// SCIENT-FORK:START — recordings that wait for a sign-in outlive the form.
-import { voiceInputKeptForSignIn } from "~/speech/voiceInputSession";
+// SCIENT-FORK:START — recordings that wait for a sign-in, and their Retries, outlive the form.
+import { voiceInputKept } from "~/speech/voiceInputSession";
 // SCIENT-FORK:END
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -110,11 +110,11 @@ export function PullRequestReviewForm({
     // SCIENT-FORK:END
   });
   const { cancel } = speech;
-  // SCIENT-FORK:START — a recording waiting for a sign-in stays until the person dismisses it,
-  // so a form that mounts or turns inactive with one does not discard it.
+  // SCIENT-FORK:START — a recording waiting for a sign-in, or its Retry under way, stays until the
+  // person ends it, so a form that mounts or turns inactive with one does not discard it.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discards a recording when the hidden form can no longer be submitted
   useEffect(() => {
-    if (!active && !voiceInputKeptForSignIn(speech.ownerKey)) cancel();
+    if (!active && !voiceInputKept(speech.ownerKey)) cancel();
   }, [active, cancel, speech.ownerKey]);
   // SCIENT-FORK:END
   const clearSummary = usePullRequestReviewStore((store) => store.clearSummary);

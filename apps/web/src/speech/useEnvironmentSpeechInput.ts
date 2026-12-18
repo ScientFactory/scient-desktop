@@ -476,9 +476,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     closeOffer();
     // SCIENT-FORK:END
     if (previous !== input.ownerKey) session?.ownerChanged(previous);
-    // SCIENT-FORK:START — a recording waiting for a sign-in stays until the person dismisses it.
-    else if (session?.ownerKey === input.ownerKey && !session.scientKeptForSignIn())
-      session.cancel();
+    // SCIENT-FORK:START — a recording only the person ends stays, and so does its Retry.
+    else if (session?.ownerKey === input.ownerKey && !session.scientKept()) session.cancel();
     // SCIENT-FORK:END
   }, [input.ownerKey, input.disabled, session]);
 

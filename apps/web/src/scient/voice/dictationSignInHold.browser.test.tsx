@@ -44,6 +44,8 @@ const mocks = vi.hoisted(() => ({
   dictated: [] as unknown[],
   /** What the next dictated piece transcribes to. */
   transcript: "dictated",
+  /** Until it settles, a dictated piece is still being transcribed. */
+  transcribing: Promise.resolve() as Promise<void>,
   providers: new Map<string, unknown[]>() as ReadonlyMap<string, unknown[]>,
   providerListeners: new Set<() => void>(),
 }));
@@ -85,7 +87,9 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
     const selection = (target.input as { readonly selection?: unknown } | undefined)?.selection;
     if (selection !== undefined) {
       mocks.dictated.push(selection);
-      return AsyncResult.success({ text: mocks.transcript });
+      const text = mocks.transcript;
+      await mocks.transcribing;
+      return AsyncResult.success({ text });
     }
     return AsyncResult.success([]);
   },
@@ -216,6 +220,7 @@ function chooseChatGpt() {
   mocks.streaming = null;
   mocks.dictated = [];
   mocks.transcript = "dictated";
+  mocks.transcribing = Promise.resolve();
   setProviders([codex("unknown")]);
   chooseAudioDestination({ kind: "chatgpt", environmentId: PRIMARY });
 }
@@ -711,4 +716,35 @@ it("keeps a standalone pull request page's recording through Settings, so reopen
 
   await expect.element(page.getByLabelText("Comment on this pull request")).toHaveValue("dictated");
   expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
+});
+
+it("copies a Retry started in Settings for a standalone pull request page, though the page comes back before it finishes", async () => {
+  chooseChatGpt();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  // Its own pull request, whose comment draft no other test has written.
+  const standalone = { ...pullRequest, number: 3 } as PullRequestDetailView;
+  await using screen = await render(
+    <ChatLayout>
+      {(settingsOpen) => (settingsOpen ? null : <PrComposer detail={standalone} />)}
+    </ChatLayout>,
+  );
+  await page.getByRole("button", { name: "Comment on pull request" }).click();
+  await dictateSignedOut();
+  await signIn(screen.router);
+  await act(() => setProviders([codex("authenticated")]));
+
+  // The Retry is still transcribing when the person goes back, and the page mounts again with
+  // its composer closed.
+  const finished = Promise.withResolvers<void>();
+  mocks.transcribing = finished.promise;
+  await pressInSettings("Retry transcription");
+  await vi.waitFor(() => expect(mocks.dictated).toHaveLength(1));
+  await act(() => screen.router?.navigate({ to: "/" }));
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Comment on pull request" })).toBeVisible();
+  await act(() => finished.resolve());
+
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("dictated"));
+  await expect.element(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  writeText.mockRestore();
 });
