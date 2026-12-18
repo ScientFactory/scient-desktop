@@ -3296,17 +3296,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               // SCIENT-FORK:START
             ],
             [
-              ...(groups
-                ? buildGroupMenuItems(
-                    {
-                      grouped: selectedThreads.some((thread) => thread.group),
-                      groups,
-                      disabled: !canOperateThreads(selectedThreads),
-                    },
-                    messages,
-                  )
-                : []),
-              ...(bulkSectionMenu ? [bulkSectionMenu] : []),
+              // This menu's other rows have no icons, so these drop theirs.
+              ...[
+                ...(groups
+                  ? buildGroupMenuItems(
+                      {
+                        grouped: selectedThreads.some((thread) => thread.group),
+                        groups,
+                        disabled: !canOperateThreads(selectedThreads),
+                      },
+                      messages,
+                    )
+                  : []),
+                ...(bulkSectionMenu ? [bulkSectionMenu] : []),
+              ].map(({ icon: _icon, ...item }) => item),
               // SCIENT-FORK:END
               ...(titleRegenerationMenuItem
                 ? [
