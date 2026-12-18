@@ -75,6 +75,7 @@ const composerSend = (threadId: ThreadId) =>
 it.effect("admits the same composer send once an archived thread is unarchived", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = ThreadId.make("thread:archived-send");
     yield* createThread(threadId);
     yield* orchestrator.dispatch({
@@ -107,6 +108,15 @@ it.effect("admits the same composer send once an archived thread is unarchived",
       admitted._tag === "Failure" ? admitted.failure.message : undefined,
     );
     assert.equal(admitted._tag === "Success" ? admitted.success.replayed : true, undefined);
+
+    // Once admitted, the same id is an accepted command: a resend replays it.
+    const resent = yield* orchestrator.dispatch(send);
+    assert.isTrue(resent.replayed);
+    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"]);
+    assert.deepEqual(
+      messages.filter((message) => message.role === "user").map((message) => message.id),
+      [send.messageId],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

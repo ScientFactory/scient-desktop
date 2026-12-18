@@ -46,6 +46,8 @@ function dispatchWasNotAccepted(
     case "OrchestratorSteerBlockedByQuestionError":
     // SCIENT-FORK: an archived thread's send refusal precedes any commit.
     case "OrchestratorThreadArchivedError":
+    // SCIENT-FORK: an agent's send checks archive before it dispatches.
+    case "ThreadManagementThreadArchivedError":
     case "ThreadManagementProviderInstanceDisabledError":
     case "ThreadManagementWorktreeRestoreError":
       return true;
