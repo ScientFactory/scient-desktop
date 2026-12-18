@@ -5,6 +5,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
+import { GripVerticalIcon } from "lucide-react"; // SCIENT-FORK: the bubble's grip
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -57,8 +58,8 @@ import {
   FloatingStaticArtifactActions,
   type Layout,
   MINI_PLAYER_BUBBLE,
-  MINI_PLAYER_BUBBLE_LANE,
   MINI_PLAYER_BUBBLE_PILL,
+  miniPlayerBubbleBelow,
   miniPlayerKeyDownHandler,
   miniPlayerResizer,
   resolveMiniPlayerShellFrame,
@@ -526,8 +527,8 @@ function MiniPlayerShell({
 
   const radius = frame ? cornerRadius(frame) : PREVIEW_MINI_PLAYER_CORNER_RADIUS;
   const pillInset = Math.max(8, Math.round(radius * 0.55));
-  // SCIENT-FORK: the frame's top lane holds the bubble, so it stays inside the drag limits.
-  const bubbleLane = bubbleControls ? MINI_PLAYER_BUBBLE_LANE : 0;
+  // SCIENT-FORK: the bubble goes below a frame dragged too near the top for it.
+  const bubbleBelow = frame !== null && miniPlayerBubbleBelow(frame, container?.height ?? null);
 
   const close = () => {
     usePreviewMiniPlayerStore.getState().close(threadRef);
@@ -663,11 +664,9 @@ function MiniPlayerShell({
           className="pointer-events-none absolute select-none"
           style={{
             left: frame.x,
-            // SCIENT-FORK:START — the bubble sits in a lane at the top of the frame.
-            top: frame.y + bubbleLane,
+            top: frame.y,
             width: frame.width,
-            height: frame.height - bubbleLane,
-            // SCIENT-FORK:END
+            height: frame.height,
             borderRadius: radius,
           }}
           onKeyDownCapture={(event) => {
@@ -681,9 +680,12 @@ function MiniPlayerShell({
             ref={handleRef}
             data-pill-open={pillOpen ? "" : undefined}
             className={
-              // SCIENT-FORK: a bubble above the top-end corner, outside the page.
+              // SCIENT-FORK: a bubble outside the page, above its top-end corner or below its bottom.
               bubbleControls
-                ? MINI_PLAYER_BUBBLE
+                ? cn(
+                    MINI_PLAYER_BUBBLE,
+                    bubbleBelow ? "top-[calc(100%+6px)]" : "bottom-[calc(100%+6px)]",
+                  )
                 : "group pointer-events-auto absolute z-[49] size-3 touch-none cursor-grab active:cursor-grabbing pointer-coarse:-m-2.5 pointer-coarse:size-8"
             }
             // SCIENT-FORK: at the frame's reading end, like the controls it holds.
@@ -736,6 +738,13 @@ function MiniPlayerShell({
                 if (event.target === event.currentTarget) handleKeyDown(event, null);
               }}
             >
+              {/* SCIENT-FORK: the bubble's grip, so it reads as something to drag. */}
+              {bubbleControls ? (
+                <GripVerticalIcon
+                  aria-hidden
+                  className="ms-1 size-3.5 shrink-0 text-muted-foreground/60 pointer-coarse:mx-2"
+                />
+              ) : null}
               {recording ? (
                 <span aria-hidden className="flex size-6 shrink-0 items-center justify-center">
                   <span className="size-2 rounded-full bg-destructive motion-safe:animate-status-pulse" />

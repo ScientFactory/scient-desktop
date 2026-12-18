@@ -25,7 +25,11 @@ vi.mock("./previewBridge", () => ({ previewBridge: null }));
 const threadRef = scopeThreadRef(EnvironmentId.make("fixture"), ThreadId.make("thread"));
 const bridge = window as { desktopBridge?: unknown };
 
-async function renderBrowserMiniPlayer(stack: AsyncDisposableStack, desktopBridge: unknown) {
+async function renderBrowserMiniPlayer(
+  stack: AsyncDisposableStack,
+  desktopBridge: unknown,
+  position?: { readonly x: number; readonly y: number },
+) {
   const previousBridge = bridge.desktopBridge;
   stack.defer(() => {
     bridge.desktopBridge = previousBridge;
@@ -55,7 +59,7 @@ async function renderBrowserMiniPlayer(stack: AsyncDisposableStack, desktopBridg
   const previousMiniPlayer = usePreviewMiniPlayerStore.getState();
   stack.defer(() => usePreviewMiniPlayerStore.setState(previousMiniPlayer, true));
   usePreviewMiniPlayerStore.setState({ byThreadKey: {} });
-  usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource("tab"));
+  usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource("tab"), position);
   const miniPlayer = selectThreadPreviewMiniPlayer(
     usePreviewMiniPlayerStore.getState().byThreadKey,
     threadRef,
@@ -81,26 +85,38 @@ async function renderBrowserMiniPlayer(stack: AsyncDisposableStack, desktopBridg
   return { toolbar, surface };
 }
 
+const nativeBridge = { previewSurface: vi.fn(), getWindowZoomFactor: () => 1 };
+const rectOf = (element: Element | null) => element!.getBoundingClientRect();
+
 it("floats the controls in a bubble above a native page, which would cover a hover pill", async () => {
   await using stack = new AsyncDisposableStack();
-  const { toolbar, surface } = await renderBrowserMiniPlayer(stack, {
-    previewSurface: vi.fn(),
-    getWindowZoomFactor: () => 1,
+  const { toolbar, surface } = await renderBrowserMiniPlayer(stack, nativeBridge, {
+    x: 100,
+    y: 300,
   });
+  const bubble = rectOf(toolbar);
+  const slot = rectOf(surface);
+  const frame = rectOf(document.querySelector("[data-preview-mini-player]"));
 
   // Nothing hovers it: a native page takes the pointer.
   expect(getComputedStyle(toolbar).opacity).toBe("1");
   expect(getComputedStyle(toolbar).pointerEvents).not.toBe("none");
   await expect.element(page.getByRole("button", { name: "Close floating preview" })).toBeVisible();
-  // The native page is laid out from the slot, so the bubble must sit wholly above it,
-  // at its end corner, and inside the area the player may use.
-  const bubble = toolbar.getBoundingClientRect();
-  const slot = surface.getBoundingClientRect();
-  expect(slot.top).toBeGreaterThan(bubble.bottom);
+  // The page keeps the whole frame, so it keeps its source's shape.
+  expect([slot.top, slot.height]).toEqual([frame.top, frame.height]);
+  // The native page is laid out from the slot, so the bubble stays wholly outside it.
+  expect(bubble.bottom).toBeLessThan(slot.top);
   expect(bubble.right).toBe(slot.right);
-  const area = document.querySelector("[data-preview-mini-player]")!.parentElement!;
-  expect(bubble.top).toBeGreaterThanOrEqual(area.getBoundingClientRect().top);
-  // ZZSHOT
+});
+
+it("puts the bubble below a frame at the top, where there is no room above it", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { toolbar, surface } = await renderBrowserMiniPlayer(stack, nativeBridge);
+  const bubble = rectOf(toolbar);
+  const slot = rectOf(surface);
+
+  expect(bubble.top).toBeGreaterThan(slot.bottom);
+  expect(bubble.right).toBe(slot.right);
 });
 
 it("keeps the hover pill over an in-page browser", async () => {

@@ -155,6 +155,7 @@ import {
 } from "../scient/browser/IsolatedSignIn.ts";
 import * as SignInAttempts from "../scient/accounts/agent/signInAttempts.ts";
 import { HumanControl, keepInterruption } from "../scient/browser/HumanControl.ts";
+import { agentAskedToClose } from "../scient/browser/agentClose.ts";
 // SCIENT-FORK:END
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 // SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
@@ -3614,8 +3615,8 @@ const make = Effect.gen(function* () {
     }
     if (
       !READ_OPERATIONS.has(request.operation) &&
-      // SCIENT-FORK: any agent in the thread may close its tabs, as the person can with one click.
-      request.operation !== "close" &&
+      // SCIENT-FORK: the thread's agent may close any of its tabs when asked, as the person can.
+      !agentAskedToClose(request) &&
       !tab.control.agentMayAct(request.agentSessionId)
     )
       throw new BrowserControlInterrupted({
@@ -3675,7 +3676,11 @@ const make = Effect.gen(function* () {
     request.operation === "dialog" && tab.dialog !== null && tab.dialog.type !== "auth";
   /** Work that needs no fresh look first: Scient's own, leaving a guest page, a page dialog. */
   const needsNoLook = (tab: ServerTab, request: PreviewAutomationRequest) =>
-    scientOwnWork(request) || leavesGuestPage(tab, request) || answersPageDialog(tab, request);
+    scientOwnWork(request) ||
+    leavesGuestPage(tab, request) ||
+    answersPageDialog(tab, request) ||
+    // Closing reads nothing, so a person who has left needs no fresh look; one still at it wins.
+    agentAskedToClose(request);
   const writeGuard = (tab: ServerTab, request: PreviewAutomationRequest) => {
     if (onlyReads(request)) return constVoid;
     const own = needsNoLook(tab, request);
@@ -4013,7 +4018,12 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:END
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
-      // SCIENT-FORK: the person's own tabs close too when they ask; a person using one still wins.
+      // SCIENT-FORK: the agent closes the person's own tab when asked; Scient's cleanup doesn't.
+      if (tab.control.agentId === null && !agentAskedToClose(request))
+        throw new BrowserControlInterrupted({
+          message: "This tab has no agent owner. Ask the user to close it in the browser panel.",
+          reason: "unclaimedTab",
+        });
       if (tab.control.controller !== null)
         throw new BrowserControlInterrupted({
           message: "A human controls this tab.",

@@ -6,6 +6,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
 import { PreviewControlsToolkit } from "./tools.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import { AGENT_CLOSE_INPUT } from "../../../scient/browser/agentClose.ts"; // SCIENT-FORK: agent-asked closes
 // SCIENT-FORK:START — Scient Accounts: hide and protect tabs in profiles this session may not see.
 import {
   persistentOpen,
@@ -92,8 +93,9 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
         yield* broker.invoke({
           scope: scientInvocationForMcp(scope),
           operation: "close",
-          // SCIENT-FORK: Check that a background task owns this exact profile store.
-          input: persistent,
+          // SCIENT-FORK: Check that a background task owns this exact profile store. The agent
+          // asked, so it may close a tab of the thread that isn't its own.
+          input: { ...persistent, ...AGENT_CLOSE_INPUT },
           tabId: input.tabId,
         });
         return {};

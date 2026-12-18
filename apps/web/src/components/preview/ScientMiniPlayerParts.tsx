@@ -41,14 +41,23 @@ import { StaticImageCopyButton, StaticImageDownloadButton } from "./StaticImageA
 
 /*
  * A native page paints over DOM controls, so over one they float in a bubble
- * above the frame's top-end corner. The frame's top lane (the 2rem bubble and
- * its 6px gap) holds it, so drag limits keep it on screen.
+ * outside the frame: above its top-end corner, or below its bottom-end corner
+ * when the frame is too near the top for it (the 2rem bubble and its 6px gap).
  */
-export const MINI_PLAYER_BUBBLE_LANE = 38;
+export const MINI_PLAYER_BUBBLE_SPACE = 38;
 export const MINI_PLAYER_BUBBLE =
-  "group pointer-events-auto absolute end-0 bottom-[calc(100%+6px)] z-[49] touch-none cursor-grab active:cursor-grabbing";
+  "group pointer-events-auto absolute end-0 z-[49] touch-none cursor-grab active:cursor-grabbing";
 export const MINI_PLAYER_BUBBLE_PILL =
-  "flex h-8 cursor-grab items-center gap-0.5 rounded-full border border-border/80 bg-popover p-0.5 shadow-lg/20 active:cursor-grabbing";
+  "flex h-8 cursor-grab items-center gap-0.5 rounded-full border border-border/80 bg-popover p-0.5 ps-0 shadow-lg/20 active:cursor-grabbing";
+
+/** Whether the bubble goes below the frame: only when there is no room above and there is below. */
+export const miniPlayerBubbleBelow = (
+  frame: { readonly y: number; readonly height: number },
+  containerHeight: number | null,
+) =>
+  frame.y < MINI_PLAYER_BUBBLE_SPACE &&
+  (containerHeight === null ||
+    frame.y + frame.height + MINI_PLAYER_BUBBLE_SPACE <= containerHeight);
 
 export interface Layout {
   readonly container: PreviewMiniPlayerSize;
