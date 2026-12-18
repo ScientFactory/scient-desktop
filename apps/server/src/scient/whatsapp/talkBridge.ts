@@ -1316,8 +1316,16 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       return;
     }
     // Files sent together arrive one by one: gather them, and wait while more may still come.
+    // Commands and a full queue never take files, so they never gather or wait.
+    const takesMaterial =
+      !!transport.recent &&
+      !input.followup &&
+      !input.stop &&
+      !input.reply?.origin &&
+      !(!message.media && input.body.startsWith("/")) &&
+      config.jobs.length < 48;
     const gathered =
-      transport.recent && !input.followup && !input.stop && !input.reply?.origin
+      takesMaterial && transport.recent
         ? companionsOf(
             config,
             message,
@@ -1332,10 +1340,8 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         : { before: [], after: [] };
     const latest = Math.max(message.at, ...gathered.after.map((m) => m.at));
     if (
-      transport.recent &&
+      takesMaterial &&
       (message.media || message.forwarded || gathered.after.length > 0) &&
-      !input.stop &&
-      !input.followup &&
       !input.late &&
       observedAt - latest < GATHER_QUIET_MS &&
       observedAt - message.at < GATHER_MAX_WAIT_MS
@@ -1733,7 +1739,17 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     );
     if (paused) return;
     if (!runId) {
-      yield* save(next);
+      // Material stays for the next try, but a companion that would be a request of its own,
+      // such as the words after an album, must not run without the files it was about.
+      yield* save({
+        ...next,
+        seen: [
+          ...next.seen,
+          ...companions
+            .filter((m) => activate(config, m, observedAt))
+            .map((m) => receipt(config, m.chat, m.id)),
+        ].slice(-2048),
+      });
       return yield* reply(
         runId === null
           ? "I didn’t start this task. The quote is missing or unsupported. I can use text and documents, but not someone else’s photo or voice note. Send your request with the text or file in Message Yourself."

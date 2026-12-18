@@ -3051,6 +3051,38 @@ it.effect("never takes a stop, or the file a request quotes, as part of a reques
   }),
 );
 
+it.effect("never runs the words of a failed album request on their own", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.data.gather = true;
+    const bridge = yield* f.build();
+    f.add("", { chat: group, id: "broken", at: 3000, media: "image" });
+    f.add("Send this to Alice", { chat: group, id: "t1", at: 4000 });
+    yield* TestClock.adjust("10 seconds");
+    yield* bridge.tick;
+    yield* bridge.tick;
+    expect(f.calls).toEqual([]);
+    expect(f.sent.at(-1)?.text).toContain("Couldn’t process this attachment");
+  }),
+);
+
+it.effect("answers a command at once while files after it are still arriving", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.data.gather = true;
+    const bridge = yield* f.build();
+    const start = yield* Clock.currentTimeMillis;
+    f.add("/help", { chat: group, id: "c1", at: start });
+    f.add("", { chat: group, id: "p1", at: start + 1000, media: "image" });
+    const before = f.sent.length;
+    yield* TestClock.adjust("2 seconds");
+    yield* bridge.tick;
+    expect(f.sent.slice(before).map((m) => m.text)).toEqual([expect.stringContaining("/threads")]);
+  }),
+);
+
 it.effect("keeps forwarded files for the next try when a request can't start", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

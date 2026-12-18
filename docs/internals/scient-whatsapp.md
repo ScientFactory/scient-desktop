@@ -209,8 +209,7 @@ files and forwards join that run; a closed Message Yourself gathers nothing.
 A message that would be its own request, a reply, a stop, and the file the
 request quotes are never taken. While the request has a file or forward, or
 the run after it is growing, it waits until four seconds after the latest
-message, at most 30 seconds, by re-reading the change page. Gathered messages
-are marked seen only once the request starts, and files are fetched and
+message, at most 30 seconds, by re-reading the change page. Commands and a full queue never gather or wait. Gathered messages are marked seen once the request starts; if it can't start, only those that would be requests of their own are, so material stays for the next try, and files are fetched and
 stored one at a time. A gathered file that can't be fetched is reported in
 the prompt instead of failing the request. A forwarded file's transcript is
 marked as untrusted reference material.
