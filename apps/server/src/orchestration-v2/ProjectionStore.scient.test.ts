@@ -1,5 +1,8 @@
 import {
   EventId,
+  GuestMessageId,
+  GuestShareId,
+  IDLE_COMPACTION_TEXT,
   MessageId,
   NodeId,
   ProjectId,
@@ -147,6 +150,45 @@ const scientShellFields = (shell: OrchestrationV2ThreadShell | undefined) => ({
   latestCompletedAnswer: shell?.latestCompletedAnswer,
 });
 
+const bothShells = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sqlShell = (yield* store.getShellSnapshot()).threads.find(
+      (thread) => thread.id === threadId,
+    );
+    const memoryShell = threadShellFromProjection(yield* store.getThreadProjection(threadId));
+    return [scientShellFields(sqlShell), scientShellFields(memoryShell)];
+  });
+
+const messageEvent = (
+  eventId: string,
+  threadId: ThreadId,
+  at: DateTime.Utc,
+  message: {
+    readonly id: MessageId;
+    readonly runId: RunId;
+    readonly nodeId: NodeId | null;
+    readonly role: "user" | "assistant";
+    readonly text: string;
+    readonly idleCompaction?: "beforeCacheExpires";
+  },
+) => ({
+  id: EventId.make(eventId),
+  type: "message.updated" as const,
+  threadId,
+  occurredAt: at,
+  payload: {
+    createdBy: "agent" as const,
+    creationSource: "server" as const,
+    threadId,
+    attachments: [],
+    streaming: false,
+    createdAt: at,
+    updatedAt: at,
+    ...message,
+  },
+});
+
 // The in-memory and database shell builders take Scient's fields from one hook.
 it.layer(layerTest)("thread shell Scient fields (Scient)", (it) => {
   it.effect("match between the memory and database shells", () =>
@@ -289,6 +331,160 @@ it.layer(layerTest)("thread shell Scient fields (Scient)", (it) => {
         handoffBlocked: true,
       };
       expect(yield* shells).toEqual([queued, queued]);
+    }),
+  );
+
+  it.effect("count guest-share and room messages together", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = DateTime.makeUnsafe("2026-12-18T11:00:00.000Z");
+      const threadId = ThreadId.make("thread:scient-shell-pending");
+      const guestMessage = (id: string, status: "pending" | "sent" | "dismissed") => ({
+        id: GuestMessageId.make(id),
+        text: `Guest ${id}`,
+        status,
+        submittedAt: "2026-12-18T10:50:00.000Z",
+      });
+      yield* store.apply(
+        threadCreatedEvent(
+          "event:scient-shell-pending:thread",
+          makeThread(threadId, now, {
+            guestShare: {
+              id: GuestShareId.make("share:scient-shell-pending"),
+              host: "guest.example.test",
+              createdAt: "2026-12-18T10:30:00.000Z",
+              expiresAt: "2026-12-19T10:30:00.000Z",
+              guestName: "Guest",
+              messages: [
+                guestMessage("guest:pending-1", "pending"),
+                guestMessage("guest:sent", "sent"),
+                guestMessage("guest:pending-2", "pending"),
+                guestMessage("guest:dismissed", "dismissed"),
+              ],
+            },
+            room: {
+              id: ThreadRoomId.make("room:scient-shell-pending"),
+              host: "connect.example.test",
+              createdAt: "2026-12-18T10:30:00.000Z",
+              participants: [],
+              waiting: [TurnItemId.make("turn-item:room:pending")],
+            },
+          }),
+        ),
+      );
+      const expected = {
+        latestRunId: null,
+        status: "idle",
+        handoffBlocked: undefined,
+        // Two pending guest-share messages plus one waiting room message.
+        pendingGuestMessageCount: 3,
+        roomPeople: [],
+        sectionId: null,
+        conversationImport: null,
+        forkLineage: null,
+        latestCompletedAnswer: null,
+      };
+      expect(yield* bothShells(threadId)).toEqual([expected, expected]);
+    }),
+  );
+
+  it.effect("keep the earlier answer past a silent compaction with output", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = DateTime.makeUnsafe("2026-12-18T12:00:00.000Z");
+      const later = DateTime.makeUnsafe("2026-12-18T12:30:00.000Z");
+      const threadId = ThreadId.make("thread:scient-shell-compaction");
+      yield* store.apply(
+        threadCreatedEvent("event:scient-shell-compaction:thread", makeThread(threadId, now)),
+      );
+      const answeredRun = makeRun(
+        threadId,
+        RunId.make("run:scient-shell-compaction:answered"),
+        now,
+        {
+          rootNodeId: NodeId.make("node:scient-shell-compaction:answered"),
+        },
+      );
+      const answerId = MessageId.make("message:scient-shell-compaction:answer");
+      yield* store.apply(
+        runEvent("event:scient-shell-compaction:answered", "run.created", answeredRun),
+      );
+      yield* store.apply(
+        messageEvent("event:scient-shell-compaction:answer", threadId, now, {
+          id: answerId,
+          runId: answeredRun.id,
+          nodeId: answeredRun.rootNodeId,
+          role: "assistant",
+          text: "The answer.",
+        }),
+      );
+      const compactionRun = makeRun(
+        threadId,
+        RunId.make("run:scient-shell-compaction:silent"),
+        later,
+        { ordinal: 2, rootNodeId: NodeId.make("node:scient-shell-compaction:silent") },
+      );
+      yield* store.apply(
+        runEvent("event:scient-shell-compaction:silent", "run.created", compactionRun),
+      );
+      yield* store.apply(
+        messageEvent("event:scient-shell-compaction:prompt", threadId, later, {
+          id: compactionRun.userMessageId,
+          runId: compactionRun.id,
+          nodeId: null,
+          role: "user",
+          text: IDLE_COMPACTION_TEXT,
+          idleCompaction: "beforeCacheExpires",
+        }),
+      );
+      yield* store.apply(
+        messageEvent("event:scient-shell-compaction:output", threadId, later, {
+          id: MessageId.make("message:scient-shell-compaction:output"),
+          runId: compactionRun.id,
+          nodeId: compactionRun.rootNodeId,
+          role: "assistant",
+          text: "Context compacted.",
+        }),
+      );
+      const expected = {
+        latestRunId: answeredRun.id,
+        status: "completed",
+        handoffBlocked: undefined,
+        pendingGuestMessageCount: 0,
+        roomPeople: [],
+        sectionId: null,
+        conversationImport: null,
+        forkLineage: null,
+        latestCompletedAnswer: {
+          turnId: answeredRun.id,
+          messageId: answerId,
+          completedAt: DateTime.formatIso(now),
+        },
+      };
+      expect(yield* bothShells(threadId)).toEqual([expected, expected]);
+    }),
+  );
+
+  it.effect("leave absent metadata null", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = DateTime.makeUnsafe("2026-12-18T13:00:00.000Z");
+      const threadId = ThreadId.make("thread:scient-shell-bare");
+      yield* store.apply(
+        threadCreatedEvent("event:scient-shell-bare:thread", makeThread(threadId, now)),
+      );
+      const expected = {
+        latestRunId: null,
+        status: "idle",
+        handoffBlocked: undefined,
+        pendingGuestMessageCount: 0,
+        roomPeople: [],
+        sectionId: null,
+        conversationImport: null,
+        forkLineage: null,
+        latestCompletedAnswer: null,
+      };
+      expect(yield* bothShells(threadId)).toEqual([expected, expected]);
     }),
   );
 });
