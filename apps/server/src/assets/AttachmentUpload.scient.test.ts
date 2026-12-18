@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the tests hold a copy through node:fs/promises and remove files at once with node:fs.
+// oxlint-disable effecttsgo/node-builtin-import -- the tests hold a copy through node:fs/promises and remove files at once with node:fs.
 import * as NodeFS from "node:fs";
 import type * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

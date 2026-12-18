@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- streaming SHA-256 is a crypto boundary missing from Effect's API.
+// oxlint-disable effecttsgo/node-builtin-import -- streaming SHA-256 is a crypto boundary missing from Effect's API.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import {
