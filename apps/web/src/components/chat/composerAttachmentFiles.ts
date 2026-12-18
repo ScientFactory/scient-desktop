@@ -15,50 +15,12 @@ import {
 import { mSource, msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import type { PersistedComposerImageAttachment } from "../../composerDraftStore";
-import { composerFileDedupKey } from "../../composerDraftStore";
 import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
 import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 
 type ComposerAttachmentFileKind = "image" | "file";
-
-/** Live and serialized images describe the same draft attachment, not two copies. */
-export function composerDraftAttachmentFacts(draft: {
-  readonly images: ReadonlyArray<ComposerImageAttachment>;
-  readonly files: ReadonlyArray<ComposerFileAttachment>;
-  readonly persistedAttachments: ReadonlyArray<PersistedComposerImageAttachment>;
-}) {
-  const images = new Map<
-    string,
-    | ComposerImageAttachment
-    | Pick<ComposerImageAttachment, "id" | "name" | "mimeType" | "sizeBytes">
-  >(
-    draft.persistedAttachments.map(
-      ({ id, name, mimeType, sizeBytes }) => [id, { id, name, mimeType, sizeBytes }] as const,
-    ),
-  );
-  for (const image of draft.images) images.set(image.id, image);
-  return [
-    ...Array.from(images.values(), (image) => ({
-      id: image.id,
-      type: "image" as const,
-      mimeType: image.mimeType,
-      sizeBytes: image.sizeBytes,
-      // A serialized image has no bytes to compare, so it matches nothing, like an unread file.
-      ...("file" in image ? { dedupKey: composerImageDedupKey(image) } : {}),
-      signature: composerImageSignature(image),
-    })),
-    ...draft.files.map((file) => ({
-      id: file.id,
-      type: file.type,
-      mimeType: file.mimeType,
-      sizeBytes: file.sizeBytes,
-      dedupKey: composerFileDedupKey(file),
-    })),
-  ];
-}
 
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
@@ -104,8 +66,7 @@ export function normalizeComposerImageFileMimeType(file: File): File {
   });
 }
 
-// SCIENT-FORK: staging matches images by signature before their bytes are read.
-export function composerImageSignature(
+function composerImageSignature(
   image: Pick<ComposerImageAttachment, "mimeType" | "sizeBytes" | "name">,
 ): string {
   // Hydrated images get fresh lastModified values, so exclude it from dedupe.

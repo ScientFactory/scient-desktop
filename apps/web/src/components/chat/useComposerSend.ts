@@ -161,8 +161,6 @@ import {
   holdComposerSend,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
-// SCIENT-FORK: a send held for images re-checks the draft's pending work once they land.
-import { notifyIfDraftWorkPending } from "./pendingDraftWork";
 import {
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
@@ -702,19 +700,13 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     // SCIENT-FORK:START — a direct prompt sends only its own text, so it never waits for the
-    // draft's images; a send that waited may finish after its thread left the screen. A draft
-    // still taking in files or paths sends nothing, before the hold or once it is released.
-    const sendsDraft = !directAnnotation && directPrompt === null;
-    const draftWorkPending = () =>
-      sendsDraft && notifyIfDraftWorkPending(composerTargetKey(composerDraftTarget), m);
-    if (draftWorkPending()) return;
-    const heldForImages = sendsDraft ? holdComposerSend(composerDraftTarget) : null;
+    // draft's images; a send that waited may finish after its thread left the screen.
+    const heldForImages =
+      directAnnotation || directPrompt !== null ? null : holdComposerSend(composerDraftTarget);
     let releasedFromImageHold = false;
     // SCIENT-FORK:END
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
-      // SCIENT-FORK: a batch can claim the draft while the send waits for its images.
-      if (draftWorkPending()) return;
       // SCIENT-FORK: the held send was pressed on its thread; leaving afterwards does not cancel it.
       releasedFromImageHold = true;
       const draftAfterHold = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -2436,15 +2428,11 @@ export function useComposerSend(input: ComposerSendInput) {
       })
     ) {
       if (postToRoom.appliesAtRender !== roomAppliesNow) return;
-      // A draft still taking in files or paths posts nothing, before the hold or once released.
-      const draftKey = composerTargetKey(composerDraftTarget);
-      if (notifyIfDraftWorkPending(draftKey, m)) return;
       // An image still compressing would be left out of the post, so it waits as a send to the
       // agent does; the people stay its destination.
       const held = holdComposerSend(composerDraftTarget);
       if (held === null) return postToRoom.post();
       if ((await held).status === "cancelled" || !postToRoom.appliesNow()) return;
-      if (notifyIfDraftWorkPending(draftKey, m)) return;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       return postToRoom.post({ prompt: draft?.prompt ?? "" });
     }

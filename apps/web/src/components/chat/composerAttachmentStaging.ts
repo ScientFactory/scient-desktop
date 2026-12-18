@@ -1,155 +1,258 @@
+import { msg } from "gt-react";
 import {
+  type EnvironmentId,
   getProviderAttachmentLimitError,
+  isProviderSendTurnSupportedImageMimeType,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ChatAttachment,
+  type ThreadId,
 } from "@t3tools/contracts";
 
-import type { ComposerFileAttachment } from "../../composerDraftStore";
-import { composerFileDedupKey } from "../../composerDraftStore";
 import {
+  type ComposerThreadDraftState,
+  type ComposerThreadTarget,
+  composerFileMatchesReattachMarker,
+  composerFileNeedsReattach,
+  composerTargetKey,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
+import type { MessageResolver } from "../../i18n/messages";
+import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
+import { questionAttachmentDraftId } from "../../questionAttachments";
+import type { PendingUserInput } from "../../session-logic";
+import {
+  classifyComposerAttachmentFile,
+  composerFileAttachmentMimeType,
   composerImageDedupKey,
-  composerImageSignature,
-  readComposerImageBytes,
-  rememberComposerImageSource,
+  composerImageSourceKey,
+  normalizeComposerImageFileMimeType,
 } from "./composerAttachmentFiles";
-import {
-  inheritComposerImageThumbnail,
-  isHeicImageFile,
-  prepareImageForAttachment,
-} from "../../lib/imageCompression";
+import { getPreparingComposerImages } from "./preparingComposerImages";
 
-interface StagedComposerImage {
-  readonly id: string;
-  readonly file: File;
+/**
+ * Scient warns before a paste lands when the message could not be sent: more than 100
+ * attachments, or more than 80 MiB of images. The draft and the other questions of the same
+ * request share those limits, and images still preparing count at their estimate.
+ */
+export type ComposerAttachmentLimit = "attachments" | "image-bytes";
+
+/** The message's attachments and image bytes, with what the paste would add. */
+export function composerAttachmentLimit(input: {
+  readonly reservedCount: number;
+  readonly reservedImageBytes: number;
+  readonly addedCount: number;
+  readonly addedImageBytes: number;
+}): ComposerAttachmentLimit | null {
+  if (
+    input.addedCount > 0 &&
+    input.reservedCount + input.addedCount > PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+  )
+    return "attachments";
+  if (
+    input.addedImageBytes > 0 &&
+    !imageTotalFits(input.reservedImageBytes + input.addedImageBytes)
+  )
+    return "image-bytes";
+  return null;
 }
 
-type AttachmentFacts = Pick<ChatAttachment, "type" | "mimeType" | "sizeBytes"> & {
-  /** Only the target draft grants deduplication; other question drafts still count. */
-  readonly dedupKey?: string;
-  /** An image's name, type and size, for matching before its bytes are read. */
-  readonly signature?: string;
-};
-
-function uniqueBatch(
-  existing: ReadonlyArray<AttachmentFacts>,
-  images: ReadonlyArray<StagedComposerImage>,
-  files: ReadonlyArray<ComposerFileAttachment>,
-  imageMatch: "bytes" | "signature" = "bytes",
-) {
-  const imageKeys = new Set(
-    existing
-      .filter((item) => item.type === "image")
-      .map((item) => (imageMatch === "bytes" ? item.dedupKey : item.signature)),
+// The contract keeps its 80 MiB total private, so ask it about one image of that size.
+function imageTotalFits(bytes: number): boolean {
+  return (
+    getProviderAttachmentLimitError([
+      { type: "image", mimeType: "image/png", sizeBytes: bytes },
+    ]) === undefined
   );
-  const fileKeys = new Set(
-    existing.filter((item) => item.type === "file").map((item) => item.dedupKey),
-  );
-  return {
-    images: images.filter(({ file }) => {
-      const key =
-        imageMatch === "bytes"
-          ? composerImageDedupKey({
-              name: file.name,
-              mimeType: file.type,
-              sizeBytes: file.size,
-              file,
-            })
-          : composerImageSignature({ name: file.name, mimeType: file.type, sizeBytes: file.size });
-      if (imageKeys.has(key)) return false;
-      imageKeys.add(key);
-      return true;
-    }),
-    files: files.filter((file) => {
-      const key = composerFileDedupKey(file);
-      if (fileKeys.has(key)) return false;
-      fileKeys.add(key);
-      return true;
-    }),
-  };
 }
 
-/** Convert locally, then admit and commit the entire batch against the current draft. */
-export async function stageComposerAttachmentBatch(input: {
-  readonly resize?: boolean;
-  readonly images: ReadonlyArray<StagedComposerImage>;
-  readonly files: ReadonlyArray<ComposerFileAttachment>;
-  readonly readExisting: () => ReadonlyArray<AttachmentFacts>;
-  readonly stillWanted: () => boolean;
-  readonly isImageWanted: (id: string) => boolean;
-  readonly commit: (input: {
-    readonly images: ReadonlyArray<StagedComposerImage>;
-    readonly files: ReadonlyArray<ComposerFileAttachment>;
-    /** Another image of this batch failed; it is reported once staging returns. */
-    readonly error: string | null;
-  }) => boolean;
-}): Promise<{ readonly inserted: boolean; readonly error: string | null }> {
-  // These images take the byte-for-byte passthrough path. HEIC and oversized
-  // rasters have unknown output sizes until local conversion completes.
-  const unchangedImages = input.images.filter(
-    ({ id, file }) =>
-      input.isImageWanted(id) &&
-      !isHeicImageFile(file) &&
-      file.size <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  );
-  const initialExisting = input.readExisting();
-  // Bytes are unread here, so this pass matches images by name, type and size: it may
-  // undercount a batch, never report a false overflow. The pass after conversion is exact.
-  const unchanged = uniqueBatch(initialExisting, unchangedImages, input.files, "signature");
-  const earlyError = getProviderAttachmentLimitError([
-    ...initialExisting,
-    ...unchanged.files,
-    ...unchanged.images.map(({ file }) => ({
-      type: "image" as const,
-      mimeType: file.type,
-      sizeBytes: file.size,
-    })),
-  ]);
-  if (earlyError) return { inserted: false, error: earlyError };
+/**
+ * Bytes an image counts while it prepares. Compression keeps every image within the per-image
+ * cap and passes a smaller one through, so only a HEIC conversion or a re-encode can grow past it.
+ */
+export function preparingComposerImageBytes(file: Pick<File, "size">): number {
+  return Math.min(file.size, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
+}
 
-  const images: StagedComposerImage[] = [];
-  const errors = new Map<string, string>();
-  for (const { id, file } of input.images) {
-    if (!input.isImageWanted(id)) continue;
-    const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
-      resize: input.resize ?? true,
-    }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
-    if (!input.isImageWanted(id)) continue;
-    if (!prepared.ok) {
-      errors.set(
-        id,
-        prepared.reason === "unreadable"
-          ? `'${file.name}' could not be read as an image.`
-          : `'${file.name}' is too large to attach, even after compression.`,
+export interface ComposerAttachmentLimitScope {
+  readonly environmentId: EnvironmentId;
+  readonly activeThreadId: ThreadId | null;
+  readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
+  readonly questionAttachmentTarget: ComposerThreadTarget | null;
+  readonly attachmentDraftTarget: ComposerThreadTarget;
+}
+
+/** The draft taking the paste and, for a question, the other questions answered with it. */
+function limitTargets(scope: ComposerAttachmentLimitScope): ReadonlyArray<ComposerThreadTarget> {
+  const request = scope.pendingUserInputs[0];
+  const { activeThreadId, questionAttachmentTarget } = scope;
+  if (!questionAttachmentTarget || !request || !activeThreadId)
+    return [scope.attachmentDraftTarget];
+  const siblings = request.questions
+    .map((question) =>
+      questionAttachmentDraftId(
+        scope.environmentId,
+        activeThreadId,
+        request.requestId,
+        question.id,
+      ),
+    )
+    .filter((key) => key !== questionAttachmentTarget);
+  return [scope.attachmentDraftTarget, ...siblings];
+}
+
+/** A live image and its serialized copy share an id: they are one attachment. */
+function draftImageBytes(draft: ComposerThreadDraftState | null): number {
+  if (!draft) return 0;
+  const images = new Map<string, number>(
+    draft.persistedAttachments.map(({ id, sizeBytes }) => [id, sizeBytes] as const),
+  );
+  for (const image of draft.images) images.set(image.id, image.sizeBytes);
+  let total = 0;
+  for (const bytes of images.values()) total += bytes;
+  // A file keeps an image's type when it was retained, such as a queued message's photo.
+  for (const file of draft.files)
+    if (isProviderSendTurnSupportedImageMimeType(file.mimeType)) total += file.sizeBytes;
+  return total;
+}
+
+function reservedImageBytes(
+  targets: ReadonlyArray<ComposerThreadTarget>,
+  skipPreparingIds: ReadonlySet<string> = new Set(),
+): number {
+  const store = useComposerDraftStore.getState();
+  let total = 0;
+  for (const target of targets) {
+    total += draftImageBytes(store.getComposerDraft(target));
+    for (const image of getPreparingComposerImages(composerTargetKey(target))) {
+      if (!skipPreparingIds.has(image.id)) total += preparingComposerImageBytes(image.file);
+    }
+  }
+  return total;
+}
+
+function limitMessage(limit: ComposerAttachmentLimit, m: MessageResolver): string {
+  return limit === "attachments"
+    ? m(msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`)
+    : m(
+        msg("Images can total up to 80 MiB per message. Use smaller images or send fewer at once."),
       );
+}
+
+/**
+ * Checks a paste before any of it is added, counting only what the intake takes. A non-vision
+ * image is a file, a file restoring a needs-reattach marker takes its slot, and an image the
+ * draft already holds adds no bytes. Returns the message to show when the paste does not fit.
+ */
+export function composerPasteLimitError(
+  scope: ComposerAttachmentLimitScope,
+  paste: {
+    readonly files: ReadonlyArray<File>;
+    readonly reservedCount: number;
+    readonly fileStagingLimit: number | null;
+  },
+  m: MessageResolver,
+): string | null {
+  const targets = limitTargets(scope);
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(scope.attachmentDraftTarget);
+  const markers = (draft?.files ?? []).filter(composerFileNeedsReattach);
+  const knownImages = new Set(
+    [
+      ...(draft?.images ?? []),
+      ...getPreparingComposerImages(composerTargetKey(scope.attachmentDraftTarget)),
+    ].map((image) => composerImageSourceKey(image.file)),
+  );
+  let addedCount = 0;
+  let addedImageBytes = 0;
+  for (const file of paste.files) {
+    if (classifyComposerAttachmentFile(file) === "image") {
+      if (file.size === 0 || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) continue;
+      addedCount += 1;
+      const sourceKey = composerImageSourceKey(normalizeComposerImageFileMimeType(file));
+      if (knownImages.has(sourceKey)) continue;
+      knownImages.add(sourceKey);
+      addedImageBytes += preparingComposerImageBytes(file);
       continue;
     }
-    await inheritComposerImageThumbnail(file, prepared.file);
-    await readComposerImageBytes(prepared.file);
-    rememberComposerImageSource(file, prepared.file);
-    images.push({ id, file: prepared.file });
+    if (paste.fileStagingLimit === null || file.size <= 0 || file.size > paste.fileStagingLimit)
+      continue;
+    const marker = markers.findIndex((candidate) =>
+      composerFileMatchesReattachMarker(candidate, {
+        name: file.name.trim() ? file.name : "file",
+        mimeType: composerFileAttachmentMimeType(file),
+        sizeBytes: file.size,
+      }),
+    );
+    if (marker !== -1) {
+      markers.splice(marker, 1);
+      continue;
+    }
+    addedCount += 1;
   }
-  if (!input.stillWanted()) return { inserted: false, error: null };
-  const error = [...errors].filter(([id]) => input.isImageWanted(id)).at(-1)?.[1] ?? null;
-  if (images.length === 0 && input.files.length === 0) return { inserted: false, error };
+  const limit = composerAttachmentLimit({
+    reservedCount: paste.reservedCount,
+    reservedImageBytes: addedImageBytes > 0 ? reservedImageBytes(targets) : 0,
+    addedCount,
+    addedImageBytes,
+  });
+  return limit === null ? null : limitMessage(limit, m);
+}
 
-  const existing = input.readExisting();
-  const batch = uniqueBatch(
-    existing,
-    images.filter(({ id }) => input.isImageWanted(id)),
-    input.files,
-  );
-  const limitError = getProviderAttachmentLimitError([
-    ...existing,
-    ...batch.files,
-    ...batch.images.map(({ file }) => ({
-      type: "image" as const,
-      mimeType: file.type,
-      sizeBytes: file.size,
-    })),
-  ]);
-  if (limitError) return { inserted: false, error: limitError };
-  // No await between the fresh read above and this commit: overlapping pastes
-  // see each other's actual stored bytes rather than a stale render snapshot.
-  if (batch.images.length === 0 && batch.files.length === 0) return { inserted: false, error };
-  return { inserted: input.commit({ ...batch, error }), error };
+/**
+ * Prepared images join the draft only while the message's images still fit. The paste was checked
+ * at its estimate; an image that came out larger (a HEIC conversion), or that meets images added
+ * meanwhile, is refused alone. Images within their estimate are admitted first. Returns a message
+ * per refused image id.
+ */
+export function refuseComposerImagesPastLimit(
+  scope: ComposerAttachmentLimitScope,
+  batch: {
+    /** The draft the images join, when not the scope's own (a closed question's thread). */
+    readonly joinTarget?: ComposerThreadTarget | undefined;
+    /** Every image of this paste, so none counts twice while it still prepares. */
+    readonly preparingIds: ReadonlySet<string>;
+    readonly images: ReadonlyArray<{
+      readonly id: string;
+      readonly source: File;
+      readonly file: File;
+    }>;
+  },
+  m: MessageResolver,
+): ReadonlyMap<string, string> {
+  const targets = batch.joinTarget ? [batch.joinTarget] : limitTargets(scope);
+  const joinDraft = useComposerDraftStore
+    .getState()
+    .getComposerDraft(batch.joinTarget ?? scope.attachmentDraftTarget);
+  // The draft drops a byte-for-byte repeat, so it adds nothing.
+  const heldImages = new Set((joinDraft?.images ?? []).map(composerImageDedupKey));
+  const candidates = batch.images
+    .map((image) => ({
+      ...image,
+      grew: image.file.size > preparingComposerImageBytes(image.source),
+    }))
+    .toSorted((a, b) => Number(a.grew) - Number(b.grew));
+  let total = reservedImageBytes(targets, batch.preparingIds);
+  const refused = new Map<string, string>();
+  for (const image of candidates) {
+    const name = image.file.name.trim() ? image.file.name : "image";
+    const key = composerImageDedupKey({
+      name,
+      mimeType: image.file.type,
+      sizeBytes: image.file.size,
+      file: image.file,
+    });
+    if (heldImages.has(key)) continue;
+    if (imageTotalFits(total + image.file.size)) {
+      total += image.file.size;
+      heldImages.add(key);
+      continue;
+    }
+    refused.set(
+      image.id,
+      m(
+        msg`'${{ name }}' was not added: images can total up to 80 MiB per message. Use smaller images or send fewer at once.`,
+      ),
+    );
+  }
+  return refused;
 }
