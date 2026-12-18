@@ -115,6 +115,8 @@ export class DictationPieceCutter {
   private readonly noise = new NoiseFloor();
   /** Recording offset of `buffer[0]`. */
   private offset = 0;
+  /** Recording offset up to which frames went into the noise floor: audio after a cut is analyzed again, but counted once. */
+  private counted = 0;
   private length = 0;
   private analyzed = 0;
   private frames = 0;
@@ -208,7 +210,10 @@ export class DictationPieceCutter {
       const level = rms(this.buffer, this.analyzed, end);
       this.levels[this.frames] = level;
       this.frames += 1;
-      this.noise.add(level);
+      if (this.offset + this.analyzed >= this.counted) {
+        this.noise.add(level);
+        this.counted = this.offset + end;
+      }
       if (level >= QUIET_RMS) {
         this.voiced += end - this.analyzed;
         this.quiet = 0;

@@ -460,6 +460,31 @@ describe("a piece that fails", () => {
     await expect(stream.finish(signal)).resolves.toBe("");
   });
 
+  it("judges the ending after a quietest-frame cut against the recording, counting each frame once", async () => {
+    // 30 s at one level, quiet only at its start and at one frame near the limit: the cut lands
+    // there, and the 1.55 s after it are analysed again as the next piece.
+    const FRAME = 0.02 * RATE;
+    const audio = new Float32Array(30 * RATE).fill(0.1);
+    audio.fill(0.02, 0, 29 * FRAME);
+    audio.fill(0.015, 1422 * FRAME, 1423 * FRAME);
+    const pieces = cutDictationPieces(audio, RATE);
+    expect(pieces.map((piece) => piece.end - piece.start)).toEqual([455_200, 24_800]);
+    expect(pieces[1]).toMatchObject({ voiced: 24_800, spoken: true });
+
+    // An empty answer for that ending is a lost answer, so the dictation fails instead of
+    // finishing as "first".
+    const signal = new AbortController().signal;
+    const stream = new DictationPieceStream(
+      RATE,
+      async (samples) => (samples.length > 24_800 ? "first" : ""),
+      signal,
+      { retryDelaysMs: [0, 0] },
+    );
+    stream.feed(audio);
+    await expect(stream.finish(signal)).rejects.toThrow("Could not transcribe this recording.");
+    expect(stream.heard).toBe("first");
+  });
+
   it("still counts speech over that noise as spoken", () => {
     const speech = recording([["speech", 12]]);
     const audio = noise(16, 0.02);
