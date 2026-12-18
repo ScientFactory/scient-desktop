@@ -3322,6 +3322,9 @@ and their tests run, so a T3 save fix merges cleanly and shows up as a diff agai
 `confirmProjectFileQueryData`'s `revision` is optional for this; Scient's saves call
 `scient/files/confirmSavedProjectFile.ts`, which requires it. When T3 changes those files,
 read the change, port what applies to Scient's coordinator or registry (with a test), and take
-T3's files as they are. Ported so far: #56115, a save that failed while disconnected goes again
-once write access settles. Not ported: #58094, because a view switch keeps the shared session in
-Scient rather than flushing it, and an explicit flush there includes edits typed while it runs.
+T3's files as they are. Not ported yet: #56115, a save that failed while disconnected goes again
+once write access settles. A retry widens the window in which a choice is made while a save is
+out, and Scient's sessions still apply such a choice after the reply; it waits for the
+session-owned model in #1516. Not ported: #58094, because a view switch keeps the shared
+session in Scient rather than flushing it, and an explicit flush there includes edits typed while
+it runs.

@@ -100,21 +100,13 @@ session. Each choice applies once, even if the view remounts. T3's
 upstream ships them, unused, so T3's save fixes can be read and ported
 ([upstream notes](../../UPSTREAM.md#files-panel-saves-and-t3s-save-mirror)).
 
-- A save that failed for a transient reason, such as a dropped connection,
-  goes again by itself once the host's write access settles again, as **Try
-  again** would: the same request, with its mutation ID and expected revision.
-  If the file changed meanwhile, the server refuses it and the conflict notice
-  shows; nothing is written over the other change. Access that returns while a
-  request is still out takes effect once that request's reply arrives. A closed
-  file's session finishes its save the same way, and closes once any save,
-  including a folder flush, leaves it clean. Other refusals still wait for a
-  choice.
 - **Try again** after a transient failure only sends that request again. It
-  joins the request while it is out and does nothing once it has settled, even
-  if its notice is still on screen, so it can never write over another change.
-  Only the conflict notice's own choice can. If the save a choice waited on
-  lands, keeping the draft is done, and **Reload from disk** still drops the
-  edits that save did not include, unless the person typed after choosing.
+  joins the request while it is out, for example one a folder flush sent, and
+  does nothing once it has settled, even if its notice is still on screen, so
+  it can never write over another change. Only the conflict notice's own
+  choice can. A save that failed while disconnected does not go again by
+  itself on reconnect yet; see
+  [the upstream notes](../../UPSTREAM.md#files-panel-saves-and-t3s-save-mirror).
 - After a failed refresh, keep an unsaved draft and its editing base. A clean
   editor drops the previous contents so it cannot recreate a deleted file.
 - **Try again** can repeat a request whose reply was lost. Keep its mutation ID

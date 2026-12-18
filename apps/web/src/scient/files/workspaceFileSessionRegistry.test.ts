@@ -246,6 +246,34 @@ describe("WorkspaceFileSessionRegistry durable leases", () => {
     expect(disk.source).toBe("BC");
   });
 
+  it("resends once per Try again click, however many views send it", async () => {
+    let reachable = false;
+    const requests: Array<[string, string | undefined, string]> = [];
+    const persist = async (source: string, expected: string | undefined, mutationId: string) => {
+      requests.push([source, expected, mutationId]);
+      if (!reachable) return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Offline")));
+      return AsyncResult.success({ revision: `r${source}` });
+    };
+    const lease = registry().acquire(options({ persist, classifyFailure: () => "transient" }));
+    await lease.ready();
+    lease.change("B");
+    await expect(lease.flush()).resolves.toBe(false);
+    lease.resendPending(3);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    // A recreated view replays the same click: nothing more goes out.
+    reachable = true;
+    lease.resendPending(3);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(requests).toHaveLength(2);
+    // A new click resends the same request, and it lands.
+    lease.resendPending(4);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2]).toEqual(requests[0]);
+    await expect(lease.flush()).resolves.toBe(true);
+  });
+
   it("preserves independent workspace identities while one journal refuses admission", async () => {
     let diskA = "A";
     let diskB = "A";
@@ -345,254 +373,5 @@ describe("WorkspaceFileSessionRegistry durable leases", () => {
       baselineSource: "E",
       draftSource: "E",
     });
-  });
-});
-
-describe("WorkspaceFileSessionRegistry regained write access (T3 #56115)", () => {
-  /** A host that drops its connection, and the subscription the session holds on it. */
-  function host() {
-    let connected = false;
-    const listeners = new Set<() => void>();
-    const requests: Array<[string, string | undefined, string]> = [];
-    let disk = { source: "A", revision: "rA" };
-    let heldReplies: Array<() => void> | null = null;
-    let busy = 0;
-    const persist = vi.fn(
-      async (source: string, expected: string | undefined, mutationId: string) => {
-        requests.push([source, expected, mutationId]);
-        // A request sent while the connection is down never reaches the server, even if its
-        // failure is only delivered later.
-        const reachable = connected;
-        if (heldReplies !== null) {
-          const reply = Promise.withResolvers<void>();
-          heldReplies.push(reply.resolve);
-          await reply.promise;
-        }
-        if (!reachable)
-          return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Not connected")));
-        if (busy > 0) {
-          busy -= 1;
-          return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Busy")));
-        }
-        if (expected !== disk.revision)
-          return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Revision changed")));
-        disk = { source, revision: `r${source}` };
-        return AsyncResult.success({ revision: disk.revision });
-      },
-    );
-    return {
-      requests,
-      persist,
-      get disk() {
-        return disk;
-      },
-      changeOutside: (source: string) => (disk = { source, revision: `r${source}` }),
-      /** The next request fails for a transient reason while the connection stays up. */
-      failNext: () => (busy += 1),
-      /** Requests still go out, but their replies wait for `releaseReplies`. */
-      holdReplies: () => (heldReplies = []),
-      releaseReplies: () => {
-        const waiting = heldReplies ?? [];
-        heldReplies = null;
-        for (const reply of waiting) reply();
-      },
-      subscribeWritable: (onWritable: () => void) => {
-        listeners.add(onWritable);
-        return () => listeners.delete(onWritable);
-      },
-      get listeners() {
-        return listeners.size;
-      },
-      reconnect: () => {
-        connected = true;
-        for (const listener of listeners) listener();
-      },
-    };
-  }
-  const classifyFailure = (cause: unknown) => {
-    const error = Cause.isCause(cause) ? Cause.squash(cause) : cause;
-    return error instanceof Error && error.message === "Revision changed"
-      ? "conflict"
-      : "transient";
-  };
-
-  it("sends the failed request again for a mounted file once the host can be written", async () => {
-    const remote = host();
-    const owner = registry();
-    const lease = owner.acquire(
-      options({
-        persist: remote.persist,
-        classifyFailure,
-        subscribeWritable: remote.subscribeWritable,
-      }),
-    );
-    await lease.ready();
-    lease.change("B");
-    await expect(lease.flush()).resolves.toBe(false);
-    remote.reconnect();
-    await vi.advanceTimersByTimeAsync(500);
-    await vi.waitFor(() => expect(remote.disk).toEqual({ source: "B", revision: "rB" }));
-    expect(remote.requests).toHaveLength(2);
-    expect(remote.requests[1]).toEqual(remote.requests[0]);
-  });
-
-  it("leaves a conflict for the person to resolve instead of writing over the other change", async () => {
-    const remote = host();
-    const owner = registry();
-    const failures: unknown[] = [];
-    const lease = owner.acquire({
-      ...options({
-        persist: remote.persist,
-        classifyFailure,
-        subscribeWritable: remote.subscribeWritable,
-      }),
-      callbacks: { onFailure: (_contents, result) => failures.push(result.cause) },
-    });
-    await lease.ready();
-    lease.change("B");
-    await expect(lease.flush()).resolves.toBe(false);
-    remote.changeOutside("outside");
-    remote.reconnect();
-    await vi.advanceTimersByTimeAsync(500);
-    await vi.waitFor(() => expect(failures).toHaveLength(2));
-    expect(remote.requests).toHaveLength(2);
-    expect(remote.requests[1]).toEqual(remote.requests[0]);
-    expect(remote.requests[1]?.[1]).toBe("rA");
-    expect(remote.disk.source).toBe("outside");
-    // The conflict stays put: a later reconnect, or a flush, does not write.
-    remote.reconnect();
-    await vi.advanceTimersByTimeAsync(500);
-    await expect(lease.flush()).resolves.toBe(false);
-    expect(remote.requests).toHaveLength(2);
-  });
-
-  it("saves typing held back while the host could not be written once write access returns", async () => {
-    const remote = host();
-    remote.reconnect();
-    let canPersist = false;
-    const owner = registry();
-    const lease = owner.acquire(
-      options({
-        persist: remote.persist,
-        classifyFailure,
-        canPersist: () => canPersist,
-        subscribeWritable: remote.subscribeWritable,
-      }),
-    );
-    await lease.ready();
-    lease.change("B");
-    await vi.advanceTimersByTimeAsync(500);
-    await expect(lease.flush()).resolves.toBe(false);
-    expect(remote.requests).toHaveLength(0);
-    canPersist = true;
-    remote.reconnect();
-    await vi.advanceTimersByTimeAsync(500);
-    await vi.waitFor(() => expect(remote.disk).toEqual({ source: "B", revision: "rB" }));
-    expect(remote.requests).toEqual([["B", "rA", expect.any(String)]]);
-  });
-
-  it("retries a request whose transient failure arrives only after write access is back", async () => {
-    const remote = host();
-    const owner = registry();
-    const lease = owner.acquire(
-      options({
-        persist: remote.persist,
-        classifyFailure,
-        subscribeWritable: remote.subscribeWritable,
-      }),
-    );
-    await lease.ready();
-    remote.holdReplies();
-    lease.change("B");
-    await vi.advanceTimersByTimeAsync(500);
-    await vi.waitFor(() => expect(remote.requests).toHaveLength(1));
-    // Access settles while the request sent before it is still out.
-    remote.reconnect();
-    await vi.advanceTimersByTimeAsync(500);
-    expect(remote.requests).toHaveLength(1);
-    remote.releaseReplies();
-    await vi.advanceTimersByTimeAsync(500);
-    await vi.waitFor(() => expect(remote.disk).toEqual({ source: "B", revision: "rB" }));
-    expect(remote.requests).toHaveLength(2);
-    expect(remote.requests[1]).toEqual(remote.requests[0]);
-  });
-
-  it("does not retry a conflict that arrives after write access is back", async () => {
-    const remote = host();
-    remote.reconnect();
-    const owner = registry();
-    const lease = owner.acquire(
-      options({
-        persist: remote.persist,
-        classifyFailure,
-        subscribeWritable: remote.subscribeWritable,
-      }),
-    );
-    await lease.ready();
-    remote.changeOutside("outside");
-    remote.holdReplies();
-    lease.change("B");
-    await vi.advanceTimersByTimeAsync(500);
-    await vi.waitFor(() => expect(remote.requests).toHaveLength(1));
-    remote.reconnect();
-    remote.releaseReplies();
-    await vi.advanceTimersByTimeAsync(500);
-    await expect(lease.flush()).resolves.toBe(false);
-    expect(remote.requests).toHaveLength(1);
-    expect(remote.disk.source).toBe("outside");
-  });
-
-  it("finishes a closed file's failed save, then closes the session and its subscription", async () => {
-    const remote = host();
-    const owner = registry();
-    const lease = owner.acquire(
-      options({
-        persist: remote.persist,
-        classifyFailure,
-        subscribeWritable: remote.subscribeWritable,
-      }),
-    );
-    await lease.ready();
-    lease.change("B");
-    lease.release();
-    await vi.waitFor(() => expect(remote.requests).toHaveLength(1));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(owner.entryCount).toBe(1);
-    remote.reconnect();
-    await vi.waitFor(() => expect(owner.entryCount).toBe(0));
-    expect(remote.disk).toEqual({ source: "B", revision: "rB" });
-    expect(remote.listeners).toBe(0);
-  });
-
-  it("closes a closed file's session and its subscription once a folder flush saves it", async () => {
-    const remote = host();
-    remote.reconnect();
-    const owner = registry();
-    const target = {
-      environmentId: EnvironmentId.make("folder-flush"),
-      cwd: "/repo",
-      relativePath: "notes.txt",
-    };
-    const lease = owner.acquire(
-      options({
-        key: projectFileOperationKey(target),
-        target,
-        persist: remote.persist,
-        classifyFailure,
-        subscribeWritable: remote.subscribeWritable,
-      }),
-    );
-    await lease.ready();
-    // The server wrote nothing and the connection stayed up, so no reconnect comes to retry it.
-    remote.failNext();
-    lease.change("B");
-    lease.release();
-    await vi.waitFor(() => expect(remote.requests).toHaveLength(1));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(owner.entryCount).toBe(1);
-    await expect(owner.flushWhere(() => true)).resolves.toEqual([{ target, saved: true }]);
-    expect(remote.disk).toEqual({ source: "B", revision: "rB" });
-    expect(owner.entryCount).toBe(0);
-    expect(remote.listeners).toBe(0);
   });
 });

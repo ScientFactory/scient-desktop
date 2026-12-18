@@ -97,8 +97,6 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
   private confirmedEditRevision = 0;
   private lastChangeAt = 0;
   private saving = false;
-  /** Write access came back while a request was out; its transient failure then goes again. */
-  private reconnectedWhileSaving = false;
   private suspended = false;
   private disposed = false;
   private pendingResolution: PendingResolution | null = null;
@@ -701,24 +699,6 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
     this.copyDraft();
   }
 
-  /**
-   * Write access came back after a dropped connection, as in T3's fileSaveSessions. A save
-   * that failed for a transient reason goes again with its retained request, as **Try again**
-   * would, so the server still checks its revision; a conflict or any other refusal keeps
-   * waiting for a choice.
-   */
-  resumeAfterReconnect(): void {
-    if (this.disposed || !this.hasPendingChanges) return;
-    if (this.failureKind !== null && this.failureKind !== "transient") return;
-    // A request still out may have left before access came back, and its failure may not have
-    // arrived yet. Keep this reconnect until it settles, rather than joining it and being lost.
-    if (this.saving) {
-      this.reconnectedWhileSaving = true;
-      return;
-    }
-    this.schedule(Math.max(0, this.debounceMs - (Date.now() - this.lastChangeAt)));
-  }
-
   setSuspended(suspended: boolean): void {
     if (this.disposed || this.suspended === suspended) return;
     this.suspended = suspended;
@@ -1162,8 +1142,6 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
     };
     this.intent = intent;
     let confirmed = false;
-    let landed = false;
-    let reconnected = false;
     try {
       await this.checkpoint();
       if (this.retired || this.journalBlocked || this.options.canPersist?.() === false) return;
@@ -1172,7 +1150,6 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
         : this.options.persist(intent.contents, intent.expectedRevision, intent.mutationId));
       if (result._tag === "Success") {
         if (this.retired) return;
-        landed = true;
         this.confirmedFileRevision = this.options.revisionFromResult(result.value);
         this.baselineSource = intent.contents;
         this.confirmedEditRevision = intent.editRevision;
@@ -1212,8 +1189,6 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
       this.options.onRecoveryFailure?.(error);
     } finally {
       this.saving = false;
-      reconnected = this.reconnectedWhileSaving;
-      this.reconnectedWhileSaving = false;
     }
     if (this.requiresRecovery && this.attention === null && !this.unchangedRefusal) {
       void this.options.readForRecovery?.().then(
@@ -1221,23 +1196,14 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
         () => undefined,
       );
     } else if (this.requiresRecovery) this.checkMissing();
-    const resolution = this.pendingResolution;
-    this.pendingResolution = null;
-    if (resolution !== null && !landed) {
+    if (this.pendingResolution !== null) {
+      const resolution = this.pendingResolution;
+      this.pendingResolution = null;
       this.applyResolution(resolution);
       return;
     }
-    // The save the choice waited on landed, so the revision the person reviewed is gone. Keeping
-    // the draft over it is done. A discard still drops the edits it covered, onto the file just
-    // written; typing after the choice keeps it from applying, as for any choice.
-    if (resolution?._tag === "discard") {
-      this.applyResolution({ ...resolution, revision: this.confirmedFileRevision });
-      if (!this.hasPendingChanges) return;
-    }
     if (this.failureKind !== null || this.requiresRecovery) {
       this.clearTimer();
-      // Access came back while this request was out, so its transient failure goes again once.
-      if (reconnected && this.options.canPersist?.() !== false) this.resumeAfterReconnect();
       return;
     }
     if (!this.hasPendingChanges) {

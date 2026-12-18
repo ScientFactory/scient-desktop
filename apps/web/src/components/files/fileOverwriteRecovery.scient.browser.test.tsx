@@ -9,8 +9,6 @@ import { EditStateManager, type Editor } from "@pierre/diffs/edit";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import {
-  AuthFilesystemWriteScope,
-  type AuthSessionState,
   ProjectReadFileError,
   ProjectWriteFileError,
   ThreadId,
@@ -34,8 +32,6 @@ import {
 } from "../../../test/fakeEnvironment";
 
 const runtime = vi.hoisted(() => ({
-  /** The environment's session state, which says when the host can be written again. */
-  sessionAtom: null as unknown,
   editor: null as Editor<"file", unknown, undefined> | null,
   write:
     vi.fn<
@@ -78,17 +74,10 @@ vi.mock(
     return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
   },
 );
-vi.mock(import("~/state/session"), async (original) => {
-  const actual = await original();
-  const reactivity = await import("effect/reactivity");
-  const sessionAtom = reactivity.Atom.make(reactivity.AsyncResult.initial<AuthSessionState>());
-  runtime.sessionAtom = sessionAtom;
-  return {
-    ...actual,
-    environmentSession: { ...actual.environmentSession, sessionStateAtom: () => sessionAtom },
-    readEnvironmentScope: (() => true) as never,
-  };
-});
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: (() => true) as never,
+}));
 const write = (request: { input: ProjectWriteFileInput }) => runtime.write(request);
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -144,16 +133,8 @@ async function setup() {
   let disk: Disk = text("base");
   let readsFail = false;
   let writable = true;
-  let connected = true;
-  const sessionAtom = runtime.sessionAtom as Atom.Writable<
-    AsyncResult.AsyncResult<AuthSessionState>
-  >;
-  const session = {
-    authenticated: true,
-    permissions: [AuthFilesystemWriteScope],
-  } as unknown as AuthSessionState;
-  appAtomRegistry.set(sessionAtom, AsyncResult.success(session));
   let dropReply = false;
+  let unreachableNext = false;
   let held: Array<() => void> | null = null;
   let heldWrites: Array<() => void> | null = null;
   let heldJournal: Array<() => void> | null = null;
@@ -225,14 +206,15 @@ async function setup() {
     }),
   );
   runtime.write.mockImplementation(async ({ input }) => {
-    const reachable = connected;
+    const reachable = !unreachableNext;
+    unreachableNext = false;
     // A held reply is answered when it is let go, against the disk as it is then.
     if (heldWrites !== null) {
       const reply = Promise.withResolvers<void>();
       heldWrites.push(reply.resolve);
       await reply.promise;
     }
-    // A request sent while the connection is down never reaches the server.
+    // A request that never reached the server, as when the connection dropped.
     if (!reachable)
       return AsyncResult.failure(
         Cause.fail(new ConnectionTransientError({ reason: "transport", detail: "closed 1006" })),
@@ -443,6 +425,11 @@ async function setup() {
       if (withRead) await read();
     },
     flush: () => act(() => workspaceFileSessionFlush.flushWhere(() => true)),
+    /** The folder flush an agent turn starting in this folder asks for, not waited on. */
+    startFlush: () =>
+      act(() => {
+        void workspaceFileSessionFlush.flushWhere(() => true);
+      }),
     keptDraft: async () =>
       (await indexedDbMarkdownDrafts.read(projectFileOperationKey(target)))?.draftSource,
     /** The app quits and starts again: only the kept draft and the disk remain. */
@@ -468,6 +455,10 @@ async function setup() {
         for (const go of waiting) go();
       });
     },
+    setReadsFail: (value: boolean) => (readsFail = value),
+    get failedReads() {
+      return failedReads;
+    },
     /** Write requests are still sent and recorded, but their replies wait for `releaseWrites`. */
     holdWrites: () => (heldWrites = []),
     releaseWrites: async () => {
@@ -489,24 +480,10 @@ async function setup() {
         for (const go of waiting) go();
       });
     },
-    setReadsFail: (value: boolean) => (readsFail = value),
-    get failedReads() {
-      return failedReads;
-    },
     setWritable: (value: boolean) => (writable = value),
-    /** The socket drops: the session keeps its last grant while it waits, as the app's does. */
-    disconnect: () =>
-      act(() => {
-        connected = false;
-        appAtomRegistry.set(sessionAtom, AsyncResult.waiting(AsyncResult.success(session)));
-      }),
-    /** The socket is back, and the session settles on the same grant. */
-    reconnect: () =>
-      act(() => {
-        connected = true;
-        appAtomRegistry.set(sessionAtom, AsyncResult.success(session));
-      }),
     dropNextReply: () => (dropReply = true),
+    /** The next write request fails for a transient reason without reaching the file. */
+    failNextUnreached: () => (unreachableNext = true),
     get disk() {
       return disk;
     },
@@ -950,11 +927,11 @@ describe("a reload after a save the server refused without writing (#1380)", () 
   });
 });
 
-describe("a save that failed while the connection was down (T3 #56115)", () => {
-  /** Types while disconnected; the save fails and its notice shows. */
-  async function failedWhileDisconnected() {
+describe("Try again while a save that failed for a transient reason is out again", () => {
+  /** Types; the save never reaches the file, and its notice shows. */
+  async function failedUnreached() {
     const fixture = await setup();
-    await fixture.disconnect();
+    fixture.failNextUnreached();
     await fixture.type(" mine");
     await fixture.flush();
     await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
@@ -962,43 +939,21 @@ describe("a save that failed while the connection was down (T3 #56115)", () => {
     return fixture;
   }
 
-  it("goes again by itself once the connection is back, with the same guarded request", async () => {
-    await using fixture = await failedWhileDisconnected();
-    const failed = fixture.requests.at(-1);
-    await fixture.reconnect();
-    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
-    await vi.waitFor(() => expect(fixture.pending).toBe(false));
-    expect(fixture.visible(failedSave)).toBe(false);
-    expect(fixture.requests).toEqual([failed, failed]);
-    expect(failed?.expectedRevision).toBe(revisionOf(text("base")));
-  });
-
-  it("shows the conflict instead when the file changed meanwhile, and writes nothing over it", async () => {
-    await using fixture = await failedWhileDisconnected();
-    // Changed elsewhere while this app could not hear about it.
-    await fixture.outside(text("outside"), false);
-    await fixture.reconnect();
-    await vi.waitFor(() => expect(fixture.visible(notice)).toBe(true));
-    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
-    expect(fixture.disk).toEqual(text("outside"));
-    expect(fixture.pending).toBe(true);
-    expect(fixture.requests).toHaveLength(2);
-    expect(fixture.requests[1]?.expectedRevision).toBe(revisionOf(text("base")));
-  });
-
-  /** Reconnects with the retry's reply held, then clicks Try again while it is out. */
-  async function tryAgainDuringRetry(fixture: Fixture) {
+  /** A folder flush sends the retained request again, with its reply held. */
+  async function resentByFlush(fixture: Fixture) {
     fixture.holdWrites();
-    await fixture.reconnect();
+    await fixture.startFlush();
     await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
-    await fixture.click("Try again");
-    await fixture.releaseWrites();
+    // That request's notice is still on screen, with its Try again.
+    expect(fixture.visible(failedSave)).toBe(true);
   }
 
-  it("Try again during that retry joins it, and its success shows Saved", async () => {
-    await using fixture = await failedWhileDisconnected();
+  it("Try again while it is out joins it, and its success shows Saved", async () => {
+    await using fixture = await failedUnreached();
     const failed = fixture.requests.at(-1);
-    await tryAgainDuringRetry(fixture);
+    await resentByFlush(fixture);
+    await fixture.click("Try again");
+    await fixture.releaseWrites();
     await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
     await vi.waitFor(() => expect(fixture.pending).toBe(false));
     expect(fixture.visible(failedSave)).toBe(false);
@@ -1010,11 +965,13 @@ describe("a save that failed while the connection was down (T3 #56115)", () => {
     expect(fixture.visible(notice)).toBe(false);
   });
 
-  it("Try again during that retry authorizes no overwrite: an outside change ends at the conflict", async () => {
-    await using fixture = await failedWhileDisconnected();
-    // Another editor's change, which the read on reconnect shows.
+  it("Try again while it is out authorizes no overwrite: an outside change ends at the conflict", async () => {
+    await using fixture = await failedUnreached();
+    // Another editor's change, which a read shows, so Try again would carry its revision.
     await fixture.outside(text("outside"));
-    await tryAgainDuringRetry(fixture);
+    await resentByFlush(fixture);
+    await fixture.click("Try again");
+    await fixture.releaseWrites();
     await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
     await fixture.flush();
     expect(fixture.visible(notice)).toBe(true);
@@ -1024,14 +981,12 @@ describe("a save that failed while the connection was down (T3 #56115)", () => {
   });
 
   /**
-   * Reconnects with the retry's reply held, then lets the reply go with the journal write that
-   * follows it held. In that moment the request has settled but its notice is still on screen:
-   * clicks that notice's Try again, then lets the journal go.
+   * Lets the request's reply go with the journal write that follows it held. In that moment the
+   * request has settled but its notice is still on screen: clicks its Try again, then lets the
+   * journal go.
    */
-  async function tryAgainAsRetrySettles(fixture: Fixture) {
-    fixture.holdWrites();
-    await fixture.reconnect();
-    await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
+  async function tryAgainAsItSettles(fixture: Fixture) {
+    await resentByFlush(fixture);
     fixture.holdJournal();
     await fixture.releaseWrites();
     await vi.waitFor(() => expect(fixture.journalWritesWaiting).toBeGreaterThan(0));
@@ -1040,26 +995,24 @@ describe("a save that failed while the connection was down (T3 #56115)", () => {
     await fixture.releaseJournal();
   }
 
-  it("Try again as that retry succeeds sends nothing more and ends Saved at the new revision", async () => {
-    await using fixture = await failedWhileDisconnected();
+  it("Try again as it succeeds sends nothing more and ends Saved at the new revision", async () => {
+    await using fixture = await failedUnreached();
     const failed = fixture.requests.at(-1);
-    await tryAgainAsRetrySettles(fixture);
+    await tryAgainAsItSettles(fixture);
     await vi.waitFor(() => expect(fixture.pending).toBe(false));
     expect(fixture.disk).toEqual(text("base mine"));
     expect(fixture.visible(failedSave)).toBe(false);
     expect(fixture.requests).toEqual([failed, failed]);
-    // The session kept the revision it wrote, so the next edit saves without a conflict.
     await fixture.type(" more");
     await fixture.flush();
     expect(fixture.disk).toEqual(text("base mine more"));
     expect(fixture.visible(notice)).toBe(false);
   });
 
-  it("Try again as that retry meets an outside change writes nothing and ends at the conflict", async () => {
-    await using fixture = await failedWhileDisconnected();
-    // Another editor's change, which a read shows, so Try again carries its revision.
+  it("Try again as it meets an outside change writes nothing and ends at the conflict", async () => {
+    await using fixture = await failedUnreached();
     await fixture.outside(text("outside"));
-    await tryAgainAsRetrySettles(fixture);
+    await tryAgainAsItSettles(fixture);
     await fixture.flush();
     expect(fixture.disk).toEqual(text("outside"));
     expect(fixture.requests).toHaveLength(2);
@@ -1068,27 +1021,10 @@ describe("a save that failed while the connection was down (T3 #56115)", () => {
     expect(fixture.pending).toBe(true);
   });
 
-  it("Reload from disk during that retry still drops the edits typed since, once the retry lands", async () => {
-    await using fixture = await failedWhileDisconnected();
-    fixture.holdWrites();
-    await fixture.reconnect();
-    await vi.waitFor(() => expect(fixture.requests).toHaveLength(2));
-    await fixture.type(" more");
-    await fixture.click("Reload…");
-    await fixture.click("Reload from disk");
-    await fixture.releaseWrites();
-    // The retry was already out, so its text landed; what was typed after it is discarded.
-    await vi.waitFor(() => expect(fixture.editorText).toBe("base mine"));
-    await vi.waitFor(() => expect(fixture.pending).toBe(false));
-    await fixture.flush();
-    expect(fixture.disk).toEqual(text("base mine"));
-    expect(fixture.requests).toHaveLength(2);
-  });
-
   it("a conflict after Try again clears once a read shows the file matches the draft", async () => {
-    await using fixture = await failedWhileDisconnected();
+    await using fixture = await failedUnreached();
     await fixture.outside(text("outside"));
-    await tryAgainAsRetrySettles(fixture);
+    await tryAgainAsItSettles(fixture);
     await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
     // Another editor makes the file the same as this draft.
     await fixture.outside(text("base mine"));

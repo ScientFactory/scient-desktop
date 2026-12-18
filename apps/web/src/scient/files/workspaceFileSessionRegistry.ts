@@ -60,11 +60,6 @@ export interface WorkspaceFileSessionLeaseOptions<A, E> extends WorkspaceFileSes
   readonly journalStore: MarkdownDraftCheckpointStore;
   readonly initialAttention?: ProjectFilePublicationAttention;
   readonly callbacks?: WorkspaceFileSessionCallbacks<A, E>;
-  /**
-   * Calls `onWritable` each time the file's host regains write access. The first lease's
-   * subscription lasts as long as the session, including after its last lease is released.
-   */
-  readonly subscribeWritable?: (onWritable: () => void) => () => void;
 }
 
 export interface WorkspaceFileSessionLease {
@@ -157,7 +152,6 @@ interface SessionEntry<A, E> {
   restoredRefusal: boolean;
   usedResolutionIds: Set<number>;
   generation: number;
-  unsubscribeWritable: () => void;
 }
 
 function lastLease<A, E>(entry: SessionEntry<A, E>): LeaseRecord<A, E> | null {
@@ -271,7 +265,6 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         const settled = await currentEntry.coordinator.acknowledgeRename(intent, acknowledgement);
         if (settled && this.entries.get(currentEntry.key) === currentEntry) {
           this.entries.delete(currentEntry.key);
-          currentEntry.unsubscribeWritable();
           currentEntry.pending = false;
           for (const callback of currentEntry.pendingCallbacks) callback(false);
           currentEntry.pendingCallbacks.clear();
@@ -346,7 +339,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
   /**
    * Saves every session whose file `select` picks, through each session's own
    * save pipeline, as a released last lease would. Sessions without a target
-   * are never picked. A session nobody holds closes once saved, as after its release.
+   * are never picked.
    */
   async flushWhere(
     select: (target: MarkdownPersistenceTarget) => boolean,
@@ -357,11 +350,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     );
     return Promise.all(
       picked.map(async (entry): Promise<WorkspaceFileSessionFlushOutcome> => {
-        const generation = entry.generation;
-        if (await entry.coordinator.flush()) {
-          this.retireIfClean(entry, generation);
-          return { target: entry.target, saved: true };
-        }
+        if (await entry.coordinator.flush()) return { target: entry.target, saved: true };
         return { target: entry.target, saved: false, problem: this.problemOf(entry) };
       }),
     );
@@ -415,10 +404,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
 
   /** Test-only cleanup for registries whose fake persistence never settles. */
   clear(): void {
-    for (const entry of this.entries.values()) {
-      entry.coordinator.retire();
-      entry.unsubscribeWritable();
-    }
+    for (const entry of this.entries.values()) entry.coordinator.retire();
     this.entries.clear();
   }
 
@@ -440,7 +426,6 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       restoredRefusal: false,
       usedResolutionIds: new Set(),
       generation: 0,
-      unsubscribeWritable: () => undefined,
     };
     entry.coordinator = new WorkspaceFileSaveCoordinator({
       debounceMs,
@@ -544,16 +529,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         broadcast(entry, (callbacks) => callbacks.onResolutionApplied?.(action));
       },
     });
-    if (options.subscribeWritable !== undefined)
-      entry.unsubscribeWritable = options.subscribeWritable(() => this.writableAgain(entry));
     return entry;
-  }
-
-  /** A mounted file resumes its own saving; a released one finishes the flush its release began. */
-  private writableAgain(entry: SessionEntry<A, E>): void {
-    if (this.entries.get(entry.key) !== entry) return;
-    if (entry.leases.size !== 0) entry.coordinator.resumeAfterReconnect();
-    else void this.retireReleased(entry, entry.generation);
   }
 
   private resolve(
@@ -592,36 +568,28 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     if (entry.leases.size !== 0) return;
 
     const generation = entry.generation;
-    void Promise.resolve().then(() => this.retireReleased(entry, generation));
-  }
-
-  /** Flushes a session nobody holds; once clean, its journal retires and the session closes. */
-  private async retireReleased(entry: SessionEntry<A, E>, generation: number): Promise<void> {
-    if (!this.unheldSince(entry, generation)) return;
-    if (await entry.coordinator.flush()) this.retireIfClean(entry, generation);
-  }
-
-  /** No view has held the session since `generation`, and it is still the file's session. */
-  private unheldSince(entry: SessionEntry<A, E>, generation: number): boolean {
-    return (
-      entry.leases.size === 0 &&
-      entry.generation === generation &&
-      this.entries.get(entry.key) === entry
-    );
-  }
-
-  /**
-   * After a flush that left it clean, a session no view has held since `generation` retires its
-   * journal, stops following write access and closes.
-   */
-  private retireIfClean(entry: SessionEntry<A, E>, generation: number): void {
-    if (entry.coordinator.hasRecoveryReceipt || !this.unheldSince(entry, generation)) return;
-    const retirement = entry.coordinator.retireCleanJournal();
-    this.entries.delete(entry.key);
-    entry.unsubscribeWritable();
-    this.retiring.set(entry.key, retirement);
-    void retirement.finally(() => {
-      if (this.retiring.get(entry.key) === retirement) this.retiring.delete(entry.key);
+    void Promise.resolve().then(async () => {
+      if (
+        entry.leases.size !== 0 ||
+        entry.generation !== generation ||
+        this.entries.get(entry.key) !== entry
+      )
+        return;
+      const clean = await entry.coordinator.flush();
+      if (
+        !clean ||
+        entry.coordinator.hasRecoveryReceipt ||
+        entry.leases.size !== 0 ||
+        entry.generation !== generation ||
+        this.entries.get(entry.key) !== entry
+      )
+        return;
+      const retirement = entry.coordinator.retireCleanJournal();
+      this.entries.delete(entry.key);
+      this.retiring.set(entry.key, retirement);
+      void retirement.finally(() => {
+        if (this.retiring.get(entry.key) === retirement) this.retiring.delete(entry.key);
+      });
     });
   }
 }

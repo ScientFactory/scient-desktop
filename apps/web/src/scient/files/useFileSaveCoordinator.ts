@@ -16,7 +16,7 @@ import type { MarkdownPersistenceTarget } from "~/scient/markdownEditor/persiste
 import { type FileSaveResolution } from "~/scient/fileSurfaces/useWorkspaceFileRefresh";
 
 import { projectEnvironment } from "~/state/projects";
-import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/state/session";
+import { readEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
   classifyMarkdownPersistenceFailure,
@@ -265,25 +265,6 @@ function useProjectFileWriter() {
   return useAtomCommand(projectEnvironment.writeFile);
 }
 
-/**
- * As T3's fileSaveSessions: a dropped connection keeps the stale grant while waiting,
- * and reconnecting resolves the same grant, so only a settled grant counts as regained access.
- */
-function subscribeRegainedWriteAccess(
-  environmentId: EnvironmentId,
-  onWritable: () => void,
-): () => void {
-  const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
-  const settledWritable = (state: Parameters<typeof sessionHasScope>[0]) =>
-    !state.waiting && sessionHasScope(state, AuthFilesystemWriteScope);
-  let writable = settledWritable(appAtomRegistry.get(sessionStateAtom));
-  return appAtomRegistry.subscribe(sessionStateAtom, (state) => {
-    const next = settledWritable(state);
-    if (next && !writable) onWritable();
-    writable = next;
-  });
-}
-
 /** Shares writes and revisions between mounted file surfaces. */
 function createFileSaveSession({
   environmentId,
@@ -366,7 +347,6 @@ function createFileSaveSession({
         target: { environmentId, cwd, relativePath },
         debounceMs,
         canPersist: () => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
-        subscribeWritable: (onWritable) => subscribeRegainedWriteAccess(environmentId, onWritable),
         initialRevision: readRevision(),
         initialSource: readSource(),
         journalStore: indexedDbMarkdownDrafts,
