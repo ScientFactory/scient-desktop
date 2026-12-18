@@ -21,7 +21,8 @@ import type {
   // SCIENT-FORK:END
   SpeechPostProcessingOptions,
   SpeechStreamText,
-  // SCIENT-FORK:START
+  // SCIENT-FORK:START — a ChatGPT sign-in is checked against the providers the caller reads.
+  ServerProvider,
   // SCIENT-FORK:END
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
@@ -185,6 +186,8 @@ export class VoiceInputSession {
   private readonly analytics: DictationAnalytics;
   /** Holds a failed ChatGPT or Accounts dictation's pieces until its recovery is settled. */
   private readonly scientPlatform: ReturnType<typeof createScientDictationPlatform> | null;
+  /** What the last press was for, read at once: its recording never looks at the editor again. */
+  private pressedScient: ScientDictationContext | null = null;
   // SCIENT-FORK:END
 
   constructor(key: SessionKey) {
@@ -295,7 +298,7 @@ export class VoiceInputSession {
       ? createScientDictationPlatform({
           ...platformInput,
           destination: scient,
-          getContext: () => this.target?.readContext().scient ?? null,
+          getContext: () => this.pressedScient,
           getDraft: () => this.target,
           keptReport: () => this.analytics.keptReport(),
         })
@@ -507,6 +510,7 @@ export class VoiceInputSession {
     this.onSpeechStatus = onSpeechStatus;
     // SCIENT-FORK:START
     const context = target.readContext();
+    this.pressedScient = context.scient ?? null;
     this.analytics.begin(context.environmentId, context.clientSettings.speechLanguage);
     // SCIENT-FORK:END
     this.levelHistory.fill(0);
@@ -564,6 +568,11 @@ export class VoiceInputSession {
   ownerChanged(ownerKey: string): void {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
+    // SCIENT-FORK:START — a recording kept for a ChatGPT sign-in outlives its editor: signing in
+    // can close it, and Retry or dismissing it later still reaches its draft.
+    if (this.controller.currentState.phase === "error" && this.scientPlatform?.signInNeeded())
+      return;
+    // SCIENT-FORK:END
     this.pendingSubmission = null;
     // SCIENT-FORK:START
     this.retireUnclaimedRetry();
@@ -583,6 +592,11 @@ export class VoiceInputSession {
   }
 
   // SCIENT-FORK:START
+  /** Whether a recording kept for a ChatGPT sign-in still cannot use its connection with these providers. */
+  scientSignInPending(providers: readonly ServerProvider[] | undefined): boolean {
+    return this.scientPlatform?.signInPending(providers) ?? false;
+  }
+
   /**
    * A Retry closed while it waits for the failed recording's session to be released leaves T3
    * holding that recording for the next press. Interrupting it first puts the controller in error,

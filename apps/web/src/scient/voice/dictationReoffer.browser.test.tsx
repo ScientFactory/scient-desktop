@@ -5,17 +5,25 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   type ServerProvider,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import {
+  ComposerSpeechControls,
+  ComposerSpeechNotice,
+} from "../../components/chat/ComposerSpeechButton";
+import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputErrorPill } from "../../components/chat/VoiceInputErrorPill";
+import { PreviewAnnotationSpeech } from "../../components/preview/PreviewAnnotationSpeech";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
+import { TextFieldSpeechControls, useTextFieldSpeech } from "../../speech/useTextFieldSpeech";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { DictationOffer } from "./DictationOffer";
 import { refreshDictationEngines } from "./scientDictationPlatform";
@@ -38,6 +46,16 @@ const mocks = vi.hoisted(() => ({
   providers: new Map<string, unknown[]>() as ReadonlyMap<string, unknown[]>,
   providerListeners: new Set<() => void>(),
   pinned: null as string | null,
+  /** Holds the recording's vocabulary back until it resolves. */
+  vocabulary: Promise.resolve(),
+  /** Each voice state the preview guest was sent, latest last. */
+  guest: [] as Array<{
+    readonly phase: string;
+    readonly errorAction: string | null;
+    readonly draft: { readonly text: string } | null;
+  }>,
+  /** Relays a gesture from the preview guest. */
+  guestEvent: null as ((tabId: string, event: unknown) => void) | null,
 }));
 
 // The ChatGPT and engine recording, without a real microphone.
@@ -129,11 +147,10 @@ vi.mock("./microphoneAccess", () => ({
 }));
 vi.mock("./dictationSession", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./dictationSession")>()),
-  readDictationVocabulary: async () => ({
-    applySpelling: (text: string) => text,
-    speechHints: [],
-    hints: [],
-  }),
+  readDictationVocabulary: async () => {
+    await mocks.vocabulary;
+    return { applySpelling: (text: string) => text, speechHints: [], hints: [] };
+  },
   DictationAnalytics: class {
     begin() {}
     observe() {}
@@ -208,6 +225,36 @@ vi.mock("../../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
 vi.mock("../../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
+vi.mock("../../state/server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { primaryServerKeybindingsAtom: Atom.make([]) };
+});
+// The preview guest's annotation editor, which forwards gestures and shows the state it is sent.
+vi.mock("../../components/preview/previewBridge", () => ({
+  previewBridge: {
+    annotationVoice: {
+      update: async (state: (typeof mocks.guest)[number]) => {
+        mocks.guest.push(state);
+      },
+      onEvent: (listener: (tabId: string, event: unknown) => void) => {
+        mocks.guestEvent = listener;
+        return () => {
+          if (mocks.guestEvent === listener) mocks.guestEvent = null;
+        };
+      },
+    },
+  },
+}));
+vi.mock("../../state/threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const none = Atom.make(null);
+  return { environmentThreadShells: { threadWorkspaceAtom: () => none } };
+});
+vi.mock("../../state/entities", () => ({ useProject: () => null }));
+vi.mock("../../composerDraftStore", () => ({
+  useComposerDraftStore: (select: (store: { getDraftThreadByRef: () => null }) => unknown) =>
+    select({ getDraftThreadByRef: () => null }),
+}));
 
 /** A composer's mic and the pill it shows for a failed dictation. */
 function Composer({ ownerKey = "draft" }: { readonly ownerKey?: string }) {
@@ -244,6 +291,99 @@ function Composer({ ownerKey = "draft" }: { readonly ownerKey?: string }) {
   );
 }
 
+/** The chat composer's mic and the notice floating beside it, laid out as `ChatComposer` does. */
+function ChatComposerMic() {
+  const voice = useEnvironmentSpeechInput({
+    environmentId: PRIMARY,
+    ownerKey: "draft",
+    offerSetup: true,
+    readDraft: () => ({
+      text: mocks.draft,
+      selection: { start: mocks.draft.length, end: mocks.draft.length },
+    }),
+    commitDraft: (text) => {
+      mocks.draft = text;
+    },
+  });
+  useLayoutEffect(() => {
+    mocks.voice = voice;
+  });
+  return (
+    <div className="pt-64">
+      <ComposerSpeechNotice
+        state={voice.state}
+        download={null}
+        disabled={!voice.available && voice.state.errorAction !== "settings"}
+        onStart={() => void voice.start()}
+        onCancel={() => voice.cancel()}
+        onCancelDownload={() => {}}
+        onSkipPostProcessing={() => voice.skipPostProcessing()}
+      />
+      <ComposerSpeechControls
+        floatingStatus
+        state={voice.state}
+        onStart={() => void voice.start()}
+        onPrewarm={voice.prewarm}
+        onStop={() => void voice.stop()}
+        onCancel={() => voice.cancel()}
+        onSkipPostProcessing={() => voice.skipPostProcessing()}
+      />
+    </div>
+  );
+}
+
+/** A comment field: citation, pull request, issue and diff comments all dictate this way. */
+function CommentField() {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const speech = useTextFieldSpeech({
+    environmentId: PRIMARY,
+    ownerKey: "comment",
+    text: mocks.draft,
+    textareaRef: field,
+    onTextChange: (text) => {
+      mocks.draft = text;
+    },
+  });
+  useLayoutEffect(() => {
+    mocks.voice = speech;
+  });
+  return (
+    <div className="pt-64">
+      <textarea ref={field} aria-label="Comment" defaultValue="" />
+      <TextFieldSpeechControls speech={speech} />
+    </div>
+  );
+}
+
+/** Records with the ChatGPT sign-in still loading, which then turns out signed out, and stops. */
+async function failForSignIn() {
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("recording"));
+  mocks.streaming?.feed(new Float32Array(16_000).fill(0.1));
+  await act(() => setProviders([codex("unauthenticated")]));
+  await act(() => mocks.voice.stop());
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+  expect(mocks.voice.state.errorCode).toBe("transcription-failed");
+}
+
+/** Sign in leads to Providers and keeps the recording; Retry then lands it. */
+async function signInThenRetry(router: { state: { location: { pathname: string } } } | undefined) {
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+  await page.getByRole("button", { name: "Sign in to ChatGPT" }).click();
+  await vi.waitFor(() => expect(router?.state.location.pathname).toBe("/settings/providers"));
+  expect(mocks.voice.state.phase).toBe("error");
+  expect(mocks.voice.scientSignInPending).toBe(true);
+
+  await act(() => setProviders([codex("authenticated")]));
+  await vi.waitFor(() => expect(mocks.voice.scientSignInPending).toBeUndefined(), {
+    timeout: 3000,
+  });
+  // The composer also turns its mic into Retry; the note's own button comes first.
+  await page.getByRole("button", { name: "Retry transcription" }).first().click();
+
+  await vi.waitFor(() => expect(mocks.draft).toBe("dictated"));
+  expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
+}
+
 /** Starts each test with this saved choice and nothing recorded; no agent is signed in to ChatGPT. */
 function choose(destination: Parameters<typeof chooseAudioDestination>[0]) {
   mocks.engines = [];
@@ -253,6 +393,7 @@ function choose(destination: Parameters<typeof chooseAudioDestination>[0]) {
   mocks.streaming = null;
   mocks.draft = "";
   mocks.pinned = null;
+  mocks.vocabulary = Promise.resolve();
   setProviders([]);
   chooseAudioDestination(destination);
 }
@@ -462,6 +603,143 @@ it("keeps a recording whose ChatGPT sign-in turns out signed out, for Retry once
   await vi.waitFor(() => expect(mocks.draft).toBe("dictated"));
   expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
   expect(mocks.opened).toEqual(["scient"]);
+});
+
+it("sends to the connection pinned at the press, though the pin changed while its vocabulary loaded", async () => {
+  choose({ kind: "chatgpt", environmentId: PRIMARY });
+  mocks.pinned = "codex-a";
+  setProviders([codex("unknown", "codex-a"), codex("unknown", "codex-b")]);
+  const vocabulary = Promise.withResolvers<void>();
+  mocks.vocabulary = vocabulary.promise;
+  await using _screen = await render(
+    <>
+      <Composer />
+      <DictationOffer />
+    </>,
+  );
+  await page.getByRole("button", { name: "Dictate", exact: true }).click();
+
+  mocks.pinned = "codex-b";
+  await act(() =>
+    setProviders([codex("authenticated", "codex-a"), codex("authenticated", "codex-b")]),
+  );
+  vocabulary.resolve();
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("recording"));
+  mocks.streaming?.feed(new Float32Array(16_000).fill(0.1));
+  await act(() => mocks.voice.stop());
+
+  await vi.waitFor(() => expect(mocks.draft).toBe("dictated"));
+  expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex-a" }]);
+});
+
+it("keeps the chat composer's recording for a ChatGPT sign-in, with Retry and Sign in", async () => {
+  choose({ kind: "chatgpt", environmentId: PRIMARY });
+  setProviders([codex("unknown")]);
+  await using screen = await render(
+    <>
+      <ChatComposerMic />
+      <DictationOffer />
+    </>,
+  );
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await failForSignIn();
+
+  await signInThenRetry(screen.router);
+});
+
+it("keeps a comment field's recording for a ChatGPT sign-in, with Retry and Sign in", async () => {
+  choose({ kind: "chatgpt", environmentId: PRIMARY });
+  setProviders([codex("unknown")]);
+  await using screen = await render(
+    <>
+      <CommentField />
+      <DictationOffer />
+    </>,
+  );
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await failForSignIn();
+
+  await signInThenRetry(screen.router);
+});
+
+it("keeps a recording for a ChatGPT sign-in after its editor goes away, offering Retry and Sign in at the top", async () => {
+  choose({ kind: "chatgpt", environmentId: PRIMARY });
+  setProviders([codex("unknown")]);
+  await using screen = await render(
+    <>
+      <Composer />
+      <GlobalVoiceInputIndicator />
+      <DictationOffer />
+    </>,
+  );
+  await page.getByRole("button", { name: "Dictate", exact: true }).click();
+  await failForSignIn();
+
+  // Its editor goes away, as a settings page's test field does when Sign in leaves the page; the
+  // indicator stays mounted, as it does at the app's root.
+  await screen.rerender(
+    <>
+      {null}
+      <GlobalVoiceInputIndicator />
+      <DictationOffer />
+    </>,
+  );
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Retry transcription" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Sign in to ChatGPT" })).toBeVisible();
+
+  // Back in its editor, the kept recording lands once signed in.
+  await screen.rerender(
+    <>
+      <Composer />
+      <GlobalVoiceInputIndicator />
+      <DictationOffer />
+    </>,
+  );
+  await signInThenRetry(screen.router);
+});
+
+it("keeps a preview annotation's recording for a ChatGPT sign-in: its button opens Providers, then retries", async () => {
+  choose({ kind: "chatgpt", environmentId: PRIMARY });
+  setProviders([codex("unknown")]);
+  mocks.guest = [];
+  await using screen = await render(
+    <PreviewAnnotationSpeech
+      threadRef={{ environmentId: PRIMARY, threadId: ThreadId.make("thread") }}
+      tabId="tab"
+      config={{ sessionId: "annotation", shortcuts: [] }}
+      keybindings={[]}
+    />,
+  );
+  const guest = (action: string) =>
+    act(() => mocks.guestEvent?.("tab", { sessionId: "annotation", text: "", cursor: 0, action }));
+  const shown = () => mocks.guest.at(-1);
+  await vi.waitFor(() => expect(mocks.guestEvent).not.toBeNull());
+
+  await guest("start");
+  await vi.waitFor(() => expect(shown()?.phase).toBe("recording"));
+  mocks.streaming?.feed(new Float32Array(16_000).fill(0.1));
+  await act(() => setProviders([codex("unauthenticated")]));
+  await guest("stop");
+  await vi.waitFor(() =>
+    expect(shown()).toMatchObject({ phase: "error", errorAction: "settings" }),
+  );
+
+  // The guest's one button now opens Providers, and the recording stays for Retry.
+  await guest("settings");
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/settings/providers"),
+  );
+  expect(shown()).toMatchObject({ phase: "error", errorAction: "settings" });
+
+  // Signed in, the same button retries the kept recording.
+  await act(() => setProviders([codex("authenticated")]));
+  await vi.waitFor(() => expect(shown()).toMatchObject({ phase: "error", errorAction: "retry" }));
+  await guest("start");
+  await vi.waitFor(() =>
+    expect(mocks.guest.some((state) => state.draft?.text === "dictated")).toBe(true),
+  );
+  expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
 });
 
 it("shows ChatGPT in an open offer once its sign-in turns out ready", async () => {

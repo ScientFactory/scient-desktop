@@ -30,16 +30,30 @@ longer listed with its key and upload consent. The press decides at once, so a
 held shortcut never waits. Each environment's engines are listed in the
 background, when an editor shows an engine choice and again on every press; until
 they were listed once, the press records as before. A ChatGPT sign-in still being
-checked records too. The press freezes what the recording is for: an engine, or
-one ChatGPT connection (the one pinned, or the one automatic picked; with several
-still being checked, automatic takes the first to turn out signed in). While recording, its
-pieces wait for that connection's sign-in; a pin changed meanwhile never moves
-them. An engine never waits on a ChatGPT check. Once the recording stops, a
-sign-in still unknown fails with "ChatGPT is still checking its sign-in", and a
-connection that turns out signed out fails as **Transcription failed** with
-**Retry** and **Sign in**. Either way the audio is kept: Retry sends it once the
-sign-in is ready and fails the same way before, and Sign in opens Providers
-without dropping it. The offer lists ChatGPT (its sign-in, in Providers, while
+checked records too. The press freezes what the recording is for, in the click
+and before anything is awaited (permission, Words): an engine, or the set of
+ChatGPT connections it may use. That set is the one pinned, or the one ready
+then, or every connection automatic could pick at that moment; when providers
+are not listed yet, the first listing seen fixes it. Every piece and every Retry
+uses only that set, so a pin changed or a connection added later never receives
+the audio. While recording, its pieces wait for one of them to be signed in. An
+engine never waits on a ChatGPT check. Once the recording stops, a sign-in still
+unknown fails with "ChatGPT is still checking its sign-in", and a set with no
+usable connection fails as **Transcription failed** with **Retry** and **Sign
+in**. A refusal from the engine for a signed-out or too-old connection is read
+the same way, so Sign in shows either way. The audio is always kept: Retry sends
+it once the sign-in is ready and fails the same way before, and Sign in opens
+Providers without dropping it. Consent is checked again after every wait, just
+before a piece is sent, so withdrawing it while a piece waits sends nothing.
+
+Every editor that dictates keeps such a recording: the chat composer, the comment
+fields (citations, issues, pull request comments and reviews, diff comments),
+the test field in Transcription settings and preview annotations. A recording
+kept for a sign-in outlives its editor, so the test field, which goes away when
+Sign in leaves its page, still shows it in the indicator at the top of the
+window with **Retry** and **Sign in**. The preview guest has one button: while
+the sign-in is needed it opens Providers (its label stays "Open voice
+settings"), and once signed in it retries. The offer lists ChatGPT (its sign-in, in Providers, while
 it has none, or the **ChatGPT connection** setting when the one pinned there is
 gone), this computer, and the other engines in Transcription settings. It updates
 while open as the sign-in becomes known, and closes when its editor shows

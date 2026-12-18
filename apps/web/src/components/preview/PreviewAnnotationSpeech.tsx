@@ -21,6 +21,11 @@ import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { useProject } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import { previewBridge } from "./previewBridge";
+// SCIENT-FORK:START — a recording kept until its ChatGPT connection is signed in.
+function keptForSignIn(state: ReturnType<typeof useEnvironmentSpeechInput>["state"]): boolean {
+  return state.errorCode === "transcription-failed" && state.errorAction === "settings";
+}
+// SCIENT-FORK:END
 
 /**
  * The annotation editor lives inside the preview guest, which only forwards trusted gestures
@@ -94,12 +99,19 @@ export function PreviewAnnotationSpeech({
     subscribeKeys,
   });
   const { available, state, preview, freezesEditor, blocksSubmission, level } = speech;
+  // SCIENT-FORK:START — the guest has one button: for a recording kept until its ChatGPT
+  // connection is signed in, it opens Providers while that is needed, then retries.
+  const errorAction =
+    keptForSignIn(state) && !speech.scientSignInPending ? "retry" : state.errorAction;
+  // SCIENT-FORK:END
   const voiceState = {
     tabId,
     sessionId: config.sessionId,
     available,
     phase: state.phase,
-    errorAction: state.errorAction,
+    // SCIENT-FORK:START
+    errorAction,
+    // SCIENT-FORK:END
     status: resolveSpeechPresentation(state, null, messages).status,
     preview: preview ? preview.committed + preview.tentative : null,
     level,
@@ -160,6 +172,12 @@ export function PreviewAnnotationSpeech({
               value.cancel();
               break;
             case "settings":
+              // SCIENT-FORK:START — signing in keeps the recording for Retry.
+              if (keptForSignIn(value.state)) {
+                void navigate({ to: "/settings/providers" });
+                break;
+              }
+              // SCIENT-FORK:END
               value.cancel();
               void navigate({ to: "/settings/transcription" });
               break;

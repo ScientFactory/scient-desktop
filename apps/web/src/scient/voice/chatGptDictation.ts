@@ -110,10 +110,15 @@ function lastingRefusal(error: Error): boolean {
 
 async function failure(cause: Cause.Cause<unknown>): Promise<Error> {
   for (const reason of cause.reasons) {
-    if (reason._tag === "Fail" && reason.error instanceof Error && reason.error.message)
-      return lastingRefusal(reason.error)
-        ? new LastingDictationError({ message: reason.error.message })
-        : new Error(reason.error.message);
+    if (reason._tag === "Fail" && reason.error instanceof Error && reason.error.message) {
+      if (!lastingRefusal(reason.error)) return new Error(reason.error.message);
+      // The refusal's reason is kept, so a sign-in the engine reports reads like one seen before.
+      const refusal = (reason.error as { readonly reason?: unknown }).reason;
+      return new LastingDictationError({
+        message: reason.error.message,
+        ...(typeof refusal === "string" ? { reason: refusal } : {}),
+      });
+    }
   }
   return new Error((await getMessages())(msg("Dictation isn't responding. Try again.")));
 }
@@ -226,17 +231,27 @@ export function chatGptDictationWait(
   return unknown ? "pending" : null;
 }
 
-/** The ChatGPT connection a dictation is for, frozen when recording starts. */
+/** The ChatGPT connections a dictation may use, frozen when the mic is pressed. */
 export type ChatGptDictationTarget = {
-  /** The connection signed in, pinned or picked then; null while automatic still checks several. */
-  readonly instanceId: ProviderInstanceId | null;
-  /** The chat's provider, which automatic prefers among those still being checked. */
+  /**
+   * The pinned connection, the one ready then, or every one automatic could pick then. Null while
+   * the providers were not listed yet: the first listing seen then decides them.
+   */
+  readonly eligible: readonly ProviderInstanceId[] | null;
+  /** The chat's provider, which automatic prefers among them. */
   readonly active: ProviderInstanceId | null;
 };
 
+/** The connections automatic could pick from now: every enabled Scient Agent and Codex. */
+export function chatGptDictationChoices(
+  providers: readonly ServerProvider[],
+): readonly ProviderInstanceId[] {
+  return resolveChatGptConnection(providers).choices.map((provider) => provider.instanceId);
+}
+
 /**
- * Whether the connection a dictation is for can send now. A frozen connection never moves to
- * another; automatic, with several still being checked, takes the first to turn out signed in.
+ * Whether one of the connections a dictation may use can send now. It never looks past them: a
+ * connection added or pinned later is not one of them.
  */
 export function chatGptDictationReadiness(
   providers: readonly ServerProvider[] | undefined,
@@ -244,26 +259,24 @@ export function chatGptDictationReadiness(
 ):
   | { readonly kind: "ready"; readonly instanceId: ProviderInstanceId }
   | { readonly kind: "pending" }
-  | { readonly kind: "signed-out"; readonly message: string } {
-  if (providers === undefined) return { kind: "pending" };
-  const message = chatGptDictationUnavailableMessage(providers);
-  if (target.instanceId !== null) {
-    const provider = providers.find(
-      (candidate) => candidate.instanceId === target.instanceId && candidate.enabled,
-    );
-    if (!provider) return { kind: "signed-out", message };
-    if (signedInToChatGpt(provider) && !agentTooOldToDictate(provider))
-      return { kind: "ready", instanceId: provider.instanceId };
-    return chatGptSignInUnknown(provider)
-      ? { kind: "pending" }
-      : { kind: "signed-out", message: chatGptDictationUnavailableMessage([provider]) };
-  }
-  const connection = resolveChatGptConnection(providers, null, target.active ?? undefined);
+  | {
+      readonly kind: "signed-out";
+      readonly message: string;
+      readonly reason: "signed-out" | "update-required";
+    } {
+  const eligible = target.eligible;
+  if (providers === undefined || eligible === null) return { kind: "pending" };
+  const usable = providers.filter((provider) => eligible.includes(provider.instanceId));
+  const connection = resolveChatGptConnection(usable, null, target.active ?? undefined);
   if (connection.ready && connection.selected)
     return { kind: "ready", instanceId: connection.selected.instanceId };
-  return chatGptDictationWait(providers, null, connection) === "pending"
-    ? { kind: "pending" }
-    : { kind: "signed-out", message };
+  if (connection.choices.some(chatGptSignInUnknown)) return { kind: "pending" };
+  const message = chatGptDictationUnavailableMessage(usable);
+  return {
+    kind: "signed-out",
+    message,
+    reason: message === UPDATE_TO_DICTATE_MESSAGE ? "update-required" : "signed-out",
+  };
 }
 
 export interface ChatGptDictation {

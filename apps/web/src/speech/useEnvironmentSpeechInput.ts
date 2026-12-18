@@ -58,6 +58,7 @@ import {
 } from "../scient/voice/scientDictationPlatform";
 import {
   useScientDictationContext,
+  useScientDictationProviders,
   useScientDictationSupported,
 } from "../scient/voice/useScientDictation";
 // SCIENT-FORK:END
@@ -285,6 +286,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     destination.environmentId,
     input.activeProviderInstanceId,
   );
+  const scientProviders = useScientDictationProviders(destination.environmentId);
   // SCIENT-FORK:END
   const draftCapabilities = useEnvironment(input.environmentId)?.serverConfig?.environment
     .capabilities;
@@ -985,6 +987,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         }
       : {}),
     state,
+    // SCIENT-FORK:START — a recording kept until its ChatGPT connection is signed in, while it still
+    // is not with the providers as they are now.
+    ...(owns && state.phase === "error" && session?.scientSignInPending(scientProviders)
+      ? { scientSignInPending: true as const }
+      : {}),
+    // SCIENT-FORK:END
     preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,
     level,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,

@@ -44,9 +44,21 @@ export function isVoiceTranscriptionError(value: unknown): value is VoiceTranscr
 /** An engine refusal that sending again cannot change, such as a sign-in, key or quota. */
 export class LastingDictationError extends Schema.TaggedError<LastingDictationError>()(
   "LastingDictationError",
-  { message: Schema.String },
+  // The engine's refusal reason, such as `signed-out`, when it gave one.
+  { message: Schema.String, reason: Schema.optional(Schema.String) },
 ) {}
 const isLastingDictationError = Schema.is(LastingDictationError);
+
+/**
+ * Whether a failure needs a ChatGPT sign-in (or an update of the agent that holds it) before Retry
+ * can work: the one rule for a refusal seen before sending and for one the engine returned.
+ */
+export function needsChatGptSignIn(error: unknown): boolean {
+  return (
+    isLastingDictationError(error) &&
+    (error.reason === "signed-out" || error.reason === "update-required")
+  );
+}
 
 export type DictationPiece = {
   /** Sample offsets into the recording; `samples` may run past `end` with padding. */
