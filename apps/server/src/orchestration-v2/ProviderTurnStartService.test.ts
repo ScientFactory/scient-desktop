@@ -3257,6 +3257,33 @@ effectIt.effect.each([
     );
   }),
 );
+
+effectIt.effect("explains a failed close of the session being replaced without its ID", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: new ProviderSessionManager.ProviderSessionReleaseError({
+        providerSessionId: syntheticOpenSessionId,
+        reason: "runtime_error",
+        cause: new ProviderAdapter.ProviderAdapterCloseSessionError({
+          driver: ProviderDriverKind.make("antigravity"),
+          providerSessionId: syntheticOpenSessionId,
+        }),
+      }),
+    });
+    yield* harness.start;
+    expect(harness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        status: "failed",
+        failure: {
+          message:
+            "The provider's previous session could not be closed. Retry the turn; if it keeps failing, check the provider and server logs.",
+        },
+      },
+    ]);
+  }),
+);
 // SCIENT-FORK:END
 
 effectIt.effect("fails the run instead of replacing a native thread another client holds", () =>

@@ -1611,10 +1611,12 @@ function withCodexManagedFailure(
   failure: OrchestrationV2ProviderFailure,
   nativeError: unknown,
 ): OrchestrationV2ProviderFailure {
+  // SCIENT-FORK:START — Codex's ChatGPT workspace lookup failure, in terms the user can act on.
+  failure = withCodexWorkspaceRoutingMessage(failure);
+  // SCIENT-FORK:END
   const managed = classifyCodexManagedError(nativeError);
   return managed === undefined
-    ? // SCIENT-FORK: Codex's ChatGPT workspace lookup failure, in terms the user can act on.
-      withCodexWorkspaceRoutingMessage(failure)
+    ? failure
     : {
         ...failure,
         message: managed.message,

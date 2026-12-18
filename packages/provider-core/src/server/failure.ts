@@ -102,9 +102,10 @@ const CODEX_ACCESS_REQUIREMENT_REJECTION =
 const CODEX_PERMISSION_PROFILE_REJECTION =
   /managed requirements do not allow `(:?[A-Za-z][\w-]{0,63})`/u;
 
-// SCIENT-FORK: shared with session-open failures an adapter reports as needing sign-in.
+// SCIENT-FORK:START — shared with session-open failures an adapter reports as needing sign-in.
 export const PROVIDER_SIGN_IN_REQUIRED_MESSAGE =
   "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.";
+// SCIENT-FORK:END
 
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
@@ -248,7 +249,9 @@ function curatedCauseMessages(cause: unknown): {
         case "AcpRequestError":
           if ((cause as Record<string, unknown>).code !== -32000) break;
           return {
-            known: PROVIDER_SIGN_IN_REQUIRED_MESSAGE, // SCIENT-FORK: shared sign-in text.
+            // SCIENT-FORK:START — shared sign-in text.
+            known: PROVIDER_SIGN_IN_REQUIRED_MESSAGE,
+            // SCIENT-FORK:END
             category: categoryMessage(),
           };
         case "ContextHandoffDeliveryUncertainError":
