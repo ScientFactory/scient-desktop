@@ -8,6 +8,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -365,6 +366,19 @@ it.effect(
       );
       assert.deepStrictEqual(yield* updates([threadId], notices[0]!.at, 48), []);
       assert.deepStrictEqual(yield* updates([threadId], 4102444800000, 48), []);
+      // A background run's cancel follows restarts; a run that never existed counts as gone.
+      const stoppable = yield* router.create(target, "wa-background", "Background");
+      const background = yield* router.send(
+        destination(stoppable),
+        "wa-background-run",
+        "Read the chat",
+        undefined,
+        () => true,
+      );
+      assert.isTrue(yield* router.cancel(destination(stoppable), "wa-cancel-1", background));
+      assert.isTrue(
+        yield* router.cancel(destination(stoppable), "wa-cancel-2", RunId.make("missing")),
+      );
       const created = yield* router.create(target, "wa-another", "Next question");
       assert.equal(created.projectId, projectId);
       assert.equal(created.title, "Next question");

@@ -132,6 +132,10 @@ const fixture = Effect.gen(function* () {
     created: 0,
     groups: 0,
     stops: 0,
+    /** Whether a background run's stop is confirmed. */
+    cancels: true,
+    /** Runs while the answer of this run is read. */
+    onAnswer: undefined as { runId: string; effect: Effect.Effect<void> } | undefined,
   };
   const assistants = new Map<string, OrchestrationV2ThreadShell>();
   const lookup = (id: string) => (id === "a" ? data.shell : (assistants.get(id) ?? shell(id)));
@@ -181,6 +185,11 @@ const fixture = Effect.gen(function* () {
         data.stops++;
         return "Stop requested.";
       }),
+    cancel: () =>
+      Effect.sync(() => {
+        data.stops++;
+        return data.cancels;
+      }),
     sentRun: (_target, key) =>
       Effect.succeed(calls.some((c) => c.key === key) ? RunId.make(key) : undefined),
     send: (target, key, text, media, _active, context) =>
@@ -215,8 +224,10 @@ const fixture = Effect.gen(function* () {
     answer: (_target, runId) =>
       runId === data.badRun
         ? Effect.fail(new ThreadManagementRunNotFoundError({ threadId: _target.threadId, runId }))
-        : Effect.succeed(
-            data.ready ? { runId, text: data.result, completed: !data.ended } : undefined,
+        : (data.onAnswer?.runId === runId ? data.onAnswer.effect : Effect.void).pipe(
+            Effect.as(
+              data.ready ? { runId, text: data.result, completed: !data.ended } : undefined,
+            ),
           ),
   };
   const dispatch = (chat: string, text: string, reply?: string, guard?: TalkSendGuard) =>
@@ -3256,6 +3267,126 @@ it.effect(
       yield* bridge.tick;
       expect(f.data.aboutWrites).toEqual([]);
     }),
+);
+
+// One chat read started from a tag in the direct chat; its answer isn't ready yet.
+const startedRead = Effect.gen(function* () {
+  const f = yield* setupMemory;
+  f.data.chatNotes = true;
+  f.data.ready = false;
+  f.data.result = "- 2026-12: Dana is the owner's co-author on the grant; they write in Hebrew.";
+  const bridge = yield* f.build();
+  const start = yield* Clock.currentTimeMillis;
+  f.add("@scient hello?", { chat: dm, id: "a1", at: start });
+  yield* bridge.tick;
+  yield* bridge.tick;
+  expect(f.data.saved?.abouts).toHaveLength(1);
+  const runId = f.data.saved!.abouts![0]!.runId;
+  return { f, bridge, start, runId };
+});
+
+it.effect("writes nothing when messaging is turned off while a chat read's answer is read", () =>
+  Effect.gen(function* () {
+    const { f, bridge, runId } = yield* startedRead;
+    f.data.ready = true;
+    f.data.onAnswer = {
+      runId,
+      effect: bridge
+        .command({ action: "disable" })
+        .pipe(
+          Effect.ignore,
+          Effect.forkChild({ startImmediately: true }),
+          Effect.andThen(Effect.yieldNow),
+        ),
+    };
+    yield* bridge.tick;
+    expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("never writes a chat read that ran past six hours", () =>
+  Effect.gen(function* () {
+    const { f, bridge } = yield* startedRead;
+    yield* TestClock.adjust("7 hours");
+    f.data.ready = true;
+    yield* bridge.tick;
+    expect(f.data.aboutWrites).toEqual([]);
+    expect(f.data.stops).toBe(1);
+    expect(f.data.saved?.abouts).toEqual([]);
+  }),
+);
+
+it.effect("keeps retrying a chat read's stop until it is confirmed, never writing it", () =>
+  Effect.gen(function* () {
+    const { f, bridge } = yield* startedRead;
+    f.data.cancels = false;
+    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    expect(f.data.saved?.abouts).toMatchObject([{ stopping: true }]);
+    f.data.ready = true;
+    // Back on: the read stays stopping and its answer is never written.
+    yield* TestClock.adjust("20 seconds");
+    yield* bridge.command({ action: "test", chat: group, anywhere: true });
+    yield* bridge.command({
+      action: "enable",
+      chat: group,
+      anywhere: true,
+      memory: true,
+      code: f.sent.at(-1)!.text.match(/\d{6}/u)![0],
+      threadIds: ["a"],
+      reviews: [reviewOf(f.data.shell)],
+      notify: true,
+    });
+    yield* bridge.tick;
+    expect(f.data.aboutWrites).toEqual([]);
+    expect(f.data.stops).toBe(3);
+    expect(f.data.saved?.abouts).toHaveLength(1);
+    f.data.cancels = true;
+    yield* bridge.tick;
+    expect(f.data.saved?.abouts).toEqual([]);
+    expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("starts a waiting chat read after a restart", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    const bridge = yield* f.build();
+    const start = yield* Clock.currentTimeMillis;
+    f.add("@scient first?", { chat: dm, id: "a1", at: start });
+    f.add("@scient second?", { chat: "15555550199@s.whatsapp.net", id: "b1", at: start });
+    yield* bridge.tick;
+    expect(f.data.saved?.aboutWaiting).toHaveLength(1);
+    // The app restarts before the next tick.
+    const restarted = yield* f.build();
+    yield* restarted.tick;
+    expect(f.calls.filter((c) => c.text.startsWith("Background task"))).toHaveLength(2);
+    expect(f.data.saved?.aboutWaiting).toEqual([]);
+  }),
+);
+
+it.effect("starts a new record of chats read when the home project changes", () =>
+  Effect.gen(function* () {
+    const { f, bridge } = yield* startedRead;
+    expect(f.data.saved?.aboutChats).toEqual([dm]);
+    f.data.home = { projectId: shell("b").projectId, threadId: shell("b").id, workspaceRoot: "/b" };
+    yield* TestClock.adjust("20 seconds");
+    yield* bridge.command({ action: "test", chat: group, anywhere: true });
+    yield* bridge.command({
+      action: "enable",
+      chat: group,
+      anywhere: true,
+      memory: true,
+      code: f.sent.at(-1)!.text.match(/\d{6}/u)![0],
+      threadIds: ["b"],
+      reviews: [reviewOf(shell("b"))],
+      notify: true,
+    });
+    expect(f.data.saved?.aboutChats).toBeUndefined();
+    expect(f.data.saved?.abouts).toBeUndefined();
+    expect(f.data.stops).toBe(1);
+  }),
 );
 
 it.effect("stops a chat read when messaging is turned off", () =>

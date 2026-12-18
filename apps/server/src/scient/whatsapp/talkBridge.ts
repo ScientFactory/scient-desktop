@@ -76,6 +76,13 @@ const About = Schema.Struct({
   name: Schema.String,
   runId: RunId,
   at: Schema.Number,
+  // Stop was requested but not confirmed: never write its answer, retry the stop.
+  stopping: Schema.optionalKey(Schema.Boolean),
+});
+const AboutWaiting = Schema.Struct({
+  chat: Schema.String,
+  name: Schema.String,
+  key: Schema.String,
 });
 const Receipt = Schema.Struct({
   id: Schema.String,
@@ -186,6 +193,8 @@ export const TalkState = Schema.Struct({
   pendingReviews: Schema.optionalKey(Schema.Array(PendingReview)),
   peers: Schema.optionalKey(Schema.Array(Peer)),
   abouts: Schema.optionalKey(Schema.Array(About)),
+  // Chats that took a request and wait for their read, started one per tick.
+  aboutWaiting: Schema.optionalKey(Schema.Array(AboutWaiting)),
   /** Chats Scient has set out to get to know: each gets one read, whatever its outcome. */
   aboutChats: Schema.optionalKey(Schema.Array(Schema.String)),
   updatesSince: Schema.optionalKey(Schema.Number),
@@ -615,20 +624,26 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         ),
       ),
     );
-  // A chat read that is no longer wanted stops: its result would be thrown away.
-  const stopAbouts = (abouts: ReadonlyArray<typeof About.Type>) =>
-    Effect.forEach(
-      abouts,
-      (about) =>
-        threads.stop(about, keyFor("about-stop", about.runId), about.runId).pipe(Effect.ignore),
-      { discard: true },
-    );
-  // Chats seen in a request, waiting for their one-time read after the replies are checked.
-  let aboutQueue: Array<{ route: Route; chat: string; name: string; root: string; key: string }> =
-    [];
+  // A chat read that is no longer wanted stops: its result would be thrown away. Returns the
+  // reads whose stop isn't confirmed yet, kept so the next tick tries again and never writes.
+  const stopAbouts = Effect.fn("WhatsApp.stopAbouts")(function* (
+    abouts: ReadonlyArray<typeof About.Type>,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const left: Array<typeof About.Type> = [];
+    for (const about of abouts) {
+      const stopped = yield* threads.cancel(
+        about,
+        keyFor("about-stop", about.runId, String(now)),
+        about.runId,
+      );
+      // After a day, a read that can't be confirmed stopped is no longer tracked.
+      if (!stopped && now - about.at < day) left.push({ ...about, stopping: true });
+    }
+    return left;
+  });
   const clear = Effect.gen(function* () {
     disarm();
-    aboutQueue = [];
     if (state?.abouts?.length) yield* stopAbouts(state.abouts);
     challenge = undefined;
     failedJobs.clear();
@@ -775,14 +790,11 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       const config = state;
       // Chat reads only run with @scient anywhere on.
       const aboutsOff = input.option === "anywhere";
-      if (aboutsOff) {
-        aboutQueue = [];
-        yield* stopAbouts(config.abouts ?? []);
-      }
+      const abouts = aboutsOff ? yield* stopAbouts(config.abouts ?? []) : undefined;
       yield* save({
         ...config,
         [input.option]: false,
-        ...(aboutsOff ? { abouts: [] } : {}),
+        ...(abouts ? { abouts, aboutWaiting: [] } : {}),
         ...(input.option === "anywhere"
           ? {
               pendingReviews:
@@ -916,16 +928,14 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       memory ? job : { ...job, reviewProvider: undefined },
     );
     const dropped = (state?.jobs.length ?? 0) > jobs.length;
-    // Chat reads keep going while their project stays home with memory and @scient anywhere.
-    const keptAbouts =
-      memory && pending.anywhere
-        ? (account?.abouts ?? []).filter((a) => a.projectId === first.projectId)
-        : [];
-    yield* stopAbouts((state?.abouts ?? []).filter((a) => !keptAbouts.includes(a)));
-    aboutQueue =
-      account && memory && pending.anywhere
-        ? aboutQueue.filter((q) => q.route.projectId === first.projectId)
-        : [];
+    // Chat reads belong to the home project: they keep going while it stays home with
+    // memory and @scient anywhere, and a new home starts its own record of chats read.
+    const sameHome = !!account && account.routes[0]?.projectId === first.projectId;
+    const readsOn = sameHome && memory && pending.anywhere;
+    const keptAbouts = readsOn ? (account?.abouts ?? []).filter((a) => !a.stopping) : [];
+    const stoppingAbouts = yield* stopAbouts(
+      (state?.abouts ?? []).filter((a) => !keptAbouts.includes(a)),
+    );
     yield* save({
       ...start,
       ...(unchanged ? { checkpoint: unchanged.checkpoint } : {}),
@@ -973,8 +983,11 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       jobs,
       answered: account?.answered ?? [],
       incomplete: account?.incomplete ?? [],
-      ...(account?.aboutChats ? { aboutChats: account.aboutChats } : {}),
-      ...(keptAbouts.length ? { abouts: keptAbouts } : {}),
+      ...(sameHome && account?.aboutChats ? { aboutChats: account.aboutChats } : {}),
+      ...(keptAbouts.length || stoppingAbouts.length
+        ? { abouts: [...keptAbouts, ...stoppingAbouts] }
+        : {}),
+      ...(readsOn && account?.aboutWaiting?.length ? { aboutWaiting: account.aboutWaiting } : {}),
     });
     challenge = undefined;
     warning = undefined;
@@ -1352,11 +1365,24 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
 
   // Once per chat, in its own thread so no request waits: read the history, then keep a note.
   const startAbout = Effect.fn("WhatsApp.startAbout")(
-    function* (route: Route, chat: string, name: string, root: string, key: string) {
+    function* (waiting: typeof AboutWaiting.Type) {
       const notes = options.chatNotes;
       if (!state || !notes) return;
-      yield* save({ ...state, aboutChats: [...(state.aboutChats ?? []), chat].slice(-1000) });
-      if (yield* notes.hasAbout(root, chat)) return;
+      const { chat, name, key } = waiting;
+      const route = peersFor(state).find((p) => p.chat === chat);
+      const binding =
+        state.memory && route && state.routes[0]?.projectId === route.projectId && !route.worktree
+          ? yield* options.home.lookup(state.self).pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+      const root = binding?.projectId === route?.projectId ? binding?.workspaceRoot : undefined;
+      if (!state) return;
+      // Recorded before the read starts, so each chat gets one attempt.
+      yield* save({
+        ...state,
+        aboutWaiting: (state.aboutWaiting ?? []).filter((w) => w.chat !== chat),
+        ...(root ? { aboutChats: [...(state.aboutChats ?? []), chat].slice(-1000) } : {}),
+      });
+      if (!route || !root || (yield* notes.hasAbout(root, chat))) return;
       const groups =
         chat.endsWith("@g.us") || !transport.groupsOf
           ? []
@@ -1390,31 +1416,35 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     (effect) => Effect.ignore(effect),
   );
 
-  // A finished read becomes the chat's "About this chat" section; a stuck one is given up.
+  // A finished read becomes the chat's "About this chat" section; a stuck or unwanted one stops.
   const collectAbouts = Effect.fn("WhatsApp.collectAbouts")(function* () {
     for (const about of state?.abouts ?? []) {
       if (!state || paused) return;
-      const wanted = state.anywhere && state.memory;
+      const now = yield* Clock.currentTimeMillis;
+      const wanted =
+        !about.stopping && now - about.at < 6 * 60 * 60_000 && state.anywhere && state.memory;
       const result = wanted
         ? yield* threads.answer(about, about.runId).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
-      const now = yield* Clock.currentTimeMillis;
-      if (wanted && !result && now - about.at < 6 * 60 * 60_000) continue;
-      if (!result?.completed) yield* stopAbouts([about]);
+      if (wanted && !result) continue;
+      let left: ReadonlyArray<typeof About.Type> = [];
       // A run with no written answer leaves nothing worth keeping.
-      if (wanted && result?.completed && result.text.trim().length > 40 && options.chatNotes) {
-        const binding = yield* options.home
-          .lookup(state.self)
-          .pipe(Effect.orElseSucceed(() => undefined));
-        if (binding?.projectId === about.projectId)
-          yield* options.chatNotes
-            .writeAbout(binding.workspaceRoot, about.chat, about.name, result.text, now)
-            .pipe(Effect.ignore);
-      }
+      if (wanted && result?.completed) {
+        if (result.text.trim().length > 40 && options.chatNotes) {
+          const binding = yield* options.home
+            .lookup(state.self)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          // Messaging may have been turned off while the answer was read.
+          if (!paused && state?.anywhere && state.memory && binding?.projectId === about.projectId)
+            yield* options.chatNotes
+              .writeAbout(binding.workspaceRoot, about.chat, about.name, result.text, now)
+              .pipe(Effect.ignore);
+        }
+      } else left = yield* stopAbouts([about]);
       if (!state) return;
       yield* save({
         ...state,
-        abouts: (state.abouts ?? []).filter((a) => a.runId !== about.runId),
+        abouts: [...(state.abouts ?? []).filter((a) => a.runId !== about.runId), ...left],
       });
     }
   });
@@ -1920,8 +1950,26 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
             : "Couldn’t confirm this task. Check Scient before trying again.",
       );
     }
+    // The chat's one-time read waits for a later tick, so it never delays this request.
+    const aboutWaiting =
+      peerChat &&
+      notesRoot &&
+      config.memory &&
+      !(next.aboutChats ?? []).includes(chat) &&
+      !(next.aboutWaiting ?? []).some((w) => w.chat === chat)
+        ? [
+            ...(next.aboutWaiting ?? []),
+            {
+              chat,
+              name:
+                (next.peers ?? []).find((p) => p.chat === chat)?.name ?? chat.split("@")[0] ?? chat,
+              key,
+            },
+          ].slice(-50)
+        : undefined;
     yield* save({
       ...next,
+      ...(aboutWaiting ? { aboutWaiting } : {}),
       // Companions are used only once the request started; a failed one leaves them for a retry.
       seen: [...next.seen, ...companions.map((m) => receipt(config, m.chat, m.id))].slice(-2048),
       jobs: [
@@ -1943,21 +1991,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       ],
     });
     yield* usage("request", chatKind(chat));
-    // The chat's one-time read starts after the replies are checked, never delaying this one.
-    if (
-      peerChat &&
-      notesRoot &&
-      config.memory &&
-      !(state?.aboutChats ?? []).includes(chat) &&
-      !aboutQueue.some((q) => q.chat === chat)
-    )
-      aboutQueue.push({
-        route,
-        chat,
-        name: (state?.peers ?? []).find((p) => p.chat === chat)?.name ?? chat.split("@")[0] ?? chat,
-        root: notesRoot,
-        key,
-      });
   });
 
   const check = Effect.fn("WhatsApp.checkAnswers")(function* (stored: Route) {
@@ -2836,9 +2869,8 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       }
       if (!writeFailed && state?.abouts?.length) yield* collectAbouts().pipe(Effect.ignore);
       // One new chat read per tick keeps each tick short.
-      const next = aboutQueue.shift();
-      if (next && !writeFailed && !paused && state?.anywhere && state.memory)
-        yield* startAbout(next.route, next.chat, next.name, next.root, next.key);
+      const waiting = state?.aboutWaiting?.[0];
+      if (waiting && !writeFailed && !paused && state?.anywhere) yield* startAbout(waiting);
       if (writeFailed)
         warning = "Couldn’t save WhatsApp reply progress. Check the conversation in Scient.";
     }),
