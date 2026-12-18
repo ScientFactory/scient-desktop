@@ -12211,7 +12211,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND NOT ${isSilentShellRun("r")} AND r.completed_at IS NOT NULL
                   AND m.role = 'assistant'
                   AND (
-                    -- Null-safe like T3's root-node matches; the JS lookup accepts null === null.
+                    -- Null-safe like upstream's root-node matches; the JS lookup accepts null === null.
                     m.node_id IS json_extract(r.payload_json, '$.rootNodeId')
                     OR EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_nodes answer_node
