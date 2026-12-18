@@ -7,6 +7,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  AuthOrchestrationOperateScope,
   ProviderInstanceId,
   RoomParticipantId,
   ThreadId,
@@ -36,9 +37,12 @@ import {
   trackPendingDraftCheckout,
 } from "~/lib/draftWorkspaceDefaults";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { askAgentMessage } from "~/scient/overleaf/overleafModel";
 import { readThreadProjection } from "~/state/entities";
+import { environmentSession, readEnvironmentScope } from "~/state/session";
 import {
+  CLAUDE_PROVIDER,
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -655,4 +659,49 @@ it("Undo stops at Send and Up Arrow recalls the sent message", async () => {
   await userEvent.keyboard("{ArrowUp}");
   expect(editor.element().textContent).toBe(text);
   expect(sentMessages()).toHaveLength(1);
+});
+
+const canOperate = () => readEnvironmentScope(ENVIRONMENT_ID, AuthOrchestrationOperateScope);
+const rereadSession = () =>
+  appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+
+/** Answers session re-reads with `respond` during `run`, then reads the granted session again. */
+async function withSessionReads(respond: () => Promise<Response>, run: () => Promise<void>) {
+  const installedFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    return url.pathname === "/api/auth/session" ? respond() : installedFetch(input, init);
+  };
+  try {
+    rereadSession();
+    await run();
+  } finally {
+    globalThis.fetch = installedFetch;
+    // The session atom outlives the test; leave it granted for the next one.
+    rereadSession();
+    await vi.waitFor(() => expect(canOperate()).toBe(true));
+  }
+}
+
+it("sends on Enter after a session re-read fails on the network", async () => {
+  await using _app = await openThread("enter-session-blip", "claudeAgent", "claude-opus-4-6", [
+    CLAUDE_PROVIDER,
+  ]);
+  await vi.waitFor(() => expect(canOperate()).toBe(true));
+  await withSessionReads(
+    async () => {
+      throw new TypeError("Failed to fetch");
+    },
+    async () => {
+      await vi.waitFor(() =>
+        expect(appAtomRegistry.get(environmentSession.sessionStateAtom(ENVIRONMENT_ID))._tag).toBe(
+          "Failure",
+        ),
+      );
+      // The host granted operate before the blip; a read that failed is not the host saying no.
+      await editor.fill("Summarize the results");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    },
+  );
 });
