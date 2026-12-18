@@ -2442,6 +2442,11 @@ has the observer read it in a microtask once the update is done: the event may
 have fired while the observer was stopped, and waiting longer lets the next
 redraw or the focus timer put the old selection back. An update that changes
 the document or the selection still writes its own.
+
+Page Up, Page Down, Home, End and arrow keys handled by the browser end
+ProseMirror's focus repair. Otherwise its delayed callback can put the old
+caret back even before the update, or its observer can mistake a move to the
+start of the document for a focus reset. A new focus starts repair again.
 `latexUnreadCaret.browser.test.ts` covers a caret, an extended selection, text
 typed right after, a key right after focusing, and text redrawn around them.
 Drop this part when upstream keeps unread keyboard selection changes.
