@@ -16,6 +16,7 @@ import {
   scientCandidateSources,
   scientHandoffShownThreads,
   scientHoldsDeletedThreadContent,
+  scientLiveForkShownThreads,
   scientShownSources,
   scientThreadContentTables,
 } from "./scient-fork/DeletedThreadPurge.ts";
@@ -518,7 +519,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           AND target.deleted_at IS NULL
         ${
           // SCIENT-FORK:START
-          scientHandoffShownThreads(sql)
+          sql`${scientLiveForkShownThreads(sql)} ${scientHandoffShownThreads(sql)}`
           // SCIENT-FORK:END
         }
         UNION
