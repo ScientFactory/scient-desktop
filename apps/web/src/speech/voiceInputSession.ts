@@ -297,7 +297,7 @@ export class VoiceInputSession {
           destination: scient,
           getContext: () => this.target?.readContext().scient ?? null,
           getDraft: () => this.target,
-          onKept: () => this.analytics.keptHeard(),
+          keptReport: () => this.analytics.keptReport(),
         })
       : null;
     const platform =

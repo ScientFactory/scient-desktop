@@ -123,7 +123,9 @@ vi.mock("../scient/voice/dictationSession", () => ({
     observe() {}
     corrected() {}
     draftCommitted() {}
-    keptHeard() {}
+    keptReport() {
+      return () => {};
+    }
   },
 }));
 vi.mock("./voiceConsent", () => ({

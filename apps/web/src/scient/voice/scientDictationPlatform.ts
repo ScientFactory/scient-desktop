@@ -56,6 +56,8 @@ type Dictation = {
   readonly locale: string;
   /** Set once it failed: Retry sends its missing pieces, anything else keeps what it heard. */
   recovery: DictationRecovery | null;
+  /** Reports what it heard as kept, in the analytics context it failed in. */
+  reportKept?: () => void;
 };
 
 /** A language the dictation request names, or none for automatic detection. */
@@ -98,8 +100,8 @@ export function createScientDictationPlatform(input: {
   readonly onError: (failure: VoiceInputFailure) => void;
   /** The draft a failure's recovery belongs to: the one being dictated into. */
   readonly getDraft: () => DictationRecoveryDraft | null;
-  /** A failed dictation's heard text was kept for its draft. */
-  readonly onKept: () => void;
+  /** Taken when a dictation fails: reports its heard text once it is kept for its draft. */
+  readonly keptReport: () => () => void;
 }) {
   const dictations = new Map<string, Dictation>();
   const recordings = new WeakMap<AbortSignal, string>();
@@ -119,7 +121,7 @@ export function createScientDictationPlatform(input: {
     if (!dictation) return;
     dictations.delete(uri);
     const recovery = dictation.recovery;
-    if (recovery?.open && settleDictationRecovery(recovery, "kept")) input.onKept();
+    if (recovery?.open && settleDictationRecovery(recovery, "kept")) dictation.reportKept?.();
     dictation.pieces.release();
   };
 
@@ -138,6 +140,7 @@ export function createScientDictationPlatform(input: {
       throwIfVoiceTranscriptionAborted(signal);
       const draft = input.getDraft();
       if (!dictation.recovery && draft) {
+        dictation.reportKept = input.keptReport();
         dictation.recovery = new DictationRecovery(draft, dictation.locale, {
           heard: () => dictation.applySpelling(dictation.pieces.heard),
           release: () => forget(uri),

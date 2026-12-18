@@ -3,12 +3,15 @@ import { EnvironmentId, type ScientAnalyticsUiEvent } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const recorded = vi.hoisted(() => [] as ScientAnalyticsUiEvent[]);
+/** The environment each recorded event went to, in step with `recorded`. */
+const recordedIn = vi.hoisted(() => [] as string[]);
 const settings = vi.hoisted(() => ({ voiceCatalogDictated: false, unavailable: false }));
 const updateClientSettings = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 // The real consent gate; only the connection lookup and the server request are stand-ins.
 vi.mock("../analytics/client", async () => {
   const { createAnalyticsClientGate } = await import("../analytics/clientGate");
+  const environments = new WeakMap<object, string>();
   const gate = createAnalyticsClientGate<object>({
     status: async () => ({
       available: true,
@@ -16,16 +19,23 @@ vi.mock("../analytics/client", async () => {
       collectionContext: "context",
       voiceLifecycleVersion: 2,
     }),
-    record: async (_connection, event) => {
+    record: async (connection, event) => {
       recorded.push(event);
+      recordedIn.push(environments.get(connection) ?? "");
     },
   });
-  const connection = {};
-  await gate.readStatus(connection);
+  const connections = new Map<string, object>();
+  for (const environmentId of ["environment-local", "environment-remote"]) {
+    const connection = {};
+    environments.set(connection, environmentId);
+    connections.set(environmentId, connection);
+    await gate.readStatus(connection);
+  }
   return {
-    beginVoiceAnalytics: () => gate.beginVoiceOperation(connection),
-    recordVoiceRecordingAnalytics: (_environmentId: unknown, event: ScientAnalyticsUiEvent) =>
-      gate.record(connection, event),
+    beginVoiceAnalytics: (environmentId: string) =>
+      gate.beginVoiceOperation(connections.get(environmentId)!),
+    recordVoiceRecordingAnalytics: (environmentId: string, event: ScientAnalyticsUiEvent) =>
+      gate.record(connections.get(environmentId)!, event),
   };
 });
 vi.mock("../../hooks/useSettings", () => ({
@@ -39,6 +49,7 @@ vi.mock("../../hooks/useSettings", () => ({
 const { DictationAnalytics } = await import("./dictationSession");
 
 const ENVIRONMENT = EnvironmentId.make("environment-local");
+const REMOTE = EnvironmentId.make("environment-remote");
 
 function state(phase: VoiceInputState["phase"], errorCode?: VoiceInputState["errorCode"]) {
   return {
@@ -60,6 +71,7 @@ function properties(index: number) {
 
 beforeEach(() => {
   recorded.length = 0;
+  recordedIn.length = 0;
   settings.voiceCatalogDictated = false;
   settings.unavailable = false;
   updateClientSettings.mockClear();
@@ -213,8 +225,9 @@ describe("a failed dictation's recovery", () => {
 
   it("reports heard text kept on Dismiss as partial, never as a whole transcription", async () => {
     const analytics = failedDictation();
-    analytics.keptHeard();
+    const kept = analytics.keptReport();
     analytics.observe(state("idle"));
+    kept();
 
     expect(await names()).toEqual([
       "voice.transcription.started",
@@ -228,9 +241,10 @@ describe("a failed dictation's recovery", () => {
 
   it("reports a Retry closed before it finished, then the heard text it kept", async () => {
     const analytics = failedDictation();
+    const kept = analytics.keptReport();
     retry(analytics);
     analytics.observe(state("idle"));
-    analytics.keptHeard();
+    kept();
 
     expect(await names()).toEqual([
       "voice.transcription.started",
@@ -242,6 +256,41 @@ describe("a failed dictation's recovery", () => {
     ]);
     expect(properties(3)).toMatchObject({ recovery: "retry", stage: "transcribing" });
     expect(properties(5)).toMatchObject({ recovery: "partial" });
+  });
+
+  it("reports kept text in its own recording's environment and language, apart from the next dictation", async () => {
+    const analytics = failedDictation();
+    const kept = analytics.keptReport();
+    // Dictating into a draft on another environment discards the failed recording.
+    analytics.begin(REMOTE, "fr");
+    analytics.observe(state("preparing"));
+    kept();
+    analytics.observe(state("recording"));
+    analytics.observe(state("transcribing"));
+    analytics.draftCommitted();
+    analytics.observe(state("idle"));
+
+    await names();
+    const events = recorded.map((event, index) => ({
+      name: event.name,
+      environment: recordedIn[index],
+      properties: event.properties as Record<string, unknown>,
+    }));
+    const local = events.filter((event) => event.environment === ENVIRONMENT);
+    const remote = events.filter((event) => event.environment === REMOTE);
+    expect(local.map((event) => event.name)).toEqual([
+      "voice.transcription.started",
+      "voice.transcription.failed",
+      "voice.transcription.started",
+      "voice.transcription.cancelled",
+    ]);
+    expect(local[2]!.properties).toMatchObject({ recovery: "partial", languageMode: "automatic" });
+    expect(remote.map((event) => event.name)).toEqual([
+      "voice.transcription.started",
+      "voice.transcription.completed",
+    ]);
+    expect(remote[0]!.properties).toMatchObject({ languageMode: "explicit" });
+    expect(remote[0]!.properties).not.toHaveProperty("recovery");
   });
 
   it("starts the next dictation without a recovery mark", async () => {

@@ -66,7 +66,7 @@ describe("long dictation", () => {
       onLevel: () => {},
       onError: () => {},
       getDraft: () => null,
-      onKept: () => {},
+      keptReport: () => () => {},
     });
     const signal = new AbortController().signal;
     const prepared = await capture.prepare!({ signal }, () => true, Promise.resolve());

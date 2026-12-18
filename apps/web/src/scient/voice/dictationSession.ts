@@ -126,23 +126,30 @@ export class DictationAnalytics {
     this.committed = true;
   }
 
-  /** What a failed dictation heard went to its draft instead of a whole transcript. */
-  keptHeard(): void {
-    try {
-      this.record = this.environmentId ? beginVoiceAnalytics(this.environmentId) : () => {};
-      this.emit("voice.transcription.started", {
-        engineClass: this.engineClass,
-        languageMode: this.languageMode,
-        recovery: "partial",
-      });
-      this.emit("voice.transcription.cancelled", {
-        stage: "transcribing",
-        durationMs: performance.now() - this.startedAt,
-        recovery: "partial",
-      });
-    } catch {
-      // Dropped: the draft already has the text.
-    }
+  /**
+   * Taken when a dictation fails: reports, once its heard text goes to its draft instead of a whole
+   * transcript, in that recording's environment and language, whatever this session records by then.
+   */
+  keptReport(): () => void {
+    const { environmentId, languageMode, startedAt, engineClass } = this;
+    return () => {
+      try {
+        if (!environmentId) return;
+        const record = beginVoiceAnalytics(environmentId);
+        const event = (name: ScientAnalyticsUiEvent["name"], properties: Record<string, unknown>) =>
+          record({
+            name,
+            properties: { voiceSchemaVersion: 2, ...properties, recovery: "partial" },
+          } as ScientAnalyticsUiEvent);
+        event("voice.transcription.started", { engineClass, languageMode });
+        event("voice.transcription.cancelled", {
+          stage: "transcribing",
+          durationMs: performance.now() - startedAt,
+        });
+      } catch {
+        // Dropped: the draft already has the text.
+      }
+    };
   }
 
   /** Analytics never interrupts dictation: a failure here must not reach the controller. */
