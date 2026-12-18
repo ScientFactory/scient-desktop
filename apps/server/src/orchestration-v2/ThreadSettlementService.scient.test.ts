@@ -25,6 +25,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { OrchestrationThreadSettleBlockedError } from "./Errors.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -229,5 +230,75 @@ it.effect.each([
         assert.deepStrictEqual(commands[0]?.settledAt, branchThread.latestUserMessageAt);
       }
     }).pipe(Effect.provide(harness.dependencies));
+  }).pipe(Effect.scoped),
+);
+
+// thread.settle refuses a delegated thread while it holds a queued message or background work.
+it.effect("a refused delegated thread is not offered again on every scheduled sweep", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse(NOW));
+    const delegatedThreadId = ThreadId.make("delegated-thread");
+    const delegatedThread: ProjectionStore.ProjectionSettlementCandidate = {
+      ...branchThread,
+      id: delegatedThreadId,
+      branch: null,
+      lineage: {
+        rootThreadId: THREAD_ID,
+        parentThreadId: THREAD_ID,
+        relationshipToParent: "subagent",
+      },
+    };
+    const attempts = yield* Ref.make(0);
+    const sweeps = yield* Ref.make(0);
+    const harness = yield* makeHarness(DEFAULT_SERVER_SETTINGS);
+    const dependencies = Layer.mergeAll(
+      harness.dependencies,
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        streamDomainEvents: Stream.never,
+        dispatch: (command) =>
+          command.type === "thread.auto-settle"
+            ? Ref.update(attempts, (count) => count + 1).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new Orchestrator.OrchestratorDispatchError({
+                      commandId: command.commandId,
+                      commandType: "thread.settle",
+                      cause: new OrchestrationThreadSettleBlockedError({
+                        threadId: command.threadId,
+                        detail: `Thread ${command.threadId} has a queued message.`,
+                      }),
+                    }),
+                  ),
+                ),
+              )
+            : Effect.die(new Error(`Unexpected command: ${command.type}`)),
+      }),
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getSettlementCandidates: (threadId) =>
+          Ref.update(sweeps, (count) => count + 1).pipe(
+            Effect.as(
+              threadId === undefined || threadId === delegatedThreadId ? [delegatedThread] : [],
+            ),
+          ),
+        getThreadsWithPullRequests: () => Effect.succeed([]),
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ThreadSettlementService.make;
+      yield* service.start();
+      const sweepFor = Effect.fn(function* (minutes: number) {
+        for (let minute = 0; minute < minutes; minute++) {
+          yield* TestClock.adjust("1 minute");
+          yield* service.drain;
+        }
+      });
+      yield* sweepFor(10);
+      assert.isAtLeast(yield* Ref.get(sweeps), 10);
+      assert.strictEqual(yield* Ref.get(attempts), 1);
+
+      // Still refused, the thread is offered again only after a long wait.
+      yield* sweepFor(25);
+      assert.strictEqual(yield* Ref.get(attempts), 2);
+    }).pipe(Effect.provide(dependencies));
   }).pipe(Effect.scoped),
 );
