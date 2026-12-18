@@ -10,8 +10,20 @@ The server derives `latestCompletedAnswer` from existing durable turn and messag
 projections. It selects the newest successfully completed turn whose final
 assistant message still exists and is no longer streaming. Current running,
 interrupted, and failed turns do not erase it. Reverting the message removes the
-marker through the same query. No provider events, queue transitions, or database
-schema are added. The query uses existing per-thread turn and message indexes.
+marker through the same query. No provider events or queue transitions are added.
+
+Turns are ordered by run ordinal, then by message time. Message times can disagree
+with run order (imported history, clock changes), so a message-time index cannot
+give that order. Migration 171 adds `scient_latest_answer_candidates`: each
+finished assistant message with text, keyed by thread, run ordinal, time and id.
+Triggers on the message and run projections keep it current through every write,
+revert, rollback, purge and import, including messages written before their run.
+The shell query walks this key newest first and re-checks every condition on the
+live rows, so the table only has to hold a superset. Runs that never answered,
+such as quiet scheduled checks, are never read. An upstream migration that
+rebuilds the message or run table drops these triggers and must recreate them.
+`ProjectionStore.scient.test.ts` then fails: it compares the query with the run
+walk it replaced and checks the query plan.
 
 Shell and detail snapshots expose the same optional contract. The shell's marker
 wins when merging independently delivered detail. An omitted field supports old

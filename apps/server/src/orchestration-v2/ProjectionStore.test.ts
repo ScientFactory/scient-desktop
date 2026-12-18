@@ -1978,18 +1978,6 @@ it.effect("shows the running run past removed queue entries without walking olde
         requested_at, completed_at,
         json_set(payload_json, '$.id', 'run:removed-queue:' || i, '$.ordinal', i)
       FROM n, orchestration_v2_projection_runs WHERE run_id = ${id(2)}`;
-    // SCIENT-FORK:START — Scient's latest-answer subquery walks completed runs newest first until
-    // one has an answer, so answerless history would measure that walk (a tracked follow-up), not
-    // the removed-queue walk. The newest history run answers, as a real conversation's would.
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_messages (
-        message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
-      )
-      SELECT 'message:removed-queue:answer', thread_id, run_id,
-        json_extract(payload_json, '$.rootNodeId'), 'assistant', 0, requested_at, requested_at,
-        json_object('text', 'Done.')
-      FROM orchestration_v2_projection_runs WHERE run_id = ${id(history + 1)}`;
-    // SCIENT-FORK:END
 
     const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
     const shell = yield* store.getThreadShell(threadId).pipe(

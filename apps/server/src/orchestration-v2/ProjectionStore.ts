@@ -12194,12 +12194,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
               presented.completed_at AS latest_run_completed_at,
+              -- SCIENT-FORK:START - the latest completed answer survives later runs that failed or
+              -- never answered. Migration 171 keeps finished assistant messages with text in
+              -- (run ordinal, created_at, message_id) order, so answerless runs are never walked.
               (
                 SELECT json_object('turnId', r.run_id, 'messageId', m.message_id,
                   'completedAt', r.completed_at)
-                FROM orchestration_v2_projection_runs r
-                INNER JOIN orchestration_v2_projection_messages m ON m.run_id = r.run_id
-                WHERE r.thread_id = t.thread_id AND m.thread_id = t.thread_id
+                FROM scient_latest_answer_candidates answer_candidate
+                CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = answer_candidate.run_id
+                CROSS JOIN orchestration_v2_projection_messages m
+                  ON m.message_id = answer_candidate.message_id
+                WHERE answer_candidate.thread_id = t.thread_id
+                  AND r.thread_id = t.thread_id AND m.thread_id = t.thread_id
+                  AND m.run_id = r.run_id
                   AND r.status = 'completed'
                   AND NOT ${isSilentShellRun("r")} AND r.completed_at IS NOT NULL
                   AND m.role = 'assistant'
@@ -12215,9 +12222,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   )
                   AND m.streaming = 0
                   AND trim(json_extract(m.payload_json, '$.text'), ${COMPLETED_ANSWER_TRIM_CHARACTERS}) <> ''
-                ORDER BY r.ordinal DESC, m.created_at DESC, m.message_id DESC
+                ORDER BY answer_candidate.run_ordinal DESC, answer_candidate.created_at DESC,
+                  answer_candidate.message_id DESC
                 LIMIT 1
               ) AS latest_completed_answer_json,
+              -- SCIENT-FORK:END
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
                   INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
