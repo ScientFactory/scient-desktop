@@ -1092,6 +1092,36 @@ describe("storage cleanup reports and local file policies (Scient)", () => {
     ),
   );
 
+  // On macOS and Windows another spelling names the same folder, and realpath keeps the spelling
+  // it was given.
+  it.live("keeps a worktree a closing session names with another letter case", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fixture = yield* cleanupFixture();
+        const swapCase = (name: string) =>
+          [...name]
+            .map((char) => (char === char.toUpperCase() ? char.toLowerCase() : char.toUpperCase()))
+            .join("");
+        const alias = path.join(
+          swapCase(path.dirname(fixture.worktree)),
+          swapCase(path.basename(fixture.worktree)),
+        );
+        expect(alias).not.toBe(fixture.worktree);
+        // On a case-sensitive filesystem the other spelling is another, missing folder.
+        const sameFolder = yield* fixture.fs.exists(alias);
+        fixture.setSessionLive(false);
+        fixture.setClosingFolders([{ providerSessionId: "session-1", cwd: alias, threadIds: [] }]);
+        expect((yield* fixture.service.runNow).entries[0]).toMatchObject(
+          sameFolder
+            ? { outcome: "kept", reason: "Provider session is still open" }
+            : { outcome: "removed" },
+        );
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(sameFolder);
+      }),
+    ),
+  );
+
   // Deleting a thread detaches its session before the process stops; if that stop hangs, only
   // the session manager still knows the folder is in use.
   it.live(

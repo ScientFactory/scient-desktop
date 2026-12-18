@@ -190,3 +190,88 @@ it.effect("counts a detached session's folder as shared while its process still 
     assert.isTrue(yield* check);
   }).pipe(Effect.scoped, Effect.provide(isolationStoreLayer())),
 );
+
+// On macOS and Windows another spelling names the same folder, and realpath keeps the spelling it
+// was given; a session that names the restored folder that way still shares it.
+it.effect("counts a session's folder as shared when it names it with another letter case", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const parent = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-restore-case-alias-" }),
+    );
+    const restored = path.join(parent, "Restored");
+    const otherWorktree = path.join(parent, "other");
+    yield* fileSystem.makeDirectory(restored);
+    yield* fileSystem.makeDirectory(otherWorktree);
+    const swapCase = (name: string) =>
+      [...name]
+        .map((char) => (char === char.toUpperCase() ? char.toLowerCase() : char.toUpperCase()))
+        .join("");
+    const alias = path.join(swapCase(parent), swapCase("Restored"));
+    // On a case-sensitive filesystem the other spelling is another, missing folder.
+    const sameFolder = yield* fileSystem.exists(alias);
+    const otherId = ThreadId.make("restore-case-other");
+    const sessionId = ProviderSessionId.make("restore-case-session");
+    yield* projections.apply(
+      threadCreatedEvent(
+        "seed:case:other",
+        makeThread(otherId, NOW, {
+          projectId: ProjectId.make("restore-project"),
+          worktreePath: otherWorktree,
+        }),
+      ),
+    );
+    let sessionStatus: "running" | "stopped" = "running";
+    const attachSession = (id: string) =>
+      projections.apply({
+        id: EventId.make(id),
+        type: "provider-session.attached",
+        threadId: otherId,
+        occurredAt: NOW,
+        payload: makeProviderSession(sessionId, NOW, {
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          status: sessionStatus,
+          cwd: alias,
+          capabilities: {
+            ...CodexProviderCapabilities,
+            sessions: {
+              ...CodexProviderCapabilities.sessions,
+              supportsMultipleProviderThreadsPerSession: false,
+            },
+          },
+        }),
+      });
+    yield* attachSession("seed:case:session");
+    let closing: ReadonlyArray<{
+      readonly providerSessionId: ProviderSessionId;
+      readonly cwd: string;
+      readonly threadIds: ReadonlyArray<ThreadId>;
+    }> = [];
+    const check = isCheckpointRestoreIsolated(
+      { id: ThreadId.make("restore-case"), worktreePath: restored },
+      { cwd: restored },
+      null,
+      {
+        fileSystem,
+        path,
+        projections,
+        projects,
+        providerSessions: { getClosingSessionFolders: () => Effect.sync(() => closing) },
+      },
+    );
+
+    // A running session bound to another thread.
+    assert.equal(yield* check, !sameFolder);
+    // The same session recorded stopped while its close still runs.
+    sessionStatus = "stopped";
+    yield* attachSession("seed:case:session-stopped");
+    closing = [{ providerSessionId: sessionId, cwd: alias, threadIds: [otherId] }];
+    assert.equal(yield* check, !sameFolder);
+    closing = [];
+    assert.isTrue(yield* check);
+  }).pipe(Effect.scoped, Effect.provide(isolationStoreLayer())),
+);

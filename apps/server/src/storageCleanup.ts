@@ -92,6 +92,9 @@ import {
   removeGuardedWorktree,
 } from "./scient/storage/GuardedWorktreeRemoval.ts";
 // SCIENT-FORK:END preserve-racing-worktree-files
+// SCIENT-FORK:START case-insensitive-path-guards
+import { onDiskPath } from "./scient/storage/onDiskPath.ts";
+// SCIENT-FORK:END case-insensitive-path-guards
 import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
@@ -1863,6 +1866,18 @@ const make = Effect.gen(function* () {
       canonicalPaths.set(resolved, key);
       return key;
     });
+    // SCIENT-FORK:START case-insensitive-path-guards
+    const onDiskPaths = new Map<string, string>();
+    const onDiskKey = Effect.fnUntraced(function* (target: string) {
+      if (isWslSharePath(target)) return pathKey(target);
+      const resolved = path.resolve(target);
+      const cached = onDiskPaths.get(resolved);
+      if (cached !== undefined) return cached;
+      const key = pathKey(yield* onDiskPath(resolved));
+      onDiskPaths.set(resolved, key);
+      return key;
+    });
+    // SCIENT-FORK:END case-insensitive-path-guards
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
@@ -1931,6 +1946,10 @@ const make = Effect.gen(function* () {
     ) {
       const targetKey = pathKey(target);
       const canonicalKey = yield* canonical(target);
+      // SCIENT-FORK:START case-insensitive-path-guards — realPath keeps the spelling it was given;
+      // on macOS and Windows another spelling names the same folder.
+      const onDiskTargetKey = yield* onDiskKey(target);
+      // SCIENT-FORK:END case-insensitive-path-guards
       for (const worktree of worktreePaths) {
         const worktreeKey = pathKey(worktree);
         if (
@@ -1940,6 +1959,11 @@ const make = Effect.gen(function* () {
           insideKey(worktreeKey, canonicalKey)
         )
           return true;
+        // SCIENT-FORK:START case-insensitive-path-guards
+        const onDiskWorktreeKey = yield* onDiskKey(worktree);
+        if (onDiskTargetKey === onDiskWorktreeKey || insideKey(onDiskWorktreeKey, onDiskTargetKey))
+          return true;
+        // SCIENT-FORK:END case-insensitive-path-guards
       }
       return false;
     });

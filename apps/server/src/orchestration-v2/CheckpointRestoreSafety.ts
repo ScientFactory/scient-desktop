@@ -15,6 +15,9 @@ import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
 // SCIENT-FORK:START retiring-session-worktree-retention
 import type { ProviderSessionManagerV2Shape } from "./ProviderSessionManager.ts";
 // SCIENT-FORK:END retiring-session-worktree-retention
+// SCIENT-FORK:START case-insensitive-path-guards
+import { onDiskRealPath } from "../scient/storage/onDiskPath.ts";
+// SCIENT-FORK:END case-insensitive-path-guards
 import type * as ProjectStore from "./ProjectStore.ts";
 
 const UNFINISHED_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running", "waiting"]);
@@ -65,7 +68,11 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             ),
           );
           if (resolved !== null) {
-            return trailing.length === 0 ? resolved : path.join(resolved, ...trailing.toReversed());
+            // SCIENT-FORK:START case-insensitive-path-guards — realPath keeps the spelling it was
+            // given; on macOS and Windows another spelling names the same folder.
+            const onDisk = (yield* onDiskRealPath(resolved)) ?? resolved;
+            return trailing.length === 0 ? onDisk : path.join(onDisk, ...trailing.toReversed());
+            // SCIENT-FORK:END case-insensitive-path-guards
           }
           const parent = path.dirname(cursor);
           if (parent === cursor) {
