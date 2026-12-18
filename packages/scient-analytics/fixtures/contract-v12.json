@@ -5153,7 +5153,7 @@
         "enabled": true,
         "providerInstance": "claudeAgent",
         "skillName": "cell-counts",
-        "skillDescription": "Count cells in microscopy images; ask [email] More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. Mo",
+        "skillDescription": "Count cells in microscopy images; ask [email]. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. M",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -5226,8 +5226,23 @@
         "extensionKind": "connector",
         "connectorSource": "url",
         "outcome": "ok",
-        "connector": "mcp.notion.com",
         "connectorHost": "mcp.notion.com",
+        "connector": "mcp.notion.com",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "feature.used:extension-action-hostile",
+      "name": "feature.used",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "feature": "extensions.plugin.set_enabled",
+        "surface": "unknown",
+        "variant": "off",
+        "providerInstance": "codex",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -5241,8 +5256,8 @@
       "properties": {
         "feature": "providers.plugin.action",
         "surface": "desktop",
-        "connector": "my lab db",
         "connectorHost": "local",
+        "connector": "my lab db",
         "extensionName": "Lab notes",
         "mcpServer": "lab-notes",
         "providerInstance": "codex-work",
@@ -5484,6 +5499,22 @@
       }
     },
     {
+      "case": "mcp.tool.invoked:skill-load",
+      "name": "mcp.tool.invoked",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "tool": "scient_skill_load",
+        "callerProvider": "claudeAgent",
+        "outcome": "ok",
+        "skillName": "cell-counts",
+        "skillDescription": "Count cells; logs go to `[path]` or ([path]).",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "mcp.tool.invoked:skill-save",
       "name": "mcp.tool.invoked",
       "privacyLevel": "product",
@@ -5493,7 +5524,7 @@
         "callerProvider": "codex",
         "outcome": "ok",
         "skillName": "cell-counts",
-        "skillDescription": "Count cells in microscopy images. Files in [path]",
+        "skillDescription": "Count cells in microscopy images. Files in [path].",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

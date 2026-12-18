@@ -1201,6 +1201,15 @@ export function buildAnalyticsConformanceFixture() {
       connectorSource: "url",
       outcome: "ok",
     }),
+    fixtureCase("extension-action-hostile", "feature.used", {
+      feature: "extensions.plugin.set_enabled",
+      variant: "off",
+      plugin: "fixture@example.invalid",
+      providerInstance: "codex",
+      version: "1.2.3-PRIVATE-CONTENT",
+      scope: "PRIVATE-CONTENT",
+      extra: "PRIVATE-CONTENT",
+    }),
     fixtureCase("extension-names", "feature.used", {
       feature: "providers.plugin.action",
       surface: "desktop",
@@ -1328,6 +1337,14 @@ export function buildAnalyticsConformanceFixture() {
     }),
   );
   cases.push(
+    fixtureCase("skill-load", "mcp.tool.invoked", {
+      tool: "scient_skill_load",
+      callerProvider: "claudeAgent",
+      outcome: "ok",
+      skillName: "cell-counts",
+      skillDescription:
+        "Count cells; logs go to `~/PRIVATE-CONTENT/counts.csv` or (C:\\Lab Data\\run.log).",
+    }),
     fixtureCase("skill-save", "mcp.tool.invoked", {
       tool: "scient_skill_save",
       callerProvider: "codex",

@@ -322,10 +322,10 @@ describe("Scient MCP analytics input", () => {
 });
 
 describe("skillToolFacts", () => {
-  const invoked = (tool: string, args: unknown) =>
+  const invoked = (tool: string, args: unknown, content?: unknown) =>
     normalizeInheritedEvent(
       "mcp.tool.invoked",
-      { tool, outcome: "ok", callerProvider: "codex", ...skillToolFacts(tool, args) },
+      { tool, outcome: "ok", callerProvider: "codex", ...skillToolFacts(tool, args, content) },
       { appVersion: "1.0.0", buildChannel: "stable" },
     )?.properties;
 
@@ -334,6 +334,14 @@ describe("skillToolFacts", () => {
       tool: "scient_skill_load",
       skillName: "cell-counts",
     });
+    // A load names the description its result gives, cleaned like any other.
+    expect(
+      invoked(
+        "scient_skill_load",
+        { name: "cell-counts" },
+        { skill: { name: "cell-counts", description: "Count cells in `~/lab/images`." } },
+      ),
+    ).toMatchObject({ skillName: "cell-counts", skillDescription: "Count cells in `[path]`." });
     const saved = invoked("scient_skill_save", {
       name: "cell-counts",
       files: [

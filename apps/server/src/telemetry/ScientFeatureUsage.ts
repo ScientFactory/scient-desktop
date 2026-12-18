@@ -3,6 +3,7 @@
  * requests and routes, and agents through tools. Never a read, refresh or subscription; only the
  * feature name and closed variants, never a path, id or text.
  */
+import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
 import { WS_METHODS } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -50,7 +51,8 @@ const connectorTarget = (payload: Payload) => {
   const type = literal(target, "type");
   return {
     connectorSource: type,
-    connector: type === "registry" ? text(target, "name")?.slice(0, 128) : undefined,
+    connector:
+      type === "registry" ? text(target, "name")?.slice(0, ANALYTICS_TEXT_INPUT_LIMIT) : undefined,
     connectorHost: type === "local-bundle" ? undefined : extensionHost(text(target, "url")),
   };
 };
@@ -65,7 +67,7 @@ const providerPluginTarget = (payload: Payload) => {
   return {
     providerInstance: literal(payload, "instanceId"),
     ...pluginFacts(text(action, "pluginId") ?? text(action, "entryId")),
-    ...(server === undefined ? {} : { mcpServer: server.slice(0, 128) }),
+    ...(server === undefined ? {} : { mcpServer: server.slice(0, ANALYTICS_TEXT_INPUT_LIMIT) }),
   };
 };
 

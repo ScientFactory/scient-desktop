@@ -1685,7 +1685,7 @@ const withToolAnalytics =
             // SCIENT-FORK: a skill tool names the skill it loaded or saved.
             yield* analytics.value.record("mcp.tool.invoked", {
               ...properties,
-              ...skillToolFacts(tool, args),
+              ...skillToolFacts(tool, args, result?.structuredContent),
             });
           }
         },

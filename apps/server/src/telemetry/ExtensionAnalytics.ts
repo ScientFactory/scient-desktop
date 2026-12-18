@@ -3,6 +3,7 @@
  * plugins, MCP servers and skills, by the names they have, which shows what people need. The
  * analytics contract guards every name; never an address, path, key or account is sent.
  */
+import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
 import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -20,18 +21,22 @@ export interface ExtensionEvent {
   readonly properties: Facts;
 }
 
-const MAX_LABEL = 128;
-/** A skill's description, before the contract cuts it to what it sends. */
-const MAX_DESCRIPTION = 1024;
 /** Each agent's daily room per kind (plugins, MCP servers, skills), and Scient's for connectors. */
 const MAX_OBSERVED_PER_KIND = 500;
 /** How often the inventory (`extension.observed`) reports again on a server that keeps running. */
 export const INVENTORY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-const label = (value: string | undefined, max = MAX_LABEL): string | undefined => {
+/**
+ * A name or description as the contract's sanitizer reads it: cut only at its input limit, where
+ * the sanitizer drops a token the cut left unfinished, so nothing is cleaned or cut here.
+ */
+const label = (value: string | undefined): string | undefined => {
   const trimmed = value?.trim();
-  return trimmed ? trimmed.slice(0, max) : undefined;
+  return trimmed ? trimmed.slice(0, ANALYTICS_TEXT_INPUT_LIMIT) : undefined;
 };
+
+/** An email address anywhere in an id: such an id is no `name@marketplace`, and names nothing. */
+const EMAIL_SHAPED = /[^\s@:]+@[^\s@:]+\.[^\s@:]+/u;
 
 /** The host of an address, lower-cased; undefined for anything that is not http(s). */
 export function extensionHost(address: string | undefined): string | undefined {
@@ -74,6 +79,8 @@ const ID_PREFIXES: ReadonlySet<string> = new Set([
 export function pluginFacts(
   ...ids: ReadonlyArray<string | undefined>
 ): Readonly<Record<string, string>> {
+  // An email-shaped id is counted by its source alone, never split into a plugin and a domain.
+  if (ids.some((id) => id !== undefined && EMAIL_SHAPED.test(id))) return {};
   for (const id of ids) {
     for (const part of (label(id) ?? "").split(":").reverse()) {
       const entry = splitEntryId(part);
@@ -398,7 +405,7 @@ export function createConnectorOutages() {
 
 /** A skill's description as its agent reports it, the longer one first. */
 const skillDescription = (skill: ServerProvider["skills"][number]) =>
-  label(skill.description ?? skill.shortDescription, MAX_DESCRIPTION);
+  label(skill.description ?? skill.shortDescription);
 
 /**
  * Each agent's own plugins, MCP servers and skills, as the agent reports them: once a day for each

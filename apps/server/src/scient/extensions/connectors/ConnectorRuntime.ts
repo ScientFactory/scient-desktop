@@ -5,6 +5,7 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Hash-only credential fingerprints never expose secrets.
 import * as NodeCrypto from "node:crypto";
+import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -3939,7 +3940,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 properties: {
                   owner: "scient",
                   ...connectorFacts(record),
-                  tool: rpc.toolName.slice(0, 128),
+                  // Cut only for memory; the contract's sanitizer cleans and shortens it.
+                  tool: rpc.toolName.slice(0, ANALYTICS_TEXT_INPUT_LIMIT),
                   outcome,
                   status: record.status,
                   ...(request.scope.thread === undefined

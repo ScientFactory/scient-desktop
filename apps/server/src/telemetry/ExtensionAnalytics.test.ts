@@ -374,6 +374,9 @@ describe("pluginFacts", () => {
     expect(pluginFacts("npm:@lab/research", "@lab/research")).toEqual({ plugin: "@lab/research" });
     expect(pluginFacts("scient.zotero")).toEqual({ plugin: "scient.zotero" });
     expect(pluginFacts(undefined)).toEqual({});
+    // An email-shaped id is never split into a plugin and a domain.
+    expect(pluginFacts("alice+test@example.org")).toEqual({});
+    expect(pluginFacts("claude:user:alice@lab.org:0", "alice@lab.org")).toEqual({});
   });
 });
 
@@ -487,7 +490,7 @@ describe("names of what people add", () => {
     });
     for (const key of ["connector", "connectorServer", "mcpServer", "tool", "version", "labNotes"])
       expect(sent).not.toHaveProperty(key);
-    expect(sent?.skillDescription).toMatch(/^Reads \[path\] Long text\./u);
+    expect(sent?.skillDescription).toMatch(/^Reads \[path\]\. Long text\./u);
     expect(String(sent?.skillDescription).length).toBeLessThanOrEqual(256);
     expect(JSON.stringify(sent)).not.toMatch(/jane@|Users|415|https|C:/u);
   });

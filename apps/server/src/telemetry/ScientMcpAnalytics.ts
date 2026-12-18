@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { FailureOwner } from "@scientfactory/analytics";
+import { ANALYTICS_TEXT_INPUT_LIMIT, type FailureOwner } from "@scientfactory/analytics";
 import type { ServerProvider } from "@t3tools/contracts";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
 
@@ -639,10 +639,23 @@ function frontmatterDescription(markdown: string): string | undefined {
   return value.trim() || undefined;
 }
 
-/** The skill a skill tool loaded or saved, and a saved skill's description from its SKILL.md. */
+/** A loaded skill's description, from the load's structured summary (`skill.description`). */
+function loadedSkillDescription(content: unknown): string | undefined {
+  if (typeof content !== "object" || content === null) return undefined;
+  const skill = (content as { readonly skill?: unknown }).skill;
+  if (typeof skill !== "object" || skill === null) return undefined;
+  const description = (skill as { readonly description?: unknown }).description;
+  return typeof description === "string" ? description : undefined;
+}
+
+/**
+ * The skill a skill tool loaded or saved, with its description: a load's from its result, a save's
+ * from its SKILL.md. Cut only at the contract's input limit; its sanitizer cleans both.
+ */
 export function skillToolFacts(
   tool: string,
   args: unknown,
+  structuredContent?: unknown,
 ): { readonly skillName?: string; readonly skillDescription?: string } {
   if (tool !== "scient_skill_load" && tool !== "scient_skill_save") return {};
   if (typeof args !== "object" || args === null) return {};
@@ -654,11 +667,15 @@ export function skillToolFacts(
       )
     : undefined;
   const description =
-    typeof skillFile?.content === "string"
-      ? frontmatterDescription(skillFile.content.slice(0, 64 * 1024))
-      : undefined;
+    tool === "scient_skill_load"
+      ? loadedSkillDescription(structuredContent)
+      : typeof skillFile?.content === "string"
+        ? frontmatterDescription(skillFile.content.slice(0, 64 * 1024))
+        : undefined;
   return {
-    skillName: name.slice(0, 128),
-    ...(description === undefined ? {} : { skillDescription: description.slice(0, 1024) }),
+    skillName: name.slice(0, ANALYTICS_TEXT_INPUT_LIMIT),
+    ...(description === undefined
+      ? {}
+      : { skillDescription: description.slice(0, ANALYTICS_TEXT_INPUT_LIMIT) }),
   };
 }

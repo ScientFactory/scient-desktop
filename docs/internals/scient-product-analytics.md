@@ -808,13 +808,17 @@ it, as `claude:user:x@shop:0`), else the id itself with no marketplace. A market
 name (Codex reports one) never replaces the id's, and a scoped npm id (`npm:@lab/x`) is never split
 at its scope.
 
-Every name and description is free text someone wrote, so the contract guards each one
-(`guardedText` in `contract.ts`): it strips control characters, replaces an email, a link, a file
-path or a run of seven or more digits (a phone number or an ID) with `[email]`, `[url]`, `[path]`
-or `[number]`, and cuts a name to 80 characters and a description to 256 (the wire's longest
-string). A value with nothing left but markers is dropped. Registry names (`io.github.example/x`)
-pass whole. These events are `product` level, so turning product analytics off stops them, names
-included.
+Every name and description is free text someone wrote, so one sanitizer in the contract
+(`guardedText` in `contract.ts`) cleans each one; producers do not clean or cut them, except at its
+4096-character input limit (`ANALYTICS_TEXT_INPUT_LIMIT`), where the sanitizer drops the token such
+a cut may have left unfinished. It strips control characters and, before any cut, replaces an
+email, a link (`scheme://`, `www.`, a host with a path), a file path (also inside backticks, quotes
+or brackets, and a Windows path with spaces) or a run of seven or more digits (a phone number or an
+ID) with `[email]`, `[url]`, `[path]` or `[number]`. It then cuts a name to 80 characters and a
+description to 256 (the wire's longest string) without ever cutting a marker, and drops a value
+with nothing left but markers. A registry-shaped name gets no pass around it. An email-shaped
+plugin id is never split into a plugin and a marketplace. These events are `product` level, so
+turning product analytics off stops them, names included.
 
 Every extension event is otherwise closed: the contract keeps only the fields below, each a closed
 value, count or guarded name, and drops anything else. A plugin's `version` is never sent.
@@ -845,10 +849,13 @@ instance (`providerInstance`, and `callerProviderInstance` on tool calls) is sen
   came). A call is `ok` only once its answer arrives; an MCP result that reports a tool error still
   counts as `ok`.
 - Extensions page actions carry the connector they add, and `providers.plugin.action` the
-  instance, plugin and MCP server it acts on; removing or switching a Scient plugin names it.
+  instance, plugin and MCP server it acts on; removing or switching a Scient plugin names it. These
+  `feature.used` actions (`extensions.*`, `providers.plugin.*`, `providers.store.*`,
+  `providers.skills.*`) are closed like the extension events: feature, surface, variant, outcome,
+  duration, the names and the instance, cleaned.
 - `mcp.tool.invoked` for `scient_skill_load` and `scient_skill_save` names the skill
-  (`skillName`), and a save the description from its `SKILL.md` (`skillDescription`), guarded the
-  same way.
+  (`skillName`) and its description (`skillDescription`: a load's from its result, a save's from its
+  `SKILL.md`), cleaned the same way.
 
 Calls to an agent's own MCP servers do not pass through Scient, so their use is not counted.
 

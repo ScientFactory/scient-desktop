@@ -915,34 +915,110 @@ function shortLabel(value: unknown, maxLength = 64): string | undefined {
 /** How long a name (of a connector, server, plugin, tool or skill) and a skill's description may be. */
 const MAX_NAME_LENGTH = 80;
 const MAX_DESCRIPTION_LENGTH = 256;
+/**
+ * The longest name or description the sanitizer reads. A producer that bounds one for memory cuts
+ * it here, and the sanitizer drops the token such a cut may have left unfinished.
+ */
+export const ANALYTICS_TEXT_INPUT_LIMIT = 4096;
 const CONTROL_CHARACTERS = /[\p{Cc}\p{Cf}]/gu;
-const REDACTIONS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/[^\s@]+@[^\s@]+\.[^\s@]+/gu, "[email]"],
-  [/\b[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*|\bwww\.\S+|\b(?:mailto|file|data):\S+/giu, "[url]"],
-  [
-    /(?<!\S)(?:~|\.{1,2})?[\\/]\S+|(?<![A-Za-z0-9])[A-Za-z]:[\\/]\S*|\S*[\\/](?:Users|home)[\\/]\S*/gu,
-    "[path]",
-  ],
-  [/\+?\d(?:[\s().-]{0,3}\d){6,}/gu, "[number]"],
-];
+const NUMBER_RUN = /\+?\d(?:[\s().-]{0,3}\d){6,}/gu;
+const MARKERS: ReadonlySet<string> = new Set(["[email]", "[url]", "[path]", "[number]"]);
+const MARKER_IN_TEXT = /\[(?:email|url|path|number)\]/u;
+const MARKER_IN_TEXT_ALL = /\[(?:email|url|path|number)\]/gu;
+/** Markdown and punctuation around a token: `~/x`, (/tmp/x), "C:\x", [a@b.org], *x*. */
+const WRAP_START = /^[`'"([{<*_]+/u;
+const WRAP_END = /[`'")\]}>*_.,;:!?]+$/u;
+const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/u;
+const URL_START = /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.|(?:mailto|file|data|javascript):)/iu;
+/** A host followed by two or more path segments, a link without its scheme. */
+const HOST_PATH = /^[\w-]+(?:\.[\w-]+)+(?:\/[^/\s]+){2,}/u;
+const PATH_START = /^(?:~|\.{1,2})?[\\/](?=\S)|^~$|^[a-z]:(?:[\\/]|$)/iu;
+const POSIX_FILE = /\/[^/\s]*\.[a-z0-9]{1,8}$/iu;
+
+/** A token's kind once its wrapping punctuation is set aside. */
+function tokenMarker(core: string): string | undefined {
+  if (core === "" || MARKERS.has(core)) return undefined;
+  if (EMAIL.test(core)) return "[email]";
+  if (URL_START.test(core) || HOST_PATH.test(core)) return "[url]";
+  if (
+    PATH_START.test(core) ||
+    core.includes("\\") ||
+    POSIX_FILE.test(core) ||
+    /\/(?:Users|home)\//u.test(core)
+  )
+    return "[path]";
+  return undefined;
+}
 
 /**
- * A name or description someone wrote, as it may leave: control characters stripped, an email,
- * link, file path or long number (a phone or ID) replaced by a marker, then cut to `maxLength`.
- * Nothing is sent when no text is left but markers.
+ * Whether a word goes on with a path a space interrupted (`Files\Lab` in `C:\Program Files\Lab`):
+ * it has a separator, and neither opens with punctuation nor starts a path of its own.
+ */
+const continuesPath = (word: string) =>
+  (word.includes("\\") || word.includes("/")) && !WRAP_START.test(word) && !PATH_START.test(word);
+
+/**
+ * The one sanitizer for every name or description someone wrote: control characters stripped; an
+ * email, link, file path (Markdown or punctuation around it, a Windows path with spaces) or a run
+ * of seven or more digits (a phone or ID) becomes a marker before anything is cut; markers are
+ * never cut; nothing is sent when no text is left but markers.
  */
 function guardedText(value: unknown, maxLength = MAX_NAME_LENGTH): string | undefined {
   if (typeof value !== "string") return undefined;
-  let text = value.slice(0, 4096).replace(CONTROL_CHARACTERS, " ");
-  for (const [pattern, marker] of REDACTIONS) text = text.replace(pattern, marker);
-  text = text.replace(/\s+/gu, " ").trim();
-  if (text.replace(/\[(?:email|url|path|number)\]/gu, "").trim() === "") return undefined;
-  let cut = "";
-  for (const character of text) {
-    if (cut.length + character.length > maxLength) break;
-    cut += character;
+  let source = value;
+  if (source.length >= ANALYTICS_TEXT_INPUT_LIMIT) {
+    // Possibly cut by its producer: its last token may be the start of an address.
+    source = source.slice(0, ANALYTICS_TEXT_INPUT_LIMIT).replace(/\S*$/u, "");
   }
-  return cut.trimEnd();
+  const words = source
+    .replace(CONTROL_CHARACTERS, " ")
+    .split(/\s+/u)
+    .filter((word) => word !== "");
+  const found: string[] = [];
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    const start = WRAP_START.exec(word)?.[0] ?? "";
+    const rest = word.slice(start.length);
+    const end = WRAP_END.exec(rest)?.[0] ?? "";
+    const marker = tokenMarker(rest.slice(0, rest.length - end.length));
+    if (marker === undefined) {
+      found.push(word);
+      continue;
+    }
+    // A path a space interrupts goes on while one of the next two words still has a separator.
+    let last = index;
+    if (marker === "[path]") {
+      for (let ahead = index + 1; ahead <= index + 2 && ahead < words.length; ahead += 1)
+        if (continuesPath(words[ahead]!)) last = ahead;
+    }
+    const closing = last === index ? end : (WRAP_END.exec(words[last]!)?.[0] ?? "");
+    found.push(`${start}${marker}${closing}`);
+    index = last;
+  }
+  // Numbers last, across words (a phone's groups), then neighbouring markers of one kind merge.
+  const tokens = found
+    .join(" ")
+    .replace(NUMBER_RUN, "[number]")
+    .replace(/(\[(?:email|url|path|number)\])(?:\s+\1)+/gu, "$1")
+    .split(" ");
+  let text = "";
+  for (const token of tokens) {
+    const joined = text === "" ? token : `${text} ${token}`;
+    if (joined.length <= maxLength) {
+      text = joined;
+      continue;
+    }
+    // A word holding a marker is never cut; a plain word, which holds nothing found, may be.
+    if (!MARKER_IN_TEXT.test(token)) {
+      for (const character of joined.slice(text.length)) {
+        if (text.length + character.length > maxLength) break;
+        text += character;
+      }
+    }
+    break;
+  }
+  text = text.trim();
+  return /[\p{L}\p{N}]/u.test(text.replace(MARKER_IN_TEXT_ALL, "")) ? text : undefined;
 }
 
 /** Reads each key as guarded text, sending only those with text left. */
@@ -2161,6 +2237,7 @@ function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string
 
 /** Names of what people add: connectors, their servers, plugins and their marketplaces. */
 const EXTENSION_NAME_KEYS = [
+  "connector",
   "extensionName",
   "connectorServer",
   "mcpServer",
@@ -2168,21 +2245,32 @@ const EXTENSION_NAME_KEYS = [
   "marketplace",
 ];
 
-/**
- * An extension as the wire names it: a registry or catalog name whole, any other name guarded
- * (`guardedText`), and a hosted service's public host.
- */
+/** An extension as the wire names it: every name through `guardedText`, and a public host. */
 function extensionIdentity(input: Readonly<Record<string, unknown>>): Record<string, string> {
-  const connector = property(input, "connector");
   const connectorHost = publicHost(property(input, "connectorHost"));
-  const named =
-    typeof connector === "string" && CONNECTOR_NAME_PATTERN.test(connector)
-      ? connector
-      : guardedText(connector);
   return {
-    ...(named === undefined ? {} : { connector: named }),
     ...(connectorHost === undefined ? {} : { connectorHost }),
     ...guardedNames(input, EXTENSION_NAME_KEYS),
+  };
+}
+
+/** Extensions page and agent store actions: they name what they act on, so their fields close. */
+const EXTENSION_FEATURE = /^(?:extensions|providers\.(?:plugin|store|skills))\./u;
+const EXTENSION_FEATURE_SOURCES = ["registry", "catalog", "url", "plugin", "local", "local-bundle"];
+
+function extensionFeatureProperties(
+  input: Readonly<Record<string, unknown>>,
+): NormalizedEvent["properties"] {
+  closedEvent(input);
+  return {
+    feature: normalizedIdentifier(property(input, "feature"), "other"),
+    surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
+    ...optionalProperties(input, { variant: "identifier", durationMs: "count" }),
+    ...optionalClosed(input, "outcome", ["ok", "error", "cancelled"]),
+    ...optionalClosed(input, "connectorSource", EXTENSION_FEATURE_SOURCES),
+    ...extensionIdentity(input),
+    // The agent instance an action names is sent as before, as text like any other name.
+    ...guardedNames(input, ["providerInstance"]),
   };
 }
 
@@ -2947,6 +3035,8 @@ function normalizeEvent(
         workspaceStrategy: normalizedIdentifier(property(input, "workspaceStrategy"), "unknown"),
       });
     case "feature.used":
+      if (EXTENSION_FEATURE.test(String(property(input, "feature"))))
+        return event(name, "product", "summary", extensionFeatureProperties(input));
       return event(name, "product", "summary", {
         feature: normalizedIdentifier(property(input, "feature"), "other"),
         surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
