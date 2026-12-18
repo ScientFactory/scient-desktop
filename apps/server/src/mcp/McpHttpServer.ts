@@ -1695,6 +1695,13 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
+              // SCIENT-FORK:START — the run working in the calling thread as the call starts.
+              const callingThread = Option.getOrUndefined(
+                yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+              )?.thread?.threadId;
+              const startedIn =
+                callingThread === undefined ? undefined : toolCalls.runOf(callingThread);
+              // SCIENT-FORK:END
               // SCIENT-FORK: the handler notes its typed failure here.
               const failure: ToolFailureFacts = {};
               const declared: { code?: string } = {};
@@ -1735,11 +1742,15 @@ const withToolAnalytics =
                           endedAt,
                         });
                       else
-                        toolCalls.record(invocation.threadId, {
-                          tool,
-                          outcome: toolCallOutcome(scientToolOutcome(analyticsResult, failure)),
-                          durationMs: endedAt - startedAt,
-                        });
+                        toolCalls.record(
+                          invocation.threadId,
+                          {
+                            tool,
+                            outcome: toolCallOutcome(scientToolOutcome(analyticsResult, failure)),
+                            durationMs: endedAt - startedAt,
+                          },
+                          startedIn,
+                        );
                     }
                     // SCIENT-FORK:END
                     yield* record(

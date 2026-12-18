@@ -81,7 +81,7 @@ export class TurnToolCalls {
  * thread's totals stay the same size however many calls it makes.
  */
 export class ToolCallLedger {
-  /** Each thread's calls, stamped with the run that was working when they were made. */
+  /** Each thread's calls, stamped with the run that was working when they started. */
   private readonly turns = new Map<
     string,
     { readonly runId?: string; readonly calls: TurnToolCalls }
@@ -102,8 +102,18 @@ export class ToolCallLedger {
     else this.turns.delete(threadId);
   }
 
-  record(threadId: string, call: ToolCall): void {
+  /** The run a thread is working on now: a call reads it when it starts, and is recorded with it. */
+  runOf(threadId: string): string | undefined {
+    return this.working.get(threadId);
+  }
+
+  /**
+   * Counts a call for the run that was working when it started (`startedIn`, from `runOf`). A call
+   * whose run has since ended, cancelled while the call ran, counts in no run.
+   */
+  record(threadId: string, call: ToolCall, startedIn: string | undefined): void {
     const runId = this.working.get(threadId);
+    if (startedIn !== undefined && startedIn !== runId) return;
     let turn = this.turns.get(threadId);
     if (turn === undefined || turn.runId !== runId) {
       this.turns.delete(threadId);

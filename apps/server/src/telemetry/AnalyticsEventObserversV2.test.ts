@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import {
   EventId,
   MessageId,
@@ -790,7 +791,7 @@ describe("native V2 analytics", () => {
   it("summarizes every Scient tool call of the turn, successes included", () => {
     const ledger = new ToolCallLedger();
     const call = (tool: string, outcome: "ok" | "error") =>
-      ledger.record(threadId, { tool, outcome, durationMs: 200 });
+      ledger.record(threadId, { tool, outcome, durationMs: 200 }, ledger.runOf(threadId));
     call("scient_theme_set", "error");
     call("scient_theme_set", "ok");
     call("scient_sources_list", "ok");
@@ -817,7 +818,11 @@ describe("native V2 analytics", () => {
     const endedAt = DateTime.toEpochMillis(runEvent("completed").occurredAt);
     const mapper = createV2AnalyticsEventMapper(browser, tools);
     mapper.event(runEvent("running"));
-    tools.record(threadId, { tool: "scient_compute_run", outcome: "ok", durationMs: 10 });
+    tools.record(
+      threadId,
+      { tool: "scient_compute_run", outcome: "ok", durationMs: 10 },
+      tools.runOf(threadId),
+    );
     browser.record(threadId, {
       at: endedAt - 1,
       tool: "preview_act",
@@ -850,16 +855,28 @@ describe("native V2 analytics", () => {
     const tools = new ToolCallLedger();
     const mapper = createV2AnalyticsEventMapper(undefined, tools);
     mapper.event(runEvent("running"));
-    tools.record(threadId, { tool: "scient_compute_run", outcome: "ok", durationMs: 10 });
+    tools.record(
+      threadId,
+      { tool: "scient_compute_run", outcome: "ok", durationMs: 10 },
+      tools.runOf(threadId),
+    );
     expect(
       mapper.event(runEvent("cancelled")).find((entry) => entry.name === "mcp.turn.summary")
         ?.properties,
     ).toMatchObject({ calls: 1 });
     // The cancelled run's call returns late, then the next message's run starts in the thread.
-    tools.record(threadId, { tool: "scient_compute_run", outcome: "cancelled", durationMs: 9_000 });
+    tools.record(
+      threadId,
+      { tool: "scient_compute_run", outcome: "cancelled", durationMs: 9_000 },
+      tools.runOf(threadId),
+    );
     const next = { ...run, id: RunId.make("run-next") };
     mapper.event({ ...runEvent("running"), payload: { ...next, status: "running" } });
-    tools.record(threadId, { tool: "scient_sources_list", outcome: "ok", durationMs: 10 });
+    tools.record(
+      threadId,
+      { tool: "scient_sources_list", outcome: "ok", durationMs: 10 },
+      tools.runOf(threadId),
+    );
     const output = mapper.event({
       ...runEvent("completed"),
       payload: { ...next, status: "completed" },
@@ -869,6 +886,36 @@ describe("native V2 analytics", () => {
       cancelled: 0,
       tools: ["scient_sources_list"],
     });
+  });
+  it("counts a call that started in a cancelled run and returned in the next run in neither", () => {
+    const tools = new ToolCallLedger();
+    const mapper = createV2AnalyticsEventMapper(undefined, tools);
+    mapper.event(runEvent("running"));
+    // A long call starts in the first run, which is cancelled while it runs.
+    const startedIn = tools.runOf(threadId);
+    mapper.event(runEvent("cancelled"));
+    // The next message's run starts, and only then does the first run's call return.
+    const next = { ...run, id: RunId.make("run-next") };
+    mapper.event({ ...runEvent("running"), payload: { ...next, status: "running" } });
+    tools.record(
+      threadId,
+      { tool: "scient_compute_run", outcome: "cancelled", durationMs: 60_000 },
+      startedIn,
+    );
+    tools.record(
+      threadId,
+      { tool: "scient_sources_list", outcome: "ok", durationMs: 10 },
+      tools.runOf(threadId),
+    );
+    const summary = mapper
+      .event({ ...runEvent("completed"), payload: { ...next, status: "completed" } })
+      .find((entry) => entry.name === "mcp.turn.summary");
+    expect(
+      normalizeInheritedEvent("mcp.turn.summary", summary?.properties ?? {}, {
+        appVersion: "1.0.0",
+        buildChannel: "stable",
+      })?.properties,
+    ).toMatchObject({ calls: 1, cancelled: 0, tools: ["scient_sources_list"] });
   });
   it("ignores restored terminals and workspace-preparation failures", () => {
     const mapper = createV2AnalyticsEventMapper();
