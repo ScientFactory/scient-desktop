@@ -173,6 +173,8 @@ export class VoiceInputSession {
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
   // SCIENT-FORK:START
   private readonly analytics: DictationAnalytics;
+  /** Holds a failed ChatGPT or Accounts dictation's pieces for Retry and its heard text for Dismiss. */
+  private readonly scientPlatform: ReturnType<typeof createScientDictationPlatform> | null;
   // SCIENT-FORK:END
 
   constructor(key: SessionKey) {
@@ -279,13 +281,16 @@ export class VoiceInputSession {
     };
     // SCIENT-FORK:START — ChatGPT and Accounts engines dictate through `voice.dictate`.
     const scient = key.scient;
-    const platform = scient
+    this.scientPlatform = scient
       ? createScientDictationPlatform({
           ...platformInput,
           destination: scient,
           getContext: () => this.target?.readContext().scient ?? null,
         })
-      : key.prepared
+      : null;
+    const platform =
+      this.scientPlatform ??
+      (key.prepared
         ? createBrowserVoiceInputPlatform({
             ...platformInput,
             prepared: key.prepared,
@@ -295,7 +300,7 @@ export class VoiceInputSession {
               if (!this.disposed) this.publishActivity({ ...this.activity, preview });
             },
           })
-        : createAppleSpeechVoiceInputPlatform(platformInput);
+        : createAppleSpeechVoiceInputPlatform(platformInput));
     // SCIENT-FORK:END
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
@@ -467,6 +472,10 @@ export class VoiceInputSession {
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
+    // SCIENT-FORK:START — a failed dictation for another draft first leaves what it heard there.
+    const kept = this.target?.ownerKey === target.ownerKey ? null : this.keepHeard();
+    if (kept !== null) return kept.then(() => this.start(target, onSpeechStatus));
+    // SCIENT-FORK:END
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
@@ -512,6 +521,9 @@ export class VoiceInputSession {
 
   cancel(): void {
     this.pendingSubmission = null;
+    // SCIENT-FORK:START — dismissing a failed dictation keeps the text it already heard.
+    if (this.keepHeard() !== null) return;
+    // SCIENT-FORK:END
     this.controller.cancel();
   }
 
@@ -533,10 +545,20 @@ export class VoiceInputSession {
   dispose(): void {
     this.disposed = true;
     this.pendingSubmission = null;
-    this.controller.dispose();
+    // SCIENT-FORK:START — a failed dictation keeps what it heard even as its session goes.
+    if (this.keepHeard() === null) this.controller.dispose();
+    // SCIENT-FORK:END
     this.listeners.clear();
     this.activityListeners.clear();
   }
+  // SCIENT-FORK:START
+  /** Puts what a failed dictation heard into its draft, sending nothing again; null if it heard none. */
+  private keepHeard(): Promise<void> | null {
+    if (this.controller.currentState.phase !== "error" || !this.target?.readDraft()) return null;
+    if (!this.scientPlatform?.keepHeard()) return null;
+    return this.controller.start();
+  }
+  // SCIENT-FORK:END
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {
     this.snapshot = snapshot;

@@ -1,11 +1,14 @@
-// SCIENT-OWNED: dictation with ChatGPT or a cloud engine from Accounts. These engines take one clip
-// per request, so the recording is captured like T3's and streamed into pieces cut at pauses, which
-// are transcribed while recording continues and joined at the end. Nothing limits how long a
-// dictation runs, and memory holds only the pieces in progress.
+// SCIENT-OWNED: dictation with ChatGPT or a cloud engine from Accounts. The recording is captured
+// like T3's and streamed into pieces transcribed while recording continues. A failed dictation keeps
+// its pieces under a recording URI, so T3's Retry sends only the missing ones and dismissing it
+// inserts what was heard. Nothing limits how long a dictation runs.
 
 import {
+  type PreparedVoiceTranscription,
   throwIfVoiceTranscriptionAborted,
   type VoiceInputFailure,
+  type VoiceRecorder,
+  type VoiceTranscriptionOptions,
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -31,11 +34,21 @@ import { encodeWavClip } from "./voiceWavEncoder";
 
 /** The capture worklet's output rate. */
 const CAPTURE_SAMPLE_RATE_HZ = 16_000;
+/** Names a streamed recording, which has no file of its own: its audio lives in its pieces. */
+const STREAMED_RECORDING = "scient-dictation:";
 const isVoiceTranscriptionLanguage = Schema.is(VoiceTranscriptionLanguage);
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 type RecordingOptions = SpeechTranscriptionOptions & {
   readonly applySpelling?: (text: string) => string;
+};
+
+/** A dictation's pieces, kept after a failure until it is retried, dismissed or discarded. */
+type FailedDictation = {
+  readonly pieces: DictationPieceStream;
+  readonly applySpelling: (text: string) => string;
+  /** Dismissed: the text already heard is what it transcribes to. */
+  keep: boolean;
 };
 
 /** A language the dictation request names, or none for automatic detection. */
@@ -77,7 +90,35 @@ export function createScientDictationPlatform(input: {
   readonly onLevel: (level: number) => void;
   readonly onError: (failure: VoiceInputFailure) => void;
 }) {
-  return createBrowserPcmCapture(input, async ({ signal }) => {
+  const failed = new Map<string, FailedDictation>();
+  const recordings = new WeakMap<AbortSignal, string>();
+  let count = 0;
+  let current: { readonly uri: string; readonly prepared: PreparedVoiceTranscription } | null =
+    null;
+  let stopped: string | null = null;
+
+  const settle = async (
+    uri: string,
+    dictation: FailedDictation,
+    signal: AbortSignal,
+    run: () => Promise<string>,
+  ): Promise<string> => {
+    try {
+      return dictation.applySpelling(await run());
+    } catch (cause) {
+      throwIfVoiceTranscriptionAborted(signal);
+      failed.set(uri, dictation);
+      if (isVoiceTranscriptionError(cause)) throw cause;
+      throw new VoiceTranscriptionError({
+        code: "transcription-failed",
+        message: cause instanceof Error ? cause.message : String(cause),
+        cause,
+      });
+    }
+  };
+
+  const capture = createBrowserPcmCapture(input, async ({ signal }) => {
+    const recording = recordings.get(signal) ?? `${STREAMED_RECORDING}${(count += 1)}`;
     const options = await input.getTranscriptionOptions(signal);
     throwIfVoiceTranscriptionAborted(signal);
     const selection = dictationSelection(input.destination, input.getContext());
@@ -108,31 +149,27 @@ export function createScientDictationPlatform(input: {
       );
       return result.text;
     };
-    const finish = async (stream: DictationPieceStream, finishSignal: AbortSignal) => {
-      try {
-        return applySpelling(await stream.finish(finishSignal));
-      } catch (cause) {
-        throwIfVoiceTranscriptionAborted(finishSignal);
-        if (isVoiceTranscriptionError(cause)) throw cause;
-        throw new VoiceTranscriptionError({
-          code: "transcription-failed",
-          message: cause instanceof Error ? cause.message : String(cause),
-          cause,
-        });
-      }
-    };
     // Audio streams in while recording; pieces go out as they are cut.
     const live = new DictationPieceStream(CAPTURE_SAMPLE_RATE_HZ, transcribePiece, signal);
     return {
       locale: language ?? "auto",
       streaming: {
         feed: (pcm: Float32Array) => live.feed(pcm),
-        finish: ({ signal: finishSignal }) => finish(live, finishSignal),
+        finish: ({ signal: finishSignal }) =>
+          settle(recording, { pieces: live, applySpelling, keep: false }, finishSignal, () =>
+            live.finish(finishSignal),
+          ),
       },
-      // A recording that ended before streaming began, or a retry, is read back a second at a time.
+      // A failed dictation sends only its missing pieces again. A recording that ended before
+      // streaming began is read back a second at a time.
       transcribe: async (uri, { signal: transcriptionSignal }) => {
+        const retried = failed.get(uri);
+        if (retried)
+          return settle(uri, retried, transcriptionSignal, async () =>
+            retried.keep ? retried.pieces.heard : retried.pieces.retry(transcriptionSignal),
+          );
         const response = await fetch(uri, { signal: transcriptionSignal });
-        const recording = await response.blob();
+        const blob = await response.blob();
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
         const stream = new DictationPieceStream(
           CAPTURE_SAMPLE_RATE_HZ,
@@ -140,12 +177,67 @@ export function createScientDictationPlatform(input: {
           transcriptionSignal,
         );
         const step = CAPTURE_SAMPLE_RATE_HZ * Float32Array.BYTES_PER_ELEMENT;
-        for (let offset = 0; offset < recording.size; offset += step) {
-          stream.feed(new Float32Array(await recording.slice(offset, offset + step).arrayBuffer()));
+        for (let offset = 0; offset < blob.size; offset += step) {
+          stream.feed(new Float32Array(await blob.slice(offset, offset + step).arrayBuffer()));
           throwIfVoiceTranscriptionAborted(transcriptionSignal);
         }
-        return finish(stream, transcriptionSignal);
+        return settle(
+          uri,
+          { pieces: stream, applySpelling, keep: false },
+          transcriptionSignal,
+          () => stream.finish(transcriptionSignal),
+        );
       },
     };
   });
+
+  // A streamed recording has no file, so it is named once it stops: T3 retries only a named one.
+  const recorder: VoiceRecorder = {
+    get uri() {
+      return capture.recorder.uri ?? stopped;
+    },
+    prepareToRecordAsync: (signal) => {
+      stopped = null;
+      return capture.recorder.prepareToRecordAsync(signal);
+    },
+    record: () => capture.recorder.record(),
+    stop: async () => {
+      await capture.recorder.stop();
+      if (current?.prepared.streaming) stopped = current.uri;
+    },
+  };
+
+  return {
+    recorder,
+    cancelRecording: capture.cancelRecording,
+    deleteRecording: (uri: string) => {
+      failed.delete(uri);
+      if (!uri.startsWith(STREAMED_RECORDING)) capture.deleteRecording(uri);
+    },
+    transcriber: {
+      prepare: async (options: VoiceTranscriptionOptions) => {
+        const uri = `${STREAMED_RECORDING}${(count += 1)}`;
+        recordings.set(options.signal, uri);
+        const prepared = await capture.transcriber.prepare(options);
+        current = { uri, prepared };
+        return {
+          get locale() {
+            return prepared.locale;
+          },
+          // Once it failed, its pieces are retried through `transcribe`.
+          get streaming() {
+            return failed.has(uri) ? undefined : prepared.streaming;
+          },
+          transcribe: prepared.transcribe,
+        } satisfies PreparedVoiceTranscription;
+      },
+    },
+    /** Dismissing a failed dictation that heard something: its next transcript is that text, once. */
+    keepHeard: (): boolean => {
+      const dictation = [...failed.values()].at(-1);
+      if (!dictation?.pieces.heard || dictation.keep) return false;
+      dictation.keep = true;
+      return true;
+    },
+  };
 }
