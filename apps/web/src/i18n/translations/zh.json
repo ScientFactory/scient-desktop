@@ -25601,7 +25601,7 @@
   "4be4ce926c3736b3": "添加技能",
   "a569fd9dc3f70ac0": "添加技能",
   "7e2ab0378b1dca62": "添加你自己的",
-  "1cbdce5492a16d72": "Scient 插件：它会添加其中列出的技能和连接器。其中没有任何内容会运行。",
+  "af011bfce3d60a33": "An Agent Plugins package. Every agent gets its skills and servers. Its hooks run only in agents that run plugin hooks.",
   "f6f05d1f9615305a": "你添加的技能从你的下一条消息起对所有智能体开启。你可以在“技能”中关闭它或撤销更改。",
   "59e8d1100b00d562": "技能、连接器或插件。所有智能体都可以使用。",
   "15735b5fcb03449f": "这会在运行此环境的电脑上运行一个程序。所有智能体都可以使用其工具。",
@@ -25875,6 +25875,9 @@
   "7babc2cceaf32bd5": "组成部分",
   "491523e0a5acb2f8": "开发者",
   "092d46c9df36302b": "安装于",
+  "7e1576a2b98773bb": "Hooks run in",
+  "ba7fa452df9a4a0f": "No agent here runs plugin hooks yet",
+  "47a440c29c44b902": ["Agent Plugins ", ["version"], " package"],
   "82fee2d4ffc092b2": "插件包",
   "1e58f470fccfb7dc": "此插件未安装。",
   "aed43303bfff0777": "此插件已不再被报告。",
@@ -25883,6 +25886,9 @@
   "bfa6f453241c8869": "请在 Claude Code 中按其原始安装范围移除此插件。",
   "175e842fae8f3f2d": ["请在 ", ["agent"], " 的插件管理器中移除此插件。"],
   "492f53d063cb49c7": "市场",
+  "ee0df2fb2722ad01": ["Agent Plugins ", ["version"]],
+  "850be5871b726e45": "Everywhere",
+  "5eb5c5a5753e0849": "Also in all your agents through Scient",
   "6522807e51cb29f1": "状态",
   "974f05a4f1bd0bbe": "此 MCP 服务器已不再被报告。",
   "8d98a4ba8fc4c549": "未知",
@@ -25928,6 +25934,7 @@
     " 管理"
   ],
   "17db5f8772673e5b": "使用插件",
+  "36dcb5421f7b717d": "Add to all my agents",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -26048,6 +26055,11 @@
     " 可访问安装了它的账户和组织。"
   ],
   "3f10cd918c4f6f49": "改用令牌",
+  "dcf18fa580570a6a": ["Plugin hooks won't run in ", ["agent"]],
+  "a96e1f6fdbf9a346": [
+    ["plugins"],
+    " ran hooks for the previous agent. Hooks run only in agents that load the plugin themselves."
+  ],
   "90a3e238bf01fc11": "你的",
   "9d28591294d474f5": "还没有内容。在“发现”中查找，或添加你自己的。",
   "5e62ad5ee64c91f5": "你的，用于此智能体",
@@ -26356,6 +26368,7 @@
   "f84920645eb1c54f": ["移除 ", ["name"], "？智能体将不再获得它。"],
   "7801bcd3e3cd173a": ["移除 ", ["name"], "？其存储的登录信息或密钥将被删除，智能体将不再获得它。"],
   "e164dcf4d4c26719": ["移除 ", ["name"], "？其技能和已连接的服务也会被移除。"],
+  "0a95d97ef453fc15": [["name"], " is in all your agents"],
   "4c7807de6b561032": [
     "要从 Antigravity 中移除 ",
     ["name"],
@@ -26407,6 +26420,7 @@
   "b6b5b54bcf895169": "同一服务已由另一个服务器提供",
   "a3adfb8724ffe85b": "无法检查智能体自己的服务器",
   "7d21323b08de7b5e": "智能体无法连接它",
+  "4a4ed0b5b765cd94": "The agent has this plugin itself",
   "d38b27d96220b078": "错误",
   "82fd1653219cb1bf": "无法读取其文件夹",
   "d2bd89873c8e7758": "因错误而停止",

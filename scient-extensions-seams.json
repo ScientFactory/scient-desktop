@@ -82,6 +82,11 @@
   ],
   "upstreamMounts": [
     {
+      "path": "apps/web/src/components/ChatView.tsx",
+      "anchor": "useHookSwitchBannerItem",
+      "purpose": "Tell the person, above the composer, when switching to an agent that won't run the hooks of their plugins."
+    },
+    {
       "path": "apps/web/src/components/chat/TimelineWorkEntryRow.tsx",
       "anchor": "connectorRecoveryTarget",
       "purpose": "Offer a Scient connector's own Sign in or Manage on the row of an agent's lookup or check of that connector."

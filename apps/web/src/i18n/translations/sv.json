@@ -27172,7 +27172,7 @@
   "4be4ce926c3736b3": "Lägg till en färdighet",
   "a569fd9dc3f70ac0": "Lägg till färdigheter",
   "7e2ab0378b1dca62": "Lägg till egna",
-  "1cbdce5492a16d72": "Ett Scient-tillägg: det lägger till de färdigheter och connectors som det listar. Inget i det körs.",
+  "af011bfce3d60a33": "An Agent Plugins package. Every agent gets its skills and servers. Its hooks run only in agents that run plugin hooks.",
   "f6f05d1f9615305a": "En färdighet du lägger till är på för alla agenter från och med ditt nästa meddelande. Du kan stänga av den eller ångra ändringen under Färdigheter.",
   "59e8d1100b00d562": "En färdighet, connector eller ett tillägg. Alla agenter kan använda den.",
   "15735b5fcb03449f": "Det här kör ett program på datorn som kör den här miljön. Alla agenter kan använda dess verktyg.",
@@ -27453,6 +27453,9 @@
   "7babc2cceaf32bd5": "Delar",
   "491523e0a5acb2f8": "Utvecklare",
   "092d46c9df36302b": "Installerat på",
+  "7e1576a2b98773bb": "Hooks run in",
+  "ba7fa452df9a4a0f": "No agent here runs plugin hooks yet",
+  "47a440c29c44b902": ["Agent Plugins ", ["version"], " package"],
   "82fee2d4ffc092b2": "Tilläggspaket",
   "1e58f470fccfb7dc": "Det här tillägget är inte installerat.",
   "aed43303bfff0777": "Det här tillägget rapporteras inte längre.",
@@ -27461,6 +27464,9 @@
   "bfa6f453241c8869": "Ta bort det här tillägget i Claude Code med dess ursprungliga installationsomfång.",
   "175e842fae8f3f2d": ["Ta bort det här tillägget i tilläggshanteraren för ", ["agent"], "."],
   "492f53d063cb49c7": "Marknadsplats",
+  "ee0df2fb2722ad01": ["Agent Plugins ", ["version"]],
+  "850be5871b726e45": "Everywhere",
+  "5eb5c5a5753e0849": "Also in all your agents through Scient",
   "6522807e51cb29f1": "Status",
   "974f05a4f1bd0bbe": "Den här MCP-servern rapporteras inte längre.",
   "8d98a4ba8fc4c549": "Okänd",
@@ -27504,6 +27510,7 @@
     }
   ],
   "17db5f8772673e5b": "Använd tillägg",
+  "36dcb5421f7b717d": "Add to all my agents",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -27638,6 +27645,11 @@
     " når de konton och organisationer där den är installerad."
   ],
   "3f10cd918c4f6f49": "Använd en token i stället",
+  "dcf18fa580570a6a": ["Plugin hooks won't run in ", ["agent"]],
+  "a96e1f6fdbf9a346": [
+    ["plugins"],
+    " ran hooks for the previous agent. Hooks run only in agents that load the plugin themselves."
+  ],
   "90a3e238bf01fc11": "Dina",
   "9d28591294d474f5": "Inget än. Hitta något under Upptäck eller lägg till ditt eget.",
   "5e62ad5ee64c91f5": "Dina, för den här agenten",
@@ -27973,6 +27985,7 @@
     ["name"],
     "? Dess färdigheter och anslutna tjänster tas också bort."
   ],
+  "0a95d97ef453fc15": [["name"], " is in all your agents"],
   "4c7807de6b561032": [
     "Ta bort ",
     ["name"],
@@ -28024,6 +28037,7 @@
   "b6b5b54bcf895169": "Samma tjänst tillhandahålls redan av en annan server",
   "a3adfb8724ffe85b": "Agentens egna servrar kunde inte kontrolleras",
   "7d21323b08de7b5e": "Agenten kunde inte ansluta den",
+  "4a4ed0b5b765cd94": "The agent has this plugin itself",
   "d38b27d96220b078": "Fel",
   "82fd1653219cb1bf": "Kan inte läsa dess mapp",
   "d2bd89873c8e7758": "Stoppades med ett fel",

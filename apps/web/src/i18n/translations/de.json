@@ -27416,7 +27416,7 @@
   "4be4ce926c3736b3": "Skill hinzufügen",
   "a569fd9dc3f70ac0": "Skills hinzufügen",
   "7e2ab0378b1dca62": "Eigenes hinzufügen",
-  "1cbdce5492a16d72": "Ein Scient-Plugin: Es fügt die aufgeführten Skills und Connectors hinzu. Nichts darin wird ausgeführt.",
+  "af011bfce3d60a33": "An Agent Plugins package. Every agent gets its skills and servers. Its hooks run only in agents that run plugin hooks.",
   "f6f05d1f9615305a": "Ein hinzugefügter Skill ist ab deiner nächsten Nachricht für jeden Agenten aktiviert. Du kannst ihn unter „Skills“ deaktivieren oder die Änderung rückgängig machen.",
   "59e8d1100b00d562": "Ein Skill, Connector oder Plugin. Jeder Agent kann es verwenden.",
   "15735b5fcb03449f": "Dies führt ein Programm auf dem Computer aus, auf dem diese Umgebung läuft. Jeder Agent kann seine Tools verwenden.",
@@ -27697,6 +27697,9 @@
   "7babc2cceaf32bd5": "Bestandteile",
   "491523e0a5acb2f8": "Entwickler",
   "092d46c9df36302b": "Installiert am",
+  "7e1576a2b98773bb": "Hooks run in",
+  "ba7fa452df9a4a0f": "No agent here runs plugin hooks yet",
+  "47a440c29c44b902": ["Agent Plugins ", ["version"], " package"],
   "82fee2d4ffc092b2": "Plugin-Paket",
   "1e58f470fccfb7dc": "Dieses Plugin ist nicht installiert.",
   "aed43303bfff0777": "Dieses Plugin wird nicht mehr gemeldet.",
@@ -27705,6 +27708,9 @@
   "bfa6f453241c8869": "Entferne dieses Plugin in Claude Code mit seinem ursprünglichen Installationsbereich.",
   "175e842fae8f3f2d": ["Entferne dieses Plugin im Plugin-Manager von ", ["agent"], "."],
   "492f53d063cb49c7": "Marketplace",
+  "ee0df2fb2722ad01": ["Agent Plugins ", ["version"]],
+  "850be5871b726e45": "Everywhere",
+  "5eb5c5a5753e0849": "Also in all your agents through Scient",
   "6522807e51cb29f1": "Status",
   "974f05a4f1bd0bbe": "Dieser MCP-Server wird nicht mehr gemeldet.",
   "8d98a4ba8fc4c549": "Unbekannt",
@@ -27748,6 +27754,7 @@
     }
   ],
   "17db5f8772673e5b": "Plugin verwenden",
+  "36dcb5421f7b717d": "Add to all my agents",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -27882,6 +27889,11 @@
     " erreicht die Konten und Organisationen, auf denen es installiert ist."
   ],
   "3f10cd918c4f6f49": "Stattdessen ein Token verwenden",
+  "dcf18fa580570a6a": ["Plugin hooks won't run in ", ["agent"]],
+  "a96e1f6fdbf9a346": [
+    ["plugins"],
+    " ran hooks for the previous agent. Hooks run only in agents that load the plugin themselves."
+  ],
   "90a3e238bf01fc11": "Deine",
   "9d28591294d474f5": "Noch nichts. Finde etwas unter „Entdecken“ oder füge dein eigenes hinzu.",
   "5e62ad5ee64c91f5": "Deine, für diesen Agenten",
@@ -28209,6 +28221,7 @@
     ["name"],
     " entfernen? Seine Skills und verbundenen Dienste werden ebenfalls entfernt."
   ],
+  "0a95d97ef453fc15": [["name"], " is in all your agents"],
   "4c7807de6b561032": [
     ["name"],
     " aus Antigravity entfernen? Es wird für dein Benutzerkonto auf dem Computer, auf dem Scient läuft, aus Antigravity entfernt, auch aus der Antigravity-App und jedem Antigravity-Agenten dort."
@@ -28259,6 +28272,7 @@
   "b6b5b54bcf895169": "Derselbe Dienst wird bereits von einem anderen Server bereitgestellt",
   "a3adfb8724ffe85b": "Die eigenen Server des Agenten konnten nicht geprüft werden",
   "7d21323b08de7b5e": "Der Agent konnte es nicht verbinden",
+  "4a4ed0b5b765cd94": "The agent has this plugin itself",
   "d38b27d96220b078": "Fehler",
   "82fd1653219cb1bf": "Sein Ordner kann nicht gelesen werden",
   "d2bd89873c8e7758": "Mit einem Fehler gestoppt",

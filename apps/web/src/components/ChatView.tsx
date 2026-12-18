@@ -160,6 +160,9 @@ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
+// SCIENT-FORK:START — plugin hooks notice when switching agents.
+import { useHookSwitchBannerItem } from "../scient/extensions/HookSwitchNotice";
+// SCIENT-FORK:END
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
@@ -2089,6 +2092,19 @@ function ChatViewContent(props: ChatViewProps) {
   const conversationProviderStatus =
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
+  // SCIENT-FORK:START — say when the agent this thread moves to won't run plugin hooks it ran.
+  const pluginHookSwitchItem = useHookSwitchBannerItem({
+    environmentId,
+    previous: isServerThread
+      ? providerStatuses.find(
+          (status) =>
+            status.instanceId ===
+            (activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId),
+        )
+      : undefined,
+    next: activeProviderStatus ?? undefined,
+  });
+  // SCIENT-FORK:END
   const supportsConversationRollback =
     canOperateThread &&
     conversationProviderStatus !== null &&
@@ -4064,6 +4080,9 @@ function ChatViewContent(props: ChatViewProps) {
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
+    // SCIENT-FORK:START — plugin hooks the next agent won't run.
+    const pluginHookItems = pluginHookSwitchItem === null ? [] : [pluginHookSwitchItem];
+    // SCIENT-FORK:END
     const freshSessionItems =
       freshSessionPending && activePendingApproval === null
         ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
@@ -4084,6 +4103,7 @@ function ChatViewContent(props: ChatViewProps) {
         ...extensionStatusItems,
         ...usageLimitsItems,
         ...projectCloneItems,
+        ...pluginHookItems,
         ...freshSessionItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
@@ -4100,6 +4120,7 @@ function ChatViewContent(props: ChatViewProps) {
       ...extensionStatusItems,
       ...usageLimitsItems,
       ...projectCloneItems,
+      ...pluginHookItems,
       ...freshSessionItems,
       ...heldSendItems,
       ...systemComposerBannerItems,

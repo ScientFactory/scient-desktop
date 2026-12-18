@@ -78,7 +78,8 @@ import {
   useExtensionsEnvironment,
 } from "./ExtensionsPage";
 import { ExtensionIcon, type ExtensionTarget } from "./ExtensionRow";
-import { extensionsDiscoverEntry } from "./extensionsState";
+import { extensionsDiscoverEntry, extensionsPluginContents } from "./extensionsState";
+import { agentsRunningHooks } from "./pluginHookReach";
 import { WHATSAPP_BUSINESS_SERVER } from "./accountServices";
 import {
   type ProviderExtensionGroup,
@@ -1582,6 +1583,10 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
   const builtIn = plugin.origin === "built-in";
   const glyph = pluginGlyph(plugin);
   const settingsPath = plugin.settingsPath?.startsWith("/settings/") ? plugin.settingsPath : null;
+  const { providers } = useExtensionsEnvironment();
+  const agentPlugin = plugin.agentPlugin;
+  const hookAgents =
+    agentPlugin?.hookEvents.length && plugin.enabled ? agentsRunningHooks(plugin, providers) : [];
   return (
     <DetailLayout
       back={builtIn ? "discover" : "installed"}
@@ -1632,6 +1637,17 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
         pluginName={plugin.displayName}
         input={{ pluginId: plugin.pluginId }}
       />
+      {agentPlugin?.notes.length ? (
+        <DetailSection title={gt`Notes`}>
+          <div className={CARD_CLASS}>
+            <ul className="grid gap-1 px-4 py-3 text-sm text-muted-foreground">
+              {agentPlugin.notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        </DetailSection>
+      ) : null}
       {plugin.components.some((component) => component.type !== "skill") ? (
         <DetailSection title={gt`Includes`}>
           <GroupsCard
@@ -1660,7 +1676,23 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
             ) : null,
           ),
           [gt`Works with`, <WorksWithValue key="works-with" />],
-          [gt`Source`, builtIn ? gt`Built into Scient` : gt`Plugin bundle`],
+          // Hooks are the agent's own code at its events; Scient's layer cannot carry them.
+          agentPlugin?.hookEvents.length
+            ? [
+                gt`Hooks run in`,
+                hookAgents.length
+                  ? hookAgents.map((agent) => agent.displayName ?? agent.driver).join(", ")
+                  : gt`No agent here runs plugin hooks yet`,
+              ]
+            : null,
+          [
+            gt`Source`,
+            builtIn
+              ? gt`Built into Scient`
+              : agentPlugin
+                ? gt`Agent Plugins ${{ version: agentPlugin.specVersion }} package`
+                : gt`Plugin bundle`,
+          ],
           fact("SHA-256", plugin.digest ? <Mono>{plugin.digest}</Mono> : null),
         ]}
       />
@@ -1753,9 +1785,24 @@ function ProviderPluginDetail({
   readonly workspace: string | undefined;
 }) {
   const gt = useGT();
-  const { providers } = useExtensionsEnvironment();
+  const { providers, environmentId, inventory } = useExtensionsEnvironment();
   const actions = useProviderPluginActions(group.provider, group.label, plugin, workspace);
   const name = plugin.displayName ?? plugin.name;
+  const contentsInput = {
+    instanceId: group.provider.instanceId,
+    pluginId: plugin.id,
+    ...(workspace ? { cwd: workspace } : {}),
+  };
+  // The same query the contents below read: an Agent Plugins package can go to every agent.
+  const agentPlugin = useEnvironmentQuery(
+    extensionsPluginContents({ environmentId, input: contentsInput }),
+  ).data?.agentPlugin;
+  const inScientLayer =
+    agentPlugin !== undefined &&
+    (inventory?.plugins.some(
+      (item) => item.origin === "bundle" && item.pluginId === agentPlugin.name,
+    ) ??
+      false);
   return (
     <DetailLayout
       back="installed"
@@ -1780,6 +1827,15 @@ function ProviderPluginDetail({
                   />
                   <T>Use plugin</T>
                 </label>
+              ) : null}
+              {agentPlugin !== undefined && !inScientLayer ? (
+                <Button
+                  variant="outline"
+                  disabled={actions.locked}
+                  onClick={() => void actions.addToAllAgents()}
+                >
+                  <T>Add to all my agents</T>
+                </Button>
               ) : null}
               {plugin.canUninstall === true ? (
                 <Button
@@ -1807,11 +1863,7 @@ function ProviderPluginDetail({
         key={JSON.stringify([group.provider.instanceId, plugin.id, workspace])}
         provider={group.provider}
         pluginName={name}
-        input={{
-          instanceId: group.provider.instanceId,
-          pluginId: plugin.id,
-          ...(workspace ? { cwd: workspace } : {}),
-        }}
+        input={contentsInput}
       />
       <AboutCard
         rows={[
@@ -1826,6 +1878,13 @@ function ProviderPluginDetail({
           fact(gt`Version`, /^[0-9a-f]{7,40}$/.test(plugin.version ?? "") ? null : plugin.version),
           fact(gt`Marketplace`, plugin.marketplace),
           fact(gt`Source`, plugin.sourceLabel),
+          fact(
+            gt`Format`,
+            agentPlugin === undefined
+              ? null
+              : gt`Agent Plugins ${{ version: agentPlugin.specVersion }}`,
+          ),
+          fact(gt`Everywhere`, inScientLayer ? gt`Also in all your agents through Scient` : null),
           fact(gt`Workspace`, workspace ? workspaceLabel(workspace) : null),
           [
             gt`State`,

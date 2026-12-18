@@ -27033,7 +27033,7 @@
   "4be4ce926c3736b3": "Add a skill",
   "a569fd9dc3f70ac0": "Add skills",
   "7e2ab0378b1dca62": "Add your own",
-  "1cbdce5492a16d72": "A Scient plugin: it adds the skills and connectors it lists. Nothing in it runs.",
+  "af011bfce3d60a33": "An Agent Plugins package. Every agent gets its skills and servers. Its hooks run only in agents that run plugin hooks.",
   "f6f05d1f9615305a": "A skill you add is on for every agent from your next message. You can turn it off or undo the change in Skills.",
   "59e8d1100b00d562": "A skill, connector or plugin. Every agent can use it.",
   "15735b5fcb03449f": "This runs a program on the computer running this environment. Every agent can use its tools.",
@@ -27307,6 +27307,9 @@
   "7babc2cceaf32bd5": "Parts",
   "491523e0a5acb2f8": "Developer",
   "092d46c9df36302b": "Installed on",
+  "7e1576a2b98773bb": "Hooks run in",
+  "ba7fa452df9a4a0f": "No agent here runs plugin hooks yet",
+  "47a440c29c44b902": ["Agent Plugins ", ["version"], " package"],
   "82fee2d4ffc092b2": "Plugin bundle",
   "1e58f470fccfb7dc": "This plugin is not installed.",
   "aed43303bfff0777": "This plugin is no longer reported.",
@@ -27315,6 +27318,9 @@
   "bfa6f453241c8869": "Remove this plugin in Claude Code using its original install scope.",
   "175e842fae8f3f2d": ["Remove this plugin in ", ["agent"], "’s plugin manager."],
   "492f53d063cb49c7": "Marketplace",
+  "ee0df2fb2722ad01": ["Agent Plugins ", ["version"]],
+  "850be5871b726e45": "Everywhere",
+  "5eb5c5a5753e0849": "Also in all your agents through Scient",
   "6522807e51cb29f1": "State",
   "974f05a4f1bd0bbe": "This MCP server is no longer reported.",
   "8d98a4ba8fc4c549": "Unknown",
@@ -27359,6 +27365,7 @@
     }
   ],
   "17db5f8772673e5b": "Use plugin",
+  "36dcb5421f7b717d": "Add to all my agents",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -27493,6 +27500,11 @@
     " reaches the accounts and organizations it is installed on."
   ],
   "3f10cd918c4f6f49": "Use a token instead",
+  "dcf18fa580570a6a": ["Plugin hooks won't run in ", ["agent"]],
+  "a96e1f6fdbf9a346": [
+    ["plugins"],
+    " ran hooks for the previous agent. Hooks run only in agents that load the plugin themselves."
+  ],
   "90a3e238bf01fc11": "Yours",
   "9d28591294d474f5": "Nothing yet. Find something in Discover, or add your own.",
   "5e62ad5ee64c91f5": "Yours, for this agent",
@@ -27817,6 +27829,7 @@
     "? Its stored sign-in or key is deleted and agents stop receiving it."
   ],
   "e164dcf4d4c26719": ["Remove ", ["name"], "? Its skills and connected services are removed too."],
+  "0a95d97ef453fc15": [["name"], " is in all your agents"],
   "4c7807de6b561032": [
     "Remove ",
     ["name"],
@@ -27868,6 +27881,7 @@
   "b6b5b54bcf895169": "Same service already provided by another server",
   "a3adfb8724ffe85b": "Agent's own servers couldn't be checked",
   "7d21323b08de7b5e": "The agent couldn't connect it",
+  "4a4ed0b5b765cd94": "The agent has this plugin itself",
   "d38b27d96220b078": "Error",
   "82fd1653219cb1bf": "Can't read its folder",
   "d2bd89873c8e7758": "Stopped with an error",
