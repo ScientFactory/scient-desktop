@@ -331,6 +331,79 @@ describe("a dictation piece that fails", () => {
     },
   );
 
+  it.each(["closed", "disposed"] as const)(
+    "keeps what was heard when a Retry is %s while it waits to start, and the next press records afresh",
+    async (ending) => {
+      drafts.set("draft", "");
+      engine.refuse.add("three");
+      const session = dictation();
+      await session.start(target("draft"));
+      speak();
+      // Retry is pressed as the failure is reported, while the failed recording's session is
+      // still being released, and closed before it can start.
+      let retried = false;
+      let retry: Promise<void> | undefined;
+      const stop = session.subscribe(() => {
+        if (session.state.phase === "error" && !retried) {
+          retried = true;
+          engine.refuse.clear();
+          retry = session.start(target("draft"));
+        } else if (session.state.phase === "preparing" && retried) {
+          stop();
+          if (ending === "closed") session.cancel();
+          else session.dispose();
+        }
+      });
+      await session.stop();
+      await retry;
+
+      const platform = platforms[0]!;
+      expect(drafts.get("draft")).toBe("one two");
+      expect(platform.retainedAudioBytes).toBe(0);
+      expect(platform.recovery()).toBeNull();
+      if (ending === "disposed") return;
+      expect(session.state.phase).toBe("idle");
+      await session.start(target("draft"));
+      expect(session.state.phase).toBe("recording");
+      expect(capture.microphoneOpened).toBe(2);
+      expect(count("three")).toBe(1);
+    },
+  );
+
+  it("keeps what was heard when its editor moves to another draft before a Retry can start", async () => {
+    drafts.set("draft", "");
+    engine.refuse.add("three");
+    const session = dictation();
+    await session.start(target("draft"));
+    speak();
+    let retried = false;
+    let retry: Promise<void> | undefined;
+    const stop = session.subscribe(() => {
+      if (session.state.phase === "error" && !retried) {
+        retried = true;
+        engine.refuse.clear();
+        retry = session.start(target("draft"));
+      } else if (session.state.phase === "preparing" && retried) {
+        stop();
+        // The editor shows another draft, and this one is no longer shown or stored.
+        drafts.delete("draft");
+        session.ownerChanged("draft");
+      }
+    });
+    await session.stop();
+    await retry;
+
+    const platform = platforms[0]!;
+    expect(platform.retainedAudioBytes).toBe(0);
+    expect(platform.recovery()).toBeNull();
+    drafts.set("draft", "");
+    deliverDictationRecoveries(target("draft"));
+    expect(drafts.get("draft")).toBe("one two");
+    await session.start(target("draft"));
+    expect(session.state.phase).toBe("recording");
+    expect(count("three")).toBe(1);
+  });
+
   it("Dismiss twice keeps what was heard once", async () => {
     const session = await failedDictation("three");
 

@@ -528,6 +528,9 @@ export class VoiceInputSession {
 
   cancel(): void {
     this.pendingSubmission = null;
+    // SCIENT-FORK:START
+    this.retireUnclaimedRetry();
+    // SCIENT-FORK:END
     this.controller.cancel();
   }
 
@@ -543,16 +546,34 @@ export class VoiceInputSession {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
     this.pendingSubmission = null;
+    // SCIENT-FORK:START
+    this.retireUnclaimedRetry();
+    // SCIENT-FORK:END
     this.controller.ownerChanged();
   }
 
   dispose(): void {
     this.disposed = true;
     this.pendingSubmission = null;
+    // SCIENT-FORK:START
+    this.retireUnclaimedRetry();
+    // SCIENT-FORK:END
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
   }
+
+  // SCIENT-FORK:START
+  /**
+   * A Retry closed while it waits for the failed recording's session to be released leaves T3
+   * holding that recording for the next press. Interrupting it first puts the controller in error,
+   * whose cancel releases the recording, so what it heard goes to its draft.
+   */
+  private retireUnclaimedRetry(): void {
+    if (this.controller.currentState.phase === "preparing" && this.scientPlatform?.recovery())
+      void this.controller.interruptRecording();
+  }
+  // SCIENT-FORK:END
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {
     this.snapshot = snapshot;
