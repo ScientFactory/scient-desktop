@@ -157,4 +157,6 @@ Where Scient differs from the T3 text above:
   Scient keeps `typeCheck: false` in its lint options. `vp run check:changed` lints the changed
   files and type-checks the affected packages. Suppress an Effect rule as T3 does, with
   `// oxlint-disable-next-line effecttsgo/<rule-in-kebab-case> -- reason`;
-  `t3code/require-suppression-reason` rejects the old `@effect-diagnostics` comments.
+  `t3code/require-suppression-reason` rejects the old `@effect-diagnostics` comments;
+  `node scripts/migrate-effect-diagnostics-comments.ts` converts any left in a branch
+  (`--check` reports without writing).
