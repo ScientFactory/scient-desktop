@@ -93,11 +93,6 @@ export interface SignInOptions {
   readonly beforeType?: (origin: string) => Effect.Effect<void, AccountsError>;
   /** The person chose this tab on the account's site: sign in there, though no agent owns it. */
   readonly personTab?: boolean;
-  /**
-   * Nobody pressed anything, though the person is at the tab: `stillAllowed` is asked as for any
-   * sign-in by itself, and HUJI's form someone already typed in is left to them.
-   */
-  readonly unasked?: true;
   /** An agent's hand-off ends by then, so its card never outlasts the agent's call. */
   readonly handoffMs?: number;
   /**
@@ -238,7 +233,6 @@ const STEADY_READS = 4;
 export const PROMPT_MOVED =
   "The code box changed while Scient was signing in, so it typed nothing there. Finish signing in on the site's page.";
 const HUJI_FORM_CHANGED = "The HUJI form changed. Finish signing in on the site.";
-const HUJI_PERSON_TYPING = "You started signing in to HUJI yourself. Finish on the site.";
 const KEY_SEND_MS = 50_000;
 const POST_SUBMIT_LOOKS = 8;
 const POST_SUBMIT_LOOK_MS = 500;
@@ -875,7 +869,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     // A page that can't be read right then gets one more look after it loads; still unreadable,
     // nothing is sent. A sign-out since the sign-in began stops it here too.
     const stopBeforeSubmit = Effect.gen(function* () {
-      if ((!options.person || options.unasked) && options.stillAllowed) {
+      if (!options.person && options.stillAllowed) {
         stopReason = yield* options.stillAllowed;
         if (stopReason !== undefined) return true;
       }
@@ -908,12 +902,6 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         // HUJI also restores With OTP by itself. Let it finish focusing and
         // arranging the form before generating the code in either case.
         const admitted = page;
-        // The person started typing in their own tab: the sign-in is theirs, and nothing goes in,
-        // nor does its tab change.
-        if (options.unasked && page.hujiTyped) {
-          yield* Effect.annotateCurrentSpan("huji.submit", "person-typing");
-          return { outcome: "needs-user" as const, message: HUJI_PERSON_TYPING, tabId: target };
-        }
         if (page.hujiTab)
           yield* invoke("evaluate", { expression: selectHujiOtpScript, world: "accounts" }, target);
         yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
@@ -923,10 +911,6 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         if (page.origin !== admitted.origin || page.document !== admitted.document) {
           yield* Effect.annotateCurrentSpan("huji.submit", "changed-before-fill");
           return { outcome: "needs-user" as const, message: HUJI_FORM_CHANGED, tabId: target };
-        }
-        if (options.unasked && page.hujiTyped) {
-          yield* Effect.annotateCurrentSpan("huji.submit", "person-typing");
-          return { outcome: "needs-user" as const, message: HUJI_PERSON_TYPING, tabId: target };
         }
       }
       // Script-submitted logins answer after "load"; a field still on screen is only a
@@ -1737,9 +1721,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       const typesSecret = action.fields.some(({ field }) => field !== "username");
       /** Why Scient may no longer send by itself, asked at the last moment before each send. */
       const stopNow =
-        (!options.person || options.unasked) && options.stillAllowed
-          ? options.stillAllowed
-          : Effect.undefined;
+        !options.person && options.stillAllowed ? options.stillAllowed : Effect.undefined;
       const stopped = typesSecret ? yield* stopNow : undefined;
       if (stopped !== undefined)
         return { outcome: "needs-user" as const, message: stopped, tabId: target };

@@ -1744,13 +1744,6 @@ export const AccountSignInAsPersonInput = Schema.Struct({
   quietUniversity: Schema.optional(Schema.Literal(true)),
   /** Sign in on this tab of the conversation, which the server runs, instead of a new one. */
   tabId: Schema.optional(PreviewTabId),
-  /**
-   * Started by the person's own tab showing HUJI's sign-in, not by a press (`ACCOUNTS_PROTOCOL_12`):
-   * only in that tab, still there, for the tab's HUJI login with a proven code setup, under the
-   * rule every sign-in Scient starts by itself asks. A refusal before anything starts is `denied`;
-   * a sign-in already running in the tab is `conflict`.
-   */
-  automatic: Schema.optional(Schema.Literal(true)),
 });
 export type AccountSignInAsPersonInput = typeof AccountSignInAsPersonInput.Type;
 
@@ -2074,9 +2067,8 @@ export const ACCOUNTS_PROTOCOL_10 = 10;
 /** Continue a successful HUJI trial in the selected profile with a fresh code. */
 export const ACCOUNTS_PROTOCOL_11 = 11;
 /**
- * 12: HUJI's ID tabs in the person's own tab: `fillValues` gives the saved national ID (`hujiId`),
- * and `signInAsPerson` takes `automatic`, a sign-in Scient starts there by itself under the rule
- * every sign-in by itself asks. A client sends `automatic` only to a server at 12 or above.
+ * 12: HUJI's code tabs in the person's own tab: `fillValues` gives the saved national ID
+ * (`hujiId`), and with proven codes the PIN and current code (`hujiCode`, `hujiPeriod`).
  */
 export const ACCOUNTS_PROTOCOL_12 = 12;
 const AccountSpeechConsumer = Schema.Struct({
@@ -2723,6 +2715,12 @@ export const AccountFillValues = Schema.Struct({
   otp: Schema.optional(Schema.String),
   /** On HUJI's sign-in, a HUJI login's saved national ID, for its ID box. */
   hujiId: Schema.optional(Schema.String),
+  /**
+   * There too, with the login's codes proven and never refused: the PIN and the authenticator's
+   * current code, for the "With OTP" box, and the code's period in seconds.
+   */
+  hujiCode: Schema.optional(Schema.String),
+  hujiPeriod: Schema.optional(Schema.Int),
   /** This fill's one-time name for its sign-in's result (`AccountSignInSeenInput`). */
   attempt: Schema.optional(Schema.String),
   /** The form may be submitted by itself, counted against the site's budget. */

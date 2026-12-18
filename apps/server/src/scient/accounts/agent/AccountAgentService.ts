@@ -65,7 +65,6 @@ import {
 } from "./guardedSignIn.ts";
 import { recordSignInEnd } from "./signInEnds.ts";
 import { answerTabCode, tabCodeLogin } from "./tabCodes.ts";
-import { hujiTabRefusal } from "./hujiTab.ts";
 import { codeSenderSites } from "../signIn/mailCodes.ts";
 import { continueWaitingPapers } from "../../papers/getPaper.ts";
 import { lookAtAccount, userRunInvocation } from "../checkAccounts.ts";
@@ -735,7 +734,6 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     ...(input.tabId ? { page: { tabId: input.tabId } } : {}),
     caller: {
       kind: "person",
-      ...(input.automatic ? { byItself: true as const } : {}),
       ...(input.hujiSetupVersion ? { hujiSetupVersion: input.hujiSetupVersion } : {}),
       onResume: (threadId) => {
         owner = threadId;
@@ -878,20 +876,6 @@ export const layer = Layer.effect(
           return yield* signInAsPerson(scope, input, environmentId).pipe(
             Effect.provideService(AccountsService, accounts),
           );
-        }
-        // The person's tab showing HUJI's sign-in starts this one, so the rules of a sign-in nobody
-        // pressed apply. Checked before joining another: a refused start leaves the tab as it is.
-        if (input.automatic) {
-          const refused = yield* hujiTabRefusal(input).pipe(
-            Effect.provideService(AccountsService, accounts),
-            Effect.provideService(
-              AgentInvocationContext,
-              userRunInvocation(input.threadId, environmentId),
-            ),
-          );
-          // Busy: the running sign-in types in the tab itself. Denied: the tab fills the ID instead.
-          if (refused !== undefined)
-            return yield* fail(refused.reason === "busy" ? "conflict" : "denied", refused.message);
         }
         const start = yield* Effect.cached(
           Effect.gen(function* () {

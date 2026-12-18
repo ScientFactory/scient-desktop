@@ -9439,10 +9439,13 @@ export const layer = Layer.effect(
               : fail("denied", "The page does not match this account's sites.");
           });
           const found = yield* locked(matching);
-          // HUJI's ID tabs take the saved national ID, never a password, beside the email.
+          // HUJI's code tabs take the saved national ID, never a password, and with proven codes
+          // the PIN and the authenticator's current code.
           const hujiPage =
             hujiAccount(found.details) && URL.parse(origin)?.origin === "https://idp.cc.huji.ac.il";
-          const fields = hujiPage ? ["password", "totp", "hujiId"] : ["password", "totp"];
+          const fields = hujiPage
+            ? ["password", "totp", "hujiId", "hujiPin", "hujiKey"]
+            : ["password", "totp"];
           const { values, version } = yield* readOutside(accountId, fields);
           return yield* locked(
             Effect.gen(function* () {
@@ -9529,11 +9532,32 @@ export const layer = Layer.effect(
                       /^\d{9}$/.test(details.username ?? "")
                     ? details.username
                     : undefined;
+              // Only codes HUJI accepted, never ones it refused since: the person submits them.
+              const key = account.summary.secrets.hujiKey;
+              const period = details.hujiOtp;
+              const codeAt = yield* Clock.currentTimeMillis;
+              const hujiCode =
+                hujiId &&
+                period !== undefined &&
+                key?.verifiedAt !== undefined &&
+                key.refusedAt === undefined &&
+                values.hujiPin &&
+                values.hujiKey
+                  ? yield* Effect.try({
+                      try: () =>
+                        Redacted.value(values.hujiPin!) +
+                        hujiAuthenticator(Redacted.value(values.hujiKey!), period).generate({
+                          timestamp: codeAt,
+                        }),
+                      catch: () => fail("unavailable", "HUJI's code could not be generated."),
+                    })
+                  : undefined;
               return {
                 ...(details.username === undefined ? {} : { username: details.username }),
                 ...(values.password ? { password: Redacted.value(values.password) } : {}),
                 ...(otp ? { otp } : {}),
                 ...(hujiId ? { hujiId } : {}),
+                ...(hujiCode ? { hujiCode, hujiPeriod: period } : {}),
                 ...(attempt === undefined ? {} : { attempt }),
                 ...(submit ? { submit: true as const } : {}),
               };

@@ -24,9 +24,12 @@ function fillLoginForm(
     passwordExpected?: string | undefined;
     /** A sign-up or change form's new password; `password` then goes in its current box. */
     newPassword?: string | undefined;
-    /** HUJI's national ID, for its ID box alone, and the email for the box beside it. */
+    /** HUJI's national ID, for its ID box alone, the email beside it, the PIN and code. */
     hujiId?: string | undefined;
     hujiEmail?: string | undefined;
+    hujiCode?: string | undefined;
+    /** A fresher HUJI code goes in only over this one, still as Scient typed it. */
+    hujiCodeExpected?: string | undefined;
   },
   expectedOrigin: string,
   options: {
@@ -44,40 +47,86 @@ function fillLoginForm(
   const state = loginDocumentState();
   if (options.documentId !== undefined && state?.documentId !== options.documentId) return false;
   if (options.automatic && !state) return false;
-  // HUJI's national ID goes only into the ID box of the tab it was meant for, still on show, and
-  // the email only into that form's own email box: never a username box of another form, which
-  // the page may have switched to meanwhile. Nothing goes in where anything in the form was typed.
-  if (options.hujiStep !== undefined || values.hujiId !== undefined) {
+  // HUJI's code tabs: each value only into its own box of the tab it was meant for, still on show,
+  // and never where anything in that form was typed; a page that changed tabs meanwhile gets none.
+  if (
+    options.hujiStep !== undefined ||
+    values.hujiId !== undefined ||
+    values.hujiCode !== undefined
+  ) {
     const fields = login.collect(Array.from(document.querySelectorAll("input")));
     const idBox = fields.inputs[fields.username];
     const form = idBox?.form;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (
       values.hujiId === undefined ||
       options.hujiStep === undefined ||
       fields.hujiStep !== options.hujiStep ||
       !idBox ||
-      !form
+      !form ||
+      !setter
     )
       return false;
-    const typed = Array.from(form.querySelectorAll("input")).some(
+    const boxes = Array.from(form.querySelectorAll("input")).filter(
       (input) =>
         !["hidden", "checkbox", "radio", "submit", "button", "image", "reset", "file"].includes(
           input.type,
-        ) &&
-        (Boolean(input.value) || state?.edited.has(input) || state?.filled.has(input)),
+        ),
     );
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    if (typed || !setter) return false;
-    const emailBox = fields.inputs[fields.other];
-    const targets: Array<readonly [HTMLInputElement, string]> = [[idBox, values.hujiId]];
-    if (emailBox && emailBox.form === form && values.hujiEmail !== undefined)
-      targets.push([emailBox, values.hujiEmail]);
-    for (const [input, value] of targets) {
+    const own = document.getElementById("hujicc-otp-password");
+    const codeBox =
+      options.hujiStep === "otp" &&
+      own instanceof HTMLInputElement &&
+      own.form === form &&
+      own.type === "password" &&
+      login.visible(own)
+        ? own
+        : undefined;
+    const put = (input: HTMLInputElement, value: string) => {
       setter.call(input, value);
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new Event("change", { bubbles: true }));
       if (options.automatic) state?.filled.add(input);
+    };
+    // A fresher code, only over Scient's earlier one beside its ID, both as it typed them.
+    if (values.hujiCodeExpected !== undefined) {
+      if (
+        !codeBox ||
+        values.hujiCode === undefined ||
+        codeBox.value !== values.hujiCodeExpected ||
+        idBox.value !== values.hujiId ||
+        boxes.some((input) => state?.edited.has(input))
+      )
+        return false;
+      put(codeBox, values.hujiCode);
+      return true;
     }
+    if (
+      boxes.some(
+        (input) => Boolean(input.value) || state?.edited.has(input) || state?.filled.has(input),
+      )
+    )
+      return false;
+    // With proven codes, the texted-code tab gives way to "With OTP", once a page: its form
+    // reports then. A person who goes back to the texted code gets the ID and email there.
+    const otpTab = document.getElementById("hujicc-otp-tab");
+    if (
+      options.hujiStep === "sms" &&
+      values.hujiCode !== undefined &&
+      otpTab instanceof HTMLElement &&
+      login.visible(otpTab) &&
+      state &&
+      !state.filled.has(otpTab)
+    ) {
+      state.filled.add(otpTab);
+      otpTab.click();
+      return false;
+    }
+    const emailBox = fields.inputs[fields.other];
+    put(idBox, values.hujiId);
+    if (options.hujiStep === "sms" && emailBox?.form === form && values.hujiEmail !== undefined)
+      put(emailBox, values.hujiEmail);
+    if (codeBox && values.hujiCode !== undefined) put(codeBox, values.hujiCode);
     return true;
   }
   const fresh = values.newPassword;
@@ -318,6 +367,8 @@ export const loginFillScript = (
     newPassword?: string | undefined;
     hujiId?: string | undefined;
     hujiEmail?: string | undefined;
+    hujiCode?: string | undefined;
+    hujiCodeExpected?: string | undefined;
   },
   origin: string,
   options: {

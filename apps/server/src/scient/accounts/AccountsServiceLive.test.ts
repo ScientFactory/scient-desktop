@@ -7458,45 +7458,65 @@ it.effect(
     }),
 );
 
-it.effect("fills HUJI's own ID box with the saved national ID, and no other page", () =>
-  Effect.gen(function* () {
-    const { service } = yield* makeHarness({ storage: memoryStore() });
-    const base = website();
-    const details = {
-      ...base.details,
-      sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
-      institution: { domain: "huji.ac.il", entityId: "https://idp.cc.huji.ac.il/e", name: "HUJI" },
-      username: "reader@example.org",
-      hujiOtp: 60 as const,
-    };
-    const { accountId } = yield* service.save({
-      ...base,
-      details,
-      secrets: {
-        hujiId: { type: "scient" as const, value: "123456789" },
-        hujiPin: { type: "scient" as const, value: "test-pin" },
-        hujiKey: { type: "scient" as const, value: new TOTP({ period: 60 }).toString() },
-      },
-    });
-    const onHuji = yield* service.fillValues(accountId, "https://idp.cc.huji.ac.il");
-    expect([onHuji.username, onHuji.hujiId, onHuji.password, onHuji.otp]).toEqual([
-      "reader@example.org",
-      "123456789",
-      undefined,
-      undefined,
-    ]);
-    expect((yield* service.fillValues(accountId, "https://moodle.huji.ac.il")).hujiId).toBe(
-      undefined,
-    );
-    // An older login whose username is the ID gives that.
-    const { accountId: older } = yield* service.save({
-      ...base,
-      details: { ...details, username: "987654321", hujiOtp: undefined },
-    });
-    expect((yield* service.fillValues(older, "https://idp.cc.huji.ac.il")).hujiId).toBe(
-      "987654321",
-    );
-  }),
+it.effect(
+  "fills HUJI's own boxes with the saved ID, and proven codes alone, on no other page",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const base = website();
+      const details = {
+        ...base.details,
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        institution: {
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/e",
+          name: "HUJI",
+        },
+        username: "reader@example.org",
+        hujiOtp: 60 as const,
+      };
+      const input = {
+        ...base,
+        details,
+        secrets: {
+          hujiId: { type: "scient" as const, value: "123456789" },
+          hujiPin: { type: "scient" as const, value: "test-pin" },
+          hujiKey: { type: "scient" as const, value: new TOTP({ period: 60 }).toString() },
+        },
+      };
+      const { accountId } = yield* service.save(input);
+      const onHuji = yield* service.fillValues(accountId, "https://idp.cc.huji.ac.il");
+      // Codes HUJI hasn't accepted yet stay out: the ID alone.
+      expect([
+        onHuji.username,
+        onHuji.hujiId,
+        onHuji.password,
+        onHuji.otp,
+        onHuji.hujiCode,
+      ]).toEqual(["reader@example.org", "123456789", undefined, undefined, undefined]);
+      // Once HUJI accepted them, the PIN and the authenticator's current code, with its period.
+      const version = (yield* service.snapshot).accounts.find(
+        (row) => row.accountId === accountId,
+      )!.updatedAt;
+      yield* service.save({ ...input, accountId }, version);
+      const proven = yield* service.fillValues(accountId, "https://idp.cc.huji.ac.il");
+      expect(proven.hujiCode).toMatch(/^test-pin\d{6}$/);
+      expect(proven.hujiPeriod).toBe(60);
+      expect((yield* service.fillValues(accountId, "https://moodle.huji.ac.il")).hujiCode).toBe(
+        undefined,
+      );
+      expect((yield* service.fillValues(accountId, "https://moodle.huji.ac.il")).hujiId).toBe(
+        undefined,
+      );
+      // An older login whose username is the ID gives that.
+      const { accountId: older } = yield* service.save({
+        ...base,
+        details: { ...details, username: "987654321", hujiOtp: undefined },
+      });
+      expect((yield* service.fillValues(older, "https://idp.cc.huji.ac.il")).hujiId).toBe(
+        "987654321",
+      );
+    }),
 );
 
 it.effect(

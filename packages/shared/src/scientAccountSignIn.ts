@@ -32,7 +32,7 @@ const activePassword = ({ secrets }: SignInFields) =>
   secrets?.hujiKey ? undefined : secrets?.password;
 
 /** Where every HUJI service signs in. Its own services may offer only codes, never a password. */
-export const HUJI_SIGN_IN_ORIGIN = "https://idp.cc.huji.ac.il";
+const HUJI_SIGN_IN_ORIGIN = "https://idp.cc.huji.ac.il";
 
 export function hasSavedSignIn(row: Pick<AccountSummary, "details" | "secrets">) {
   const { details, secrets } = row;
@@ -372,18 +372,6 @@ export function matchingSignIns<A extends SignInRow>(
     );
 }
 
-/**
- * On HUJI's sign-in, only the logins with HUJI's code setup, whatever profile they were saved in:
- * a service may offer nothing but codes there, so a profile's older password copy can't sign in.
- */
-function hujiCodesFirst<A extends SignInRow>(rows: ReadonlyArray<A>, url: string) {
-  if (parseUrl(url)?.origin !== HUJI_SIGN_IN_ORIGIN) return rows;
-  const codes = rows.filter(
-    (row) => row.details.kind === "website" && !!row.details.hujiOtp && hasSavedSignIn(row),
-  );
-  return codes.length ? codes : rows;
-}
-
 /** Of a page's rows, the profile's, else those of no profile, else another profile's sole one. */
 function forProfile<A extends SignInRow>(fitting: ReadonlyArray<A>, profileId: string) {
   const inProfile = (id: string | undefined) =>
@@ -432,11 +420,10 @@ export function signInsForPage<A extends SignInRow>(
   } = {},
 ) {
   const choices = forProfile(
-    hujiCodesFirst(
-      matchingSignIns(accounts, url, profileId).filter(
-        (row) => hasSavedSignIn(row) && (expected === undefined || row.accountId === expected),
-      ),
-      url,
+    matchingSignIns(accounts, url, profileId).filter(
+      (row) =>
+        row.secrets.password !== undefined &&
+        (expected === undefined || row.accountId === expected),
     ),
     profileId,
   ).filter(
@@ -465,50 +452,54 @@ export function signInsForTab<A extends SignInRow>(
   profileId: string,
 ) {
   return forProfile(
-    hujiCodesFirst(
-      matchingSignIns(accounts, url, profileId).filter(
-        (row) =>
-          row.details.kind === "website" &&
-          (hasSavedSignIn(row) ||
-            (row.details.username !== undefined && row.details.origin !== "browser-session")),
-      ),
-      url,
+    matchingSignIns(accounts, url, profileId).filter(
+      ({ details, secrets }) =>
+        details.kind === "website" &&
+        (secrets.password !== undefined ||
+          (details.username !== undefined && details.origin !== "browser-session")),
     ),
     profileId,
   );
 }
 
 /**
- * The HUJI login for the person's own tab on HUJI's ID tabs, from any profile, and the HUJI email
- * saved with it. Whose login it is comes first: the tab profile's HUJI login, else the only one
- * saved anywhere, never a choice between two people. Then, of that login's copies in every
- * profile, one with its code setup proven signs in by itself (`signsIn`); else its ID is filled.
+ * The HUJI login whose ID fills the person's tab on HUJI's code tabs, any profile, and whether
+ * its codes go in too (`codes`). The tab profile's own login, else the only one saved; two people's
+ * never mix. Another copy's proven codes only under the same saved username.
  */
 export function hujiTabLogin(rows: ReadonlyArray<AccountSummary>, profileId: string) {
-  const keyOf = attemptKeys(rows);
   const huji = matchingSignIns(
     rows.filter(({ details }) => hujiAccount(details)),
     HUJI_SIGN_IN_ORIGIN,
     profileId,
   );
-  const here = (row: AccountSummary) =>
-    row.details.kind === "website" &&
-    (row.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId;
-  const own = huji.filter(here);
-  const people = new Set((own.length > 0 ? own : huji).map(keyOf));
-  if (people.size !== 1) return undefined;
-  const [person] = people;
-  const copies = huji.filter((row) => keyOf(row) === person);
-  const first = (list: ReadonlyArray<AccountSummary>) => list.find(here) ?? list[0];
-  const saved = copies.flatMap(({ details }) =>
-    details.kind === "website" && hujiEmail(details.username) ? [details.username] : [],
+  const userOf = ({ details }: AccountSummary) =>
+    details.kind === "website" && details.username ? loginUserKey(details.username) : undefined;
+  /** The one person `list` saves, by a username all its rows share, or its single row. */
+  const one = (list: ReadonlyArray<AccountSummary>) => {
+    if (list.length <= 1) return list[0];
+    const user = userOf(list[0]!);
+    return user !== undefined && list.every((row) => userOf(row) === user)
+      ? (list.find(hujiCodesReady) ?? list[0])
+      : undefined;
+  };
+  const own = huji.filter(
+    ({ details }) =>
+      details.kind === "website" && (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId,
   );
-  const email =
-    new Set(saved.map((address) => address.toLowerCase())).size === 1 ? saved[0] : undefined;
-  const ready = first(copies.filter(hujiCodesReady));
-  if (ready) return { account: ready, signsIn: true as const, email };
-  const account = first(copies);
-  return account && { account, signsIn: false as const, email };
+  const chosen = one(own.length > 0 ? own : huji);
+  if (chosen === undefined || chosen.details.kind !== "website") return undefined;
+  const user = userOf(chosen);
+  const account = hujiCodesReady(chosen)
+    ? chosen
+    : (huji.find((row) => user !== undefined && userOf(row) === user && hujiCodesReady(row)) ??
+      chosen);
+  const { username } = chosen.details;
+  return {
+    account,
+    codes: hujiCodesReady(account),
+    email: hujiEmail(username) ? username : undefined,
+  };
 }
 
 /** Each choice's label: its username, with where it signs in when two choices share one. */

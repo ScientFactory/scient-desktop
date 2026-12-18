@@ -2447,24 +2447,19 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   second box, never as a password, with `hujiStep` (`sms` or `otp`). It never reports the PIN-and-code
   box. Capture skips these tabs, so an ID is never saved or carried as a login. Scient's own sign-in
   passes `skipHujiIdBoxes` and reads these forms by id, so it never sends a text by itself.
-  On a `hujiStep` form in a person's tab, autofill asks `hujiTabLogin`, from every profile, with a
-  server at `ACCOUNTS_PROTOCOL_12` or later. Whose login it is comes first: the tab profile's HUJI
-  login, else the only one saved anywhere, never a choice between two people. Then a copy of that
-  login with proven codes starts `signInAsPerson` with `automatic` in that tab, as a saved password
-  known to work submits by itself. The server refuses (`hujiTabRefusal`) unless the tab is still the
-  person's, on HUJI, outside private windows, and the rule every sign-in by itself asks
-  (`automaticSignInBlocks`, unattended) finds nothing. The sign-in runs as the person's caller with
-  `byItself`: that rule applies again inside the attempt, `stillAllowed` before each value typed,
-  and the engine stops (`unasked`) if anything is in HUJI's boxes (`hujiTyped`). The tab is the
-  person's, so it never closes. The engine chooses With OTP and types the ID and combined code.
-  `denied` gives the tab the ID instead. A sign-in already running there (`conflict`), or an answer
-  that never came, fills nothing, and the tab tries again two minutes later at the earliest.
-  Otherwise `fillValues` returns `hujiId`, and the desktop's own HUJI fill (`hujiStep`, `hujiId`,
-  `hujiEmail`) puts it only into the ID box of the tab it was meant for, while that tab still shows
-  and nothing in its form was typed, beside the email saved with that login on the texted-code tab.
-  A texted code is then answered as any sign-in's code step. A saved username never goes into an ID
-  box. On HUJI's sign-in, `signInsForPage` and `signInsForTab` offer only logins with a HUJI code
-  setup, from any profile, when one exists.
+  On a `hujiStep` form in the person's own tab, any profile, autofill asks `hujiTabLogin` with a
+  server at `ACCOUNTS_PROTOCOL_12` or later. It picks the tab profile's own HUJI login, else the only
+  one saved, and never chooses between two people. Rows without a username are each their own
+  person. Another copy's proven codes are used only when it has the same saved username.
+  `fillValues` returns `hujiId`. With codes HUJI accepted and has not refused since, it also returns
+  `hujiCode` (the PIN and the authenticator's current code) and `hujiPeriod`. The desktop's own HUJI
+  fill (`hujiStep`, `hujiId`, `hujiEmail`, `hujiCode`) fills only the boxes of the tab the values
+  were meant for, while that tab still shows and nothing in its form was typed. That is the ID box,
+  plus the email box on the texted-code tab or the PIN-and-code box on "With OTP". With a code on the
+  texted-code tab, it clicks "With OTP" once per page, so a person who goes back keeps the texted
+  code. Each period a fresher code replaces only Scient's own earlier one (`hujiCodeExpected`). The
+  person presses Enter: nothing is submitted, and only Scient's own sign-in signs in by itself. A
+  saved username never goes into an ID box.
   Other failures may carry a redacted form notice to the person's press only. A failed page
   left open for inspection closes on the next press only while still on the original host. A tab the web client opened for a press
   remembers the panel tab the press came from (`returnTo` on the browser surface); when it closes

@@ -174,13 +174,15 @@ export interface DesktopSignInFill {
    */
   readonly newPassword?: string;
   /**
-   * HUJI's ID tab this fill is for, as the form reported it (`DesktopLoginForm.hujiStep`): only its
-   * own ID box takes `hujiId`, and on the texted-code tab its email box `hujiEmail`, while that tab
-   * still shows and nothing in its form has been typed. Nothing else on the page is filled.
+   * The HUJI code tab this fill is for (`DesktopLoginForm.hujiStep`), filled only while it shows
+   * untouched: ID, email or PIN-and-code. A code on the texted-code tab chooses "With OTP" once.
+   * `hujiCodeExpected`: a fresher code goes only over that earlier one, still as Scient typed it.
    */
   readonly hujiStep?: "sms" | "otp";
   readonly hujiId?: string;
   readonly hujiEmail?: string;
+  readonly hujiCode?: string;
+  readonly hujiCodeExpected?: string;
 }
 
 /** Scient Accounts members of the desktop bridge (`ScientDesktopBridge.accounts`). */

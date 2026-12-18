@@ -44,7 +44,6 @@ vi.mock("./accountsState", async () => {
       fillValues: "fillValues",
       signInSeen: "signInSeen",
       tabCode: "tabCode",
-      signInAsPerson: "signInAsPerson",
     },
   };
 });
@@ -73,16 +72,11 @@ const server = vi.hoisted(() => ({
   otp: undefined as string | undefined,
   fills: 0,
   failed: false,
-  /**
-   * How the server answers HUJI's sign-in by itself: `denied` before anything starts, `conflict`
-   * while one already runs, `lost` with no answer at all.
-   */
-  refuseHuji: undefined as "denied" | "conflict" | "lost" | undefined,
+  /** HUJI's PIN and current code, one per fill of its page, while the login's codes are proven. */
+  hujiCodes: [] as string[],
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
   const { AsyncResult } = await import("effect/reactivity");
-  const Cause = await import("effect/Cause");
-  const { AccountsError } = await import("@t3tools/contracts");
   return {
     ...(await importOriginal<object>()),
     runAtomCommand: async (
@@ -92,16 +86,14 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
     ) => {
       server.sent.push([command, args.input]);
       if (command === "signInSeen" && args.input.outcome !== "signed-in") server.failed = true;
-      if (command === "signInAsPerson" && server.refuseHuji)
-        return AsyncResult.failure(
-          Cause.fail(
-            server.refuseHuji === "lost"
-              ? new Error("Synthetic lost answer")
-              : new AccountsError({ reason: server.refuseHuji, message: "Synthetic refusal" }),
-          ),
-        );
-      if (command === "fillValues" && args.input.origin === "https://idp.cc.huji.ac.il")
-        return AsyncResult.success({ username: "ada@mail.huji.ac.il", hujiId: "000000018" });
+      if (command === "fillValues" && args.input.origin === "https://idp.cc.huji.ac.il") {
+        const hujiCode = server.hujiCodes.shift();
+        return AsyncResult.success({
+          username: "ada@mail.huji.ac.il",
+          hujiId: "000000018",
+          ...(hujiCode ? { hujiCode, hujiPeriod: 60 } : {}),
+        });
+      }
       if (command !== "fillValues") return AsyncResult.success({});
       const turn = server.fills++;
       const password = server.passwords[Math.min(turn, server.passwords.length - 1)]!;
@@ -146,6 +138,8 @@ function shopTab() {
     page: { state: "login", url: `${origin}/login` } as DesktopSignInPage,
     /** None: the desktop couldn't read them. */
     cookies: [] as CookieMetadata[] | null,
+    /** The page took nothing: the person typed there. */
+    refuseFills: false,
   };
   const fills: Array<Record<string, unknown>> = [];
   let report: (shown: DesktopLoginForm) => void = () => undefined;
@@ -170,6 +164,7 @@ function shopTab() {
         },
         fill: async (input: Record<string, unknown>) => {
           fills.push(input);
+          if (state.refuseFills) return false;
           return input["submit"] ? "submitted" : true;
         },
       },
@@ -216,7 +211,7 @@ afterEach(() => {
   server.fills = 0;
   server.failed = false;
   server.otp = undefined;
-  server.refuseHuji = undefined;
+  server.hujiCodes = [];
   listed.attempts = [];
   preview.owner = undefined;
 });
@@ -532,31 +527,7 @@ describe("HUJI's sign-in in the person's own tab", () => {
   });
 
   // regression: 0.6.42 filled nothing on Moodle's sign-in, whose tabs ask for an ID and a code.
-  it("signs in by itself with the connection's proven codes, once, in any profile", async () => {
-    listed.accounts = [university(true)];
-    const tab = shopTab();
-    await tab.shows(huji("doc-1"));
-    expect(server.sent).toEqual([
-      [
-        "signInAsPerson",
-        {
-          accountId: "acc_huji_ada01",
-          threadId: "thread-fixture",
-          tabId: "tab-fixture",
-          automatic: true,
-        },
-      ],
-    ]);
-    // Its own sign-in chooses With OTP and types there: nothing goes in beside it.
-    await tab.shows(huji("doc-1", "otp"));
-    listed.attempts = [{ threadId: "thread-fixture", tabId: "tab-fixture", state: "person" }];
-    vi.advanceTimersByTime(3 * 60_000);
-    await tab.shows(huji("doc-2", "otp"));
-    expect(server.sent).toHaveLength(1);
-    expect(tab.fills).toEqual([]);
-  });
-
-  it("fills the ID, and the HUJI email beside it, without proven codes or when refused", async () => {
+  it("fills the ID and email on the texted-code tab, in any profile, without proven codes", async () => {
     listed.accounts = [university(false)];
     const tab = shopTab();
     await tab.shows(huji("doc-1"));
@@ -570,36 +541,41 @@ describe("HUJI's sign-in in the person's own tab", () => {
         hujiEmail: "ada@mail.huji.ac.il",
       }),
     ]);
-    for (const key of ["username", "otherUsername", "password", "submit"])
+    for (const key of ["username", "otherUsername", "password", "submit", "hujiCode"])
       expect(tab.fills[0]).not.toHaveProperty(key);
-    listed.accounts = [university(true)];
-    server.refuseHuji = "denied";
-    await tab.shows(huji("doc-2", "otp"));
-    expect(server.sent.map(([command]) => command)).toEqual([
-      "fillValues",
-      "signInAsPerson",
-      "fillValues",
-    ]);
-    // With OTP has no email box: the ID alone.
-    expect(tab.fills[1]).toEqual(expect.objectContaining({ hujiStep: "otp", hujiId: "000000018" }));
-    expect(tab.fills[1]).not.toHaveProperty("hujiEmail");
   });
 
-  it("fills nothing beside a sign-in that may be running, until the tab's wait ends", async () => {
+  it("puts proven codes in With OTP beside the ID, fresh each period while still Scient's", async () => {
     listed.accounts = [university(true)];
-    for (const answer of ["conflict", "lost"] as const) {
-      server.sent = [];
-      server.refuseHuji = answer;
-      const tab = shopTab();
-      await tab.shows(huji(`${answer}-1`));
-      await tab.shows(huji(`${answer}-2`, "otp"));
-      expect(server.sent.map(([command]) => command)).toEqual(["signInAsPerson"]);
-      expect(tab.fills).toEqual([]);
-      vi.advanceTimersByTime(3 * 60_000);
-    }
+    server.hujiCodes = ["000011112222", "000033334444", "000055556666"];
+    const tab = shopTab();
+    // On the texted-code tab the code goes along: the desktop chooses With OTP with it.
+    await tab.shows(huji("doc-1"));
+    expect(tab.fills.at(-1)).toMatchObject({ hujiStep: "sms", hujiCode: "000011112222" });
+    await tab.shows(huji("doc-1", "otp"));
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiStep: "otp",
+      hujiId: "000000018",
+      hujiCode: "000033334444",
+    });
+    expect(tab.fills.at(-1)).not.toHaveProperty("submit");
+    // The next period's code replaces only the one Scient typed.
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiCode: "000055556666",
+      hujiCodeExpected: "000033334444",
+    });
+    // Once the page takes no fresher code (the person typed), the refresh ends.
+    tab.state.refuseFills = true;
+    server.hujiCodes = ["000077778888"];
+    await vi.advanceTimersByTimeAsync(61_000);
+    const count = tab.fills.length;
+    server.hujiCodes = ["000099990000"];
+    await vi.advanceTimersByTimeAsync(5 * 61_000);
+    expect(tab.fills).toHaveLength(count);
   });
 
-  it("asks nothing of a server too old to sign in by itself or give the ID", async () => {
+  it("asks nothing of a server too old to give the ID", async () => {
     listed.accounts = [university(true)];
     listed.protocol = ACCOUNTS_PROTOCOL_12 - 1;
     const tab = shopTab();

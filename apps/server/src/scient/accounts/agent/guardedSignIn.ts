@@ -140,12 +140,6 @@ export type SignInCaller =
   /** The user's own press, in the invocation's thread: they see the tab and finish what's left. */
   | {
       readonly kind: "person";
-      /**
-       * Nobody pressed anything: the person's own tab shows HUJI's sign-in, and Scient signs in
-       * there by itself (`hujiTabRefusal`). The rule every sign-in by itself asks applies, asked
-       * again before each value typed, and the tab stays the person's: it never closes.
-       */
-      readonly byItself?: true;
       readonly hujiSetup?: PreparedSignIn["hujiSetup"];
       readonly hujiSetupVersion?: string;
       /** The agent that asked the user to sign in (`scient_account_add`): its access applies. */
@@ -211,16 +205,12 @@ interface SignInRequest {
   readonly code?: string | undefined;
 }
 
-/** Started in the person's own tab with nobody pressing anything (`byItself`). */
-const unasked = (caller: SignInCaller) => caller.kind === "person" && caller.byItself === true;
 const automatic = (caller: SignInCaller) =>
   caller.kind === "page" ||
   caller.kind === "paper" ||
   caller.kind === "connector" ||
-  caller.kind === "renewal" ||
-  unasked(caller);
-const userPress = (caller: SignInCaller) =>
-  caller.kind === "check" || (caller.kind === "person" && !unasked(caller));
+  caller.kind === "renewal";
+const userPress = (caller: SignInCaller) => caller.kind === "check" || caller.kind === "person";
 
 /**
  * Where a late session's cookies are: each saved site once (an origin as saved, port included), a
@@ -267,8 +257,7 @@ const byItself = (caller: SignInCaller) =>
  * An agent's add, or an agent in a chat they have open, is not one.
  */
 const personAction = (caller: SignInCaller) =>
-  caller.kind === "check" ||
-  (caller.kind === "person" && caller.agent === undefined && !unasked(caller));
+  caller.kind === "check" || (caller.kind === "person" && caller.agent === undefined);
 
 /**
  * Why Scient may not start a sign-in, or fill one, by itself now: "Renew sign-ins automatically"
@@ -787,8 +776,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   if (setupVersion && !sameSetup(account)) return yield* setupChanged();
   // The person presses again: the tab their last failure left open there has done its job,
   // unless they have taken it elsewhere since.
-  const leftOpen =
-    caller.kind === "person" && !unasked(caller) ? keptFailures.get(accountId) : undefined;
+  const leftOpen = caller.kind === "person" ? keptFailures.get(accountId) : undefined;
   if (leftOpen) {
     keptFailures.delete(accountId);
     const showing =
@@ -813,7 +801,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const now = yield* Clock.currentTimeMillis;
   // During a limit Scient submits nothing; the person's own Sign in still opens the page by hand.
   const limiting = siteLimiting({ signIn: newest }, now);
-  if (limiting && (caller.kind !== "person" || caller.hujiSetup || unasked(caller)))
+  if (limiting && (caller.kind !== "person" || caller.hujiSetup))
     return {
       outcome: "limited",
       accountId: account.accountId,
@@ -973,7 +961,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   // A new attempt on the site ends the one waiting there.
   if (!resume) yield* dropPending(key);
   // The person's own sign-in is newer than a sign-out of this row still clearing: it stops there.
-  if (caller.kind === "person" && !caller.hujiSetup && !unasked(caller))
+  if (caller.kind === "person" && !caller.hujiSetup)
     yield* accounts.supersedeSignOuts(account.accountId);
   const session: AccountSessionScope =
     "scope" in caller
@@ -1472,8 +1460,6 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
                 ),
         }),
     ...(caller.kind === "person" && request.page?.tabId ? { personTab: true } : {}),
-    // The person is at their tab, yet nobody asked: what stops a sign-in by itself stops this one.
-    ...(unasked(caller) ? { unasked: true as const } : {}),
     ...(caller.kind === "agent" ? { handoffMs: yield* personTimeLeft } : {}),
     // Use saved is the person's own press: it types the saved password whatever agents may do,
     // though never while the site limits sign-ins.
@@ -1659,7 +1645,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     if (ran.outcome === "signed-in") yield* codes.codes.worked;
     // The person's university handed back to the publisher that asked: nothing is left for them
     // there, and every ending closes that tab, so it closes now, not after the check below.
-    if (caller.kind === "person" && !unasked(caller) && university && ran.outcome === "signed-in") {
+    if (caller.kind === "person" && university && ran.outcome === "signed-in") {
       const at = yield* tabUrl(invocation, ran.tabId);
       if (signInReturned(at)) {
         returnedTo = at;
@@ -1935,7 +1921,6 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   // previous tab, provided it still shows the site where this attempt ended.
   if (
     caller.kind === "person" &&
-    !unasked(caller) &&
     (university
       ? failure && visible && said === undefined
       : invocation.threadId === ACCOUNT_CONNECTION_THREAD && result.outcome !== "signed-in") &&
@@ -1952,13 +1937,12 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     caller.kind !== "person"
       ? Effect.void
       : result.outcome === "signed-in"
-        ? epilogue(account, result, invocation, caller.afterSignIn, unasked(caller))
+        ? epilogue(account, result, invocation, caller.afterSignIn)
         : Effect.all([
             caller.discardIfUnfinished === undefined
               ? Effect.void
               : accounts.discard(account.accountId, caller.discardIfUnfinished).pipe(Effect.ignore),
             kept ||
-            unasked(caller) ||
             (returnedTo !== undefined && finalUrl === undefined) ||
             !university ||
             (visible && failure && said === undefined) ||
@@ -2174,14 +2158,12 @@ const epilogue = Effect.fn("AccountsAgent.signInEpilogue")(function* (
   result: { readonly tabId: PreviewTabId; readonly learned?: ReadonlyArray<string> },
   invocation: Invocation,
   afterSignIn: Effect.Effect<void> | undefined,
-  /** The person's own tab, signed in there by itself: it is theirs, and stays open. */
-  personsTab = false,
 ) {
   const accounts = yield* AccountsService;
   const invoke = yield* browserOf(invocation);
   const university = universityDetails(account.details);
   // Only a dedicated connection owns its website tab. An existing browsing tab stays open.
-  if (!personsTab && (university || invocation.threadId === ACCOUNT_CONNECTION_THREAD))
+  if (university || invocation.threadId === ACCOUNT_CONNECTION_THREAD)
     yield* invoke("close", {}, result.tabId).pipe(Effect.ignore);
   if (university) {
     const current = (yield* accounts.snapshot).accounts.find(
