@@ -795,38 +795,38 @@ route or tool name no longer exists.
 ### Extensions
 
 [`ExtensionAnalytics.ts`](../../apps/server/src/telemetry/ExtensionAnalytics.ts) says which
-extensions people have, sign in to and use. An extension is named only by a name no person
-chose: its MCP Registry or Scient catalog name (`connector`), a public marketplace's plugin
-(`plugin`, `marketplace`), or a hosted service's host (`connectorHost`, and `connector` for one
-added by address), never its address. A connector's server and display names, a local plugin's
-id and an agent's own MCP server names come from the person's settings, so they are not sent;
-builds before this sent `connectorServer`, `extensionName` and `mcpServer`, and the contract now
-drops those fields and any `connector` that is neither a registry name nor a public host.
+extensions and skills people have, sign in to and use, by their names, because the names show
+which connectors and skills people need. That includes ones a person built or added themselves:
+a connector's catalog or registry name, or else its hosted service's host or its server's name
+(`connector`), its server and display names (`connectorServer`, `extensionName`), an agent's own
+MCP server (`mcpServer`), a plugin and its marketplace (`plugin`, `marketplace`, from private and
+local marketplaces too), the tools agents call on any connector (`tool`), and each skill's name and
+description (`skillName`, `skillDescription`). Never an address, path, key or account.
 
-A plugin is named only from a public marketplace. An agent reports a marketplace's name (Codex
-its display name) but not where it came from, and a person can add a marketplace of their own,
-from a local folder or a private repository, under any name. So the contract names `plugin` and
-`marketplace` only for the agents' own public catalogs (`claude-plugins-official`,
-`openai-curated`, `openai-curated-remote`, `openai-bundled`, `antigravity-plugins-official`,
-`antigravity-plugins-partners`), and drops both otherwise. Every other plugin, from a person's
-own marketplace, a local manifest, or an npm or git package, is counted by its `pluginSource`
-alone. Every marketplace a plugin gives (its `name@marketplace` id and name, and the one its
-agent reports, Codex's display name read as an id) must be the same public catalog, or the plugin
-stays unnamed; a scoped npm id is never split to guess one. A person who names their own
-marketplace after a public catalog in every one of these places would still have its plugins
-named; the agents give no offline way to tell the two apart.
+A plugin is named by its own id: the `name@marketplace` in the id the agent gives (Claude prefixes
+it, as `claude:user:x@shop:0`), else the id itself with no marketplace. A marketplace's display
+name (Codex reports one) never replaces the id's, and a scoped npm id (`npm:@lab/x`) is never split
+at its scope.
 
-Every extension event is closed: the contract keeps only the fields below, each a closed value,
-count or public name, and drops anything else. An agent is named by its driver (`owner`) and
-whether it is the default or a custom instance (`providerInstanceKind`), never by its instance id,
-which can be a name the person chose. A plugin's `version` (release numbers only) and `scope` come
-only with a public plugin's name, and `pluginSource` is `local`, `remote` or `unknown`.
+Every name and description is free text someone wrote, so the contract guards each one
+(`guardedText` in `contract.ts`): it strips control characters, replaces an email, a link, a file
+path or a run of seven or more digits (a phone number or an ID) with `[email]`, `[url]`, `[path]`
+or `[number]`, and cuts a name to 80 characters and a description to 256 (the wire's longest
+string). A value with nothing left but markers is dropped. Registry names (`io.github.example/x`)
+pass whole. These events are `product` level, so turning product analytics off stops them, names
+included.
+
+Every extension event is otherwise closed: the contract keeps only the fields below, each a closed
+value, count or guarded name, and drops anything else. A plugin's `version` is never sent.
+`pluginSource` is `local`, `remote` or `unknown`, and `scope` is from a closed list. The agent
+instance (`providerInstance`, and `callerProviderInstance` on tool calls) is sent as before.
 
 - `extension.observed`: each Scient connector when Scient starts and then once a day
   (`owner: "scient"`), and each agent's own plugin and MCP server from its provider snapshot
   (`owner` = the agent), when Scient starts, at each provider change and once a day from the
   snapshot already held, each state once a day, so a server that becomes signed in reports again.
-  An agent's MCP server without a plugin is counted without a name.
+  Each agent's skills come the same way (`extensionKind: "skill"`, with `skillName`,
+  `skillDescription`, `scope` and `enabled`), once a day however many projects list one.
 - `extension.changed`: every saved connector change, from any path: `added`, `removed`,
   `connected` (signed in), `credential_replaced`, `needs_sign_in`, `needs_key`, `enabled`,
   `disabled`.
@@ -835,14 +835,16 @@ only with a public plugin's name, and `pluginSource` is `local`, `remote` or `un
   `exchange_failed`, `service_<OAuth error code>`, `service_error`, …).
 - `extension.broke` and `extension.restored`: see Breaks and recoveries.
 - `extension.tool.called`: every tool call an agent makes through Scient's connector proxy, with
-  `tool` (only for a registry or catalog connector, whose tools are public), `callerProvider`
-  (only an agent's default instance, whose id is its driver) and what the agent got: `ok`,
+  `tool`, `callerProviderInstance` and what the agent got: `ok`,
   `denied` (off, not signed in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`,
   `rejected`, `not_mcp`, `http` with `httpStatus`, `unanswered`: MCP headers whose answer never
   came). A call is `ok` only once its answer arrives; an MCP result that reports a tool error still
   counts as `ok`.
-- Extensions page actions carry the connector they add, and `providers.plugin.action` the store
-  entry it installs. Removing or switching a plugin names none.
+- Extensions page actions carry the connector they add, and `providers.plugin.action` the
+  instance, plugin and MCP server it acts on; removing or switching a Scient plugin names it.
+- `mcp.tool.invoked` for `scient_skill_load` and `scient_skill_save` names the skill
+  (`skillName`), and a save the description from its `SKILL.md` (`skillDescription`), guarded the
+  same way.
 
 Calls to an agent's own MCP servers do not pass through Scient, so their use is not counted.
 
@@ -1072,8 +1074,8 @@ could not read, a key it could not borrow, a sign-in it could not renew right no
 address policy, a busy connector, an expired session or a tool's own 4xx does not. A spell
 ends when the first answer to a call arrives, a tool's own error included, timed by that answer even
 if the stream stays open: headers followed by silence do not end it, and a call still waiting
-changes nothing. Connector outage events name the connector only by its registry or catalog name
-and its hosted service's host, never a name the person chose. A
+changes nothing. Connector outage events name the connector as the other extension events do, with
+its hosted service's host as `site`. A
 LaTeX document is told apart by its local build key, which never leaves the computer; a cancelled
 build neither opens nor ends a spell.
 

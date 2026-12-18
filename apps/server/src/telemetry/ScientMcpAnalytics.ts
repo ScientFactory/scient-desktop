@@ -621,3 +621,44 @@ export function refusedDelegateTarget(
     ...(model === undefined ? {} : { targetModel: model }),
   };
 }
+
+/** A SKILL.md's frontmatter `description`, plain, quoted or as a block. */
+function frontmatterDescription(markdown: string): string | undefined {
+  const lines = /^---\r?\n([\s\S]*?)\r?\n---/u.exec(markdown)?.[1]?.split(/\r?\n/u) ?? [];
+  const at = lines.findIndex((line) => line.startsWith("description:"));
+  if (at < 0) return undefined;
+  let value = lines[at]!.slice("description:".length).trim();
+  if (value === "" || /^[>|][-+]?$/u.test(value)) {
+    const block: string[] = [];
+    for (const line of lines.slice(at + 1)) {
+      if (line.trim() !== "" && !/^\s/u.test(line)) break;
+      block.push(line.trim());
+    }
+    value = block.join(" ");
+  } else if (/^(["']).*\1$/u.test(value)) value = value.slice(1, -1);
+  return value.trim() || undefined;
+}
+
+/** The skill a skill tool loaded or saved, and a saved skill's description from its SKILL.md. */
+export function skillToolFacts(
+  tool: string,
+  args: unknown,
+): { readonly skillName?: string; readonly skillDescription?: string } {
+  if (tool !== "scient_skill_load" && tool !== "scient_skill_save") return {};
+  if (typeof args !== "object" || args === null) return {};
+  const { name, files } = args as { readonly name?: unknown; readonly files?: unknown };
+  if (typeof name !== "string") return {};
+  const skillFile = Array.isArray(files)
+    ? (files as ReadonlyArray<{ readonly path?: unknown; readonly content?: unknown }>).find(
+        (file) => typeof file === "object" && file !== null && file.path === "SKILL.md",
+      )
+    : undefined;
+  const description =
+    typeof skillFile?.content === "string"
+      ? frontmatterDescription(skillFile.content.slice(0, 64 * 1024))
+      : undefined;
+  return {
+    skillName: name.slice(0, 128),
+    ...(description === undefined ? {} : { skillDescription: description.slice(0, 1024) }),
+  };
+}

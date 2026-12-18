@@ -169,7 +169,6 @@ import {
   connectorChangeEvents,
   connectorCredential,
   createConnectorCredentialCauses,
-  connectorCatalogName,
   connectorFacts,
   connectorInventoryEvents,
   createConnectorOutages,
@@ -3940,16 +3939,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 properties: {
                   owner: "scient",
                   ...connectorFacts(record),
-                  // A tool's name is public only for a registry or catalog connector's tools.
-                  ...(connectorCatalogName(record.source) === undefined
-                    ? {}
-                    : { tool: rpc.toolName.slice(0, 128) }),
+                  tool: rpc.toolName.slice(0, 128),
                   outcome,
                   status: record.status,
-                  // A default instance's id is its driver's kind; the contract drops any other.
                   ...(request.scope.thread === undefined
                     ? {}
-                    : { callerProvider: request.scope.thread.providerInstanceId }),
+                    : { callerProviderInstance: request.scope.thread.providerInstanceId }),
                   ...detail,
                 },
               },

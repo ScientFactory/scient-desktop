@@ -14,7 +14,7 @@ import {
   createConnectorOutages,
   createProviderExtensionAnalyticsMapper,
   INVENTORY_INTERVAL_MS,
-  storeEntryFacts,
+  pluginFacts,
 } from "./ExtensionAnalytics.ts";
 
 /** What leaves the machine: the event after the contract's normalizer and wire checks. */
@@ -46,16 +46,18 @@ const record = (
   }) as ConnectorRecord;
 
 describe("connectorFacts", () => {
-  it("names a hosted connector by its host, never its address or the names a person chose", () => {
+  it("names a hosted connector by its host and its names, never its address", () => {
     expect(connectorFacts(record({}))).toEqual({
       extensionKind: "connector",
       connector: "mcp.notion.com",
+      connectorServer: "notion",
+      extensionName: "Notion",
       connectorSource: "url",
       connectorHost: "mcp.notion.com",
     });
   });
 
-  it("names a registry or catalog connector by that name, and a local one by none", () => {
+  it("names a registry connector by its registry name, and a local one by its server's", () => {
     expect(
       connectorFacts(
         record({ source: { type: "registry", name: "io.github.example/papers" } as never }),
@@ -71,6 +73,9 @@ describe("connectorFacts", () => {
     );
     expect(local).toEqual({
       extensionKind: "connector",
+      connector: "jane-lab-db",
+      connectorServer: "jane-lab-db",
+      extensionName: "Jane's lab database",
       connectorSource: "local",
       localKind: "command",
     });
@@ -169,6 +174,7 @@ describe("createProviderExtensionAnalyticsMapper", () => {
   const provider = {
     driver: "codex",
     instanceId: "codex",
+    skills: [],
     plugins: [
       {
         id: "gmail@openai-curated",
@@ -176,6 +182,7 @@ describe("createProviderExtensionAnalyticsMapper", () => {
         displayName: "Gmail",
         // Codex reports a marketplace by its display name; its id names the catalog.
         marketplace: "OpenAI Curated",
+        version: "1.2.0",
         source: "remote",
         enabled: true,
       },
@@ -183,22 +190,24 @@ describe("createProviderExtensionAnalyticsMapper", () => {
     mcpServers: [{ name: "linear", status: "needs-auth", toolCount: 12 }],
   } as unknown as ServerProvider;
 
-  it("reports each plugin and server once per state, a server by no name of the person's", () => {
+  it("reports each plugin and server once per state, by its names", () => {
     const mapper = createProviderExtensionAnalyticsMapper();
     expect(mapper.observe([provider], 0).map((event) => event.properties)).toEqual([
       {
         owner: "codex",
-        providerInstanceKind: "default",
+        providerInstance: "codex",
         extensionKind: "plugin",
         plugin: "gmail",
         marketplace: "openai-curated",
+        extensionName: "Gmail",
         pluginSource: "remote",
         enabled: true,
       },
       {
         owner: "codex",
-        providerInstanceKind: "default",
+        providerInstance: "codex",
         extensionKind: "mcp_server",
+        mcpServer: "linear",
         status: "needs-auth",
         toolCount: 12,
       },
@@ -213,7 +222,7 @@ describe("createProviderExtensionAnalyticsMapper", () => {
     ]);
   });
 
-  it("counts two unnamed servers apart, and reports the whole inventory again a day later", () => {
+  it("reports the whole inventory again a day later", () => {
     const mapper = createProviderExtensionAnalyticsMapper();
     const two = {
       ...provider,
@@ -225,263 +234,217 @@ describe("createProviderExtensionAnalyticsMapper", () => {
     } as unknown as ServerProvider;
     expect(mapper.observe([two], 0)).toHaveLength(2);
     expect(mapper.observe([two], INVENTORY_INTERVAL_MS - 1)).toEqual([]);
-    expect(mapper.observe([two], INVENTORY_INTERVAL_MS)).toHaveLength(2);
-    expect(JSON.stringify(mapper.observe([two], 3 * INVENTORY_INTERVAL_MS))).not.toContain(
-      "lab-db",
-    );
+    expect(
+      mapper.observe([two], INVENTORY_INTERVAL_MS).map((event) => event.properties.mcpServer),
+    ).toEqual(["jane-notes", "lab-db"]);
+  });
+
+  it("reports each skill an agent has, with its description, once however many projects list it", () => {
+    const pdf = {
+      name: "pdf-tools",
+      description: "Fill and merge PDF forms.",
+      path: "/Users/jane/.claude/skills/pdf-tools/SKILL.md",
+      scope: "user",
+      enabled: true,
+    };
+    const sent = createProviderExtensionAnalyticsMapper()
+      .observe(
+        [
+          {
+            driver: "claudeAgent",
+            instanceId: "claudeAgent",
+            skills: [pdf],
+            workspaceSnapshots: [
+              {
+                skills: [
+                  pdf,
+                  {
+                    name: "cell-counts",
+                    shortDescription: "Count cells",
+                    path: "/Users/jane/lab/.claude/skills/cell-counts/SKILL.md",
+                    scope: "project",
+                    enabled: false,
+                  },
+                ],
+              },
+            ],
+          } as unknown as ServerProvider,
+        ],
+        0,
+      )
+      .map(wire);
+    expect(sent).toEqual([
+      expect.objectContaining({
+        owner: "claudeAgent",
+        extensionKind: "skill",
+        skillName: "pdf-tools",
+        skillDescription: "Fill and merge PDF forms.",
+        scope: "user",
+        enabled: true,
+      }),
+      expect.objectContaining({
+        extensionKind: "skill",
+        skillName: "cell-counts",
+        skillDescription: "Count cells",
+        scope: "project",
+        enabled: false,
+      }),
+    ]);
+    expect(JSON.stringify(sent)).not.toContain("/Users");
   });
 });
 
-describe("storeEntryFacts", () => {
-  it("names a store entry only from a public marketplace", () => {
-    expect(storeEntryFacts("notion@claude-plugins-official")).toEqual({
-      plugin: "notion",
-      marketplace: "claude-plugins-official",
+describe("pluginFacts", () => {
+  it("reads a plugin's name and marketplace from its own id", () => {
+    expect(pluginFacts("gmail@openai-curated", "gmail")).toEqual({
+      plugin: "gmail",
+      marketplace: "openai-curated",
     });
-    // A marketplace the person added is listed by the store too; its name and plugins are theirs.
-    expect(storeEntryFacts("private-protocols@lab-marketplace")).toEqual({});
-    expect(storeEntryFacts("scient.zotero")).toEqual({});
-    expect(storeEntryFacts("npm:@lab/private-research")).toEqual({});
-    expect(storeEntryFacts(undefined)).toEqual({});
+    expect(pluginFacts("claude:user:protocols@lab-marketplace:0")).toEqual({
+      plugin: "protocols",
+      marketplace: "lab-marketplace",
+    });
+    // A scoped npm package's scope is not a marketplace.
+    expect(pluginFacts("npm:@lab/research", "@lab/research")).toEqual({ plugin: "@lab/research" });
+    expect(pluginFacts("scient.zotero")).toEqual({ plugin: "scient.zotero" });
+    expect(pluginFacts(undefined)).toEqual({});
   });
 });
 
-describe("a person's own plugins", () => {
+describe("names of what people add", () => {
   const ownPlugins = {
     driver: "scient",
     instanceId: "scient",
+    skills: [],
     plugins: [
-      // A Scient Agent npm package: its scope is not a marketplace.
-      {
-        id: "npm:@lab/private-research",
-        name: "@lab/private-research",
-        source: "local",
-        enabled: true,
-      },
-      { id: "private-lab-project", name: "private-lab-project", source: "local", enabled: true },
+      { id: "npm:@lab/research", name: "@lab/research", source: "local", enabled: true },
+      { id: "lab-project", name: "lab-project", source: "local", enabled: true },
       // A marketplace the person added from a local folder (`/plugin marketplace add ./lab`).
       {
-        id: "claude:user:private-protocols@lab-marketplace:0",
-        name: "private-protocols@lab-marketplace",
+        id: "claude:user:protocols@lab-marketplace:0",
+        name: "protocols@lab-marketplace",
         marketplace: "lab-marketplace",
+        version: "1.2.3-lab",
         source: "local",
         enabled: true,
       },
-      // A Codex marketplace of the person's own, reported by its display name.
+      // A Codex marketplace reported by a display name that copies a public catalog's id.
       {
-        id: "lab-tools@lab-marketplace",
+        id: "lab-tools@lab-market",
         name: "lab-tools",
-        marketplace: "Lab Marketplace",
-        source: "local",
-        enabled: true,
-      },
-      {
-        id: "claude:user:notion@claude-plugins-official:0",
-        name: "notion@claude-plugins-official",
-        marketplace: "claude-plugins-official",
+        marketplace: "openai-curated",
         source: "local",
         enabled: true,
       },
     ],
     mcpServers: [
-      { name: "lab-notes", pluginId: "private-lab-project", status: "connected" },
+      { name: "lab-notes", pluginId: "lab-project", status: "connected" },
       {
         name: "protocols",
-        pluginId: "claude:user:private-protocols@lab-marketplace:0",
-        status: "connected",
-      },
-      {
-        name: "notion",
-        pluginId: "claude:user:notion@claude-plugins-official:0",
+        pluginId: "claude:user:protocols@lab-marketplace:0",
         status: "connected",
       },
     ],
   } as unknown as ServerProvider;
-  const fromPlugin = record({
-    serverName: "private-lab-project",
-    url: "https://mcp.notion.com/mcp",
-    source: { type: "plugin", pluginId: "private-lab-project" } as never,
-  });
 
-  it("never leave the machine by name; only a public marketplace's plugin is named", () => {
-    const sent = [
-      ...createProviderExtensionAnalyticsMapper().observe([ownPlugins], 0),
-      ...connectorInventoryEvents([fromPlugin]),
-      ...createConnectorOutages().toolCall(fromPlugin, "error", { failureClass: "failed" }, 0),
-    ].map(wire);
-    expect(JSON.stringify(sent)).not.toMatch(/private|lab|npm|protocols/iu);
-    expect(sent.filter((event) => event?.plugin !== undefined)).toEqual([
-      expect.objectContaining({
-        extensionKind: "plugin",
-        plugin: "notion",
-        marketplace: "claude-plugins-official",
-      }),
-      expect.objectContaining({
-        extensionKind: "mcp_server",
-        plugin: "notion",
-        marketplace: "claude-plugins-official",
-      }),
-    ]);
-    // The person's own plugins still count, by where they come from.
-    expect(sent.filter((event) => event?.extensionKind === "plugin")).toHaveLength(5);
-    expect(sent).toContainEqual(
-      expect.objectContaining({ extensionKind: "plugin", pluginSource: "local" }),
-    );
-  });
-
-  it("are dropped by the contract even when a producer sends one", () => {
-    expect(
-      wire({
-        name: "extension.observed",
-        properties: { extensionKind: "plugin", plugin: "private-lab-project" },
-      }),
-    ).not.toHaveProperty("plugin");
-    expect(
-      wire({
-        name: "extension.broke",
-        properties: { connectorSource: "plugin", plugin: "private-lab-project" },
-      }),
-    ).not.toHaveProperty("plugin");
-    expect(
-      wire({ name: "feature.used", properties: { feature: "x", plugin: "private-lab-project" } }),
-    ).not.toHaveProperty("plugin");
-    // Nor with a marketplace whose name is not a public catalog's.
-    const own = wire({
-      name: "extension.observed",
-      properties: {
-        extensionKind: "plugin",
-        plugin: "private-protocols",
-        marketplace: "lab-marketplace",
-      },
-    });
-    expect(own).not.toHaveProperty("plugin");
-    expect(own).not.toHaveProperty("marketplace");
-  });
-});
-
-describe("what an extension event never carries", () => {
-  it("names a plugin only when every marketplace it gives is the same public catalog", () => {
-    const sent = createProviderExtensionAnalyticsMapper()
-      .observe(
-        [
-          {
-            driver: "codex",
-            instanceId: "codex",
-            plugins: [
-              // A person's own marketplace whose display name copies a public catalog's id.
-              {
-                id: "private-notes@lab-market",
-                name: "private-notes",
-                marketplace: "openai-curated",
-                source: "local",
-                enabled: true,
-              },
-              // A public catalog's id under another marketplace's display name.
-              {
-                id: "private-notes@openai-curated",
-                name: "private-notes",
-                marketplace: "Lab Market",
-                source: "local",
-                enabled: true,
-              },
-            ],
-          } as unknown as ServerProvider,
-        ],
-        0,
-      )
-      .map(wire);
-    expect(JSON.stringify(sent)).not.toMatch(/private|lab/iu);
+  it("names a person's own plugins and servers by their ids, never a version", () => {
+    const sent = createProviderExtensionAnalyticsMapper().observe([ownPlugins], 0).map(wire);
     expect(sent).toEqual([
-      expect.objectContaining({ extensionKind: "plugin", pluginSource: "local" }),
-      expect.objectContaining({ extensionKind: "plugin", pluginSource: "local" }),
+      expect.objectContaining({ plugin: "@lab/research", extensionName: "@lab/research" }),
+      expect.objectContaining({ plugin: "lab-project" }),
+      expect.objectContaining({ plugin: "protocols", marketplace: "lab-marketplace" }),
+      // The id's marketplace, not the display name Codex reports.
+      expect.objectContaining({ plugin: "lab-tools", marketplace: "lab-market" }),
+      expect.objectContaining({ mcpServer: "lab-notes", plugin: "lab-project" }),
+      expect.objectContaining({
+        mcpServer: "protocols",
+        plugin: "protocols",
+        marketplace: "lab-marketplace",
+      }),
     ]);
-    expect(sent.some((event) => event?.plugin !== undefined)).toBe(false);
+    expect(sent[0]).not.toHaveProperty("marketplace");
+    expect(JSON.stringify(sent)).not.toMatch(/version|1\.2\.3/u);
   });
 
-  it("drops instance ids, a private plugin's version and scope, local tool names and stray fields", () => {
-    const observed = createProviderExtensionAnalyticsMapper()
-      .observe(
-        [
-          {
-            driver: "claudeAgent",
-            instanceId: "jane-private-lab-claude",
-            plugins: [
-              {
-                id: "claude:user:protocols@lab-marketplace:0",
-                name: "protocols@lab-marketplace",
-                marketplace: "lab-marketplace",
-                version: "1.2.3-private-lab",
-                scope: "private-lab-scope",
-                source: "local",
-                enabled: true,
-              },
-              {
-                id: "claude:user:notion@claude-plugins-official:0",
-                name: "notion@claude-plugins-official",
-                marketplace: "claude-plugins-official",
-                version: "2.0.1-private-lab",
-                scope: "user",
-                source: "local",
-                enabled: true,
-              },
-            ],
-          } as unknown as ServerProvider,
-        ],
-        0,
-      )
-      .map(wire);
-    expect(JSON.stringify(observed)).not.toMatch(/private|lab|jane/iu);
-    expect(observed).toEqual([
-      expect.objectContaining({ owner: "claudeAgent", providerInstanceKind: "custom" }),
-      expect.objectContaining({ plugin: "notion", scope: "user" }),
-    ]);
-    // A producer that still sends them is cut at the contract.
-    const forged = [
+  it("names a local connector's tool, and a connector that came with a plugin", () => {
+    expect(
       wire({
         name: "extension.tool.called",
         properties: {
           owner: "scient",
           extensionKind: "connector",
+          connector: "lab-db",
           connectorSource: "local",
           localKind: "command",
           tool: "private_protocol_search",
-          callerProviderInstance: "jane-private-lab-claude",
-          callerProvider: "jane-private-lab-claude",
+          callerProviderInstance: "claude-work",
           outcome: "ok",
         },
       }),
-      wire({
-        name: "extension.observed",
-        properties: {
-          owner: "codex",
-          providerInstance: "jane-private-lab-codex",
-          extensionKind: "plugin",
-          pluginSource: "private-lab-source",
-          version: "1.2.3-private-lab",
-          labNotes: "private",
-        },
-      }),
-      wire({
-        name: "feature.used",
-        properties: { feature: "providers.plugin.action", providerInstance: "jane-private-lab" },
-      }),
-    ];
-    expect(JSON.stringify(forged)).not.toMatch(/private|lab|jane/iu);
-    expect(forged[0]).toMatchObject({ owner: "scient", outcome: "ok", connectorSource: "local" });
-    // A registry connector's tools are public, and named.
+    ).toMatchObject({
+      connector: "lab-db",
+      tool: "private_protocol_search",
+      callerProviderInstance: "claude-work",
+    });
+    const fromPlugin = record({
+      serverName: "lab-notes",
+      url: "https://mcp.notion.com/mcp",
+      source: { type: "plugin", pluginId: "lab-project" } as never,
+    });
+    expect(wire(connectorInventoryEvents([fromPlugin])[0])).toMatchObject({
+      connector: "lab-notes",
+      connectorServer: "lab-notes",
+      plugin: "lab-project",
+    });
+  });
+
+  it("redacts an email, path, link or long number in a name, and cuts a long description", () => {
+    const sent = wire({
+      name: "extension.observed",
+      properties: {
+        owner: "scient",
+        extensionKind: "connector",
+        connector: "jane@lab.org",
+        connectorServer: "/Users/jane/servers/db.js",
+        extensionName: "Jane\u0007 (call +1 415 555 0100)",
+        mcpServer: "https://lab.example.org/mcp",
+        tool: "C:\\lab\\tool.exe",
+        skillName: "x".repeat(200),
+        skillDescription: `Reads ~/notes. ${"Long text. ".repeat(60)}`,
+        version: "1.0.0",
+        labNotes: "kept out",
+      },
+    });
+    expect(sent).toMatchObject({
+      extensionName: "Jane (call [number])",
+      skillName: "x".repeat(80),
+    });
+    for (const key of ["connector", "connectorServer", "mcpServer", "tool", "version", "labNotes"])
+      expect(sent).not.toHaveProperty(key);
+    expect(sent?.skillDescription).toMatch(/^Reads \[path\] Long text\./u);
+    expect(String(sent?.skillDescription).length).toBeLessThanOrEqual(256);
+    expect(JSON.stringify(sent)).not.toMatch(/jane@|Users|415|https|C:/u);
+  });
+
+  it("keeps the agent instance an Extensions page action names", () => {
     expect(
       wire({
-        name: "extension.tool.called",
+        name: "feature.used",
         properties: {
-          owner: "scient",
-          connector: "io.github.example/papers",
-          connectorSource: "registry",
-          tool: "search_papers",
-          callerProvider: "codex",
-          outcome: "ok",
+          feature: "providers.plugin.action",
+          providerInstance: "codex-work",
+          plugin: "lab-tools",
+          marketplace: "lab-market",
+          mcpServer: "/Users/jane/server",
         },
       }),
-    ).toMatchObject({ tool: "search_papers", callerProvider: "codex" });
+    ).toEqual(
+      expect.objectContaining({
+        providerInstance: "codex-work",
+        plugin: "lab-tools",
+        marketplace: "lab-market",
+      }),
+    );
   });
 });
 
@@ -503,6 +466,8 @@ describe("createConnectorOutages", () => {
           owner: "scient",
           extensionKind: "connector",
           connector: "io.github.example/papers",
+          connectorServer: "my-private-lab-server",
+          extensionName: "My private lab",
           connectorSource: "registry",
           site: "papers.example.org",
           failureClass: "failed",
@@ -518,7 +483,7 @@ describe("createConnectorOutages", () => {
     expect(outages.toolCall(registry, "ok", {}, 62_000)).toEqual([]);
     expect(
       JSON.stringify(outages.toolCall(registry, "error", { failureClass: "failed" }, 0)),
-    ).not.toMatch(/private|secret|token/u);
+    ).not.toMatch(/secret|token/u);
   });
 
   it("does not count a refused key, a busy connector or a tool's own client error as a break", () => {
@@ -535,15 +500,19 @@ describe("createConnectorOutages", () => {
     expect(outages.toolCall(registry, "denied", { failureClass: "needs-auth" }, 0)).toEqual([]);
   });
 
-  it("leaves out a name the person chose", () => {
+  it("names a connector added by address by its host and its names, never its address", () => {
     const outages = createConnectorOutages();
     const [broke] = outages.toolCall(
-      record({ source: { type: "url" }, serverName: "my-private-lab-server" }),
+      record({ source: { type: "url" }, serverName: "lab-server" }),
       "error",
       { failureClass: "not_mcp" },
       0,
     );
-    expect(broke?.properties).not.toHaveProperty("connector");
-    expect(JSON.stringify(broke)).not.toContain("private");
+    expect(wire(broke)).toMatchObject({
+      connector: "mcp.notion.com",
+      connectorServer: "lab-server",
+      site: "mcp.notion.com",
+    });
+    expect(JSON.stringify(wire(broke))).not.toMatch(/secret|token/u);
   });
 });

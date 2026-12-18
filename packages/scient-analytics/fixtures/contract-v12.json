@@ -5023,6 +5023,7 @@
         "owner": "scient",
         "extensionKind": "connector",
         "connectorSource": "unknown",
+        "connector": "My private lab server",
         "failureClass": "unknown",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
@@ -5047,7 +5048,7 @@
       }
     },
     {
-      "case": "extension.observed:chosen-names",
+      "case": "extension.observed:added-names",
       "name": "extension.observed",
       "privacyLevel": "product",
       "consentLevel": "product",
@@ -5055,58 +5056,64 @@
         "owner": "scient",
         "extensionKind": "connector",
         "connectorSource": "local",
+        "connector": "Lab server for [email]",
+        "extensionName": "Lab database",
+        "connectorServer": "lab-db",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
       }
     },
     {
-      "case": "extension.observed:public-marketplace-plugin",
+      "case": "extension.observed:marketplace-plugin",
       "name": "extension.observed",
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
         "owner": "codex",
-        "providerInstanceKind": "default",
         "extensionKind": "plugin",
         "pluginSource": "remote",
+        "scope": "user",
         "enabled": true,
+        "extensionName": "Linear",
         "plugin": "linear",
         "marketplace": "openai-curated",
-        "version": "1.2.0",
-        "scope": "user",
+        "providerInstance": "codex",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
       }
     },
     {
-      "case": "extension.observed:own-marketplace-plugin",
+      "case": "extension.observed:own-plugin",
       "name": "extension.observed",
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
         "owner": "claudeAgent",
-        "providerInstanceKind": "custom",
         "extensionKind": "plugin",
         "enabled": true,
+        "plugin": "protocols",
+        "marketplace": "lab-marketplace",
+        "providerInstance": "claude-work",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
       }
     },
     {
-      "case": "extension.observed:public-plugin-private-version",
+      "case": "extension.observed:skill",
       "name": "extension.observed",
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
         "owner": "claudeAgent",
-        "providerInstanceKind": "default",
-        "extensionKind": "plugin",
-        "pluginSource": "local",
-        "plugin": "notion",
-        "marketplace": "claude-plugins-official",
+        "extensionKind": "skill",
+        "scope": "project",
+        "enabled": true,
+        "providerInstance": "claudeAgent",
+        "skillName": "cell-counts",
+        "skillDescription": "Count cells in microscopy images; ask [email] More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. More detail. Mo",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -5124,6 +5131,25 @@
         "localKind": "command",
         "status": "connected",
         "outcome": "ok",
+        "connector": "lab-db",
+        "callerProviderInstance": "claude-work",
+        "tool": "protocol_search",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.tool.called:hostile-names",
+      "name": "extension.tool.called",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "local",
+        "outcome": "ok",
+        "extensionName": "Lab line [number]",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -5136,7 +5162,6 @@
       "consentLevel": "product",
       "properties": {
         "owner": "scient",
-        "callerProvider": "codex",
         "extensionKind": "connector",
         "connectorSource": "registry",
         "status": "connected",
@@ -5144,6 +5169,7 @@
         "failureClass": "http",
         "httpStatus": 503,
         "connector": "io.github.example/papers",
+        "callerProviderInstance": "codex",
         "tool": "search_papers",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
@@ -5175,7 +5201,11 @@
       "properties": {
         "feature": "providers.plugin.action",
         "surface": "desktop",
+        "connector": "my lab db",
         "connectorHost": "local",
+        "extensionName": "Lab notes",
+        "mcpServer": "lab-notes",
+        "providerInstance": "codex-work",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -5408,6 +5438,22 @@
         "failureReason": "unknown",
         "failureType": "unknown",
         "runtimeSource": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "mcp.tool.invoked:skill-save",
+      "name": "mcp.tool.invoked",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "tool": "scient_skill_save",
+        "callerProvider": "codex",
+        "outcome": "ok",
+        "skillName": "cell-counts",
+        "skillDescription": "Count cells in microscopy images. Files in [path]",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

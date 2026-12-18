@@ -1,10 +1,9 @@
 /**
  * Which extensions people have, sign in to and use: Scient's connectors and each agent's own
- * plugins and MCP servers. Extensions are named only by a public identity (a catalog or registry
- * name, a service's host, a public marketplace's plugin), never an address, path, key or account.
+ * plugins, MCP servers and skills, by the names they have, which shows what people need. The
+ * analytics contract guards every name; never an address, path, key or account is sent.
  */
 import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
-import { isPublicPluginMarketplace } from "@scientfactory/analytics";
 import * as Effect from "effect/Effect";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
@@ -22,13 +21,15 @@ export interface ExtensionEvent {
 }
 
 const MAX_LABEL = 128;
+/** A skill's description, before the contract cuts it to what it sends. */
+const MAX_DESCRIPTION = 1024;
 const MAX_OBSERVED_PER_RUN = 500;
 /** How often the inventory (`extension.observed`) reports again on a server that keeps running. */
 export const INVENTORY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-const label = (value: string | undefined): string | undefined => {
+const label = (value: string | undefined, max = MAX_LABEL): string | undefined => {
   const trimmed = value?.trim();
-  return trimmed ? trimmed.slice(0, MAX_LABEL) : undefined;
+  return trimmed ? trimmed.slice(0, max) : undefined;
 };
 
 /** The host of an address, lower-cased; undefined for anything that is not http(s). */
@@ -47,71 +48,49 @@ export function extensionHost(address: string | undefined): string | undefined {
 /** A `name@marketplace` id's two parts; nothing for a path, a scoped package or a prefixed id. */
 function splitEntryId(
   value: string | undefined,
-): { name: string; marketplace: string } | undefined {
+): { plugin: string; marketplace: string } | undefined {
   if (value === undefined || value.includes("/") || value.includes(":")) return undefined;
   const at = value.lastIndexOf("@");
   return at <= 0 || at === value.length - 1
     ? undefined
-    : { name: value.slice(0, at), marketplace: value.slice(at + 1) };
+    : { plugin: value.slice(0, at), marketplace: value.slice(at + 1) };
 }
 
-/**
- * A store entry, named only when its `name@marketplace` id names a public marketplace. A store also
- * lists the marketplaces a person added, whose names and plugins are theirs.
- */
-export function storeEntryFacts(entryId: string | undefined): Readonly<Record<string, string>> {
-  const entry = splitEntryId(label(entryId));
-  const plugin = label(entry?.name);
-  return entry === undefined ||
-    plugin === undefined ||
-    !isPublicPluginMarketplace(entry.marketplace)
-    ? {}
-    : { plugin, marketplace: entry.marketplace };
-}
-
-/** A marketplace display name as the id it would have: lower case, words joined by dashes. */
-const asMarketplaceId = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/gu, "-")
-    .replace(/^-|-$/gu, "");
+/** Parts of a prefixed id (`claude:user:x@shop:0`, `npm:@lab/x`) that are not its name. */
+const ID_PREFIXES: ReadonlySet<string> = new Set([
+  "claude",
+  "npm",
+  "user",
+  "project",
+  "local",
+  "managed",
+]);
 
 /**
- * An agent's plugin, named only when every marketplace it gives (its `name@marketplace` id and
- * name, and the marketplace it reports, which Codex gives as a display name) is the same public
- * catalog. Any disagreement, or no public catalog, leaves it unnamed, counted by its source.
+ * A plugin by its own id: the `name@marketplace` in the first id that has one (an agent may
+ * prefix it, as Claude's `claude:user:x@shop:0`), else the first id's name with no marketplace.
  */
-function marketplacePluginFacts(
-  plugin: Pick<ServerProviderPlugin, "id" | "name" | "marketplace"> | undefined,
+export function pluginFacts(
+  ...ids: ReadonlyArray<string | undefined>
 ): Readonly<Record<string, string>> {
-  if (plugin === undefined) return {};
-  const reported = label(plugin.marketplace);
-  const signals = [
-    splitEntryId(plugin.id)?.marketplace,
-    splitEntryId(plugin.name)?.marketplace,
-    reported === undefined ? undefined : asMarketplaceId(reported),
-  ].filter((signal) => signal !== undefined);
-  const marketplace = signals[0];
-  if (
-    marketplace === undefined ||
-    !isPublicPluginMarketplace(marketplace) ||
-    signals.some((signal) => signal !== marketplace)
-  )
-    return {};
-  const suffix = `@${marketplace}`;
-  const named = label(
-    plugin.name.endsWith(suffix) ? plugin.name.slice(0, -suffix.length) : plugin.name,
-  );
-  return named === undefined || named.includes("/") || named.includes("@")
-    ? {}
-    : { plugin: named, marketplace };
+  for (const id of ids) {
+    for (const part of (label(id) ?? "").split(":").reverse()) {
+      const entry = splitEntryId(part);
+      if (entry !== undefined) return entry;
+    }
+  }
+  const parts = (label(ids[0]) ?? "")
+    .split(":")
+    .filter((part) => part !== "" && !/^\d+$/u.test(part) && !ID_PREFIXES.has(part));
+  const plugin = parts.at(-1);
+  return plugin === undefined ? {} : { plugin };
 }
 
 const defined = (facts: Record<string, string | number | boolean | undefined>): Facts =>
   Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined)) as Facts;
 
-/** A connector's registry or catalog name, the one name it has that no person chose. */
-export function connectorCatalogName(source: ConnectorRecord["source"]): string | undefined {
+/** A connector's registry or catalog name, which no person chose. */
+function connectorCatalogName(source: ConnectorRecord["source"]): string | undefined {
   return source.type === "registry" || source.type === "catalog"
     ? source.name
     : source.type === "local"
@@ -119,19 +98,38 @@ export function connectorCatalogName(source: ConnectorRecord["source"]): string 
       : undefined;
 }
 
+type ConnectorNames = Pick<
+  ConnectorRecord,
+  "serverName" | "displayName" | "url" | "source" | "local"
+>;
+
 /**
- * A Scient connector's public identity: its registry or catalog name, or for a hosted one added by
- * address, its service's host. The server and display names a person chose never leave.
+ * A Scient connector's names: its registry or catalog name, else the host of a hosted service
+ * added by address, else its server's name; its server and display names; and the plugin it
+ * came with.
  */
-export function connectorFacts(record: Pick<ConnectorRecord, "url" | "source" | "local">): Facts {
+function connectorNames(record: ConnectorNames): Facts {
   const { source } = record;
   const host = record.local === undefined ? extensionHost(record.url) : undefined;
   return defined({
+    connector: label(
+      connectorCatalogName(source) ??
+        (source.type === "url" ? host : undefined) ??
+        record.serverName,
+    ),
+    connectorServer: label(record.serverName),
+    extensionName: label(record.displayName),
+    ...(source.type === "plugin" ? pluginFacts(source.pluginId) : {}),
+  });
+}
+
+export function connectorFacts(record: ConnectorNames): Facts {
+  const host = record.local === undefined ? extensionHost(record.url) : undefined;
+  return defined({
     extensionKind: "connector",
-    connector: label(connectorCatalogName(source) ?? (source.type === "url" ? host : undefined)),
-    connectorSource: source.type,
+    ...connectorNames(record),
+    connectorSource: record.source.type,
     connectorHost: host,
-    // A Scient plugin's id comes from its own manifest, which anyone can write, so it is not sent.
     localKind: record.local?.kind,
   });
 }
@@ -203,13 +201,7 @@ export function connectorChangeEvents(
 export function connectorCredential(
   record: Pick<ConnectorRecord, "connectorId" | "url" | "source" | "local">,
 ): Credential {
-  const { source } = record;
-  const owner =
-    source.type === "registry" || source.type === "catalog"
-      ? source.name
-      : source.type === "local"
-        ? source.registry?.name
-        : undefined;
+  const owner = connectorCatalogName(record.source);
   const site = record.local === undefined ? extensionHost(record.url) : undefined;
   return {
     kind: "connector",
@@ -325,18 +317,13 @@ export function createConnectorCredentialCauses() {
 const UNREACHABLE_CLASSES: ReadonlySet<string> = new Set(["failed", "not_mcp"]);
 const MAX_BROKEN_CONNECTORS = 500;
 
-/**
- * A connector's public identity for its outage events: its registry or catalog name, or the plugin
- * it came from, and a hosted service's host. A name the person chose is left out.
- */
-function connectorPublicFacts(record: Pick<ConnectorRecord, "url" | "source" | "local">): Facts {
-  const { source } = record;
-  const connector = connectorCatalogName(source);
+/** A connector's names for its outage events, with its hosted service's host as its site. */
+function connectorOutageFacts(record: ConnectorNames): Facts {
   return defined({
     owner: "scient",
     extensionKind: "connector",
-    connector: label(connector),
-    connectorSource: source.type,
+    ...connectorNames(record),
+    connectorSource: record.source.type,
     site: record.local === undefined ? extensionHost(record.url) : undefined,
     localKind: record.local?.kind,
   });
@@ -352,7 +339,7 @@ export function createConnectorOutages() {
   return {
     clear: () => broken.clear(),
     toolCall(
-      record: Pick<ConnectorRecord, "connectorId" | "url" | "source" | "local">,
+      record: ConnectorNames & Pick<ConnectorRecord, "connectorId">,
       outcome: "ok" | "error" | "denied",
       detail: { readonly failureClass?: string; readonly httpStatus?: number },
       now: number,
@@ -365,7 +352,7 @@ export function createConnectorOutages() {
           {
             name: "extension.restored",
             properties: {
-              ...connectorPublicFacts(record),
+              ...connectorOutageFacts(record),
               sinceBrokeMs: Math.max(0, now - open.since),
               failedCalls: open.failedCalls,
             },
@@ -387,7 +374,7 @@ export function createConnectorOutages() {
         {
           name: "extension.broke",
           properties: defined({
-            ...connectorPublicFacts(record),
+            ...connectorOutageFacts(record),
             failureClass: detail.failureClass,
             httpStatus: detail.httpStatus,
           }),
@@ -397,8 +384,12 @@ export function createConnectorOutages() {
   };
 }
 
+/** A skill's description as its agent reports it, the longer one first. */
+const skillDescription = (skill: ServerProvider["skills"][number]) =>
+  label(skill.description ?? skill.shortDescription, MAX_DESCRIPTION);
+
 /**
- * Each agent's own plugins and MCP servers, as the agent reports them: once per run for each
+ * Each agent's own plugins, MCP servers and skills, as the agent reports them: once a day for each
  * state, so a server that becomes signed in reports again.
  */
 export function createProviderExtensionAnalyticsMapper() {
@@ -424,50 +415,58 @@ export function createProviderExtensionAnalyticsMapper() {
         events.push({ name: "extension.observed", properties });
       };
       for (const provider of snapshot) {
-        // An instance's id can be a name the person chose, so only whether it is the default.
-        const owner = {
-          owner: provider.driver,
-          providerInstanceKind:
-            String(provider.instanceId) === String(provider.driver) ? "default" : "custom",
-        };
-        const plugins = [
+        const owner = { owner: provider.driver, providerInstance: provider.instanceId };
+        const workspaces = provider.workspaceSnapshots ?? [];
+        const plugins: ReadonlyArray<ServerProviderPlugin> = [
           ...(provider.plugins ?? []),
-          ...(provider.workspaceSnapshots ?? []).flatMap((workspace) => workspace.plugins ?? []),
+          ...workspaces.flatMap((workspace) => workspace.plugins ?? []),
         ];
         const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
         for (const plugin of plugins) {
-          const listed = marketplacePluginFacts(plugin);
-          // A public plugin is named as its marketplace lists it, with its version and scope; a
-          // person's own plugin carries none of the three.
-          const named = listed.plugin !== undefined;
           add(
             defined({
               ...owner,
               extensionKind: "plugin",
-              ...listed,
-              version: named ? label(plugin.version) : undefined,
+              ...pluginFacts(plugin.id, plugin.name),
+              extensionName: label(plugin.displayName ?? plugin.name),
               pluginSource: plugin.source,
-              scope: named ? label(plugin.scope) : undefined,
+              scope: label(plugin.scope),
               enabled: plugin.enabled,
               apps: plugin.apps?.length,
             }),
             plugin.id,
           );
         }
-        // An agent's own MCP server is named by the person's settings, so only a plugin's is named.
         for (const server of provider.mcpServers ?? []) {
+          const plugin = server.pluginId === undefined ? undefined : byId.get(server.pluginId);
           add(
             defined({
               ...owner,
               extensionKind: "mcp_server",
-              ...marketplacePluginFacts(
-                server.pluginId === undefined ? undefined : byId.get(server.pluginId),
-              ),
+              mcpServer: label(server.name),
+              ...(plugin === undefined
+                ? pluginFacts(server.pluginId)
+                : pluginFacts(plugin.id, plugin.name)),
               status: server.status,
               scope: label(server.scope),
               toolCount: server.toolCount,
             }),
             server.name,
+          );
+        }
+        for (const skill of [
+          ...provider.skills,
+          ...workspaces.flatMap((workspace) => workspace.skills),
+        ]) {
+          add(
+            defined({
+              ...owner,
+              extensionKind: "skill",
+              skillName: label(skill.name),
+              skillDescription: skillDescription(skill),
+              scope: label(skill.scope),
+              enabled: skill.enabled,
+            }),
           );
         }
       }

@@ -91,6 +91,7 @@ import {
   refusedDelegateTarget,
   scientMcpAnalyticsInput,
   scientToolOutcome,
+  skillToolFacts,
   ToolFailureNote,
   type ToolFailureFacts,
   unresultedToolFailure,
@@ -1681,7 +1682,11 @@ const withToolAnalytics =
               : {}),
             durationMs,
           })) {
-            yield* analytics.value.record("mcp.tool.invoked", properties);
+            // SCIENT-FORK: a skill tool names the skill it loaded or saved.
+            yield* analytics.value.record("mcp.tool.invoked", {
+              ...properties,
+              ...skillToolFacts(tool, args),
+            });
           }
         },
         (effect, _tool, _args, _result, _durationMs, _failure) => effect.pipe(Effect.ignoreCause),

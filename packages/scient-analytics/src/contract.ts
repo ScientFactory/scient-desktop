@@ -911,6 +911,53 @@ function shortLabel(value: unknown, maxLength = 64): string | undefined {
   return label === "" || isPrivateLooking(label) ? undefined : label;
 }
 
+/** How long a name (of a connector, server, plugin, tool or skill) and a skill's description may be. */
+const MAX_NAME_LENGTH = 80;
+const MAX_DESCRIPTION_LENGTH = 256;
+const CONTROL_CHARACTERS = /[\p{Cc}\p{Cf}]/gu;
+const REDACTIONS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/[^\s@]+@[^\s@]+\.[^\s@]+/gu, "[email]"],
+  [/\b[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*|\bwww\.\S+|\b(?:mailto|file|data):\S+/giu, "[url]"],
+  [
+    /(?<!\S)(?:~|\.{1,2})?[\\/]\S+|(?<![A-Za-z0-9])[A-Za-z]:[\\/]\S*|\S*[\\/](?:Users|home)[\\/]\S*/gu,
+    "[path]",
+  ],
+  [/\+?\d(?:[\s().-]{0,3}\d){6,}/gu, "[number]"],
+];
+
+/**
+ * A name or description someone wrote, as it may leave: control characters stripped, an email,
+ * link, file path or long number (a phone or ID) replaced by a marker, then cut to `maxLength`.
+ * Nothing is sent when no text is left but markers.
+ */
+function guardedText(value: unknown, maxLength = MAX_NAME_LENGTH): string | undefined {
+  if (typeof value !== "string") return undefined;
+  let text = value.slice(0, 4096).replace(CONTROL_CHARACTERS, " ");
+  for (const [pattern, marker] of REDACTIONS) text = text.replace(pattern, marker);
+  text = text.replace(/\s+/gu, " ").trim();
+  if (text.replace(/\[(?:email|url|path|number)\]/gu, "").trim() === "") return undefined;
+  let cut = "";
+  for (const character of text) {
+    if (cut.length + character.length > maxLength) break;
+    cut += character;
+  }
+  return cut.trimEnd();
+}
+
+/** Reads each key as guarded text, sending only those with text left. */
+function guardedNames(
+  input: Readonly<Record<string, unknown>>,
+  keys: ReadonlyArray<string>,
+  maxLength = MAX_NAME_LENGTH,
+): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const key of keys) {
+    const value = guardedText(property(input, key), maxLength);
+    if (value !== undefined) names[key] = value;
+  }
+  return names;
+}
+
 function normalizedBoolean(value: unknown): boolean {
   return value === true;
 }
@@ -1571,20 +1618,16 @@ const CONNECTOR_SOURCES = ["registry", "catalog", "url", "plugin", "local"];
 const CONNECTOR_OUTAGE_CLASSES = ["failed", "lost", "not_mcp", "http"];
 
 /**
- * A connector that stopped answering agents' calls, or answers again: its public registry or
- * catalog name and its service's host only, never a name the person chose.
+ * A connector that stopped answering agents' calls, or answers again: its names (guarded) and its
+ * service's host.
  */
 function connectorOutageProperties(name: string, input: Readonly<Record<string, unknown>>) {
   closedEvent(input);
-  const connector = property(input, "connector");
   return {
     owner: "scient",
     extensionKind: "connector",
     connectorSource: closedCategory(property(input, "connectorSource"), CONNECTOR_SOURCES),
-    ...(typeof connector === "string" && CONNECTOR_NAME_PATTERN.test(connector)
-      ? { connector }
-      : {}),
-    ...marketplacePlugin(input),
+    ...extensionIdentity(input),
     ...siteProperty(input),
     ...optionalProperties(input, { localKind: "identifier" }),
     ...(name === "extension.broke"
@@ -2115,32 +2158,49 @@ function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string
   return site === undefined ? {} : { site };
 }
 
+/** Names of what people add: connectors, their servers, plugins and their marketplaces. */
+const EXTENSION_NAME_KEYS = [
+  "extensionName",
+  "connectorServer",
+  "mcpServer",
+  "plugin",
+  "marketplace",
+];
+
 /**
- * An extension as the wire names it: a registry or catalog name, or a hosted service's public host.
- * Names a person chose (a server's, a display name, an agent's MCP server) are dropped.
+ * An extension as the wire names it: a registry or catalog name whole, any other name guarded
+ * (`guardedText`), and a hosted service's public host.
  */
 function extensionIdentity(input: Readonly<Record<string, unknown>>): Record<string, string> {
-  for (const key of ["extensionName", "connectorServer", "mcpServer"]) property(input, key);
   const connector = property(input, "connector");
   const connectorHost = publicHost(property(input, "connectorHost"));
-  const asHost = publicHost(connector);
   const named =
     typeof connector === "string" && CONNECTOR_NAME_PATTERN.test(connector)
       ? connector
-      : asHost !== undefined && asHost.includes(".")
-        ? asHost
-        : undefined;
+      : guardedText(connector);
   return {
     ...(named === undefined ? {} : { connector: named }),
     ...(connectorHost === undefined ? {} : { connectorHost }),
-    ...marketplacePlugin(input),
+    ...guardedNames(input, EXTENSION_NAME_KEYS),
   };
 }
 
 const EXTENSION_OWNERS: ReadonlyArray<string> = READINESS_PROVIDERS;
-const EXTENSION_KINDS = ["connector", "plugin", "mcp_server"];
+const EXTENSION_KINDS = ["connector", "plugin", "mcp_server", "skill"];
 const PLUGIN_SOURCES = ["local", "remote", "unknown"];
-const EXTENSION_SCOPES = ["user", "project", "local", "managed", "workspace", "global", "system"];
+const EXTENSION_SCOPES = [
+  "user",
+  "project",
+  "local",
+  "managed",
+  "workspace",
+  "global",
+  "system",
+  "app",
+  "repo",
+  "admin",
+  "plugin",
+];
 const EXTENSION_STATUSES = [
   "connected",
   "needs-auth",
@@ -2209,29 +2269,16 @@ const SIGN_IN_END_REASONS = [
   "service_consent_required",
   "service_interaction_required",
 ];
-/** A release number only: a pre-release or build label can carry any text its author chose. */
-const PLUGIN_VERSION_PATTERN = /^\d{1,6}(?:\.\d{1,6}){0,3}$/u;
-
 /**
- * An extension event, every field closed: owner driver, default or custom instance, public
- * identity, closed states, codes and counts. A plugin's version and scope come only with a public
- * plugin's name, a tool's name only with a catalog connector's; anything else is dropped.
+ * An extension event: owner driver, the extension's guarded names (and a skill's description),
+ * closed states, codes and counts. Anything else, a plugin's version among them, is dropped.
  */
 function extensionProperties(
   input: Readonly<Record<string, unknown>>,
 ): NormalizedEvent["properties"] {
   closedEvent(input);
-  const identity = extensionIdentity(input);
-  const publicPlugin = identity.plugin !== undefined;
-  const version = property(input, "version");
-  const tool = property(input, "tool");
-  const catalogConnector =
-    identity.connector !== undefined && CONNECTOR_NAME_PATTERN.test(identity.connector);
   return {
     owner: closedCategory(property(input, "owner"), EXTENSION_OWNERS),
-    ...optionalClosed(input, "providerInstanceKind", ["default", "custom"]),
-    // A default instance's id is its driver's kind; a custom instance's is its own name.
-    ...optionalClosed(input, "callerProvider", EXTENSION_OWNERS),
     ...optionalClosed(input, "extensionKind", EXTENSION_KINDS),
     ...optionalClosed(input, "connectorSource", CONNECTOR_SOURCES),
     ...optionalClosed(input, "localKind", LOCAL_CONNECTOR_KINDS),
@@ -2243,55 +2290,14 @@ function extensionProperties(
     ...optionalClosed(input, "outcome", EXTENSION_OUTCOMES),
     ...optionalClosed(input, "failureClass", EXTENSION_FAILURE_CLASSES),
     ...optionalClosed(input, "reason", SIGN_IN_END_REASONS),
+    ...optionalClosed(input, "scope", EXTENSION_SCOPES),
     ...optionalProperties(input, { enabled: "boolean", apps: "count", toolCount: "count" }),
     ...httpStatusProperty(input),
-    ...identity,
-    ...(publicPlugin && typeof version === "string" && PLUGIN_VERSION_PATTERN.test(version)
-      ? { version }
-      : {}),
-    ...(property(input, "extensionKind") !== "plugin" || publicPlugin
-      ? optionalClosed(input, "scope", EXTENSION_SCOPES)
-      : {}),
-    ...(catalogConnector && isIdentifier(tool) ? { tool } : {}),
+    ...extensionIdentity(input),
+    ...guardedNames(input, ["providerInstance", "callerProviderInstance", "tool", "skillName"]),
+    ...guardedNames(input, ["skillDescription"], MAX_DESCRIPTION_LENGTH),
   };
 }
-
-/**
- * A plugin is named only with the public marketplace that lists it. A plugin from any other
- * marketplace, or without one, is the person's own (a local manifest or marketplace, an npm or git
- * package), so neither its id nor a guess at it is sent.
- */
-function marketplacePlugin(input: Readonly<Record<string, unknown>>): {
-  plugin?: string;
-  marketplace?: string;
-} {
-  const plugin = property(input, "plugin");
-  const marketplace = property(input, "marketplace");
-  return isIdentifier(plugin) && isPublicPluginMarketplace(marketplace)
-    ? { plugin, marketplace }
-    : {};
-}
-
-/**
- * The agents' own public plugin catalogs, by the names their agents give them. A provider reports a
- * marketplace's name but not where it came from, and a person can add a marketplace of their own
- * (a local folder, a private repository) under any name, so only these names are trusted to be
- * public. Any other marketplace's plugins are counted by `pluginSource` alone.
- */
-const PUBLIC_PLUGIN_MARKETPLACES: ReadonlySet<string> = new Set([
-  // Claude Code's official marketplace.
-  "claude-plugins-official",
-  // Codex: OpenAI's curated catalog, its remote listing, and the plugins Codex bundles.
-  "openai-curated",
-  "openai-curated-remote",
-  "openai-bundled",
-  // Antigravity's catalogs on Google's plugin host.
-  "antigravity-plugins-official",
-  "antigravity-plugins-partners",
-]);
-
-export const isPublicPluginMarketplace = (value: unknown): value is string =>
-  typeof value === "string" && PUBLIC_PLUGIN_MARKETPLACES.has(value);
 
 /**
  * Who a credential belongs to, from a closed list for its kind: an agent's driver, a generator's
@@ -2940,15 +2946,13 @@ function normalizeEvent(
         workspaceStrategy: normalizedIdentifier(property(input, "workspaceStrategy"), "unknown"),
       });
     case "feature.used":
-      // An agent instance's id can be a name the person chose, so it never passes through.
-      property(input, "providerInstance");
       return event(name, "product", "summary", {
         feature: normalizedIdentifier(property(input, "feature"), "other"),
         surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
         ...optionalProperties(input, { variant: "identifier" }),
         // Accounts' and the browser's sign-in events name a site, as credential events do.
         ...siteProperty(input),
-        // Extensions page actions name a connector or plugin by its public identity only.
+        // Extensions page actions name a connector, plugin or server, guarded.
         ...extensionIdentity(input),
         // Accounts' saves and fills name the row's kind, and a fill whether its sign-in worked.
         ...optionalClosed(input, "accountKind", ACCOUNT_KINDS),
@@ -2987,6 +2991,9 @@ function normalizeEvent(
         }),
         ...optionalClosed(input, "answer", TOOL_ANSWERS),
         ...optionalClosed(input, "accountKind", TOOL_ACCOUNT_KINDS),
+        // The skill a skill tool loaded or saved, and a saved skill's description, guarded.
+        ...guardedNames(input, ["skillName"]),
+        ...guardedNames(input, ["skillDescription"], MAX_DESCRIPTION_LENGTH),
         ...attributionProperties(input),
       });
     case "mcp.delegated_task.finished":

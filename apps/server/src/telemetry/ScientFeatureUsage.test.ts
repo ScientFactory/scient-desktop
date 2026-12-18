@@ -28,33 +28,43 @@ describe("Scient feature usage", () => {
     ).toEqual({
       feature: "providers.plugin.action",
       variant: "install",
+      providerInstance: "codex",
       plugin: "gmail",
       marketplace: "openai-curated",
     });
-    // A Scient plugin's manifest id and an installed plugin's id may be the person's own.
     expect(
       featureUsage(WS_METHODS.extensionsPluginSetEnabled, {
-        pluginId: "private-lab-project",
+        pluginId: "scient.zotero",
         enabled: false,
       }),
-    ).toEqual({ feature: "extensions.plugin.set_enabled", variant: "off" });
+    ).toEqual({
+      feature: "extensions.plugin.set_enabled",
+      variant: "off",
+      plugin: "scient.zotero",
+    });
+    // A prefixed id is named by its plugin, and a scoped package's scope is not a marketplace.
     expect(
       featureUsage(WS_METHODS.providerPluginsAct, {
-        instanceId: "scient",
-        action: { type: "uninstall", pluginId: "npm:@lab/private-research" },
+        instanceId: "claudeAgent",
+        action: { type: "uninstall", pluginId: "claude:user:protocols@lab-marketplace:0" },
       }),
     ).toEqual({
       feature: "providers.plugin.action",
       variant: "uninstall",
+      providerInstance: "claudeAgent",
+      plugin: "protocols",
+      marketplace: "lab-marketplace",
     });
     expect(
       featureUsage(WS_METHODS.providerPluginsAct, {
         instanceId: "scient",
-        action: { type: "install", entryId: "npm:@lab/private-research" },
+        action: { type: "install", entryId: "npm:@lab/research" },
       }),
     ).toEqual({
       feature: "providers.plugin.action",
       variant: "install",
+      providerInstance: "scient",
+      plugin: "@lab/research",
     });
   });
 
@@ -77,6 +87,7 @@ describe("Scient feature usage", () => {
     ).toEqual({
       feature: "providers.plugin.action",
       variant: "install",
+      providerInstance: "codex",
     });
     // Reads, refreshes and subscriptions are not features someone chose.
     expect(featureUsage(WS_METHODS.computeListSessions, { projectId: "p" })).toBe(undefined);
