@@ -45,8 +45,12 @@ describe("compute host capacity", () => {
     Effect.gen(function* () {
       const capacity = yield* ComputeHostCapacity;
       const held = yield* capacity.acquire();
-      yield* capacity.setReclaim(held.pipe(Effect.as(true)));
-      const release = yield* capacity.acquire();
+      const asked: Array<string> = [];
+      yield* capacity.setReclaim((requester) =>
+        Effect.sync(() => asked.push(requester)).pipe(Effect.andThen(held), Effect.as(true)),
+      );
+      const release = yield* capacity.acquire("agent");
+      expect(asked).toEqual(["agent"]);
       yield* release;
     }).pipe(
       Effect.provide(layer),
@@ -58,7 +62,7 @@ describe("compute host capacity", () => {
     Effect.gen(function* () {
       const capacity = yield* ComputeHostCapacity;
       const held = yield* capacity.acquire();
-      yield* capacity.setReclaim(Effect.succeed(false));
+      yield* capacity.setReclaim(() => Effect.succeed(false));
       const next = yield* capacity.acquire().pipe(Effect.result);
       expect(next._tag === "Failure" && next.failure.reason).toBe("capacity-reached");
       yield* held;

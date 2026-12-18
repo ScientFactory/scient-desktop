@@ -1710,16 +1710,11 @@ describe("compute session recovery", () => {
           // service, so nothing but the startup pass can settle it.
           yield* (yield* ComputeSessionService).listSessions({ projectId: PROJECT_ID });
           yield* TestClock.adjust("5 seconds");
-          yield* Effect.promise(() =>
-            expect
-              .poll(() => Effect.runPromise(store.loadSession(OTHER_PROJECT_ID, SESSION_ID)), {
-                timeout: 10_000,
-              })
-              .toMatchObject({
-                status: "lost",
-                lostReason: "The server restarted while this session was running.",
-              }),
-          );
+          yield* (yield* ComputeSessionService).startupRecovered;
+          expect(yield* store.loadSession(OTHER_PROJECT_ID, SESSION_ID)).toMatchObject({
+            status: "lost",
+            lostReason: "The server restarted while this session was running.",
+          });
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

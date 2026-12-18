@@ -626,6 +626,8 @@ export class ComputeSessionService extends Context.Service<
     ) => Effect.Effect<void>;
     /** Runs executing or waiting in any session. */
     readonly activeWork: Effect.Effect<number>;
+    /** Completes once sessions an earlier server left open are settled in every project. */
+    readonly startupRecovered: Effect.Effect<void>;
   }
 >()("t3/scient/compute/ComputeSessionService") {}
 
@@ -4379,6 +4381,7 @@ const make = Effect.gen(function* () {
 
   // Settle every project's leftovers, or an unopened project says "ready" forever with no process.
   // Each project recovers under the lock its first reader takes, so nothing is admitted first.
+  const startupRecovered = yield* Deferred.make<void>();
   yield* Effect.gen(function* () {
     yield* Effect.sleep(STARTUP_RECOVERY_DELAY);
     const projectIds = yield* store.loadProjectIds();
@@ -4393,6 +4396,7 @@ const make = Effect.gen(function* () {
       );
   }).pipe(
     Effect.catchCause((cause) => Effect.logWarning("compute startup recovery failed", { cause })),
+    Effect.ensuring(Deferred.succeed(startupRecovered, undefined)),
     Effect.forkIn(serviceScope),
   );
 
@@ -4561,6 +4565,7 @@ const make = Effect.gen(function* () {
     settledRuns: Stream.fromPubSub(settledRuns),
     settledRunRecorded,
     activeWork,
+    startupRecovered: Deferred.await(startupRecovered),
   });
 });
 
