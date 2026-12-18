@@ -94,6 +94,31 @@ the session's page opens. Edit the title and session type on the page.
   include themes and candidate quotes.
 - **⋯ → Transcribe again** reruns a recording with another engine or language.
 
+### The session page
+
+A session's page holds its player, transcript, notes and material, at full height.
+
+- **Follow** keeps the playing line in view. **Find** (⌘F or Ctrl+F) searches the
+  transcript. **⋯** copies or exports it, shows timed lines, changes the session
+  type and opens **Recording details**.
+- While a recording is transcribed, the page shows the text as it arrives, with
+  progress and **Cancel**. A failure shows its reason and **Try again**. A
+  recording that was never transcribed shows **Transcribe**.
+- **⋯ → Correct** runs a Quick correction of the newest transcript with your text
+  model. **Version** switches between transcripts; a new transcription or
+  correction becomes the one shown.
+- Click a speaker's name to rename them. The new name replaces that speaker
+  everywhere in the recording and goes into **Ask in chat**. An empty name goes
+  back to the transcript's label. GPT-6.3 Astra and xAI name speakers as they
+  transcribe; imported meeting transcripts keep theirs.
+- The bookmark button in the player marks the playing moment. Marks show on the
+  seek bar; click one to play from there.
+- While a session still has its first name, such as "Recording 8:49 PM" or the
+  file name, the page suggests a title from what was said. Click it to use it.
+- A session of two or more recordings plays them as one timeline and shows
+  **Part 1**, **Part 2**… to switch between them. **⋯** moves, removes or splits
+  parts.
+
 ### Ask a question out loud
 
 Select **Talk** to ask about the lesson while it records. Recording pauses for
@@ -118,10 +143,8 @@ already in a project. Added recordings are transcribed with your Recordings
 settings, one after another. **Transcribe** in the file viewer does the same.
 
 - Select recordings in one project and choose **Combine** to play them in order
-  on one timeline. Use the part menus to reorder or remove a part, or choose
-  **Split into sessions** to restore the earlier sessions.
-- **Transcript** shows each part's text and markers. Open a part's recording to
-  transcribe it, review corrections or export its transcript.
+  on one timeline. On the session's page, **⋯** reorders or removes the part
+  being played, or **Split into sessions** restores the earlier sessions.
 - **Material** links files and Library sources, with optional pages and a recording moment.
   A check mark includes an item when making notes or asking in chat.
 - **Notes → Make notes** uses the session type. Earlier versions remain available.

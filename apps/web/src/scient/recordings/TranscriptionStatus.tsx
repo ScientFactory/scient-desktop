@@ -111,7 +111,9 @@ export function TranscriptionStatus({
     const percent = total ? Math.min(100, Math.round((completed / total) * 100)) : undefined;
     return (
       <StatusRow>
-        <span className="text-sm">{gt`Transcribing`}</span>
+        <span className="text-sm">
+          {active.job.correctionOnly ? gt`Correcting` : gt`Transcribing`}
+        </span>
         <span
           role="progressbar"
           aria-label={gt`Transcription progress`}

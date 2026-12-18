@@ -30,6 +30,12 @@ export function unnamedSpeaker(speaker: string | null | undefined) {
   return number === undefined ? undefined : Number(number);
 }
 
+/** A speaker written into the line, as imported meeting transcripts do: "Dana: Hello". */
+export function speakerPrefix(text: string) {
+  const prefix = /^([\p{Lu}\p{Lo}][\p{Lu}\p{Lo}\p{Ll}\p{N} .'-]{0,39}):\s+/u.exec(text);
+  return prefix ? { speaker: prefix[1]!, length: prefix[0].length } : undefined;
+}
+
 export function transcriptParagraphs(
   cues: readonly { text: string; start: number; end: number; speaker?: string | null }[],
   directions: readonly ("ltr" | "rtl")[],

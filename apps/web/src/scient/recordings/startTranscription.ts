@@ -35,10 +35,36 @@ export async function startTranscription(
       ...(options.language ? { language: options.language } : {}),
       ...(prefer ? { prefer } : {}),
     });
+    await followNewest(workspaceRoot, sources);
     return transcription;
   } catch (cause) {
     if (cause instanceof TranscriptionRequestError && cause.code === "model-unavailable")
       return "no-engine";
     throw cause;
+  }
+}
+
+/**
+ * A session shows the transcript version someone picked. A new transcription or correction of the
+ * part replaces that choice, so the page shows the newest one when it is done.
+ */
+export async function followNewest(workspaceRoot: string, sources: readonly string[]) {
+  try {
+    const { sessions } = await transcriptionCommand("session", workspaceRoot, {
+      command: { kind: "list" },
+    });
+    for (const session of sessions) {
+      if (session.archived || session.trashed) continue;
+      let version = session.version;
+      for (const part of session.parts) {
+        if (!part.revision || !sources.includes(part.source)) continue;
+        const result = await transcriptionCommand("session", workspaceRoot, {
+          command: { kind: "select-revision", id: session.id, version, partId: part.id },
+        });
+        version = result.session?.version ?? version + 1;
+      }
+    }
+  } catch {
+    // The transcription has started; the page then shows the version chosen before.
   }
 }

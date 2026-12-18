@@ -94,6 +94,25 @@ Audio, linked source documents, and transcript revisions are never concatenated.
 A chat or notes run gets a separate context manifest and copies of its selected
 transcript versions. Citation URLs address the context, recording ID, and source time.
 
+`name-speaker` stores a name for one voice of one recording in the session's
+`speakers` list, keyed by recording ID and the transcript's own label. The
+transcript files are not rewritten; the page shows the name, and a snapshot
+writes it into its copied evidence. Imported meeting transcripts keep the
+speaker as a "Name:" prefix, which the page and the snapshot treat the same
+way. Combine, Split and remove-part carry names with their recording.
+`select-revision` without a revision follows the newest transcript again; the
+client sends it after it starts a transcription or correction of that part.
+
+One page, `RecordingView`, shows a recording or a session, live text while it
+transcribes, and a cited snapshot read-only. `suggest-title` asks the thread
+title generator for a name from the start of a completed transcript and saves
+the answer as `title-suggestion.json` in the revision, so the text model is
+asked once per transcript.
+
+A local diarization step ("Find speakers", see the speaker spike notes) is not
+built. It would add labels to a transcript without them as a new revision, and
+the names above then work unchanged.
+
 ### Lessons
 
 A microphone capture can be a lesson. `capture-start` takes the capture `id`
@@ -159,8 +178,10 @@ To identify speakers, pass one of the instance's models that accept audio as
 `model`; `scient_transcription_engines` lists them as `chatgpt.speakerModels`.
 Pass `providerInstanceId` to select an instance. Otherwise the server uses the
 first enabled Codex instance. The OpenAI engine uses `gpt-transcribe`, and the
-xAI engine uses `grok-voice-transcribe-2.0`. The OpenRouter engine uses a
-configured transcription model and requests zero data retention.
+xAI engine uses `grok-voice-transcribe-2.0` with `diarize=true`: consecutive
+words of one voice become a segment labelled "Speaker N". The numbers hold within
+one request window. The OpenRouter engine uses a configured transcription model
+and requests zero data retention.
 
 Both decode passes start at the beginning. The first counts planned windows.
 The second streams PCM again and recognizes only unfinished speech windows.

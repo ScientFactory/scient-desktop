@@ -82,6 +82,9 @@ type RecordingSource = {
 };
 type Commands = {
   session: { command: RecordingSessionCommand; response: RecordingSessionResult };
+  "suggest-title": { id: string; response: { title: string | null } };
+  /** Corrects the newest transcript with the saved Correction model; Quick unless asked. */
+  correct: { id: string; mode?: "quick"; response: RecordingStatus };
   inventory: {
     language: string;
     details?: boolean;

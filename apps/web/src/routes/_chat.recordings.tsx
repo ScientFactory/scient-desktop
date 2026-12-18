@@ -4,7 +4,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { RecordingsPage } from "../scient/recordings/RecordingsPage";
 import { LiveSessionView } from "../scient/recordings/LiveSessionView";
 import { useCaptureUi } from "../scient/recordings/recordingCaptureStore";
-import { SessionView } from "../scient/recordings/SessionView";
+import { RecordingView } from "../scient/recordings/RecordingView";
 import { useRecordingRead } from "../scient/recordings/useRecordingRead";
 import { transcriptionCommand } from "../rpc/transcription";
 import { useProjects } from "../state/entities";
@@ -107,10 +107,14 @@ function SessionCitation({
     );
   }
   return (
-    <SessionView
+    <RecordingView
       project={project}
       session={{ ...snapshot, id: snapshot.sessionId, version: 1, created: 0 }}
       revisions={[]}
+      source={
+        (snapshot.parts.find((entry) => entry.recordingId === recordingId) ?? snapshot.parts[0])
+          ?.source ?? ""
+      }
       citation={{
         contextRevision,
         ...(recordingId ? { recordingId } : {}),

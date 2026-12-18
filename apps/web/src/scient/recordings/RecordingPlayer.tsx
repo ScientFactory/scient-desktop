@@ -50,6 +50,8 @@ export function RecordingPlayer({
   onTheater,
   caption,
   knownDuration,
+  markers,
+  actions,
 }: {
   onReady: (element: HTMLMediaElement) => void;
   onMedia: (element: HTMLMediaElement | null) => void;
@@ -67,6 +69,10 @@ export function RecordingPlayer({
   frontier?: number | undefined;
   /** The length Scient measured, for files that do not say how long they are. */
   knownDuration?: number | undefined;
+  /** Marked moments, on the same scale as the seek bar. */
+  markers?: readonly { id: string; time: number }[] | undefined;
+  /** The page's own controls, such as Mark, before the speed. */
+  actions?: React.ReactNode;
 }) {
   const gt = useGT();
   const media = useRef<HTMLMediaElement | null>(null);
@@ -316,24 +322,37 @@ export function RecordingPlayer({
         >
           +15
         </Button>
-        <input
-          className="recording-seek settings-slider min-w-0 flex-1"
-          style={sliderFill(duration ? time / duration : 0)}
-          type="range"
-          min={0}
-          max={duration}
-          step={0.1}
-          value={Math.min(time, duration)}
-          disabled={!duration}
-          onChange={(event) => seek(event.currentTarget.valueAsNumber)}
-          aria-label={timeline ? gt`Session timeline` : gt`Playback position`}
-          aria-valuetext={gt`${{ position: recordingTime(time) }} of ${{ duration: recordingTime(duration) }}`}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-            event.preventDefault();
-            seek(time + (event.key === "ArrowLeft" ? -5 : 5));
-          }}
-        />
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <input
+            className="recording-seek settings-slider min-w-0 flex-1"
+            style={sliderFill(duration ? time / duration : 0)}
+            type="range"
+            min={0}
+            max={duration}
+            step={0.1}
+            value={Math.min(time, duration)}
+            disabled={!duration}
+            onChange={(event) => seek(event.currentTarget.valueAsNumber)}
+            aria-label={timeline ? gt`Session timeline` : gt`Playback position`}
+            aria-valuetext={gt`${{ position: recordingTime(time) }} of ${{ duration: recordingTime(duration) }}`}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              seek(time + (event.key === "ArrowLeft" ? -5 : 5));
+            }}
+          />
+          {duration > 0 &&
+            markers?.map((marker) => (
+              <button
+                key={marker.id}
+                type="button"
+                className="absolute top-1/2 h-3 w-1.5 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-[1px] bg-primary outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                style={{ left: `${Math.min(100, (marker.time / duration) * 100)}%` }}
+                aria-label={gt`Marked at ${{ time: recordingTime(marker.time) }}`}
+                onClick={() => seek(marker.time)}
+              />
+            ))}
+        </div>
         <span className={`text-xs tabular-nums ${fullscreen ? "" : "text-muted-foreground"}`}>
           {recordingTime(time)} / {recordingTime(duration)}
         </span>
@@ -374,6 +393,7 @@ export function RecordingPlayer({
             </Popover>
           </div>
         )}
+        {actions}
         <RecordingSelect
           label={gt`Playback speed`}
           portalContainer={fullscreen ? stage : undefined}
