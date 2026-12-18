@@ -578,8 +578,8 @@ export class VoiceInputSession {
     if (this.controller.currentState.phase === "preparing" && this.scientPlatform?.recovery())
       void this.controller.interruptRecording();
   }
-  // SCIENT-FORK:END
 
+  // SCIENT-FORK:END
   private publish(snapshot: VoiceInputSessionSnapshot): void {
     this.snapshot = snapshot;
     for (const listener of this.listeners) listener();
