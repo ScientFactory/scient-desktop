@@ -55,9 +55,18 @@ desktop. Sign in opens Settings, which can close the editor: it hides the thread
 and with it a quote comment, closes open popups such as the pull request
 composer, and replaces a standalone Issues or Pull Requests page. So a recording
 kept for a sign-in ends only when the person ends it: **Retry**, the editor's ×,
-Escape or the indicator's ×. An editor that closes, unmounts or turns inactive
-leaves it in place, and nothing else holds it, so a pop-out window's × works
-while Settings is open in the main window. Off screen, the indicator at the top
+Escape, the indicator's ×, or a new recording. A new recording replaces it, as T3
+replaces any failed recording: the pieces it already transcribed go to its draft
+as recovery text, and the audio not yet transcribed is dropped. An editor that
+closes, unmounts or turns inactive leaves it in place, and so does a Retry that
+is still running: an editor that comes back disabled or not at all before it
+finishes leaves it to finish, and the text lands in the field or goes to the
+clipboard. Nothing else holds it, so a pop-out window's × works while Settings
+is open in the main window. Choosing another destination, in Settings instead of
+signing in, keeps it too. Its audio was granted to ChatGPT, which is no longer
+chosen, so it shows as **Voice input failed** with × only, and a press of the mic
+records anew. Where pieces were already transcribed, the indicator adds **Copy**,
+which puts that text on the clipboard and ends the recording. Off screen, the indicator at the top
 (in Settings, the one Settings shows) offers **Retry** and **Sign in**. A field
 kept mounted out of sight, as in the closed pull request composer, is not on
 screen, so the indicator shows its recording too. An editor that comes back (the
@@ -67,9 +76,11 @@ cannot take the text, because no editor shows it or its editor is disabled, puts
 that Retry's transcript alone on the clipboard and shows **Copied**, never "This
 draft is no longer available". If the clipboard refuses, the indicator keeps the
 text on that Retry's own pill, behind **Copy**, until it is copied or dismissed.
-A new recording does not discard it, and a later Retry's copy never joins it. No
-signal reaches dictation when a thread is deleted, so its refused text stays
-until its pill's ×. The composer's draft is stored, so
+A new recording does not discard it, and a later Retry's copy never joins it.
+Copies are kept apart from any recording, so choosing another destination leaves
+them in place. However many there are, their pills stack in at most half the
+window's height and scroll. No signal reaches dictation when a thread is
+deleted, so its refused text stays until its pill's ×. The composer's draft is stored, so
 its recording also outlives the composer, and **Retry** on the indicator at the
 top of the window lands it in that draft. Outside a sign-in, closing any other
 editor releases its recording, as in T3. The preview guest has one button: while
