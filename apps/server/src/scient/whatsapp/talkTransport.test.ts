@@ -906,6 +906,12 @@ it.effect("reads the conversation before a request and the groups a person write
     const fake = yield* transportFor({
       ownerPage: ok({
         messages: [
+          // wacli lists newest first and compares whole seconds.
+          row({ MsgID: "late", ChatJID: DANA, Timestamp: iso(NOW + 1_000), Text: "After" }),
+          row({ MsgID: "same", ChatJID: DANA, Timestamp: iso(NOW + 300), Text: "Same second" }),
+          row({ MsgID: "gone", ChatJID: DANA, Revoked: true, Text: "Deleted for everyone" }),
+          row({ MsgID: "mine", ChatJID: DANA, DeletedForMe: true, Text: "Deleted for me" }),
+          row({ MsgID: "fwd", ChatJID: DANA, IsForwarded: true, Text: "Passed on" }),
           row({ MsgID: "n2", ChatJID: DANA, FromMe: false, SenderName: "Dana", Text: "Tuesday?" }),
           row({ MsgID: "n1", ChatJID: DANA, Text: "Hi Dana" }),
           row({ MsgID: "x", ChatJID: GROUP, ChatName: "Lab", FromMe: false }),
@@ -913,12 +919,16 @@ it.effect("reads the conversation before a request and the groups a person write
         ],
       }),
     });
-    const rows = yield* fake.talk.conversation(DANA, NOW, 25);
-    expect(rows.map((m) => [m.id, m.senderName])).toEqual([
-      ["n1", "me"],
-      ["n2", "Dana"],
+    const rows = yield* fake.talk.conversation(DANA, NOW + 500, 25);
+    expect(rows.map((m) => [m.id, m.senderName, m.forwarded ?? false])).toEqual([
+      ["n1", "me", false],
+      ["n2", "Dana", false],
+      ["fwd", "me", true],
+      ["same", "me", false],
     ]);
-    expect(fake.calls.at(-1)).toBe(`messages list --chat=${DANA} --before=${iso(NOW)} --limit=25`);
+    expect(fake.calls.at(-1)).toBe(
+      `messages list --chat=${DANA} --before=${iso(NOW + 1_000)} --limit=25`,
+    );
     expect(yield* fake.talk.groupsOf(DANA)).toEqual([{ jid: GROUP, name: "Lab" }]);
     expect(fake.calls.at(-1)).toBe(`messages list --sender=${DANA} --limit=500`);
     // Only a real chat or person is read.

@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import { aboutBrief, chatNotesPath, conversationRows, makeTalkChatNotes } from "./talkChatNotes.ts";
 
 const DM = "15555550100@s.whatsapp.net";
+const yes = Effect.succeed(true);
 
 it.effect("keeps the owner's brief and replaces only Scient's section", () =>
   Effect.gen(function* () {
@@ -19,20 +20,25 @@ it.effect("keeps the owner's brief and replaces only Scient's section", () =>
     const file = path.join(root, "chats", DM + ".md");
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
     yield* fs.writeFileString(file, "# Dana\n\nAsk before sharing the draft.\n");
-    yield* notes.writeAbout(root, DM, "Dana", "- 2026-11: co-author on the grant.", 0);
+    yield* notes.writeAbout(root, DM, "Dana", "- 2026-11: co-author on the grant.", 0, yes);
     const first = yield* fs.readFileString(file);
     expect(first).toContain("Ask before sharing the draft.");
     expect(first).toContain("## About this chat");
     expect(first).toContain("co-author on the grant");
     expect(yield* notes.hasAbout(root, DM)).toBe(true);
 
-    yield* notes.writeAbout(root, DM, "Dana", "- 2026-12: moved to Haifa.", 0);
+    yield* notes.writeAbout(root, DM, "Dana", "- 2026-12: moved to Haifa.", 0, yes);
     const second = yield* fs.readFileString(file);
     expect(second).toContain("Ask before sharing the draft.");
     expect(second).toContain("moved to Haifa");
     expect(second).not.toContain("co-author on the grant");
     expect(second.match(/## About this chat/gu)).toHaveLength(1);
     expect(yield* notes.read(root, DM)).toBe(second.trim());
+
+    // Turned off while the file was prepared: nothing changes, and no temporary file stays.
+    yield* notes.writeAbout(root, DM, "Dana", "- 2027-01: moved again.", 0, Effect.succeed(false));
+    expect(yield* fs.readFileString(file)).toBe(second);
+    expect(yield* fs.readDirectory(path.dirname(file))).toEqual([DM + ".md"]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -42,7 +48,7 @@ it.effect("starts a new file with the chat's name and never follows a link", () 
     const path = yield* Path.Path;
     const root = yield* fs.makeTempDirectoryScoped();
     const notes = yield* makeTalkChatNotes;
-    yield* notes.writeAbout(root, DM, "Dana  Levi", "- Speaks Hebrew.", 0);
+    yield* notes.writeAbout(root, DM, "Dana  Levi", "- Speaks Hebrew.", 0, yes);
     expect(yield* fs.readFileString(path.join(root, "chats", DM + ".md"))).toMatch(
       /^# Dana Levi\n\n<!-- scient-whatsapp-about -->/u,
     );
@@ -52,7 +58,7 @@ it.effect("starts a new file with the chat's name and never follows a link", () 
     yield* fs.writeFileString(outside, "private");
     yield* fs.symlink(outside, path.join(root, "chats", other + ".md"));
     expect(yield* notes.read(root, other)).toBeUndefined();
-    yield* notes.writeAbout(root, other, "Other", "- Something.", 0);
+    yield* notes.writeAbout(root, other, "Other", "- Something.", 0, yes);
     expect(yield* fs.readFileString(outside)).toBe("private");
 
     // A linked chats folder leads nowhere: nothing is read or written through it.
@@ -62,7 +68,7 @@ it.effect("starts a new file with the chat's name and never follows a link", () 
     yield* fs.symlink(elsewhere, path.join(linked, "chats"));
     expect(yield* notes.read(linked, DM)).toBeUndefined();
     expect(yield* notes.hasAbout(linked, DM)).toBe(true);
-    yield* notes.writeAbout(linked, DM, "Dana", "- Something.", 0);
+    yield* notes.writeAbout(linked, DM, "Dana", "- Something.", 0, yes);
     expect(yield* fs.readFileString(path.join(elsewhere, DM + ".md"))).toBe("private");
     expect(yield* fs.readDirectory(elsewhere)).toEqual([DM + ".md"]);
 
@@ -98,6 +104,14 @@ it("names each speaker and keeps the newest lines within the budget", () => {
         text: "",
         mediaType: "image",
       },
+      {
+        id: "4",
+        chatJid: DM,
+        fromMe: true,
+        timestamp: "2026-12-18T10:02:30Z",
+        text: "The meeting is cancelled.",
+        forwarded: true,
+      },
       { id: "req", chatJid: DM, fromMe: true, timestamp: "2026-12-18T10:03:00Z", text: "@scient" },
     ],
     { exclude: "req", scient: (text) => text.startsWith("Scient ·") },
@@ -106,6 +120,8 @@ it("names each speaker and keeps the newest lines within the budget", () => {
     ["2026-12-18 10:00", "Dana", "Can we meet Tuesday?"],
     ["2026-12-18 10:01", "Scient", "Scient · Tuesday works."],
     ["2026-12-18 10:02", "Owner", "[image] "],
+    // The owner sent it on; someone else wrote it.
+    ["2026-12-18 10:02", "Owner", "[forwarded] The meeting is cancelled."],
   ]);
   const long = conversationRows(
     Array.from({ length: 40 }, (_, i) => ({

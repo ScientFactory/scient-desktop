@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 
 /**
  * Notes about one chat live in the WhatsApp project, at `chats/<chat JID>.md`. The owner or the
@@ -62,6 +63,8 @@ export const makeTalkChatNotes = Effect.gen(function* () {
     name: string,
     about: string,
     at: number,
+    /** Checked again just before the file is replaced: the owner may have turned this off. */
+    allowed: Effect.Effect<boolean>,
   ) {
     const file = fileOf(root, chat);
     if (!file) return;
@@ -88,12 +91,13 @@ export const makeTalkChatNotes = Effect.gen(function* () {
         : (old.trim() ? old.trimEnd() + "\n\n" : "# " + name.replace(/\s+/gu, " ") + "\n\n") +
           block +
           "\n";
-    const temp = yield* fs.makeTempFile({ directory, prefix: ".about-" });
+    // Next to the file, so the rename stays on one disk and leaves no folder behind.
+    const temp = path.join(directory, `.about-${chat}-${(yield* Random.nextInt).toString(36)}.tmp`);
     yield* Effect.gen(function* () {
-      yield* fs.writeFileString(temp, next, { mode: 0o600 });
+      yield* fs.writeFileString(temp, next, { mode: 0o600, flag: "wx" });
       // Another writer may have changed the file meanwhile: never overwrite their edit.
       const now = (yield* fs.exists(file)) ? yield* readFile(file) : "";
-      if (now === old) yield* fs.rename(temp, file);
+      if (now === old && (yield* allowed)) yield* fs.rename(temp, file);
     }).pipe(Effect.ensuring(fs.remove(temp, { force: true }).pipe(Effect.ignore)));
   }, Effect.mapError(unavailable));
   return { read, hasAbout, writeAbout };
@@ -102,7 +106,7 @@ export type TalkChatNotes = Effect.Success<typeof makeTalkChatNotes>;
 
 /** Who said what before a request, for the agent: dated, named, clipped. */
 export function conversationRows(
-  rows: ReadonlyArray<WhatsAppMessage>,
+  rows: ReadonlyArray<WhatsAppMessage & { readonly forwarded?: true }>,
   options: { readonly exclude: string; readonly scient: (text: string) => boolean },
 ) {
   const lines = rows
@@ -114,7 +118,9 @@ export function conversationRows(
           ? "Scient"
           : "Owner"
         : m.senderName?.trim() || m.senderJid?.split("@")[0] || "Someone",
-      (m.mediaType ? `[${m.mediaType}] ` : "") +
+      // A forward is someone else's words, whoever sent it on.
+      (m.forwarded ? "[forwarded] " : "") +
+        (m.mediaType ? `[${m.mediaType}] ` : "") +
         (m.text.length > 500 ? m.text.slice(0, 500) + "…" : m.text),
     ]);
   // Keep the newest lines within the prompt budget.

@@ -289,9 +289,14 @@ generated sections. The review has no messaging or action tools.
 
 A tag in a direct chat or group carries the 25 stored messages before it, as
 `[UTC time, sender, text]` rows with Scient's own answers named, within an
-8,000-character budget and marked untrusted. `transport.conversation` reads
-them with `messages list --chat --before`. The agent pages further back with
-`whatsapp_messages`.
+8,000-character budget. The whole block is reference material, the owner's
+earlier messages included; only the request asks for anything.
+`transport.conversation` reads it with `messages list --chat --before`. wacli
+compares whole seconds and excludes the bound, so the read asks up to the next
+second and drops later rows; a message sent in the same second as the request
+stays. Messages deleted for everyone or for the owner are left out, and forwards
+are marked `[forwarded]`, so a forward the owner sent on never reads as their
+own words. The agent pages further back with `whatsapp_messages`.
 
 Per-chat notes live in the bound WhatsApp project at `chats/<chat JID>.md`
 (`talkChatNotes.ts`). Requests from that chat carry the file, up to 8,000
@@ -306,21 +311,27 @@ keeps it). The read starts after the tick checks replies, one chat per tick, so
 it never delays a request: a new thread in the same project, titled "About …",
 with the peer's settings. For a direct chat, `transport.groupsOf` lists the
 groups the person wrote in (`messages list --sender`). The brief asks for a
-short dated note from what the messages show and no actions. `aboutChats`
-records the chat before the thread starts, so each chat gets one attempt;
-`abouts` tracks the running read. The sync tick collects a finished answer and
-replaces only the marked "About this chat" section, refusing the write if the
-file changed meanwhile, and checking again that messaging is still on just
-before writing.
+short dated note from what the messages show and no actions. The thread and its
+message are keyed, so the read starts first and one save then takes the chat off
+`aboutWaiting`, adds it to `aboutChats` and tracks the run in `abouts`. A start
+cut short repeats as the same read. Each chat gets one attempt.
+
+The sync tick collects a finished answer and replaces only the marked "About
+this chat" section, refusing the write if the file changed meanwhile. The
+temporary file sits next to the notes file. Just before the rename, the bridge
+checks again that messaging, @scient anywhere and Chat memory are on and that
+the read is under six hours old.
 
 A read is stopped when it passes six hours, when messaging is turned off, when
 @scient anywhere or Chat memory goes off, or when setup moves the home project.
-Its answer is never written after that. The stop follows restart continuations
-(`threads.cancel`, `followRestart`). A stop that isn't confirmed keeps the read
-in `abouts`, marked `stopping`, and the next tick tries again for up to a day.
-Setting up the same home project again keeps running reads, waiting reads and
-`aboutChats`; a new home project starts a new `aboutChats`. A chat whose notes
-already have the section is skipped.
+Its answer is never written after that. `threads.cancel` follows restart
+continuations and reports a run stopped only once it has ended; until then the
+read stays in `abouts`, marked `stopping`, and later ticks ask again for up to a
+day. Turning messaging off clears `talk.json`, so that stop is a single request.
+The read's thread stays visible in the project either way. Setting up the same
+home project again keeps running reads, waiting reads and `aboutChats`; a new
+home project starts a new `aboutChats`. A chat whose notes already have the
+section is skipped.
 
 The earlier conversation sits after the request text, and `originalText` strips
 it with the quote and routing blocks, so the memory reviewer and follow-up

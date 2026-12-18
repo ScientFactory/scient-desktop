@@ -465,7 +465,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
   });
 
   // Stops a background run and any restart of it, whatever its thread's settings are now.
-  // True once nothing of it can still run.
+  // True only once nothing of it can still run: a requested stop is confirmed by a later call.
   const cancel = (target: Destination, key: string, runId: RunId) =>
     threads
       .interruptThread({
@@ -476,7 +476,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
         followRestart: true,
       })
       .pipe(
-        Effect.as(true),
+        Effect.map((result) => result.type === "already_terminal"),
         Effect.catch((error) =>
           Effect.succeed(
             error._tag === "ThreadManagementThreadNotFoundError" ||

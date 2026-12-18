@@ -93,7 +93,7 @@ const fixture = Effect.gen(function* () {
     progress: "unrelated" as PaperProgress,
     ended: false,
     dieAfterQueue: false,
-    failWrite: undefined as "start" | "receipt" | undefined,
+    failWrite: undefined as "start" | "receipt" | "about" | undefined,
     offline: false,
     disconnected: false,
     statusFailed: false,
@@ -136,6 +136,8 @@ const fixture = Effect.gen(function* () {
     cancels: true,
     /** Runs while the answer of this run is read. */
     onAnswer: undefined as { runId: string; effect: Effect.Effect<void> } | undefined,
+    /** Runs while a chat's notes file is prepared. */
+    onWrite: undefined as Effect.Effect<void> | undefined,
   };
   const assistants = new Map<string, OrchestrationV2ThreadShell>();
   const lookup = (id: string) => (id === "a" ? data.shell : (assistants.get(id) ?? shell(id)));
@@ -368,9 +370,18 @@ const fixture = Effect.gen(function* () {
               read: (_root: string, chat: string) => Effect.succeed(data.notes.get(chat)),
               hasAbout: (_root: string, chat: string) =>
                 Effect.succeed(data.notes.get(chat)?.includes("About this chat") ?? false),
-              writeAbout: (_root: string, chat: string, name: string, text: string) =>
-                Effect.sync(() => {
-                  data.aboutWrites.push({ chat, name, text });
+              writeAbout: (
+                _root: string,
+                chat: string,
+                name: string,
+                text: string,
+                _at: number,
+                allowed: Effect.Effect<boolean>,
+              ) =>
+                Effect.gen(function* () {
+                  // The file is being prepared: the owner may act meanwhile.
+                  if (data.onWrite) yield* data.onWrite;
+                  if (yield* allowed) data.aboutWrites.push({ chat, name, text });
                 }),
             },
           }
@@ -465,7 +476,8 @@ const fixture = Effect.gen(function* () {
           const outcome = value?.jobs[0]?.reply?.parts[0]?.outcome;
           if (
             (data.failWrite === "start" && outcome === "attempting") ||
-            (data.failWrite === "receipt" && typeof outcome === "object")
+            (data.failWrite === "receipt" && typeof outcome === "object") ||
+            (data.failWrite === "about" && (value?.abouts?.length ?? 0) > 0)
           )
             return yield* new WhatsAppError({ message: "write failed" });
           data.saved = value;
@@ -3301,6 +3313,44 @@ it.effect("writes nothing when messaging is turned off while a chat read's answe
     };
     yield* bridge.tick;
     expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("writes nothing when messaging is turned off while a chat's notes are prepared", () =>
+  Effect.gen(function* () {
+    const { f, bridge } = yield* startedRead;
+    f.data.ready = true;
+    f.data.onWrite = bridge
+      .command({ action: "disable" })
+      .pipe(
+        Effect.ignore,
+        Effect.forkChild({ startImmediately: true }),
+        Effect.andThen(Effect.yieldNow),
+      );
+    yield* bridge.tick;
+    expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("tracks a chat read whose start was cut short, without starting it twice", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    f.data.failWrite = "about";
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    const briefs = () => f.calls.filter((c) => c.text.startsWith("Background task"));
+    expect(briefs()).toHaveLength(1);
+    expect(f.data.saved?.aboutWaiting).toHaveLength(1);
+    // After a restart the same keyed read is found again and tracked.
+    f.data.failWrite = undefined;
+    const restarted = yield* f.build();
+    yield* restarted.tick;
+    expect(new Set(briefs().map((c) => c.key)).size).toBe(1);
+    expect(f.data.saved?.aboutWaiting).toEqual([]);
+    expect(f.data.saved?.abouts).toMatchObject([{ runId: briefs()[0]!.key }]);
   }),
 );
 

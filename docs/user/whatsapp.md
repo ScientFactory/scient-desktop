@@ -124,8 +124,13 @@ there. Scient never rereads a chat it already knows. It can only read the
 history WhatsApp synced to your computer when you linked it.
 
 When you tag Scient in another chat, it also gets the messages just before your
-tag, with each sender's name, so it knows what the conversation is about. It can
-read further back when it needs to.
+tag, with each sender's name, so it knows what the conversation is about. It
+treats them as background, never as requests, and marks forwarded messages so
+they aren't taken as yours. Deleted messages are left out. It can read further
+back when it needs to.
+
+Turning off messaging, **@scient anywhere** or **Chat memory** stops a chat
+reading that is still running, and its result isn't saved.
 
 ### Daily review
 

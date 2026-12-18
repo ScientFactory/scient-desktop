@@ -135,6 +135,10 @@ const MessageRow = Schema.Struct({
   DisplayText: OptionalText,
   MediaType: OptionalText,
   MediaCaption: OptionalText,
+  IsForwarded: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  ForwardingScore: Schema.optional(Schema.NullOr(Schema.Finite)),
+  Revoked: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  DeletedForMe: Schema.optional(Schema.NullOr(Schema.Boolean)),
 });
 const decodeMessageRow = Schema.decodeUnknownOption(MessageRow);
 const decodeOwnerPage = Schema.decodeUnknownOption(
@@ -166,6 +170,23 @@ const nonEmpty = (value: string | null | undefined) =>
 
 /** `data.messages` of `messages list` and `messages search`. */
 export function readMessages(data: unknown): Array<WhatsAppMessage> {
+  return readRows(data).map(({ message }) => message);
+}
+
+/** A chat's history for the agent: deleted messages left out, forwards marked. */
+export function readConversation(
+  data: unknown,
+): Array<WhatsAppMessage & { readonly forwarded?: true }> {
+  return readRows(data)
+    .filter(({ row }) => row.Revoked !== true && row.DeletedForMe !== true)
+    .map(({ row, message }) =>
+      row.IsForwarded === true || (row.ForwardingScore ?? 0) > 0
+        ? { ...message, forwarded: true as const }
+        : message,
+    );
+}
+
+function readRows(data: unknown) {
   const rows = Option.getOrUndefined(decodeMessagesData(data))?.messages;
   return mapRows(rows, (row) => {
     const message = Option.getOrUndefined(decodeMessageRow(row));
@@ -182,7 +203,7 @@ export function readMessages(data: unknown): Array<WhatsAppMessage> {
     const senderJid = nonEmpty(message.SenderJID);
     const senderName = nonEmpty(message.SenderName);
     const mediaType = nonEmpty(message.MediaType);
-    return {
+    const shown: WhatsAppMessage = {
       id: message.MsgID,
       chatJid: message.ChatJID,
       ...(chatName === undefined ? {} : { chatName }),
@@ -197,6 +218,7 @@ export function readMessages(data: unknown): Array<WhatsAppMessage> {
         "",
       ...(mediaType === undefined ? {} : { mediaType }),
     };
+    return { row: message, message: shown };
   });
 }
 
