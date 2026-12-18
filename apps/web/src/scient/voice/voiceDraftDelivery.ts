@@ -163,12 +163,23 @@ const defaultDependencies: VoiceDraftDeliveryDependencies = {
   notify: showVoiceDraftNotice,
 };
 
-// Capture at stop. An attachment can fail during transcription or after insertion,
-// before the frame that submits the message.
-export function captureVoiceDraftDelivery(origin: VoiceDraftOrigin) {
-  const generation = composerAttachmentCancelGeneration(origin.key);
-  return (text: string, send: boolean) =>
-    deliverVoiceTranscriptToDraft(origin, text, send, defaultDependencies, generation);
+/** Where a Send pressed during dictation was aimed. */
+export interface QueuedVoiceSendTarget {
+  readonly ownerKey: string;
+  readonly environmentId: EnvironmentId;
+}
+
+/**
+ * True when the composer that queued the Send still shows that draft on the same environment: a
+ * new-thread draft keeps its key when its machine changes, so the key alone does not pin it.
+ */
+export function queuedVoiceSendStillLive(
+  queued: QueuedVoiceSendTarget,
+  now: QueuedVoiceSendTarget & { readonly mounted: boolean },
+): boolean {
+  return (
+    now.mounted && now.ownerKey === queued.ownerKey && now.environmentId === queued.environmentId
+  );
 }
 
 /**

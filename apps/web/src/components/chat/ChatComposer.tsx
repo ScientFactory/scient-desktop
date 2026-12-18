@@ -259,7 +259,10 @@ import {
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
 // SCIENT-FORK: a transcript that lands in a draft on another screen says where it went.
-import { showStoredVoiceTranscriptNotice } from "../../scient/voice/voiceDraftDelivery.ts";
+import {
+  queuedVoiceSendStillLive,
+  showStoredVoiceTranscriptNotice,
+} from "../../scient/voice/voiceDraftDelivery.ts";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -2652,9 +2655,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderStatus.models.some(
       (model) => model.slug === selectedModel && model.supportsAudioInput === true,
     );
-  // SCIENT-FORK:START — a Send queued behind dictation reports its own outcome.
+  // SCIENT-FORK:START — a Send queued behind dictation reports its own outcome, and goes only to
+  // the environment it was pressed for.
   const voiceSendQueuedForRef = useRef<string | null>(null);
   const voiceDraftTitle = activeThread?.title ?? null;
+  const voiceEnvironmentIdRef = useRef(environmentId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed environment to the asynchronous dictation completion
+  useLayoutEffect(() => {
+    voiceEnvironmentIdRef.current = environmentId;
+  });
   // SCIENT-FORK:END
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
@@ -3245,13 +3254,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       // transcript in its draft and says the message was not sent.
       const queuedDraftKey = composerDraftTargetKey;
       const queuedDraftTitle = voiceDraftTitle;
+      const queuedEnvironmentId = environmentId;
       voiceSendQueuedForRef.current = queuedDraftKey;
       submitAfterDictation(() => {
         if (voiceSendQueuedForRef.current === queuedDraftKey) voiceSendQueuedForRef.current = null;
         // SCIENT-FORK:END
         if (composerAttachmentCancelGeneration(queuedOwnerKey) !== cancelGeneration) return;
-        const stillLive =
-          composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
+        // SCIENT-FORK:START — a new-thread draft keeps its key when its machine changes.
+        const stillLive = queuedVoiceSendStillLive(
+          { ownerKey: queuedOwnerKey, environmentId: queuedEnvironmentId },
+          {
+            mounted: composerMountedRef.current,
+            ownerKey: attachmentTargetKeyRef.current,
+            environmentId: voiceEnvironmentIdRef.current,
+          },
+        );
+        // SCIENT-FORK:END
         if (stillLive) {
           submitComposerRef.current(dispatchMode, submissionIntent, {
             ...options,
