@@ -486,6 +486,7 @@ const startup = Effect.gen(function* () {
   // update an earlier run downloaded installs here, with the connecting splash up meanwhile.
   yield* updates.installReadyUpdateAtLaunch(
     (yield* DesktopWindow.DesktopWindow).showConnectingSplash,
+    (yield* DesktopShutdown.DesktopShutdown).awaitRequest,
   );
   // SCIENT-FORK:END
   yield* DesktopRemoteUpdates.listen;

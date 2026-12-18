@@ -111,6 +111,8 @@ const QUIT_PREPARE_TIMEOUT = "5 seconds";
 const LAUNCH_CHECK_TIMEOUT = Duration.seconds(10);
 const LAUNCH_READY_TIMEOUT = Duration.seconds(15);
 const LAUNCH_PREPARE_TIMEOUT = "45 seconds";
+const LAUNCH_RECORD_TIMEOUT = Duration.seconds(5);
+const READY_RENAME_RETRY = Duration.millis(100);
 const LAUNCH_READY_POLL = Duration.millis(250);
 export const DESKTOP_UPDATE_READY_RECORD_FILE = "desktop-update-ready.json";
 // SCIENT-FORK:END
@@ -136,8 +138,13 @@ interface DesktopPreparedUpdateInstallOptions {
     readonly reason: DesktopUpdateOutcomes.AutomaticInstallMode;
     readonly safe: Effect.Effect<boolean>;
   };
-  /** Completed by a Quit during a launch install: the install stops, or hands off without reopening. */
+  /**
+   * Completed when the lifecycle's shutdown is requested during a launch install: the install
+   * stops, or hands off without reopening, and leaves `quitting` to the lifecycle.
+   */
   readonly stop?: Deferred.Deferred<void>;
+  /** Asked once the install holds the updater and before it starts; false gives the updater back. */
+  readonly admitted?: Effect.Effect<boolean>;
 }
 // SCIENT-FORK:END
 
@@ -360,8 +367,10 @@ export class DesktopUpdates extends Context.Service<
      * Before the backend starts, installs an update an earlier run finished downloading, when
      * automatic installs are on. `onAttempt` runs once an install is about to be tried.
      */
+    /** `shutdownRequested` completes when the lifecycle's shutdown is requested; it stops the install. */
     readonly installReadyUpdateAtLaunch: (
       onAttempt: Effect.Effect<void>,
+      shutdownRequested: Effect.Effect<void>,
     ) => Effect.Effect<"none" | "skipped" | "handed-off" | "failed">;
     // SCIENT-FORK:END
   }
@@ -649,8 +658,13 @@ export const make = Effect.gen(function* () {
     DESKTOP_UPDATE_READY_RECORD_FILE,
   );
   const readyRecordRef = yield* Ref.make(Option.none<DesktopUpdateReadyRecord>());
+  // One writer at a time, each writing the record as it stands then, so writes land in order.
+  const readyRecordLock = yield* Semaphore.make(1);
+  const readyRecordTempPath = `${readyRecordPath}.tmp`;
   const removeReadyRecord = Ref.set(readyRecordRef, Option.none()).pipe(
-    Effect.andThen(fileSystem.remove(readyRecordPath, { force: true })),
+    Effect.andThen(
+      readyRecordLock.withPermits(1)(fileSystem.remove(readyRecordPath, { force: true })),
+    ),
     Effect.ignore,
   );
   /** Loads the record; one for this version or an older one is spent, so it goes. */
@@ -664,20 +678,39 @@ export const make = Effect.gen(function* () {
     }
     yield* Ref.set(readyRecordRef, record);
   });
-  /** Writes the record as it stands now, so a later change is never overwritten by an older one. */
-  const writeReadyRecord = Ref.get(readyRecordRef).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.void,
-        onSome: (record) =>
-          encodeReadyRecord(record).pipe(
-            Effect.flatMap((text) =>
-              fileSystem
-                .makeDirectory(environment.path.dirname(readyRecordPath), { recursive: true })
-                .pipe(Effect.andThen(fileSystem.writeFileString(readyRecordPath, text))),
+  /**
+   * Writes the record as it stands when the write begins, under the lock and by replacing the file
+   * whole, so an older write never lands after a newer one and a torn file is never read.
+   */
+  const writeReadyRecord = readyRecordLock.withPermits(1)(
+    Ref.get(readyRecordRef).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: (record) =>
+            encodeReadyRecord(record).pipe(
+              Effect.flatMap((text) =>
+                fileSystem
+                  .makeDirectory(environment.path.dirname(readyRecordPath), { recursive: true })
+                  .pipe(
+                    Effect.andThen(fileSystem.writeFileString(readyRecordTempPath, text)),
+                    // Windows can hold a just-written file briefly (antivirus, indexing).
+                    Effect.andThen(
+                      fileSystem
+                        .rename(readyRecordTempPath, readyRecordPath)
+                        .pipe(
+                          Effect.retry({ times: 2, schedule: Schedule.spaced(READY_RENAME_RETRY) }),
+                        ),
+                    ),
+                    // The record itself is only ever replaced whole; a leftover temp file goes.
+                    Effect.ensuring(
+                      fileSystem.remove(readyRecordTempPath, { force: true }).pipe(Effect.ignore),
+                    ),
+                  ),
+              ),
             ),
-          ),
-      }),
+        }),
+      ),
     ),
   );
   /**
@@ -703,13 +736,36 @@ export const make = Effect.gen(function* () {
       logUpdaterWarning("Could not record the ready update.", { errorTag: error._tag }),
     ),
   );
-  /** Kept before a launch install begins; a launch install never starts unless it was saved. */
-  const markLaunchAttempted = (version: string) =>
-    Ref.update(readyRecordRef, (ready) =>
-      Option.isSome(ready) && ready.value.version === version
-        ? Option.some({ ...ready.value, launchAttempted: true })
-        : ready,
-    ).pipe(Effect.andThen(writeReadyRecord));
+  /**
+   * Kept before a launch install begins; a launch install never starts unless this record, for
+   * this version, was saved in time.
+   */
+  const markLaunchAttempted = Effect.fn("desktop.updates.markLaunchAttempted")(
+    function* (version: string) {
+      const marked = yield* Ref.modify(readyRecordRef, (ready) =>
+        Option.isSome(ready) && ready.value.version === version
+          ? [true, Option.some({ ...ready.value, launchAttempted: true })]
+          : [false, ready],
+      );
+      if (!marked) return false;
+      yield* writeReadyRecord;
+      // A newer download can replace the record meanwhile; then this attempt was not saved.
+      return Option.exists(
+        yield* Ref.get(readyRecordRef),
+        (ready) => ready.version === version && ready.launchAttempted === true,
+      );
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.timeoutOption(LAUNCH_RECORD_TIMEOUT),
+        Effect.map((saved) => Option.getOrElse(saved, () => false)),
+        Effect.catch((error) =>
+          logUpdaterWarning("Could not record the launch install attempt.", {
+            errorTag: error._tag,
+          }).pipe(Effect.as(false)),
+        ),
+      ),
+  );
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START — update outcomes and summaries for product analytics.
@@ -1551,10 +1607,8 @@ export const make = Effect.gen(function* () {
               return "refused" as const;
             }
             if (Option.isSome(activeAction)) {
-              // SCIENT-FORK: never hold a normal Quit behind a network check. A launch install
-              // waits out the startup check, which can overlap it.
-              return activeAction.value === "check" &&
-                (!options?.automatic || options.automatic.reason === "launch")
+              // SCIENT-FORK: never hold a normal Quit behind a network check.
+              return activeAction.value === "check" && !options?.automatic
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
@@ -1581,6 +1635,20 @@ export const make = Effect.gen(function* () {
         if (admission === "refused") {
           return { accepted: false, completed: false, failed: false };
         }
+        // SCIENT-FORK:START — a launch install records its attempt only once it holds the updater.
+        // Holding the reservation: an interruption or defect here gives it back too.
+        if (
+          options?.admitted &&
+          !(yield* options.admitted.pipe(
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit) ? Effect.void : finishUpdateAction("install"),
+            ),
+          ))
+        ) {
+          yield* finishUpdateAction("install");
+          return { accepted: false, completed: false, failed: false };
+        }
+        // SCIENT-FORK:END
 
         yield* Ref.set(installRunningBackendsRef, []);
         // SCIENT-FORK:START — a launch install shares its Quit signal.
@@ -1607,7 +1675,9 @@ export const make = Effect.gen(function* () {
             const preparedForQuit = (yield* electronUpdater.readyNativeVersion) === targetVersion;
             const pending = (yield* electronUpdater.authorizedNativeVersion) === targetVersion;
             yield* Ref.set(nativePreparingRef, false);
-            yield* Ref.set(desktopState.quitting, false);
+            // A shutdown that stopped a launch install owns `quitting`; it must stay set.
+            if (!(options?.stop !== undefined && (yield* Deferred.isDone(attempt.stop))))
+              yield* Ref.set(desktopState.quitting, false);
             yield* updateSave.release;
             yield* restartTiming.cancel("install-cancelled");
             yield* outcomes.installDeferred;
@@ -1831,8 +1901,13 @@ export const make = Effect.gen(function* () {
             yield* handleUpdaterError(staging.error.value);
             return { accepted: true, completed: false, failed: true };
           }
+          yield* restartTiming.nativeHandoff;
+          // SCIENT-FORK: the installer may end this process before anything else is recorded.
+          yield* outcomes.installHandoff;
+          yield* Ref.set(handingOffRef, true);
           // SCIENT-FORK:START — a Quit that arrived past the last stop point still leaves the app
-          // closed: the update installs as at any Quit, without reopening Scient.
+          // closed: the update installs as at any Quit, without reopening Scient. Decided with
+          // nothing left to await before the installer starts.
           const quitTookOver =
             automatic?.reason === "launch" && (yield* Deferred.isDone(attempt.stop));
           if (quitTookOver) {
@@ -1840,10 +1915,6 @@ export const make = Effect.gen(function* () {
             yield* logUpdaterInfo("Quit took over the launch update install", { targetVersion });
           }
           // SCIENT-FORK:END
-          yield* restartTiming.nativeHandoff;
-          // SCIENT-FORK: the installer may end this process before anything else is recorded.
-          yield* outcomes.installHandoff;
-          yield* Ref.set(handingOffRef, true);
           yield* electronUpdater
             .quitAndInstall({
               expectedVersion: targetVersion,
@@ -2320,7 +2391,7 @@ export const make = Effect.gen(function* () {
   // the backend starts: nothing runs then and no window holds work. Each wait is short, and any
   // doubt leaves the update to Quit, inactivity or a click, as before.
   const installReadyUpdateAtLaunch = Effect.fn("desktop.updates.installReadyUpdateAtLaunch")(
-    function* (onAttempt: Effect.Effect<void>) {
+    function* (onAttempt: Effect.Effect<void>, shutdownRequested: Effect.Effect<void>) {
       const ready = yield* Ref.get(readyRecordRef);
       if (Option.isNone(ready) || manualInstall || !(yield* Ref.get(updaterConfiguredRef))) {
         return "none" as const;
@@ -2355,96 +2426,86 @@ export const make = Effect.gen(function* () {
       const scope = yield* Ref.get(autoDownloadScopeRef);
       if (Option.isNone(scope)) return "none" as const;
 
-      // The automatic-update Quit handler is installed later, with IPC. Until then a Quit ends
-      // each wait here, and an install already past them hands off without reopening Scient.
-      const quit = yield* Deferred.make<void>();
-      const finished = yield* Deferred.make<void>();
-      const onQuit = yield* Ref.get(desktopState.updateOnQuit);
-      yield* Ref.set(desktopState.updateOnQuit, () =>
-        Deferred.succeed(quit, undefined).pipe(
-          Effect.andThen(Deferred.await(finished)),
-          Effect.as("proceed" as const),
-        ),
+      // The lifecycle owns shutdown; its request (a Quit or a signal) is the only thing that stops
+      // this install. It ends each wait and native preparation, and later makes the installer
+      // leave Scient closed, so Scient stays closed only while that shutdown is under way.
+      const stop = yield* Deferred.make<void>();
+      yield* shutdownRequested.pipe(
+        Effect.andThen(Deferred.succeed(stop, undefined)),
+        Effect.forkScoped,
       );
-      const untilQuit = <A>(effect: Effect.Effect<Option.Option<A>>) =>
-        Effect.raceFirst(effect, Deferred.await(quit).pipe(Effect.as(Option.none<A>())));
-      const quitSkip = logUpdaterInfo("Quit stopped the launch update install", { version }).pipe(
-        Effect.as("skipped" as const),
-      );
+      const untilStop = <A>(effect: Effect.Effect<Option.Option<A>>) =>
+        Effect.raceFirst(effect, Deferred.await(stop).pipe(Effect.as(Option.none<A>())));
+      const stopped = logUpdaterInfo("Shutdown stopped the launch update install", {
+        version,
+      }).pipe(Effect.as("skipped" as const));
+      let recorded = true;
 
-      return yield* Effect.gen(function* () {
-        // A Quit that came before this handler took over leaves the update for next time.
-        if (yield* Ref.get(desktopState.quitting)) return yield* quitSkip;
-        yield* onAttempt;
-        // electron-updater installs only what a check in this run found and a download validated.
-        // The check keeps its reservation and records its own outcome however long it takes.
-        const check = yield* checkForUpdates("launch-install").pipe(Effect.forkIn(scope.value));
-        const checked = yield* untilQuit(
-          Fiber.await(check).pipe(Effect.timeoutOption(LAUNCH_CHECK_TIMEOUT)),
-        );
-        if (yield* Deferred.isDone(quit)) return yield* quitSkip;
-        const exit = Option.getOrUndefined(checked);
-        if (exit === undefined || !Exit.isSuccess(exit) || (yield* Ref.get(lastCheckFailedRef))) {
-          return yield* skip("check-failed");
-        }
-        if (!exit.value) return yield* skip("update-busy");
-        // The background download takes the offer; a cached archive is only verified again.
-        const awaitReady = Effect.gen(function* () {
-          const deadline =
-            (yield* Clock.currentTimeMillis) + Duration.toMillis(LAUNCH_READY_TIMEOUT);
-          while (true) {
-            const state = yield* Ref.get(updateStateRef);
-            const downloaded = state.status === "downloaded" && state.downloadedVersion === version;
-            // The download's reservation ends just after its archive is announced.
-            if (downloaded && Option.isNone(yield* activeUpdateAction)) {
-              return Option.some("ready" as const);
-            }
-            const offered = state.availableVersion;
-            if (offered !== null && compareSemverVersions(offered, version) > 0) {
-              return Option.some("newer-offer" as const);
-            }
-            if (
-              (!downloaded &&
-                (offered !== version ||
-                  (state.status !== "available" && state.status !== "downloading"))) ||
-              (yield* Clock.currentTimeMillis) >= deadline
-            ) {
-              return Option.some("not-ready" as const);
-            }
-            yield* Effect.sleep(LAUNCH_READY_POLL);
+      if (yield* Deferred.isDone(stop)) return yield* stopped;
+      yield* onAttempt;
+      // electron-updater installs only what a check in this run found and a download validated.
+      // The check keeps its reservation and records its own outcome however long it takes.
+      const check = yield* checkForUpdates("launch-install").pipe(Effect.forkIn(scope.value));
+      const checked = yield* untilStop(
+        Fiber.await(check).pipe(Effect.timeoutOption(LAUNCH_CHECK_TIMEOUT)),
+      );
+      if (yield* Deferred.isDone(stop)) return yield* stopped;
+      const exit = Option.getOrUndefined(checked);
+      if (exit === undefined || !Exit.isSuccess(exit) || (yield* Ref.get(lastCheckFailedRef))) {
+        return yield* skip("check-failed");
+      }
+      if (!exit.value) return yield* skip("update-busy");
+      // The background download takes the offer; a cached archive is only verified again.
+      const awaitReady = Effect.gen(function* () {
+        const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(LAUNCH_READY_TIMEOUT);
+        while (true) {
+          const state = yield* Ref.get(updateStateRef);
+          const downloaded = state.status === "downloaded" && state.downloadedVersion === version;
+          // The download's reservation ends just after its archive is announced.
+          if (downloaded && Option.isNone(yield* activeUpdateAction)) {
+            return Option.some("ready" as const);
           }
-        });
-        const readiness = yield* untilQuit(awaitReady);
-        if (Option.isNone(readiness)) return yield* quitSkip;
-        if (readiness.value !== "ready") return yield* skip(readiness.value);
-        // Saved first, so a launch the install brings down or stalls is not repeated.
-        const marked = yield* markLaunchAttempted(version).pipe(
-          Effect.as(true),
-          Effect.catch((error) =>
-            logUpdaterWarning("Could not record the launch install attempt.", {
-              errorTag: error._tag,
-            }).pipe(Effect.as(false)),
-          ),
-        );
-        if (!marked) return yield* skip("not-installable");
-        if (yield* Deferred.isDone(quit)) return yield* quitSkip;
-        const result = yield* installWithExpectedVersion(version, {
-          noAppLoaded: Effect.succeed(true),
-          automatic: { reason: "launch", safe: Effect.succeed(true) },
-          stop: quit,
-        });
-        if (result.failed) return "failed" as const;
-        if (!result.accepted) {
-          return (yield* Deferred.isDone(quit)) ? yield* quitSkip : yield* skip("not-ready");
+          const offered = state.availableVersion;
+          if (offered !== null && compareSemverVersions(offered, version) > 0) {
+            return Option.some("newer-offer" as const);
+          }
+          if (
+            (!downloaded &&
+              (offered !== version ||
+                (state.status !== "available" && state.status !== "downloading"))) ||
+            (yield* Clock.currentTimeMillis) >= deadline
+          ) {
+            return Option.some("not-ready" as const);
+          }
+          yield* Effect.sleep(LAUNCH_READY_POLL);
         }
-        return "handed-off" as const;
-      }).pipe(
-        Effect.ensuring(
-          Ref.set(desktopState.updateOnQuit, onQuit).pipe(
-            Effect.andThen(Deferred.succeed(finished, undefined)),
+      });
+      const readiness = yield* untilStop(awaitReady);
+      if (Option.isNone(readiness)) return yield* stopped;
+      if (readiness.value !== "ready") return yield* skip(readiness.value);
+      if (yield* Deferred.isDone(stop)) return yield* stopped;
+      // Saved once the install holds the updater, so a launch the install brings down or stalls is
+      // not repeated, and one the updater turned away is not counted.
+      const result = yield* installWithExpectedVersion(version, {
+        noAppLoaded: Effect.succeed(true),
+        automatic: { reason: "launch", safe: Effect.succeed(true) },
+        stop,
+        admitted: markLaunchAttempted(version).pipe(
+          Effect.tap((saved) =>
+            Effect.sync(() => {
+              recorded = saved;
+            }),
           ),
         ),
-      );
+      });
+      if (result.failed) return "failed" as const;
+      if (!result.accepted) {
+        if (yield* Deferred.isDone(stop)) return yield* stopped;
+        if (!recorded) return yield* skip("not-installable");
+        // Another check or download took the updater; the update waits for its next chance.
+        return yield* skip(Option.isSome(yield* activeUpdateAction) ? "update-busy" : "not-ready");
+      }
+      return "handed-off" as const;
     },
     (effect) =>
       effect.pipe(
@@ -2455,6 +2516,7 @@ export const make = Effect.gen(function* () {
               cause: describeUpdateErrorCause(cause),
             }).pipe(Effect.as("failed" as const)),
         ),
+        Effect.scoped,
       ),
   );
   // SCIENT-FORK:END

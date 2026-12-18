@@ -28,13 +28,21 @@ const { newError } = requireFromUpdater("builder-util-runtime") as {
 type Recorded = { readonly name: string; readonly properties: Record<string, unknown> };
 
 /** The updater with a journal that keeps what it was given. */
-function recordingHarness(options: UpdatesHarnessOptions = {}) {
+function recordingHarness(
+  options: UpdatesHarnessOptions = {},
+  /** Runs before a fact is journaled, as a slow disk would. */
+  beforeRecord: (name: string, properties: Record<string, unknown>) => Effect.Effect<void> = () =>
+    Effect.void,
+) {
   const recorded: Recorded[] = [];
   const harness = makeHarness(options);
   const facts = Layer.succeed(
     DesktopUpdateFacts.DesktopUpdateFacts,
     DesktopUpdateFacts.DesktopUpdateFacts.of({
-      record: (name, properties) => Effect.sync(() => void recorded.push({ name, properties })),
+      record: (name, properties) =>
+        beforeRecord(name, properties).pipe(
+          Effect.andThen(Effect.sync(() => void recorded.push({ name, properties }))),
+        ),
       deliveries: () => Stream.empty,
       sourceReady: () => Effect.void,
       sourceRemoved: () => Effect.void,
@@ -1154,18 +1162,24 @@ describe("DesktopUpdates install at launch", () => {
     JSON.stringify({ version, readySince, downloadedFile: ARCHIVE });
 
   /** A feed offering `offered`, whose archive is already in electron-updater's cache. */
-  function launch(options: UpdatesHarnessOptions & { readonly offered?: string } = {}) {
+  function launch(
+    options: UpdatesHarnessOptions & { readonly offered?: string } = {},
+    beforeRecord?: Parameters<typeof recordingHarness>[1],
+  ) {
     const offered = options.offered ?? "1.2.4";
     let emit: (eventName: string, payload?: unknown) => void = () => {};
-    const recording = recordingHarness({
-      readyRecord: ready(),
-      checkForUpdates: Effect.sync(() => emit("update-available", { version: offered })),
-      // A cached archive is verified, not transferred: no progress events.
-      downloadUpdate: Effect.sync(() =>
-        emit("update-downloaded", { version: offered, downloadedFile: ARCHIVE }),
-      ),
-      ...options,
-    });
+    const recording = recordingHarness(
+      {
+        readyRecord: ready(),
+        checkForUpdates: Effect.sync(() => emit("update-available", { version: offered })),
+        // A cached archive is verified, not transferred: no progress events.
+        downloadUpdate: Effect.sync(() =>
+          emit("update-downloaded", { version: offered, downloadedFile: ARCHIVE }),
+        ),
+        ...options,
+      },
+      beforeRecord,
+    );
     emit = recording.harness.emit;
     return recording;
   }
@@ -1179,6 +1193,7 @@ describe("DesktopUpdates install at launch", () => {
         Effect.sync(() => {
           attempts += 1;
         }),
+        Effect.never,
       )
       .pipe(Effect.forkChild);
     yield* TestClock.adjust("2 seconds");
@@ -1293,80 +1308,262 @@ describe("DesktopUpdates install at launch", () => {
     return { wait: Effect.promise(() => promise), open: (fail?: boolean) => open(fail) };
   }
 
-  /** Quit as the lifecycle asks it before the automatic-update handler is installed. */
-  const quit = Effect.gen(function* () {
-    const state = yield* DesktopState.DesktopState;
-    const onQuit = yield* Ref.get(state.updateOnQuit);
-    return yield* onQuit(false).pipe(Effect.forkChild);
-  });
-
+  /** The launch install with the lifecycle's shutdown request, which a Quit or a signal makes. */
   const startLaunch = Effect.gen(function* () {
     const updates = yield* DesktopUpdates.DesktopUpdates;
     yield* updates.configure;
-    return yield* updates.installReadyUpdateAtLaunch(Effect.void).pipe(Effect.forkChild);
+    const shutdown = yield* Deferred.make<void>();
+    const fiber = yield* updates
+      .installReadyUpdateAtLaunch(Effect.void, Deferred.await(shutdown))
+      .pipe(Effect.forkChild);
+    return { fiber, requestShutdown: Deferred.succeed(shutdown, undefined) };
   });
 
-  it.effect("a Quit while the update prepares stops it, and Scient stays closed", () => {
+  it.effect("a shutdown while the update prepares stops it, and leaves `quitting` set", () => {
     const preparing = gate();
     const { harness, layer } = launch({ prepareUpdate: () => preparing.wait.pipe(Effect.asVoid) });
     return Effect.scoped(
       Effect.gen(function* () {
-        const launchFiber = yield* startLaunch;
+        const state = yield* DesktopState.DesktopState;
+        const { fiber, requestShutdown } = yield* startLaunch;
         yield* TestClock.adjust("2 seconds");
         assert.equal((yield* (yield* DesktopUpdates.DesktopUpdates).getState).status, "preparing");
-        const quitFiber = yield* quit;
+        // The lifecycle marks the app quitting, then requests its shutdown.
+        yield* Ref.set(state.quitting, true);
+        yield* requestShutdown;
         yield* TestClock.adjust("1 second");
-        assert.equal(yield* Fiber.join(launchFiber), "skipped");
-        // The lifecycle owns the shutdown that follows; the install leaves it to proceed.
-        assert.equal(yield* Fiber.join(quitFiber), "proceed");
-        assert.equal(harness.quitAndInstalls(), 0);
+        assert.equal(yield* Fiber.join(fiber), "skipped");
+        assert.isTrue(yield* Ref.get(state.quitting));
         // Preparation finishing late hands nothing off.
         preparing.open();
         yield* TestClock.adjust("1 minute");
         assert.equal(harness.quitAndInstalls(), 0);
-        // The automatic-update handler set up later is not replaced.
-        const state = yield* DesktopState.DesktopState;
-        assert.equal(yield* (yield* Ref.get(state.updateOnQuit))(false), "proceed");
       }),
     ).pipe(Effect.provide(layer));
   });
 
-  it.effect("a Quit just before the handoff installs without reopening Scient", () => {
-    const staging = gate();
-    let reached = false;
-    const { harness, layer } = launch({
-      prepareInstall: Effect.sync(() => {
+  it.effect.each([
+    ["staging", "win32"],
+    ["handoff bookkeeping", "win32"],
+    ["handoff bookkeeping", "darwin"],
+  ] as const)(
+    "a shutdown during %s on %s installs without reopening Scient",
+    ([step, platform]) => {
+      const blocked = gate();
+      let reached = false;
+      const block = Effect.sync(() => {
         reached = true;
-      }).pipe(Effect.andThen(staging.wait), Effect.asVoid),
+      }).pipe(Effect.andThen(blocked.wait), Effect.asVoid);
+      const { harness, layer } = launch(
+        { platform, ...(step === "staging" ? { prepareInstall: block } : {}) },
+        (name, properties) =>
+          step === "handoff bookkeeping" &&
+          name === "app.update.outcome" &&
+          properties.outcome === "handoff-attempted"
+            ? block
+            : Effect.void,
+      );
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const { fiber, requestShutdown } = yield* startLaunch;
+          yield* TestClock.adjust("2 seconds");
+          assert.isTrue(reached);
+          assert.equal(harness.quitAndInstalls(), 0);
+          yield* requestShutdown;
+          blocked.open();
+          assert.equal(yield* Fiber.join(fiber), "handed-off");
+          // Not reopening is decided only from the shutdown request, so on macOS, where the
+          // installer then leaves the exit to the lifecycle, that shutdown is already under way.
+          assert.deepEqual(harness.relaunches, [false]);
+          assert.equal(harness.updateRestartMarkers.size, 0);
+        }),
+      ).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("a Quit or signal the lifecycle ignores leaves the handoff to reopen Scient", () => {
+    const blocked = gate();
+    const { harness, layer } = launch({ platform: "darwin" }, (name, properties) =>
+      name === "app.update.outcome" && properties.outcome === "handoff-attempted"
+        ? blocked.wait.pipe(Effect.asVoid)
+        : Effect.void,
+    );
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const state = yield* DesktopState.DesktopState;
+        const { fiber } = yield* startLaunch;
+        yield* TestClock.adjust("2 seconds");
+        // The install marks the app quitting; a signal now finds it so and requests nothing.
+        assert.isTrue(yield* Ref.get(state.quitting));
+        blocked.open();
+        assert.equal(yield* Fiber.join(fiber), "handed-off");
+        // The installer quits and reopens the app itself: nothing waits on a shutdown.
+        assert.deepEqual(harness.relaunches, [true]);
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect("gives the updater back when interrupted while recording its attempt", () => {
+    const writing = gate();
+    let writes = 0;
+    const { harness, layer } = launch({
+      beforeReadyRecordWrite: Effect.suspend(() =>
+        ++writes === 1 ? Effect.void : writing.wait.pipe(Effect.asVoid),
+      ),
     });
     return Effect.scoped(
       Effect.gen(function* () {
-        const launchFiber = yield* startLaunch;
-        yield* TestClock.adjust("2 seconds");
-        assert.isTrue(reached);
-        const quitFiber = yield* quit;
-        yield* Effect.yieldNow;
-        staging.open();
-        assert.equal(yield* Fiber.join(launchFiber), "handed-off");
-        assert.equal(yield* Fiber.join(quitFiber), "proceed");
-        assert.deepEqual(harness.relaunches, [false]);
-        assert.equal(harness.updateRestartMarkers.size, 0);
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const { fiber } = yield* startLaunch;
+        yield* TestClock.adjust("1 second");
+        // Held in the attempt record's write, with the updater reserved.
+        assert.isTrue(yield* updates.isActionActive);
+        yield* Fiber.interrupt(fiber);
+        assert.isFalse(yield* updates.isActionActive);
+        writing.open();
+        const checks = harness.checkCount();
+        yield* updates.check("poll");
+        assert.equal(harness.checkCount(), checks + 1);
       }),
     ).pipe(Effect.provide(layer));
   });
 
-  it.effect("a Quit while the launch checks the feed ends the wait", () => {
+  it.effect("gives the updater back when its attempt cannot be recorded in time", () => {
+    const writing = gate();
+    let writes = 0;
+    const { harness, layer, outcomes } = launch({
+      beforeReadyRecordWrite: Effect.suspend(() =>
+        ++writes === 1 ? Effect.void : writing.wait.pipe(Effect.asVoid),
+      ),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const { fiber } = yield* startLaunch;
+        yield* TestClock.adjust("7 seconds");
+        assert.equal(yield* Fiber.join(fiber), "skipped");
+        assert.deepEqual(
+          outcomes("install").map(({ skipReason }) => skipReason),
+          ["not-installable"],
+        );
+        assert.isFalse(yield* updates.isActionActive);
+        assert.equal(harness.quitAndInstalls(), 0);
+        writing.open();
+        const checks = harness.checkCount();
+        yield* updates.check("poll");
+        assert.equal(harness.checkCount(), checks + 1);
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each(["once", "always"] as const)(
+    "a ready-record rename that fails %s keeps the record whole and leaves no temp file",
+    (failing) => {
+      let renames = 0;
+      const { harness, layer } = launch({
+        readyRecord: undefined,
+        renameReadyRecord: Effect.suspend(() =>
+          ++renames === 1 || failing === "always"
+            ? Effect.fail(
+                PlatformError.systemError({
+                  module: "FileSystem",
+                  method: "rename",
+                  _tag: "Busy",
+                  pathOrDescriptor: "desktop-update-ready.json",
+                }),
+              )
+            : Effect.void,
+        ),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: ARCHIVE });
+          yield* flushCallbacks;
+          yield* TestClock.adjust("1 second");
+          if (failing === "once") {
+            assert.equal(JSON.parse(harness.readyRecord() ?? "{}").version, "1.2.4");
+          } else {
+            assert.isUndefined(harness.readyRecord());
+            assert.equal(renames, 3);
+          }
+          assert.equal(harness.readyRecordTemps(), 0);
+        }),
+      ).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("an install at launch never waits behind another check", () => {
+    const checking = gate();
+    const { harness, layer } = launch({
+      readyRecord: undefined,
+      checkForUpdates: checking.wait.pipe(Effect.asVoid),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: ARCHIVE });
+        yield* flushCallbacks;
+        const check = yield* updates.check("poll").pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        assert.isTrue(yield* updates.isActionActive);
+        // Answered at once: Quit during a launch must never wait on the network.
+        const result = yield* updates.installPrepared("1.2.4", {
+          automatic: { reason: "launch", safe: Effect.succeed(true) },
+        });
+        assert.isFalse(result.accepted);
+        assert.equal(harness.quitAndInstalls(), 0);
+        checking.open();
+        yield* Fiber.join(check);
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect("an older ready-record write never lands after a newer one", () => {
+    const first = gate();
+    let writes = 0;
+    const { harness, layer } = launch({
+      readyRecord: undefined,
+      beforeReadyRecordWrite: Effect.suspend(() =>
+        ++writes === 1 ? first.wait.pipe(Effect.asVoid) : Effect.void,
+      ),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        // Two downloads of the same version: the first write stalls, the second carries more.
+        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: ARCHIVE });
+        yield* flushCallbacks;
+        harness.emit("update-downloaded", {
+          version: "1.2.4",
+          downloadedFile: "/cache/Scient-1.2.4-again.zip",
+        });
+        yield* flushCallbacks;
+        first.open();
+        yield* TestClock.adjust("1 second");
+        assert.equal(writes, 2);
+        assert.equal(
+          JSON.parse(harness.readyRecord() ?? "{}").downloadedFile,
+          "/cache/Scient-1.2.4-again.zip",
+        );
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a shutdown while the launch checks the feed ends the wait", () => {
     const checking = gate();
     const { harness, outcomes, layer } = launch({
       checkForUpdates: checking.wait.pipe(Effect.asVoid),
     });
     return Effect.scoped(
       Effect.gen(function* () {
-        const launchFiber = yield* startLaunch;
+        const { fiber, requestShutdown } = yield* startLaunch;
         yield* TestClock.adjust("1 second");
-        const quitFiber = yield* quit;
-        assert.equal(yield* Fiber.join(launchFiber), "skipped");
-        assert.equal(yield* Fiber.join(quitFiber), "proceed");
+        yield* requestShutdown;
+        assert.equal(yield* Fiber.join(fiber), "skipped");
         assert.equal(harness.quitAndInstalls(), 0);
         assert.deepEqual(outcomes("install"), []);
         checking.open();
@@ -1398,7 +1595,7 @@ describe("DesktopUpdates install at launch", () => {
       return Effect.scoped(
         Effect.gen(function* () {
           const updates = yield* DesktopUpdates.DesktopUpdates;
-          const launchFiber = yield* startLaunch;
+          const { fiber: launchFiber } = yield* startLaunch;
           yield* TestClock.adjust("11 seconds");
           assert.equal(yield* Fiber.join(launchFiber), "skipped");
           assert.deepEqual(

@@ -275,14 +275,23 @@ At launch, before the backend starts (a `DesktopApp.ts` seam calling
 `DesktopUpdates.installReadyUpdateAtLaunch`), an update an earlier run finished downloading
 (`runtime/desktop-update-ready.json`) installs when the preference is on, without either save
 barrier: no window has loaded the app and nothing runs. It never retries a version whose install
-did not apply, and starts at most once per version: the record keeps `launchAttempted`, saved
-before the install begins, or the install does not begin. Its check, the cached archive's
-verification and macOS native preparation wait at most 10, 15 and 45 seconds; past any of them
-the app starts as usual. The check is forked into the updater's scope, so one that outlasts the
-wait keeps its reservation and records its own outcome. Until IPC setup installs the automatic-
-update Quit handler, the launch install sets its own: a Quit ends the waits and native
-preparation, and one that arrives past the last stop point hands off without reopening. The
-ready record is written after the downloaded state is published, never before it. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
+did not apply, and starts at most once per version: once the install holds the updater, the
+record keeps `launchAttempted` for that version (within 5 seconds), or the install does not
+begin. A launch install never waits behind another check; it leaves the update for later.
+Its check, the cached archive's verification and macOS native preparation wait at most 10, 15
+and 45 seconds; past any of them the app starts as usual. The check is forked into the
+updater's scope, so one that outlasts the wait keeps its reservation and records its own
+outcome. The lifecycle owns shutdown, unchanged: the launch install has no Quit or signal
+handler of its own. `DesktopApp` passes it `DesktopShutdown.awaitRequest`, and that request (from
+a Quit, a signal or a relaunch) is the only thing that stops it. The request ends the waits and
+native preparation, and leaves `quitting` set. One that arrives later makes the installer leave
+Scient closed, decided with nothing left to await before the installer starts. Scient is
+therefore left closed only while the lifecycle's ordinary shutdown is under way, which macOS
+relies on when it leaves the exit to the lifecycle. A signal the lifecycle ignores because the
+install already marked the app quitting stops nothing, and the installer quits and reopens Scient
+itself, as for any other install. The ready record is written after the downloaded state is
+published, one write at a time, through a temporary file renamed over it (retried twice on
+failure; a leftover temporary file is removed). Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
 whose `downloadAndPrepareUpdate` arms installation after ordinary termination. Electron's
 public API has no prepare-without-arming or cancellation operation; changing
 `electron-updater.autoInstallOnAppQuit` cannot change that native guarantee.

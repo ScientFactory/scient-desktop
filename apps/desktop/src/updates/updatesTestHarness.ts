@@ -63,6 +63,7 @@ export interface UpdatesHarnessOptions {
   // SCIENT-FORK:START — an update an earlier run finished downloading; a slow or failing disk.
   readonly readyRecord?: string | undefined;
   readonly beforeReadyRecordWrite?: Effect.Effect<void, PlatformError.PlatformError>;
+  readonly renameReadyRecord?: Effect.Effect<void, PlatformError.PlatformError>;
   // SCIENT-FORK:END
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
@@ -97,8 +98,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   readonly installRecords: Map<string, string>;
   readonly deletedFiles: Set<string>;
   readonly previousInstallRecord: () => string | undefined;
-  // SCIENT-FORK: the ready update the app recorded, as the next launch reads it.
+  // SCIENT-FORK:START — the ready update the app recorded, as the next launch reads it, and the
+  // temporary files its writes left behind.
   readonly readyRecord: () => string | undefined;
+  readonly readyRecordTemps: () => number;
+  // SCIENT-FORK:END
   readonly downloadCount: () => number;
   readonly feedUrls: () => ElectronUpdater.ElectronUpdaterFeedUrl[];
   readonly fullChangelog: () => boolean;
@@ -359,6 +363,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   let readyRecord = options.readyRecord;
   const isReadyRecord = (path: string) =>
     path.endsWith(DesktopUpdates.DESKTOP_UPDATE_READY_RECORD_FILE);
+  // Written whole to a temporary file, then renamed over the record.
+  const readyRecordTemps = new Map<string, string>();
+  const isReadyRecordTemp = (path: string) =>
+    path.endsWith(`${DesktopUpdates.DESKTOP_UPDATE_READY_RECORD_FILE}.tmp`);
   // SCIENT-FORK:END
   const layerFileSystem = FileSystem.layerNoop({
     stat: (path) =>
@@ -400,10 +408,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
       // SCIENT-FORK:START — the ready record, written after an optional delay or failure.
-      (isReadyRecord(path) ? (options.beforeReadyRecordWrite ?? Effect.void) : Effect.void).pipe(
+      (isReadyRecordTemp(path)
+        ? (options.beforeReadyRecordWrite ?? Effect.void)
+        : Effect.void
+      ).pipe(
         Effect.andThen(
           Effect.sync(() => {
-            if (isReadyRecord(path)) readyRecord = data;
+            if (isReadyRecordTemp(path)) readyRecordTemps.set(path, data);
             else if (isInstallRecord(path)) installRecords.set(path, data);
             else {
               if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
@@ -414,19 +425,32 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
       ),
     // SCIENT-FORK:END
     rename: (from, to) =>
-      Effect.sync(() => {
-        const contents = updateMarkerContents.get(from);
-        if (contents !== undefined) updateMarkerContents.set(to, contents);
-        updateMarkerContents.delete(from);
-      }),
+      // SCIENT-FORK:START — the ready record replaces the file whole, or fails and stays as it was.
+      (isReadyRecord(to) ? (options.renameReadyRecord ?? Effect.void) : Effect.void).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            const ready = readyRecordTemps.get(from);
+            if (ready !== undefined && isReadyRecord(to)) {
+              readyRecordTemps.delete(from);
+              readyRecord = ready;
+              return;
+            }
+            const contents = updateMarkerContents.get(from);
+            if (contents !== undefined) updateMarkerContents.set(to, contents);
+            updateMarkerContents.delete(from);
+          }),
+        ),
+      ),
+    // SCIENT-FORK:END
     remove: (path) =>
       Effect.sync(() => {
         updateRestartMarkers.delete(path);
         updateMarkerContents.delete(path);
         installRecords.delete(path);
         if (isInstallRecord(path)) previousInstallRecord = undefined;
-        // SCIENT-FORK: the ready record.
+        // SCIENT-FORK: the ready record and its temporary file.
         if (isReadyRecord(path)) readyRecord = undefined;
+        readyRecordTemps.delete(path);
       }),
   });
 
@@ -476,8 +500,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     /** Paths removed behind the app's back, as by a cache cleaner. */
     deletedFiles,
     previousInstallRecord: () => previousInstallRecord,
-    // SCIENT-FORK: the ready record.
+    // SCIENT-FORK:START — the ready record.
     readyRecord: () => readyRecord,
+    readyRecordTemps: () => readyRecordTemps.size,
+    // SCIENT-FORK:END
     downloadCount: () => downloadCount,
     feedUrls: (): ElectronUpdater.ElectronUpdaterFeedUrl[] => feedUrls,
     fullChangelog: () => fullChangelog,
