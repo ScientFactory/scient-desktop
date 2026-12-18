@@ -2503,6 +2503,32 @@
       }
     },
     {
+      "case": "extension.inventory_truncated:fallbacks",
+      "name": "extension.inventory_truncated",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "unknown",
+        "extensionKind": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.inventory_truncated:representative",
+      "name": "extension.inventory_truncated",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "unknown",
+        "extensionKind": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "credential.broke:fallbacks",
       "name": "credential.broke",
       "privacyLevel": "essential",
@@ -5025,6 +5051,20 @@
         "connectorSource": "unknown",
         "connector": "My private lab server",
         "failureClass": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.inventory_truncated:cut",
+      "name": "extension.inventory_truncated",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "codex",
+        "extensionKind": "skill",
+        "omitted": 120,
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

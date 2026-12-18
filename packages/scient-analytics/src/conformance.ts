@@ -1099,6 +1099,12 @@ export function buildAnalyticsConformanceFixture() {
     }),
   );
   cases.push(
+    fixtureCase("cut", "extension.inventory_truncated", {
+      owner: "codex",
+      extensionKind: "skill",
+      omitted: 120,
+      skillName: "PRIVATE-CONTENT",
+    }),
     fixtureCase("catalog", "extension.observed", {
       owner: "scient",
       extensionKind: "connector",

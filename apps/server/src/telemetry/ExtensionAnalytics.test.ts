@@ -294,6 +294,72 @@ describe("createProviderExtensionAnalyticsMapper", () => {
   });
 });
 
+describe("a cut inventory", () => {
+  it("keeps every plugin and server when an agent has many skills, and says how many skills it left out", () => {
+    const skills = Array.from({ length: 620 }, (_, index) => ({
+      name: `skill-${index}`,
+      path: `/skills/skill-${index}/SKILL.md`,
+      scope: "user",
+      enabled: true,
+    }));
+    const provider = {
+      driver: "codex",
+      instanceId: "codex",
+      skills,
+      plugins: [
+        { id: "gmail@openai-curated", name: "gmail", source: "remote", enabled: true },
+        { id: "lab-tools@lab-market", name: "lab-tools", source: "local", enabled: true },
+      ],
+      mcpServers: [
+        { name: "linear", status: "connected" },
+        { name: "lab-db", status: "connected" },
+      ],
+    } as unknown as ServerProvider;
+    const mapper = createProviderExtensionAnalyticsMapper();
+    const sent = mapper.observe([provider], 0).map((event) => ({
+      name: event.name,
+      properties: wire(event),
+    }));
+    const kinds = (kind: string) =>
+      sent.filter(
+        (event) => event.name === "extension.observed" && event.properties?.extensionKind === kind,
+      );
+    expect(kinds("plugin")).toHaveLength(2);
+    expect(kinds("mcp_server")).toHaveLength(2);
+    expect(kinds("skill")).toHaveLength(500);
+    expect(sent.filter((event) => event.name === "extension.inventory_truncated")).toEqual([
+      {
+        name: "extension.inventory_truncated",
+        properties: expect.objectContaining({
+          owner: "codex",
+          extensionKind: "skill",
+          omitted: 120,
+        }),
+      },
+    ]);
+    // Once a day: the next look sends neither the cut skills nor the cut again.
+    expect(mapper.observe([provider], 1000)).toEqual([]);
+    expect(
+      mapper
+        .observe([provider], INVENTORY_INTERVAL_MS)
+        .filter((event) => event.name === "extension.inventory_truncated"),
+    ).toHaveLength(1);
+  });
+
+  it("says how many connectors a long list left out", () => {
+    const records = Array.from({ length: 503 }, (_, index) =>
+      record({ connectorId: `c${index}`, serverName: `server-${index}` }),
+    );
+    const events = connectorInventoryEvents(records);
+    expect(events.filter((event) => event.name === "extension.observed")).toHaveLength(500);
+    expect(wire(events.at(-1))).toMatchObject({
+      owner: "scient",
+      extensionKind: "connector",
+      omitted: 3,
+    });
+  });
+});
+
 describe("pluginFacts", () => {
   it("reads a plugin's name and marketplace from its own id", () => {
     expect(pluginFacts("gmail@openai-curated", "gmail")).toEqual({

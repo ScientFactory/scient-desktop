@@ -23,7 +23,8 @@ export interface ExtensionEvent {
 const MAX_LABEL = 128;
 /** A skill's description, before the contract cuts it to what it sends. */
 const MAX_DESCRIPTION = 1024;
-const MAX_OBSERVED_PER_RUN = 500;
+/** Each agent's daily room per kind (plugins, MCP servers, skills), and Scient's for connectors. */
+const MAX_OBSERVED_PER_KIND = 500;
 /** How often the inventory (`extension.observed`) reports again on a server that keeps running. */
 export const INVENTORY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
@@ -139,14 +140,25 @@ function connectorState(record: Pick<ConnectorRecord, "status" | "enabled" | "au
   return { status: record.status, enabled: record.enabled, authType: record.auth.type };
 }
 
-/** Connectors present when Scient starts, once per run. */
+/** An inventory cut short: how many of one owner's extensions of one kind were left out. */
+const inventoryTruncated = (owner: string, extensionKind: string, omitted: number) => ({
+  name: "extension.inventory_truncated",
+  properties: { owner, extensionKind, omitted },
+});
+
+/** Connectors present when Scient starts, then once a day; a cut list says how many it left out. */
 export function connectorInventoryEvents(
   records: ReadonlyArray<ConnectorRecord>,
 ): ReadonlyArray<ExtensionEvent> {
-  return records.slice(0, MAX_OBSERVED_PER_RUN).map((record) => ({
-    name: "extension.observed",
-    properties: { owner: "scient", ...connectorFacts(record), ...connectorState(record) },
-  }));
+  return [
+    ...records.slice(0, MAX_OBSERVED_PER_KIND).map((record) => ({
+      name: "extension.observed",
+      properties: { owner: "scient", ...connectorFacts(record), ...connectorState(record) },
+    })),
+    ...(records.length > MAX_OBSERVED_PER_KIND
+      ? [inventoryTruncated("scient", "connector", records.length - MAX_OBSERVED_PER_KIND)]
+      : []),
+  ];
 }
 
 /**
@@ -390,28 +402,45 @@ const skillDescription = (skill: ServerProvider["skills"][number]) =>
 
 /**
  * Each agent's own plugins, MCP servers and skills, as the agent reports them: once a day for each
- * state, so a server that becomes signed in reports again.
+ * state, so a server that becomes signed in reports again. Each agent's kinds have their own daily
+ * room, so many skills never crowd out plugins or servers; a cut kind says how many it left out,
+ * once a day.
  */
 export function createProviderExtensionAnalyticsMapper() {
-  const seen = new Set<string>();
+  const seen = new Map<string, Set<string>>();
+  const reportedCuts = new Set<string>();
   let since: number | undefined;
   return {
     clear: () => {
       seen.clear();
+      reportedCuts.clear();
       since = undefined;
     },
     observe(snapshot: ReadonlyArray<ServerProvider>, now: number): ReadonlyArray<ExtensionEvent> {
       // Once a day the inventory starts over, so a server that runs for days reports again.
       if (since === undefined || now - since >= INVENTORY_INTERVAL_MS) {
         seen.clear();
+        reportedCuts.clear();
         since = now;
       }
       const events: ExtensionEvent[] = [];
+      const omitted = new Map<string, { owner: string; kind: string; count: number }>();
       /** `identity` tells apart extensions whose sent facts match; it is never sent. */
       const add = (properties: Facts, identity = "") => {
+        const owner = String(properties.owner);
+        const kind = String(properties.extensionKind);
+        const room = `${owner}\u0000${kind}`;
+        const kept = seen.get(room) ?? new Set<string>();
+        seen.set(room, kept);
         const key = JSON.stringify([identity, properties]);
-        if (seen.has(key) || seen.size >= MAX_OBSERVED_PER_RUN) return;
-        seen.add(key);
+        if (kept.has(key)) return;
+        if (kept.size >= MAX_OBSERVED_PER_KIND) {
+          const cut = omitted.get(room) ?? { owner, kind, count: 0 };
+          cut.count += 1;
+          omitted.set(room, cut);
+          return;
+        }
+        kept.add(key);
         events.push({ name: "extension.observed", properties });
       };
       for (const provider of snapshot) {
@@ -469,6 +498,11 @@ export function createProviderExtensionAnalyticsMapper() {
             }),
           );
         }
+      }
+      for (const [room, cut] of omitted) {
+        if (reportedCuts.has(room)) continue;
+        reportedCuts.add(room);
+        events.push(inventoryTruncated(cut.owner, cut.kind, cut.count));
       }
       return events;
     },

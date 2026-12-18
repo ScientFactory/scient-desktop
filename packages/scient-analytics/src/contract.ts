@@ -108,6 +108,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "extension.broke",
   "provider.sign_in.diagnostic",
   "extension.restored",
+  "extension.inventory_truncated",
   "credential.broke",
   "credential.restored",
   "credential.inventory",
@@ -3410,6 +3411,14 @@ function normalizeEvent(
     case "extension.broke":
     case "extension.restored":
       return event(name, "product", "core", connectorOutageProperties(name, input));
+    case "extension.inventory_truncated":
+      // An inventory cut short: whose, of which kind, and how many it left out.
+      closedEvent(input);
+      return event(name, "product", "core", {
+        owner: closedCategory(property(input, "owner"), EXTENSION_OWNERS),
+        extensionKind: closedCategory(property(input, "extensionKind"), EXTENSION_KINDS),
+        ...optionalProperties(input, { omitted: "count" }),
+      });
     case "extension.observed":
     case "extension.changed":
     case "extension.sign_in.started":
