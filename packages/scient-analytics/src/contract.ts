@@ -102,6 +102,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "browser.download.finished",
   "browser.site.viewed",
   "browser.turn.summary",
+  "mcp.turn.summary",
   "credential.broke",
   "credential.restored",
   "credential.inventory",
@@ -1313,6 +1314,7 @@ function alignedCounts(
   key: string,
   valid: (value: unknown) => string | undefined,
   countKeys: ReadonlyArray<string>,
+  maxItems = MAX_BROWSER_LIST_ITEMS,
 ): Record<string, ReadonlyArray<string | number>> {
   const raw = property(input, key);
   const counts = countKeys.map((countKey) => property(input, countKey));
@@ -1324,7 +1326,7 @@ function alignedCounts(
     const item = valid(value);
     return item === undefined ? [] : [{ item, index }];
   });
-  const top = kept.slice(0, MAX_BROWSER_LIST_ITEMS);
+  const top = kept.slice(0, maxItems);
   if (top.length === 0) return {};
   return {
     [key]: top.map(({ item }) => item),
@@ -1404,6 +1406,48 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
       typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
         ? value
         : undefined,
+    ),
+  };
+}
+
+/** Tools a turn summary lists by name, most called first; the rest are summed in `otherTool*`. */
+const MAX_TOOL_SUMMARY_ITEMS = 32;
+
+/**
+ * One agent turn's calls to Scient's own tools (browser tools have their own summary): calls,
+ * failures and cancellations per tool, so each tool's success rate has a denominator.
+ */
+function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const runRef = property(input, "runRef");
+  const buckets = property(input, "msBuckets");
+  return {
+    provider: normalizedProvider(property(input, "provider")),
+    modelKey: modelKey(property(input, "modelKey")),
+    ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
+    ...listedProperties(input, { turnOutcome: TURN_OUTCOMES }),
+    ...optionalProperties(input, {
+      calls: "count",
+      failures: "count",
+      cancelled: "count",
+      recoveredFailures: "count",
+      endedOnFailure: "boolean",
+      toolCount: "count",
+      otherToolCalls: "count",
+      otherToolFailures: "count",
+      otherToolCancelled: "count",
+    }),
+    ...(Array.isArray(buckets) &&
+    buckets.length === BROWSER_CALL_MS_BUCKET_COUNT &&
+    buckets.every(isCount)
+      ? { msBuckets: buckets }
+      : {}),
+    ...alignedCounts(
+      input,
+      "tools",
+      (value) => (isIdentifier(value) ? value : undefined),
+      ["toolCalls", "toolFailures", "toolCancelled", "toolMs", "toolMaxMs"],
+      MAX_TOOL_SUMMARY_ITEMS,
     ),
   };
 }
@@ -2838,6 +2882,8 @@ function normalizeEvent(
       });
     case "browser.turn.summary":
       return event(name, "product", "core", browserTurnSummaryProperties(input));
+    case "mcp.turn.summary":
+      return event(name, "product", "core", toolTurnSummaryProperties(input));
     default:
       // Like T3, an event without a Scient normalizer is still sent; its properties pass through.
       return event(name, "product", "core", {});

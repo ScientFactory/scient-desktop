@@ -29,6 +29,7 @@ import {
   browserTurnSummary,
   type BrowserToolCallLedger,
 } from "./ScientMcpAnalytics.ts";
+import { ToolCalls, toolTurnSummary, type ToolCallLedger } from "./ToolTurnAnalytics.ts";
 import {
   analyticsAuthFailure,
   analyticsFailureClass,
@@ -125,7 +126,10 @@ function countCommand(
 }
 
 /** Correlates live V2 admissions, steering and outcomes; IDs stay in bounded local maps. */
-export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedger) {
+export function createV2AnalyticsEventMapper(
+  browserCalls?: BrowserToolCallLedger,
+  toolCalls?: ToolCallLedger,
+) {
   const submissions = new Map<string, true>();
   const runMetadata = new Map<
     string,
@@ -262,6 +266,7 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
       runMetadata.delete(key);
       remember(terminals, key, true);
       const browser = browserCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt));
+      const tools = toolCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt)) ?? [];
       const correlation = runs.get(key);
       runs.delete(key);
       // A historical terminal is not evidence of an observed provider turn.
@@ -367,7 +372,23 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
                 },
               },
             ];
-      return [...outcome, ...commands, ...browserSummary];
+      // One summary per turn that called other agent tools: every call, successes included.
+      const toolSummary: Observation[] =
+        tools.length === 0
+          ? []
+          : [
+              {
+                name: "mcp.turn.summary",
+                properties: {
+                  provider: correlation.provider,
+                  modelKey: modelKey(correlation.model),
+                  runRef: properties.runRef,
+                  turnOutcome: run.status,
+                  ...toolTurnSummary(tools),
+                },
+              },
+            ];
+      return [...outcome, ...commands, ...browserSummary, ...toolSummary];
     }
     if (entry.type === "turn-item.updated") {
       const item = entry.payload;
@@ -452,6 +473,7 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
   };
   const clear = () => {
     browserCalls?.clear();
+    toolCalls?.clear();
     submissions.clear();
     runMetadata.clear();
     runs.clear();
@@ -468,7 +490,7 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
 /** Native event and lifecycle observers share one availability gate. */
 export const makeV2AnalyticsObservers = Effect.gen(function* () {
   const analytics = yield* AnalyticsService;
-  const mapper = createV2AnalyticsEventMapper(yield* BrowserToolCalls);
+  const mapper = createV2AnalyticsEventMapper(yield* BrowserToolCalls, yield* ToolCalls);
   const lifecycle = createProviderLifecycleAnalyticsMapper();
   const accounts = createProviderAccountAnalyticsMapper();
   const extensions = createProviderExtensionAnalyticsMapper();

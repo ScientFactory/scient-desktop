@@ -1031,6 +1031,39 @@ export function buildAnalyticsConformanceFixture() {
       errorCodes: ["grant_proposal_2027", "timeout"],
     }),
   );
+  cases.push(
+    fixtureCase("turn", "mcp.turn.summary", {
+      provider: "claudeAgent",
+      modelKey: "claude-opus-5",
+      runRef: "3f9a0c1d2e4b5a67",
+      turnOutcome: "completed",
+      calls: 6,
+      failures: 2,
+      cancelled: 0,
+      recoveredFailures: 1,
+      endedOnFailure: false,
+      toolCount: 3,
+      tools: ["scient_compute_run", "scient_theme_set", "request_secret"],
+      toolCalls: [3, 2, 1],
+      toolFailures: [1, 1, 0],
+      toolCancelled: [0, 0, 0],
+      toolMs: [9_000, 400, 30_000],
+      toolMaxMs: [6_000, 300, 30_000],
+      msBuckets: [1, 2, 0, 2, 1, 0, 0],
+    }),
+    fixtureCase("hostile", "mcp.turn.summary", {
+      ...privateProperties,
+      provider: "codex",
+      modelKey: "gpt-6",
+      runRef: "PRIVATE-CONTENT",
+      calls: 2,
+      msBuckets: [1, 2],
+      tools: ["/private/fixture", "scient_compute_run", "PRIVATE CONTENT"],
+      toolCalls: [1, 1, 1],
+      toolFailures: [0, 1],
+      title: "PRIVATE-CONTENT",
+    }),
+  );
   for (const { name, properties } of passThroughCases) {
     cases.push(fixtureCase("passthrough", name, { ...properties, ...privateProperties }));
   }

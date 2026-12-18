@@ -727,6 +727,20 @@ features the way T3's `FeatureUsage` records T3's:
   success too. Read, list and status tools stay failure-only, as in T3, except
   explicit WhatsApp reads, which count successful calls to measure adoption. Background
   WhatsApp sync and successful status polls are excluded.
+- **Every tool's success rate:** agents call read and status tools in loops, so instead of an
+  event per call, [`ToolTurnAnalytics.ts`](../../apps/server/src/telemetry/ToolTurnAnalytics.ts)
+  counts every call of Scient's MCP server except the browser's (`preview_*`, which has
+  `browser.turn.summary`) per calling thread in memory, and the turn's terminal observation sends
+  one `mcp.turn.summary`: `calls`, `failures`, `cancelled` (a call with no result because it was
+  stopped), `recoveredFailures` (a failure a later call of the same tool got past),
+  `endedOnFailure`, `toolCount`, `msBuckets` (all calls under 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s
+  and slower) and, for the 32 most called tools, `tools` with `toolCalls`, `toolFailures`,
+  `toolCancelled`, `toolMs` (total) and `toolMaxMs` item by item; the rest are summed in
+  `otherToolCalls`, `otherToolFailures` and `otherToolCancelled`. A tool's success rate is
+  (`toolCalls` − `toolFailures` − `toolCancelled`) / `toolCalls`; its failures' codes stay on
+  the failed calls' `mcp.tool.invoked`. A call that asks for input and is retried counts once,
+  calls from outside clients (no calling thread) are not counted, and a turn that ends after a
+  server restart loses the calls before it. Tool names are Scient's own registered tools.
 - **Compute language:** `compute-run` operations from interactive Compute carry `language`.
 
 - **Messages people send:** `client.turn.requested` carries the message's length (`messageChars`,
@@ -824,7 +838,7 @@ status cache still arrives, and time from before consent is never sent. `Analyti
 rejects a stretch whose context is missing or from before a server restart, as it does for voice
 and operation outcomes. Only the desktop app's hosted tabs report it.
 
-Successful tool calls are still not recorded one by one. A failed `preview_*` call's
+Successful tool calls are still not recorded one by one; `mcp.turn.summary` counts other tools' calls. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's
 first `pendingStage`, and failure classes for lost control (`control_<reason>`) and refused
 elements (`stale_ref`, `bad_locator`, `bad_selector`).

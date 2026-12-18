@@ -96,6 +96,7 @@ import {
   unresultedToolFailure,
 } from "../telemetry/ScientMcpAnalytics.ts";
 import { SCIENT_ACTION_TOOLS } from "../telemetry/ScientFeatureUsage.ts";
+import { toolCallOutcome, ToolCalls } from "../telemetry/ToolTurnAnalytics.ts";
 // SCIENT-FORK:END
 import {
   type AgentThread,
@@ -1542,6 +1543,8 @@ const withToolAnalytics =
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
     // SCIENT-FORK: browser calls are counted per turn instead of recorded one by one.
     const browserCalls = yield* BrowserToolCalls;
+    // SCIENT-FORK: so are other tools' calls, so a success rate has a denominator.
+    const toolCalls = yield* ToolCalls;
     const failures = yield* ToolFailures.ToolFailures;
     const shellOf = (threadId: string) =>
       Option.isNone(threads)
@@ -1714,6 +1717,15 @@ const withToolAnalytics =
                         startedAt,
                         endedAt,
                       });
+                    // SCIENT-FORK:START — every other call's outcome and time, counted per turn.
+                    else if (invocation !== undefined)
+                      toolCalls.record(invocation.threadId, {
+                        at: endedAt,
+                        tool,
+                        outcome: toolCallOutcome(scientToolOutcome(analyticsResult, failure)),
+                        durationMs: endedAt - startedAt,
+                      });
+                    // SCIENT-FORK:END
                     yield* record(
                       options.tool.name,
                       payload,

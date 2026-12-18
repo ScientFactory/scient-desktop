@@ -27,6 +27,7 @@ import {
   makeV2AnalyticsObservers,
 } from "./AnalyticsEventObserversV2.ts";
 import { BrowserToolCallLedger } from "./ScientMcpAnalytics.ts";
+import { ToolCallLedger } from "./ToolTurnAnalytics.ts";
 import { CredentialAnalytics, createCredentialLedger } from "./CredentialAnalytics.ts";
 import { ProviderSignOuts, recordProviderSignOut } from "./ProviderCredentialAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
@@ -784,6 +785,32 @@ describe("native V2 analytics", () => {
       expect(ledger.take(threadId, completedAt + 1)).toMatchObject({ calls: 1, failures: 0 });
     },
   );
+  it("summarizes every Scient tool call of the turn, successes included", () => {
+    const ledger = new ToolCallLedger();
+    const completedAt = DateTime.toEpochMillis(runEvent("completed").occurredAt);
+    const call = (at: number, tool: string, outcome: "ok" | "error") =>
+      ledger.record(threadId, { at, tool, outcome, durationMs: 200 });
+    call(completedAt - 3_000, "scient_theme_set", "error");
+    call(completedAt - 2_000, "scient_theme_set", "ok");
+    call(completedAt - 1_000, "scient_sources_list", "ok");
+    // A call after the terminal belongs to the next turn.
+    call(completedAt + 1, "scient_sources_list", "error");
+    const mapper = createV2AnalyticsEventMapper(undefined, ledger);
+    mapper.event(runEvent("running"));
+    const output = mapper.event(runEvent("completed"));
+    expect(output.find((entry) => entry.name === "mcp.turn.summary")?.properties).toMatchObject({
+      provider: "codex",
+      turnOutcome: "completed",
+      calls: 3,
+      failures: 1,
+      recoveredFailures: 1,
+      tools: ["scient_theme_set", "scient_sources_list"],
+      toolCalls: [2, 1],
+      toolFailures: [1, 0],
+    });
+    expect(ledger.take(threadId, completedAt + 1)).toMatchObject([{ outcome: "error" }]);
+    expect(JSON.stringify(output)).not.toContain("private");
+  });
   it("ignores restored terminals and workspace-preparation failures", () => {
     const mapper = createV2AnalyticsEventMapper();
     expect(mapper.event(runEvent("completed"))).toEqual([]);

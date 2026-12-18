@@ -2332,6 +2332,32 @@
       }
     },
     {
+      "case": "mcp.turn.summary:fallbacks",
+      "name": "mcp.turn.summary",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "other",
+        "modelKey": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "mcp.turn.summary:representative",
+      "name": "mcp.turn.summary",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "antigravity",
+        "modelKey": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "credential.broke:fallbacks",
       "name": "credential.broke",
       "privacyLevel": "essential",
@@ -4718,6 +4744,50 @@
         "actActions": ["click"],
         "actActionCalls": [1],
         "errorCodes": ["timeout"],
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "mcp.turn.summary:turn",
+      "name": "mcp.turn.summary",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "claudeAgent",
+        "modelKey": "claude-opus-5",
+        "runRef": "3f9a0c1d2e4b5a67",
+        "turnOutcome": "completed",
+        "calls": 6,
+        "failures": 2,
+        "cancelled": 0,
+        "recoveredFailures": 1,
+        "endedOnFailure": false,
+        "toolCount": 3,
+        "msBuckets": [1, 2, 0, 2, 1, 0, 0],
+        "tools": ["scient_compute_run", "scient_theme_set", "request_secret"],
+        "toolCalls": [3, 2, 1],
+        "toolFailures": [1, 1, 0],
+        "toolCancelled": [0, 0, 0],
+        "toolMs": [9000, 400, 30000],
+        "toolMaxMs": [6000, 300, 30000],
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "mcp.turn.summary:hostile",
+      "name": "mcp.turn.summary",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "codex",
+        "modelKey": "gpt-6",
+        "calls": 2,
+        "tools": ["scient_compute_run"],
+        "toolCalls": [1],
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
