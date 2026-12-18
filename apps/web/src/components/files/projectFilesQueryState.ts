@@ -218,7 +218,9 @@ export function confirmProjectFileQueryData(
   const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath);
   appAtomRegistry.set(atom, {
     ...optimisticFile,
+    // SCIENT-FORK:START — record the revision the save confirmed.
     data: { ...optimisticFile.data, revision: revision ?? optimisticFile.data.revision },
+    // SCIENT-FORK:END
     saved: true,
     confirmingQuery: queryAtom,
   });

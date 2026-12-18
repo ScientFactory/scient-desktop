@@ -264,6 +264,8 @@ describe("WorkspaceFileSessionRegistry durable leases", () => {
     // A recreated view replays the same click: nothing more goes out.
     reachable = true;
     lease.resendPending(3);
+    // The replay schedules nothing: a write it started would be joined by the next click.
+    expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(500);
     expect(requests).toHaveLength(2);
     // A new click resends the same request, and it lands.
