@@ -2389,6 +2389,38 @@
       }
     },
     {
+      "case": "provider.sign_in.diagnostic:fallbacks",
+      "name": "provider.sign_in.diagnostic",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "provider": "unknown",
+        "failedStep": "unknown",
+        "failureReason": "unknown",
+        "failureType": "unknown",
+        "runtimeSource": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "provider.sign_in.diagnostic:representative",
+      "name": "provider.sign_in.diagnostic",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "provider": "antigravity",
+        "failedStep": "unknown",
+        "failureReason": "no_signin_page",
+        "failureType": "unknown",
+        "runtimeSource": "managed",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "extension.restored:fallbacks",
       "name": "extension.restored",
       "privacyLevel": "product",
@@ -4905,6 +4937,62 @@
         "extensionKind": "connector",
         "connectorSource": "unknown",
         "failureClass": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "provider.sign_in.diagnostic:early-exit",
+      "name": "provider.sign_in.diagnostic",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "provider": "antigravity",
+        "failedStep": "initialize",
+        "failureReason": "provider_exited",
+        "failureType": "process_exited",
+        "runtimeSource": "managed",
+        "beforeSignInPage": true,
+        "runtimeVersionKnown": false,
+        "exitCode": 1,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "provider.sign_in.diagnostic:request",
+      "name": "provider.sign_in.diagnostic",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "provider": "antigravity",
+        "failedStep": "start",
+        "failureReason": "provider_failed",
+        "failureType": "request",
+        "runtimeSource": "path",
+        "beforeSignInPage": false,
+        "runtimeVersionKnown": true,
+        "systemErrorCode": "EACCES",
+        "acpMethod": "authenticate",
+        "acpCode": -32603,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "provider.sign_in.diagnostic:hostile",
+      "name": "provider.sign_in.diagnostic",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "provider": "unknown",
+        "failedStep": "unknown",
+        "failureReason": "unknown",
+        "failureType": "unknown",
+        "runtimeSource": "unknown",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

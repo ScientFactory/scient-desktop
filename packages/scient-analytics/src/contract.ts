@@ -104,6 +104,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "browser.turn.summary",
   "mcp.turn.summary",
   "extension.broke",
+  "provider.sign_in.diagnostic",
   "extension.restored",
   "credential.broke",
   "credential.restored",
@@ -1515,6 +1516,74 @@ function connectorOutageProperties(name: string, input: Readonly<Record<string, 
             failedCallsBucket: countBucket(value),
           })),
         }),
+  };
+}
+
+const SIGN_IN_STEPS = [
+  "stop_sessions",
+  "code_login",
+  "runtime_start",
+  "initialize",
+  "start",
+  "verify",
+];
+const SIGN_IN_FAILURE_TYPES = [
+  "setup_error",
+  "spawn",
+  "process_exited",
+  "input_stream_ended",
+  "protocol_parse",
+  "transport",
+  "request",
+];
+const SIGN_IN_SYSTEM_ERROR_CODES = [
+  "ENOENT",
+  "EACCES",
+  "EPERM",
+  "ENOEXEC",
+  "ENOMEM",
+  "ENOSPC",
+  "EIO",
+  "EBUSY",
+  "ETIMEDOUT",
+];
+
+/** A whole number in range, or nothing: exit and JSON-RPC codes are numbers, never text. */
+function boundedInteger(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  limit: number,
+): Record<string, number> {
+  const value = property(input, key);
+  return typeof value === "number" && Number.isSafeInteger(value) && Math.abs(value) <= limit
+    ? { [key]: value }
+    : {};
+}
+
+/** Where a failed provider sign-in stopped, and the allowlisted facts of the failure. */
+function signInDiagnosticProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  return {
+    provider: closedCategory(property(input, "provider"), ["antigravity"]),
+    failedStep: closedCategory(property(input, "failedStep"), SIGN_IN_STEPS),
+    failureReason: closedCategory(property(input, "failureReason"), [...SIGN_IN_FAILURE_REASONS]),
+    failureType: closedCategory(property(input, "failureType"), SIGN_IN_FAILURE_TYPES),
+    runtimeSource: closedCategory(property(input, "runtimeSource"), [
+      "path",
+      "managed",
+      "override",
+    ]),
+    ...optionalProperties(input, { beforeSignInPage: "boolean", runtimeVersionKnown: "boolean" }),
+    ...boundedInteger(input, "exitCode", 2 ** 32),
+    ...optionalClosed(input, "systemErrorCode", SIGN_IN_SYSTEM_ERROR_CODES),
+    ...optionalClosed(input, "setupOperation", ["resolve", "configure", "start", "install"]),
+    ...optionalClosed(input, "acpMethod", [
+      "initialize",
+      "authenticate",
+      "session/new",
+      "session/load",
+    ]),
+    ...boundedInteger(input, "acpCode", 99_999),
   };
 }
 
@@ -3002,6 +3071,8 @@ function normalizeEvent(
       return event(name, "product", "core", browserTurnSummaryProperties(input));
     case "mcp.turn.summary":
       return event(name, "product", "core", toolTurnSummaryProperties(input));
+    case "provider.sign_in.diagnostic":
+      return event(name, "essential", "critical", signInDiagnosticProperties(input));
     case "extension.broke":
     case "extension.restored":
       return event(name, "product", "core", connectorOutageProperties(name, input));

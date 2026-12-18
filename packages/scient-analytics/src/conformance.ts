@@ -1083,6 +1083,44 @@ export function buildAnalyticsConformanceFixture() {
     }),
   );
   cases.push(
+    fixtureCase("early-exit", "provider.sign_in.diagnostic", {
+      provider: "antigravity",
+      failedStep: "initialize",
+      failureReason: "provider_exited",
+      failureType: "process_exited",
+      beforeSignInPage: true,
+      exitCode: 1,
+      runtimeSource: "managed",
+      runtimeVersionKnown: false,
+    }),
+    fixtureCase("request", "provider.sign_in.diagnostic", {
+      provider: "antigravity",
+      failedStep: "start",
+      failureReason: "provider_failed",
+      failureType: "request",
+      beforeSignInPage: false,
+      acpMethod: "authenticate",
+      acpCode: -32_603,
+      systemErrorCode: "EACCES",
+      runtimeSource: "path",
+      runtimeVersionKnown: true,
+    }),
+    fixtureCase("hostile", "provider.sign_in.diagnostic", {
+      ...privateProperties,
+      provider: "PRIVATE-CONTENT",
+      failedStep: "/private/fixture",
+      failureReason: "PRIVATE CONTENT",
+      failureType: "AcpSpawnError: /private/fixture",
+      exitCode: "PRIVATE-CONTENT",
+      acpCode: 1e12,
+      acpMethod: "session/PRIVATE-CONTENT",
+      systemErrorCode: "PRIVATE-CONTENT",
+      setupOperation: "https://example.invalid/PRIVATE-CONTENT",
+      runtimeSource: "/private/fixture",
+      runtimeVersionKnown: "yes",
+    }),
+  );
+  cases.push(
     fixtureCase("card-answer", "mcp.tool.invoked", {
       tool: "scient_account_add",
       callerProvider: "codex",

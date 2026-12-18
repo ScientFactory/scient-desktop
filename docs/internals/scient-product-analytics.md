@@ -429,6 +429,14 @@ A failed sign-in (`action: sign-in`) carries `failureReason`, set where the fail
 provider's own account check is authoritative (Claude) finishes as soon as a fresh check, every
 15 seconds while it waits, finds the account connected, even when the provider's process has not
 ended; builds up to 0.6.30 reported such a sign-in as failed after 10 minutes.
+A failed Antigravity sign-in also sends `provider.sign_in.diagnostic`: `failedStep`
+(`stop_sessions`, `code_login`, `runtime_start`, `initialize`, `start`, `verify`), the same
+`failureReason`, `failureType` (`setup_error`, `spawn`, `process_exited`, `input_stream_ended`,
+`protocol_parse`, `transport`, `request`), `beforeSignInPage`, and when known the process
+`exitCode`, an allowlisted `systemErrorCode` (`ENOENT`, `EACCES` …), `setupOperation`, the ACP
+`acpMethod` and JSON-RPC `acpCode`, and `runtimeSource` (`path`, `managed`, `override`) with
+`runtimeVersionKnown`. Before this, every Antigravity failure before its sign-in page was
+`provider_failed`; one that exited or never started is now `provider_exited` or `start_failed`.
 No URL, host, path or error text is sent. Builds up to 0.6.29 sent `compressed` instead of
 `downloadVariant`, and `failureClass: unknown` on the other lifecycle events.
 `provider.runtime.first_pick` is sent once per installation when the user first
