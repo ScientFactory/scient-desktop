@@ -3527,8 +3527,17 @@ function OpenCommandPaletteDialog(props: {
         : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
           getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
+  // SCIENT-FORK:START — a start card opens the palette at its own step, one view above the hidden
+  // add-project menu; Escape there closes back to the card instead of stepping into that menu.
+  const escapeClosesStartCard =
+    props.openIntent?.kind === "add-project" &&
+    props.openIntent.projectAction !== undefined &&
+    viewStack.length <= 2;
+  // SCIENT-FORK:END
   const handleSubmenuEscape = useStableCallback((): boolean => {
     if (!isSubmenu) return false;
+    // SCIENT-FORK: see escapeClosesStartCard.
+    if (escapeClosesStartCard) return false;
     popView();
     return true;
   });
@@ -4375,7 +4384,8 @@ function OpenCommandPaletteDialog(props: {
       onValueChange={(nextQuery, { event }) => handleQueryChange(nextQuery, event.target)}
       panelSize="project-picker"
       pendingSelectionRef={remountSelectionRef}
-      escapeLabel={isSubmenu ? gt`Back` : undefined}
+      // SCIENT-FORK: see escapeClosesStartCard.
+      escapeLabel={isSubmenu && !escapeClosesStartCard ? gt`Back` : undefined}
       showBackHint={
         isSubmenu &&
         !isBrowsing &&

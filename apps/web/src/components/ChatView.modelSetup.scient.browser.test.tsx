@@ -438,41 +438,54 @@ it("keeps Ask the agent's recipient when the server rejects its send", async () 
   });
 });
 
-it("keeps a retried prompt out of the composer when its run arrives but its receipt fails", async () => {
-  const name = "setup-missing-receipt";
-  await using _app = await openThread(name, "codex", "gpt-5.4", [SIGNED_OUT_CODEX], {
-    holdCommand: (command) => command.type === "message.dispatch",
-  });
-  const thread = threadWithHistory(name, 2);
-  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  await editor.fill("Review the results");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(note).toBeVisible();
-  await updateProviders([CODEX_PROVIDER]);
-  await expect.element(note).not.toBeInTheDocument();
-  await userEvent.click(editor);
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
-  const run = { ...thread.runs[1]!, userMessageId: sentMessages()[0]!.messageId };
-  const journal = `scient-queue-submission:${composerTargetKey(ref)}`;
-  expect(localStorage.getItem(journal)).toContain(run.userMessageId);
-  await emitThreadEvent(thread.id, { type: "run.created", payload: run });
-  await vi.waitFor(() =>
-    expect(readThreadProjection(ref)?.projection.runs.at(-1)?.userMessageId).toBe(
-      run.userMessageId,
-    ),
-  );
-  const sending = draftSendState(scopedThreadKey(ref)).sendInFlight;
-  expect(sending.current).toBe(true);
-  const error = "The host did not confirm the message.";
-  await rejectPendingCommand(error);
-  await vi.waitFor(() => expect(sending.current).toBe(false));
-  expect(localStorage.getItem(journal)).toBeNull();
-  await expect.element(page.getByText(error)).not.toBeInTheDocument();
-  expect(readComposerDraftPrompt(ref)).toBe("");
-  expect(editor.element().textContent).toBe("");
-  expect(sentMessages()).toHaveLength(1);
-});
+it.each(["running", "ended"] as const)(
+  "keeps a retried prompt out of the composer when its %s run arrives but its receipt fails",
+  async (state) => {
+    const name = `setup-missing-receipt-${state}`;
+    await using _app = await openThread(name, "codex", "gpt-5.4", [SIGNED_OUT_CODEX], {
+      holdCommand: (command) => command.type === "message.dispatch",
+    });
+    const thread = threadWithHistory(name, 2);
+    const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    await editor.fill("Review the results");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(note).toBeVisible();
+    await updateProviders([CODEX_PROVIDER]);
+    await expect.element(note).not.toBeInTheDocument();
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    const userMessageId = sentMessages()[0]!.messageId;
+    const run =
+      state === "running"
+        ? { ...thread.runs[1]!, status: "running" as const, completedAt: null, userMessageId }
+        : { ...thread.runs[1]!, userMessageId };
+    const journal = `scient-queue-submission:${composerTargetKey(ref)}`;
+    expect(localStorage.getItem(journal)).toContain(run.userMessageId);
+    await emitThreadEvent(thread.id, { type: "run.created", payload: run });
+    await vi.waitFor(() =>
+      expect(readThreadProjection(ref)?.projection.runs.at(-1)?.userMessageId).toBe(
+        run.userMessageId,
+      ),
+    );
+    const sending = draftSendState(scopedThreadKey(ref)).sendInFlight;
+    if (state === "running") {
+      expect(sending.current).toBe(true);
+    } else {
+      // An ended run proves the host took the message, so the send settles before its receipt.
+      await vi.waitFor(() => expect(sending.current).toBe(false));
+      expect(localStorage.getItem(journal)).toBeNull();
+    }
+    const error = "The host did not confirm the message.";
+    await rejectPendingCommand(error);
+    await vi.waitFor(() => expect(sending.current).toBe(false));
+    expect(localStorage.getItem(journal)).toBeNull();
+    await expect.element(page.getByText(error)).not.toBeInTheDocument();
+    expect(readComposerDraftPrompt(ref)).toBe("");
+    expect(editor.element().textContent).toBe("");
+    expect(sentMessages()).toHaveLength(1);
+  },
+);
 
 it("queues a Steer follow-up to the agent while the thread compacts, never to the room", async () => {
   await using _app = await openThread(

@@ -241,7 +241,7 @@ function refreshNotice() {
           try {
             const result = await undo();
             if (result._tag === "Refused") {
-              void reportFailure(new Error(result.message));
+              await reportFailure(new Error(result.message));
               if (claim.isCurrent()) {
                 refused.push(entry);
               } else {
