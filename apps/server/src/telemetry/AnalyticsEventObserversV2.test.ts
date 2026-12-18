@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { AnalyticsService } from "./AnalyticsService.ts";
 import * as ScientAnalytics from "./ScientAnalytics.ts";
 import {
@@ -28,6 +29,7 @@ import {
 } from "./AnalyticsEventObserversV2.ts";
 import { BrowserToolCallLedger } from "./ScientMcpAnalytics.ts";
 import { ToolCallLedger } from "./ToolTurnAnalytics.ts";
+import { INVENTORY_INTERVAL_MS } from "./ExtensionAnalytics.ts";
 import { CredentialAnalytics, createCredentialLedger } from "./CredentialAnalytics.ts";
 import { ProviderSignOuts, recordProviderSignOut } from "./ProviderCredentialAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
@@ -880,6 +882,52 @@ describe("native V2 analytics", () => {
       Effect.provideService(ScientAnalytics.ScientAnalyticsAvailability, fixture.availability),
     );
   });
+  it.effect("looks at an unchanged snapshot's extensions again each day", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = analyticsFixture();
+        const withPlugin: ServerProvider = {
+          ...claudeProvider("authenticated"),
+          plugins: [
+            {
+              id: "notion@claude-plugins-official",
+              name: "notion",
+              marketplace: "claude-plugins-official",
+              source: "remote",
+              enabled: true,
+            },
+          ],
+        } as ServerProvider;
+        yield* launchV2AnalyticsEventObservers.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ScientAnalytics.ScientAnalyticsAvailability, fixture.availability),
+              Layer.succeed(AnalyticsService, fixture.service),
+              Layer.mock(EventSinkV2)({
+                latestSequence: () => Effect.succeed(0),
+                stream: () => Stream.never,
+              }),
+              Layer.mock(ProviderRegistry)({
+                getProviders: Effect.succeed([withPlugin]),
+                streamChanges: Stream.never,
+              }),
+              Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+              Layer.mock(ProjectionStoreV2)({}),
+            ),
+          ),
+        );
+        const inventory = () =>
+          fixture.events.filter((event) => event.name === "extension.observed").length;
+        expect(inventory()).toBe(1);
+        yield* TestClock.adjust(INVENTORY_INTERVAL_MS - 1);
+        expect(inventory()).toBe(1);
+        yield* TestClock.adjust(1);
+        expect(inventory()).toBe(2);
+        yield* TestClock.adjust(INVENTORY_INTERVAL_MS);
+        expect(inventory()).toBe(3);
+      }),
+    ),
+  );
   it.effect("does not acquire provider or orchestration observers when unavailable", () =>
     launchV2AnalyticsEventObservers.pipe(
       Effect.provide(

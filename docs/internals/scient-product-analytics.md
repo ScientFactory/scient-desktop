@@ -807,8 +807,9 @@ marketplace: only a store entry being installed is named from its id.
 
 - `extension.observed`: each Scient connector when Scient starts and then once a day
   (`owner: "scient"`), and each agent's own plugin and MCP server from its provider snapshot
-  (`owner` = the agent), once a day for each state, so a server that becomes signed in reports
-  again. An agent's MCP server without a plugin is counted without a name.
+  (`owner` = the agent), when Scient starts, at each provider change and once a day from the
+  snapshot already held, each state once a day, so a server that becomes signed in reports again.
+  An agent's MCP server without a plugin is counted without a name.
 - `extension.changed`: every saved connector change, from any path: `added`, `removed`,
   `connected` (signed in), `credential_replaced`, `needs_sign_in`, `needs_key`, `enabled`,
   `disabled`.

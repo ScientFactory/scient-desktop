@@ -21,7 +21,10 @@ import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
 import { rememberBounded } from "./BoundedMap.ts";
 import { createProviderAccountAnalyticsMapper } from "./ProviderAccountAnalytics.ts";
-import { createProviderExtensionAnalyticsMapper } from "./ExtensionAnalytics.ts";
+import {
+  createProviderExtensionAnalyticsMapper,
+  INVENTORY_INTERVAL_MS,
+} from "./ExtensionAnalytics.ts";
 import { createProviderLifecycleAnalyticsMapper } from "./ProviderLifecycleAnalytics.ts";
 import { classifyCommand, shellCommandOf } from "./CommandCategories.ts";
 import {
@@ -571,10 +574,18 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     if (credentialAnalytics === undefined) return;
     yield* Effect.forEach(credentials.observe(snapshot, signOuts, now), apply, { discard: true });
   });
+  /** The agents' extensions again, for the daily inventory of a snapshot that hasn't changed. */
+  const extensionInventory = Effect.fn("V2AnalyticsObservers.extensionInventory")(function* (
+    snapshot: ReadonlyArray<ServerProvider>,
+  ) {
+    if (!(yield* enabled)) return;
+    yield* record(extensions.observe(snapshot, yield* Clock.currentTimeMillis));
+  });
   return {
     enabled,
     event,
     providers,
+    extensionInventory,
     watchesFork: mapper.watchesFork,
     /** The agent sign-ins the latest snapshot lists, for the daily credential inventory. */
     credentialStates: Effect.sync(credentials.states),
@@ -612,6 +623,15 @@ export const launchV2AnalyticsEventObservers = Effect.gen(function* () {
   if (Option.isSome(credentialAnalytics))
     yield* credentialAnalytics.value.inventorySource(["provider"], observer.credentialStates);
   yield* providers.streamChanges.pipe(Stream.runForEach(observeProviders), Effect.forkScoped);
+  // A snapshot arrives only when it changes, so the daily extension inventory looks again each
+  // day at the snapshot already held.
+  yield* Effect.sleep(INVENTORY_INTERVAL_MS).pipe(
+    Effect.andThen(providers.getProviders),
+    Effect.flatMap(observer.extensionInventory),
+    Effect.ignoreCause({ log: true }),
+    Effect.forever,
+    Effect.forkScoped,
+  );
   if (!Number.isSafeInteger(cutoff) || cutoff < 0) return;
   yield* sink.stream({ afterSequence: cutoff }).pipe(
     Stream.runForEach((stored) =>
