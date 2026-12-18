@@ -42,9 +42,11 @@ A failed piece is sent twice more, after 1 and 3 seconds, unless the engine
 refused it for good (sign-in, key, quota, consent). An empty transcript for a
 piece with half a second of speech counts as a failure. Speech there is measured
 against the recording's noise floor, three times the level of its quietest
-frames, so steady microphone noise is not speech. Short stretches joined into
-one ending add up. Once a piece fails, nothing new is sent. Waiting and failed
-pieces are kept as Blobs.
+frames, so steady microphone noise is not speech. Each frame of the recording
+counts once toward that floor, even when a cut analyses it again. Short stretches
+joined into one ending add up. Once a piece fails, nothing new is sent. Waiting
+and failed pieces are kept as Blobs, and a recording discarded while it streams
+releases them.
 
 ## Failures and recovery
 
@@ -58,13 +60,17 @@ Its fate is decided once:
 - A Retry whose transcript reaches the draft supersedes it. That transcript is
   complete, so clean-up runs as usual.
 - Anything else that discards the recording keeps the heard text: **Dismiss**
-  (the × or Esc), closing during a Retry, dictating into another draft, a
-  disabled composer, or the session going away. The text gets the Words'
-  spellings, never the provider's clean-up, and is never sent.
+  (the × or Esc), closing a Retry before or during it, dictating into another
+  draft, a disabled composer, or the session going away. The text gets the
+  Words' spellings, never the provider's clean-up, and is never sent.
 
-Deciding releases the recording's audio. If the draft cannot take text then (a
-disabled composer, or one showing another draft), the text waits until an
-editor showing that draft can.
+Deciding releases the recording's audio. A draft with a stored copy (a chat
+draft or a question's answer) takes the text there at once, even while its
+editor is disabled, so it is saved, follows the draft into the thread it becomes,
+and goes when the draft is deleted. An editor with no stored draft keeps the
+text in memory until an editor showing that draft, on the same environment, can
+take it. In the composer, an open menu, dialog or thread find takes Esc before
+the failed dictation does.
 
 Local models follow T3. A model with long-form support, such as ivrit.ai
 Whisper for Hebrew, gets the whole recording in one pass when it ends. On a
@@ -79,7 +85,8 @@ transcript goes to the chat's provider, and a failure keeps the transcript as
 heard. Each dictation reports the same analytics events as before; analytics
 can never fail a dictation. A Retry is a job of its own marked `recovery: retry`.
 Heard text kept from a failed dictation is a `recovery: partial` job that ends
-cancelled, so it never counts as a whole transcription.
+cancelled, so it never counts as a whole transcription. It is reported in the
+environment and language of the recording that failed.
 
 The desktop app asks the system for the microphone before capture
 (`microphoneAccess.ts`, T3's `requestPermission`). A refusal shows T3's
