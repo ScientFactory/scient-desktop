@@ -147,14 +147,13 @@ export const ownedFailedStartReceipt = (error: unknown, input: RootReceiptOwner)
     ? error.providerTurn
     : undefined;
 
-/** Whether a provider-turn event matches this root attempt's exact driver, node and attempt. */
+/** Whether a provider-turn event of this root attempt also has the root's exact driver and node.
+ * T3's caller already matches the attempt and provider thread. */
 export const isOwnRootProviderTurnEvent = (
   event: Extract<ProviderAdapterEvent, { readonly type: "provider_turn.updated" }>,
   input: RootReceiptOwner,
 ): boolean =>
-  event.driver === input.session.driver &&
-  event.providerTurn.nodeId === input.rootNode.id &&
-  event.providerTurn.runAttemptId === input.attemptId;
+  event.driver === input.session.driver && event.providerTurn.nodeId === input.rootNode.id;
 
 /** A stored provider-turn row that is this root attempt's own committed receipt. */
 export const isCommittedRootProviderTurn = (

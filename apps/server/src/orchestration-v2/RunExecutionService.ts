@@ -2467,7 +2467,7 @@ export const layer: Layer.Layer<
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
             event.providerTurn.providerThreadId === input.providerThread.id &&
-            // SCIENT-FORK:START — require the root's exact driver, node and attempt.
+            // SCIENT-FORK:START — require the root's exact driver and node.
             isOwnRootProviderTurnEvent(event, input)
             // SCIENT-FORK:END
           ) {
