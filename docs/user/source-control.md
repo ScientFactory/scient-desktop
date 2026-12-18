@@ -13,6 +13,15 @@ project without Git or a hosted repository.
 [No project conversations](./thread-sidebar.md#threads-without-a-project) use plain
 scratch folders. They have no Git branch controls, checkpoints, or turn diffs.
 
+## Show Git actions
+
+Web and desktop hide **Git actions** by default, including after an update if you never chose
+otherwise. To show the row, turn on **Git actions** in the thread details card's right-click menu
+or in **Settings → Appearance → Thread details**.
+
+Select **Cancel** during **Push** or **Commit & push** to stop the action. Commits already made
+stay, and a push the remote already accepted is not undone.
+
 ## Review turn changes
 
 A turn's changed files and diff show only the turn's own work. When a turn pulls, merges, or
@@ -514,6 +523,11 @@ and their marks follow the same rules as on web and desktop.
   remotes can require separate setup from the hosting provider's API access.
 - **A review cannot load:** open it on the host website while resolving connectivity, permissions,
   or rate limits.
+- **Background fetch or start from origin cannot authenticate, but `git fetch` works:** these
+  fetches never prompt, so Scient clears `GIT_ASKPASS` for them. If your credentials come from a
+  helper that never opens a dialog or waits for input, set `T3CODE_GIT_PRESERVE_ASKPASS=1` in the
+  server's environment (for the background service, in
+  [`service.env`](./background-service.md#configure-the-service-environment)).
 
 ## Linked pull requests
 

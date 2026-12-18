@@ -776,6 +776,98 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
+  it.effect("syncs managed state when active.json changes outside the process", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const asset = yield* releaseAsset();
+      const { installation } = yield* makeHarness({
+        previous: true,
+        asset: { ...asset, version: previousVersion },
+      });
+      expect(yield* installation.state).toMatchObject({
+        source: "managed",
+        installedVersion: previousVersion,
+        version: previousVersion,
+        canRemove: true,
+      });
+      const nextReleaseId = "3".repeat(64);
+      // SCIENT-FORK:START — Scient's fixture versions are not semver, so these order around
+      // `fixture-old` as text; its releases are written from a paired-runtime asset.
+      const nextVersion = "fixture-recent";
+      const olderVersion = "fixture-early";
+      yield* writeRelease(installation.managedDirectory, {
+        ...asset,
+        sha256: nextReleaseId,
+        version: nextVersion,
+      });
+      // SCIENT-FORK:END
+      const nextExecutablePath = path.join(
+        installation.managedDirectory,
+        "versions",
+        nextReleaseId,
+        executableName,
+      );
+      // An update check reads active.json and raises the offered version to the newer install.
+      yield* installation.checkForUpdate;
+      expect(yield* installation.state).toMatchObject({
+        source: "managed",
+        installedVersion: nextVersion,
+        executablePath: nextExecutablePath,
+        version: nextVersion,
+        canRemove: true,
+      });
+      const resolved = yield* installation.resolve();
+      expect(resolved).toMatchObject({
+        source: "managed",
+        version: nextVersion,
+        executablePath: nextExecutablePath,
+      });
+      // An older active release is reported as installed while the eligible release stays offered.
+      const olderReleaseId = "4".repeat(64);
+      // SCIENT-FORK:START — Scient's releases are written from a paired-runtime asset.
+      yield* writeRelease(installation.managedDirectory, {
+        ...asset,
+        sha256: olderReleaseId,
+        version: olderVersion,
+      });
+      const older = yield* installation.resolve();
+      expect(older.version).toBe(olderVersion);
+      expect(yield* installation.state).toMatchObject({
+        source: "managed",
+        installedVersion: olderVersion,
+        // SCIENT-FORK:END
+        executablePath: older.executablePath,
+        version: previousVersion,
+        canRemove: true,
+      });
+      // Removing the active pointer externally clears the installed state but keeps removal
+      // available while the versions directory still holds runtimes.
+      yield* fs.remove(path.join(installation.managedDirectory, "active.json"), { force: true });
+      expect(yield* installation.resolve().pipe(Effect.option)).toEqual(Option.none());
+      expect(yield* installation.state).toMatchObject({
+        source: null,
+        installedVersion: null,
+        executablePath: null,
+        version: previousVersion,
+        canRemove: true,
+      });
+      const versionsDirectory = path.join(installation.managedDirectory, "versions");
+      for (const entry of yield* fs.readDirectory(versionsDirectory)) {
+        yield* fs.chmod(path.join(versionsDirectory, entry), 0o700);
+      }
+      yield* fs.remove(installation.managedDirectory, { recursive: true, force: true });
+      expect(yield* installation.resolve().pipe(Effect.option)).toEqual(Option.none());
+      expect(yield* installation.state).toMatchObject({
+        source: null,
+        installedVersion: null,
+        executablePath: null,
+        version: previousVersion,
+        canRemove: false,
+      });
+    }),
+  );
+
   it.effect("discovers subsequent native releases from Google's CLI channel", () =>
     Effect.gen(function* () {
       const first = yield* makeHarness({

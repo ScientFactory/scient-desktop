@@ -1290,6 +1290,10 @@ export function EditableFileEditor({
   // SCIENT-FORK:START — an open editor takes a new version as an edit, which keeps your place.
   const outsideChange = contents !== (editedContents ?? externalFile.contents);
   const updatesInPlace = editor !== null && externalPersistence === undefined;
+  // The version last taken from outside, in place or not; undoing back to it restores its line
+  // endings.
+  const [loadedSource, setLoadedSource] = useState(externalFile.contents);
+  if (outsideChange && loadedSource !== contents) setLoadedSource(contents);
   if (outsideChange && !updatesInPlace) {
     setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
@@ -1406,6 +1410,10 @@ export function EditableFileEditor({
     },
     onFocus: () => queueMicrotask(() => reportEditorSelectionRef.current()),
   };
+
+  // SCIENT-FORK: an open editor keeps the line ending it opened with when it takes a reload in
+  // place, so the loaded text is compared without its line endings.
+  const editorBaseline = normalizeLineBreaks(loadedSource);
   const handleEditChange = ({
     file,
     editor: changedEditor,
@@ -1433,11 +1441,15 @@ export function EditableFileEditor({
       normalizeLineBreaks(file.contents) === normalizeLineBreaks(previousSource)
     )
       return;
-    setEditedContents(file.contents);
+    // The editor uses one line ending throughout. Undoing back to the loaded text must
+    // restore the original line endings, including mixed ones.
+    const nextContents =
+      normalizeLineBreaks(file.contents) === editorBaseline ? loadedSource : file.contents; // SCIENT-FORK
+    setEditedContents(nextContents);
     // SCIENT-FORK:START — Pierre also reports incoming prop replacements as edit changes.
-    lastEditorSource.current = { file: externalFile, contents: file.contents };
-    if (!applyingExternal.current && file.contents !== previousSource)
-      onContentsChange(file.contents);
+    lastEditorSource.current = { file: externalFile, contents: nextContents };
+    if (!applyingExternal.current && nextContents !== previousSource)
+      onContentsChange(nextContents);
     // SCIENT-FORK:END
     if (nextLineAnnotations) {
       const remapped = remapFileCommentAnnotations(nextLineAnnotations);
@@ -1453,7 +1465,7 @@ export function EditableFileEditor({
               startLine: entry.startLine,
               endLine: entry.endLine,
               text: entry.text,
-              contents: file.contents,
+              contents: nextContents,
             }),
           );
         }
@@ -2069,7 +2081,10 @@ function FilePreviewPanelContent({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(environmentId);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canRevealInFileManager = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.shellRevealInFileManager === true,
+  );
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const previewAvailable = usePreviewAvailable(environmentId);
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -2198,7 +2213,7 @@ function FilePreviewPanelContent({
   const fileManagerAction = fileManagerActionForPath({
     isFolder: relativePath === null || queriedFile.isNotFile,
     isSettled: queriedFile.data !== null || queriedFile.error !== null,
-    canReveal: serverConfig?.shellRevealInFileManager === true,
+    canReveal: canRevealInFileManager,
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;

@@ -137,6 +137,7 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
       readonly outputSchema: S;
       readonly plainTextReply?: true;
       readonly modelSelection: ModelSelection;
+      readonly responseTimeout?: TextGenerationOperations.Request<S>["responseTimeout"];
     }) {
       const { operation } = input;
       const scope = yield* Scope.make();
@@ -282,7 +283,7 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
               }
             }
 
-            const result = yield* runtime.prompt({
+            const prompt = runtime.prompt({
               prompt: [
                 {
                   type: "text",
@@ -295,6 +296,17 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
                 },
               ],
             });
+            const result = yield* prompt.pipe(
+              Effect.onInterrupt(() =>
+                runtime.cancel.pipe(Effect.timeoutOption(2_000), Effect.ignore),
+              ),
+              // Cold runtime startup and session-file cleanup can outlast the answer; only it is timed.
+              // SCIENT-FORK: capability labels share this runner; only upstream operations set a timeout.
+              TextGenerationOperations.timeoutResponse({
+                operation: operation as TextGenerationOperations.Operation,
+                responseTimeout: input.responseTimeout,
+              }),
+            );
             if (yield* Deferred.isDone(rejected)) {
               return yield* Deferred.await(rejected);
             }
@@ -305,12 +317,7 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
               });
             }
             return (yield* Ref.get(output)).trim();
-          }).pipe(
-            Effect.onInterrupt(() =>
-              runtime.cancel.pipe(Effect.timeoutOption(2_000), Effect.ignore),
-            ),
-            Effect.raceFirst(Deferred.await(rejected)),
-          );
+          }).pipe(Effect.raceFirst(Deferred.await(rejected)));
         }).pipe(Effect.scoped);
 
         if (!(yield* hasOnlyRuntimeDirectories(cwd))) {
@@ -383,6 +390,7 @@ export const makeAntigravityGeneration = Effect.fn("makeAntigravityGeneration")(
     textGeneration: TextGenerationOperations.fromRunner(
       "AntigravityTextGeneration",
       TextGenerationOperations.withoutInvestigation("Antigravity", runAntigravityJson),
+      { timesResponse: true },
     ),
     generateStructured: runAntigravityJson,
   };

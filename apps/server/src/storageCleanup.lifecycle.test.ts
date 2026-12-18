@@ -213,9 +213,11 @@ describe("V2 deleted-worktree cleanup lifecycle", () => {
                   if (input.operation === "StorageCleanup.branchChanged") {
                     assert.deepEqual(
                       input.args,
-                      input.args[0] === "rev-parse"
-                        ? ["rev-parse", ...gitPaths.flatMap((file) => ["--git-path", file])]
-                        : ["symbolic-ref", "--quiet", "HEAD"],
+                      input.args[0] === "symbolic-ref"
+                        ? ["symbolic-ref", "--quiet", "HEAD"]
+                        : input.args[1] === "--verify"
+                          ? ["rev-parse", "--verify", "--quiet", "refs/heads/feature"]
+                          : ["rev-parse", ...gitPaths.flatMap((file) => ["--git-path", file])],
                     );
                   }
                   if (
@@ -235,9 +237,11 @@ describe("V2 deleted-worktree cleanup lifecycle", () => {
                     stdout:
                       input.operation === "StorageCleanup.branchChanged"
                         ? input.args[0] === "rev-parse"
-                          ? gitPaths
-                              .map((file) => path.join(config.baseDir, `fixture-${file}`))
-                              .join("\n")
+                          ? input.args[1] === "--verify"
+                            ? `${"a".repeat(40)}\n`
+                            : gitPaths
+                                .map((file) => path.join(config.baseDir, `fixture-${file}`))
+                                .join("\n")
                           : "refs/heads/feature\n"
                         : input.operation === "StorageCleanup.localChanges" &&
                             protection === "dirty"

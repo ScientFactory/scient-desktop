@@ -1,3 +1,4 @@
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import type { TimelineResponseFollow } from "./responseFollow";
 import { deriveTimelineSendMotion } from "./timelineEntranceMotion";
 import { useWorkingRowExit } from "./workingRowExit";
@@ -69,7 +70,6 @@ import {
   type MessageId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
-  type ServerProviderSkill,
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -261,7 +261,7 @@ function TimelineListFooter({
   );
 }
 
-const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
+const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 
 const EMPTY_RUN_IDS: ReadonlySet<RunId> = new Set();
 const EMPTY_TIMELINE_ENTRIES: ReadonlyArray<TimelineEntry> = [];
@@ -387,7 +387,7 @@ interface MessagesTimelineProps {
   resolvedTheme: "light" | "dark";
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
-  skills?: ReadonlyArray<ServerProviderSkill>;
+  skills?: ReadonlyArray<ProviderMentionSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
@@ -711,6 +711,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   // SCIENT-FORK:END
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
+  const visibleMinimapStrips = useRef(new Set<HTMLSpanElement>());
   const [disclosureToggleSettling, setDisclosureToggleSettling] = useState(false);
   // SCIENT-FORK:START — the reader's own scrolling input, held until their movement has
   // stopped: a drag, an animated wheel notch or key scroll moves for several frames.
@@ -1521,25 +1522,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
         : state.scroll;
     const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
     // Long threads share a strip between items; it is in view if any of them is.
-    const stripsInView = new Map<HTMLSpanElement, boolean>();
+    const stripsInView = new Set<HTMLSpanElement>();
     for (const [index, item] of minimapItems.entries()) {
-      const strip = minimapStripMap.get(item.id);
-      if (!strip) continue;
       const inView = isTimelineMinimapTurnVisible(
         item.rowIndex,
         minimapItems[index + 1]?.rowIndex,
         visibleRange.start,
         visibleRange.end,
       );
-      stripsInView.set(strip, inView || stripsInView.get(strip) === true);
+      if (!inView) continue;
+      const strip = minimapStripMap.get(item.id);
+      if (strip) stripsInView.add(strip);
     }
-    for (const [strip, inView] of stripsInView) {
-      const next = inView ? "true" : "false";
-      // Avoid dirtying style state on every scroll tick for unchanged strips.
-      if (strip.dataset.inView !== next) {
-        strip.dataset.inView = next;
-      }
+    for (const strip of visibleMinimapStrips.current) {
+      if (!stripsInView.has(strip)) strip.dataset.inView = "false";
     }
+    for (const strip of stripsInView) {
+      if (strip.dataset.inView !== "true") strip.dataset.inView = "true";
+    }
+    visibleMinimapStrips.current = stripsInView;
     // Ignore rows ending within the offset minimap navigation leaves above its target, or
     // Next turn keeps retargeting the same row. 1px absorbs device-pixel scroll rounding.
     const currentInset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;

@@ -82,6 +82,24 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
     nodes = [];
   };
   const visit = (node: Node, inPre = false) => {
+    if (node.nodeType === 3) {
+      const value = node.nodeValue ?? "";
+      const start = text.length;
+      const canCollapse = collapseSpaces && !inPre;
+      const collapse =
+        canCollapse &&
+        (/[\t\r\f]|[ \n]{2}/.test(value) ||
+          (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
+        collapsesSpaces(node.parentElement);
+      const shown = inPre
+        ? { text: value, domOffsets: null }
+        : shownText(value, collapse, afterSpace);
+      // Checking the accumulated text would make V8 flatten the whole run for each token.
+      if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
+      text += shown.text;
+      nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
+      return;
+    }
     const element = node.nodeType === 1 ? (node as Element) : null;
     // SCIENT-FORK:START — scientific Find traverses canonical source exactly once.
     // Scientific renderers keep their visual DOM stable and expose the same
@@ -101,24 +119,11 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
     const tag = element?.tagName.toLowerCase() ?? "";
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();
-    if (node.nodeType === 3) {
-      const value = node.nodeValue ?? "";
-      const start = text.length;
-      const canCollapse = collapseSpaces && !inPre;
-      const collapse =
-        canCollapse &&
-        (/[\t\r\f]|[ \n]{2}/.test(value) ||
-          (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
-        collapsesSpaces(node.parentElement);
-      const shown = inPre
-        ? { text: value, domOffsets: null }
-        : shownText(value, collapse, afterSpace);
-      // Checking the accumulated text would make V8 flatten the whole run for each token.
-      if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
-      text += shown.text;
-      nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
+    // A highlighted code block can have thousands of short token spans. Walk the
+    // sibling chain directly instead of asking every node for a live NodeList.
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      visit(child, inPre || tag === "pre");
     }
-    for (const child of node.childNodes) visit(child, inPre || tag === "pre");
     if (block) flush();
   };
   visit(scope);

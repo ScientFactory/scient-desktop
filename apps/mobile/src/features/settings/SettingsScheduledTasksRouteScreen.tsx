@@ -41,6 +41,7 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
+  cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
@@ -831,7 +832,6 @@ function TaskForm({
       automaticBaseRefLoading
     )
       return;
-    // Preserve signatures edited on other clients by sending the task's current value.
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
     // SCIENT-FORK:START — a task changed since the form opened shows as it is now, with the
     // user's changes kept, before it can be saved.
@@ -845,10 +845,12 @@ function TaskForm({
       return;
     }
     // SCIENT-FORK:END
+    // Preserve signatures edited on other clients by sending the task's current value.
     const schedule = scheduleFromDraft(
       draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
         : draft.schedule,
+      cannotInheritWebhookSettings(draft.task?.schedule.type, liveTask?.schedule.type),
     );
     if (
       draft.schedule.mode === "webhook" &&

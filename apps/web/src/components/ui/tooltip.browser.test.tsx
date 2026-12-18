@@ -114,24 +114,71 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
 
+it("opens the next menu item's tooltip when the menu moves focus to it", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <button type="button">Open menu</button>
+      <div role="menu" className="flex flex-col items-start p-4">
+        {[
+          { item: "Rename", width: "w-32" },
+          { item: "Archive", width: "w-48" },
+        ].map(({ item, width }) => (
+          // A menu focuses the item under the pointer as it moves, blurring the one it left.
+          <SharedTooltipTrigger
+            key={item}
+            label={`${item} hint`}
+            side="right"
+            sideOffset={40}
+            className="h-24"
+            render={
+              <button
+                type="button"
+                role="menuitem"
+                className={`h-6 ${width}`}
+                onPointerMove={(event) => event.currentTarget.focus()}
+              />
+            }
+          >
+            {item}
+          </SharedTooltipTrigger>
+        ))}
+      </div>
+    </SharedTooltipProvider>,
+  );
+
+  // Opened by a click, so focus that follows the pointer is not keyboard focus.
+  await userEvent.click(screen.getByRole("button", { name: "Open menu" }));
+  await userEvent.hover(screen.getByRole("menuitem", { name: "Rename" }));
+  await expect.element(page.getByText("Rename hint")).toBeVisible();
+  // Archive's wider end lies on the way to Rename's popup, so Archive waits behind the safe polygon.
+  const archive = screen.getByRole("menuitem", { name: "Archive" });
+  await userEvent.hover(archive, { position: { x: 150, y: 2 } });
+  await expect.element(page.getByText("Archive hint")).toBeVisible();
+});
+
 it("keeps a held side popup in place when its trigger moves as the pointer enters the popup", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
       {/* SCIENT-FORK:START — Scient's Tailwind skips test files, so the layout is inline and the hover push is a rule here. */}
-      <style>{"[data-held-badge-row]:hover [data-held-badge] { margin-right: 6rem; }"}</style>
+      <style>
+        {
+          "[data-held-badge] { width: 6rem; } [data-held-badge-row]:hover [data-held-badge] { margin-right: 2rem; }"
+        }
+      </style>
       <div
         data-held-badge-row
-        style={{ display: "flex", width: 320, justifyContent: "flex-end", padding: 8 }}
+        style={{ display: "flex", width: 256, justifyContent: "flex-end", padding: 8 }}
       >
         {/* SCIENT-FORK:END */}
-        {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover. */}
+        {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover.
+            The badge moves less than half its width, so the pointer stays on it and off the popup. */}
         <SharedTooltipTrigger
           label="Linked pull request"
           side="right"
           align="start"
           sideOffset={0}
           holdPositionOnExit
-          // SCIENT-FORK: the push comes from the rule above.
+          // SCIENT-FORK: the width and the push come from the rule above.
           render={<button type="button" data-held-badge />}
         >
           Badge

@@ -6,6 +6,7 @@ import * as NodeModule from "node:module";
 import * as NodeV8 from "node:v8";
 import * as NodeZlib from "node:zlib";
 import * as NodeURL from "node:url";
+import { enableRuntimeCompileCache } from "./compile-cache.ts";
 // SCIENT-FORK:START — use the same file budget as payload validation.
 import { WINDOWS_SERVER_COMPILE_CACHE_FILE_LIMIT } from "./windows-payload.ts";
 // SCIENT-FORK:END
@@ -130,12 +131,8 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
         } catch {}
       });
     }
-    const result = NodeModule.enableCompileCache({
-      directory,
-      portable: true,
-    });
-    const active = NodeModule.getCompileCacheDir();
-    if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED || !active) return false;
+    const active = enableRuntimeCompileCache(cacheRoot, directory);
+    if (!active) return false;
     const seeded = seedPreparedCache(prepared, active, runtimeIdentity());
     if (seeded) Reflect.set(globalThis, Symbol.for("t3code.preparedServerCache"), true);
     return true;

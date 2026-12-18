@@ -4,6 +4,7 @@ import { summaryChunkSql, verifyHistoryBody } from "./SummaryFrames.ts";
  * lossless; routine reads return a reference before SQLite creates JS strings. */
 import {
   ContextHandoffId,
+  IDLE_COMPACTION_TEXT,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ContextHandoffJson,
   ThreadId,
@@ -22,7 +23,8 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import { quoteSlashCommands } from "../ContextHandoffDelivery.ts";
-import { withReplySources } from "../ContextHandoffService.ts";
+import { withContextSources } from "../ContextHandoffService.ts";
+import { JAVASCRIPT_TRIM_WHITESPACE } from "../deferredCommandMessage.ts";
 import { forkContextFilter, readForkContext } from "./ForkContextBoundary.ts";
 import { presentInheritedItem } from "./ForkHistory.ts";
 import { decodeTurnItemRow } from "./projectionRowJson.ts";
@@ -436,6 +438,14 @@ const storedResumeSql = (
     AND json_extract(run.payload_json, '$.userMessageId') = json_extract(item.payload_json, '$.messageId')
 )`;
 
+// Selection order also needs upstream's bare /compact mark before any body is read: that prompt
+// carries no instruction, so it must not take the latest instruction's place. As in delivery, a
+// stored message without the mark may have lost its attachments, so it stays an instruction.
+const isCompactionTextSql = (
+  sql: SqlClient.SqlClient,
+  text: import("effect/sql/Statement").Fragment,
+) => sql`lower(trim(${text}, ${JAVASCRIPT_TRIM_WHITESPACE})) = ${IDLE_COMPACTION_TEXT}`;
+
 // Older snapshots carry item IDs without positions. For a fork with a reset,
 // suppress every ID that appears on the excluded side, including ambiguous
 // duplicates. Local items outside the inherited list remain eligible.
@@ -471,6 +481,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         role: message.role,
         minimumBytes: Buffer.byteLength(message.text),
         ...(message.usageLimitResume ? { usageLimitResume: true } : {}),
+        ...(message.compactionCommand === true ? { compactionCommand: true } : {}),
         read: () => Effect.succeed(message as OrchestrationV2HistoricalMessage | null),
       }));
   }
@@ -492,6 +503,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       readonly item_id: string;
       readonly kind: string | null;
       readonly usage_limit_resume: number | null;
+      readonly compaction_command: number | null;
     }>`${
       // Selection order needs upstream's usage-limit resume mark before any body is read.
       // SummaryFrames never packs a marked body. An unmarked user message, including a
@@ -502,7 +514,9 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
               ELSE (SELECT message_kind FROM scient_history_frames WHERE hash=body.hash AND offset=0) END AS kind,
             CASE WHEN typeof(body.body)='text' AND json_extract(body.body, '$.usageLimitResume') = 1
               THEN 1 WHEN message.role = 'user' AND ${storedResumeSql(sql, sql`message.item_id`)}
-              THEN 1 ELSE 0 END AS usage_limit_resume
+              THEN 1 ELSE 0 END AS usage_limit_resume,
+            CASE WHEN typeof(body.body)='text' AND json_extract(body.body, '$.compactionCommand') = 1
+              THEN 1 ELSE 0 END AS compaction_command
           FROM scient_handoff_shared_messages AS message
           JOIN scient_history_bodies AS body ON body.hash = message.body_hash
           WHERE message.source_id = ${source.id} ORDER BY message.position`
@@ -510,7 +524,9 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
             json_extract(payload_json, '$.kind') AS kind,
             CASE WHEN json_extract(payload_json, '$.usageLimitResume') = 1 THEN 1
               WHEN role = 'user' AND ${storedResumeSql(sql, sql`item_id`)} THEN 1
-              ELSE 0 END AS usage_limit_resume
+              ELSE 0 END AS usage_limit_resume,
+            CASE WHEN json_extract(payload_json, '$.compactionCommand') = 1 THEN 1
+              ELSE 0 END AS compaction_command
           FROM scient_handoff_legacy_messages WHERE source_id = ${source.id} ORDER BY position`
     }`;
     if (index.length !== source.itemCount)
@@ -525,6 +541,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         itemId: row.item_id,
         kind: row.kind ?? "",
         ...(row.usage_limit_resume === 1 ? { usageLimitResume: true } : {}),
+        ...(row.compaction_command === 1 ? { compactionCommand: true } : {}),
         minimumBytes: row.bytes,
         read: Effect.fn("ContextHistorySource.read")(function* () {
           if (row.raw_bytes > readLimit) return null;
@@ -568,6 +585,11 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
           AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
           AND json_extract(run.payload_json, '$.userMessageId') = json_extract(${payload}, '$.messageId'))
         THEN 1 ELSE 0 END AS usage_limit_resume,
+      -- Mirrors historicalMessage: a /compact sent with files is an ordinary prompt.
+      CASE WHEN json_extract(${payload}, '$.type') = 'user_message'
+        AND ${isCompactionTextSql(sql, sql`json_extract(${payload}, '$.text')`)}
+        AND COALESCE(json_array_length(${payload}, '$.attachments'), 0) = 0
+        THEN 1 ELSE 0 END AS compaction_command,
       CASE WHEN frozen.item_json IS NULL AND body.item_json IS NULL AND item.scient_packed IS NOT NULL
         THEN (
           -- The correlated subquery decodes just this row once. SQLite otherwise
@@ -615,6 +637,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         : ("assistant" as const),
     runStatus: row.run_status,
     ...(row.usage_limit_resume === 1 ? { usageLimitResume: true } : {}),
+    ...(row.compaction_command === 1 ? { compactionCommand: true } : {}),
     minimumBytes: row.minimum_bytes ?? 0,
     row,
   }));
@@ -630,6 +653,7 @@ interface CapturedItem {
   readonly body_id: string | null;
   readonly run_status: string | null;
   readonly usage_limit_resume: number;
+  readonly compaction_command: number;
   readonly bytes: number | null;
 }
 
@@ -667,7 +691,7 @@ const capturedMessage = Effect.fn("ContextHistorySource.read")(function* (
     row.fork_position === null || original.threadId === row.view_thread_id
       ? original
       : presentInheritedItem(original, row.fork_position, ThreadId.make(row.view_thread_id));
-  const message = historicalMessage(limitCommandOutput(withReplySources(item)));
+  const message = historicalMessage(limitCommandOutput(withContextSources(item)));
   return message === null
     ? null
     : {

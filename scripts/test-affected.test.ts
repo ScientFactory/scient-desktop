@@ -171,7 +171,7 @@ function cliFixture(realCache = false) {
       }
       write(
         "vite.config.ts",
-        'import {cachedTestTasks,readCachedTestRequest} from "./scripts/lib/cached-tests.ts"; export default {run:{tasks:cachedTestTasks(readCachedTestRequest(undefined,process.env.T3_CACHED_TESTS_FILE),import.meta.dirname)}};',
+        'import {cachedTestTasks} from "./scripts/lib/cached-tests.ts"; export default {run:{tasks:cachedTestTasks(process.env.T3_CACHED_TESTS_FILE,import.meta.dirname)}};',
       );
       write("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - infra/*\n");
       for (const dir of ["apps/marketing", "infra/scient-feedback"]) {

@@ -48,6 +48,7 @@ import {
   makeCodexSkillsProbe,
   setCodexSkillEnabled,
   probeCodexUsageLimits,
+  shouldRefreshCodexProviderOnInterval,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 // SCIENT-FORK:START — Scient Extensions: provider-native plugin and MCP server management.
@@ -492,6 +493,7 @@ export const CodexDriver: ScientProviderDriver<
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
+      refreshOnInterval: shouldRefreshCodexProviderOnInterval,
       initialSnapshot: (settings) =>
         Effect.zipWith(
           makePendingCodexProvider(settings.provider),
@@ -758,6 +760,9 @@ export const CodexDriver: ScientProviderDriver<
       consumeResetCredit,
       consumeExpiringReset: (attempt) => consumeResetCredit(attempt.credit.creditId, attempt), // SCIENT-FORK
       auth,
+      invalidateCaches: codexHelper.invalidateAll,
+      // On Windows the idle helper locks the executable the updater must replace.
+      beforeUpdate: codexHelper.invalidateAll,
       orchestrationAdapter,
       textGeneration,
       voiceTranscriptCorrection,

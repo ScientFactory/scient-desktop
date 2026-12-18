@@ -171,3 +171,8 @@ alignment changes `infra/relay`:
   management and activity publishing. Downloads remain available. The relay runs with `APNS_ENABLED=false` and no FCM account.
 - T3 Chat links: the relay has no `T3CHAT_LINK_SECRET`, so clients hide T3 Chat plans.
 - Relay client tracing from the apps follows `outboundTelemetryEnabled`, which is off.
+- Sealed relay state: T3 encrypts the secrets in Alchemy state with an AWS KMS key
+  (`infra/state-key`). Scient has no AWS account for it, so `infra/relay/alchemy.run.ts` keeps
+  `Cloudflare.state()` unsealed and `deploy-relay.yml` assumes no AWS role. Turning it on needs
+  that account, the `infra/state-key` stack deployed by an administrator, and an
+  `ALCHEMY_STATE_ROLE_ARN` variable on the `scient-connect` environment.

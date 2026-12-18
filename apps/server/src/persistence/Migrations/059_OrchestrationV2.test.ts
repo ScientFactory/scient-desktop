@@ -16,7 +16,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 159 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 170 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
@@ -131,6 +131,17 @@ layer("059_OrchestrationV2", (it) => {
         [157, "HomeWidgets"],
         [158, "HomeWidgetInlineWorkOutput"],
         [159, "ActiveThreadGroupIndex"],
+        [160, "WebhookTaskDueIndex"],
+        [161, "GuestShareLookupIndex"],
+        [162, "RunUpdatedEventIndex"],
+        [163, "WorkflowRunsByWorkflowIndex"],
+        [164, "WorkflowExpiryIndexes"],
+        [165, "WorkflowRunningStepIndex"],
+        [166, "FreshContextRunIndex"],
+        [167, "WorkflowRunsParentWaitIndex"],
+        [168, "LiveRunForkIndex"],
+        [169, "ProjectSettledThreadsIndex"],
+        [170, "TimelineHistoryReadIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -255,6 +266,17 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 157, name: "HomeWidgets" },
         { migration_id: 158, name: "HomeWidgetInlineWorkOutput" },
         { migration_id: 159, name: "ActiveThreadGroupIndex" },
+        { migration_id: 160, name: "WebhookTaskDueIndex" },
+        { migration_id: 161, name: "GuestShareLookupIndex" },
+        { migration_id: 162, name: "RunUpdatedEventIndex" },
+        { migration_id: 163, name: "WorkflowRunsByWorkflowIndex" },
+        { migration_id: 164, name: "WorkflowExpiryIndexes" },
+        { migration_id: 165, name: "WorkflowRunningStepIndex" },
+        { migration_id: 166, name: "FreshContextRunIndex" },
+        { migration_id: 167, name: "WorkflowRunsParentWaitIndex" },
+        { migration_id: 168, name: "LiveRunForkIndex" },
+        { migration_id: 169, name: "ProjectSettledThreadsIndex" },
+        { migration_id: 170, name: "TimelineHistoryReadIndexes" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

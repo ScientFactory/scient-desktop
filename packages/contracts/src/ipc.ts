@@ -1379,10 +1379,11 @@ export interface DesktopBridge extends ScientDesktopBridge {
   onMenuAction: (listener: (action: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
-  /** Hears fullscreen changes for the thread pop-out `threadPopoutName`. */
+  getWindowFullscreenState: () => boolean;
+  /** Hears the main window, or only the thread pop-out `threadPopoutName`. */
   onWindowFullscreenStateChange: (
     listener: (fullscreen: boolean) => void,
-    threadPopoutName: string,
+    threadPopoutName?: string,
   ) => () => void;
   getWindowZoomFactor: () => number;
   getUpdateState: () => Promise<DesktopUpdateState>;
@@ -1646,6 +1647,7 @@ export interface LocalApi {
       items: readonly ContextMenuItem<T>[],
       position?: { x: number; y: number },
       source?: ContextMenuSource,
+      options?: { minWidth: number },
     ) => Promise<T | null>;
     close: () => Promise<void>;
   };

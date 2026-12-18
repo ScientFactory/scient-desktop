@@ -11,6 +11,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerOwnership from "../serverOwnership.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
+import * as ScientSearchRebuildRecovery from "./ScientSearchRebuildRecovery.ts";
 import * as Sqlite from "./Sqlite.ts";
 
 // A server run that accepts a Settings repair request, then waits to be stopped for it.
@@ -54,11 +55,11 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           yield* sql`INSERT INTO orchestration_v2_message_search (orchestration_v2_message_search)
             VALUES ('delete-all')`;
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
-        const marker = DatabaseMaintenance.searchRebuildMarker(path, dbPath);
+        const marker = ScientSearchRebuildRecovery.searchRebuildMarker(path, dbPath);
         yield* fs.writeFileString(marker, "");
         // Opening the database through the server path recovers it before anything reads search.
         const found = yield* Effect.gen(function* () {
-          yield* DatabaseMaintenance.recoverInterruptedRepair(dbPath);
+          yield* ScientSearchRebuildRecovery.recoverInterruptedRepair(dbPath);
           return yield* searchRows;
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
         assert.equal(found[0]!.count, 1);
@@ -72,14 +73,14 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-search-failed-" });
         const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
         yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
-        const marker = DatabaseMaintenance.searchRebuildMarker(path, dbPath);
+        const marker = ScientSearchRebuildRecovery.searchRebuildMarker(path, dbPath);
         const indexed = yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           // A stale entry, as a renumbering VACUUM leaves it, and a rebuild that cannot read.
           yield* sql`INSERT INTO orchestration_v2_message_search (rowid, text) VALUES (1, 'needle')`;
           yield* sql`ALTER TABLE orchestration_v2_projection_messages RENAME TO unreadable_messages`;
           yield* fs.writeFileString(marker, "");
-          yield* DatabaseMaintenance.recoverInterruptedRepair(dbPath);
+          yield* ScientSearchRebuildRecovery.recoverInterruptedRepair(dbPath);
           return yield* sql<{ readonly count: number }>`
             SELECT COUNT(*) AS count FROM orchestration_v2_message_search
             WHERE orchestration_v2_message_search MATCH 'needle'`;
