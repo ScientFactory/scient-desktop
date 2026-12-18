@@ -175,6 +175,13 @@ const cleanupFixture = (
     let openSessionCwd: string | null = null;
     let sessionLive = true;
     let openSessionStatus: OrchestrationV2ProviderSession["status"] = "ready";
+    let closingFolders:
+      | ReadonlyArray<{
+          readonly providerSessionId: string;
+          readonly cwd: string;
+          readonly threadIds: ReadonlyArray<string>;
+        }>
+      | undefined;
     const sessionQueries: Array<string> = [];
     let onSnapshotRead: Effect.Effect<void> = Effect.void;
     let taskFolders: Pick<TaskFolders.TaskFolders["Service"], "find" | "remove"> = {
@@ -300,8 +307,15 @@ const cleanupFixture = (
       } as unknown as GitWorkflowService.GitWorkflowService["Service"]),
       Effect.provideService(ProviderSessionManager.ProviderSessionManagerV2, {
         isLive: () => Effect.sync(() => sessionLive),
-        getLiveSessionIds: () =>
-          Effect.sync(() => (sessionLive ? [ProviderSessionId.make("session-1")] : [])),
+        // A live session recorded stopped is one whose close has not ended.
+        getClosingSessionFolders: () =>
+          Effect.sync(
+            () =>
+              closingFolders ??
+              (sessionLive && openSessionStatus === "stopped" && openSessionCwd !== null
+                ? [{ providerSessionId: "session-1", cwd: openSessionCwd, threadIds: [] }]
+                : []),
+          ),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamDomainEvents: Stream.suspend(() => events),
@@ -437,6 +451,9 @@ const cleanupFixture = (
       },
       setDeletedThreads: (next: OrchestrationV2ThreadShell[]) => {
         deletedThreads = next;
+      },
+      setClosingFolders: (folders: typeof closingFolders) => {
+        closingFolders = folders;
       },
       setSessionLive: (live: boolean) => {
         sessionLive = live;
@@ -1075,81 +1092,93 @@ describe("storage cleanup reports and local file policies (Scient)", () => {
     ),
   );
 
-  it.live("keeps a worktree under a stopped session still closing, reading sessions by index", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
-        // The cleanup worker forks while the layer builds, so it records from the start.
-        const fixture = yield* cleanupFixture(undefined, sql).pipe(
-          Effect.provideService(Statement.CurrentTransformer, (statement) => {
-            const compiled = statement.compile();
-            if (compiled[0].includes("orchestration_v2_projection_provider_sessions"))
-              statements.push(compiled);
-            return Effect.succeed(statement);
-          }),
-        );
-        const session: OrchestrationV2ProviderSession = {
-          id: ProviderSessionId.make("session-1"),
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          status: "stopped",
-          cwd: fixture.worktree,
-          model: null,
-          capabilities: CodexProviderCapabilities,
-          createdAt: DateTime.makeUnsafe("2026-06-01T12:00:00.000Z"),
-          updatedAt: DateTime.makeUnsafe("2026-06-01T12:00:00.000Z"),
-          lastError: null,
-        };
-        yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions ${sql.insert({
-          provider_session_id: session.id,
-          thread_id: null,
-          provider: "codex",
-          driver: "codex",
-          provider_instance_id: "codex",
-          status: "stopped",
-          model: null,
-          updated_at: "2026-06-01T12:00:00.000Z",
-          payload_json: JSON.stringify({
-            ...session,
-            createdAt: "2026-06-01T12:00:00.000Z",
-            updatedAt: "2026-06-01T12:00:00.000Z",
-          }),
-        })}`;
+  // Deleting a thread detaches its session before the process stops; if that stop hangs, only
+  // the session manager still knows the folder is in use.
+  it.live(
+    "keeps a worktree under a detached session still closing, reading sessions by index",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+          // The cleanup worker forks while the layer builds, so it records from the start.
+          const fixture = yield* cleanupFixture(undefined, sql).pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              const compiled = statement.compile();
+              if (compiled[0].includes("orchestration_v2_projection_provider_sessions"))
+                statements.push(compiled);
+              return Effect.succeed(statement);
+            }),
+          );
+          const session: OrchestrationV2ProviderSession = {
+            id: ProviderSessionId.make("session-1"),
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            status: "stopped",
+            cwd: fixture.worktree,
+            model: null,
+            capabilities: CodexProviderCapabilities,
+            createdAt: DateTime.makeUnsafe("2026-06-01T12:00:00.000Z"),
+            updatedAt: DateTime.makeUnsafe("2026-06-01T12:00:00.000Z"),
+            lastError: null,
+          };
+          // Recorded stopped, with no thread binding left.
+          yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions ${sql.insert({
+            provider_session_id: session.id,
+            thread_id: null,
+            provider: "codex",
+            driver: "codex",
+            provider_instance_id: "codex",
+            status: "stopped",
+            model: null,
+            updated_at: "2026-06-01T12:00:00.000Z",
+            payload_json: JSON.stringify({
+              ...session,
+              createdAt: "2026-06-01T12:00:00.000Z",
+              updatedAt: "2026-06-01T12:00:00.000Z",
+            }),
+          })}`;
 
-        // The manager still lists the session: its timed-out close has not ended.
-        expect((yield* fixture.service.runNow).entries[0]).toMatchObject({
-          outcome: "kept",
-          reason: "Provider session is still open",
-        });
-        fixture.setSessionLive(false);
-        expect((yield* fixture.service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+          fixture.setClosingFolders([
+            { providerSessionId: session.id, cwd: fixture.worktree, threadIds: [] },
+          ]);
+          expect((yield* fixture.service.runNow).entries[0]).toMatchObject({
+            outcome: "kept",
+            reason: "Provider session is still open",
+          });
+          fixture.setClosingFolders([]);
+          expect((yield* fixture.service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
 
-        // Stored sessions are read through the status index or by id, never by a full scan.
-        expect(statements.length).toBeGreaterThan(0);
-        for (const [text, params] of statements) {
-          const plan = (yield* sql.unsafe<{ detail: string }>(
-            `EXPLAIN QUERY PLAN ${text}`,
-            params,
-          )).map((row) => row.detail);
-          const scans = plan.filter((detail) => detail.startsWith("SCAN"));
+          // The session table is read only through T3's status index, then by rowid.
+          const sessionTableAccess =
+            /^(SCAN|SEARCH) orchestration_v2_projection_provider_sessions\b(?!_)/;
+          const accesses: Array<string> = [];
+          for (const [text, params] of statements) {
+            const plan = (yield* sql.unsafe<{ detail: string }>(
+              `EXPLAIN QUERY PLAN ${text}`,
+              params,
+            )).map((row) => row.detail);
+            accesses.push(...plan.filter((detail) => sessionTableAccess.test(detail)));
+          }
+          expect(accesses.length).toBeGreaterThan(0);
+          for (const access of accesses) {
+            expect(
+              access.includes(
+                "orchestration_v2_projection_provider_sessions_instance_status_idx",
+              ) || /^SEARCH .* USING INTEGER PRIMARY KEY \(rowid=\?\)$/.test(access),
+              access,
+            ).toBe(true);
+          }
           expect(
-            scans.filter(
-              (detail) =>
-                !detail.includes(
-                  "orchestration_v2_projection_provider_sessions_instance_status_idx",
-                ),
+            accesses.some((access) =>
+              access.includes("orchestration_v2_projection_provider_sessions_instance_status_idx"),
             ),
-            text,
-          ).toEqual([]);
-        }
-        expect(
-          statements.some(([text]) =>
-            text.includes("orchestration_v2_projection_provider_sessions_instance_status_idx"),
-          ),
-        ).toBe(true);
-      }).pipe(Effect.provide(Sqlite.layerMemory)),
-    ),
+          ).toBe(true);
+          expect(accesses.some((access) => access.includes("USING INTEGER PRIMARY KEY"))).toBe(
+            true,
+          );
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
+      ),
   );
 
   it.live("preserves tracked and untracked files when removal is rejected after inspection", () =>

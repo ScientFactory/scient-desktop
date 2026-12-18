@@ -125,7 +125,7 @@ it.effect.each(["waiting"])(
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
             open,
             // SCIENT-FORK: retiring-session-worktree-retention
-            getLiveSessionIds: () => Effect.succeed([]),
+            getClosingSessionFolders: () => Effect.succeed([]),
           }),
           Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: resolveRuntimePolicy }),
         ),
@@ -344,7 +344,7 @@ it.effect.each([
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
             // SCIENT-FORK: retiring-session-worktree-retention
-            getLiveSessionIds: () => Effect.succeed([]),
+            getClosingSessionFolders: () => Effect.succeed([]),
             checkCompatible: (input) =>
               registeredDrivers.get(input.instanceId) === input.expectedDriver
                 ? Effect.void
@@ -587,7 +587,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
             }),
             Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
               // SCIENT-FORK: retiring-session-worktree-retention
-              getLiveSessionIds: () => Effect.succeed([]),
+              getClosingSessionFolders: () => Effect.succeed([]),
               open: () =>
                 Deferred.succeed(openEntered, undefined).pipe(
                   Effect.andThen(Deferred.await(release)),
@@ -946,7 +946,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           // SCIENT-FORK: retiring-session-worktree-retention
-          getLiveSessionIds: () => Effect.succeed([]),
+          getClosingSessionFolders: () => Effect.succeed([]),
           open: () =>
             Effect.succeed({
               rollbackThread: (input: ProviderAdapter.ProviderAdapterRollbackThreadInput) =>

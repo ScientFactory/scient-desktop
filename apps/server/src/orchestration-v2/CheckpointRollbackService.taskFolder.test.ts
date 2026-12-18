@@ -218,7 +218,7 @@ const layerFor = (state: State) => {
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
             // SCIENT-FORK: retiring-session-worktree-retention
-            getLiveSessionIds: () => Effect.succeed([]),
+            getClosingSessionFolders: () => Effect.succeed([]),
             checkCompatible: () => Effect.void,
             open: () =>
               Effect.succeed({
@@ -811,7 +811,7 @@ const layerRollbackExecutor = (dispatched: Array<string>) =>
       Layer.mergeAll(
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           // SCIENT-FORK: retiring-session-worktree-retention
-          getLiveSessionIds: () => Effect.succeed([]),
+          getClosingSessionFolders: () => Effect.succeed([]),
         }),
         Layer.mock(RunFinalizationService.RunFinalizationService)({}),
         Layer.mock(ProviderTurnControlService.ProviderTurnControlServiceV2)({}),

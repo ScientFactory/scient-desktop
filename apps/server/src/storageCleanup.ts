@@ -1963,27 +1963,7 @@ const make = Effect.gen(function* () {
           WHERE status <> 'stopped'
         )
       `.pipe(NodeSqliteClient.readOnly);
-      // SCIENT-FORK:START retiring-session-worktree-retention — a session recorded
-      // stopped after its physical close timed out can still run its process, and
-      // isLive reports it. Read after the stored statuses: a close records stopped
-      // only while the manager still lists the session.
-      const sessions = yield* Effect.forEach(sessionRows, (row) =>
-        decodeCleanupSession(row.payload_json),
-      );
-      const read = new Set<string>(sessions.map((session) => session.id));
-      const unread = (yield* providerSessions.getLiveSessionIds?.() ?? Effect.succeed([])).filter(
-        (id) => !read.has(id),
-      );
-      if (unread.length === 0) return sessions;
-      const retainedRows = yield* sql<{ payload_json: string }>`
-        SELECT payload_json FROM orchestration_v2_projection_provider_sessions
-        WHERE provider_session_id IN ${sql.in(unread)}
-      `.pipe(NodeSqliteClient.readOnly);
-      return [
-        ...sessions,
-        ...(yield* Effect.forEach(retainedRows, (row) => decodeCleanupSession(row.payload_json))),
-      ];
-      // SCIENT-FORK:END retiring-session-worktree-retention
+      return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
     });
     let sweepSessions: Effect.Success<ReturnType<typeof readActiveSessions>> | undefined;
     const liveThreads = snapshot.threads.filter((thread) => thread.worktreePath !== null);
@@ -2252,6 +2232,16 @@ const make = Effect.gen(function* () {
             )
               return waitForStop("provider session is still open");
           }
+          // SCIENT-FORK:START retiring-session-worktree-retention — a session whose close timed
+          // out is recorded stopped, and a deleted thread's binding is gone, while its process
+          // can still write to its folder.
+          for (const closing of yield* (
+            providerSessions.getClosingSessionFolders?.() ?? Effect.succeed([])
+          )) {
+            if (yield* occupies(guardedPaths, closing.cwd))
+              return waitForStop("provider session is still open");
+          }
+          // SCIENT-FORK:END retiring-session-worktree-retention
           return null;
         });
         const settingsChangedSinceCheck = Effect.gen(function* () {

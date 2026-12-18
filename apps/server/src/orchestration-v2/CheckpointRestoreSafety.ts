@@ -37,8 +37,8 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       readonly projects: ProjectStore.ProjectStoreV2["Service"];
       readonly path: Path.Path;
       // SCIENT-FORK:START retiring-session-worktree-retention
-      /** Its live sessions count even when recorded stopped: a timed-out close keeps running. */
-      readonly providerSessions?: Pick<ProviderSessionManagerV2Shape, "getLiveSessionIds">;
+      /** Its closing sessions count until their process exits, whatever the records say. */
+      readonly providerSessions?: Pick<ProviderSessionManagerV2Shape, "getClosingSessionFolders">;
       // SCIENT-FORK:END retiring-session-worktree-retention
     },
   ) {
@@ -109,10 +109,21 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           ReadonlyArray<OrchestrationV2ProviderThread>
         >();
         const checkedPaths = new Set<string>();
-        // SCIENT-FORK:START retiring-session-worktree-retention
-        const sessionCwds = yield* projections.getLiveSessionCwds(
-          yield* dependencies.providerSessions?.getLiveSessionIds?.() ?? Effect.succeed([]),
-        );
+        const sessionCwds = yield* projections.getLiveSessionCwds();
+        // SCIENT-FORK:START retiring-session-worktree-retention — a session whose close timed
+        // out is recorded stopped, and a deleted thread's binding is gone, while its process can
+        // still write to its folder. Only this thread's own session leaves the folder to it.
+        for (const closing of yield* (
+          dependencies.providerSessions?.getClosingSessionFolders?.() ?? Effect.succeed([])
+        )) {
+          if (closing.threadIds.length > 0 && closing.threadIds.every((id) => id === thread.id))
+            continue;
+          const closingCwd = yield* resolve(closing.cwd);
+          if (
+            restored.some((folder) => contains(folder, closingCwd) || contains(closingCwd, folder))
+          )
+            return false;
+        }
         // SCIENT-FORK:END retiring-session-worktree-retention
         for (const otherThread of threads) {
           if (otherThread.id === thread.id || otherThread.deletedAt !== null) continue;

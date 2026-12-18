@@ -14,7 +14,6 @@ import {
 import {
   ContextHandoffId,
   type OrchestrationV2ContextHandoff,
-  type ProviderSessionId,
   type ScientConversationFork,
 } from "@t3tools/contracts";
 import { forkContextFilter, readForkContext } from "./scient-fork/ForkContextBoundary.ts";
@@ -1215,12 +1214,7 @@ export interface ProjectionStoreV2Shape {
     targetInstanceId?: ProviderInstanceId,
   ) => Effect.Effect<ProjectionThreadProviderContext, ProjectionStoreV2Error>;
   /** Folders of each thread's unstopped sessions that serve one provider thread. */
-  readonly getLiveSessionCwds: (
-    // SCIENT-FORK:START retiring-session-worktree-retention
-    /** Sessions whose process still runs; they count even when recorded stopped. */
-    liveSessionIds?: ReadonlyArray<ProviderSessionId>,
-    // SCIENT-FORK:END retiring-session-worktree-retention
-  ) => Effect.Effect<
+  readonly getLiveSessionCwds: () => Effect.Effect<
     ReadonlyMap<ThreadId, ReadonlyArray<{ readonly cwd: string }>>,
     ProjectionStoreV2Error
   >;
@@ -13218,11 +13212,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const shellSnapshotReadError = (cause: unknown) =>
       new ProjectionStoreReadError({ threadId: ThreadId.make("thread:shell"), cause });
 
-    const getLiveSessionCwds: ProjectionStoreV2Shape["getLiveSessionCwds"] = (
-      // SCIENT-FORK:START retiring-session-worktree-retention
-      liveSessionIds = [],
-      // SCIENT-FORK:END retiring-session-worktree-retention
-    ) =>
+    const getLiveSessionCwds: ProjectionStoreV2Shape["getLiveSessionCwds"] = () =>
       sql<{ readonly thread_id: ThreadId; readonly cwd: string }>`
         SELECT binding.thread_id, json_extract(session.payload_json, '$.cwd') AS cwd
         FROM orchestration_v2_projection_provider_sessions AS session
@@ -13235,23 +13225,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ) AND json_extract(session.payload_json,
           '$.capabilities.sessions.supportsMultipleProviderThreadsPerSession') = 0
       `.pipe(
-        // SCIENT-FORK:START retiring-session-worktree-retention — a close that times out
-        // records its session stopped while the process can still write to its folder.
-        Effect.zipWith(
-          liveSessionIds.length === 0
-            ? Effect.succeed([])
-            : sql<{ readonly thread_id: ThreadId; readonly cwd: string }>`
-                SELECT binding.thread_id, json_extract(session.payload_json, '$.cwd') AS cwd
-                FROM orchestration_v2_projection_provider_sessions AS session
-                JOIN orchestration_v2_projection_provider_session_bindings AS binding
-                  ON binding.provider_session_id = session.provider_session_id
-                WHERE session.provider_session_id IN ${sql.in(liveSessionIds)}
-                  AND json_extract(session.payload_json,
-                    '$.capabilities.sessions.supportsMultipleProviderThreadsPerSession') = 0
-              `,
-          (rows, live) => [...rows, ...live],
-        ),
-        // SCIENT-FORK:END retiring-session-worktree-retention
         Effect.map((rows) => Map.groupBy(rows, (row) => row.thread_id)),
         Effect.mapError(shellSnapshotReadError),
       );
