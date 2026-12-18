@@ -16,6 +16,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
@@ -172,34 +173,54 @@ export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Eff
 /** Disk room held for the large uploads in progress, by attachments directory. */
 const largeUploadClaimedBytes = new Map<string, number>();
 
+// SCIENT-FORK:START — admission never uses a free-space sample older than a claim change.
+/** Counts each claim taken or given back, by directory: a sample taken across one is stale. */
+const largeUploadClaimChanges = new Map<string, number>();
+const LARGE_UPLOAD_SAMPLE_ATTEMPTS = 3;
+
 /**
- * Holds disk room for a large upload until the scope closes, or gives false when there is none.
- * A send copies the upload into its thread, so a file needs its size twice, plus a reserve.
- * The free space is sampled before the check, so each upload in progress keeps its whole claim.
- * The check and the claim are one synchronous step, so two requests cannot take the same room.
+ * Holds `bytes` of a directory's disk room until the scope closes, without checking for it: for
+ * room already taken, such as files that cannot be removed yet.
  */
-const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
-  const claimBytes = sizeBytes * 2;
-  const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
-  return Effect.acquireRelease(
+const holdDiskRoom = (directory: string, bytes: number) => {
+  const change = (delta: number) =>
+    Effect.sync(() => {
+      largeUploadClaimedBytes.set(directory, (largeUploadClaimedBytes.get(directory) ?? 0) + delta);
+      largeUploadClaimChanges.set(directory, (largeUploadClaimChanges.get(directory) ?? 0) + 1);
+    });
+  return Effect.acquireRelease(change(bytes), () => change(-bytes));
+};
+// SCIENT-FORK:END
+
+/**
+ * Holds disk room for a large upload until the scope closes, or says why there is none.
+ * A send copies the upload into its thread, so a file needs its size twice, plus a reserve.
+ * SCIENT-FORK: a sample taken while any claim changed, as when another upload stored its file
+ * and gave its room back, is taken again; a request that goes away during a sample holds nothing.
+ */
+const reserveLargeUploadSpace = (
+  directory: string,
+  sizeBytes: number,
+): Effect.Effect<StoreAttachmentUploadResult, never, Scope.Scope> =>
+  // SCIENT-FORK:START
+  Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const readFreeDiskBytes = yield* FreeDiskBytes;
-      const claimedAtSample = claimedBytes();
-      const freeBytes = yield* readFreeDiskBytes(directory);
-      // An upload that ended during the sample may not show in it, so its claim still counts.
-      const claimed = Math.max(claimedAtSample, claimedBytes());
-      if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
-        return false;
+      for (let attempt = 0; attempt < LARGE_UPLOAD_SAMPLE_ATTEMPTS; attempt++) {
+        const changes = largeUploadClaimChanges.get(directory) ?? 0;
+        const freeBytes = yield* restore(readFreeDiskBytes(directory));
+        if ((largeUploadClaimChanges.get(directory) ?? 0) !== changes) continue;
+        const claimedBytes = largeUploadClaimedBytes.get(directory) ?? 0;
+        if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimedBytes + sizeBytes * 2) {
+          return { ok: false, status: 507, detail: "Not enough disk space for this file." };
+        }
+        yield* holdDiskRoom(directory, sizeBytes * 2);
+        return { ok: true };
       }
-      largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
-      return true;
+      return { ok: false, status: 503, detail: "The server is busy with other uploads." };
     }),
-    (reserved) =>
-      Effect.sync(() => {
-        if (reserved) largeUploadClaimedBytes.set(directory, claimedBytes() - claimBytes);
-      }),
   );
-};
+// SCIENT-FORK:END
 
 export type StoreAttachmentUploadResult =
   | { readonly ok: true }
@@ -247,17 +268,12 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     const directory = path.dirname(finalPath);
     // Made first, so a new attachments directory still gets its free space checked.
     yield* fileSystem.makeDirectory(directory, { recursive: true });
-    if (
-      claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
-      options?.spaceReserved !== true &&
-      !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
-    ) {
-      return {
-        ok: false,
-        status: 507,
-        detail: "Not enough disk space for this file.",
-      } satisfies StoreAttachmentUploadResult;
+    // SCIENT-FORK:START — a refusal says whether the disk is full or only busy.
+    if (claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES && options?.spaceReserved !== true) {
+      const room = yield* reserveLargeUploadSpace(directory, claims.sizeBytes);
+      if (!room.ok) return room;
     }
+    // SCIENT-FORK:END
     yield* Stream.run(
       bodyStream.pipe(
         Stream.takeWhile((chunk) => {
@@ -342,4 +358,4 @@ export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending
 });
 
 // SCIENT-FORK: a chunked upload holds the same disk room for its whole session.
-export { reserveLargeUploadSpace };
+export { holdDiskRoom, reserveLargeUploadSpace };

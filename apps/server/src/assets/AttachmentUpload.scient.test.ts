@@ -26,6 +26,7 @@ import * as AssetSigner from "./AssetSigner.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
   FreeDiskBytes,
+  holdDiskRoom,
   issueAttachmentUploadUrl,
   storeAttachmentUpload,
   validateAttachmentUploadToken,
@@ -293,4 +294,64 @@ describe("AttachmentUpload publication", () => {
       ).toBe(false);
     }).pipe(Effect.provide(layerTest)),
   );
+});
+
+describe("AttachmentUpload admission", () => {
+  it.effect(
+    "admits a large upload only against a free-space sample no claim changed during",
+    () => {
+      const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+      return Effect.gen(function* () {
+        // Room for one large upload: its size twice, on top of the 1 GiB reserve.
+        let freeDiskBytes = sizeBytes * 2 + GiB;
+        const sampling = yield* Deferred.make<void>();
+        const sampled = yield* Deferred.make<void>();
+        let samples = 0;
+        // Each sample reads the free space as it starts; the first is slow to return it.
+        const readFreeDiskBytes = () =>
+          Effect.suspend(() => {
+            samples += 1;
+            const reading = freeDiskBytes;
+            return samples === 1
+              ? Deferred.succeed(sampling, undefined).pipe(
+                  Effect.andThen(Deferred.await(sampled)),
+                  Effect.as(reading),
+                )
+              : Effect.succeed(reading);
+          });
+        const store = (claims: Parameters<typeof storeAttachmentUpload>[0]) =>
+          storeAttachmentUpload(claims, Stream.make(new Uint8Array(sizeBytes))).pipe(
+            Effect.provideService(FreeDiskBytes, readFreeDiskBytes),
+          );
+        const slowClaims = yield* claimsFor(sizeBytes);
+        const quickClaims = yield* claimsFor(sizeBytes);
+        return yield* Effect.gen(function* () {
+          const slow = yield* store(slowClaims).pipe(Effect.forkChild);
+          yield* Deferred.await(sampling);
+
+          // Meanwhile another upload takes the room, stores its file and gives its claim back.
+          expect(yield* store(quickClaims)).toEqual({ ok: true });
+          freeDiskBytes -= sizeBytes;
+          yield* Deferred.succeed(sampled, undefined);
+          expect(yield* Fiber.join(slow)).toMatchObject({ ok: false, status: 507 });
+          expect(samples).toBe(3);
+        }).pipe(Effect.ensuring(Deferred.succeed(sampled, undefined)));
+      }).pipe(Effect.provide(layerTest));
+    },
+  );
+
+  it.effect("asks a large upload to come back while other claims keep changing", () => {
+    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+    return Effect.gen(function* () {
+      const claims = yield* claimsFor(sizeBytes);
+      // Another upload takes and gives back room during every sample.
+      const readFreeDiskBytes = (directory: string) =>
+        holdDiskRoom(directory, 1).pipe(Effect.scoped, Effect.as(sizeBytes * 2 + GiB));
+      expect(
+        yield* storeAttachmentUpload(claims, Stream.die("A refused upload must not be read.")).pipe(
+          Effect.provideService(FreeDiskBytes, readFreeDiskBytes),
+        ),
+      ).toEqual({ ok: false, status: 503, detail: "The server is busy with other uploads." });
+    }).pipe(Effect.provide(layerTest));
+  });
 });

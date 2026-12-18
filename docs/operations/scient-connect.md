@@ -71,7 +71,9 @@ through `/api/scient/attachments/chunked-upload`
 Upload Size** ever changes, keep the chunk size well below it. The edge also ends a request whose
 response takes more than 100 seconds, so the server answers 202 at most 20 seconds after a
 complete arrives, waits included, while it assembles a file, or after a restart checks one it
-already stored, and keeps going; the client asks again.
+already stored, and keeps going; the client asks again. A file over 50 MiB the disk has no room
+for gets a 507; while other uploads keep changing the free space it is measured against, a 503,
+which the client sends again.
 
 Idle tunnels are deleted by the relay's reaper (`RELAY_TUNNEL_CLEANUP_MODE=enabled`) and come back
 at the same address when the computer returns. Cloudflare charges per tunnel above 1,000 per
