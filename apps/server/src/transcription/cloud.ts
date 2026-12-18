@@ -1,7 +1,7 @@
 // @effect-diagnostics globalDate:off globalTimers:off - The recognizer uses the streaming pipeline’s Promise and AbortSignal boundary.
 import * as Schema from "effect/Schema";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
-import { RateLimited, type Engine } from "./job.ts";
+import { RateLimited, type Engine, type Recognition } from "./job.ts";
 import { sampleRate } from "./windows.ts";
 
 export class CloudResponseError extends Schema.TaggedError<CloudResponseError>()(
@@ -108,6 +108,7 @@ export function openCloudEngine(
             if (language) form.set("format", "true");
             form.set("filler_words", "true");
             form.set("vad_threshold", "0");
+            form.set("diarize", "true");
           }
           if (options.provider === "openai" || options.provider === "xai") {
             for (const term of hints?.terms?.slice(0, 8) ?? []) {
@@ -151,9 +152,16 @@ export function openCloudEngine(
             typeof value.text !== "string"
           )
             throw new CloudResponseError({ code: "recognition-failed" });
+          const redact = (text: string) => text.replaceAll(key, "[redacted]").trim();
+          const turns = options.provider === "xai" ? speakerTurns(value) : undefined;
+          if (turns)
+            return turns.map((turn) => ({
+              ...turn,
+              text: redact(turn.text),
+            }));
           return [
             {
-              text: value.text.replaceAll(key, "[redacted]").trim(),
+              text: redact(value.text),
               start: 0,
               end: pcm.length / sampleRate,
             },
@@ -182,6 +190,36 @@ export function openCloudEngine(
     },
     async close() {},
   };
+}
+
+const Word = Schema.Struct({
+  text: Schema.String,
+  start: Schema.Finite,
+  end: Schema.Finite,
+  speaker: Schema.Int,
+});
+const isWords = Schema.is(Schema.Array(Word));
+
+/**
+ * xAI names who speaks each word when asked to diarize. Consecutive words of one voice become one
+ * turn, labelled "Speaker N" as local transcripts are. The numbers hold within one request window.
+ */
+function speakerTurns(value: object): Recognition[] | undefined {
+  const words = "words" in value ? value.words : undefined;
+  if (!isWords(words) || words.length === 0) return;
+  // Scripts written without spaces between words are joined as written.
+  const separator =
+    "text" in value && typeof value.text === "string" && !/\s/u.test(value.text.trim()) ? "" : " ";
+  const turns: (Recognition & { start: number; end: number; speaker: string })[] = [];
+  for (const word of words) {
+    const speaker = `Speaker ${word.speaker + 1}`;
+    const last = turns.at(-1);
+    if (last?.speaker === speaker) {
+      last.text += separator + word.text;
+      last.end = Math.max(last.end, word.end);
+    } else turns.push({ text: word.text, start: word.start, end: word.end, speaker });
+  }
+  return turns;
 }
 
 function abortableDelay(ms: number, signal: AbortSignal) {

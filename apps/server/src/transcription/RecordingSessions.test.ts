@@ -155,3 +155,73 @@ it("combines recordings atomically and keeps the cited transcript through reorde
     await NodeFSP.rm(temporary, { recursive: true, force: true });
   }
 });
+
+it("names a voice for the whole recording and hands the names to Ask", async () => {
+  const temporary = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-sessions-"));
+  try {
+    const project = await NodeFSP.realpath(temporary);
+    const root = NodePath.join(project, "Transcripts");
+    await NodeFSP.mkdir(root);
+    const source = NodePath.join(project, "Meeting.webm");
+    await NodeFSP.writeFile(source, "audio");
+    const transcript = NodePath.join(root, "fixture.json");
+    await NodeFSP.writeFile(
+      transcript,
+      JSON.stringify({
+        segments: [
+          { id: "a", start: 0, end: 2, text: "Hello", speaker: "Speaker 1" },
+          { id: "b", start: 2, end: 4, text: "Hi", speaker: "Speaker 2" },
+        ],
+      }),
+    );
+    const recordingId = NodeCrypto.randomUUID();
+    const context = {
+      project,
+      root,
+      trashFiles: async () => [],
+      recording: async () => ({
+        source,
+        recordingId,
+        title: "Meeting",
+        created: 0,
+        duration: 10,
+        revision: "2026-12-18-Meeting-abcdef01",
+      }),
+      revision: async () => ({ transcript, recording: "2026-12-18-Meeting-abcdef01" }),
+    };
+    const execute = makeRecordingSessions();
+    const { session } = await execute(context, { kind: "ensure", source });
+    const { session: named } = await execute(context, {
+      kind: "name-speaker",
+      id: session!.id,
+      version: session!.version,
+      recordingId,
+      speaker: "Speaker 2",
+      name: " Dana ",
+    });
+    expect(named?.speakers).toEqual([{ recordingId, speaker: "Speaker 2", name: "Dana" }]);
+    const { snapshot } = await execute(context, {
+      kind: "snapshot",
+      id: named!.id,
+      version: named!.version,
+    });
+    const evidence = JSON.parse(
+      await NodeFSP.readFile(
+        NodePath.join(project, NodePath.dirname(snapshot!.path), `${snapshot!.parts[0]!.id}.json`),
+        "utf8",
+      ),
+    ) as { segments: { speaker: string }[] };
+    expect(evidence.segments.map(({ speaker }) => speaker)).toEqual(["Speaker 1", "Dana"]);
+    const { session: cleared } = await execute(context, {
+      kind: "name-speaker",
+      id: named!.id,
+      version: named!.version,
+      recordingId,
+      speaker: "Speaker 2",
+      name: "",
+    });
+    expect(cleared?.speakers).toBeUndefined();
+  } finally {
+    await NodeFSP.rm(temporary, { recursive: true, force: true });
+  }
+});

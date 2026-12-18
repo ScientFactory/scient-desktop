@@ -321,6 +321,8 @@ export const Request = Schema.Union([
     ...correctionInput,
   }),
   Schema.Struct({ action: Schema.Literal("suggestions-list"), project: path, id: RevisionId }),
+  /** A short name for a recording, from what was said in it. */
+  Schema.Struct({ action: Schema.Literal("suggest-title"), project: path, id: RevisionId }),
   Schema.Struct({
     action: Schema.Literal("correction-estimate"),
     project: path,
@@ -1912,6 +1914,40 @@ const make = Effect.gen(function* () {
         }
         if (input.action === "suggestions-list")
           return (await completedRevision(input.id)).published.suggestions ?? [];
+        if (input.action === "suggest-title") {
+          // One suggestion per transcript: reopening the page does not ask the text model again.
+          const saved = NodePath.join(root, input.id, "title-suggestion.json");
+          const known = await NodeFSP.readFile(saved, "utf8").then(
+            (text) => JSON.parse(text) as { title: string | null },
+            () => undefined,
+          );
+          if (known && (typeof known.title === "string" || known.title === null))
+            return { title: known.title };
+          const { published } = await completedRevision(input.id);
+          let excerpt = "";
+          for (const segment of published.segments) {
+            if (excerpt.length > 6_000) break;
+            excerpt += (excerpt ? " " : "") + segment.text;
+          }
+          if (!excerpt.trim()) return { title: null };
+          const settings = await readSettings();
+          const result = await run(
+            generation
+              .generateThreadTitle({
+                cwd: input.project,
+                message: excerpt,
+                instructions:
+                  "This is the start of a recording's transcript. Title the recording by what it is about, in the transcript's language, in at most six words. No quotes, dates or the word recording.",
+                modelSelection: settings.textGenerationModelSelection,
+              })
+              .pipe(Effect.timeout("45 seconds")),
+            { signal: waitSignal },
+          );
+          const generated = result.title.trim().slice(0, 200);
+          const title = generated && generated !== "New thread" ? generated : null;
+          await atomicWrite(saved, JSON.stringify({ title }));
+          return { title };
+        }
         const publishTranscript = async (directory: string, job: Job, published: Published) => {
           await atomicWrite(
             NodePath.join(directory, "transcript.md"),

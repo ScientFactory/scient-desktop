@@ -46,6 +46,14 @@ export const RecordingSessionMaterial = Schema.Struct({
 });
 export type RecordingSessionMaterial = typeof RecordingSessionMaterial.Type;
 
+/** A name given to one voice of one recording; the transcript keeps its own label. */
+export const RecordingSessionSpeaker = Schema.Struct({
+  recordingId: RecordingSessionId,
+  speaker: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
+});
+export type RecordingSessionSpeaker = typeof RecordingSessionSpeaker.Type;
+
 export const RecordingSession = Schema.Struct({
   id: RecordingSessionId,
   version: Version,
@@ -56,6 +64,7 @@ export const RecordingSession = Schema.Struct({
   parts: Schema.Array(RecordingSessionPart),
   material: Schema.Array(RecordingSessionMaterial),
   markers: Schema.Array(RecordingSessionMarker),
+  speakers: Schema.optionalKey(Schema.Array(RecordingSessionSpeaker)),
   archived: Schema.optionalKey(Schema.Boolean),
   trashed: Schema.optionalKey(Schema.Boolean),
 });
@@ -70,6 +79,7 @@ export const RecordingSessionSnapshot = Schema.Struct({
   parts: Schema.Array(RecordingSessionPart),
   material: Schema.Array(RecordingSessionMaterial),
   markers: Schema.Array(RecordingSessionMarker),
+  speakers: Schema.optionalKey(Schema.Array(RecordingSessionSpeaker)),
 });
 export type RecordingSessionSnapshot = typeof RecordingSessionSnapshot.Type;
 
@@ -120,13 +130,22 @@ export const RecordingSessionCommand = Schema.Union([
     kind: Schema.Literal("select-revision"),
     ...Versioned,
     partId: RecordingSessionId,
-    revision: Revision,
+    /** Absent follows the newest transcript again. */
+    revision: Schema.optionalKey(Revision),
   }),
   Schema.Struct({
     kind: Schema.Literal("mark"),
     ...Versioned,
     recordingId: RecordingSessionId,
     time: Seconds,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("name-speaker"),
+    ...Versioned,
+    recordingId: RecordingSessionId,
+    speaker: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+    /** Empty gives the voice back its label from the transcript. */
+    name: Schema.String.check(Schema.isMaxLength(80)),
   }),
   Schema.Struct({
     kind: Schema.Literal("set-material"),
