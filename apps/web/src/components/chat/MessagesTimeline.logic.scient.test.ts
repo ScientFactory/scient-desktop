@@ -1401,9 +1401,6 @@ it("shows a notice repeated back to back as one row with its count", () => {
     turnDiffSummaries: [],
     supportsConversationRollback: false,
   });
-  const notices = rows.filter((row) => row.kind === "work");
-  expect(notices.map((row) => row.kind === "work" && row.displayLabel)).toEqual([
-    `${timedOut} (298 times)`,
-    false,
-  ]);
+  const labels = rows.flatMap((row) => (row.kind === "work" ? [row.displayLabel] : []));
+  expect(labels).toEqual([`${timedOut} (298 times)`, undefined]);
 });

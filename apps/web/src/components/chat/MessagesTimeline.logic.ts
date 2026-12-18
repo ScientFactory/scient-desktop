@@ -227,7 +227,9 @@ function repeatsNotice(notice: WorkLogEntry, next: TimelineEntry | undefined): b
     plain(notice) &&
     plain(next.entry) &&
     next.entry.label === notice.label &&
-    next.entry.tone === notice.tone &&
+    next.entry.structuredPayload?.type === "system_notice" &&
+    notice.structuredPayload?.type === "system_notice" &&
+    next.entry.structuredPayload.level === notice.structuredPayload.level &&
     (next.entry.runId ?? null) === (notice.runId ?? null)
   );
 }
