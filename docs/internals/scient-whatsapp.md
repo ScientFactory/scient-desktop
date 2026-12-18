@@ -285,6 +285,35 @@ files to avoid repeat calls. Publish only to the three shared files through
 revision-checked workspace writes. Preserve owner entries and refuse changed
 generated sections. The review has no messaging or action tools.
 
+### Chat context and per-chat notes
+
+A tag in a direct chat or group carries the 25 stored messages before it, as
+`[UTC time, sender, text]` rows with Scient's own answers named, within an
+8,000-character budget and marked untrusted. `transport.conversation` reads
+them with `messages list --chat --before`. The agent pages further back with
+`whatsapp_messages`.
+
+Per-chat notes live in the bound WhatsApp project at `chats/<chat JID>.md`
+(`talkChatNotes.ts`). Requests from that chat carry the file, up to 8,000
+characters. Requests in the home group and Message Yourself carry a one-line
+pointer, so the assistant can brief a chat ahead of a tag. Files are read only
+when they are regular files under 64 KB; links are never followed.
+
+With Chat memory on, the first request Scient takes in a direct chat or group
+starts one background read: a new thread in the same project, titled "About …",
+with the peer's settings. For a direct chat, `transport.groupsOf` lists the
+groups the person wrote in (`messages list --sender`). The brief asks for a
+short dated note from what the messages show and no actions. `aboutChats` in
+`talk.json` records the chat before the thread starts, so each chat gets one
+attempt; `abouts` tracks the running read. The sync tick collects a finished
+answer and replaces only the marked "About this chat" section, refusing the
+write if the file changed meanwhile. A read is dropped after six hours. A chat
+whose notes already have the section is skipped.
+
+A reply carries what it quotes in every chat, including Message Yourself. A
+file sent as a reply carries the quote too. When the quote can't be resolved,
+the file still goes.
+
 The speed picker applies only to new dedicated threads. Resolve model capabilities
 again during verification. Child conversations copy the actual model selection.
 To qualify, verify the provider receives the selected speed and that a background

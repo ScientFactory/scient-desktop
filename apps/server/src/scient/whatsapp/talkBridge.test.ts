@@ -12,6 +12,7 @@ import {
   WhatsAppTalkCommand,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
+  type WhatsAppMessage,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -65,6 +66,7 @@ const fixture = Effect.gen(function* () {
     files?: Array<string>;
     missing?: number;
     key: string;
+    context?: string;
   }> = [];
   const messages: TalkMessage[] = [];
   const sent: Array<{ chat: string; text: string; reply?: string | undefined }> = [];
@@ -121,6 +123,12 @@ const fixture = Effect.gen(function* () {
       | { projectId: ProjectId; threadId: ThreadId; workspaceRoot: string }
       | undefined,
     shell: shell("a"),
+    /** Keep per-chat notes, as the WhatsApp project does. */
+    chatNotes: false,
+    notes: new Map<string, string>(),
+    aboutWrites: [] as Array<{ chat: string; name: string; text: string }>,
+    /** Stored messages other people sent, for the conversation before a tag. */
+    conversation: [] as WhatsAppMessage[],
     created: 0,
     groups: 0,
     stops: 0,
@@ -227,6 +235,11 @@ const fixture = Effect.gen(function* () {
     });
   const transport: WhatsAppTalkTransport = {
     selfChat: () => Effect.succeed(self),
+    conversation: (chat, before) =>
+      Effect.succeed(
+        data.conversation.filter((m) => m.chatJid === chat && Date.parse(m.timestamp) < before),
+      ),
+    groupsOf: () => Effect.succeed([{ jid: "1-2@g.us", name: "Lab" }]),
     privateGroups: () =>
       Effect.sync(() => {
         data.groups++;
@@ -338,6 +351,19 @@ const fixture = Effect.gen(function* () {
             data.dailyWrites++;
           }),
       },
+      ...(data.chatNotes
+        ? {
+            chatNotes: {
+              read: (_root: string, chat: string) => Effect.succeed(data.notes.get(chat)),
+              hasAbout: (_root: string, chat: string) =>
+                Effect.succeed(data.notes.get(chat)?.includes("About this chat") ?? false),
+              writeAbout: (_root: string, chat: string, name: string, text: string) =>
+                Effect.sync(() => {
+                  data.aboutWrites.push({ chat, name, text });
+                }),
+            },
+          }
+        : {}),
       memory: {
         read: () => Effect.succeed([]),
         context: () => Effect.succeed("Scoped notes"),
@@ -3133,4 +3159,70 @@ it.effect(
       expect(f.calls[0]?.text).not.toContain("lol");
       expect(f.calls[1]?.text).toContain('["Board minutes"]');
     }),
+);
+
+it.effect("gives a tag in another chat the conversation before it and the chat's notes", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.notes.set(dm, "# Dana\n\nAsk before sharing the draft.");
+    f.data.result = "- 2026-12: Dana is the owner's co-author on the grant; they write in Hebrew.";
+    f.data.conversation = [
+      {
+        id: "c1",
+        chatJid: dm,
+        senderName: "Dana",
+        fromMe: false,
+        timestamp: "1970-01-01T00:00:00Z",
+        text: "Can we meet Tuesday?",
+      },
+      {
+        id: "c2",
+        chatJid: dm,
+        fromMe: true,
+        timestamp: "1970-01-01T00:00:01Z",
+        text: "Let me check",
+      },
+    ];
+    const bridge = yield* f.build();
+    const start = yield* Clock.currentTimeMillis;
+    f.add("@scient what do you think?", { chat: dm, id: "ask", at: start });
+    yield* bridge.tick;
+    const request = f.calls.find((c) => c.text.startsWith("what do you think?"));
+    expect(request?.text).toContain('["1970-01-01 00:00","Dana","Can we meet Tuesday?"]');
+    expect(request?.text).toContain('["1970-01-01 00:00","Owner","Let me check"]');
+    expect(request?.context).toContain("Ask before sharing the draft.");
+    // Scient gets to know the chat once, in a thread of its own.
+    const briefs = () => f.calls.filter((c) => c.text.startsWith("Background task"));
+    expect(briefs()).toHaveLength(1);
+    expect(briefs()[0]?.text).toContain('[["Lab","1-2@g.us"]]');
+    expect(briefs()[0]?.threadId).not.toBe(request?.threadId);
+    yield* bridge.tick;
+    expect(f.data.aboutWrites).toEqual([
+      { chat: dm, name: expect.any(String), text: f.data.result },
+    ]);
+    expect(f.data.saved?.abouts).toEqual([]);
+    f.add("@scient and now?", { chat: dm, id: "ask2", at: start + 1000 });
+    yield* TestClock.adjust("2 seconds");
+    yield* bridge.tick;
+    expect(f.calls.some((c) => c.text.startsWith("and now?"))).toBe(true);
+    expect(briefs()).toHaveLength(1);
+  }),
+);
+
+it.effect("reads what a reply quotes in Message Yourself, also with a photo", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.add("@scient what is this?", { id: "q1", at: 3000, quotedId: "old" });
+    f.add("@scient", { id: "q2", at: 3000, quotedId: "old", media: "image" });
+    // A photo still goes when its quote can't come along.
+    f.add("@scient", { id: "q3", at: 3000, quotedId: "missing", media: "image" });
+    yield* f.bridge.tick;
+    expect(f.calls.map((c) => [c.text.includes("Quoted reference"), c.media])).toEqual([
+      [true, "document"],
+      [true, "image,document"],
+      [false, "image"],
+    ]);
+  }),
 );

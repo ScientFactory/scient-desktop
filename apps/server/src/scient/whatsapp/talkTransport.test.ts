@@ -899,3 +899,32 @@ it.effect(
       expect(agent.map((m) => m.text)).toEqual(["normal"]);
     }),
 );
+
+it.effect("reads the conversation before a request and the groups a person writes in", () =>
+  Effect.gen(function* () {
+    const DANA = "15555550100@s.whatsapp.net";
+    const fake = yield* transportFor({
+      ownerPage: ok({
+        messages: [
+          row({ MsgID: "n2", ChatJID: DANA, FromMe: false, SenderName: "Dana", Text: "Tuesday?" }),
+          row({ MsgID: "n1", ChatJID: DANA, Text: "Hi Dana" }),
+          row({ MsgID: "x", ChatJID: GROUP, ChatName: "Lab", FromMe: false }),
+          row({ MsgID: "y", ChatJID: GROUP, ChatName: "Lab", FromMe: false }),
+        ],
+      }),
+    });
+    const rows = yield* fake.talk.conversation(DANA, NOW, 25);
+    expect(rows.map((m) => [m.id, m.senderName])).toEqual([
+      ["n1", "me"],
+      ["n2", "Dana"],
+    ]);
+    expect(fake.calls.at(-1)).toBe(`messages list --chat=${DANA} --before=${iso(NOW)} --limit=25`);
+    expect(yield* fake.talk.groupsOf(DANA)).toEqual([{ jid: GROUP, name: "Lab" }]);
+    expect(fake.calls.at(-1)).toBe(`messages list --sender=${DANA} --limit=500`);
+    // Only a real chat or person is read.
+    expect((yield* failure(fake.talk.conversation("status@broadcast", NOW, 25))).code).toBe(
+      "invalid-input",
+    );
+    expect(yield* fake.talk.groupsOf(GROUP)).toEqual([]);
+  }),
+);
