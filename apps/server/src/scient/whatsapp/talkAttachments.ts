@@ -80,6 +80,8 @@ export interface TalkAttachmentInput {
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
+  /** The file's position among the message's files; keeps identical files apart. */
+  readonly index?: number;
 }
 
 export interface TalkAttachmentResult {
@@ -96,6 +98,10 @@ const VOICE_NOTE_NO_SPEECH = "[Voice note: no speech detected]";
 export const VOICE_NOTE_UNTRANSCRIBED = "[Voice note: could not be transcribed]";
 const voiceNoteTruncated = (transcript: string) =>
   `${transcript}\n\n[Voice note: only the first ${TALK_VOICE_MAX_SECONDS / 60} minutes were transcribed]`;
+const VIDEO_NO_SPEECH = "[Video: no speech detected in its audio]";
+const VIDEO_UNTRANSCRIBED = "[Video: its audio could not be transcribed]";
+const videoTranscript = (transcript: string, truncated: boolean) =>
+  `[Video: transcript of its audio${truncated ? `, first ${TALK_VOICE_MAX_SECONDS / 60} minutes only` : ""}]\n${transcript}`;
 
 const EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
   "image/jpeg": "jpg",
@@ -113,6 +119,7 @@ const EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
   "audio/wav": "wav",
   "video/mp4": "mp4",
   "video/3gpp": "3gp",
+  "video/quicktime": "mov",
   "text/plain": "txt",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
@@ -149,7 +156,7 @@ const attachmentName = (filename: string, fallback: string, mimeType: string) =>
 };
 
 export interface TalkMediaDraft {
-  readonly kind: "voice" | "image" | "file";
+  readonly kind: "voice" | "video" | "image" | "file";
   readonly type: "image" | "file";
   readonly name: string;
   readonly mimeType: string;
@@ -202,6 +209,16 @@ function classifyTalkMedia(input: {
       mimeType,
     };
   }
+  if (media === "video" || media === "gif" || declared.startsWith("video/")) {
+    const mimeType = declared.startsWith("video/") ? declared : OCTET_STREAM;
+    return {
+      // A GIF is a silent clip: there is nothing to transcribe.
+      kind: media === "gif" ? "file" : "video",
+      type: "file",
+      name: attachmentName(input.filename, "video", mimeType),
+      mimeType,
+    };
+  }
   const isPdf = header.byteLength >= 5 && String.fromCharCode(...header.subarray(0, 5)) === "%PDF-";
   const mimeType = declared === "application/pdf" && !isPdf ? OCTET_STREAM : declared;
   return {
@@ -235,7 +252,7 @@ export const makeTalkAttachments = Effect.gen(function* () {
   ) {
     const rawId = createDeterministicAttachmentId(
       input.threadId,
-      chatAttachmentStableKey(input.messageId, 0, input.bytes),
+      chatAttachmentStableKey(input.messageId, input.index ?? 0, input.bytes),
     );
     if (rawId === null) return yield* new TalkAttachmentError({ reason: "invalid-thread" });
     const attachment: ChatAttachment = {
@@ -325,10 +342,11 @@ export const makeTalkAttachments = Effect.gen(function* () {
       catch: () => new VoiceDecodeError(),
     }).pipe(Effect.timeout(VOICE_DECODE_TIMEOUT));
 
-  /** A transcript, or a note why there is none: a voice note still reaches the chat. */
+  /** A transcript, or a note why there is none: the recording still reaches the chat. */
   const transcribe = Effect.fn("TalkAttachments.transcribe")(function* (
     input: TalkAttachmentInput,
     source: string,
+    video: boolean,
   ) {
     const hints = yield* transcriptionJobs
       .readDictationWords({ projectId: input.projectId, language: "auto" })
@@ -354,10 +372,12 @@ export const makeTalkAttachments = Effect.gen(function* () {
       // The failure's tag only: messages can quote paths or engine output.
       yield* Effect.logWarning("WhatsApp voice note transcription failed.", {
         reason: outcome.failure._tag,
+        video,
       });
-      return VOICE_NOTE_UNTRANSCRIBED;
+      return video ? VIDEO_UNTRANSCRIBED : VOICE_NOTE_UNTRANSCRIBED;
     }
     const { transcript, truncated } = outcome.success;
+    if (video) return transcript === "" ? VIDEO_NO_SPEECH : videoTranscript(transcript, truncated);
     if (transcript === "") return VOICE_NOTE_NO_SPEECH;
     return truncated ? voiceNoteTruncated(transcript) : transcript;
   });
@@ -368,8 +388,11 @@ export const makeTalkAttachments = Effect.gen(function* () {
       return yield* new TalkAttachmentError({ reason: "too-large" });
     const draft = classifyTalkMedia(input);
     const stored = yield* store(input, draft);
-    if (draft.kind === "voice") {
-      return { text: yield* transcribe(input, stored.path), attachments: [stored.attachment] };
+    if (draft.kind === "voice" || draft.kind === "video") {
+      return {
+        text: yield* transcribe(input, stored.path, draft.kind === "video"),
+        attachments: [stored.attachment],
+      };
     }
     // Agents read an office document through its extracted text, as for the composer's uploads.
     if (draft.type === "file") yield* documents.ensure(stored.path);

@@ -66,6 +66,7 @@ const fakeWhatsApp = (input: {
     searchMessages: () => Effect.die("unused"),
     searchContacts: () => Effect.die("unused"),
     sendText: () => Effect.die("unused"),
+    sendFile: () => Effect.die("unused"),
   } satisfies WhatsAppService["Service"];
   return { service, opened };
 };

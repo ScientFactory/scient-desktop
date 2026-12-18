@@ -62,6 +62,19 @@ A linked T3 Chat Pro (10) or Premier (100) plan raises the cap only where its li
 default, and apps suggest only a plan that would raise it; an override replaces both. The relay and
 the apps read the same calculation, `packages/contracts/src/scient/managedTunnelCap.ts`.
 
+Uploads through a tunnel cross Cloudflare's edge on the tunnel zone, which is on the Free plan:
+Cloudflare refuses any request body above 100 MB with a 413. The relay Worker is not on that path,
+so no relay setting changes it. The server takes a file in one request only up to 50 MiB on a
+tunnel; larger files, up to 2 GiB like a direct route, go in 8 MiB chunks, each checked by SHA-256,
+through `/api/scient/attachments/chunked-upload`
+(`packages/contracts/src/scient/chunkedAttachmentUpload.ts`). If the zone's plan or **Maximum
+Upload Size** ever changes, keep the chunk size well below it. The edge also ends a request whose
+response takes more than 100 seconds, so the server answers 202 at most 20 seconds after a
+complete arrives, waits included, while it assembles a file, or after a restart checks one it
+already stored, and keeps going; the client asks again. A file over 50 MiB the disk has no room
+for gets a 507. While other uploads keep finishing as its free space is measured, or while the
+server shuts down, it gets a 503, which the client sends again, in chunks or in one request.
+
 Idle tunnels are deleted by the relay's reaper (`RELAY_TUNNEL_CLEANUP_MODE=enabled`) and come back
 at the same address when the computer returns. Cloudflare charges per tunnel above 1,000 per
 account, whether or not it is connected.

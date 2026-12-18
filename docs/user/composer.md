@@ -86,7 +86,10 @@ Each image can be up to 10 MiB, with at most 80 MiB of images in one message.
 Other files, including videos, can be up to 50 MiB each, subject to the
 environment's upload support and limit. On web and desktop, an environment on
 this computer, or one you reach directly over Tailscale, takes files up to
-2 GiB each. Provider and model limits still
+2 GiB each. An up-to-date environment takes files up to 2 GiB on any other
+connection too, including Scient Connect: large files go in parts, and a part
+that fails is sent again without restarting the upload. The environment needs
+free disk space of twice the file's size plus 1 GiB. Provider and model limits still
 apply, including images already in the conversation. A video attachment gives
 the agent a file path; only [Antigravity](./providers-antigravity.md#models-files-and-permissions)
 sends supported videos to Gemini models as video.

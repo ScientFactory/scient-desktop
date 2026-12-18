@@ -224,10 +224,12 @@ describe("talkTransport", () => {
         media: "audio",
         mimeType: "audio/ogg; codecs=opus",
       });
+      // A forward is the owner's material, marked so it never counts as their own words.
+      for (const id of ["FWD", "FWD2"]) {
+        expect(yield* talk.message(OWN, id), id).toMatchObject({ id, forwarded: true });
+      }
       for (const id of [
         "EDITED",
-        "FWD",
-        "FWD2",
         "REACT",
         "GONE",
         "GONE2",
@@ -488,7 +490,7 @@ describe("talkTransport", () => {
     }),
   );
 
-  it.effect("downloads audio, photos and documents from the owner", () =>
+  it.effect("downloads audio, photos, videos and documents from the owner", () =>
     Effect.gen(function* () {
       const pdf = new TextEncoder().encode("%PDF-1.7 tiny");
       const voice = new Uint8Array([0x4f, 0x67, 0x67, 0x53]);
@@ -540,9 +542,24 @@ describe("talkTransport", () => {
         media: { bytes: new Uint8Array([80, 75]), mimeType: "application/zip" },
       });
       expect((yield* doc.talk.download(OWN, "DOC")).mimeType).toBe("application/zip");
+      const clip = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]);
+      const video = yield* transportFor({
+        messages,
+        media: { bytes: clip, mimeType: "video/mp4" },
+      });
+      expect(yield* video.talk.download(OWN, "VIDEO")).toEqual({
+        bytes: clip,
+        filename: "whatsapp-VIDEO.mp4",
+        mimeType: "video/mp4",
+      });
+      const notVideo = yield* transportFor({
+        messages,
+        media: { bytes: clip, mimeType: "text/html" },
+      });
+      expect((yield* failure(notVideo.talk.download(OWN, "VIDEO"))).code).toBe("invalid-input");
       // Everything else is refused before anything is fetched.
       const { talk, downloads } = yield* transportFor({ messages });
-      for (const id of ["VIDEO", "TEXT", "MISSING"]) {
+      for (const id of ["TEXT", "MISSING"]) {
         expect((yield* failure(talk.download(OWN, id))).code, id).toBe("invalid-input");
       }
       expect((yield* failure(talk.download("972500000002@s.whatsapp.net", "PDF"))).code).toBe(
@@ -695,13 +712,16 @@ describe("authorized chats", () => {
           { SenderJID: "" },
           { Edited: true },
           { Revoked: true },
-          { IsForwarded: true },
           { ReactionToID: "M0" },
           { Text: "the agent's lost words" },
         ]) {
           messages[key] = row({ ChatJID: chat, Text: "summarise it", ...fields });
           expect(yield* talk.message(chat, "M1", true, true)).toBeUndefined();
         }
+        messages[key] = row({ ChatJID: chat, Text: "@scient summarise it", IsForwarded: true });
+        expect(yield* talk.message(chat, "M1", true, true)).toMatchObject({ forwarded: true });
+        // A forwarded tag never addresses Scient.
+        expect(yield* talk.message(chat, "M1", true)).toBeUndefined();
         messages[`${chat}/DOC`] = row({
           ChatJID: chat,
           MsgID: "DOC",
