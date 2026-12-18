@@ -66,7 +66,7 @@ import {
   WacliProcessError,
   type WacliOutput,
 } from "./wacliProcess.ts";
-import { exportDigest } from "./talkDelivery.ts";
+import { exportDigest, INLINE_AUDIO } from "./talkDelivery.ts";
 import { makeTalkTransport, type TalkSendGuard, type WacliReply } from "./talkTransport.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
 
@@ -1031,7 +1031,11 @@ const make = Effect.gen(function* () {
                 file: staged,
                 filename: name,
                 // wacli would send any image, video or audio type inline; phones show only these.
-                ...(request.asDocument || !INLINE_MEDIA.test(extension) ? { as: "document" } : {}),
+                ...(request.asDocument ||
+                !INLINE_MEDIA.test(extension) ||
+                (INLINE_AUDIO.test(extension) && request.caption.trim() !== "")
+                  ? { as: "document" }
+                  : {}),
                 ...(request.caption.trim() === "" ? {} : { caption: request.caption }),
                 ...(request.replyTo === undefined ? {} : { reply_to: request.replyTo }),
                 max_size_bytes: TALK_FILE_MAX_BYTES,
@@ -1382,14 +1386,25 @@ const make = Effect.gen(function* () {
               "Send to one person or group: a phone number, or a JID ending in @s.whatsapp.net, @lid or @g.us. Status updates, broadcast lists and channels aren't supported.",
           });
         }
-        // As for texts, never the user's own number. The file is copied privately for the send.
-        const messageId = yield* delegateFile({
-          to: recipient,
-          path: file,
-          caption,
-          replyTo,
-          ...(asDocument ? { asDocument: true } : {}),
-        }).pipe(Effect.tap(rememberTalkSent));
+        // As for texts, never the user's own number: wacli checks that for texts only. A LID
+        // form of the user's own chat can't be recognized from the link alone.
+        const own = (yield* requireLink).account.replace(/\D/gu, "");
+        if (/^(\d+)(?::\d+)?@s\.whatsapp\.net$/u.exec(recipient)?.[1] === own) {
+          return yield* new WhatsAppToolError({
+            code: "invalid-input",
+            message: "Agents send files to other people, not to the user's own number.",
+          });
+        }
+        // The file is copied privately for the send; the send and its record finish together.
+        const messageId = yield* Effect.uninterruptible(
+          delegateFile({
+            to: recipient,
+            path: file,
+            caption,
+            replyTo,
+            ...(asDocument ? { asDocument: true } : {}),
+          }).pipe(Effect.tap(rememberTalkSent)),
+        );
         return { messageId, to: recipient };
       },
       agentSending.withPermits(1),

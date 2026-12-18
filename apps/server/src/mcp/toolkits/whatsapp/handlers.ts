@@ -134,28 +134,36 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
   ),
   whatsapp_send: McpToolAccess.requiringGrantHere(
     "whatsapp",
-    McpToolAccess.writesWithCapability((input) =>
-      requireWhatsApp.pipe(
-        Effect.flatMap((whatsapp) =>
-          (input.file !== undefined
-            ? whatsapp.sendFile({
-                to: input.to,
-                path: input.file,
-                caption: input.text,
-                replyTo: input.replyTo,
-                asDocument: input.asDocument,
-              })
-            : input.text !== undefined
-              ? whatsapp.sendText({ to: input.to, text: input.text, replyTo: input.replyTo })
-              : Effect.fail(
-                  new WhatsAppToolError({
-                    code: "invalid-input",
-                    message: "Give the text to send, a file, or both.",
-                  }),
-                )
-          ).pipe(Effect.mapError(withCode)),
+    McpToolAccess.writesWithCapability(
+      (input) =>
+        requireWhatsApp.pipe(
+          Effect.flatMap((whatsapp) =>
+            (input.file !== undefined
+              ? whatsapp.sendFile({
+                  to: input.to,
+                  path: input.file,
+                  caption: input.text,
+                  replyTo: input.replyTo,
+                  asDocument: input.asDocument,
+                })
+              : input.text !== undefined
+                ? whatsapp.sendText({ to: input.to, text: input.text, replyTo: input.replyTo })
+                : Effect.fail(
+                    new WhatsAppToolError({
+                      code: "invalid-input",
+                      message: "Give the text to send, a file, or both.",
+                    }),
+                  )
+            ).pipe(Effect.mapError(withCode)),
+          ),
         ),
-      ),
+      {
+        // A file path reaches past a restricted thread's own sandbox.
+        fullAccessFor: (input) =>
+          input.file === undefined
+            ? undefined
+            : "Only a conversation with full access can send a file from this computer. Ask the user to send it, or to raise this conversation's access.",
+      },
     ),
   ),
 });

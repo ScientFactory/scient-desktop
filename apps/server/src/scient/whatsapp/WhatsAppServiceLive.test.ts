@@ -997,11 +997,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           yield* talk.sendFile(DM, photo, "");
           yield* talk.sendFile(DM, photo, "", undefined, undefined, { asDocument: true });
           yield* talk.sendFile(DM, svg, "");
+          // Inline audio drops its caption, so captioned audio goes as a document.
+          const voice = NodePath.join(NodePath.dirname(storeDir), "note.mp3");
+          NodeFS.writeFileSync(voice, "mp3");
+          yield* talk.sendFile(DM, voice, "");
+          yield* talk.sendFile(DM, voice, "Scient · the note");
           expect(delegate.requests.slice(2).map((r) => (r as { as?: string }).as)).toEqual([
             undefined,
             "document",
             "document",
+            undefined,
+            "document",
           ]);
+          // Agents send files to others, never to the user's own number.
+          expect(yield* toolError(service.sendFile({ to: "+972 50-000-0001", path: photo }))).toBe(
+            "invalid-input",
+          );
+          expect(delegate.requests).toHaveLength(7);
           delegate.requests.splice(2);
 
           expect(yield* toolError(talk.sendChat(DM, "empty id", "OWN0", guard))).toBe(

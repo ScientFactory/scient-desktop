@@ -54,6 +54,9 @@ export function deliveryParts(text: string) {
   return { ask, files: files.slice(0, 8), body };
 }
 
+/** Audio WhatsApp plays inline. It carries no caption, so a captioned one goes as a document. */
+export const INLINE_AUDIO = /^\.(?:mp3|m4a|aac|ogg|opus|amr)$/iu;
+
 export const exportDigest = Effect.fn("WhatsApp.exportDigest")(function* (
   fs: FileSystem.FileSystem,
   file: string,

@@ -242,8 +242,9 @@ attachments in Scient. Cancel running or scheduled work separately.
 ## What agents can do
 
 Agents can check whether WhatsApp is connected, list chats, read a chat, search
-messages, find contacts, and send one text message or one file to one chat. Send the first
-message to someone new from your phone.
+messages, find contacts, and send one text message or one file to one chat. Only a
+conversation with full access can send a file from this computer, and never to your own
+number. Send the first message to someone new from your phone.
 
 Agents on another machine [linked](./remote-access.md#link-another-environment)
 to this one with full access can do the same with this WhatsApp, and so can the
