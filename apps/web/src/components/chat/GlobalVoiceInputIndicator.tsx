@@ -1,10 +1,17 @@
 import { useGT, useMessages } from "gt-react";
+// SCIENT-FORK:START — a recording held for a sign-in, and a Retry that went to the clipboard.
+import { useEffect, useRef } from "react";
+import { CopiedTranscriptPill } from "../../scient/voice/CopiedTranscriptPill";
+// SCIENT-FORK:END
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
   IDLE_VOICE_STATE,
+  // SCIENT-FORK:START
+  releaseVoiceInputSignInHolds,
+  // SCIENT-FORK:END
   useRetainedVoiceInputSession,
   useVoiceInputSessionSnapshot,
   useVoiceOwnerPresented,
@@ -25,13 +32,33 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const gt = useGT();
   const m = useMessages();
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
-  const { state, target } = useVoiceInputSessionSnapshot(session);
+  // SCIENT-FORK:START
+  const { state, target, scientCopy } = useVoiceInputSessionSnapshot(session);
+  // SCIENT-FORK:END
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   // The draft's own composer shows this note while it is on screen; off screen it shows here.
   const heardNothing = useQuietNoSpeech(
     hidden || presented || !session ? IDLE_VOICE_STATE : state,
     () => session?.cancel(),
   );
+  // SCIENT-FORK:START — back from Settings, a recording held for its sign-in is the person's again.
+  // The window's own indicator is hidden while Settings is open; the one inside Settings never is.
+  const wasHidden = useRef(hidden);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the sign-in hold once Settings closes over the window
+  useEffect(() => {
+    if (wasHidden.current && !hidden) releaseVoiceInputSignInHolds();
+    wasHidden.current = hidden;
+  }, [hidden]);
+  if (!hidden && session && scientCopy) {
+    return (
+      <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
+        <div className="pointer-events-auto [-webkit-app-region:no-drag]">
+          <CopiedTranscriptPill session={session} copied={scientCopy.copied} />
+        </div>
+      </div>
+    );
+  }
+  // SCIENT-FORK:END
   if (hidden || !session || !target || state.phase === "idle" || presented) return null;
   const recording = state.phase === "recording";
   const threadLabel = target.label ?? gt`Untitled thread`;
@@ -100,7 +127,9 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             }
             errorCode={state.errorCode}
             onRetry={() => void session.start(target)}
-            onDismiss={() => session.cancel()}
+            // SCIENT-FORK:START — the person's own ×, even while Sign in holds the recording.
+            onDismiss={() => session.scientDismiss()}
+            // SCIENT-FORK:END
           />
         ) : recording ? (
           <SharedTooltipTrigger

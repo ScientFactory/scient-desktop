@@ -1,0 +1,472 @@
+import type { PreparedVoiceTranscription } from "@t3tools/client-runtime/voice-input";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  type IssueRef,
+  MessageId,
+  ProjectId,
+  type PullRequestDetailView,
+  type ServerProvider,
+  ProviderInstanceId,
+  SourceControlProviderKind,
+  ThreadId,
+} from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { useRouterState } from "@tanstack/react-router";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import { createRef, useState, type ReactNode } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { act, render } from "../../../test/render";
+import { AppRouteModal } from "../../components/AppRouteModal";
+import {
+  ComposerPromptEditorTiptap,
+  type ComposerPromptEditorHandle,
+} from "../../components/ComposerPromptEditorTiptap";
+import { HiddenThreadContext } from "../../components/chat/backgroundThread";
+import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInputIndicator";
+import { IssueCommentComposer } from "../../components/issue/IssueCommentComposer";
+import { PullRequestComposer } from "../../components/pullRequest/PullRequestComposer";
+import { findAssistantCitationSourceAnchor } from "../../lib/assistantTextSelection";
+import { chooseAudioDestination } from "../../speech/voiceConsent";
+
+const PRIMARY = EnvironmentId.make("primary-env");
+
+const mocks = vi.hoisted(() => ({
+  /** The ChatGPT recording, which a test feeds audio. */
+  streaming: null as { readonly feed: (pcm: Float32Array) => void } | null,
+  /** The connection each dictated piece was sent to. */
+  dictated: [] as unknown[],
+  providers: new Map<string, unknown[]>() as ReadonlyMap<string, unknown[]>,
+  providerListeners: new Set<() => void>(),
+}));
+
+// The ChatGPT recording, without a real microphone.
+vi.mock("../../speech/browserPcmCapture", () => ({
+  createBrowserPcmCapture: (
+    _input: unknown,
+    prepare: (
+      options: { readonly signal: AbortSignal },
+      canStream: () => boolean,
+      recording: Promise<void>,
+    ) => Promise<
+      PreparedVoiceTranscription & {
+        readonly streaming?: { readonly feed: (pcm: Float32Array) => void };
+      }
+    >,
+  ) => ({
+    recorder: {
+      uri: null,
+      prepareToRecordAsync: async () => {},
+      record: () => {},
+      stop: async () => {},
+    },
+    cancelRecording: () => {},
+    deleteRecording: () => {},
+    transcriber: {
+      prepare: async (options: { readonly signal: AbortSignal }) => {
+        const prepared = await prepare(options, () => true, Promise.resolve());
+        mocks.streaming = prepared.streaming ?? null;
+        return prepared;
+      },
+    },
+  }),
+}));
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  runAtomCommand: async (_registry: unknown, _command: unknown, target: { input?: unknown }) => {
+    const selection = (target.input as { readonly selection?: unknown } | undefined)?.selection;
+    if (selection !== undefined) {
+      mocks.dictated.push(selection);
+      return AsyncResult.success({ text: "dictated" });
+    }
+    return AsyncResult.success([]);
+  },
+}));
+vi.mock("./microphoneAccess", () => ({
+  requestDesktopMicrophonePermission: async () => ({ granted: true, canAskAgain: true }),
+}));
+vi.mock("./dictationSession", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./dictationSession")>()),
+  readDictationVocabulary: async () => ({
+    applySpelling: (text: string) => text,
+    speechHints: [],
+    hints: [],
+  }),
+  DictationAnalytics: class {
+    begin() {}
+    observe() {}
+    corrected() {}
+    draftCommitted() {}
+    keptReport() {
+      return () => {};
+    }
+  },
+}));
+vi.mock("../../state/session", async (importOriginal) => {
+  const prepared = new Map<string, unknown>();
+  return {
+    ...(await importOriginal<typeof import("../../state/session")>()),
+    useEnvironmentScope: () => true,
+    usePreparedConnection: (environmentId: string | null) => {
+      if (!environmentId) return Option.none();
+      if (!prepared.has(environmentId))
+        prepared.set(environmentId, { environmentId, label: environmentId });
+      return Option.some(prepared.get(environmentId));
+    },
+  };
+});
+// This computer runs the primary environment, which dictates through ChatGPT.
+vi.mock("../../state/environments", async (importOriginal) => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    mocks.providerListeners.add(listener);
+    return () => mocks.providerListeners.delete(listener);
+  };
+  return {
+    ...(await importOriginal<typeof import("../../state/environments")>()),
+    usePrimaryEnvironmentId: () => "primary-env",
+    useEnvironmentProviders: () => useSyncExternalStore(subscribe, () => mocks.providers),
+    readEnvironmentProviders: (environmentId: string) => mocks.providers.get(environmentId),
+    useEnvironment: (environmentId: string | null) =>
+      environmentId === "primary-env"
+        ? {
+            environmentId,
+            serverConfig: {
+              environment: {
+                capabilities: {
+                  voiceTranscription: true,
+                  cloudVoiceTranscription: false,
+                  catalogDictation: {},
+                },
+              },
+            },
+          }
+        : null,
+  };
+});
+vi.mock("../../state/clientHostEnvironment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/clientHostEnvironment")>()),
+  useIsClientHostEnvironment: (environmentId: string | null) => environmentId === "primary-env",
+}));
+vi.mock("../../hooks/useSettings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../hooks/useSettings")>()),
+  getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
+  isClientSettingsHydrated: () => true,
+  useClientSettingsHydrated: () => true,
+  useClientSettings: (selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown) =>
+    selector ? selector(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS,
+}));
+vi.mock("../../components/sidebar/mainAppLocation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../components/sidebar/mainAppLocation")>()),
+  useCloseAppModal: () => () => Promise.resolve(),
+}));
+
+/**
+ * Lays the editor out as the chat layout does. Settings is a modal route: while it is open the
+ * thread behind it is hidden, a page with no thread is not rendered, and the window's indicator
+ * gives way to the one Settings shows.
+ */
+function ChatLayout({ children }: { children: (settingsOpen: boolean) => ReactNode }) {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const settingsOpen = pathname.startsWith("/settings");
+  return (
+    <>
+      <HiddenThreadContext value={settingsOpen}>{children(settingsOpen)}</HiddenThreadContext>
+      <GlobalVoiceInputIndicator hidden={settingsOpen} />
+      {settingsOpen ? (
+        <AppRouteModal label="Settings">
+          <p>Providers</p>
+        </AppRouteModal>
+      ) : null}
+    </>
+  );
+}
+
+function codex(auth: ServerProvider["auth"]["status"]): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: "codex",
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: auth === "authenticated" ? { status: auth, type: "chatgpt" } : { status: auth },
+    checkedAt: "2026-12-18T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  } as unknown as ServerProvider;
+}
+
+function setProviders(providers: readonly ServerProvider[]) {
+  mocks.providers = new Map([["primary-env", [...providers]]]);
+  for (const listener of mocks.providerListeners) listener();
+}
+
+/** ChatGPT is chosen; its sign-in is still being checked when the person starts dictating. */
+function chooseChatGpt() {
+  mocks.streaming = null;
+  mocks.dictated = [];
+  setProviders([codex("unknown")]);
+  chooseAudioDestination({ kind: "chatgpt", environmentId: PRIMARY });
+}
+
+/** Dictates in the editor on screen, and the ChatGPT sign-in turns out signed out at stop. */
+async function dictateSignedOut() {
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await vi.waitFor(() => expect(mocks.streaming).not.toBeNull());
+  mocks.streaming?.feed(new Float32Array(16_000).fill(0.1));
+  await act(() => setProviders([codex("unauthenticated")]));
+  await page.getByRole("button", { name: "Stop voice input" }).click();
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+}
+
+/** Presses the failure's Sign in, which opens Settings › Providers over the window. */
+async function signIn(router: { state: { location: { pathname: string } } } | undefined) {
+  await page.getByRole("button", { name: "Sign in to ChatGPT" }).click();
+  await vi.waitFor(() => expect(router?.state.location.pathname).toBe("/settings/providers"));
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+}
+
+/**
+ * Presses a control inside Settings. Tests load no app styles, so Base UI's inert layer, which
+ * the modal's own layer covers in the app, would take a pointer press.
+ */
+async function pressInSettings(name: string) {
+  const control = page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name });
+  await expect.element(control).toBeVisible();
+  const element = control.element();
+  if (!(element instanceof HTMLElement)) throw new Error(`${name} is not a button`);
+  await act(() => element.click());
+}
+
+const citation = {
+  version: 1 as const,
+  environmentId: PRIMARY,
+  threadId: ThreadId.make("thread"),
+  messageId: MessageId.make("source"),
+  text: "hello",
+  start: 0,
+  end: 5,
+  prefix: "",
+  suffix: "",
+};
+
+/** A chat composer that quotes an assistant message, which opens its comment editor. */
+function CitingComposer({
+  editorRef,
+}: {
+  editorRef: React.RefObject<ComposerPromptEditorHandle | null>;
+}) {
+  const [prompt, setPrompt] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const cite = () => {
+    const value = `${serializeAssistantCitation(citation)} `;
+    const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
+    if (!sourceAnchor) throw new Error("Citation source did not resolve");
+    editorRef.current?.requestCitationComment({
+      previousValue: prompt,
+      value,
+      citationStart: 0,
+      sourceAnchor,
+      insertedSpaces: { before: false, after: true },
+    });
+    setPrompt(value);
+    setCursor(value.length);
+  };
+  return (
+    <>
+      <div data-assistant-citation-viewport="">
+        <p
+          data-assistant-citation-source={citation.messageId}
+          data-assistant-citation-environment={citation.environmentId}
+          data-assistant-citation-thread={citation.threadId}
+        >
+          hello world
+        </p>
+      </div>
+      <button type="button" onClick={cite}>
+        Cite
+      </button>
+      <ComposerPromptEditorTiptap
+        editorRef={editorRef}
+        value={prompt}
+        cursor={cursor}
+        contextRecords={new Map()}
+        skills={[]}
+        disabled={false}
+        placeholder=""
+        onChange={(next, nextCursor) => {
+          setPrompt(next);
+          setCursor(nextCursor);
+        }}
+        onPaste={() => {}}
+      />
+    </>
+  );
+}
+
+it("keeps a quote comment's recording when Settings hides its thread and closes the comment, then copies its Retry", async () => {
+  chooseChatGpt();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  await using screen = await render(
+    <ChatLayout>{() => <CitingComposer editorRef={editorRef} />}</ChatLayout>,
+  );
+  await page.getByRole("button", { name: "Cite" }).click();
+  await expect.element(page.getByLabelText("Comment on selected text")).toBeVisible();
+  await dictateSignedOut();
+
+  await signIn(screen.router);
+  // The thread went to the background, which saved and closed the comment editor.
+  await expect.element(page.getByLabelText("Comment on selected text")).not.toBeInTheDocument();
+  // Settings shows the kept recording at the top.
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+
+  await act(() => setProviders([codex("authenticated")]));
+  await pressInSettings("Retry transcription");
+
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("dictated"));
+  await expect.element(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
+  await expect
+    .element(page.getByText("This draft is no longer available."))
+    .not.toBeInTheDocument();
+  writeText.mockRestore();
+});
+
+const pullRequest = {
+  provider: SourceControlProviderKind.make("github"),
+  projectId: ProjectId.make("project"),
+  projectTitle: "Project",
+  workspaceRoot: "/workspace",
+  repository: "owner/repo",
+  number: 1,
+  title: "Test pull request",
+  body: "",
+  url: "https://github.com/owner/repo/pull/1",
+  author: { login: "author", name: null, avatarUrl: null },
+  viewer: "reader",
+  state: "open",
+  isDraft: false,
+  mergeability: "mergeable",
+  additions: 1,
+  deletions: 0,
+  changedFiles: 1,
+  headBranch: "feature",
+  baseBranch: "main",
+  createdAt: "2026-09-01T00:00:00Z",
+  updatedAt: "2026-09-01T00:00:00Z",
+  mergedAt: null,
+  closedAt: null,
+  reviewers: [],
+  labels: [],
+  checks: [],
+  comments: [],
+  commentCount: 0,
+  commentsTruncated: false,
+  reviewThreads: [],
+  commits: [],
+  mergeCapabilities: { merge: false, squash: false, rebase: false },
+  capabilities: {
+    diff: true,
+    comment: true,
+    search: true,
+    actions: [],
+    mergeMethods: [],
+    review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+    reviewers: { request: false, listCandidates: false },
+    edit: { changeRequest: false, comment: false },
+  },
+  viewerPermissions: {
+    actions: [],
+    comment: true,
+    resolve: false,
+    verdicts: [],
+    requestReviewers: false,
+  },
+} as unknown as PullRequestDetailView;
+
+it("keeps a pull request comment's recording when Settings closes its composer popup, and retries it there", async () => {
+  chooseChatGpt();
+  await using screen = await render(
+    <ChatLayout>
+      {() => (
+        <PullRequestComposer
+          environmentId={PRIMARY}
+          reference={pullRequest}
+          detail={pullRequest}
+          shownHeadSha={undefined}
+          actionPending={false}
+          onCommentAction={async () => ({ commentPosted: false })}
+          onCommented={() => {}}
+          onReviewSubmitted={() => {}}
+        />
+      )}
+    </ChatLayout>,
+  );
+  const composer = page.getByRole("button", { name: "Comment on pull request" });
+  await composer.click();
+  await dictateSignedOut();
+
+  await signIn(screen.router);
+  // Settings closed every open popup, the comment composer among them.
+  const comment = page.getByLabelText("Comment on this pull request");
+  await expect.element(comment).toBeInTheDocument();
+  await expect.element(comment).not.toBeVisible();
+
+  await act(() => setProviders([codex("authenticated")]));
+  await act(() => screen.router?.navigate({ to: "/" }));
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+  await composer.click();
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+  await page.getByRole("button", { name: "Retry transcription" }).first().click();
+
+  await expect.element(comment).toHaveValue("dictated");
+  expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
+});
+
+const issue: IssueRef = {
+  projectId: ProjectId.make("project"),
+  tracker: "github" as IssueRef["tracker"],
+  scope: "owner/repo",
+  key: "1",
+};
+
+it("keeps an issue comment's recording when Settings replaces the Issues page, then copies its Retry", async () => {
+  chooseChatGpt();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await using screen = await render(
+    <ChatLayout>
+      {(settingsOpen) =>
+        // With no thread shown, Settings takes the page's place.
+        settingsOpen ? null : (
+          <IssueCommentComposer
+            environmentId={PRIMARY}
+            reference={issue}
+            issueUrl="https://github.com/owner/repo/issues/1"
+            blocked={null}
+            audiences={false}
+          />
+        )
+      }
+    </ChatLayout>,
+  );
+  await dictateSignedOut();
+
+  await signIn(screen.router);
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+
+  await act(() => setProviders([codex("authenticated")]));
+  await pressInSettings("Retry transcription");
+
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("dictated"));
+  await expect.element(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  await expect
+    .element(page.getByText("This draft is no longer available."))
+    .not.toBeInTheDocument();
+  writeText.mockRestore();
+});

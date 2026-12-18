@@ -38,6 +38,7 @@ import {
   type ScientCleanup,
 } from "../scient/voice/dictationSession";
 import { settleDictationRecovery } from "../scient/voice/dictationRecovery";
+import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { requestDesktopMicrophonePermission } from "../scient/voice/microphoneAccess";
 import { createScientDictationPlatform } from "../scient/voice/scientDictationPlatform";
 // SCIENT-FORK:END
@@ -117,6 +118,10 @@ export type VoiceInputSessionSnapshot = {
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
   readonly sendPending: boolean;
+  // SCIENT-FORK:START
+  /** The text of a Retry whose editor had gone, put on the clipboard instead. */
+  readonly scientCopy?: { readonly text: string; readonly copied: boolean } | null;
+  // SCIENT-FORK:END
 };
 
 export type VoiceInputSessionActivity = {
@@ -188,6 +193,8 @@ export class VoiceInputSession {
   private readonly scientPlatform: ReturnType<typeof createScientDictationPlatform> | null;
   /** What the last press was for, read at once: its recording never looks at the editor again. */
   private pressedScient: ScientDictationContext | null = null;
+  /** Sign in opened Settings, which can close the editor; until it closes, nothing releases this recording. */
+  private signInHold = false;
   // SCIENT-FORK:END
 
   constructor(key: SessionKey) {
@@ -437,6 +444,7 @@ export class VoiceInputSession {
         )
           state = { ...state, errorAction: "settings" };
         if (!this.target?.attachRecording) this.analytics.observe(state);
+        if (state.phase !== "error") this.signInHold = false;
         // SCIENT-FORK:END
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
@@ -501,6 +509,16 @@ export class VoiceInputSession {
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
   ): Promise<void> {
     if (this.disposed) return Promise.resolve();
+    // SCIENT-FORK:START — a Retry for a draft no editor shows any more lands on the clipboard.
+    if (
+      this.controller.currentState.phase === "error" &&
+      this.target?.ownerKey === target.ownerKey &&
+      this.scientPlatform?.recovery() &&
+      target.readDraft() === null
+    )
+      target = this.clipboardTarget(target);
+    if (this.snapshot.scientCopy) this.publish({ ...this.snapshot, scientCopy: null });
+    // SCIENT-FORK:END
     const busyElsewhere =
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
@@ -550,6 +568,9 @@ export class VoiceInputSession {
   }
 
   cancel(): void {
+    // SCIENT-FORK:START
+    if (this.signInHold) return;
+    // SCIENT-FORK:END
     this.pendingSubmission = null;
     // SCIENT-FORK:START
     this.retireUnclaimedRetry();
@@ -568,6 +589,9 @@ export class VoiceInputSession {
   ownerChanged(ownerKey: string): void {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
+    // SCIENT-FORK:START
+    if (this.signInHold) return;
+    // SCIENT-FORK:END
     this.pendingSubmission = null;
     // SCIENT-FORK:START
     this.retireUnclaimedRetry();
@@ -590,6 +614,60 @@ export class VoiceInputSession {
   /** Whether a recording kept for a ChatGPT sign-in still cannot use its connection with these providers. */
   scientSignInPending(providers: readonly ServerProvider[] | undefined): boolean {
     return this.scientPlatform?.signInPending(providers) ?? false;
+  }
+
+  /** Holds a recording kept for a ChatGPT sign-in while Settings is open for it. */
+  holdForSignIn(): void {
+    if (this.controller.currentState.phase === "error" && this.scientPlatform?.signInNeeded())
+      this.signInHold = true;
+  }
+
+  releaseSignInHold(): void {
+    this.signInHold = false;
+  }
+
+  /** The top pill's ×, which is the person's own choice even while Sign in holds the recording. */
+  scientDismiss(): void {
+    this.signInHold = false;
+    this.cancel();
+  }
+
+  /** Copies a Retry's text again, from a click, after the copy made when it landed failed. */
+  copyTranscriptAgain(): void {
+    const copy = this.snapshot.scientCopy;
+    if (copy) this.copyTranscript(copy.text);
+  }
+
+  dismissCopiedTranscript(): void {
+    if (this.snapshot.scientCopy) this.publish({ ...this.snapshot, scientCopy: null });
+  }
+
+  /** Stands in for a draft no editor shows: it reads empty and puts the text on the clipboard. */
+  private clipboardTarget(pressed: VoiceInputTarget): VoiceInputTarget {
+    const empty = { text: "", selection: { start: 0, end: 0 } };
+    return {
+      ownerKey: pressed.ownerKey,
+      label: pressed.label,
+      persistent: true,
+      open: pressed.open,
+      readContext: pressed.readContext,
+      readDraft: () => empty,
+      commitDraft: (text) => this.copyTranscript(text),
+      accepts: () => true,
+    };
+  }
+
+  /** Until the clipboard takes the text, the indicator holds it with a Copy button. */
+  private copyTranscript(text: string): void {
+    const pending = { text, copied: false };
+    this.publish({ ...this.snapshot, scientCopy: pending });
+    void writeTextToClipboard(text).then(
+      (copied) => {
+        if (copied && this.snapshot.scientCopy === pending)
+          this.publish({ ...this.snapshot, scientCopy: { text, copied: true } });
+      },
+      () => undefined,
+    );
   }
 
   /**
@@ -847,6 +925,22 @@ export function backgroundVoiceInput() {
   return null;
 }
 
+// SCIENT-FORK:START
+/**
+ * Sign in opens Settings, which can close the editor behind it: a comment popup, a page, a
+ * citation in a thread moved to the background. Until Settings closes, nothing those editors do
+ * releases a recording kept for that sign-in.
+ */
+export function holdVoiceInputForSignIn(): void {
+  for (const session of sessions.keys()) session.holdForSignIn();
+}
+
+/** Back from Settings, a held recording is the person's again to retry or dismiss. */
+export function releaseVoiceInputSignInHolds(): void {
+  for (const session of sessions.keys()) session.releaseSignInHold();
+}
+
+// SCIENT-FORK:END
 export function hasPresentedActiveVoiceInput(): boolean {
   for (const session of sessions.keys()) {
     if (

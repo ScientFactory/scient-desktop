@@ -22,6 +22,7 @@ import { useProject } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import { previewBridge } from "./previewBridge";
 // SCIENT-FORK:START — a recording kept until its ChatGPT connection is signed in.
+import { holdVoiceInputForSignIn } from "~/speech/voiceInputSession";
 function keptForSignIn(state: ReturnType<typeof useEnvironmentSpeechInput>["state"]): boolean {
   return state.errorCode === "transcription-failed" && state.errorAction === "settings";
 }
@@ -174,6 +175,7 @@ export function PreviewAnnotationSpeech({
             case "settings":
               // SCIENT-FORK:START — signing in keeps the recording for Retry.
               if (keptForSignIn(value.state)) {
+                holdVoiceInputForSignIn();
                 void navigate({ to: "/settings/providers" });
                 break;
               }
