@@ -298,7 +298,7 @@ async function extractSource(source: VerifiedSource, workspace: string): Promise
   const archive = NodePath.join(workspace, source.fileName);
   await downloadVerified(source, archive);
   await run("tar", ["-xzf", archive, "-C", workspace]);
-  return NodePath.join(workspace, `${source.fileName.replace(/\.tar\.gz$/u, "")}`);
+  return NodePath.join(workspace, source.fileName.replace(/\.tar\.gz$/u, ""));
 }
 
 async function locateBuiltExecutable(buildDirectory: string, platform: SyncTexRuntimePlatform) {

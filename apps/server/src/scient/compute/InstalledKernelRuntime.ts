@@ -236,6 +236,7 @@ function kernelProblem(base: DiscoveryContext, spec: InstalledKernelSpec | undef
  * kernel provides: there is no variables or table inspection for a language Scient does not know.
  */
 export const makeInstalledKernelBinding = Effect.fn("InstalledKernelRuntime.makeBinding")(
+  // oxlint-disable-next-line eslint/require-yield -- builds the binding synchronously; its methods are the effects, and Effect.fn traces the construction
   function* (
     language: {
       readonly languageId: ComputeLanguageId;

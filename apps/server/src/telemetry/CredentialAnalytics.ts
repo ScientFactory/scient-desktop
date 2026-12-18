@@ -514,6 +514,7 @@ export const layer = Layer.effect(
           return undefined;
         });
       }),
+      // oxlint-disable-next-line eslint/require-yield -- reads the in-memory ledger; Effect.fn keeps the same traced shape as the methods around it
       known: Effect.fn("CredentialAnalytics.known")(function* (credential) {
         return available && ledger.known(credential);
       }),

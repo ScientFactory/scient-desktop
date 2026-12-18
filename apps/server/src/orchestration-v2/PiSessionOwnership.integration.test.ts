@@ -157,7 +157,7 @@ const withNativePi = <A, E, R>(
     requests: Effect.Effect<ReadonlyArray<{ type: string; pid: number }>>;
     processes: ReadonlyArray<number>;
   }) => Effect.Effect<A, E, R>,
-  hold: "publication" | "scope-failure" | undefined = undefined,
+  hold?: "publication" | "scope-failure",
 ) =>
   Effect.scoped(
     Effect.gen(function* () {

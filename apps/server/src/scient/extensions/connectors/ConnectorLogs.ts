@@ -22,6 +22,7 @@ const tailOf = (text: string) => {
   return newline === -1 || newline > 1024 ? cut : cut.slice(newline + 1);
 };
 
+// oxlint-disable-next-line eslint/require-yield -- builds Promise-backed log tails synchronously; Effect.fn traces the construction
 export const makeConnectorLogs = Effect.fn("ConnectorLogs.make")(function* (stateDir: string) {
   const root = NodePath.join(stateDir, FOLDER);
   /** Tails in memory, loaded from disk once; only those not kept on disk are `ephemeral`. */

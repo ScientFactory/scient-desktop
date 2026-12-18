@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- A measurement script that builds real project and library folders.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A measurement script that builds real project and library folders and prints its timings.
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- It times the move with the wall clock.
 /**
  * Times the one-time move of a large v1 project into the library: the whole move, and the longest

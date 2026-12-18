@@ -120,7 +120,7 @@ function setRuntimeCandidates(candidates = [runtime("managed")], language = PYTH
 async function render(
   _fixture: _Fixture,
   candidates = [runtime("managed")],
-  contextId: ComputeContextId | undefined = undefined,
+  contextId?: ComputeContextId,
   language = PYTHON_COMPUTE_SOURCE,
 ) {
   setRuntimeCandidates(candidates, language);

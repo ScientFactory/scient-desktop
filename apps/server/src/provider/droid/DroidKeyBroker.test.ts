@@ -685,7 +685,7 @@ describe("Droid key broker", () => {
         startUpstream((_request, response) => {
           response.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
           // Two-byte characters in odd-sized writes: writes and the bound split them.
-          const text = Buffer.from(`${"é".repeat(60_000)}`);
+          const text = Buffer.from("é".repeat(60_000));
           for (let offset = 0; offset < text.length; offset += 4_099)
             response.write(text.subarray(offset, offset + 4_099));
           response.end();

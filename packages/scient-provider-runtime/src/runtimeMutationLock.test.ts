@@ -315,7 +315,7 @@ describe("managed runtime mutation lock ownership", () => {
         );
         // One step runs at a time, chosen only once every contender waits on its next
         // step or is done, so disk timing never decides the order.
-        // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- The contenders' callbacks change finished while this scheduler awaits them.
+        // The contenders' callbacks change finished while this scheduler awaits them.
         while (finished < 3) {
           const parked = changed.promise;
           if (ready.length > 0 && ready.length + finished === 3)
