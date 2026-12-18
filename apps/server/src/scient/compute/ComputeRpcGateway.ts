@@ -419,6 +419,7 @@ export function makeComputeRpcGateway(input: {
       projectId: project.projectId,
       sessionId: request.sessionId,
       distribution: request.distribution,
+      ...(request.into === undefined ? {} : { into: request.into }),
     });
   });
 

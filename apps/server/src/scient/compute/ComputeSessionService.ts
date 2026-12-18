@@ -82,6 +82,8 @@ import {
   COMPUTE_ADDED_LOCATION,
   COMPUTE_LANGUAGE_CATALOG,
   type ComputeFoundTool,
+  type ComputePythonPackageAddition,
+  type ComputePythonPackageDestination,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -523,12 +525,13 @@ export class ComputeSessionService extends Context.Service<
     readonly cancelManagedRuntime: (
       languageId: ComputeLanguageId,
     ) => Effect.Effect<ComputeManagedRuntimeStatus, ComputeOperationError>;
-    /** Adds a package beside the Python a live session runs, for its next run. */
+    /** Adds a package for the Python a session runs (or ran), for its next run. */
     readonly addPythonLibrary: (input: {
       readonly projectId: ComputeProjectId;
       readonly sessionId: ComputeSessionId;
       readonly distribution: string;
-    }) => Effect.Effect<void, ComputeOperationError>;
+      readonly into?: ComputePythonPackageDestination;
+    }) => Effect.Effect<ComputePythonPackageAddition, ComputeOperationError>;
     readonly startSession: (
       input: ComputeStartSessionInput,
     ) => Effect.Effect<ComputeSessionRecord, ComputeOperationError>;
@@ -1035,32 +1038,62 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** The session's Python and the folders its kernel was launched with, never the caller's. */
+  /**
+   * Adds a package for the Python a session runs, taken from the server's own record, never the
+   * caller's. A live session's kernel names the folders it reads; a session that has ended (a
+   * fresh file run, an idle one Scient stopped) still names its Python, whose next session finds
+   * the package. Only a session that has not yet chosen its Python has nothing to add to.
+   */
   const addPythonLibrary = Effect.fn("ComputeSessionService.addPythonLibrary")(function* (input: {
     readonly projectId: ComputeProjectId;
     readonly sessionId: ComputeSessionId;
     readonly distribution: string;
+    readonly into?: ComputePythonPackageDestination;
   }) {
+    yield* ensureProjectRecovered("manage", input.projectId);
     const live = (yield* Ref.get(sessionsRef)).get(sessionKey(input.projectId, input.sessionId));
     // A session being stopped stays listed until its cleanup ends, so read its state under the
     // same lock Stop takes; an add admitted before Stop may finish on its own.
-    const ready =
-      live !== undefined &&
-      (yield* live.mutation.withPermits(1)(Ref.get(live.recordRef))).status === "ready";
-    if (!ready)
-      return yield* computeError("manage", "session-not-running", "This session is not running.");
-    const target = live.pythonPackages;
+    const record =
+      live !== undefined
+        ? yield* live.mutation.withPermits(1)(Ref.get(live.recordRef))
+        : yield* loadStoredSession("manage", input.projectId, input.sessionId);
+    if (record === null)
+      return yield* computeError("manage", "session-not-found", "There is no such session.");
+    if (record.languageId !== "python")
+      return yield* computeError("manage", "capability-missing", "This session is not Python.");
+    const launched =
+      live !== undefined && record.status === "ready" ? live.pythonPackages : undefined;
+    const executable = launched?.executable ?? record.runtime?.executable;
+    if (executable === undefined)
+      return yield* computeError(
+        "manage",
+        "session-not-running",
+        record.status === "starting"
+          ? "This session has not chosen its Python yet. Try again once it is ready."
+          : "This session never chose a Python, so there is nothing to add the package to.",
+      );
     const libraries = bindings.find(
-      (candidate) => candidate.adapter.languageId === live.adapter.languageId,
+      (candidate) => candidate.adapter.languageId === record.languageId,
     )?.libraries;
-    if (libraries === undefined || target === undefined)
+    if (libraries === undefined)
       return yield* computeError(
         "manage",
         "capability-missing",
-        "Scient cannot add packages to this session.",
+        "Scient cannot add packages on this computer: its package installer is unavailable.",
       );
-    yield* libraries
-      .install({ ...target, distribution: input.distribution })
+    return yield* libraries
+      .add({
+        executable,
+        projectRoot: live?.workingDirectory ?? record.workingDirectory,
+        distribution: input.distribution,
+        into: input.into ?? "scient",
+        ...(launched === undefined
+          ? {}
+          : {
+              launched: { folder: launched.folder, privateFolder: launched.privateFolder },
+            }),
+      })
       .pipe(
         Effect.mapError((cause) =>
           computeError("manage", "operation-failed", shortText(cause.message), cause),
