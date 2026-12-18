@@ -347,3 +347,146 @@ describe("WorkspaceFileSessionRegistry durable leases", () => {
     });
   });
 });
+
+describe("WorkspaceFileSessionRegistry regained write access (T3 #56115)", () => {
+  /** A host that drops its connection, and the subscription the session holds on it. */
+  function host() {
+    let connected = false;
+    const listeners = new Set<() => void>();
+    const requests: Array<[string, string | undefined, string]> = [];
+    let disk = { source: "A", revision: "rA" };
+    const persist = vi.fn(
+      async (source: string, expected: string | undefined, mutationId: string) => {
+        requests.push([source, expected, mutationId]);
+        if (!connected)
+          return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Not connected")));
+        if (expected !== disk.revision)
+          return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Revision changed")));
+        disk = { source, revision: `r${source}` };
+        return AsyncResult.success({ revision: disk.revision });
+      },
+    );
+    return {
+      requests,
+      persist,
+      get disk() {
+        return disk;
+      },
+      changeOutside: (source: string) => (disk = { source, revision: `r${source}` }),
+      subscribeWritable: (onWritable: () => void) => {
+        listeners.add(onWritable);
+        return () => listeners.delete(onWritable);
+      },
+      get listeners() {
+        return listeners.size;
+      },
+      reconnect: () => {
+        connected = true;
+        for (const listener of listeners) listener();
+      },
+    };
+  }
+  const classifyFailure = (cause: unknown) => {
+    const error = Cause.isCause(cause) ? Cause.squash(cause) : cause;
+    return error instanceof Error && error.message === "Revision changed"
+      ? "conflict"
+      : "transient";
+  };
+
+  it("sends the failed request again for a mounted file once the host can be written", async () => {
+    const remote = host();
+    const owner = registry();
+    const lease = owner.acquire(
+      options({
+        persist: remote.persist,
+        classifyFailure,
+        subscribeWritable: remote.subscribeWritable,
+      }),
+    );
+    await lease.ready();
+    lease.change("B");
+    await expect(lease.flush()).resolves.toBe(false);
+    remote.reconnect();
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(remote.disk).toEqual({ source: "B", revision: "rB" }));
+    expect(remote.requests).toHaveLength(2);
+    expect(remote.requests[1]).toEqual(remote.requests[0]);
+  });
+
+  it("leaves a conflict for the person to resolve instead of writing over the other change", async () => {
+    const remote = host();
+    const owner = registry();
+    const failures: unknown[] = [];
+    const lease = owner.acquire({
+      ...options({
+        persist: remote.persist,
+        classifyFailure,
+        subscribeWritable: remote.subscribeWritable,
+      }),
+      callbacks: { onFailure: (_contents, result) => failures.push(result.cause) },
+    });
+    await lease.ready();
+    lease.change("B");
+    await expect(lease.flush()).resolves.toBe(false);
+    remote.changeOutside("outside");
+    remote.reconnect();
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(failures).toHaveLength(2));
+    expect(remote.requests).toHaveLength(2);
+    expect(remote.requests[1]).toEqual(remote.requests[0]);
+    expect(remote.requests[1]?.[1]).toBe("rA");
+    expect(remote.disk.source).toBe("outside");
+    // The conflict stays put: a later reconnect, or a flush, does not write.
+    remote.reconnect();
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(lease.flush()).resolves.toBe(false);
+    expect(remote.requests).toHaveLength(2);
+  });
+
+  it("saves typing held back while the host could not be written once write access returns", async () => {
+    const remote = host();
+    remote.reconnect();
+    let canPersist = false;
+    const owner = registry();
+    const lease = owner.acquire(
+      options({
+        persist: remote.persist,
+        classifyFailure,
+        canPersist: () => canPersist,
+        subscribeWritable: remote.subscribeWritable,
+      }),
+    );
+    await lease.ready();
+    lease.change("B");
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(lease.flush()).resolves.toBe(false);
+    expect(remote.requests).toHaveLength(0);
+    canPersist = true;
+    remote.reconnect();
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(remote.disk).toEqual({ source: "B", revision: "rB" }));
+    expect(remote.requests).toEqual([["B", "rA", expect.any(String)]]);
+  });
+
+  it("finishes a closed file's failed save, then closes the session and its subscription", async () => {
+    const remote = host();
+    const owner = registry();
+    const lease = owner.acquire(
+      options({
+        persist: remote.persist,
+        classifyFailure,
+        subscribeWritable: remote.subscribeWritable,
+      }),
+    );
+    await lease.ready();
+    lease.change("B");
+    lease.release();
+    await vi.waitFor(() => expect(remote.requests).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(owner.entryCount).toBe(1);
+    remote.reconnect();
+    await vi.waitFor(() => expect(owner.entryCount).toBe(0));
+    expect(remote.disk).toEqual({ source: "B", revision: "rB" });
+    expect(remote.listeners).toBe(0);
+  });
+});

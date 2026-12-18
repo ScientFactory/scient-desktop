@@ -29,7 +29,7 @@ import type {
   MetadataFileRenameIntent,
   MarkdownDraftCheckpointStore,
 } from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
-import type { GenericFileRenameJournal } from "./useFileSaveCoordinator";
+import type { GenericFileRenameJournal } from "~/scient/files/useFileSaveCoordinator";
 import {
   documentCurrentMissingReview,
   documentPublicationOutcome,

@@ -92,9 +92,20 @@ offers and copies that could not be stored; see
 
 ## Plain text and code
 
-The Files panel uses `fileSaveCoordinator`. Several views of the same path
-share a save session. Each choice applies once, even if the view remounts.
+The Files panel saves through `apps/web/src/scient/files/`:
+`workspaceFileSaveCoordinator.ts`, `workspaceFileSessionRegistry.ts` and the
+`useFileSaveCoordinator` hook. Several views of the same path share a save
+session. Each choice applies once, even if the view remounts. T3's
+`components/files/fileSaveCoordinator.ts` and `fileSaveSessions.ts` stay as
+upstream ships them, unused, so T3's save fixes can be read and ported
+([upstream notes](../../UPSTREAM.md#files-panel-saves-and-t3s-save-mirror)).
 
+- A save that failed for a transient reason, such as a dropped connection,
+  goes again by itself once the host's write access settles again, as **Try
+  again** would: the same request, with its mutation ID and expected revision.
+  If the file changed meanwhile, the server refuses it and the conflict notice
+  shows; nothing is written over the other change. A closed file's session
+  finishes its save the same way. Other refusals still wait for a choice.
 - After a failed refresh, keep an unsaved draft and its editing base. A clean
   editor drops the previous contents so it cannot recreate a deleted file.
 - **Try again** can repeat a request whose reply was lost. Keep its mutation ID

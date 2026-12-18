@@ -269,11 +269,6 @@
       "purpose": "Keep the pull-request-only inherited right panel compatible with the additive Compute launcher."
     },
     {
-      "path": "apps/web/src/components/files/fileSaveCoordinator.ts",
-      "anchor": "confirmedFileRevision",
-      "purpose": "Preserve dirty buffers across conditional-write conflicts."
-    },
-    {
       "path": "apps/web/src/components/files/projectFilesQueryState.ts",
       "anchor": "revision",
       "purpose": "Carry authoritative file revisions through the shared file-query projection."
@@ -406,9 +401,14 @@
       "purpose": "Count Compute, data table and Run File actions as Scient feature use in analytics, with the language only."
     },
     {
-      "path": "apps/web/src/components/files/useFileSaveCoordinator.ts",
+      "path": "apps/web/src/scient/files/workspaceFileSaveCoordinator.ts",
+      "anchor": "confirmedFileRevision",
+      "purpose": "Preserve dirty buffers across conditional-write conflicts."
+    },
+    {
+      "path": "apps/web/src/scient/files/useFileSaveCoordinator.ts",
       "anchor": "expectedRevision",
-      "purpose": "Compose Scient's retained save hook (upstream removed it for fileSaveSessions) with Scient revision-checked writes and explicit conflict recovery."
+      "purpose": "Compose Scient's save hook (T3 replaced it with fileSaveSessions, kept as an unused mirror) with Scient revision-checked writes and explicit conflict recovery."
     },
     {
       "path": "apps/web/src/scient/files/useScientFileActions.tsx",

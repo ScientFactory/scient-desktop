@@ -9,6 +9,8 @@ import { EditStateManager, type Editor } from "@pierre/diffs/edit";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import {
+  AuthFilesystemWriteScope,
+  type AuthSessionState,
   ProjectReadFileError,
   ProjectWriteFileError,
   ThreadId,
@@ -32,6 +34,8 @@ import {
 } from "../../../test/fakeEnvironment";
 
 const runtime = vi.hoisted(() => ({
+  /** The environment's session state, which says when the host can be written again. */
+  sessionAtom: null as unknown,
   editor: null as Editor<"file", unknown, undefined> | null,
   write:
     vi.fn<
@@ -74,10 +78,17 @@ vi.mock(
     return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
   },
 );
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
-  readEnvironmentScope: (() => true) as never,
-}));
+vi.mock(import("~/state/session"), async (original) => {
+  const actual = await original();
+  const reactivity = await import("effect/reactivity");
+  const sessionAtom = reactivity.Atom.make(reactivity.AsyncResult.initial<AuthSessionState>());
+  runtime.sessionAtom = sessionAtom;
+  return {
+    ...actual,
+    environmentSession: { ...actual.environmentSession, sessionStateAtom: () => sessionAtom },
+    readEnvironmentScope: (() => true) as never,
+  };
+});
 const write = (request: { input: ProjectWriteFileInput }) => runtime.write(request);
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -94,7 +105,7 @@ import {
   clearWorkspaceFileSessionsForTests,
   useFileSaveCoordinator,
   workspaceFileSessionFlush,
-} from "./useFileSaveCoordinator";
+} from "~/scient/files/useFileSaveCoordinator";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useWorkspaceFileRefresh } from "~/scient/fileSurfaces/useWorkspaceFileRefresh";
 import { filesWithNoticeWithoutChoice } from "~/scient/fileSurfaces/fileNoticeWithoutChoice";
@@ -133,6 +144,15 @@ async function setup() {
   let disk: Disk = text("base");
   let readsFail = false;
   let writable = true;
+  let connected = true;
+  const sessionAtom = runtime.sessionAtom as Atom.Writable<
+    AsyncResult.AsyncResult<AuthSessionState>
+  >;
+  const session = {
+    authenticated: true,
+    permissions: [AuthFilesystemWriteScope],
+  } as unknown as AuthSessionState;
+  appAtomRegistry.set(sessionAtom, AsyncResult.success(session));
   let dropReply = false;
   let held: Array<() => void> | null = null;
   let failedReads = 0;
@@ -191,6 +211,11 @@ async function setup() {
       .mockReturnValue(Atom.make(AsyncResult.initial(false))),
   );
   runtime.write.mockImplementation(async ({ input }) => {
+    // A request sent while the connection is down never reaches the server.
+    if (!connected)
+      return AsyncResult.failure(
+        Cause.fail(new ConnectionTransientError({ reason: "transport", detail: "closed 1006" })),
+      );
     // A request already carried out answers as it did, as the server's mutation receipts do.
     const receipt = input.mutationId === undefined ? undefined : delivered.get(input.mutationId);
     if (receipt !== undefined)
@@ -427,6 +452,18 @@ async function setup() {
       return failedReads;
     },
     setWritable: (value: boolean) => (writable = value),
+    /** The socket drops: the session keeps its last grant while it waits, as the app's does. */
+    disconnect: () =>
+      act(() => {
+        connected = false;
+        appAtomRegistry.set(sessionAtom, AsyncResult.waiting(AsyncResult.success(session)));
+      }),
+    /** The socket is back, and the session settles on the same grant. */
+    reconnect: () =>
+      act(() => {
+        connected = true;
+        appAtomRegistry.set(sessionAtom, AsyncResult.success(session));
+      }),
     dropNextReply: () => (dropReply = true),
     get disk() {
       return disk;
@@ -868,5 +905,42 @@ describe("a reload after a save the server refused without writing (#1380)", () 
     expect(fixture.disk).toEqual(text("base"));
     expect(fixture.pending).toBe(false);
     expect(fixture.requests).toHaveLength(1);
+  });
+});
+
+describe("a save that failed while the connection was down (T3 #56115)", () => {
+  /** Types while disconnected; the save fails and its notice shows. */
+  async function failedWhileDisconnected() {
+    const fixture = await setup();
+    await fixture.disconnect();
+    await fixture.type(" mine");
+    await fixture.flush();
+    await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
+    expect(fixture.disk).toEqual(text("base"));
+    return fixture;
+  }
+
+  it("goes again by itself once the connection is back, with the same guarded request", async () => {
+    await using fixture = await failedWhileDisconnected();
+    const failed = fixture.requests.at(-1);
+    await fixture.reconnect();
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
+    await vi.waitFor(() => expect(fixture.pending).toBe(false));
+    expect(fixture.visible(failedSave)).toBe(false);
+    expect(fixture.requests).toEqual([failed, failed]);
+    expect(failed?.expectedRevision).toBe(revisionOf(text("base")));
+  });
+
+  it("shows the conflict instead when the file changed meanwhile, and writes nothing over it", async () => {
+    await using fixture = await failedWhileDisconnected();
+    // Changed elsewhere while this app could not hear about it.
+    await fixture.outside(text("outside"), false);
+    await fixture.reconnect();
+    await vi.waitFor(() => expect(fixture.visible(notice)).toBe(true));
+    await vi.waitFor(() => expect(fixture.enabled("Review changes")).toBe(true));
+    expect(fixture.disk).toEqual(text("outside"));
+    expect(fixture.pending).toBe(true);
+    expect(fixture.requests).toHaveLength(2);
+    expect(fixture.requests[1]?.expectedRevision).toBe(revisionOf(text("base")));
   });
 });

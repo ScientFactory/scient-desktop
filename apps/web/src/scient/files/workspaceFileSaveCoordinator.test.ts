@@ -10,19 +10,22 @@ import {
   type DocumentRenameIntent,
   type MarkdownDraftCheckpointStore,
 } from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
-import { FileSaveCoordinator, type FileSaveCoordinatorOptions } from "./fileSaveCoordinator";
+import {
+  WorkspaceFileSaveCoordinator,
+  type WorkspaceFileSaveCoordinatorOptions,
+} from "./workspaceFileSaveCoordinator";
 
 type Result = { readonly revision: string };
-const owners: FileSaveCoordinator<Result, Error>[] = [];
+const owners: WorkspaceFileSaveCoordinator<Result, Error>[] = [];
 const keys = new Set<string>();
 let sequence = 0;
 function open(
-  options: Partial<FileSaveCoordinatorOptions<Result, Error>> &
-    Pick<FileSaveCoordinatorOptions<Result, Error>, "persist">,
+  options: Partial<WorkspaceFileSaveCoordinatorOptions<Result, Error>> &
+    Pick<WorkspaceFileSaveCoordinatorOptions<Result, Error>, "persist">,
 ) {
   const key = options.journal?.key ?? `generic-save-${++sequence}`;
   keys.add(key);
-  const owner = new FileSaveCoordinator<Result, Error>({
+  const owner = new WorkspaceFileSaveCoordinator<Result, Error>({
     debounceMs: 500,
     initialSource: "A",
     initialRevision: "rA",
@@ -180,8 +183,8 @@ describe("durable generic file publication", () => {
           return indexedDbMarkdownDrafts.replace(key, token, next);
         },
       };
-      const persist = vi.fn<FileSaveCoordinatorOptions<Result, Error>["persist"]>(async () =>
-        AsyncResult.success({ revision: "rB" }),
+      const persist = vi.fn<WorkspaceFileSaveCoordinatorOptions<Result, Error>["persist"]>(
+        async () => AsyncResult.success({ revision: "rB" }),
       );
       const offered = vi.fn<(accepted: boolean) => void>();
       const owner = open({
@@ -846,7 +849,7 @@ describe("durable generic file publication", () => {
       const destinationKey = projectFileOperationKey(destination);
       keys.add(destinationKey);
       let typeDuringDestination = true;
-      let owner!: FileSaveCoordinator<Result, Error>;
+      let owner!: WorkspaceFileSaveCoordinator<Result, Error>;
       const store: MarkdownDraftCheckpointStore = {
         read: indexedDbMarkdownDrafts.read,
         replace: async (rowKey, token, next) => {

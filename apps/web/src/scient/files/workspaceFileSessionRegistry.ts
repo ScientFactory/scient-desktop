@@ -8,10 +8,10 @@ import type {
 import type { MarkdownPersistenceTarget } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 
 import {
-  FileSaveCoordinator,
+  WorkspaceFileSaveCoordinator,
   type FileSaveResolutionAction,
-  type FileSaveCoordinatorOptions,
-} from "./fileSaveCoordinator";
+  type WorkspaceFileSaveCoordinatorOptions,
+} from "./workspaceFileSaveCoordinator";
 
 type AtomCommandFailure<A, E> = Extract<AtomCommandResult<A, E>, { readonly _tag: "Failure" }>;
 
@@ -38,11 +38,11 @@ interface WorkspaceFileSessionTransport<A, E> {
     createOnly?: boolean,
   ) => Promise<AtomCommandResult<A, E>>;
   readonly revisionFromResult: (value: A) => string;
-  readonly classifyFailure?: FileSaveCoordinatorOptions<A, E>["classifyFailure"];
-  readonly describeAttention?: FileSaveCoordinatorOptions<A, E>["describeAttention"];
-  readonly publicationOutcome?: FileSaveCoordinatorOptions<A, E>["publicationOutcome"];
-  readonly readForRecovery?: FileSaveCoordinatorOptions<A, E>["readForRecovery"];
-  readonly resolveRecovery?: FileSaveCoordinatorOptions<A, E>["resolveRecovery"];
+  readonly classifyFailure?: WorkspaceFileSaveCoordinatorOptions<A, E>["classifyFailure"];
+  readonly describeAttention?: WorkspaceFileSaveCoordinatorOptions<A, E>["describeAttention"];
+  readonly publicationOutcome?: WorkspaceFileSaveCoordinatorOptions<A, E>["publicationOutcome"];
+  readonly readForRecovery?: WorkspaceFileSaveCoordinatorOptions<A, E>["readForRecovery"];
+  readonly resolveRecovery?: WorkspaceFileSaveCoordinatorOptions<A, E>["resolveRecovery"];
   /** Shared cache publication that must run once per successful write. */
   readonly onPersisted?: (contents: string, value: A) => boolean | void;
 }
@@ -60,6 +60,11 @@ export interface WorkspaceFileSessionLeaseOptions<A, E> extends WorkspaceFileSes
   readonly journalStore: MarkdownDraftCheckpointStore;
   readonly initialAttention?: ProjectFilePublicationAttention;
   readonly callbacks?: WorkspaceFileSessionCallbacks<A, E>;
+  /**
+   * Calls `onWritable` each time the file's host regains write access. The first lease's
+   * subscription lasts as long as the session, including after its last lease is released.
+   */
+  readonly subscribeWritable?: (onWritable: () => void) => () => void;
 }
 
 export interface WorkspaceFileSessionLease {
@@ -136,7 +141,7 @@ interface LeaseRecord<A, E> {
 interface SessionEntry<A, E> {
   readonly key: string;
   readonly target: MarkdownPersistenceTarget | undefined;
-  coordinator: FileSaveCoordinator<A, E>;
+  coordinator: WorkspaceFileSaveCoordinator<A, E>;
   readonly leases: Map<symbol, LeaseRecord<A, E>>;
   readonly pendingCallbacks: Set<(pending: boolean) => void>;
   fallbackTransport: WorkspaceFileSessionTransport<A, E>;
@@ -150,6 +155,7 @@ interface SessionEntry<A, E> {
   restoredRefusal: boolean;
   usedResolutionIds: Set<number>;
   generation: number;
+  unsubscribeWritable: () => void;
 }
 
 function lastLease<A, E>(entry: SessionEntry<A, E>): LeaseRecord<A, E> | null {
@@ -263,6 +269,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         const settled = await currentEntry.coordinator.acknowledgeRename(intent, acknowledgement);
         if (settled && this.entries.get(currentEntry.key) === currentEntry) {
           this.entries.delete(currentEntry.key);
+          currentEntry.unsubscribeWritable();
           currentEntry.pending = false;
           for (const callback of currentEntry.pendingCallbacks) callback(false);
           currentEntry.pendingCallbacks.clear();
@@ -398,7 +405,10 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
 
   /** Test-only cleanup for registries whose fake persistence never settles. */
   clear(): void {
-    for (const entry of this.entries.values()) entry.coordinator.retire();
+    for (const entry of this.entries.values()) {
+      entry.coordinator.retire();
+      entry.unsubscribeWritable();
+    }
     this.entries.clear();
   }
 
@@ -410,7 +420,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     const entry: SessionEntry<A, E> = {
       key,
       target: options.target,
-      coordinator: null as unknown as FileSaveCoordinator<A, E>,
+      coordinator: null as unknown as WorkspaceFileSaveCoordinator<A, E>,
       leases: new Map<symbol, LeaseRecord<A, E>>(),
       pendingCallbacks: new Set<(pending: boolean) => void>(),
       fallbackTransport: transport,
@@ -420,8 +430,9 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       restoredRefusal: false,
       usedResolutionIds: new Set(),
       generation: 0,
+      unsubscribeWritable: () => undefined,
     };
-    entry.coordinator = new FileSaveCoordinator({
+    entry.coordinator = new WorkspaceFileSaveCoordinator({
       debounceMs,
       initialRevision,
       initialSource,
@@ -523,7 +534,16 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         broadcast(entry, (callbacks) => callbacks.onResolutionApplied?.(action));
       },
     });
+    if (options.subscribeWritable !== undefined)
+      entry.unsubscribeWritable = options.subscribeWritable(() => this.writableAgain(entry));
     return entry;
+  }
+
+  /** A mounted file resumes its own saving; a released one finishes the flush its release began. */
+  private writableAgain(entry: SessionEntry<A, E>): void {
+    if (this.entries.get(entry.key) !== entry) return;
+    if (entry.leases.size !== 0) entry.coordinator.resumeAfterReconnect();
+    else void this.retireReleased(entry, entry.generation);
   }
 
   private resolve(
@@ -555,28 +575,32 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     if (entry.leases.size !== 0) return;
 
     const generation = entry.generation;
-    void Promise.resolve().then(async () => {
-      if (
-        entry.leases.size !== 0 ||
-        entry.generation !== generation ||
-        this.entries.get(entry.key) !== entry
-      )
-        return;
-      const clean = await entry.coordinator.flush();
-      if (
-        !clean ||
-        entry.coordinator.hasRecoveryReceipt ||
-        entry.leases.size !== 0 ||
-        entry.generation !== generation ||
-        this.entries.get(entry.key) !== entry
-      )
-        return;
-      const retirement = entry.coordinator.retireCleanJournal();
-      this.entries.delete(entry.key);
-      this.retiring.set(entry.key, retirement);
-      void retirement.finally(() => {
-        if (this.retiring.get(entry.key) === retirement) this.retiring.delete(entry.key);
-      });
+    void Promise.resolve().then(() => this.retireReleased(entry, generation));
+  }
+
+  /** Flushes a session nobody holds; once clean, its journal retires and the session closes. */
+  private async retireReleased(entry: SessionEntry<A, E>, generation: number): Promise<void> {
+    if (
+      entry.leases.size !== 0 ||
+      entry.generation !== generation ||
+      this.entries.get(entry.key) !== entry
+    )
+      return;
+    const clean = await entry.coordinator.flush();
+    if (
+      !clean ||
+      entry.coordinator.hasRecoveryReceipt ||
+      entry.leases.size !== 0 ||
+      entry.generation !== generation ||
+      this.entries.get(entry.key) !== entry
+    )
+      return;
+    const retirement = entry.coordinator.retireCleanJournal();
+    this.entries.delete(entry.key);
+    entry.unsubscribeWritable();
+    this.retiring.set(entry.key, retirement);
+    void retirement.finally(() => {
+      if (this.retiring.get(entry.key) === retirement) this.retiring.delete(entry.key);
     });
   }
 }
