@@ -116,7 +116,9 @@ describe("Python private kernel", () => {
         }),
       });
       const directory = yield* ensure("/usr/bin/python3", "/usr/bin/python3", "3.12.4");
-      expect(yield* fileSystem.readDirectory(NodePath.join(directory, "ipykernel"))).toHaveLength(2);
+      expect(yield* fileSystem.readDirectory(NodePath.join(directory, "ipykernel"))).toHaveLength(
+        2,
+      );
       expect(retried).toBe(NodeProcess.platform === "win32");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
