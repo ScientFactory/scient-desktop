@@ -34,7 +34,7 @@ export const scientCapabilitiesForMcp = (
   );
 
 /** Not a person run's `user-run:` session (see `personRun`). */
-export const THREAD_AGENT_BROWSER_OWNER = "thread-agent";
+const THREAD_AGENT_BROWSER_OWNER = "thread-agent";
 
 export function scientInvocationForMcp(scope: McpThreadInvocationScope): AgentInvocationScope {
   return {

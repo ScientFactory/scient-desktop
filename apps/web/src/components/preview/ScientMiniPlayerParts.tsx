@@ -44,7 +44,7 @@ import { StaticImageCopyButton, StaticImageDownloadButton } from "./StaticImageA
  * outside the frame: above its top-end corner, or below its bottom-end corner
  * when the frame is too near the top for it (the 2rem bubble and its 6px gap).
  */
-export const MINI_PLAYER_BUBBLE_SPACE = 38;
+const MINI_PLAYER_BUBBLE_SPACE = 38;
 export const MINI_PLAYER_BUBBLE =
   "group pointer-events-auto absolute end-0 z-[49] touch-none cursor-grab active:cursor-grabbing";
 export const MINI_PLAYER_BUBBLE_PILL =
