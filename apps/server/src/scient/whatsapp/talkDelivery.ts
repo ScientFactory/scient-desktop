@@ -95,19 +95,16 @@ export const makeOutbox = Effect.gen(function* () {
 const FOLLOW_UP_ATTEMPT = "15 seconds";
 
 /**
- * The thread's model, asked to think briefly: a yes or no needs no deep reasoning, and the
- * conversation keeps its own setting. Only an effort the selection already names changes, so
- * the value always belongs to that provider's options.
+ * The thread's model without its reasoning setting, so the provider uses its own default for
+ * short text generation (low where it has one). The conversation keeps its setting.
  */
 export const quickSelection = (selection: ModelSelection): ModelSelection =>
   selection.options === undefined
     ? selection
     : {
         ...selection,
-        options: selection.options.map((option) =>
-          option.id === "reasoningEffort" || option.id === "effort"
-            ? { ...option, value: "low" }
-            : option,
+        options: selection.options.filter(
+          (option) => option.id !== "reasoningEffort" && option.id !== "effort",
         ),
       };
 
@@ -135,7 +132,11 @@ export const makeFollowUp = Effect.gen(function* () {
       attempts += 1;
       return generate.generateTranscriptionPostProcessing({
         cwd,
-        modelSelection: quickSelection(shell.modelSelection),
+        // The second try keeps the thread's own setting, in case the model lacks the default.
+        modelSelection:
+          attempts === 1 ? quickSelection(shell.modelSelection) : shell.modelSelection,
+        // Private chat text goes only to the provider the owner chose for this conversation.
+        allowFallback: false,
         prompt:
           (place === "self"
             ? "The owner just asked Scient, an assistant, for something in Message Yourself, their private WhatsApp chat where they also write notes for themselves. Is their next message still directed to Scient? "

@@ -178,10 +178,13 @@ and each delivered answer open a three-minute window in that chat. A separate
 text classifier uses the owner's previous request and the answer, if available,
 to decide whether new text addresses Scient. Acknowledgments do not extend
 the window. Messages to other people stay out of the thread. Message Yourself
-gets the same window when it accepts requests; there the classifier keeps
-notes to self out. The classifier runs on the thread's model at low effort,
-waits 15 seconds, asks once more after a timeout or error, and stays quiet
-after a second failure. It logs only the outcome, attempts and duration.
+gets the same window for its active thread when it accepts requests; there
+the classifier keeps notes to self out. Slash commands, approval codes and
+stops never count as inferred follow-ups. The classifier uses only the
+thread's provider, never a fallback. It first leaves effort to the
+provider's short-text default, waits 15 seconds, then asks once more with
+the thread's own setting after a timeout or error, and stays quiet after a
+second failure. It logs only the outcome, attempts and duration.
 A clarification marked `[[ask-owner]]` goes to Message Yourself. A quoted reply carries its
 original chat and request forward. Only fresh, regular exports from the
 workspace outbox qualify for file delivery. Scient stages them privately

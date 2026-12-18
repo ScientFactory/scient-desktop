@@ -61,22 +61,20 @@ const selection = {
   ],
 } as unknown as ModelSelection;
 
-it("asks the follow-up question with low effort and leaves other options alone", () => {
-  expect(quickSelection(selection).options).toEqual([
-    { id: "reasoningEffort", value: "low" },
-    { id: "fastMode", value: true },
-  ]);
+it("asks the follow-up question at the provider's default effort and keeps other options", () => {
+  expect(quickSelection(selection).options).toEqual([{ id: "fastMode", value: true }]);
   const plain = { instanceId: "codex", model: "gpt" } as unknown as ModelSelection;
   expect(quickSelection(plain)).toBe(plain);
 });
 
 const followUpWith = (answers: ReadonlyArray<"slow" | "fail" | string>) => {
-  const asked: Array<{ prompt: string; modelSelection: ModelSelection }> = [];
+  const asked: Array<{
+    prompt: string;
+    modelSelection: ModelSelection;
+    allowFallback?: boolean;
+  }> = [];
   const service = {
-    generateTranscriptionPostProcessing: (input: {
-      prompt: string;
-      modelSelection: ModelSelection;
-    }) =>
+    generateTranscriptionPostProcessing: (input: (typeof asked)[number]) =>
       Effect.suspend(() => {
         asked.push(input);
         const answer = answers[asked.length - 1];
@@ -110,10 +108,12 @@ it.effect("asks once more after a slow answer, then accepts YES", () =>
     expect(yield* Fiber.join(fiber)).toBe(true);
     expect(f.asked).toHaveLength(2);
     expect(f.asked[0]?.prompt).toContain("Message Yourself");
-    expect(f.asked[0]?.modelSelection.options).toContainEqual({
-      id: "reasoningEffort",
-      value: "low",
-    });
+    expect(f.asked.map((a) => a.allowFallback)).toEqual([false, false]);
+    // The first try leaves effort to the provider; the second keeps the thread's own.
+    expect(f.asked.map((a) => a.modelSelection.options?.[0])).toEqual([
+      { id: "fastMode", value: true },
+      { id: "reasoningEffort", value: "high" },
+    ]);
   }),
 );
 

@@ -1342,6 +1342,9 @@ it.effect("considers untagged follow-ups in Message Yourself for three minutes",
     f.add("Buy milk", { chat: self, at: 2100 });
     f.add("Cheaper?", { chat: self, at: 2200 });
     f.add("stop", { chat: self, at: 2300 });
+    // Commands and codes act only when addressed.
+    f.add("/use 2", { chat: self, at: 2400 });
+    f.add("1234 5678", { chat: self, at: 2500 });
     yield* f.bridge.tick;
     yield* TestClock.adjust("4 minutes");
     f.add("Cheaper?", { chat: self, at: 242000 });
@@ -1351,6 +1354,20 @@ it.effect("considers untagged follow-ups in Message Yourself for three minutes",
       ["Buy milk", "self"],
       ["Cheaper?", "self"],
     ]);
+  }),
+);
+it.effect("ignores an exchange from another thread in Message Yourself", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.add("@scient Restaurants?", { chat: self });
+    yield* f.bridge.tick;
+    f.add("@scient /new Trip", { chat: self, at: 2100 });
+    yield* f.bridge.tick;
+    f.add("Cheaper?", { chat: self, at: 2200 });
+    yield* f.bridge.tick;
+    expect(f.data.saved?.active).not.toBe(f.calls[0]?.threadId);
+    expect(f.followUps).toEqual([]);
   }),
 );
 it.effect("picks up a pending follow-up first synced after delivery and restart", () =>
