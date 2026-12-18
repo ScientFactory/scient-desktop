@@ -24,6 +24,16 @@ import type { SignInCaller } from "../scient/accounts/agent/guardedSignIn.ts";
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
 import { keyNeedId } from "../scient/accounts/needsYou.ts";
 import { isCodeNotice } from "../scient/accounts/signInCodes.ts";
+import {
+  MANAGED_DEVICE_MESSAGE,
+  SIGN_IN_CHOOSE_ACCOUNT,
+  SIGN_IN_MISSING_DETAILS,
+  SIGN_IN_NETWORK_LIMITED,
+  SIGN_IN_OFF_SITE,
+  SIGN_IN_PASSWORD_RETURNED,
+  SIGN_IN_TOO_LONG,
+  SIGN_IN_UNCONFIRMED,
+} from "../scient/accounts/signIn/decision.ts";
 import { forkParked } from "../serverActivation.ts";
 import {
   CredentialAnalytics,
@@ -33,6 +43,7 @@ import {
   type CredentialEvents,
   type CredentialRestoredVia,
   type CredentialState,
+  type RenewalStop,
 } from "./CredentialAnalytics.ts";
 
 type NeedsYouFields = CredentialEvents["credential.needs_you"];
@@ -192,6 +203,39 @@ export function renewalOutcome(
     case "failed":
       return cause ?? "failed";
   }
+}
+
+const STOP_MESSAGES: ReadonlyMap<string, RenewalStop> = new Map([
+  [MANAGED_DEVICE_MESSAGE, "managed_device"],
+  [SIGN_IN_NETWORK_LIMITED, "network_limited"],
+  [SIGN_IN_OFF_SITE, "off_site"],
+  [SIGN_IN_CHOOSE_ACCOUNT, "choose_account"],
+  [SIGN_IN_UNCONFIRMED, "unconfirmed"],
+  [SIGN_IN_MISSING_DETAILS, "missing_details"],
+  [SIGN_IN_PASSWORD_RETURNED, "password_returned"],
+  ["Scient already sent the saved password once in this sign-in.", "password_sent_once"],
+  [SIGN_IN_TOO_LONG, "too_many_steps"],
+  ["The user cancelled the sign-in.", "cancelled"],
+  ["Scient couldn't tell you a code was coming, so it stopped signing in.", "could_not_notify"],
+  ["The browser sign-in could not be completed.", "browser_error"],
+]);
+
+/**
+ * Where an attempt that ended `failed` stopped, read from its fixed message or the factor it met.
+ * The message itself never leaves the computer.
+ */
+export function renewalStop(
+  factor: Pick<AccountHandoff, "kind"> | undefined,
+  message: string | undefined,
+): RenewalStop {
+  if (factor?.kind === "captcha") return "captcha";
+  if (message === undefined) return factor === undefined ? "other" : "needs_person";
+  const known = STOP_MESSAGES.get(message);
+  if (known !== undefined) return known;
+  if (message.startsWith("The page shows another account")) return "wrong_account";
+  if (message.startsWith("You signed out of ")) return "signed_out_here";
+  if (message === "It needs you." || message === "It needs a code.") return "needs_person";
+  return "other";
 }
 
 /** The second factor an attempt met, the source of the code that answered it first. */

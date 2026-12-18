@@ -970,6 +970,13 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
   background renewal's `blocked_by_policy` is sent once per signed-out spell. Neither sent
   anything, so `attemptsBucket` does not count them. A code from WhatsApp is `twoFactor:
   "whatsapp"`.
+- A renewal that ends `failed` says where it stopped in `stopReason`: `captcha`, `needs_person`,
+  `managed_device`, `network_limited`, `off_site`, `choose_account` (an account list without the
+  saved one, common on Google), `unconfirmed`, `missing_details`, `password_returned`,
+  `password_sent_once`, `too_many_steps`, `wrong_account`, `cancelled`, `could_not_notify`,
+  `signed_out_here`, `browser_error` or `other`. It is read on the computer from the attempt's
+  fixed messages or the factor it met; the message never leaves. Builds before this sent a bare
+  `failed`.
 - `provider.lifecycle.*` sign-ins say `signInKind`: `reconnect` when this computer saw the
   instance signed in before (this run, or the ledger from an earlier one), else `first`. A failed
   turn's `authFailure` comes from the adapter, or from a code that names the account; a bare HTTP

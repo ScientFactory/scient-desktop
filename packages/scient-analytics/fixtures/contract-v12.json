@@ -3886,6 +3886,24 @@
       }
     },
     {
+      "case": "credential.renewal:stopped",
+      "name": "credential.renewal",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "credentialKind": "website",
+        "credentialOwner": "accounts.example.org",
+        "site": "accounts.example.org",
+        "trigger": "agent",
+        "outcome": "failed",
+        "stopReason": "choose_account",
+        "attemptsBucket": "1",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "credential.needs_you:answered",
       "name": "credential.needs_you",
       "privacyLevel": "product",

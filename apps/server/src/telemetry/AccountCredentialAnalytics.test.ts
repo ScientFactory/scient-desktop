@@ -5,8 +5,14 @@ import {
   type AccountSignal,
   createAccountCredentialObserver,
   renewalOutcome,
+  renewalStop,
   renewalTwoFactor,
 } from "./AccountCredentialAnalytics.ts";
+import {
+  MANAGED_DEVICE_MESSAGE,
+  SIGN_IN_CHOOSE_ACCOUNT,
+  SIGN_IN_TOO_LONG,
+} from "../scient/accounts/signIn/decision.ts";
 
 type Needs = ReadonlyArray<Pick<AccountNeedsYou, "needId" | "since"> & Record<string, string>>;
 
@@ -215,6 +221,27 @@ describe("renewal outcomes", () => {
   ] as const)("reads %s (%o, %s) as %s", (outcome, factor, cause, expected) => {
     expect(renewalOutcome(outcome, factor, cause)).toBe(expected);
   });
+
+  it.each([
+    [{ kind: "captcha" }, "Complete the CAPTCHA in the browser.", "captcha"],
+    [{ kind: "other" }, SIGN_IN_CHOOSE_ACCOUNT, "choose_account"],
+    [undefined, MANAGED_DEVICE_MESSAGE, "managed_device"],
+    [undefined, SIGN_IN_TOO_LONG, "too_many_steps"],
+    [undefined, "The page shows another account, not Jane's library login.", "wrong_account"],
+    [
+      undefined,
+      "You signed out of Jane's library login, so Scient won't sign back in.",
+      "signed_out_here",
+    ],
+    [{ kind: "other" }, "It needs you.", "needs_person"],
+    [undefined, "A message only the site wrote: jane@example.org", "other"],
+    [undefined, undefined, "other"],
+  ] as const)(
+    "names where a failed attempt stopped (%o, %s) as %s",
+    (factor, message, expected) => {
+      expect(renewalStop(factor, message)).toBe(expected);
+    },
+  );
 
   const seen = {
     delivered: undefined,

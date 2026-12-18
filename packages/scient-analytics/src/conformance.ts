@@ -773,7 +773,16 @@ export function buildAnalyticsConformanceFixture() {
       twoFactor: "sms to +1 555 0100",
       codeWaitMs: -1,
       attemptsLastHour: "PRIVATE-CONTENT",
+      stopReason: "The page shows another account, not someone@example.invalid.",
       ...credentialHostile,
+    }),
+    fixtureCase("stopped", "credential.renewal", {
+      credentialKind: "website",
+      site: "accounts.example.org",
+      trigger: "agent",
+      outcome: "failed",
+      stopReason: "choose_account",
+      attemptsLastHour: 1,
     }),
     fixtureCase("answered", "credential.needs_you", {
       credentialKind: "website",

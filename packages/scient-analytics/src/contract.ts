@@ -1898,6 +1898,26 @@ const CREDENTIAL_RENEWAL_OUTCOMES = [
   "unreachable",
   "failed",
 ];
+/** Where a renewal that ended `failed` stopped: the step the sign-in could not pass. */
+const CREDENTIAL_RENEWAL_STOPS = [
+  "captcha",
+  "needs_person",
+  "managed_device",
+  "network_limited",
+  "off_site",
+  "choose_account",
+  "unconfirmed",
+  "missing_details",
+  "password_returned",
+  "password_sent_once",
+  "too_many_steps",
+  "wrong_account",
+  "cancelled",
+  "could_not_notify",
+  "signed_out_here",
+  "browser_error",
+  "other",
+];
 const CREDENTIAL_TWO_FACTOR = [
   "totp",
   "messages",
@@ -2125,6 +2145,7 @@ function credentialProperties(
         ...common,
         trigger: closedCategory(property(input, "trigger"), CREDENTIAL_RENEWAL_TRIGGERS),
         outcome: closedCategory(property(input, "outcome"), CREDENTIAL_RENEWAL_OUTCOMES),
+        ...optionalClosed(input, "stopReason", CREDENTIAL_RENEWAL_STOPS),
         ...optionalClosed(input, "twoFactor", CREDENTIAL_TWO_FACTOR),
         ...bucket("codeWaitMs", "codeWaitBucket"),
         ...whenPresent(input, "attemptsLastHour", (value) => ({

@@ -67,6 +67,25 @@ export type CredentialBrokenState =
   | "limited"
   | "unknown";
 
+/** The step a failed sign-in attempt could not pass. */
+export type RenewalStop =
+  | "captcha"
+  | "needs_person"
+  | "managed_device"
+  | "network_limited"
+  | "off_site"
+  | "choose_account"
+  | "unconfirmed"
+  | "missing_details"
+  | "password_returned"
+  | "password_sent_once"
+  | "too_many_steps"
+  | "wrong_account"
+  | "cancelled"
+  | "could_not_notify"
+  | "signed_out_here"
+  | "browser_error"
+  | "other";
 export type CredentialRestoredVia = "person" | "agent" | "renewal" | "provider" | "unknown";
 
 /** The fields each recorded event adds to the credential's kind, owner and site. */
@@ -99,6 +118,8 @@ export interface CredentialEvents {
       | "limited"
       | "unreachable"
       | "failed";
+    /** Where an attempt that ended `failed` stopped. */
+    readonly stopReason?: RenewalStop;
     readonly twoFactor?:
       | "totp"
       | "messages"
