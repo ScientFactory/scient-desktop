@@ -297,15 +297,23 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
     state.jobs.some(
       (j) => !j.background && j.chat === message.chat && j.replyTo === message.quotedId,
     );
-  if (
-    message.chat === state.self &&
+  const own = message.chat === state.self;
+  // Message Yourself takes requests only when it is the home chat or @scient anywhere covers it.
+  const ownClosed =
+    own &&
+    state.chat !== state.self &&
+    (!state.anywhere || message.at <= (state.anywhereSince ?? state.since));
+  // An untagged text shortly after an exchange may still be for Scient: a classifier decides.
+  const followup =
+    (external || (own && !ownClosed)) &&
+    !tagged &&
     !reply &&
-    !quotedStop &&
-    (!tagged ||
-      (state.chat !== state.self &&
-        (!state.anywhere || message.at <= (state.anywhereSince ?? state.since))))
-  )
-    return;
+    !message.quotedId &&
+    !message.media &&
+    !/^\/?stop[.!]?$/iu.test(text)
+      ? recentExchange(state, message)
+      : undefined;
+  if (own && !reply && !quotedStop && !followup && (!tagged || ownClosed)) return;
   if (external && message.at <= (state.anywhereSince ?? state.since)) return;
   let body = text;
   // In the dedicated group the whole message is already a request.
@@ -322,10 +330,6 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
   if (!body && !message.media) return;
   // A plain "stop" between people isn't a cancellation.
   if (external && !tagged && !message.quotedId && /^\/?stop[.!]?$/iu.test(body)) return;
-  const followup =
-    external && !tagged && !reply && !message.quotedId && !message.media
-      ? recentExchange(state, message)
-      : undefined;
   const stop =
     !message.media && /^\/?stop[.!]?$/iu.test(body)
       ? state.jobs.findLast(
@@ -1341,6 +1345,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
             yield* threads.workspace(route),
             previous,
             body,
+            chat === config.self ? "self" : "shared",
           );
         }).pipe(Effect.orElseSucceed(() => false)))
       )

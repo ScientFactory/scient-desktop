@@ -169,7 +169,9 @@ before asking again. Scient skips an uncertain send to avoid duplicates.
   continue in **Message Yourself**. Scient keeps the conversation in the app.
 - **Message Yourself** keeps your notes separate. Start with `@scient` or reply
   to a Scient message. With **@scient anywhere** on, the tag also works in the
-  middle or at the end of a note.
+  middle or at the end of a note. For three minutes after your request and
+  again after each answer, Scient can tell a follow-up meant for it from a
+  note to yourself, so you don't need to tag it again.
 - **Other groups and direct chats** each get their own conversation in Scient.
   Type `@scient` anywhere in your message or reply directly to a Scient answer.
   For three minutes after your request and again after each answer, Scient can

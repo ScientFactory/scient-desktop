@@ -56,6 +56,7 @@ const shell = (id: string, fields: Partial<OrchestrationV2ThreadShell> = {}) =>
   }) as OrchestrationV2ThreadShell;
 
 const fixture = Effect.gen(function* () {
+  const followUps: Array<{ text: string; place: string | undefined }> = [];
   const calls: Array<{ text: string; threadId: string; media?: string | undefined; key: string }> =
     [];
   const messages: TalkMessage[] = [];
@@ -334,15 +335,19 @@ const fixture = Effect.gen(function* () {
       },
       updates: (_ids, after, limit) =>
         Effect.succeed(data.updates.filter((u) => u.at > after).slice(0, limit)),
-      followUp: (_shell, _cwd, previous, text) =>
-        Effect.succeed(
-          text === "Cheaper?" ||
-            (previous.request === "Are you there?" &&
-              previous.answer === "Yes, I'm here." &&
-              text === "תוכל לסכם את הדוח?") ||
-            (previous.request === "Compare these results" &&
-              previous.answer === undefined &&
-              text === "Include the percentages."),
+      followUp: (_shell, _cwd, previous, text, place) =>
+        Effect.sync(() => {
+          followUps.push({ text, place });
+        }).pipe(
+          Effect.as(
+            text === "Cheaper?" ||
+              (previous.request === "Are you there?" &&
+                previous.answer === "Yes, I'm here." &&
+                text === "תוכל לסכם את הדוח?") ||
+              (previous.request === "Compare these results" &&
+                previous.answer === undefined &&
+                text === "Include the percentages."),
+          ),
         ),
       outbox: (_root, path) =>
         Effect.succeed(
@@ -454,6 +459,7 @@ const fixture = Effect.gen(function* () {
     finishReview,
     data,
     calls,
+    followUps,
     sent,
     bridge,
     test,
@@ -1324,6 +1330,27 @@ it.effect("intelligently filters unaddressed follow-ups for three minutes only",
     yield* f.bridge.tick;
     expect(f.calls.map((c) => c.text)).toEqual(["Restaurants?", "Cheaper?", "Cheaper?"]);
     expect(f.sent.at(-1)?.reply).toBe("m4");
+  }),
+);
+it.effect("considers untagged follow-ups in Message Yourself for three minutes", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.data.ready = true;
+    f.add("@scient Restaurants?", { chat: self });
+    yield* f.bridge.tick;
+    f.add("Buy milk", { chat: self, at: 2100 });
+    f.add("Cheaper?", { chat: self, at: 2200 });
+    f.add("stop", { chat: self, at: 2300 });
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("4 minutes");
+    f.add("Cheaper?", { chat: self, at: 242000 });
+    yield* f.bridge.tick;
+    expect(f.calls.map((c) => c.text)).toEqual(["Restaurants?", "Cheaper?"]);
+    expect(f.followUps.map((c) => [c.text, c.place])).toEqual([
+      ["Buy milk", "self"],
+      ["Cheaper?", "self"],
+    ]);
   }),
 );
 it.effect("picks up a pending follow-up first synced after delivery and restart", () =>
