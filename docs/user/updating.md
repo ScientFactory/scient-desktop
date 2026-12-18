@@ -27,6 +27,8 @@ Scient is force-quit, the next time it opens it installs the update it had
 already downloaded before anything else starts, then reopens. Nothing is
 running and no work is open at that moment. If Scient cannot confirm the
 update within a few seconds, for example while offline, it opens as usual.
+It tries this once for each update. Quitting while it installs leaves
+Scient closed.
 
 Turn the setting off to keep background downloads and choose when to install.
 You can always restart manually:

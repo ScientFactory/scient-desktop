@@ -60,8 +60,10 @@ export interface UpdatesHarnessOptions {
   readonly idleSeconds?: () => number;
   readonly idleState?: () => ElectronPowerMonitor.ElectronIdleState;
   readonly installRecord?: string | undefined;
-  // SCIENT-FORK: an update an earlier run finished downloading.
+  // SCIENT-FORK:START — an update an earlier run finished downloading; a slow or failing disk.
   readonly readyRecord?: string | undefined;
+  readonly beforeReadyRecordWrite?: Effect.Effect<void, PlatformError.PlatformError>;
+  // SCIENT-FORK:END
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
   /** Starts from in-memory settings with this track saved, as after a restart. */
@@ -397,15 +399,20 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     exists: (path) => Effect.succeed(!deletedFiles.has(path)),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
-      Effect.sync(() => {
-        // SCIENT-FORK: the ready record.
-        if (isReadyRecord(path)) readyRecord = data;
-        else if (isInstallRecord(path)) installRecords.set(path, data);
-        else {
-          if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
-          updateMarkerContents.set(path, data);
-        }
-      }),
+      // SCIENT-FORK:START — the ready record, written after an optional delay or failure.
+      (isReadyRecord(path) ? (options.beforeReadyRecordWrite ?? Effect.void) : Effect.void).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (isReadyRecord(path)) readyRecord = data;
+            else if (isInstallRecord(path)) installRecords.set(path, data);
+            else {
+              if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
+              updateMarkerContents.set(path, data);
+            }
+          }),
+        ),
+      ),
+    // SCIENT-FORK:END
     rename: (from, to) =>
       Effect.sync(() => {
         const contents = updateMarkerContents.get(from);

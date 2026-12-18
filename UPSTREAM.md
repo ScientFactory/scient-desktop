@@ -275,8 +275,14 @@ At launch, before the backend starts (a `DesktopApp.ts` seam calling
 `DesktopUpdates.installReadyUpdateAtLaunch`), an update an earlier run finished downloading
 (`runtime/desktop-update-ready.json`) installs when the preference is on, without either save
 barrier: no window has loaded the app and nothing runs. It never retries a version whose install
-did not apply. Its check, the cached archive's verification and macOS native preparation wait at
-most 10, 15 and 45 seconds; past any of them the app starts as usual. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
+did not apply, and starts at most once per version: the record keeps `launchAttempted`, saved
+before the install begins, or the install does not begin. Its check, the cached archive's
+verification and macOS native preparation wait at most 10, 15 and 45 seconds; past any of them
+the app starts as usual. The check is forked into the updater's scope, so one that outlasts the
+wait keeps its reservation and records its own outcome. Until IPC setup installs the automatic-
+update Quit handler, the launch install sets its own: a Quit ends the waits and native
+preparation, and one that arrives past the last stop point hands off without reopening. The
+ready record is written after the downloaded state is published, never before it. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
 whose `downloadAndPrepareUpdate` arms installation after ordinary termination. Electron's
 public API has no prepare-without-arming or cancellation operation; changing
 `electron-updater.autoInstallOnAppQuit` cannot change that native guarantee.
