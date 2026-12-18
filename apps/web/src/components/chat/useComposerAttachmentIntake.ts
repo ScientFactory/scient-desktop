@@ -652,9 +652,29 @@ export function useComposerAttachmentIntake(input: {
       }
       return { inserted, staged: stagedCount };
     };
+    // SCIENT-FORK:START — local paths and the read of a file matching a held one finish after the
+    // batch commits, and a send held for the batch's images resumes at that commit. Claim the
+    // draft first, as T3 does, so a send pressed meanwhile is refused instead of leaving them out.
+    const heldFileKeys = new Set(
+      getComposerDraft(attachmentDraftTarget)?.files.map(composerFileDedupKey),
+    );
+    const mayKeepRepeatedFiles =
+      !questionAttachmentTarget &&
+      acceptedFiles.some((file) => {
+        const key = composerFileDedupKey(file);
+        if (heldFileKeys.has(key)) return true;
+        heldFileKeys.add(key);
+        return false;
+      });
+    const claimsDraft =
+      mayKeepRepeatedFiles ||
+      (localPathFallbacks.length > 0 && insertLocalFileFallbackPaths !== undefined);
+    if (claimsDraft) pendingDraftWork.begin(attachmentTargetKey);
+    // SCIENT-FORK:END
     return await stageAttachments().finally(() => {
       pendingInsertion?.dispose();
       releasePreparingImages(true);
+      if (claimsDraft) pendingDraftWork.end(attachmentTargetKey);
     });
   };
 
