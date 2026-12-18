@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts";
 import { randomUUID } from "../../lib/utils";
 import * as Schema from "effect/Schema";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
@@ -68,6 +69,28 @@ export async function queueSubmissionId(targetKey: string, payload: unknown): Pr
   localStorage.setItem(key, JSON.stringify({ ...journal, [fingerprint]: id }));
   return id;
 }
+
+const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+/**
+ * A durable rejected receipt proves the server committed nothing under this command, and it
+ * replays that rejection for every later send of it. Retire the identity so the next Send of the
+ * same draft takes a new one. Any other failure may follow a commit, so its identity stays.
+ */
+export function retireRejectedQueueSubmission(
+  targetKey: string,
+  id: string,
+  commandId: string,
+  error: unknown,
+) {
+  if (
+    isDispatchCommandError(error) &&
+    error.commandDisposition === "rejected" &&
+    error.commandId === commandId
+  )
+    acknowledgeQueueSubmission(targetKey, id);
+}
+
 export function acknowledgeQueueSubmission(targetKey: string, id: string) {
   const key = `scient-queue-submission:${targetKey}`;
   const remaining = Object.fromEntries(
