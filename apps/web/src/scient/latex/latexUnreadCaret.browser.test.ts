@@ -54,11 +54,17 @@ async function open(
   focusing: "done" | "pending" = "done",
 ) {
   const timers: Promise<void>[] = [];
+  let finishFocus: (() => void) | undefined;
   const schedule = window.setTimeout.bind(window);
   const spy = vi.spyOn(window, "setTimeout").mockImplementation(((
     run: () => void,
     delay?: number,
   ) => {
+    // Hold only ProseMirror's focus repair until the key has moved the DOM selection.
+    if (focusing === "pending" && delay === 20) {
+      finishFocus = run;
+      return 0;
+    }
     const { promise, resolve } = Promise.withResolvers<void>();
     timers.push(promise);
     return schedule(() => {
@@ -77,6 +83,7 @@ async function open(
   expect(timers.length).toBeGreaterThan(0);
   if (focusing === "done") await Promise.all(timers);
   return Object.assign(editor, {
+    finishFocus,
     [Symbol.dispose]: () => {
       editor.destroy();
       element.remove();
@@ -138,11 +145,29 @@ describe.each([false, true])("with text redrawn around it: %s", (inline) => {
     expect(editor.state.selection.head).toBe(5);
   });
 
-  it("keeps a caret a key moved just after the editor gained focus", async () => {
-    using editor = await open("<p>abcd</p>", [5, 5], inline, "pending");
-    await keyThenType(editor, ARROW_LEFT, redraw(editor, 1), [4, 4]);
-    await expect.poll(() => editor.state.doc.textContent).toBe("abcZd");
-  });
+  it.each([
+    { start: 5, text: "abcZd" },
+    // ProseMirror also treats a move to the start as a possible browser focus reset.
+    { start: 2, text: "Zabcd" },
+  ])(
+    "keeps a caret a key moved just after the editor gained focus at $start",
+    async ({ start, text }) => {
+      using editor = await open("<p>abcd</p>", [start, start], inline, "pending");
+      const finishFocus = editor.finishFocus;
+      if (!finishFocus) throw new Error("Expected ProseMirror to schedule its focus repair");
+      const update = redraw(editor, 1);
+      await keyThenType(
+        editor,
+        ARROW_LEFT,
+        () => {
+          finishFocus();
+          update();
+        },
+        [start - 1, start - 1],
+      );
+      await expect.poll(() => editor.state.doc.textContent).toBe(text);
+    },
+  );
 
   it("keeps a selection a key extended, so typing replaces only it", async () => {
     using editor = await open("<p>abcdefgh</p>", [3, 5], inline);
