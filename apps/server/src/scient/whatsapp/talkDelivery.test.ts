@@ -1,9 +1,25 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import {
+  TextGenerationError,
+  type ModelSelection,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { deliveryParts, formatReply, makeOutbox, signature } from "./talkDelivery.ts";
+import * as TestClock from "effect/testing/TestClock";
+
+import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
+import {
+  deliveryParts,
+  formatReply,
+  makeFollowUp,
+  makeOutbox,
+  quickSelection,
+  signature,
+} from "./talkDelivery.ts";
 
 it("splits long replies without splitting surrogate pairs or repeating the title", () => {
   const body = "a".repeat(3999) + "🌊" + "b".repeat(3000);
@@ -34,4 +50,81 @@ it.effect("only sends fresh regular outbox exports in the current workspace", ()
     yield* fs.link(path.join(root, "secret.txt"), path.join(root, "outbox", "alias.txt"));
     expect(yield* outbox(root, "outbox/alias.txt", 0)).toBeUndefined();
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const selection = {
+  instanceId: "codex",
+  model: "gpt",
+  options: [
+    { id: "reasoningEffort", value: "high" },
+    { id: "fastMode", value: true },
+  ],
+} as unknown as ModelSelection;
+
+it("asks the follow-up question at the provider's default effort and keeps other options", () => {
+  expect(quickSelection(selection).options).toEqual([{ id: "fastMode", value: true }]);
+  const plain = { instanceId: "codex", model: "gpt" } as unknown as ModelSelection;
+  expect(quickSelection(plain)).toBe(plain);
+});
+
+const followUpWith = (answers: ReadonlyArray<"slow" | "fail" | string>) => {
+  const asked: Array<{
+    prompt: string;
+    modelSelection: ModelSelection;
+    allowFallback?: boolean;
+  }> = [];
+  const service = {
+    generateTranscriptionPostProcessing: (input: (typeof asked)[number]) =>
+      Effect.suspend(() => {
+        asked.push(input);
+        const answer = answers[asked.length - 1];
+        if (answer === "slow") return Effect.never;
+        if (answer === "fail" || answer === undefined)
+          return Effect.fail(new TextGenerationError({ operation: "test", detail: "unavailable" }));
+        return Effect.succeed({ transcription: answer });
+      }),
+  } as unknown as TextGeneration["Service"];
+  return {
+    asked,
+    check: (text: string, place?: "self" | "shared") =>
+      Effect.gen(function* () {
+        const isFollowUp = yield* makeFollowUp;
+        return yield* isFollowUp(
+          { modelSelection: selection } as unknown as OrchestrationV2ThreadShell,
+          "/tmp",
+          { request: "Restaurants?", answer: "Try Luna." },
+          text,
+          place,
+        );
+      }).pipe(Effect.provideService(TextGeneration, service)),
+  };
+};
+
+it.effect("asks once more after a slow answer, then accepts YES", () =>
+  Effect.gen(function* () {
+    const f = followUpWith(["slow", "YES"]);
+    const fiber = yield* Effect.forkChild(f.check("Cheaper?", "self"));
+    yield* TestClock.adjust("16 seconds");
+    expect(yield* Fiber.join(fiber)).toBe(true);
+    expect(f.asked).toHaveLength(2);
+    expect(f.asked[0]?.prompt).toContain("Message Yourself");
+    expect(f.asked.map((a) => a.allowFallback)).toEqual([false, false]);
+    // The first try leaves effort to the provider; the second keeps the thread's own.
+    expect(f.asked.map((a) => a.modelSelection.options?.[0])).toEqual([
+      { id: "fastMode", value: true },
+      { id: "reasoningEffort", value: "high" },
+    ]);
+  }),
+);
+
+it.effect("stays quiet after two failures and on NO", () =>
+  Effect.gen(function* () {
+    const failing = followUpWith(["fail", "fail", "YES"]);
+    expect(yield* failing.check("Cheaper?")).toBe(false);
+    expect(failing.asked).toHaveLength(2);
+    expect(failing.asked[0]?.prompt).toContain("shared WhatsApp conversation");
+    const no = followUpWith(["NO"]);
+    expect(yield* no.check("See you, Dave")).toBe(false);
+    expect(no.asked).toHaveLength(1);
+  }),
 );

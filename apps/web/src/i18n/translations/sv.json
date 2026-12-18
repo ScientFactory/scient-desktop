@@ -12444,6 +12444,12 @@
   "d20f79d41609a48e": "Kodblock i chatten",
   "31b60d3150b19482": "Den här frågan kan inte ta emot bilagor.",
   "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
+  "b147f31675520f61": "Images can total up to 80 MiB per message. Use smaller images or send fewer at once.",
+  "8b06985bd4e219a1": [
+    "'",
+    ["name"],
+    "' was not added: images can total up to 80 MiB per message. Use smaller images or send fewer at once."
+  ],
   "ae7c801438d57a3c": ["”", ["name"], "” kunde inte läsas som en bild."],
   "019717b4c58809c6": ["”", ["name"], "” är för stor att bifoga, även efter komprimering."],
   "d4e09351930b6f94": ["'", ["name"], "' är tom eller kunde inte läsas."],
