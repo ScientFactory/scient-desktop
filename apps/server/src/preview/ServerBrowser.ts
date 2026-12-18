@@ -3988,7 +3988,11 @@ const make = Effect.gen(function* () {
       !tab.fileChooser
     )
       await offPrivateHistory(tab, request, async () => {
-        if (temporary === tab.temporaryViewer && tab.control.controller === temporary.id)
+        if (
+          temporary === tab.temporaryViewer &&
+          tab.control.controller === temporary.id &&
+          tab.human.ready
+        )
           void temporary.returnControl().catch(constVoid);
       });
     const assertCurrent = writeGuard(tab, request);
