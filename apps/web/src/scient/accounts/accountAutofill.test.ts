@@ -76,6 +76,10 @@ const server = vi.hoisted(() => ({
   hujiCodes: [] as string[],
   /** The HUJI login's saved ID, as the server gives it now. */
   hujiId: "000000018",
+  hujiUsername: "ada@mail.huji.ac.il",
+  hujiPeriod: 60,
+  /** The code given once the queue is empty: the same period's, read again. */
+  hujiCodeAgain: undefined as string | undefined,
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
   const { AsyncResult } = await import("effect/reactivity");
@@ -89,11 +93,11 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
       server.sent.push([command, args.input]);
       if (command === "signInSeen" && args.input.outcome !== "signed-in") server.failed = true;
       if (command === "fillValues" && args.input.hujiTab) {
-        const hujiCode = server.hujiCodes.shift();
+        const hujiCode = server.hujiCodes.shift() ?? server.hujiCodeAgain;
         return AsyncResult.success({
-          username: "ada@mail.huji.ac.il",
+          username: server.hujiUsername,
           hujiId: server.hujiId,
-          ...(hujiCode ? { hujiCode, hujiPeriod: 60 } : {}),
+          ...(hujiCode ? { hujiCode, hujiPeriod: server.hujiPeriod } : {}),
         });
       }
       if (command !== "fillValues") return AsyncResult.success({});
@@ -144,6 +148,10 @@ function shopTab() {
     refuseFills: false,
     /** How long the page takes to fill, in ms. */
     fillTakes: 0,
+    /** Fills the page refuses next, one each. */
+    refuseNext: 0,
+    /** Fills wait for this: the page busy. */
+    fillGate: undefined as Promise<void> | undefined,
   };
   const fills: Array<Record<string, unknown>> = [];
   let report: (shown: DesktopLoginForm) => void = () => undefined;
@@ -169,17 +177,23 @@ function shopTab() {
         fill: async (input: Record<string, unknown>) => {
           // Time passes while the page fills: the clock alone moves, no timer fires.
           if (state.fillTakes > 0) vi.setSystemTime(Date.now() + state.fillTakes);
+          if (state.fillGate) await state.fillGate;
           fills.push(input);
+          if (state.refuseNext > 0) {
+            state.refuseNext--;
+            return false;
+          }
           if (state.refuseFills) return false;
           return input["submit"] ? "submitted" : true;
         },
       },
     },
   });
-  watchAccountAutofill(AtomRegistry.make(), environmentId);
+  const stop = watchAccountAutofill(AtomRegistry.make(), environmentId);
   return {
     state,
     fills,
+    stop,
     /** The page shows `shown` (a new document's form) and reports it. */
     shows: async (shown: DesktopLoginForm) => {
       state.shows = shown;
@@ -219,6 +233,9 @@ afterEach(() => {
   server.otp = undefined;
   server.hujiCodes = [];
   server.hujiId = "000000018";
+  server.hujiUsername = "ada@mail.huji.ac.il";
+  server.hujiPeriod = 60;
+  server.hujiCodeAgain = undefined;
   listed.attempts = [];
   preview.owner = undefined;
 });
@@ -608,6 +625,74 @@ describe("HUJI's sign-in in the person's own tab", () => {
       hujiCode: "000033334444",
       hujiCodeExpected: "000011112222",
     });
+  });
+
+  it("fills nothing when the login read is no longer the person chosen", async () => {
+    listed.accounts = [university(false)];
+    server.hujiUsername = "bo@mail.huji.ac.il";
+    const tab = shopTab();
+    await tab.shows(huji("doc-1"));
+    expect(server.sent).toHaveLength(1);
+    expect(tab.fills).toEqual([]);
+  });
+
+  it("keeps a return to With OTP that comes while a refresh is out, and reads at once", async () => {
+    listed.accounts = [university(true)];
+    vi.setSystemTime(60_000 * 1000);
+    server.hujiCodes = ["000011112222", "000033334444", "000055556666"];
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    // At the period's end the page is busy, then refuses: the texted-code tab shows.
+    let release = () => {};
+    tab.state.fillGate = new Promise<void>((settled) => (release = settled));
+    tab.state.refuseNext = 1;
+    await vi.advanceTimersByTimeAsync(60_600);
+    // The person comes back meanwhile; the refused fill settles after.
+    await tab.shows({ ...huji("doc-1", "otp"), hasValues: true });
+    tab.state.fillGate = undefined;
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiCode: "000055556666",
+      hujiCodeExpected: "000011112222",
+    });
+  });
+
+  it("follows a replaced setup's period, and returns to the tab cost no refreshes", async () => {
+    listed.accounts = [university(true)];
+    vi.setSystemTime(60_000 * 1000);
+    server.hujiCodes = ["000011112222"];
+    server.hujiCodeAgain = "000011112222";
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    for (let turn = 0; turn < 12; turn++)
+      await tab.shows({ ...huji("doc-1", "otp"), hasValues: true });
+    expect(tab.fills).toHaveLength(1);
+    // The same ID's new setup counts every 30 seconds: its next code comes on that beat.
+    server.hujiPeriod = 30;
+    server.hujiCodes = ["000033334444"];
+    server.hujiCodeAgain = undefined;
+    await vi.advanceTimersByTimeAsync(60_600);
+    expect(tab.fills.at(-1)).toMatchObject({ hujiCode: "000033334444" });
+    server.hujiCodes = ["000055556666"];
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiCode: "000055556666",
+      hujiCodeExpected: "000033334444",
+    });
+  });
+
+  it("stops refreshing once the watcher stops", async () => {
+    listed.accounts = [university(true)];
+    server.hujiCodes = ["000011112222"];
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    tab.stop();
+    server.hujiCodes = ["000033334444"];
+    const reads = server.sent.length;
+    await vi.advanceTimersByTimeAsync(5 * 61_000);
+    expect(server.sent).toHaveLength(reads);
+    expect(tab.fills).toHaveLength(1);
   });
 
   it("asks nothing of a server too old to give the ID", async () => {
