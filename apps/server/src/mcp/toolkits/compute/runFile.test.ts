@@ -225,7 +225,11 @@ it.effect("records declared inputs given by absolute path relative to the projec
     const { started } = yield* scoped([available("java")], "class A {}", "a.java", project, {
       inputs: [NodePath.join(project, "data", "x.csv"), "data/y.csv"],
     });
-    expect(started[0]?.inputs).toEqual(["data/x.csv", "data/y.csv"]);
+    // The analysis start input carries the setup beyond the contract's fields.
+    expect((started[0] as { readonly inputs?: unknown } | undefined)?.inputs).toEqual([
+      "data/x.csv",
+      "data/y.csv",
+    ]);
   }),
 );
 
@@ -279,7 +283,7 @@ it("resolves absolute paths through the host, and keeps relative ones as given",
     await resolveAgentProjectPath(project, `${project}${sep}sub${sep}..${sep}..${sep}a.py`),
   ).toMatchObject({ _tag: "outside" });
   expect(await resolveAgentProjectPath(project, project)).toMatchObject({ _tag: "outside" });
-  if (process.platform === "win32") {
+  if (NodePath.sep === "\\") {
     // Windows paths compare without regard to letter case.
     expect(
       await resolveAgentProjectPath(project, NodePath.join(project.toUpperCase(), "sub", "a.py")),

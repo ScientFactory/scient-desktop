@@ -9,13 +9,9 @@ import * as Option from "effect/Option";
 import { toolError, type AgentScope } from "./agentComputeScope.ts";
 
 /**
- * What a file path in a Compute tool call names.
- *
- * Relative paths start at this chat's workspace root: the project folder, or the chat's own
- * worktree. Never at a shell's working directory, which the server cannot see and which an agent
- * changes freely. An absolute path is accepted when it names a file inside that root, however it
- * is spelled: through a link, in another letter case on Windows, or as `/var` for `/private/var`
- * on macOS.
+ * Relative paths start at the chat's workspace root (project folder or the chat's worktree),
+ * never at a shell's working directory, which the server cannot see. An absolute path counts
+ * when the host resolves it inside that root, whatever links, case or `/var` alias it uses.
  */
 export type AgentProjectPath =
   | { readonly _tag: "inside"; readonly relativePath: string }
