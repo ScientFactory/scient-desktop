@@ -29,15 +29,16 @@ import {
   SIGN_IN_TO_DICTATE_MESSAGE,
 } from "./chatGptDictation";
 import type { ScientDictationContext, ScientDictationDestination } from "./dictationDestination";
-import { DictationPieceStream } from "./dictationPieces";
+import { DictationPieceStream, isVoiceTranscriptionError } from "./dictationPieces";
 import { encodeWavClip } from "./voiceWavEncoder";
 
 /** The capture worklet's output rate. */
 const CAPTURE_SAMPLE_RATE_HZ = 16_000;
 /** Names a streamed recording, which has no file of its own: its audio lives in its pieces. */
 const STREAMED_RECORDING = "scient-dictation:";
-const isVoiceTranscriptionLanguage = Schema.is(VoiceTranscriptionLanguage);
-const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+let languageGuard: ((value: unknown) => value is VoiceTranscriptionLanguage) | undefined;
+const isVoiceTranscriptionLanguage = (value: unknown): value is VoiceTranscriptionLanguage =>
+  (languageGuard ??= Schema.is(VoiceTranscriptionLanguage))(value);
 
 type RecordingOptions = SpeechTranscriptionOptions & {
   readonly applySpelling?: (text: string) => string;

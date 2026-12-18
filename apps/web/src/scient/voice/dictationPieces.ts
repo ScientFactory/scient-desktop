@@ -25,7 +25,14 @@ const SPOKEN_SECONDS = 0.5;
 /** Waits before the second and third attempt at a piece. */
 const RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000];
 
-const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+let voiceTranscriptionErrorGuard:
+  | ((value: unknown) => value is VoiceTranscriptionError)
+  | undefined;
+/** Built on first use, so a module graph that has not finished loading voice-input still imports. */
+export function isVoiceTranscriptionError(value: unknown): value is VoiceTranscriptionError {
+  voiceTranscriptionErrorGuard ??= Schema.is(VoiceTranscriptionError);
+  return voiceTranscriptionErrorGuard(value);
+}
 
 /** An engine refusal that sending again cannot change, such as a sign-in, key or quota. */
 export class LastingDictationError extends Schema.TaggedError<LastingDictationError>()(
