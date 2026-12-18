@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import { hasUnreadCompletedAnswer } from "@t3tools/shared/orchestrationV2ThreadShell";
+import { hasUnreadCompletedAnswer } from "@t3tools/shared/scientCompletedAnswer";
 
 import { resolveThreadLastVisitedAt } from "../../components/Sidebar.logic";
 

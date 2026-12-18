@@ -556,7 +556,6 @@
   "src/components/ThreadHoverCard.browser.test.tsx": 0.028,
   "src/components/ThreadLinkPicker.logic.test.ts": 0.003,
   "src/components/ThreadNotificationCoordinator.badge.browser.test.ts": 0.736,
-  "src/components/ThreadNotificationCoordinator.badge.scient.test.ts": 0.01,
   "src/components/ThreadNotificationCoordinator.logic.test.ts": 0.019,
   "src/components/ThreadRouteView.browser.test.tsx": 1.207,
   "src/components/ThreadRouteView.scient.browser.test.tsx": 1.686,
