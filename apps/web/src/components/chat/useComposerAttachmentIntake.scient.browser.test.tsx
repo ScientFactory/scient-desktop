@@ -405,18 +405,16 @@ it("lets a file that restores a needs-reattach marker take the marker's slot", a
       notes("x", `held-${index}.txt`),
     ),
   );
-  useComposerDraftStore
-    .getState()
-    .addFiles(target, [
-      {
-        type: "file",
-        id: "marker",
-        name: "paper.pdf",
-        mimeType: "application/pdf",
-        sizeBytes: 3,
-        file: null,
-      },
-    ]);
+  useComposerDraftStore.getState().addFiles(target, [
+    {
+      type: "file",
+      id: "marker",
+      name: "paper.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 3,
+      file: null,
+    },
+  ]);
   // The intake finds markers through the composer's ref to the draft's files.
   const composerFilesRef = {
     current: useComposerDraftStore.getState().getComposerDraft(target)!.files,
@@ -502,3 +500,26 @@ it("counts a prepared image at its compressed size, after refusing a paste at it
       .slice(-2),
   ).toEqual([MiB, 9 * MiB]);
 });
+
+it.each([
+  ["the PDF first", () => [pdf(), notes("", "empty.txt")]],
+  ["the empty file first", () => [notes("", "empty.txt"), pdf()]],
+] as const)(
+  "takes the last slot's PDF whatever the order of an empty file pasted with it (%s)",
+  async (_order, paste) => {
+    const target = DraftId.make("scient-intake-ineligible-file");
+    fillDraftFiles(
+      target,
+      Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) =>
+        notes("x", `held-${index}.txt`),
+      ),
+    );
+    await using fixture = await renderIntake(target);
+
+    await act(() => fixture.intake.addComposerAttachments([...paste()]));
+
+    const files = fixture.draft()?.files ?? [];
+    expect(files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+    expect(files.at(-1)?.name).toBe("paper.pdf");
+  },
+);

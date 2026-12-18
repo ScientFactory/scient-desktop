@@ -319,7 +319,10 @@ export function useComposerAttachmentIntake(input: {
       }
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
         error = attachmentLimitError;
-        pasteOverCapacity = true; // SCIENT-FORK: the whole paste is refused below.
+        // SCIENT-FORK: a file the intake would take refuses the whole paste below; an empty or
+        // unstageable one, refused anyway, does not.
+        pasteOverCapacity ||=
+          unstageableError === null && (normalizedImage !== null || file.size > 0);
         continue;
       }
       if (attachmentKind !== "file" && unstageableError !== null) {
