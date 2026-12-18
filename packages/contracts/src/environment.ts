@@ -11,6 +11,8 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 import { SourceControlProviderKind } from "./sourceControl.ts";
+// SCIENT-FORK: chunked file uploads (new file, no upstream edits).
+import { ScientChunkedFileUploadsCapability } from "./scient/chunkedAttachmentUpload.ts";
 
 export const ORCHESTRATION_PROTOCOL_VERSION = 2;
 export const ORCHESTRATION_PROTOCOL_VERSION_TEXT = "2";
@@ -111,6 +113,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       tailscalePeer: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  // SCIENT-FORK: the server takes files past `fileAttachments` in chunks on any route.
+  scientChunkedFileUploads: Schema.optionalKey(ScientChunkedFileUploadsCapability),
   pullRequests: Schema.optionalKey(Schema.Boolean),
   pullRequestChecks: Schema.optionalKey(Schema.Boolean),
   issues: Schema.optionalKey(Schema.Boolean),

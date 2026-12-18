@@ -121,6 +121,8 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
 
 export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validateToken")(function* (
   token: string,
+  // SCIENT-FORK: a chunked upload session outlives its token's start window.
+  options?: { readonly acceptExpired?: boolean },
 ) {
   const [encodedPayload, signature, unexpectedSegment] = token.split(".");
   if (!encodedPayload || !signature || unexpectedSegment) {
@@ -139,9 +141,14 @@ export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validat
   }
 
   const claims = decodeClaims(encodedPayload);
-  if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) {
+  // SCIENT-FORK:START — chunked uploads check the expiry themselves.
+  if (!claims) {
     return null;
   }
+  if (options?.acceptExpired !== true && claims.expiresAt <= (yield* Clock.currentTimeMillis)) {
+    return null;
+  }
+  // SCIENT-FORK:END
   return claims;
 });
 
@@ -200,6 +207,8 @@ export type StoreAttachmentUploadResult =
 export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(function* (
   claims: AttachmentUploadClaims,
   body: Uint8Array | HttpServerRequest.HttpServerRequest["stream"],
+  // SCIENT-FORK: a chunked upload already holds its disk room.
+  options?: { readonly spaceReserved?: boolean },
 ) {
   if (body instanceof Uint8Array && body.byteLength !== claims.sizeBytes) {
     return {
@@ -239,6 +248,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     yield* fileSystem.makeDirectory(directory, { recursive: true });
     if (
       claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
+      options?.spaceReserved !== true &&
       !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
     ) {
       return {
@@ -353,3 +363,6 @@ export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending
     { discard: true },
   );
 });
+
+// SCIENT-FORK: a chunked upload holds the same disk room for its whole session.
+export { reserveLargeUploadSpace };

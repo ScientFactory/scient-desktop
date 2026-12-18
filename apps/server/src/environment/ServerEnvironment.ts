@@ -1,6 +1,8 @@
 // SCIENT-FORK:START — capability and command share the outbound hold.
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 // SCIENT-FORK:END
+// SCIENT-FORK: chunked file uploads (new contract file).
+import { SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY } from "@t3tools/contracts";
 import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -235,6 +237,8 @@ export const make = Effect.gen(function* () {
       sessionKeyPairing: true,
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
+      // SCIENT-FORK: larger files in chunks on any route.
+      scientChunkedFileUploads: SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY,
       pullRequests: true,
       pullRequestChecks: true,
       issues: true,
