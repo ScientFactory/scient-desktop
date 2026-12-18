@@ -1,6 +1,6 @@
 import { useGT, useMessages } from "gt-react";
 // SCIENT-FORK:START — a recording held for a sign-in, and a Retry that went to the clipboard.
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { CopiedTranscriptPill } from "../../scient/voice/CopiedTranscriptPill";
 // SCIENT-FORK:END
 import { cn } from "~/lib/utils";
@@ -10,6 +10,7 @@ import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpe
 import {
   IDLE_VOICE_STATE,
   // SCIENT-FORK:START
+  holdVoiceInputForSignIn,
   releaseVoiceInputSignInHolds,
   // SCIENT-FORK:END
   useRetainedVoiceInputSession,
@@ -41,11 +42,14 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
     hidden || presented || !session ? IDLE_VOICE_STATE : state,
     () => session?.cancel(),
   );
-  // SCIENT-FORK:START — back from Settings, a recording held for its sign-in is the person's again.
-  // The window's own indicator is hidden while Settings is open; the one inside Settings never is.
+  // SCIENT-FORK:START — while Settings covers the window, a recording kept for a sign-in stays,
+  // whatever Settings closes behind it; back from Settings it is the person's again. The window's
+  // own indicator is hidden while Settings is open; the one inside Settings never is. A layout
+  // effect, so the hold is in place before the editors Settings closes release their recordings.
   const wasHidden = useRef(hidden);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the sign-in hold once Settings closes over the window
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds a sign-in recording while Settings covers the window
+  useLayoutEffect(() => {
+    if (!wasHidden.current && hidden) holdVoiceInputForSignIn();
     if (wasHidden.current && !hidden) releaseVoiceInputSignInHolds();
     wasHidden.current = hidden;
   }, [hidden]);

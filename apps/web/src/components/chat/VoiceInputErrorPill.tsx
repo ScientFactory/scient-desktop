@@ -6,9 +6,6 @@ import { CircleAlertIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { VoiceInputPill } from "./VoiceInputPill";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-// SCIENT-FORK:START — Settings can close the editor; Sign in keeps its recording until it closes.
-import { holdVoiceInputForSignIn } from "../../speech/voiceInputSession";
-// SCIENT-FORK:END
 
 const VOICE_ERROR_LABELS: Readonly<Record<VoiceInputErrorCode, string>> = {
   "microphone-blocked": msg("Mic blocked"),
@@ -126,10 +123,7 @@ export function VoiceInputErrorPill(props: {
           variant="ghost"
           aria-label={gt`Sign in to ChatGPT`}
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            holdVoiceInputForSignIn();
-            void navigate({ to: "/settings/providers" });
-          }}
+          onClick={() => void navigate({ to: "/settings/providers" })}
           className="shrink-0"
         >
           {gt`Sign in`}

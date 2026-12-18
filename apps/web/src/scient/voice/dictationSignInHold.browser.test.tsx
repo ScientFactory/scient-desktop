@@ -31,6 +31,7 @@ import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInpu
 import { IssueCommentComposer } from "../../components/issue/IssueCommentComposer";
 import { PullRequestComposer } from "../../components/pullRequest/PullRequestComposer";
 import { findAssistantCitationSourceAnchor } from "../../lib/assistantTextSelection";
+import { usePendingSurfaceNavigationBlocker } from "../fileSurfaces/usePendingSurfaceDeparture";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
 
 const PRIMARY = EnvironmentId.make("primary-env");
@@ -525,5 +526,40 @@ it("dismisses a closed pull request composer's recording from Settings", async (
   await act(() => screen.router?.navigate({ to: "/" }));
   await composer.click();
   await expect.element(page.getByLabelText("Comment on this pull request")).toBeVisible();
+  await expect.element(page.getByText("Transcription failed")).not.toBeInTheDocument();
+});
+
+const FAILED_FILE: ReadonlySet<string> = new Set(["file"]);
+
+/** A file whose save failed, which cancels leaving the page as the file surfaces do. */
+function FailedFileSave({ onCancelled }: { onCancelled: () => void }) {
+  usePendingSurfaceNavigationBlocker(FAILED_FILE, {
+    attentionSurfaceIds: FAILED_FILE,
+    onAttention: onCancelled,
+  });
+  return null;
+}
+
+it("lets the editor's × dismiss a sign-in failure when a failed file save keeps Settings from opening", async () => {
+  chooseChatGpt();
+  const cancelled = vi.fn();
+  await using screen = await render(
+    <ChatLayout>
+      {() => (
+        <>
+          <FailedFileSave onCancelled={cancelled} />
+          <IssueComposer />
+        </>
+      )}
+    </ChatLayout>,
+  );
+  await dictateSignedOut();
+
+  await page.getByRole("button", { name: "Sign in to ChatGPT" }).click();
+  await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+  expect(screen.router?.state.location.pathname).toBe("/");
+  await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Dismiss voice input error" }).click();
   await expect.element(page.getByText("Transcription failed")).not.toBeInTheDocument();
 });

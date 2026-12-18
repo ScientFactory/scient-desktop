@@ -193,7 +193,7 @@ export class VoiceInputSession {
   private readonly scientPlatform: ReturnType<typeof createScientDictationPlatform> | null;
   /** What the last press was for, read at once: its recording never looks at the editor again. */
   private pressedScient: ScientDictationContext | null = null;
-  /** Sign in opened Settings, which can close the editor; until it closes, nothing releases this recording. */
+  /** Settings is open over the window and can close the editor; until it closes, nothing releases this recording. */
   private signInHold = false;
   // SCIENT-FORK:END
 
@@ -617,7 +617,7 @@ export class VoiceInputSession {
     return this.scientPlatform?.signInPending(providers) ?? false;
   }
 
-  /** Holds a recording kept for a ChatGPT sign-in while Settings is open for it. */
+  /** Holds a recording kept for a ChatGPT sign-in while Settings is open over the window. */
   holdForSignIn(): void {
     if (this.controller.currentState.phase === "error" && this.scientPlatform?.signInNeeded())
       this.signInHold = true;
@@ -928,9 +928,10 @@ export function backgroundVoiceInput() {
 
 // SCIENT-FORK:START
 /**
- * Sign in opens Settings, which can close the editor behind it: a comment popup, a page, a
+ * Settings, opened over the window, can close the editor behind it: a comment popup, a page, a
  * citation in a thread moved to the background. Until Settings closes, nothing those editors do
- * releases a recording kept for that sign-in.
+ * releases a recording kept for a sign-in. Taken once Settings opens, so a navigation that never
+ * gets there holds nothing.
  */
 export function holdVoiceInputForSignIn(): void {
   for (const session of sessions.keys()) session.holdForSignIn();
