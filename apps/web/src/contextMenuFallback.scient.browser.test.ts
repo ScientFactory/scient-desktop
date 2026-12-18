@@ -36,7 +36,16 @@ it("keeps the leading check column when every row is checkable", () => {
     { id: "default", label: "Project default", checked: false },
     { id: "work", label: "Work", checked: true },
   ]);
-  const [unchecked, checked] = rows();
-  expect(unchecked!.labelLeft).toBe(checked!.labelLeft);
+  // Tailwind sizes the check in the app but not on this test page, so compare
+  // structure: each row leads with its check or the check's spacer.
+  const leading = [...document.querySelectorAll("[data-context-menu] button")].map((button) => [
+    button.firstElementChild?.tagName.toLowerCase(),
+    button.firstElementChild?.getAttribute("aria-hidden"),
+  ]);
+  expect(leading).toEqual([
+    ["span", "true"],
+    ["svg", "true"],
+  ]);
+  const [, checked] = rows();
   expect(checked!.checkLeft).toBeLessThan(checked!.labelLeft);
 });
