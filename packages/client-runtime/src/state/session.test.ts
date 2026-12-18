@@ -20,7 +20,11 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
+import {
+  createEnvironmentSessionAtoms,
+  sessionDeniesScope,
+  sessionKeepsScope, // SCIENT-FORK
+} from "./session.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -55,11 +59,13 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
   let requestCount = 0;
   const originChecks = yield* Ref.make(0);
   const transport = yield* SubscriptionRef.make(Option.some(rpcSession()));
+  // SCIENT-FORK: tests replace the credential, as pairing again does.
+  const prepared = yield* SubscriptionRef.make(Option.some(PREPARED));
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
     session: transport,
-    prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+    prepared,
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
@@ -100,7 +106,7 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
       if (!result.waiting && result._tag !== "Initial") return result;
     }
   });
-  return { transport, originChecks, nextSettled };
+  return { transport, prepared, originChecks, nextSettled };
 });
 
 const unreachable = () => Promise.reject(new TypeError("Network request failed"));
@@ -163,4 +169,73 @@ describe("environment session state", () => {
       expect(yield* Ref.get(harness.originChecks)).toBe(1);
     }),
   );
+
+  // SCIENT-FORK:START — a read lost on the network keeps a grant only while the host still stands by it.
+  it.effect("keeps a grant through a read lost on the network", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness((requestNumber) =>
+        requestNumber === 1 ? Promise.resolve(Response.json(SESSION)) : unreachable(),
+      );
+      expect(sessionKeepsScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
+
+      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+      const networkFailure = yield* harness.nextSettled();
+      expect(networkFailure._tag).toBe("Failure");
+      expect(sessionKeepsScope(networkFailure, "orchestration:read")).toBe(true);
+    }),
+  );
+
+  it.effect("stays denied after a rejection until a read grants the scope again", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness((requestNumber) => {
+        if (requestNumber === 1 || requestNumber === 5)
+          return Promise.resolve(Response.json(SESSION));
+        if (requestNumber === 2) return Promise.resolve(new Response(null, { status: 403 }));
+        return unreachable();
+      });
+      expect(sessionKeepsScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
+
+      for (const _read of ["rejected", "lost", "lost again"]) {
+        yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+        const result = yield* harness.nextSettled();
+        expect(result._tag).toBe("Failure");
+        expect(sessionKeepsScope(result, "orchestration:read")).toBe(false);
+        expect(AsyncResult.getOrElse(result, () => null)).toBeNull();
+      }
+
+      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+      expect(sessionKeepsScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
+    }),
+  );
+
+  it.effect("does not carry a grant over to a replaced credential", () =>
+    Effect.gen(function* () {
+      const narrower = { ...SESSION, scopes: [] } satisfies AuthSessionState;
+      const harness = yield* makeHarness((requestNumber) => {
+        if (requestNumber === 1) return Promise.resolve(Response.json(SESSION));
+        if (requestNumber === 3) return Promise.resolve(Response.json(narrower));
+        return unreachable();
+      });
+      expect(sessionKeepsScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
+
+      // Paired again with another credential; its first read is lost on the network.
+      yield* SubscriptionRef.set(
+        harness.prepared,
+        Option.some({ ...PREPARED, httpAuthorization: { _tag: "Bearer", token: "paired-again" } }),
+      );
+      const lost = yield* harness.nextSettled();
+      expect(lost._tag).toBe("Failure");
+      expect(sessionKeepsScope(lost, "orchestration:read")).toBe(false);
+
+      // The new credential grants less, and a later lost read keeps that answer.
+      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+      expect(sessionKeepsScope(yield* harness.nextSettled(), "orchestration:read")).toBe(false);
+      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+      const lostAgain = yield* harness.nextSettled();
+      expect(lostAgain._tag).toBe("Failure");
+      expect(AsyncResult.getOrElse(lostAgain, () => null)).toEqual(narrower);
+      expect(sessionKeepsScope(lostAgain, "orchestration:read")).toBe(false);
+    }),
+  );
+  // SCIENT-FORK:END
 });

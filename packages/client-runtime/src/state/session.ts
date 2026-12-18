@@ -28,6 +28,7 @@ import {
   initialConfigChanges,
   loadEnvironmentSessionState,
   preparedConnectionChanges,
+  sameHttpAuthorization,
   transportSessionChanges,
 } from "./environmentSessions.ts";
 
@@ -70,6 +71,23 @@ export function sessionDeniesScope(
   if (result._tag === "Success") return !sessionGrantsScope(result.value, scope);
   return result._tag === "Failure" && isSessionRejection(result.cause);
 }
+
+// SCIENT-FORK:START — a read lost on the network keeps the grant the host last gave.
+/**
+ * True while this client's session grants the scope. A read that failed on the network keeps
+ * the last answer; `sessionStateAtom` drops that answer once the host rejects the credential or
+ * the credential is replaced, so only a fresh read can grant the scope again.
+ */
+export function sessionKeepsScope(
+  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+  scope: AuthEnvironmentScope,
+): boolean {
+  const session = AsyncResult.getOrElse(result, () => null);
+  return (
+    session !== null && sessionGrantsScope(session, scope) && !sessionDeniesScope(result, scope)
+  );
+}
+// SCIENT-FORK:END
 
 function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
   const error = Option.getOrNull(Cause.findErrorOption(cause));
@@ -151,6 +169,10 @@ function makeEnvironmentSessionAtoms<R, E>(
   const sessionStateAtom = Atom.family((environmentId: EnvironmentId) => {
     let consecutiveFailures = 0;
     let backoffConnection: RpcSession | null = null;
+    // SCIENT-FORK:START — the credential whose successful read the shown session came from;
+    // undefined before any, and once the host rejected it until a new read succeeds.
+    let grantedAuthorization: PreparedConnection["httpAuthorization"] | undefined;
+    // SCIENT-FORK:END
     return runtime
       .atom((get) => {
         const prepared = Option.getOrNull(get(preparedConnectionValueAtom(environmentId)));
@@ -170,8 +192,17 @@ function makeEnvironmentSessionAtoms<R, E>(
           Effect.tap(() =>
             Effect.sync(() => {
               consecutiveFailures = 0;
+              // SCIENT-FORK: this credential's answer is now the one shown.
+              grantedAuthorization = prepared.httpAuthorization;
             }),
           ),
+          // SCIENT-FORK:START — the host rejecting the credential withdraws its earlier answer.
+          Effect.tapCause((cause) =>
+            Effect.sync(() => {
+              if (isSessionRejection(cause)) grantedAuthorization = undefined;
+            }),
+          ),
+          // SCIENT-FORK:END
           Effect.tapError(() => {
             const delayMs = sessionStateRetryDelayMs(consecutiveFailures);
             consecutiveFailures += 1;
@@ -184,6 +215,28 @@ function makeEnvironmentSessionAtoms<R, E>(
       })
       .pipe(
         Atom.swr({ staleTime: 30_000, revalidateOnMount: true }),
+        // SCIENT-FORK:START — an earlier answer survives a pending or failed re-read only while it
+        // is still this credential's latest: a rejection or a replaced credential drops it, so a
+        // later network failure cannot bring back a grant the host withdrew.
+        (source) =>
+          Atom.transform(
+            source,
+            (get): Atom.Type<typeof source> => {
+              const result = get(source);
+              if (result._tag === "Success" && !result.waiting) return result;
+              const prepared = Option.getOrNull(get(preparedConnectionValueAtom(environmentId)));
+              const answerIsCurrent =
+                grantedAuthorization !== undefined &&
+                (prepared === null ||
+                  sameHttpAuthorization(grantedAuthorization, prepared.httpAuthorization));
+              if (answerIsCurrent || Option.isNone(AsyncResult.value(result))) return result;
+              return result._tag === "Failure"
+                ? AsyncResult.failure(result.cause, { waiting: result.waiting })
+                : AsyncResult.initial(result.waiting);
+            },
+            { initialValueTarget: source },
+          ),
+        // SCIENT-FORK:END
         Atom.setIdleTTL(5 * 60_000),
         Atom.withLabel(`environment-session-state:${environmentId}`),
       );
