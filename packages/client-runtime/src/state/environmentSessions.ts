@@ -67,6 +67,10 @@ export const fetchEnvironmentSessionState = Effect.fn(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
   >;
   readonly timeoutMs?: number;
+  // SCIENT-FORK:START — told the moment the host answers that the credential is unauthenticated,
+  // even if the renewal that follows never finishes.
+  readonly onUnauthenticatedAnswer?: () => void;
+  // SCIENT-FORK:END
 }) {
   // SCIENT-FORK:START — the host's unauthenticated answer, kept in case its renewal then fails.
   let unauthenticatedAnswer: AuthSessionState | undefined;
@@ -84,7 +88,10 @@ export const fetchEnvironmentSessionState = Effect.fn(
       // This endpoint returns 200 with authenticated:false for expired credentials.
       isUnauthorizedResponse: (response) => {
         // SCIENT-FORK:START
-        if (!response.authenticated) unauthenticatedAnswer = response;
+        if (!response.authenticated) {
+          unauthenticatedAnswer = response;
+          input.onUnauthenticatedAnswer?.();
+        }
         // SCIENT-FORK:END
         return !response.authenticated;
       },
@@ -132,18 +139,27 @@ const sessionStateServices: Effect.Effect<SessionStateServices> = Effect.all({
 const fetchSessionStateWith = Effect.fnUntraced(function* (
   prepared: PreparedConnection,
   services: SessionStateServices,
+  onUnauthenticatedAnswer?: () => void, // SCIENT-FORK
 ) {
   if (Option.isNone(services.httpClient)) return yield* new SessionHttpClientUnavailable();
   return yield* fetchEnvironmentSessionState({
     prepared,
     signer: services.signer,
     remoteAuthorization: services.remoteAuthorization,
+    // SCIENT-FORK:START
+    ...(onUnauthenticatedAnswer === undefined ? {} : { onUnauthenticatedAnswer }),
+    // SCIENT-FORK:END
   }).pipe(Effect.provideService(HttpClient.HttpClient, services.httpClient.value));
 });
 
 /** The host's session state over the platform's optional signer, authorization and HTTP client. */
-export const loadEnvironmentSessionState = (prepared: PreparedConnection) =>
-  Effect.flatMap(sessionStateServices, (services) => fetchSessionStateWith(prepared, services));
+export const loadEnvironmentSessionState = (
+  prepared: PreparedConnection,
+  onUnauthenticatedAnswer?: () => void, // SCIENT-FORK
+) =>
+  Effect.flatMap(sessionStateServices, (services) =>
+    fetchSessionStateWith(prepared, services, onUnauthenticatedAnswer),
+  );
 
 function initialConfigOption<E>(
   initialConfig: Effect.Effect<ServerConfig, E>,
