@@ -39,7 +39,7 @@ function imageTotalFits(bytes: number): boolean {
  * Bytes an image counts while it prepares. Compression keeps every image within the per-image
  * cap and passes a smaller one through, so only a HEIC conversion or a re-encode can grow past it.
  */
-export function preparingComposerImageBytes(file: Pick<File, "size">): number {
+function preparingComposerImageBytes(file: Pick<File, "size">): number {
   return Math.min(file.size, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
 }
 
