@@ -67,7 +67,12 @@ export function sessionHasScope(
   scope: AuthEnvironmentScope,
 ): boolean {
   const session = AsyncResult.getOrElse(result, () => null);
-  return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
+  // SCIENT-FORK:START — a re-read that failed on the network keeps the last granted session;
+  // only the host rejecting the credential revokes it. The host checks grants on every command.
+  return (
+    session !== null && sessionGrantsScope(session, scope) && !sessionDeniesScope(result, scope)
+  );
+  // SCIENT-FORK:END
 }
 
 const environmentsWithScopeAtom = Atom.family((key: string) => {
