@@ -946,6 +946,26 @@
           "copyrights": ["Copyright (c) Microsoft Corporation"]
         }
       ]
+    },
+    {
+      "repositoryUrl": "https://github.com/csukuangfj/sherpa-onnx",
+      "license": "Apache-2.0",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "copyrights": ["Copyright (c) 2022-2025 Xiaomi Corporation"],
+          "preamble": [
+            "Scient finds the speakers in recordings with sherpa-onnx-node and its native platform package, unmodified from the npm release. The packages carry no license file; the project's license is Apache-2.0. Project: https://github.com/k2-fsa/sherpa-onnx."
+          ]
+        },
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Microsoft Corporation"],
+          "preamble": [
+            "Each sherpa-onnx platform package bundles the ONNX Runtime library. Project: https://github.com/microsoft/onnxruntime."
+          ]
+        }
+      ]
     }
   ],
   "customNotices": [

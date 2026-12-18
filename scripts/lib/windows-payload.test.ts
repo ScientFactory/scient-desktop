@@ -4,6 +4,7 @@ import {
   unexpectedWindowsNativeFiles,
   unexpectedWindowsServerAsarEntries,
   windowsCursorFiles,
+  windowsSherpaFiles,
   windowsTranscribeFiles,
 } from "./windows-payload.ts";
 
@@ -14,7 +15,10 @@ const speechFiles = windowsTranscribeFiles("x64").map(
   (file) =>
     `resources/server.asar.unpacked/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/${file}`,
 );
-const componentFiles = [...cursorFiles, ...speechFiles];
+const speakerFiles = windowsSherpaFiles("x64").map(
+  (file) => `resources/server.asar.unpacked/node_modules/sherpa-onnx-win-x64/${file}`,
+);
+const componentFiles = [...cursorFiles, ...speechFiles, ...speakerFiles];
 
 // regression: 175444cee1 fix(desktop): validate Windows payload components and native targets
 it.each([cursorFiles[0]!, speechFiles[0]!])(
@@ -37,19 +41,32 @@ it.each([
 });
 
 it("admits T3's transcription engine as its own component", () => {
-  const omitted = analyzeWindowsPayloadInventory({ files: cursorFiles, arch: "x64" });
+  const omitted = analyzeWindowsPayloadInventory({
+    files: [...cursorFiles, ...speakerFiles],
+    arch: "x64",
+  });
   assert.deepStrictEqual(omitted.missingFiles, speechFiles);
   const result = analyzeWindowsPayloadInventory({
     files: componentFiles,
     arch: "x64",
   });
   assert.equal(result.counts.transcribe, 13);
-  assert.equal(result.allowance, 22 + 13);
+  assert.equal(result.counts.speakers, 4);
+  assert.equal(result.allowance, 22 + 13 + 4);
   const partial = analyzeWindowsPayloadInventory({
-    files: [...cursorFiles, ...speechFiles.slice(1)],
+    files: [...cursorFiles, ...speechFiles.slice(1), ...speakerFiles],
     arch: "x64",
   });
   assert.deepStrictEqual(partial.missingFiles, [speechFiles[0]]);
+});
+
+it("admits pyannote's sherpa-onnx libraries as their own component, on x64 only", () => {
+  const partial = analyzeWindowsPayloadInventory({
+    files: componentFiles.filter((file) => file !== speakerFiles[0]),
+    arch: "x64",
+  });
+  assert.deepStrictEqual(partial.missingFiles, [speakerFiles[0]]);
+  assert.deepStrictEqual(windowsSherpaFiles("arm64"), []);
 });
 
 it("admits only the explicitly staged preview inventory", () => {
@@ -64,7 +81,7 @@ it("admits only the explicitly staged preview inventory", () => {
   });
   assert.lengthOf(result.missingFiles, 0);
   assert.lengthOf(result.unexpectedFiles, 0);
-  assert.equal(result.allowance, 37);
+  assert.equal(result.allowance, 41);
 });
 
 it.each(["x64", "arm64"] as const)(
@@ -95,7 +112,7 @@ it("does not grant additional allowance to a large dependency spill", () => {
     files: [...componentFiles, ...spill],
     arch: "x64",
   });
-  assert.equal(result.allowance, 35);
+  assert.equal(result.allowance, 39);
   assert.equal(result.counts.core, 20_000);
 });
 
@@ -123,20 +140,20 @@ it("validates slim Windows payloads without Linux Cursor helpers or Linux native
   assert.isFalse(slimCursorFiles.some((file) => file.includes("sdk-linux-")));
 
   const slimOk = analyzeWindowsPayloadInventory({
-    files: [...slimCursorFiles, ...speechFiles],
+    files: [...slimCursorFiles, ...speechFiles, ...speakerFiles],
     arch: "x64",
     linuxBackend: false,
   });
   assert.deepStrictEqual(slimOk.missingFiles, []);
   assert.deepStrictEqual(slimOk.unexpectedFiles, []);
-  assert.equal(slimOk.allowance, 11 + 13);
+  assert.equal(slimOk.allowance, 11 + 13 + 4);
 
   const injectedLinux = [
     "resources/node_modules/@cursor/sdk-linux-x64/bin/rg",
     "resources/server.asar.unpacked/node_modules/node-pty/prebuilds/linux-x64/pty.node",
   ];
   const slimRejected = analyzeWindowsPayloadInventory({
-    files: [...slimCursorFiles, ...speechFiles, ...injectedLinux],
+    files: [...slimCursorFiles, ...speechFiles, ...speakerFiles, ...injectedLinux],
     arch: "x64",
     linuxBackend: false,
   });
@@ -161,4 +178,25 @@ it("validates slim Windows payloads without Linux Cursor helpers or Linux native
     "/node_modules/koffi/prebuilds/linux_x64/koffi.node",
     "/node_modules/node-pty/prebuilds/linux-x64/pty.node",
   ]);
+});
+
+it("treats sherpa-onnx's win- packages as Windows targets", () => {
+  assert.deepStrictEqual(
+    unexpectedWindowsNativeFiles(
+      [
+        "resources/server.asar.unpacked/node_modules/sherpa-onnx-win-x64/sherpa-onnx.node",
+        "resources/server.asar.unpacked/node_modules/sherpa-onnx-win-arm64/sherpa-onnx.node",
+      ],
+      "x64",
+    ),
+    ["resources/server.asar.unpacked/node_modules/sherpa-onnx-win-arm64/sherpa-onnx.node"],
+  );
+  assert.deepStrictEqual(
+    unexpectedWindowsServerAsarEntries(
+      ["node_modules/sherpa-onnx-win-x64/index.js", "node_modules/sherpa-onnx-win-ia32/index.js"],
+      "x64",
+      false,
+    ),
+    ["node_modules/sherpa-onnx-win-ia32/index.js"],
+  );
 });

@@ -1416,11 +1416,14 @@ export const WSL_RUNTIME_ARCHIVE_EXCLUDED_PREFIXES = [
   "node_modules/@cursor/sdk-win32-",
   "node_modules/@koromix/koffi-win32-",
   "node_modules/@transcribe-cpp/win32-",
+  "node_modules/sherpa-onnx-win-",
 ] as const;
 // SCIENT-FORK:START — Scient builds its own WSL archive; Windows packages never load there.
 // A package built for Windows names its target (`koffi-win32-x64`, `win32-x64-cpu-vulkan`); none
 // can load in WSL, so a new one that the list above misses fails the build instead of shipping.
-const WSL_RUNTIME_ARCHIVE_WINDOWS_PACKAGE = /^node_modules\/(?:@[^/]+\/)?[^/]*win32-/;
+// sherpa-onnx names its Windows packages `win-x64`.
+const WSL_RUNTIME_ARCHIVE_WINDOWS_PACKAGE =
+  /^node_modules\/(?:@[^/]+\/)?(?:[^/]*win32-|[^/]*-win-)/;
 
 export const findForbiddenWslRuntimeArchiveMember = (members: ReadonlyArray<string>) =>
   members.find(
@@ -3469,6 +3472,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           asarUnpack: [
             `${COMPUTE_BRIDGE_ASAR_UNPACK_DIR}/**/*`,
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
+            // sherpa-onnx.node loads its ONNX Runtime and C API libraries from its own folder.
+            "**/node_modules/sherpa-onnx-*/**/*.{dylib,so,so.*}",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
             ...(platform === "mac"
               ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}"]

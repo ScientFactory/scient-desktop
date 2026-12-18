@@ -13,6 +13,8 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "@transcribe-cpp/",
   "koffi",
   "@koromix/",
+  // The speech worker requires it from disk for pyannote; it loads per-platform native packages.
+  "sherpa-onnx-",
   // The dictation cleanup worker requires it from disk and it loads per-platform binaries.
   "onnxruntime-node",
   "onnxruntime-common",
