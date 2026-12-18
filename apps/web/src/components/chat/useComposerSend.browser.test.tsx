@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   EnvironmentId,
   MessageId,
+  OrchestrationV2DispatchCommandError,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1186,6 +1187,31 @@ describe("mounted composer send admission owner", () => {
       ),
     ).toBe(false);
   });
+  it("sends the same draft under a new identity after the server durably rejected it", async () => {
+    await using fixture = await setup();
+    fixture.command.mockImplementationOnce((packet) =>
+      settlePromise(async () => {
+        throw new OrchestrationV2DispatchCommandError({
+          commandId: packet.input.commandId!,
+          commandType: "message.dispatch",
+          message: "Command was previously rejected.",
+          commandDisposition: "rejected",
+        });
+      }),
+    );
+    await fixture.send();
+    const first = fixture.command.mock.calls[0]?.[0];
+    expect(first?.input.commandId).toMatch(/^composer-submission:qitem_/);
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget)?.prompt,
+    ).toBe("$captured Please investigate");
+    await fixture.send();
+    const retry = fixture.command.mock.calls[1]?.[0];
+    expect(retry?.input.commandId).toMatch(/^composer-submission:qitem_/);
+    expect(retry?.input.commandId).not.toBe(first?.input.commandId);
+    expect(retry?.input.message.messageId).not.toBe(first?.input.message.messageId);
+  });
+
   it("keeps a newer draft when an ordinary acknowledgement arrives late", async () => {
     await using fixture = await setup({});
     const admitted = Promise.withResolvers<void>();
