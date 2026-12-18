@@ -212,8 +212,7 @@ export function useComposerAttachmentIntake(input: {
         projectSelectionRequired ||
         stripInlineContextReferences(promptRef.current).trim().length > 0);
 
-    // SCIENT-FORK:START — a paste past 100 attachments or 80 MiB of images is refused whole,
-    // before any of it is added. Images still preparing count, so overlapping pastes see each other.
+    // SCIENT-FORK:START — a paste past 100 attachments or 80 MiB of images is refused whole.
     const limitScope = {
       environmentId: input.environmentId,
       activeThreadId,
@@ -221,15 +220,7 @@ export function useComposerAttachmentIntake(input: {
       questionAttachmentTarget,
       attachmentDraftTarget,
     };
-    const pasteLimitError = composerPasteLimitError(
-      limitScope,
-      { files, reservedCount: countReservedAttachments(), fileStagingLimit },
-      m,
-    );
-    if (pasteLimitError !== null) {
-      setThreadError(threadId, pasteLimitError);
-      return notStaged;
-    }
+    let pasteOverCapacity = false;
     // SCIENT-FORK:END
     // Validation happens synchronously so concurrent pastes see each other:
     // accepted files reserve their attachment slots (as preparing images)
@@ -328,6 +319,7 @@ export function useComposerAttachmentIntake(input: {
       }
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
         error = attachmentLimitError;
+        pasteOverCapacity = true; // SCIENT-FORK: the whole paste is refused below.
         continue;
       }
       if (attachmentKind !== "file" && unstageableError !== null) {
@@ -355,6 +347,18 @@ export function useComposerAttachmentIntake(input: {
         reservedCount += 1;
       }
     }
+    // SCIENT-FORK:START — checked before anything is added; images still preparing count, so
+    // overlapping pastes see each other.
+    const pasteLimitError = composerPasteLimitError(
+      limitScope,
+      { images: acceptedImages, overCapacity: pasteOverCapacity },
+      m,
+    );
+    if (pasteLimitError !== null) {
+      setThreadError(threadId, pasteLimitError);
+      return notStaged;
+    }
+    // SCIENT-FORK:END
     setThreadError(threadId, error);
     let insertedAny = false;
     let stagedCount = 0;

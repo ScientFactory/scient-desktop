@@ -1,5 +1,10 @@
 import { useEffect } from "react";
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { expect, it, vi } from "vite-plus/test";
@@ -334,4 +339,166 @@ it("reports an image the full draft turns away and cancels the send waiting for 
     threadId,
     expect.stringContaining("100 files per message"),
   );
+});
+
+it("refuses an image with a held image's name, type and size whole, with its PDF", async () => {
+  const target = DraftId.make("scient-intake-ambiguous-repeat");
+  fillDraftImages(target, 8);
+  await using fixture = await renderIntake(target);
+  compression.prepare.mockReset().mockImplementation(passThrough);
+
+  // Same name, type and size as a held image, but other bytes: only reading them would tell.
+  const lookalike = new File([new Uint8Array(10 * MiB).fill(1)], "held-0.png", {
+    type: "image/png",
+  });
+  await act(() => fixture.intake.addComposerAttachments([lookalike, pdf()]));
+
+  expect(compression.prepare).not.toHaveBeenCalled();
+  expect(fixture.draft()?.files).toEqual([]);
+  expect(fixture.draft()?.images).toHaveLength(8);
+  expect(fixture.setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    expect.stringContaining("80 MiB"),
+  );
+});
+
+it("takes no slot for a file the intake inserts as a local path", async () => {
+  const target = DraftId.make("scient-intake-local-path");
+  fillDraftFiles(
+    target,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) =>
+      notes("x", `held-${index}.txt`),
+    ),
+  );
+  const insertLocalFileFallbackPaths = vi.fn(
+    async (entries: ReadonlyArray<{ readonly path: string }>) => ({
+      insertedCount: entries.length,
+      failedEntries: [],
+      draftLeft: false,
+    }),
+  );
+  await using fixture = await renderIntake(target, {
+    // A direct route stages up to 2 GiB, but a file past 50 MiB is inserted as its path.
+    fileStagingLimit: 2 * 1024 * MiB,
+    createLocalFileFallbackPathResolver: () => (file) => `/data/${file.name}`,
+    insertLocalFileFallbackPaths,
+  });
+
+  const archive = new File([new Uint8Array(60 * MiB)], "archive.zip", { type: "application/zip" });
+  await act(() => fixture.intake.addComposerAttachments([archive]));
+
+  expect(insertLocalFileFallbackPaths).toHaveBeenCalledWith(
+    [expect.objectContaining({ path: "/data/archive.zip" })],
+    expect.anything(),
+  );
+  expect(fixture.setThreadError).not.toHaveBeenCalledWith(
+    threadId,
+    expect.stringContaining("files per message"),
+  );
+});
+
+it("lets a file that restores a needs-reattach marker take the marker's slot", async () => {
+  const target = DraftId.make("scient-intake-reattach");
+  fillDraftFiles(
+    target,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) =>
+      notes("x", `held-${index}.txt`),
+    ),
+  );
+  useComposerDraftStore
+    .getState()
+    .addFiles(target, [
+      {
+        type: "file",
+        id: "marker",
+        name: "paper.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 3,
+        file: null,
+      },
+    ]);
+  // The intake finds markers through the composer's ref to the draft's files.
+  const composerFilesRef = {
+    current: useComposerDraftStore.getState().getComposerDraft(target)!.files,
+  };
+  await using fixture = await renderIntake(target, { composerFilesRef });
+
+  await act(() => fixture.intake.addComposerAttachments([pdf(), notes("y", "extra.txt")]));
+  expect(fixture.setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    expect.stringContaining(`${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message`),
+  );
+  await act(() => fixture.intake.addComposerAttachments([pdf()]));
+  const draft = fixture.draft();
+  expect(draft?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+  expect(draft?.files.find((file) => file.name === "paper.pdf")?.file).not.toBeNull();
+});
+
+it("adds a non-vision image format as a file, outside the image total", async () => {
+  const target = DraftId.make("scient-intake-tiff");
+  fillDraftImages(target, 8);
+  await using fixture = await renderIntake(target);
+  compression.prepare.mockReset().mockImplementation(passThrough);
+
+  const tiff = new File([new Uint8Array(20 * MiB)], "scan.tiff", { type: "image/tiff" });
+  await act(() => fixture.intake.addComposerAttachments([tiff]));
+
+  expect(fixture.draft()?.files.map((file) => file.name)).toEqual(["scan.tiff"]);
+  expect(compression.prepare).not.toHaveBeenCalled();
+});
+
+it("leaves a source too large to compress to the intake's own message", async () => {
+  const target = DraftId.make("scient-intake-too-large-source");
+  fillDraftImages(target, 8);
+  await using fixture = await renderIntake(target);
+  compression.prepare.mockReset().mockImplementation(passThrough);
+
+  await act(() => fixture.intake.addComposerAttachments([png("huge.png", 51 * MiB), pdf()]));
+
+  expect(fixture.setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    expect.stringContaining("too large to attach, even after compression"),
+  );
+  expect(fixture.draft()?.files.map((file) => file.name)).toEqual(["paper.pdf"]);
+});
+
+it("counts a prepared image at its compressed size, after refusing a paste at its estimate", async () => {
+  const target = DraftId.make("scient-intake-compressed-size");
+  fillDraftImages(target, 7);
+  await using fixture = await renderIntake(target);
+  const compressing = Promise.withResolvers<void>();
+  compression.prepare.mockReset().mockImplementation(async (file: File) => {
+    await compressing.promise;
+    return file.name === "large.png"
+      ? {
+          ok: true as const,
+          file: new File([new Uint8Array(MiB)], "large.jpg", { type: "image/jpeg" }),
+          recompressed: true,
+        }
+      : passThrough(file);
+  });
+
+  let first!: Promise<boolean>;
+  await act(() => {
+    first = fixture.intake.addComposerAttachments([png("large.png", 11 * MiB)]);
+  });
+  // While it prepares it counts at the 10 MiB it may compress to, so 9 MiB more does not fit.
+  await act(() => fixture.intake.addComposerAttachments([png("next.png", 9 * MiB)]));
+  expect(fixture.setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    expect.stringContaining("80 MiB"),
+  );
+  await act(async () => {
+    compressing.resolve();
+    await first;
+  });
+
+  // Prepared, it counts at its real 1 MiB, so the same paste now fits.
+  await act(() => fixture.intake.addComposerAttachments([png("next.png", 9 * MiB)]));
+  expect(
+    fixture
+      .draft()
+      ?.images.map((image) => image.sizeBytes)
+      .slice(-2),
+  ).toEqual([MiB, 9 * MiB]);
 });

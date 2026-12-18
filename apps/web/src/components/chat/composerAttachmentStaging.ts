@@ -12,51 +12,20 @@ import {
   type ComposerImageAttachment,
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
-  composerFileMatchesReattachMarker,
-  composerFileNeedsReattach,
   composerTargetKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import type { MessageResolver } from "../../i18n/messages";
-import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import type { PendingUserInput } from "../../session-logic";
-import {
-  classifyComposerAttachmentFile,
-  composerFileAttachmentMimeType,
-  composerImageDedupKey,
-  composerImageSourceKey,
-  normalizeComposerImageFileMimeType,
-} from "./composerAttachmentFiles";
+import { composerImageDedupKey } from "./composerAttachmentFiles";
 import { getPreparingComposerImages } from "./preparingComposerImages";
 
 /**
- * Scient warns before a paste lands when the message could not be sent: more than 100
- * attachments, or more than 80 MiB of images. The draft and the other questions of the same
+ * Scient refuses a paste whole before it lands when the message could not be sent: more than
+ * 100 attachments, or more than 80 MiB of images. The draft and the other questions of the same
  * request share those limits, and images still preparing count at their estimate.
  */
-export type ComposerAttachmentLimit = "attachments" | "image-bytes";
-
-/** The message's attachments and image bytes, with what the paste would add. */
-export function composerAttachmentLimit(input: {
-  readonly reservedCount: number;
-  readonly reservedImageBytes: number;
-  readonly addedCount: number;
-  readonly addedImageBytes: number;
-}): ComposerAttachmentLimit | null {
-  if (
-    input.addedCount > 0 &&
-    input.reservedCount + input.addedCount > PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-  )
-    return "attachments";
-  if (
-    input.addedImageBytes > 0 &&
-    !imageTotalFits(input.reservedImageBytes + input.addedImageBytes)
-  )
-    return "image-bytes";
-  return null;
-}
-
 // The contract keeps its 80 MiB total private, so ask it about one image of that size.
 function imageTotalFits(bytes: number): boolean {
   return (
@@ -131,72 +100,28 @@ function reservedImageBytes(
   return total;
 }
 
-function limitMessage(limit: ComposerAttachmentLimit, m: MessageResolver): string {
-  return limit === "attachments"
-    ? m(msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`)
-    : m(
-        msg("Images can total up to 80 MiB per message. Use smaller images or send fewer at once."),
-      );
-}
-
 /**
- * Checks a paste before any of it is added, counting only what the intake takes. A non-vision
- * image is a file, a file restoring a needs-reattach marker takes its slot, and an image the
- * draft already holds adds no bytes. Returns the message to show when the paste does not fit.
+ * Checks a paste once the intake has sorted it and before any of it is added. `overCapacity` is
+ * the intake's own count: a path or a restored marker takes no new slot. Every accepted image
+ * counts as new, since only its bytes, read later, show whether the draft holds it.
  */
 export function composerPasteLimitError(
   scope: ComposerAttachmentLimitScope,
-  paste: {
-    readonly files: ReadonlyArray<File>;
-    readonly reservedCount: number;
-    readonly fileStagingLimit: number | null;
-  },
+  paste: { readonly images: ReadonlyArray<File>; readonly overCapacity: boolean },
   m: MessageResolver,
 ): string | null {
-  const targets = limitTargets(scope);
-  const store = useComposerDraftStore.getState();
-  const draft = store.getComposerDraft(scope.attachmentDraftTarget);
-  const markers = (draft?.files ?? []).filter(composerFileNeedsReattach);
-  const knownImages = new Set(
-    [
-      ...(draft?.images ?? []),
-      ...getPreparingComposerImages(composerTargetKey(scope.attachmentDraftTarget)),
-    ].map((image) => composerImageSourceKey(image.file)),
-  );
-  let addedCount = 0;
-  let addedImageBytes = 0;
-  for (const file of paste.files) {
-    if (classifyComposerAttachmentFile(file) === "image") {
-      if (file.size === 0 || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) continue;
-      addedCount += 1;
-      const sourceKey = composerImageSourceKey(normalizeComposerImageFileMimeType(file));
-      if (knownImages.has(sourceKey)) continue;
-      knownImages.add(sourceKey);
-      addedImageBytes += preparingComposerImageBytes(file);
-      continue;
-    }
-    if (paste.fileStagingLimit === null || file.size <= 0 || file.size > paste.fileStagingLimit)
-      continue;
-    const marker = markers.findIndex((candidate) =>
-      composerFileMatchesReattachMarker(candidate, {
-        name: file.name.trim() ? file.name : "file",
-        mimeType: composerFileAttachmentMimeType(file),
-        sizeBytes: file.size,
-      }),
+  if (paste.overCapacity)
+    return m(
+      msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
     );
-    if (marker !== -1) {
-      markers.splice(marker, 1);
-      continue;
-    }
-    addedCount += 1;
-  }
-  const limit = composerAttachmentLimit({
-    reservedCount: paste.reservedCount,
-    reservedImageBytes: addedImageBytes > 0 ? reservedImageBytes(targets) : 0,
-    addedCount,
-    addedImageBytes,
-  });
-  return limit === null ? null : limitMessage(limit, m);
+  if (paste.images.length === 0) return null;
+  let total = reservedImageBytes(limitTargets(scope));
+  for (const image of paste.images) total += preparingComposerImageBytes(image);
+  return imageTotalFits(total)
+    ? null
+    : m(
+        msg("Images can total up to 80 MiB per message. Use smaller images or send fewer at once."),
+      );
 }
 
 /**

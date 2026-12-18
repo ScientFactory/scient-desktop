@@ -17,7 +17,6 @@ import { questionAttachmentDraftId } from "../../questionAttachments";
 import type { PendingUserInput } from "../../session-logic";
 import {
   type ComposerAttachmentLimitScope,
-  composerAttachmentLimit,
   composerPasteLimitError,
   refuseComposerImagesPastLimit,
 } from "./composerAttachmentStaging";
@@ -31,7 +30,6 @@ const MiB = 1024 * 1024;
 const draftId = DraftId.make("aggregate-attachment-preflight");
 const image = (index: number, bytes = 10 * MiB, type = "image/png") =>
   new File([new Uint8Array(bytes)], `photo-${index}.${type.split("/")[1]}`, { type });
-const pdf = (name = "paper.pdf") => new File(["pdf"], name, { type: "application/pdf" });
 const scope = (
   overrides: Partial<ComposerAttachmentLimitScope> = {},
 ): ComposerAttachmentLimitScope => ({
@@ -58,22 +56,13 @@ function addDraftImages(target: ComposerThreadTarget, files: ReadonlyArray<File>
   );
 }
 
-function draftCount(target: ComposerThreadTarget = draftId) {
-  const draft = useComposerDraftStore.getState().getComposerDraft(target);
-  return (draft?.images.length ?? 0) + (draft?.files.length ?? 0);
-}
-
 function pasteError(
-  files: ReadonlyArray<File>,
-  options: { scope?: ComposerAttachmentLimitScope; reservedCount?: number } = {},
+  images: ReadonlyArray<File>,
+  options: { scope?: ComposerAttachmentLimitScope; overCapacity?: boolean } = {},
 ) {
   return composerPasteLimitError(
     options.scope ?? scope(),
-    {
-      files,
-      reservedCount: options.reservedCount ?? draftCount(),
-      fileStagingLimit: 100 * MiB,
-    },
+    { images, overCapacity: options.overCapacity ?? false },
     mSource,
   );
 }
@@ -85,24 +74,16 @@ describe("composer attachment limits", () => {
   });
   afterEach(() => cancelPreparingComposerImages(draftId));
 
-  it("refuses a paste only when it adds attachments or image bytes past a limit", () => {
-    const limit = (input: Partial<Parameters<typeof composerAttachmentLimit>[0]>) =>
-      composerAttachmentLimit({
-        reservedCount: 0,
-        reservedImageBytes: 0,
-        addedCount: 0,
-        addedImageBytes: 0,
-        ...input,
-      });
-    expect(limit({ reservedCount: 99, addedCount: 1 })).toBeNull();
-    expect(limit({ reservedCount: 99, addedCount: 2 })).toBe("attachments");
-    expect(limit({ reservedImageBytes: 70 * MiB, addedImageBytes: 10 * MiB })).toBeNull();
-    expect(limit({ reservedImageBytes: 70 * MiB, addedImageBytes: 10 * MiB + 1 })).toBe(
-      "image-bytes",
+  it("refuses for the count only when the intake ran out of slots", () => {
+    expect(pasteError([], { overCapacity: true })).toContain(
+      `${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files`,
     );
-    // A draft already past a limit still takes what adds nothing to it.
-    expect(limit({ reservedCount: 120, reservedImageBytes: 90 * MiB })).toBeNull();
-    expect(limit({ reservedImageBytes: 90 * MiB, addedCount: 1 })).toBeNull();
+    // A draft already past the image total still takes a paste with no images.
+    addDraftImages(
+      draftId,
+      Array.from({ length: 9 }, (_, index) => image(index)),
+    );
+    expect(pasteError([])).toBeNull();
   });
 
   it("takes eight 10 MiB images and refuses a ninth", () => {
@@ -112,42 +93,15 @@ describe("composer attachment limits", () => {
     expect(pasteError([image(8)])).toContain("80 MiB");
   });
 
-  it("refuses a nine-image paste whole, with its other files", () => {
-    expect(pasteError([...Array.from({ length: 9 }, (_, index) => image(index)), pdf()])).toContain(
-      "80 MiB",
-    );
+  it("refuses a nine-image paste", () => {
+    expect(pasteError(Array.from({ length: 9 }, (_, index) => image(index)))).toContain("80 MiB");
   });
 
-  it("does not count an image the draft already holds, so a repeat at the limit is not refused", () => {
+  it("counts an image with a held image's name, type and size as new: its bytes are unread", () => {
     const images = Array.from({ length: 8 }, (_, index) => image(index));
     addDraftImages(draftId, images);
-    expect(pasteError([new File([images[0]!], images[0]!.name, { type: "image/png" })])).toBeNull();
-  });
-
-  it("lets a file that restores a needs-reattach marker take the marker's slot", () => {
-    const store = useComposerDraftStore.getState();
-    store.addFiles(draftId, [
-      ...Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) => ({
-        type: "file" as const,
-        id: `notes-${index}`,
-        name: `notes-${index}.txt`,
-        mimeType: "text/plain",
-        sizeBytes: 1,
-        file: new File(["a"], `notes-${index}.txt`, { type: "text/plain" }),
-      })),
-      {
-        type: "file",
-        id: "reattach",
-        name: "paper.pdf",
-        mimeType: "application/pdf",
-        sizeBytes: 3,
-        file: null,
-      },
-    ]);
-    expect(draftCount()).toBe(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
-    expect(pasteError([pdf()])).toBeNull();
-    expect(pasteError([pdf(), pdf("other.pdf")])).toContain(
-      `${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files`,
+    expect(pasteError([new File([images[0]!], images[0]!.name, { type: "image/png" })])).toContain(
+      "80 MiB",
     );
   });
 
@@ -186,30 +140,10 @@ describe("composer attachment limits", () => {
     expect(pasteError([image(7)])).toContain("80 MiB");
   });
 
-  it("counts a non-vision image format as a file, not toward the image total", () => {
-    addDraftImages(
-      draftId,
-      Array.from({ length: 8 }, (_, index) => image(index)),
-    );
-    const tiff = new File([new Uint8Array(20 * MiB)], "scan.tiff", { type: "image/tiff" });
-    expect(pasteError([tiff])).toBeNull();
-    expect(pasteError([tiff], { reservedCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS })).toContain(
-      `${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files`,
-    );
-  });
-
   it("counts an oversized image at the 10 MiB it compresses to, not its raw size", () => {
     const large = (index: number) => image(index, 30 * MiB);
     expect(pasteError(Array.from({ length: 8 }, (_, index) => large(index)))).toBeNull();
     expect(pasteError(Array.from({ length: 9 }, (_, index) => large(index)))).toContain("80 MiB");
-  });
-
-  it("leaves a source too large to compress to the intake's own message", () => {
-    addDraftImages(
-      draftId,
-      Array.from({ length: 8 }, (_, index) => image(index)),
-    );
-    expect(pasteError([image(8, 51 * MiB)])).toBeNull();
   });
 
   it("counts images another paste is still preparing, until they are removed", () => {
@@ -255,7 +189,7 @@ describe("composer attachment limits", () => {
       questionAttachmentTarget: second,
       attachmentDraftTarget: second,
     });
-    expect(pasteError([image(8)], { scope: questionScope, reservedCount: 8 })).toContain("80 MiB");
+    expect(pasteError([image(8)], { scope: questionScope })).toContain("80 MiB");
   });
 
   it("refuses alone a prepared image that grew past what was left, admitting the rest", () => {
