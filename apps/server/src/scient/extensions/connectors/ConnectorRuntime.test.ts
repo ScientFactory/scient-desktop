@@ -10,6 +10,7 @@ import * as NodeStreamPromises from "node:stream/promises";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import {
   type AccountSummary,
   AccountsError,
@@ -797,11 +798,21 @@ const makeHarness = Effect.fn("makeHarness")(function* (
 /** Collects recorded analytics events by name; `restored` resolves on the first restore. */
 const outageRecorder = () => {
   const names: string[] = [];
+  /** Each event as it leaves the machine, through the analytics contract. */
+  const sent: Array<{ name: string; properties: Readonly<Record<string, unknown>> | undefined }> =
+    [];
   const restored = Deferred.makeUnsafe<void>();
   const service = AnalyticsService.of({
-    record: (name) =>
+    record: (name, properties) =>
       Effect.sync(() => {
         names.push(name);
+        sent.push({
+          name,
+          properties: normalizeInheritedEvent(name, properties ?? {}, {
+            appVersion: "1.0.0",
+            buildChannel: "stable",
+          })?.properties,
+        });
         return true;
       }).pipe(
         Effect.tap(() =>
@@ -811,7 +822,7 @@ const outageRecorder = () => {
     flush: Effect.void,
     recordOwners: () => Effect.void,
   });
-  return { names, restored, service };
+  return { names, sent, restored, service };
 };
 
 const toolCall = (id: number, name = "search") => ({
@@ -4013,6 +4024,61 @@ describe("hosted exchange clocks", () => {
         expect(yield* events.next()).toBe("end");
         yield* Deferred.await(recorder.restored);
       }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("times a recovery by its answer, while the answered stream stays open", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const recorder = outageRecorder();
+      const harness = yield* makeHarness({
+        exchangeTimers: clock.timers,
+        analytics: recorder.service,
+      });
+      const connectorId = yield* harness.connectSecure();
+      yield* readText(yield* harness.proxy(connectorId, toolCall(1, "fail-500")));
+      const arrived = held();
+      const events = eventsOf(yield* harness.proxy(connectorId, toolCall(2, "drip")));
+      const upstream = yield* arrived;
+      // Headers alone are not a successful call.
+      const calls = () => recorder.sent.filter(({ name }) => name === "extension.tool.called");
+      expect(calls()).toHaveLength(1);
+      upstream.write(sse({ jsonrpc: "2.0", id: 2, result: { content: [] } }));
+      expect(yield* events.next()).toMatchObject({ id: 2 });
+      // The stream is still open; the answer alone ends the outage and settles the call.
+      yield* Deferred.await(recorder.restored);
+      expect(calls().at(-1)?.properties).toMatchObject({ outcome: "ok" });
+      expect(
+        recorder.sent.find(({ name }) => name === "extension.restored")?.properties,
+      ).toMatchObject({ owner: "scient", extensionKind: "connector" });
+      upstream.end();
+      expect(yield* events.next()).toBe("end");
+      expect(calls()).toHaveLength(2);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("counts a call whose stream ends without its answer as failed", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const recorder = outageRecorder();
+      const harness = yield* makeHarness({
+        exchangeTimers: clock.timers,
+        analytics: recorder.service,
+      });
+      const connectorId = yield* harness.connectSecure();
+      const arrived = held();
+      const events = eventsOf(yield* harness.proxy(connectorId, toolCall(1, "drip")));
+      const upstream = yield* arrived;
+      upstream.write(progress(1));
+      expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+      upstream.end();
+      expect(yield* events.next()).toBe("end");
+      yield* Effect.yieldNow;
+      const calls = recorder.sent.filter(({ name }) => name === "extension.tool.called");
+      expect(calls.map(({ properties }) => properties)).toEqual([
+        expect.objectContaining({ outcome: "error", failureClass: "unanswered" }),
+      ]);
+      expect(recorder.names).not.toContain("extension.restored");
+    }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("lets a call that keeps sending run past 5 minutes, and stops it at 30", () =>

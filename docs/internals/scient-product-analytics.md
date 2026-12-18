@@ -838,7 +838,9 @@ only with a public plugin's name, and `pluginSource` is `local`, `remote` or `un
   `tool` (only for a registry or catalog connector, whose tools are public), `callerProvider`
   (only an agent's default instance, whose id is its driver) and what the agent got: `ok`,
   `denied` (off, not signed in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`,
-  `rejected`, `not_mcp`, `http` with `httpStatus`). An MCP result that reports a tool error still counts as `ok`.
+  `rejected`, `not_mcp`, `http` with `httpStatus`, `unanswered`: MCP headers whose answer never
+  came). A call is `ok` only once its answer arrives; an MCP result that reports a tool error still
+  counts as `ok`.
 - Extensions page actions carry the connector they add, and `providers.plugin.action` the store
   entry it installs. Removing or switching a plugin names none.
 
@@ -1068,8 +1070,9 @@ sign-in, or one found missing, is a credential break. Only a request that could 
 service, or an answer that is not MCP or is a 5xx, opens a connector break: a saved sign-in Scient
 could not read, a key it could not borrow, a sign-in it could not renew right now, Scient's own
 address policy, a busy connector, an expired session or a tool's own 4xx does not. A spell
-ends only when an answer to a call arrives, a tool's own error included: headers followed by
-silence do not end it, and a call still waiting changes nothing. Connector outage events name the connector only by its registry or catalog name
+ends when the first answer to a call arrives, a tool's own error included, timed by that answer even
+if the stream stays open: headers followed by silence do not end it, and a call still waiting
+changes nothing. Connector outage events name the connector only by its registry or catalog name
 and its hosted service's host, never a name the person chose. A
 LaTeX document is told apart by its local build key, which never leaves the computer; a cancelled
 build neither opens nor ends a spell.

@@ -4106,14 +4106,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const answerType = response.headers.get("content-type")?.toLowerCase() ?? "";
       const mcpAnswer =
         answerType.includes("text/event-stream") || answerType.includes("application/json");
-      yield* recordToolCall(
-        response.ok && mcpAnswer ? "ok" : "error",
-        response.ok
-          ? mcpAnswer
-            ? {}
-            : { failureClass: "not_mcp" }
-          : { failureClass: "http", httpStatus: response.status },
-      );
+      // A call that got MCP headers succeeded only once its answer arrives (below).
+      const awaitsAnswer = response.ok && mcpAnswer;
+      if (!awaitsAnswer)
+        yield* recordToolCall(
+          "error",
+          response.ok
+            ? { failureClass: "not_mcp" }
+            : { failureClass: "http", httpStatus: response.status },
+        );
       if (!response.ok || !mcpAnswer)
         yield* recordOutage(
           "error",
@@ -4137,6 +4138,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         (response.status === 405 && request.method === "GET") ||
         (request.method === "DELETE" && response.ok)
       ) {
+        if (awaitsAnswer) yield* recordToolCall("ok");
         return yield* settle({ status: response.status, headers: {}, body: Stream.empty });
       }
       // Only MCP results pass through. Every other upstream answer is replaced
@@ -4188,6 +4190,27 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           ? "null"
           : requestIdToken(new TextDecoder().decode(request.body));
       let answered = false;
+      /**
+       * The call's answer, settled once: when the first answer to it arrives, so a stream that
+       * stays open after answering is timed by its answer, or as unanswered when the body ends.
+       */
+      const callAnswered = Deferred.makeUnsafe<void, "unanswered">();
+      if (record !== undefined && rpc.method === "tools/call")
+        yield* Deferred.await(callAnswered).pipe(
+          Effect.matchEffect({
+            // An answer to the call, even a tool's own error, means the service works.
+            onSuccess: () =>
+              (awaitsAnswer ? recordToolCall("ok") : Effect.void).pipe(
+                Effect.andThen(recordOutage("ok")),
+              ),
+            onFailure: () =>
+              awaitsAnswer ? recordToolCall("error", { failureClass: "unanswered" }) : Effect.void,
+          }),
+          Effect.forkDetach,
+        );
+      const callEnded = Effect.sync(() => {
+        Deferred.doneUnsafe(callAnswered, Exit.fail("unanswered" as const));
+      });
       // Ids the agent itself sent may be echoed back unchanged even if tainted.
       const redaction: RedactionContext = {
         get credentials() {
@@ -4209,7 +4232,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           host: record.local === undefined ? connectorHostOf(record.url) : undefined,
         }),
         onMessage: (document) => {
-          if (!answered && agentIdToken !== "null") answered = answers(document, agentIdToken);
+          if (answered || agentIdToken === "null") return;
+          answered = answers(document, agentIdToken);
+          if (answered) Deferred.doneUnsafe(callAnswered, Exit.void);
         },
       };
       /** After a cut SSE answer, the agent hears why, if its request is still unanswered. */
@@ -4230,7 +4255,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         headers,
         body:
           body === null
-            ? Stream.empty.pipe(Stream.ensuring(release))
+            ? Stream.empty.pipe(Stream.ensuring(release.pipe(Effect.andThen(callEnded))))
             : Stream.fromReadableStream({
                 evaluate: () => {
                   const watched = deadline?.watch(body) ?? body;
@@ -4255,13 +4280,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                           connectorId: record.connectorId,
                           answered,
                         }),
-                  ).pipe(
-                    Effect.andThen(release),
-                    // An answer to the call, even a tool's own error, means the service works.
-                    Effect.andThen(
-                      Effect.suspend(() => (answered ? recordOutage("ok") : Effect.void)),
-                    ),
-                  ),
+                  ).pipe(Effect.andThen(release), Effect.andThen(callEnded)),
                 ),
               ),
       } satisfies ConnectorForwardResponse;
