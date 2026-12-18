@@ -130,6 +130,9 @@ const Fill = Schema.Struct({
   documentId: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
   automatic: Schema.optional(Schema.Boolean),
   submit: Schema.optional(Schema.Boolean),
+  hujiStep: Schema.optional(Schema.Literals(["sms", "otp"])),
+  hujiId: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
+  hujiEmail: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
 });
 const Sites = Schema.Struct({
   profileId: BrowserProfileId,

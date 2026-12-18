@@ -332,7 +332,11 @@ describe("HUJI in every profile", () => {
   it("signs a tab in any profile in with the connection's proven codes", () => {
     const rows = [connected, older];
     for (const profileId of ["default", "lab", "fresh"])
-      expect(hujiTabLogin(rows, profileId)).toEqual({ account: connected, signsIn: true });
+      expect(hujiTabLogin(rows, profileId)).toEqual({
+        account: connected,
+        signsIn: true,
+        email: "ada@mail.huji.ac.il",
+      });
     // HUJI's page offers only the code login, wherever it was saved; Moodle has no password tab.
     expect(names(signInsForPage(rows, page, "lab"))).toEqual(["uni"]);
     expect(names(signInsForTab(rows, page, "lab"))).toEqual(["uni"]);
@@ -345,7 +349,11 @@ describe("HUJI in every profile", () => {
       ...connected,
       secrets: { hujiId: field, hujiPin: field, hujiKey: field },
     } as unknown as AccountSummary;
-    expect(hujiTabLogin([unproven, older], "lab")).toEqual({ account: unproven, signsIn: false });
+    expect(hujiTabLogin([unproven, older], "lab")).toEqual({
+      account: unproven,
+      signsIn: false,
+      email: "ada@mail.huji.ac.il",
+    });
     const refused = {
       ...connected,
       secrets: { ...connected.secrets, hujiKey: { ...field, verifiedAt: at, refusedAt: at } },
@@ -362,5 +370,40 @@ describe("HUJI in every profile", () => {
     expect(hujiTabLogin([connected, theirs], "fresh")).toBeUndefined();
     // A password row that isn't the university's is no HUJI login.
     expect(hujiTabLogin([older], "lab")).toBeUndefined();
+  });
+
+  it("decides whose login it is before whether its codes are ready", () => {
+    const theirs = (secrets: object, username = "bo@mail.huji.ac.il") =>
+      ({
+        ...connected,
+        accountId: id("theirs"),
+        details: { ...connected.details, profileId: "lab", username },
+        secrets,
+      }) as unknown as AccountSummary;
+    // The lab's own person, unproven, refused, or with a password alone: never Main's proven codes.
+    for (const own of [
+      theirs({ hujiId: field, hujiPin: field, hujiKey: field }),
+      theirs({
+        hujiId: field,
+        hujiPin: field,
+        hujiKey: { ...field, verifiedAt: at, refusedAt: at },
+      }),
+      {
+        ...theirs({ password: field }),
+        details: { ...huji, kind: "website", profileId: "lab", username: "bo@mail.huji.ac.il" },
+      } as unknown as AccountSummary,
+    ])
+      expect(hujiTabLogin([connected, own], "lab")).toEqual({
+        account: own,
+        signsIn: false,
+        email: "bo@mail.huji.ac.il",
+      });
+    // The same person's copy in the lab signs in with Main's proven codes, and its email goes in.
+    const copy = theirs({ hujiId: field, hujiPin: field, hujiKey: field }, "ada@mail.huji.ac.il");
+    expect(hujiTabLogin([connected, copy], "lab")).toEqual({
+      account: connected,
+      signsIn: true,
+      email: "ada@mail.huji.ac.il",
+    });
   });
 });

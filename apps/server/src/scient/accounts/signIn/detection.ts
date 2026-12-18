@@ -13,6 +13,8 @@ export const SignInDetection = Schema.Struct({
   origin: Schema.String,
   hujiTab: Schema.optional(Schema.Literal(true)),
   hujiForm: Schema.optional(Schema.Literal(true)),
+  /** Something is in one of HUJI's ID-tab boxes: typed there, by the person or the page. */
+  hujiTyped: Schema.optional(Schema.Literal(true)),
   /** The whole address, where the path tells a finished sign-in from its start. */
   url: Schema.optional(Schema.String),
   username: Schema.NullOr(Schema.String),
@@ -201,6 +203,10 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     hujiUser.form && hujiUser.form===hujiPass.form && hujiUser.form.method==="post" &&
     new URL(hujiUser.form.action).origin===location.origin;
   const otpTab = hujiPage && !hujiPair && ${hujiOtpTab};
+  const hujiTyped = hujiPage && ["hujicc-tz9","hujicc-sms-email","hujicc-otp-username","hujicc-otp-password"].some((id) => {
+    const el = document.getElementById(id);
+    return el instanceof HTMLInputElement && el.value !== "";
+  });
   const password = hujiPair ? hujiPass : fields.inputs[fields.password];
   const otp = hujiPair ? undefined : fields.inputs[fields.otp];
   const username = hujiPair ? hujiUser : fields.inputs[fields.username];
@@ -635,6 +641,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
     ...(otpBox ? { otpBox, otpField, otpContainer } : {}),
     ...(submitInstance ? { submitInstance } : {}),
     ...(otpTab ? {hujiTab:true} : {}),
+    ...(hujiTyped ? {hujiTyped:true} : {}),
     ...(hujiPair && submit && submit.form===form && !submit.hasAttribute("formaction") &&
       !submit.hasAttribute("formmethod") ? {hujiForm:true} : {}),
     origin: location.origin,

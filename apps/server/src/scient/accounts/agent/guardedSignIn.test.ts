@@ -552,6 +552,13 @@ it.effect("names the one rule's reason on every sign-in it stops, the real one f
     });
     expect((yield* stopped(asks, page, hour)).block).toBeUndefined();
     expect((yield* stopped({}, renewal, hour)).block).toBe("site-failed");
+    // The person's tab showing HUJI's sign-in, which nobody pressed: the same rule, every reason.
+    const tab: SignInCaller = { kind: "person", byItself: true };
+    expect((yield* stopped(oneSession, tab)).block).toBe("one-session");
+    expect((yield* stopped(signedOut, tab)).block).toBe("signed-out");
+    expect((yield* stopped({}, tab, off)).block).toBe("renewal-off");
+    expect((yield* stopped({}, tab, hour)).block).toBe("site-failed");
+    expect((yield* stopped(at("password-rejected"), tab)).block).toBe("password-rejected");
   }),
 );
 
@@ -2852,6 +2859,79 @@ it.effect("a sign-in page's words keep no number, email or username, in any scri
     const kept = yield* said(`${"x".repeat(190)} fixture.user@mail.example.edu`);
     expect(kept).toBe(`${"x".repeat(190)} …`);
   }),
+);
+
+it.effect(
+  "signs in by itself in the person's HUJI tab, leaving it open and their typing alone",
+  () =>
+    Effect.gen(function* () {
+      const origin = "https://idp.cc.huji.ac.il";
+      yield* TestClock.adjust("30 seconds");
+      const base = university("tabHUJI", origin + "/entity");
+      if (base.details.kind !== "website") throw Error("fixture");
+      const field = { source: { type: "scient" as const } };
+      const account: AccountSummary = {
+        ...base,
+        details: { ...base.details, hujiOtp: 30 },
+        secrets: { hujiId: field, hujiPin: field, hujiKey: { ...field, verifiedAt: iso(0) } },
+      };
+      const visit = (typed: boolean) => {
+        const rows = [account];
+        const attempt = world(rows, undefined, new Set(), undefined, "default", () =>
+          attempt.operations.includes("click")
+            ? {
+                ...signedInPage,
+                origin,
+                document: 2,
+                finalUrl: "https://www.nature.com/",
+                title: "",
+                passwordField: false,
+                deniedText: false,
+              }
+            : {
+                ...signInPage(origin),
+                url: origin + "/simplesaml/module.php/hujicc/login",
+                hujiForm: true,
+                submitInstance: "huji-submit",
+                document: 1,
+                ...(typed ? { hujiTyped: true } : {}),
+              },
+        );
+        const service = AccountsService.of({
+          ...attempt.service,
+          signInFactors: Effect.succeed({ [account.accountId]: "none" }),
+          resolveSecrets: () =>
+            Effect.succeed({
+              hujiId: Redacted.make("000000018"),
+              hujiPin: Redacted.make("0000"),
+              hujiKey: Redacted.make("JBSWY3DPEHPK3PXP"),
+            }),
+        });
+        return { attempt, service };
+      };
+      const caller = { kind: "person", byItself: true } as const;
+      const signed = visit(false);
+      expect(yield* signed.attempt.run(account, caller, signed.service)).toMatchObject({
+        outcome: "signed-in",
+      });
+      expect(signed.attempt.operations.filter((op) => op === "click")).toHaveLength(1);
+      // The tab is the person's: it stays open on the page HUJI sent them back to. Only the check's
+      // own tab closes, where the person's press also closes the tab it signed in.
+      const pressed = visit(false);
+      yield* pressed.attempt.run(account, { kind: "person" }, pressed.service);
+      const closes = (operations: ReadonlyArray<string>) =>
+        operations.filter((op) => op === "close").length;
+      expect(closes(signed.attempt.operations)).toBe(1);
+      expect(closes(pressed.attempt.operations)).toBe(2);
+      // Someone already typing in HUJI's form keeps it: nothing is typed, nothing sent.
+      const typing = visit(true);
+      expect(yield* typing.attempt.run(account, caller, typing.service)).toMatchObject({
+        outcome: "needs-user",
+      });
+      expect(typing.attempt.operations).not.toContain("accountType");
+      expect(typing.attempt.operations).not.toContain("click");
+      expect(typing.attempt.operations).not.toContain("close");
+    }),
 );
 
 it.effect("an expired HUJI session renews only with verified codes and renewal enabled", () =>

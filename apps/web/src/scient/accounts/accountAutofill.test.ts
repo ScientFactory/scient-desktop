@@ -1,5 +1,6 @@
 import {
   ACCOUNT_CONNECTION_THREAD,
+  ACCOUNTS_PROTOCOL_12,
   AccountId,
   EnvironmentId,
   type DesktopCapturedSignIn,
@@ -72,12 +73,16 @@ const server = vi.hoisted(() => ({
   otp: undefined as string | undefined,
   fills: 0,
   failed: false,
-  /** HUJI's person sign-in is refused before anything is typed. */
-  refuseHuji: false,
+  /**
+   * How the server answers HUJI's sign-in by itself: `denied` before anything starts, `conflict`
+   * while one already runs, `lost` with no answer at all.
+   */
+  refuseHuji: undefined as "denied" | "conflict" | "lost" | undefined,
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
   const { AsyncResult } = await import("effect/reactivity");
   const Cause = await import("effect/Cause");
+  const { AccountsError } = await import("@t3tools/contracts");
   return {
     ...(await importOriginal<object>()),
     runAtomCommand: async (
@@ -88,7 +93,13 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
       server.sent.push([command, args.input]);
       if (command === "signInSeen" && args.input.outcome !== "signed-in") server.failed = true;
       if (command === "signInAsPerson" && server.refuseHuji)
-        return AsyncResult.failure(Cause.fail(new Error("Synthetic refusal")));
+        return AsyncResult.failure(
+          Cause.fail(
+            server.refuseHuji === "lost"
+              ? new Error("Synthetic lost answer")
+              : new AccountsError({ reason: server.refuseHuji, message: "Synthetic refusal" }),
+          ),
+        );
       if (command === "fillValues" && args.input.origin === "https://idp.cc.huji.ac.il")
         return AsyncResult.success({ username: "ada@mail.huji.ac.il", hujiId: "000000018" });
       if (command !== "fillValues") return AsyncResult.success({});
@@ -205,7 +216,7 @@ afterEach(() => {
   server.fills = 0;
   server.failed = false;
   server.otp = undefined;
-  server.refuseHuji = false;
+  server.refuseHuji = undefined;
   listed.attempts = [];
   preview.owner = undefined;
 });
@@ -513,6 +524,9 @@ describe("HUJI's sign-in in the person's own tab", () => {
     ],
   });
   const shop = listed.accounts;
+  beforeEach(() => {
+    listed.protocol = ACCOUNTS_PROTOCOL_12;
+  });
   afterEach(() => {
     listed.accounts = shop;
   });
@@ -551,21 +565,47 @@ describe("HUJI's sign-in in the person's own tab", () => {
       expect.objectContaining({
         expectedOrigin: "https://idp.cc.huji.ac.il",
         automatic: true,
-        username: "000000018",
-        otherUsername: "ada@mail.huji.ac.il",
+        hujiStep: "sms",
+        hujiId: "000000018",
+        hujiEmail: "ada@mail.huji.ac.il",
       }),
     ]);
-    expect(tab.fills[0]).not.toHaveProperty("password");
-    expect(tab.fills[0]).not.toHaveProperty("submit");
+    for (const key of ["username", "otherUsername", "password", "submit"])
+      expect(tab.fills[0]).not.toHaveProperty(key);
     listed.accounts = [university(true)];
-    server.refuseHuji = true;
+    server.refuseHuji = "denied";
     await tab.shows(huji("doc-2", "otp"));
     expect(server.sent.map(([command]) => command)).toEqual([
       "fillValues",
       "signInAsPerson",
       "fillValues",
     ]);
-    expect(tab.fills[1]).toMatchObject({ username: "000000018" });
+    // With OTP has no email box: the ID alone.
+    expect(tab.fills[1]).toEqual(expect.objectContaining({ hujiStep: "otp", hujiId: "000000018" }));
+    expect(tab.fills[1]).not.toHaveProperty("hujiEmail");
+  });
+
+  it("fills nothing beside a sign-in that may be running, until the tab's wait ends", async () => {
+    listed.accounts = [university(true)];
+    for (const answer of ["conflict", "lost"] as const) {
+      server.sent = [];
+      server.refuseHuji = answer;
+      const tab = shopTab();
+      await tab.shows(huji(`${answer}-1`));
+      await tab.shows(huji(`${answer}-2`, "otp"));
+      expect(server.sent.map(([command]) => command)).toEqual(["signInAsPerson"]);
+      expect(tab.fills).toEqual([]);
+      vi.advanceTimersByTime(3 * 60_000);
+    }
+  });
+
+  it("asks nothing of a server too old to sign in by itself or give the ID", async () => {
+    listed.accounts = [university(true)];
+    listed.protocol = ACCOUNTS_PROTOCOL_12 - 1;
+    const tab = shopTab();
+    await tab.shows(huji("doc-1"));
+    expect(server.sent).toEqual([]);
+    expect(tab.fills).toEqual([]);
   });
 
   it("leaves HUJI's tabs alone in an agent's tab and once the person typed", async () => {

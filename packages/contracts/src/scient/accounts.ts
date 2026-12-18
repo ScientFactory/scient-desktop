@@ -1745,8 +1745,10 @@ export const AccountSignInAsPersonInput = Schema.Struct({
   /** Sign in on this tab of the conversation, which the server runs, instead of a new one. */
   tabId: Schema.optional(PreviewTabId),
   /**
-   * Started by the person's own tab showing HUJI's sign-in, not by a press: only in that tab, still
-   * there, for the tab's HUJI login with a proven code setup, while nothing holds its sign-ins.
+   * Started by the person's own tab showing HUJI's sign-in, not by a press (`ACCOUNTS_PROTOCOL_12`):
+   * only in that tab, still there, for the tab's HUJI login with a proven code setup, under the
+   * rule every sign-in Scient starts by itself asks. A refusal before anything starts is `denied`;
+   * a sign-in already running in the tab is `conflict`.
    */
   automatic: Schema.optional(Schema.Literal(true)),
 });
@@ -2035,7 +2037,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 11;
+export const ACCOUNTS_PROTOCOL = 12;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -2071,6 +2073,12 @@ export const ACCOUNTS_PROTOCOL_9 = 9;
 export const ACCOUNTS_PROTOCOL_10 = 10;
 /** Continue a successful HUJI trial in the selected profile with a fresh code. */
 export const ACCOUNTS_PROTOCOL_11 = 11;
+/**
+ * 12: HUJI's ID tabs in the person's own tab: `fillValues` gives the saved national ID (`hujiId`),
+ * and `signInAsPerson` takes `automatic`, a sign-in Scient starts there by itself under the rule
+ * every sign-in by itself asks. A client sends `automatic` only to a server at 12 or above.
+ */
+export const ACCOUNTS_PROTOCOL_12 = 12;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,

@@ -796,10 +796,19 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
     { email: false, minLength: 9, maxLength: 9, pattern: "" },
     expect.objectContaining({ email: true }),
   ]);
+  // A saved username never goes into the ID box; only HUJI's own fill does, for the tab it names.
+  const generic = { username: id, otherUsername: address };
+  expect(window.eval(loginFillScript(generic, location.origin, options))).toBe(false);
+  const values = { hujiId: id, hujiEmail: address };
+  const sms = { ...options, hujiStep: "sms" as const };
+  const otp = { ...options, hujiStep: "otp" as const };
+  expect(window.eval(loginFillScript(values, location.origin, otp))).toBe(false);
+  expect([tz9!.value, email!.value]).toEqual(["", ""]);
   // The ID goes only in the ID box, the address only in its own; nothing as a password.
-  const values = { username: id, otherUsername: address };
-  expect(window.eval(loginFillScript(values, location.origin, options))).toBe(true);
+  expect(window.eval(loginFillScript(values, location.origin, sms))).toBe(true);
   expect([tz9!.value, email!.value]).toEqual([id, address]);
+  // Each box once: a second report of the same form fills nothing over it.
+  expect(window.eval(loginFillScript(values, location.origin, sms))).toBe(false);
   // Sending the code request keeps neither the ID nor the address.
   const send = new Event("submit", { bubbles: true, cancelable: true });
   Object.defineProperty(send, "isTrusted", { value: true });
@@ -813,7 +822,16 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
     hasPassword: false,
     boxes: [expect.objectContaining({ email: false, pattern: "[0-9]{9}" })],
   });
-  expect(window.eval(loginFillScript(values, location.origin, options))).toBe(true);
+  // A fill meant for the other tab, late, puts nothing here.
+  expect(window.eval(loginFillScript(values, location.origin, sms))).toBe(false);
+  expect(otpId!.value).toBe("");
+  // The person's PIN in the code box leaves the whole form to them, and the report says so.
+  otpCode!.value = "1234";
+  expect(window.eval(loginFormReportScript)).toMatchObject({ hasValues: true });
+  expect(window.eval(loginFillScript(values, location.origin, otp))).toBe(false);
+  otpCode!.value = "";
+  expect(window.eval(loginFormReportScript)).toMatchObject({ hasValues: false });
+  expect(window.eval(loginFillScript(values, location.origin, otp))).toBe(true);
   expect([otpId!.value, otpCode!.value]).toEqual([id, ""]);
   expect(window.eval(loginFillScript({ password: id }, location.origin))).toBe(false);
   expect(otpCode!.value).toBe("");
@@ -834,6 +852,12 @@ it("fills and keeps HUJI's password tab, where a service shows one, as any site'
   using _url = { [Symbol.dispose]: () => happy.setURL(before) };
   const page = collectLoginFields(f.inputs);
   expect([page.username, page.password, page.hujiStep]).toEqual([0, 1, undefined]);
+  // An ID fill for a code tab the page has left meanwhile puts nothing in this form.
+  const id = String(NodeCrypto.randomInt(100_000_000, 1_000_000_000));
+  for (const hujiStep of ["sms", "otp"] as const)
+    expect(window.eval(loginFillScript({ hujiId: id }, location.origin, { hujiStep }))).toBe(false);
+  expect(window.eval(loginFillScript({ hujiId: id }, location.origin))).toBe(false);
+  expect(f.inputs.map((input) => input.value)).toEqual(["", ""]);
   const values = { username: "ada@mail.huji.ac.il", password: NodeCrypto.randomUUID() };
   expect(window.eval(loginFillScript(values, location.origin))).toBe(true);
   expect(f.inputs.map((input) => input.value)).toEqual([values.username, values.password]);

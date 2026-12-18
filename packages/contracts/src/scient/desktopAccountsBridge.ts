@@ -173,6 +173,14 @@ export interface DesktopSignInFill {
    * in its current box. Sent only to a desktop whose form reports carry `newPassword`.
    */
   readonly newPassword?: string;
+  /**
+   * HUJI's ID tab this fill is for, as the form reported it (`DesktopLoginForm.hujiStep`): only its
+   * own ID box takes `hujiId`, and on the texted-code tab its email box `hujiEmail`, while that tab
+   * still shows and nothing in its form has been typed. Nothing else on the page is filled.
+   */
+  readonly hujiStep?: "sms" | "otp";
+  readonly hujiId?: string;
+  readonly hujiEmail?: string;
 }
 
 /** Scient Accounts members of the desktop bridge (`ScientDesktopBridge.accounts`). */

@@ -735,6 +735,7 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     ...(input.tabId ? { page: { tabId: input.tabId } } : {}),
     caller: {
       kind: "person",
+      ...(input.automatic ? { byItself: true as const } : {}),
       ...(input.hujiSetupVersion ? { hujiSetupVersion: input.hujiSetupVersion } : {}),
       onResume: (threadId) => {
         owner = threadId;
@@ -888,7 +889,9 @@ export const layer = Layer.effect(
               userRunInvocation(input.threadId, environmentId),
             ),
           );
-          if (refused !== undefined) return yield* fail("denied", refused);
+          // Busy: the running sign-in types in the tab itself. Denied: the tab fills the ID instead.
+          if (refused !== undefined)
+            return yield* fail(refused.reason === "busy" ? "conflict" : "denied", refused.message);
         }
         const start = yield* Effect.cached(
           Effect.gen(function* () {

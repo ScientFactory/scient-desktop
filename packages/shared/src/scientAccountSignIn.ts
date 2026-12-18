@@ -6,7 +6,13 @@ import {
   type AccountSummary,
   type AutomaticSignInBlock,
 } from "@t3tools/contracts";
-import { hujiAccount, loginGroups, loginTenant, loginUserKey } from "./scientLoginIdentity.ts";
+import {
+  hujiAccount,
+  hujiEmail,
+  loginGroups,
+  loginTenant,
+  loginUserKey,
+} from "./scientLoginIdentity.ts";
 import { anySiteMatches, siteMatchesUrl } from "./scientSiteMatch.ts";
 import { membershipKeys } from "./scientUniversityGroups.ts";
 import { parseUrl } from "./url.ts";
@@ -40,7 +46,7 @@ export function hasSavedSignIn(row: Pick<AccountSummary, "details" | "secrets">)
 }
 
 /** A HUJI login Scient signs in with by itself: its code setup saved and proven, and never refused. */
-export function hujiCodesReady(row: Pick<AccountSummary, "details" | "secrets">) {
+function hujiCodesReady(row: Pick<AccountSummary, "details" | "secrets">) {
   const key = row.secrets.hujiKey;
   return (
     row.details.kind === "website" &&
@@ -473,9 +479,10 @@ export function signInsForTab<A extends SignInRow>(
 }
 
 /**
- * The HUJI login for the person's own tab on HUJI's ID tabs, from any profile: one Scient signs in
- * with by itself (`signsIn`), else one whose ID it fills. The tab's profile comes first; another's
- * only when it is one login (its copies included), so two people's sign-ins never mix.
+ * The HUJI login for the person's own tab on HUJI's ID tabs, from any profile, and the HUJI email
+ * saved with it. Whose login it is comes first: the tab profile's HUJI login, else the only one
+ * saved anywhere, never a choice between two people. Then, of that login's copies in every
+ * profile, one with its code setup proven signs in by itself (`signsIn`); else its ID is filled.
  */
 export function hujiTabLogin(rows: ReadonlyArray<AccountSummary>, profileId: string) {
   const keyOf = attemptKeys(rows);
@@ -484,19 +491,24 @@ export function hujiTabLogin(rows: ReadonlyArray<AccountSummary>, profileId: str
     HUJI_SIGN_IN_ORIGIN,
     profileId,
   );
-  const pick = (candidates: ReadonlyArray<AccountSummary>) => {
-    const own = candidates.filter(
-      ({ details }) =>
-        details.kind === "website" &&
-        (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId,
-    );
-    const from = own.length > 0 ? own : candidates;
-    return new Set(from.map(keyOf)).size === 1 ? from[0] : undefined;
-  };
-  const ready = pick(huji.filter(hujiCodesReady));
-  if (ready) return { account: ready, signsIn: true as const };
-  const account = pick(huji);
-  return account && { account, signsIn: false as const };
+  const here = (row: AccountSummary) =>
+    row.details.kind === "website" &&
+    (row.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId;
+  const own = huji.filter(here);
+  const people = new Set((own.length > 0 ? own : huji).map(keyOf));
+  if (people.size !== 1) return undefined;
+  const [person] = people;
+  const copies = huji.filter((row) => keyOf(row) === person);
+  const first = (list: ReadonlyArray<AccountSummary>) => list.find(here) ?? list[0];
+  const saved = copies.flatMap(({ details }) =>
+    details.kind === "website" && hujiEmail(details.username) ? [details.username] : [],
+  );
+  const email =
+    new Set(saved.map((address) => address.toLowerCase())).size === 1 ? saved[0] : undefined;
+  const ready = first(copies.filter(hujiCodesReady));
+  if (ready) return { account: ready, signsIn: true as const, email };
+  const account = first(copies);
+  return account && { account, signsIn: false as const, email };
 }
 
 /** Each choice's label: its username, with where it signs in when two choices share one. */
