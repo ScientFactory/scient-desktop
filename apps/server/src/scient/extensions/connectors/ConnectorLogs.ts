@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Connector logs are small private files in Scient's state folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Connector logs are small private files in Scient's state folder.
 /**
  * The last 16 KB of each local connector's error output, kept on disk across restarts so an
  * agent fixing it can read what went wrong. Callers hand over text with keys already hidden.

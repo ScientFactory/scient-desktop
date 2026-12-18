@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a source is keyed by the file's size and mtime.
+// oxlint-disable effecttsgo/node-builtin-import -- a source is keyed by the file's size and mtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

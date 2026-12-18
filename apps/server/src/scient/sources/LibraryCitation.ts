@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Rewrites project documents beside the Promise-based Sources store.
+// oxlint-disable effecttsgo/node-builtin-import -- Rewrites project documents beside the Promise-based Sources store.
 import {
   libraryDocumentsRoot,
   nestedLocation,

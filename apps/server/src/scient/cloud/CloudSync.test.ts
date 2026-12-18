@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test reads uploaded bodies back with Node's zlib.
 import * as NodeZlib from "node:zlib";
 
 import { describe, expect, it } from "@effect/vitest";

@@ -1,7 +1,7 @@
 // SCIENT-FORK:START — Codex subscription-sharing policy.
 import { SCIENT_CODEX_SUBSCRIPTION_SHARING_ENABLED } from "@t3tools/shared/scientCodexPolicy";
 // SCIENT-FORK:END
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
 import {
   ProviderDriverKind,
   type ProviderInstallState,

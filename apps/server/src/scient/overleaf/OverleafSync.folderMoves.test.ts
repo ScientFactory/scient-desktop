@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * A link whose physical folder is emptied never empties its Overleaf project.
  * OverleafSync.folders.test.ts holds deletion and return; both run in the Overleaf

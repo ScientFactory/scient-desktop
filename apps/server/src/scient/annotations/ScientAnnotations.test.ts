@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Service tests write synthetic project PDFs.
+// oxlint-disable effecttsgo/node-builtin-import -- Service tests write synthetic project PDFs.
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";

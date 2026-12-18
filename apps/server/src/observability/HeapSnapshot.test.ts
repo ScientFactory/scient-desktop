@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests fake a failed write at the native v8 boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- tests fake a failed write at the native v8 boundary.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

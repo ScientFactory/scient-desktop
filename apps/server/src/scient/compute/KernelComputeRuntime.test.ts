@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Ark's setup writes its program through a promise; kernel paths are host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- Ark's setup writes its program through a promise; kernel paths are host paths.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

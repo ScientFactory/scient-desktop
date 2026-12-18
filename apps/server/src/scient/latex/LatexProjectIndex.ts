@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The index walks the server-owned workspace.
+// oxlint-disable effecttsgo/node-builtin-import -- The index walks the server-owned workspace.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

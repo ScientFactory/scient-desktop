@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Page-text hashes use the same synchronous sha256 the reader stores.
+// oxlint-disable effecttsgo/node-builtin-import -- Page-text hashes use the same synchronous sha256 the reader stores.
 import * as NodeCrypto from "node:crypto";
 
 import {

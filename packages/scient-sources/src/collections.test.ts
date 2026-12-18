@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Collection tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Collection tests exercise the real project filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

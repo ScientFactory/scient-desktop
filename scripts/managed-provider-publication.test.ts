@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises the workflow's Git publication against a disposable local remote.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the workflow's Git publication against a disposable local remote.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

@@ -1,5 +1,4 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
-// @effect-diagnostics nodeBuiltinImport:off
 import { assert } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {

@@ -324,6 +324,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   );
   const entries = yield* readEntries(root).pipe(
     Effect.mapError(
+      // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
       () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
     ),
   );
@@ -516,6 +517,7 @@ const make = Effect.gen(function* () {
       .get(projectId)
       .pipe(
         Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
           () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
         ),
       );

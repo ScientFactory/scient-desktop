@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- PNG verification and hashes are server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- PNG verification and hashes are server-owned.
 import * as NodeCrypto from "node:crypto";
 
 import { mermaidSourcesInMarkdown } from "@scientfactory/scient-markdown";

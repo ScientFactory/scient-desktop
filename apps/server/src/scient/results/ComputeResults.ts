@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a run's results folder is checked on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- a run's results folder is checked on disk.
 import * as NodeFSP from "node:fs/promises";
 
 import {

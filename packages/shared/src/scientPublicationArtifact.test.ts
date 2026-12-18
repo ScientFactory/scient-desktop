@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Windows permission checks against a faked disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Windows permission checks against a faked disk.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";

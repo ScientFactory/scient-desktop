@@ -2,7 +2,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DocumentText from "../provider/DocumentText.ts";
 // Native and issued-token evidence uses digests, never bearer values.
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous wire observation records digests without exposing bearer tokens.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous wire observation records digests without exposing bearer tokens.
 import * as NodeCrypto from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";

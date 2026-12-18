@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- installs into Scient's own folder, never the person's.
+// oxlint-disable effecttsgo/node-builtin-import -- installs into Scient's own folder, never the person's.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

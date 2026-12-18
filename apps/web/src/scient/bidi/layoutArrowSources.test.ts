@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads component source text.
+// oxlint-disable effecttsgo/node-builtin-import -- reads component source text.
 // An arrow character does not turn around by itself right to left. Placed between two items of the
 // interface ("head → base", "→ link"), it carries `data-layout-arrow`, which mirrors it with them
 // like the arrow icons (scient-interface-direction.css). Joining values in text ("1.2.0 → 1.3.0"),

@@ -26,7 +26,7 @@ import { pinchZoomFactor, watchPinchZoom } from "../scient/browser/pinchZoom.ts"
 // SCIENT-FORK:START — Scient Browser: Chromium's eye in a tab's password boxes.
 import { BROWSER_TAB_BLINK_FEATURES } from "../scient/browser/passwordReveal.ts";
 // SCIENT-FORK:END
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.copyFile cannot request an exclusive copy.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
 import {

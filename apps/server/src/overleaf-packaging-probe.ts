@@ -1,5 +1,5 @@
-// @effect-diagnostics globalConsole:off globalConsoleInEffect:off globalJsonInEffect:off
-// @effect-diagnostics nodeBuiltinImport:off -- Installed-artifact qualification entry; no network listener.
+// oxlint-disable effecttsgo/global-console, effecttsgo/global-console-in-effect, effecttsgo/global-json-in-effect -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/node-builtin-import -- Installed-artifact qualification entry; no network listener.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

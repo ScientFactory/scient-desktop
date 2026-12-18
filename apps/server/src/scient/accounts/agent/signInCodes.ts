@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque request ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque request ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import type { AccountSummary, PreviewTabId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";

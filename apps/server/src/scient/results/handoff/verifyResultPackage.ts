@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- verification uses an isolated scratch directory and publishes a report beside the package.
+// oxlint-disable effecttsgo/node-builtin-import -- verification uses an isolated scratch directory and publishes a report beside the package.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

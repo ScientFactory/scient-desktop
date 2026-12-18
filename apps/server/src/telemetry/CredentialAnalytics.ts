@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a synchronous hash of local credential ids.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous hash of local credential ids.
 /**
  * One shape for every credential Scient keeps: when it breaks, comes back, is renewed or checked,
  * and a daily count of those still working. A local ledger (`analytics/credentials.json`) keeps the

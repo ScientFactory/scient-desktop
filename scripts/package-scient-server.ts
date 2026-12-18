@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Standalone release packaging tool invokes npm and stages immutable artifacts.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone release packaging tool invokes npm and stages immutable artifacts.
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { validatePublicationArtifact } from "@t3tools/shared/scientPublicationArtifact";

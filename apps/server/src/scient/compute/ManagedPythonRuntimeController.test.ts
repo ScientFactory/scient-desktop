@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- lifecycle tests use isolated app-owned fixture roots.
+// oxlint-disable effecttsgo/node-builtin-import -- lifecycle tests use isolated app-owned fixture roots.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the content digest is checked inside a synchronous schema filter.
+// oxlint-disable effecttsgo/node-builtin-import -- the content digest is checked inside a synchronous schema filter.
 /**
  * Staging owns leased areas/quota until removal, even after failed cleanup; disconnect cannot
  * cancel its fibers. Reauthorize confirms and bind each durable journal to one destination.

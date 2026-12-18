@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests inspect only the qualification's own disposable homes.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests inspect only the qualification's own disposable homes.
 import * as NodeFSP from "node:fs/promises";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { MuseSdkHost, createMuseSdkHost } from "@t3tools/provider-muse/server";

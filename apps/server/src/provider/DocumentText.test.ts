@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds archive fixtures with zlib on disk
+// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";

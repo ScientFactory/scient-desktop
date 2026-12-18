@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Content identities and owner PIDs guard private preview state.
+// oxlint-disable effecttsgo/node-builtin-import -- Content identities and owner PIDs guard private preview state.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import type { ScientLatexArtworkResult } from "@t3tools/contracts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests selective local test planning against real workspace manifests.
+// oxlint-disable effecttsgo/node-builtin-import -- tests selective local test planning against real workspace manifests.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

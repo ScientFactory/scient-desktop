@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise real skill and project boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise real skill and project boundaries.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

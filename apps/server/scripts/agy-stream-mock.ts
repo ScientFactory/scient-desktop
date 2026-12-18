@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- The mock deliberately simulates a delayed native process crash.
+// oxlint-disable effecttsgo/global-timers -- The mock deliberately simulates a delayed native process crash.
 /** Test fixture for Antigravity's persistent stream-json protocol. */
 
 import * as NodeReadline from "node:readline";

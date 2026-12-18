@@ -3,7 +3,7 @@
  * owned-tree kill. Stdin avoids source-file reads, but process isolation is not sandboxing:
  * --sandbox plus pandocResources must enforce resource safety.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Native child streams need an error listener before stdin writes.
+// oxlint-disable effecttsgo/node-builtin-import -- Native child streams need an error listener before stdin writes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 

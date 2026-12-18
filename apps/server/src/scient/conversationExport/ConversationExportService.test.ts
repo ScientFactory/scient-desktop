@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test reads produced ZIP archives with yauzl.
+// oxlint-disable effecttsgo/node-builtin-import -- The test reads produced ZIP archives with yauzl.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";

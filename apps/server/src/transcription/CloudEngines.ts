@@ -1,5 +1,5 @@
 import { LegacySpeechKeys, legacySpeechDestinations } from "../speech/LegacySpeechKeys.ts";
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Uses the transcription ledger's atomic configuration writer.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Uses the transcription ledger's atomic configuration writer.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Generate ephemeral synthetic values instead of credential fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Generate ephemeral synthetic values instead of credential fixtures.
 import * as NodeCrypto from "node:crypto";
 import { expect, it, vi } from "vite-plus/test";
 import {

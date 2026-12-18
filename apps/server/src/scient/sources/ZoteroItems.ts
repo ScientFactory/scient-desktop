@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A Zotero note's digest is a sha256 of its HTML, computed in place.
+// oxlint-disable effecttsgo/node-builtin-import -- A Zotero note's digest is a sha256 of its HTML, computed in place.
 import * as NodeCrypto from "node:crypto";
 
 import {

@@ -1,6 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalFetch:off -- The broker is exercised as Droid uses it: plain HTTP clients.
-// @effect-diagnostics globalTimers:off -- Polls a Node server callback, outside any Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-fetch -- The broker is exercised as Droid uses it: plain HTTP clients.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

@@ -3,7 +3,7 @@
  * conversation needed; each request's turn is reported back), else in the thread's own session.
  * Requests are sent as the user's message. A closed window or a lost connection hangs up.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- message ids are random UUIDs, as the window makes them.
+// oxlint-disable effecttsgo/node-builtin-import -- message ids are random UUIDs, as the window makes them.
 import * as NodeCrypto from "node:crypto";
 
 import {

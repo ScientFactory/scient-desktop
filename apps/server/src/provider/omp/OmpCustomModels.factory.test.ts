@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -56,7 +56,7 @@ const response = (command: string, data: unknown = {}) => ({
 });
 
 const responseStatus = (url: string, init?: RequestInit) =>
-  // @effect-diagnostics-next-line globalFetchInEffect:off
+  // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- reason not recorded before the move to Oxlint
   Effect.promise(() => fetch(url, init).then((result) => result.status));
 
 const fakeProcess = (
@@ -261,7 +261,7 @@ it.effect("keeps a process its owner replaces on the connections it started with
       yield* client.setModel("scient_local", "local-model");
       yield* client.refreshModels!();
       const served = yield* Effect.promise(() =>
-        // @effect-diagnostics-next-line globalFetchInEffect:off
+        // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- reason not recorded before the move to Oxlint
         fetch(extension.url, { headers: extension.headers }).then((response) => response.text()),
       );
       expect(served).toContain(connection.baseUrl);

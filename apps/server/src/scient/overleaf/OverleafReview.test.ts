@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real Git repositories and manuscript folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Real Git repositories and manuscript folders.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";

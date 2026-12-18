@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Node-only test harness reads the static worklet fixture for VM execution.
+// oxlint-disable effecttsgo/node-builtin-import -- Node-only test harness reads the static worklet fixture for VM execution.
 import * as NodeFS from "node:fs";
 import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";

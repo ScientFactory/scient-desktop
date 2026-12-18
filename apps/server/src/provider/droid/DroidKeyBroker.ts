@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalTimers:off -- Node request handlers own and clear their transport deadlines.
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-timers -- Node request handlers own and clear their transport deadlines.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

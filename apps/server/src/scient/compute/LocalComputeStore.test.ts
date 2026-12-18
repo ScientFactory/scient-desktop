@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- these tests corrupt files and plant symlinks on purpose.
+// oxlint-disable effecttsgo/node-builtin-import -- these tests corrupt files and plant symlinks on purpose.
 import * as NodeFSP from "node:fs/promises";
 
 import {

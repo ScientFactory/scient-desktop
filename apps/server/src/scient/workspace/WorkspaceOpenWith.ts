@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Open With for a project entry: the apps the computer itself offers, as Finder
  * lists them (macOS), or the computer's own chooser (Windows' "Open with"

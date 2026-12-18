@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This contract test reads a repository workflow file.
+// oxlint-disable effecttsgo/node-builtin-import -- This contract test reads a repository workflow file.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

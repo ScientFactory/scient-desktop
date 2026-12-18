@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds a throwaway repository with real Git.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a throwaway repository with real Git.
 // Coordinator contract step 1: the evidence rules of sections 6 and 8 as the
 // store enforces them (A12-A15 and A31 at the state level; A21's retention clock).
 import * as NodePath from "node:path";

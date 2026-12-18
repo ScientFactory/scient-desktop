@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- A join's end is reported with an interoperable ISO timestamp.
+// oxlint-disable effecttsgo/global-date -- A join's end is reported with an interoperable ISO timestamp.
 import {
   joinScientLibrary,
   undoScientLibraryJoin,

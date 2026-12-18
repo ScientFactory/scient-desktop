@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /** All manuscript namespace changes share durable native ownership and original intent receipts. */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

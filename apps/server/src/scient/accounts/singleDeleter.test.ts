@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads this directory's own sources.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads this directory's own sources.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real binary, filesystem and restart/update fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Real binary, filesystem and restart/update fixtures.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { publicationDigest } from "@t3tools/shared/scientPublicationArtifact";
 import * as NodeCrypto from "node:crypto";

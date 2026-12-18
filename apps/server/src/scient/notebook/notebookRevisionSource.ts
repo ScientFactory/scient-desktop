@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- revision source is hashed on the server.
+// oxlint-disable effecttsgo/node-builtin-import -- revision source is hashed on the server.
 import * as NodeCrypto from "node:crypto";
 
 import type {

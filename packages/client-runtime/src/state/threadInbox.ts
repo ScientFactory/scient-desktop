@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
   activeOrderKeyAt,
@@ -244,7 +244,7 @@ export function createInboxReturnTracker() {
     readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
   } | null = null;
   const now = () => {
-    // @effect-diagnostics-next-line globalDate:off - The grace deadline is wall-clock time shared by web and native clients.
+    // oxlint-disable-next-line effecttsgo/global-date -- The grace deadline is wall-clock time shared by web and native clients.
     return Date.now();
   };
   const schedule = (knownNext?: number) => {
@@ -369,7 +369,7 @@ export function createInboxReturnTracker() {
             thread.pinnedAt != null ||
             thread.settledOverride === "settled" ||
             effectiveSnoozed(thread, {
-              // @effect-diagnostics-next-line globalDate:off - Snooze checks compare wall-clock ISO times.
+              // oxlint-disable-next-line effecttsgo/global-date -- Snooze checks compare wall-clock ISO times.
               now: (observedAt ??= new Date(at).toISOString()),
             });
           // A run end already seen while the thread kept working (background subagents) is not stale.

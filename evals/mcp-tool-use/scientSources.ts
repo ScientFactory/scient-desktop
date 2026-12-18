@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Scient's Sources tools over a real Library in a temporary folder, made from a case's
  * `world.library`. The stores, the toolkit registration and the handlers are the product's; only

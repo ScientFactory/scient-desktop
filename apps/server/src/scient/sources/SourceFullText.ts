@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This owned Promise-based Sources module reads project PDFs through the store boundary.
-// @effect-diagnostics globalDate:off -- Stored text carries an interoperable ISO extraction time.
+// oxlint-disable effecttsgo/node-builtin-import -- This owned Promise-based Sources module reads project PDFs through the store boundary.
+// oxlint-disable effecttsgo/global-date -- Stored text carries an interoperable ISO extraction time.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 

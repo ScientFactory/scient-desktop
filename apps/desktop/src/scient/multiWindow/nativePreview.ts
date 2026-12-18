@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- A detached native view lives across IPC requests until reclaimed or expired.
+// oxlint-disable effecttsgo/global-timers -- A detached native view lives across IPC requests until reclaimed or expired.
 import type { DesktopBridge } from "@t3tools/contracts";
 import * as Electron from "electron";
 import { PREVIEW_SURFACE_CHANNEL } from "../../ipc/channels.ts";

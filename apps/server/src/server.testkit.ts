@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /** The composed server router, its fixtures and clients, shared by the server.*.test.ts files. */
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as AccountsTestkit from "./scient/accounts/Accounts.testkit.ts";
@@ -219,7 +219,7 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Select the Sources backend through its reference.
 // SCIENT-FORK:END
-// @effect-diagnostics nodeBuiltinImport:off - HTTP router integration uses native transport boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- HTTP router integration uses native transport boundaries.
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 export const encodeTestJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local relay registry and Playwright event fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Local relay registry and Playwright event fixtures.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

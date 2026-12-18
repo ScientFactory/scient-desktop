@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A measurement script that builds real project and library folders.
-// @effect-diagnostics globalDate:off globalTimers:off -- It times the move with the wall clock.
+// oxlint-disable effecttsgo/node-builtin-import -- A measurement script that builds real project and library folders.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- It times the move with the wall clock.
 /**
  * Times the one-time move of a large v1 project into the library: the whole move, and the longest
  * time another library writer waited for the library lock during it. Not part of any test suite;

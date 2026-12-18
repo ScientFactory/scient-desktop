@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exercise real project containment on the host filesystem.
+// oxlint-disable effecttsgo/node-builtin-import -- exercise real project containment on the host filesystem.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

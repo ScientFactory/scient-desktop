@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Hash large files incrementally and check ctime, which Effect stat omits.
+// oxlint-disable effecttsgo/node-builtin-import -- Hash large files incrementally and check ctime, which Effect stat omits.
 import * as Effect from "effect/Effect";
 import type { FileSystem } from "effect/FileSystem";
 import type { Path } from "effect/Path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- CDP input uses Unix seconds. DOM events use the document's monotonic time origin.
+// oxlint-disable effecttsgo/global-date -- CDP input uses Unix seconds. DOM events use the document's monotonic time origin.
 import type { CDPSession, Frame, Page } from "playwright-core";
 import type { HumanControl } from "./HumanControl.ts";
 

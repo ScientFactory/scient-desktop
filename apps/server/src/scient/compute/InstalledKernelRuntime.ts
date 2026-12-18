@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- kernelspec identities are hashed host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- kernelspec identities are hashed host paths.
 import * as NodeCrypto from "node:crypto";
 
 import {

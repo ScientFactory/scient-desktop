@@ -3,7 +3,7 @@
  * deadline for the whole capture, submodules included. Forks also witness the commit a capture
  * is about to publish.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off - FileSystem.stat follows symlinks; checkpoint accounting needs lstat.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.stat follows symlinks; checkpoint accounting needs lstat.
 import * as NodeFSP from "node:fs/promises";
 
 import { VcsCheckpointUnavailableError, VcsProcessTimeoutError } from "@t3tools/contracts";

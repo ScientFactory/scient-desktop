@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads the process table and waits on processes it didn't start.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the process table and waits on processes it didn't start.
 /**
  * Droid's `exit-courier` (cloud sync, reaping its children) runs detached in its own process group
  * and writes under HOME after its session exits. A live test removes its HOME only once no Droid

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Notes and their manifests live alongside the project transcript.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Notes and their manifests live alongside the project transcript.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";

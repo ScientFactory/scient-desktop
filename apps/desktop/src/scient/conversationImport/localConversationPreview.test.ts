@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- synthetic ZIP fixtures are written to temporary files.
+// oxlint-disable effecttsgo/node-builtin-import -- synthetic ZIP fixtures are written to temporary files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

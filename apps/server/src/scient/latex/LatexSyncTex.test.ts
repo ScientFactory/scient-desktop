@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The navigation boundary is filesystem-backed.
+// oxlint-disable effecttsgo/node-builtin-import -- The navigation boundary is filesystem-backed.
 import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 import { ArtifactId, ArtifactRevisionId } from "@scientfactory/document-artifacts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- temporary fixtures exercise the native source digest.
+// oxlint-disable effecttsgo/node-builtin-import -- temporary fixtures exercise the native source digest.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

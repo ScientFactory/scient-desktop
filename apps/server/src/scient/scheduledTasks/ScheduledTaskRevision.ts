@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Task snapshots need a synchronous, deterministic digest inside the database transaction.
+// oxlint-disable effecttsgo/node-builtin-import -- Task snapshots need a synchronous, deterministic digest inside the database transaction.
 import * as NodeCrypto from "node:crypto";
 
 import {

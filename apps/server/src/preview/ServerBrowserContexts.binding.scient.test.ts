@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real profile folders on disk, as Chromium uses them.
+// oxlint-disable effecttsgo/node-builtin-import -- Real profile folders on disk, as Chromium uses them.
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

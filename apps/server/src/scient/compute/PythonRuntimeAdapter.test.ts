@@ -1,4 +1,3 @@
-// @effect-diagnostics preferSchemaOverJson:off -- test data uses JSON for probe simulation.
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

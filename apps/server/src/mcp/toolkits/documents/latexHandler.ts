@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The immutable PDF path is server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- The immutable PDF path is server-owned.
 import type {
   ScientLatexBuildSnapshot,
   ScientLatexDiagnostic,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds a synthetic Mail index.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a synthetic Mail index.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

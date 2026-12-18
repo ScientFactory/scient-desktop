@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Recovery after real process death. A child process runs the apply and kills
  * itself at a native publication hook; the test then resumes the same durable

@@ -6,7 +6,7 @@ import {
   type HujiStage,
 } from "./hujiEnrollment.ts";
 import { previewOwner } from "../multiWindow/previewHostWindows.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
+// oxlint-disable effecttsgo/node-builtin-import -- Local restart request binds the vault marker to a native confirmation.
 import {
   AccountPageOffer,
   AccountSetupPage,
@@ -282,7 +282,7 @@ const answerStaySignedInNext = (contents: Electron.WebContents, origin: string) 
         () => undefined,
       );
   };
-  // @effect-diagnostics-next-line globalTimers:off -- Electron's page events run outside Effect.
+  // oxlint-disable-next-line effecttsgo/global-timers -- Electron's page events run outside Effect.
   const expiry = setTimeout(stop, STAY_SIGNED_IN_WINDOW_MS);
   expiry.unref?.();
   contents.on("did-finish-load", onLoad);

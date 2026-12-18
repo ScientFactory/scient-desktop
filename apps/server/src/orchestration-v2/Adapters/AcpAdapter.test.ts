@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Stop SSE test runs a loopback HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- Stop SSE test runs a loopback HTTP server.
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 

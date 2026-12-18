@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The function under test takes a plain path joiner.
+// oxlint-disable effecttsgo/node-builtin-import -- The function under test takes a plain path joiner.
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";

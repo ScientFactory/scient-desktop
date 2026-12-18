@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Writes the packed reference document to read it back as a ZIP.
+// oxlint-disable effecttsgo/node-builtin-import -- Writes the packed reference document to read it back as a ZIP.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

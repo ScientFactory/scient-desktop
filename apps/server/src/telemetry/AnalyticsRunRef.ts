@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a synchronous hash inside a pure event mapper.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous hash inside a pure event mapper.
 import * as NodeCrypto from "node:crypto";
 
 /**

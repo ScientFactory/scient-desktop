@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real manuscript folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Real manuscript folders.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

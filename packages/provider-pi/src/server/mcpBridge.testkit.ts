@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Executes the shipped Pi extension at its native JavaScript boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Executes the shipped Pi extension at its native JavaScript boundary.
 // SCIENT-FORK:START — Scient Extensions: settings servers run as commands.
 import * as NodeChildProcess from "node:child_process";
 // SCIENT-FORK:END

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds allowlisted and forbidden files, including a symlink, on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds allowlisted and forbidden files, including a symlink, on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

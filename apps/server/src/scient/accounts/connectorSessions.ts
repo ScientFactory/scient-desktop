@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A connector's session files are owner-only files in Scient's secrets folder.
+// oxlint-disable effecttsgo/node-builtin-import -- A connector's session files are owner-only files in Scient's secrets folder.
 /**
  * Sessions for local connectors that sign in to a website: the site's current cookies from the
  * linked sign-in's browser profile, written to owner-only files the program reads, and Scient's

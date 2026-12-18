@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- inputs are streamed from the project filesystem.
+// oxlint-disable effecttsgo/node-builtin-import -- inputs are streamed from the project filesystem.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

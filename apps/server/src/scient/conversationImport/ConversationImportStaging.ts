@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- uploads and attachment copies stream through Node files with hashing.
+// oxlint-disable effecttsgo/node-builtin-import -- uploads and attachment copies stream through Node files with hashing.
 /**
  * Staging owns only its private area; only confirmed imports may reach the importer. It must never
  * create threads, publish thread attachments, or start providers itself.

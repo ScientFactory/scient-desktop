@@ -797,7 +797,7 @@ describe("Droid custom model settings", () => {
       expect(yield* fs.exists(overlayPath)).toBe(false);
       // The broker's listener ends with the runtime scope.
       const rejected = yield* Effect.promise(() =>
-        // @effect-diagnostics-next-line globalFetchInEffect:off
+        // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- reason not recorded before the move to Oxlint
         fetch(`${brokerUrl}/responses`, { method: "POST", body: "{}" }).then(
           () => false,
           () => true,

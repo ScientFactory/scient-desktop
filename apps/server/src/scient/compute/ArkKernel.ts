@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- installs one checked binary into Scient's own folder.
+// oxlint-disable effecttsgo/node-builtin-import -- installs one checked binary into Scient's own folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

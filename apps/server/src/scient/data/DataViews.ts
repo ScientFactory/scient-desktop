@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- uses exclusive creation and checks project-relative file paths.
+// oxlint-disable effecttsgo/node-builtin-import -- uses exclusive creation and checks project-relative file paths.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

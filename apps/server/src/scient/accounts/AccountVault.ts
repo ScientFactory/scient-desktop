@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native keyring and authenticated encryption stay at this boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Native keyring and authenticated encryption stay at this boundary.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";

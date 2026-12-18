@@ -206,7 +206,7 @@ import type {
   DesktopWriteCheckResult,
 } from "@t3tools/contracts";
 import { AccountId, AccountsError } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off -- Stable ids and digests for kept keys.
+// oxlint-disable effecttsgo/node-builtin-import -- Stable ids and digests for kept keys.
 import * as NodeCrypto from "node:crypto";
 import type { AccountAuthorization } from "@t3tools/shared/scientAccountAuthorization";
 import * as Context from "effect/Context";

@@ -1,4 +1,3 @@
-// @effect-diagnostics globalTimers:off -- plain Electron preload adapter.
 import type { DesktopVoiceBridge } from "@t3tools/contracts";
 import type { IpcRenderer } from "electron";
 

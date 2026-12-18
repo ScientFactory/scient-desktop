@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This adapter owns Scient's local analytics boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- This adapter owns Scient's local analytics boundary.
 /**
  * Scient first-party analytics, provided as T3's AnalyticsService where the server is built.
  * T3's PostHog layer is never composed, so no event reaches T3's PostHog.

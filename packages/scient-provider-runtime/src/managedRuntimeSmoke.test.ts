@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests control the package's owned subprocess boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests control the package's owned subprocess boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";

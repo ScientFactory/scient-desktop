@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import { ProviderSessionId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";

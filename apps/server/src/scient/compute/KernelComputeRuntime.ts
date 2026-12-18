@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- private kernel locations are hashed host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- private kernel locations are hashed host paths.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

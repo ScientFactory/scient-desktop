@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Executes Windows batch launchers with native cmd.exe.
+// oxlint-disable effecttsgo/node-builtin-import -- Executes Windows batch launchers with native cmd.exe.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";

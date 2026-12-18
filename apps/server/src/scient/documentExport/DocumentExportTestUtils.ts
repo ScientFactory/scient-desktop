@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test fixtures exercise the real project filesystem.
+// oxlint-disable effecttsgo/node-builtin-import -- Test fixtures exercise the real project filesystem.
 import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

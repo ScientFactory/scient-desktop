@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads stored outputs from the revision vault.
+// oxlint-disable effecttsgo/node-builtin-import -- reads stored outputs from the revision vault.
 import * as NodeFSP from "node:fs/promises";
 
 import type {

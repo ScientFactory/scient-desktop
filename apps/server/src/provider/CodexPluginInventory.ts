@@ -4,7 +4,7 @@
  * and dispatches the mutations Codex exposes. See
  * docs/internals/scient-extensions.md.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- plugin key roots are plain paths checked with stat.
+// oxlint-disable effecttsgo/node-builtin-import -- plugin key roots are plain paths checked with stat.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

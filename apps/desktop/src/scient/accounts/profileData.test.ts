@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Temporary folders stand in for the app's state.
+// oxlint-disable effecttsgo/node-builtin-import -- Temporary folders stand in for the app's state.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- result staging and run identifiers are server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- result staging and run identifiers are server-owned.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 

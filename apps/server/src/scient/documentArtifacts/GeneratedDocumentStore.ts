@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This is the server-owned immutable artifact filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- This is the server-owned immutable artifact filesystem boundary.
 import { pdfValidationWorkerUrl } from "./pdfValidationWorkerUrl.ts";
 import {
   ArtifactAuthority,

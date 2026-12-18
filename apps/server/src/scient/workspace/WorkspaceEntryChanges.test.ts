@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the fixture builds folders, links and Git files directly.
+// oxlint-disable effecttsgo/node-builtin-import -- the fixture builds folders, links and Git files directly.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

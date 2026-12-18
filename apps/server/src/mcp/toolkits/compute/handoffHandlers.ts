@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- agent package paths must stay in the bound workspace.
+// oxlint-disable effecttsgo/node-builtin-import -- agent package paths must stay in the bound workspace.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

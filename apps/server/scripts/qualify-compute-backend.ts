@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opt-in native qualification CLI.
+// oxlint-disable effecttsgo/node-builtin-import -- opt-in native qualification CLI.
 /**
  * Opt in explicitly: the corpus executes arbitrary code and may use licensed runtimes.
  * Qualification must not install software or mutate the selected runtime.
@@ -352,7 +352,7 @@ const program = Effect.gen(function* () {
       minimumResources?: number | undefined;
       interrupt?: boolean | undefined;
     }) {
-      // @effect-diagnostics-next-line cryptoRandomUUIDInEffect:off -- execution IDs are opaque, not reproducible evidence.
+      // oxlint-disable-next-line effecttsgo/crypto-random-uuid-in-effect -- execution IDs are opaque, not reproducible evidence.
       const executionId = ComputeExecutionId.make(`qa-${crypto.randomUUID()}`);
       const start = yield* Clock.currentTimeMillis;
       yield* gateway.submitExecution({

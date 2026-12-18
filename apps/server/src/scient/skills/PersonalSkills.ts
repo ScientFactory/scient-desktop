@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Personal skills are plain folders on this computer.
+// oxlint-disable effecttsgo/node-builtin-import -- Personal skills are plain folders on this computer.
 /**
  * Personal skills: skills the user added, or an agent saved for them, kept as mutable folders in
  * Scient's skills folder and published into the skill catalog next to Scient's own and plugins'.

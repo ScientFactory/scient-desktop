@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Gated qualification exercises reviewed provider archives from a local audit directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Gated qualification exercises reviewed provider archives from a local audit directory.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
