@@ -514,7 +514,8 @@ export function buildSidebarThreadMenuItems(
   const groupedItems = joinMenuGroups([
     [
       ...status,
-      ...(state.sectionMenu ? [state.sectionMenu] : []),
+      // This menu's rows carry no icons, so every label starts at one edge.
+      ...(state.sectionMenu ? [state.sectionMenu] : []).map(({ icon: _icon, ...item }) => item),
       ...keepAwakeMenu(state.keepAwakeChosen, resolve),
     ],
     [
