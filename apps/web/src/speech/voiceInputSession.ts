@@ -510,7 +510,8 @@ export class VoiceInputSession {
   ): Promise<void> {
     if (this.disposed) return Promise.resolve();
     // SCIENT-FORK:START — a Retry for a draft that cannot take the text now (no editor shows it,
-    // or its editor is disabled, as a closed popup's is) lands on the clipboard.
+    // or its editor is disabled, as a closed popup's is) lands on the clipboard. A copy note
+    // goes once the text was copied; text the clipboard refused waits for Copy or ×.
     if (
       this.controller.currentState.phase === "error" &&
       this.target?.ownerKey === target.ownerKey &&
@@ -518,7 +519,7 @@ export class VoiceInputSession {
       (target.readDraft() === null || target.accepts?.() === false)
     )
       target = this.clipboardTarget(target);
-    if (this.snapshot.scientCopy) this.publish({ ...this.snapshot, scientCopy: null });
+    if (this.snapshot.scientCopy?.copied) this.publish({ ...this.snapshot, scientCopy: null });
     // SCIENT-FORK:END
     const busyElsewhere =
       voiceInputBlocksSubmission(this.controller.currentState) &&
@@ -636,7 +637,7 @@ export class VoiceInputSession {
   /** Copies a Retry's text again, from a click, after the copy made when it landed failed. */
   copyTranscriptAgain(): void {
     const copy = this.snapshot.scientCopy;
-    if (copy) this.copyTranscript(copy.text);
+    if (copy) this.writeCopy(copy.text);
   }
 
   dismissCopiedTranscript(): void {
@@ -658,8 +659,14 @@ export class VoiceInputSession {
     };
   }
 
-  /** Until the clipboard takes the text, the indicator holds it with a Copy button. */
+  /** Text the clipboard refused before stays with the new text, so neither is lost. */
   private copyTranscript(text: string): void {
+    const waiting = this.snapshot.scientCopy;
+    this.writeCopy(waiting && !waiting.copied ? `${waiting.text}\n\n${text}` : text);
+  }
+
+  /** Until the clipboard takes the text, the indicator holds it with a Copy button. */
+  private writeCopy(text: string): void {
     const pending = { text, copied: false };
     this.publish({ ...this.snapshot, scientCopy: pending });
     void writeTextToClipboard(text).then(

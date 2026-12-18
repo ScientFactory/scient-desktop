@@ -53,7 +53,8 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
     if (wasHidden.current && !hidden) releaseVoiceInputSignInHolds();
     wasHidden.current = hidden;
   }, [hidden]);
-  if (!hidden && session && scientCopy) {
+  // A recording on screen or under way keeps its own pill; copy text waits behind it.
+  if (!hidden && session && scientCopy && (!target || state.phase === "idle" || presented)) {
     return (
       <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">
         <div className="pointer-events-auto [-webkit-app-region:no-drag]">

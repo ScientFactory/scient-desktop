@@ -563,3 +563,31 @@ it("lets the editor's × dismiss a sign-in failure when a failed file save keeps
   await page.getByRole("button", { name: "Dismiss voice input error" }).click();
   await expect.element(page.getByText("Transcription failed")).not.toBeInTheDocument();
 });
+
+it("keeps a transcript the clipboard refused when the next recording starts", async () => {
+  chooseChatGpt();
+  const writeText = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new Error("Clipboard refused"));
+  await using screen = await render(
+    <ChatLayout>{(settingsOpen) => (settingsOpen ? null : <IssueComposer />)}</ChatLayout>,
+  );
+  await dictateSignedOut();
+  await signIn(screen.router);
+  await act(() => setProviders([codex("authenticated")]));
+  await pressInSettings("Retry transcription");
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("dictated"));
+  await expect.element(inSettings("Copy")).toBeVisible();
+
+  await act(() => screen.router?.navigate({ to: "/" }));
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await expect.element(page.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+  const copy = page.getByRole("button", { name: "Copy" });
+  await expect.element(copy).toBeVisible();
+
+  writeText.mockResolvedValue(undefined);
+  await copy.click();
+  await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("dictated"));
+  await expect.element(page.getByRole("status").filter({ hasText: "Copied" })).toBeVisible();
+  writeText.mockRestore();
+});
