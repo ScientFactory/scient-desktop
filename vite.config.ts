@@ -590,7 +590,7 @@ export default defineConfig({
     overrides: [
       // SCIENT-FORK:START — Scient code has reports for these rules, which warn as before (off, a
       // lint category at warn or a language-service suggestion) and so keep T3's suppressions in
-      // use. TODO: fix the reports listed in https://github.com/ScientFactory/scient-desktop/pull/0.
+      // use. TODO: fix the reports tracked in https://github.com/ScientFactory/scient-desktop/issues/1511.
       {
         files: ["**/*"],
         rules: {
