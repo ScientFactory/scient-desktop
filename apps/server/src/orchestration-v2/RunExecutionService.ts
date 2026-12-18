@@ -2636,6 +2636,7 @@ export const layer: Layer.Layer<
                     Effect.gen(function* () {
                       yield* ingestEvent(yield* routeEvent(event));
                     }),
+            // SCIENT-FORK: also after events this run does not accept, such as a child handed to another run.
             Effect.gen(function* () {
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
