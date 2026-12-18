@@ -483,6 +483,32 @@ describe("jupyter bridge handshake", () => {
     }),
   );
 
+  it.effect("says why a kernel that died while starting could not start", () =>
+    Effect.gen(function* () {
+      const bridge = yield* makeFakeBridge();
+      const healthy = healthyResponder(
+        (command) => (command.payload as { ownerToken: string }).ownerToken,
+      );
+      // The kernel inherits the bridge's stderr, so its import error lands there; the bridge
+      // then reports the dead kernel and exits.
+      bridge.respond((command) =>
+        command.type === "start-kernel"
+          ? [
+              {
+                type: "fatal",
+                payload: { reason: "Protocol error: Kernel died before replying to kernel_info" },
+              },
+            ]
+          : healthy(command),
+      );
+      yield* bridge.writeStderr("ImportError: DLL load failed while importing _zmq\n");
+      yield* Effect.yieldNow;
+      const failure = yield* Effect.flip(Effect.scoped(openChannel(bridge)));
+      expect(failure.message).toContain("Kernel died before replying");
+      expect(failure.message).toContain("DLL load failed while importing _zmq");
+    }),
+  );
+
   it.effect("refuses a bridge that cannot echo the owner token", () =>
     Effect.gen(function* () {
       const bridge = yield* makeFakeBridge();
