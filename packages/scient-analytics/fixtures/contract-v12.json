@@ -5182,6 +5182,24 @@
       }
     },
     {
+      "case": "transcription.job.finished:subtitles-decoder-missing",
+      "name": "transcription.job.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "stage": "failed",
+        "engine": "subtitles",
+        "failureCode": "tool-unavailable",
+        "durationBucket": "1-5s",
+        "byAgent": false,
+        "lesson": false,
+        "beforeJob": true,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "transcription.job.finished:decoder-missing",
       "name": "transcription.job.finished",
       "privacyLevel": "product",

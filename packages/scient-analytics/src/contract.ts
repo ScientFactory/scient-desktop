@@ -742,7 +742,17 @@ const TOOL_ANSWERS = [
   "failed",
 ];
 const TRANSCRIPTION_STAGES = ["completed", "failed", "canceled", "interrupted"];
-const TRANSCRIPTION_ENGINES = ["local", "openai", "xai", "openrouter", "cloud", "chatgpt"];
+const TRANSCRIPTION_ENGINES = [
+  "local",
+  "openai",
+  "xai",
+  "openrouter",
+  "cloud",
+  "chatgpt",
+  // A recording's own subtitles, and a transcript imported from a file.
+  "subtitles",
+  "import",
+];
 /** A failed transcription job's `error.code` (`TranscriptionJobs.ts`'s `jobFailure`). */
 const TRANSCRIPTION_FAILURE_CODES = [
   "busy",

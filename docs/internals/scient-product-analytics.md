@@ -1523,13 +1523,15 @@ shared-IP/time download candidates never change canonical identity automatically
 Each transcription job that ends sends `transcription.job.finished`
 ([`TranscriptionAnalytics.ts`](../../apps/server/src/telemetry/TranscriptionAnalytics.ts)) with
 its `stage` (`completed`, `failed`, `canceled`, `interrupted`), `engine` (`local`, `openai`,
-`xai`, `openrouter`, `cloud`, `chatgpt`), a failed job's `failureCode` (its closed `error.code`:
+`xai`, `openrouter`, `cloud`, `chatgpt`, and `subtitles` or `import` for a recording's own
+subtitles or an imported transcript), a failed job's `failureCode` (its closed `error.code`:
 `tool-unavailable`, `decode-failed`, `recognition-failed`, `provider-key-rejected` …),
 `durationBucket` (wall time), and whether it `resumed`, was started `byAgent` or is a `lesson`,
 with its `subtitleMode`. A start that passed its input checks but failed before its job existed
-(FFmpeg could not be downloaded, no model, no engine) sends the same event with `beforeJob:
-true`, so every accepted start ends in exactly one event and the share FFmpeg stopped counts
-those too; starts refused for their input send nothing. Before this, file transcription had no
+(FFmpeg could not be downloaded or would not run, no model, no engine) sends the same event with
+`beforeJob: true`, so every accepted start ends in exactly one event and the share FFmpeg stopped
+counts those too; any failure while FFmpeg is being prepared is `tool-unavailable`. Starts refused
+for their input (a missing or wrong file, a refused setting) send nothing. Before this, file transcription had no
 signal but agents' tool calls,
 so the share of jobs FFmpeg stopped could not be seen. Since Scient downloads its own FFmpeg
 (#1484), each download sends `feature.used` `media_tools.install` with its `outcome`,

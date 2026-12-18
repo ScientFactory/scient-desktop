@@ -1293,14 +1293,23 @@ it.effect("downloads FFmpeg only when a job needs it and reports a failed downlo
   }),
 );
 
-it.effect("reports a start that failed before its job existed, as it leaves the machine", () =>
+/**
+ * Runs one request against `tools` in a fresh project holding `private-lecture.wav` (and, as a
+ * directory, `private-folder`), returning its failure and the analytics as they leave the machine.
+ */
+const startOutcome = (
+  tools: MediaTools["Service"],
+  request: (project: string) => typeof Jobs.Request.Type,
+) =>
   Effect.gen(function* () {
     const project = yield* Effect.acquireRelease(
       Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "media-tools-"))),
       (directory) => Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
     );
-    const source = NodePath.join(project, "private-lecture.wav");
-    yield* Effect.promise(() => NodeFSP.writeFile(source, "RIFF"));
+    yield* Effect.promise(() =>
+      NodeFSP.writeFile(NodePath.join(project, "private-lecture.wav"), "RIFF"),
+    );
+    yield* Effect.promise(() => NodeFSP.mkdir(NodePath.join(project, "private-folder")));
     const sent: Array<unknown> = [];
     const analytics = Layer.succeed(
       AnalyticsService,
@@ -1319,40 +1328,38 @@ it.effect("reports a start that failed before its job existed, as it leaves the 
         recordOwners: () => Effect.void,
       }),
     );
-    const offline = MediaTools.of({
-      installable: true,
-      current: Effect.succeedNone,
-      ensure: Effect.fail(
-        new MediaToolsError({ reason: "install-failed", message: "No audio tools." }),
-      ),
-    });
     const failure = yield* Effect.gen(function* () {
       const jobs = yield* Jobs.TranscriptionJobs;
-      return yield* jobs
-        .execute({
-          action: "start",
-          project,
-          source,
-          model: "private-model",
-          engine: "local",
-          language: "en",
-        })
-        .pipe(Effect.flip);
+      return yield* jobs.execute(request(project)).pipe(Effect.flip);
     }).pipe(
       Effect.provide(
-        layerFor(
-          undefined,
-          false,
-          {},
-          [],
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          offline,
-        ).pipe(Layer.provide(analytics)),
+        layerFor(undefined, false, {}, [], undefined, undefined, undefined, undefined, tools).pipe(
+          Layer.provide(analytics),
+        ),
       ),
     );
+    return { failure, sent };
+  });
+const offlineMediaTools = MediaTools.of({
+  installable: true,
+  current: Effect.succeedNone,
+  ensure: Effect.fail(
+    new MediaToolsError({ reason: "install-failed", message: "No audio tools." }),
+  ),
+});
+const localStart = (project: string, file = "private-lecture.wav") =>
+  ({
+    action: "start",
+    project,
+    source: NodePath.join(project, file),
+    model: "private-model",
+    engine: "local",
+    language: "en",
+  }) as const;
+
+it.effect("reports a start that failed before its job existed, as it leaves the machine", () =>
+  Effect.gen(function* () {
+    const { failure, sent } = yield* startOutcome(offlineMediaTools, localStart);
     expect(failure).toMatchObject({ code: "tool-unavailable" });
     expect(sent).toEqual([
       expect.objectContaining({
@@ -1367,5 +1374,62 @@ it.effect("reports a start that failed before its job existed, as it leaves the 
       }),
     ]);
     expect(JSON.stringify(sent)).not.toContain("private");
+  }),
+);
+
+it.effect("reports an FFmpeg that would not run as a decoder that is unavailable", () =>
+  Effect.gen(function* () {
+    // A program that runs but refuses FFmpeg's `-version`: Node exits with "bad option".
+    const broken: MediaToolPaths = {
+      ffmpeg: process.execPath,
+      ffprobe: "ffprobe",
+      source: "system",
+    };
+    const { sent } = yield* startOutcome(
+      MediaTools.of({
+        installable: false,
+        current: Effect.succeedSome(broken),
+        ensure: Effect.succeed(broken),
+      }),
+      localStart,
+    );
+    expect(sent).toEqual([
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          stage: "failed",
+          failureCode: "tool-unavailable",
+          beforeJob: true,
+        }),
+      }),
+    ]);
+  }),
+);
+
+it.effect("reports a subtitle job that could not get FFmpeg, and nothing for refused input", () =>
+  Effect.gen(function* () {
+    const subtitles = yield* startOutcome(offlineMediaTools, (project) => ({
+      action: "use-subtitles",
+      project,
+      source: NodePath.join(project, "private-lecture.wav"),
+      subtitles: { stream: 0 },
+    }));
+    expect(subtitles.sent).toEqual([
+      expect.objectContaining({
+        name: "transcription.job.finished",
+        properties: expect.objectContaining({
+          stage: "failed",
+          engine: "subtitles",
+          failureCode: "tool-unavailable",
+          beforeJob: true,
+        }),
+      }),
+    ]);
+    expect(JSON.stringify(subtitles.sent)).not.toContain("private");
+    // A folder where a recording should be is the request's own mistake, not an outcome.
+    const refused = yield* startOutcome(offlineMediaTools, (project) =>
+      localStart(project, "private-folder"),
+    );
+    expect(refused.failure).toMatchObject({ code: "invalid-input" });
+    expect(refused.sent).toEqual([]);
   }),
 );

@@ -1189,6 +1189,15 @@ export function buildAnalyticsConformanceFixture() {
       connector: "my lab db",
       connectorHost: "lab.internal",
     }),
+    fixtureCase("subtitles-decoder-missing", "transcription.job.finished", {
+      stage: "failed",
+      engine: "subtitles",
+      failureCode: "tool-unavailable",
+      durationMs: 1_000,
+      byAgent: false,
+      lesson: false,
+      beforeJob: true,
+    }),
     fixtureCase("decoder-missing", "transcription.job.finished", {
       stage: "failed",
       engine: "local",
