@@ -1613,7 +1613,8 @@ function withCodexManagedFailure(
 ): OrchestrationV2ProviderFailure {
   const managed = classifyCodexManagedError(nativeError);
   return managed === undefined
-    ? failure
+    ? // SCIENT-FORK: Codex's ChatGPT workspace lookup failure, in terms the user can act on.
+      withCodexWorkspaceRoutingMessage(failure)
     : {
         ...failure,
         message: managed.message,
@@ -1621,6 +1622,21 @@ function withCodexManagedFailure(
         ...(managed.usageLimit ? { class: "usage_limit" } : {}),
       };
 }
+
+// SCIENT-FORK:START — Codex can't reach ChatGPT to look up the signed-in workspace.
+// codex-rs WorkspaceRoutingError: the backend account check failed (network, DNS, proxy, 5xx).
+const CODEX_WORKSPACE_ROUTING_UNREACHABLE = /^workspace routing discovery (?:failed|timed out)$/;
+const CODEX_WORKSPACE_ROUTING_UNREACHABLE_MESSAGE =
+  "Codex couldn't reach ChatGPT to look up your workspace. Check your internet connection, VPN or proxy, then retry.";
+
+function withCodexWorkspaceRoutingMessage(
+  failure: OrchestrationV2ProviderFailure,
+): OrchestrationV2ProviderFailure {
+  return CODEX_WORKSPACE_ROUTING_UNREACHABLE.test(failure.message.trim())
+    ? { ...failure, message: CODEX_WORKSPACE_ROUTING_UNREACHABLE_MESSAGE }
+    : failure;
+}
+// SCIENT-FORK:END
 
 function failureResetAt(
   failure: OrchestrationV2ProviderFailure,
