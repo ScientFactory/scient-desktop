@@ -1169,6 +1169,20 @@ describe("storage cleanup reports and local file policies (Scient)", () => {
             }),
           })}`;
 
+          // A crash can leave an unstopped row behind; one that is not live is never decoded.
+          yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions ${sql.insert({
+            provider_session_id: "stale-session",
+            thread_id: null,
+            provider: "codex",
+            driver: "codex",
+            provider_instance_id: "codex",
+            status: "running",
+            model: null,
+            updated_at: "2026-06-01T12:00:00.000Z",
+            payload_json: "not a session payload",
+          })}`;
+          fixture.setSessionLive(false);
+
           fixture.setClosingFolders([
             { providerSessionId: session.id, cwd: fixture.worktree, threadIds: [] },
           ]);
