@@ -5,7 +5,7 @@ type Line = { readonly id: string; readonly speaker: string | null; readonly tex
 const turnsPerSpeaker = 5;
 /** About 4k tokens: names come from introductions and greetings, not the whole meeting. */
 const evidenceCharacters = 12_000;
-export const maximumNameLength = 40;
+const maximumNameLength = 40;
 
 // Introductions and forms of address that usually sit next to a name, in the languages people
 // most often record in here. Latin-script names are also found by their capital letter.

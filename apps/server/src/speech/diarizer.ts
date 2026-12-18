@@ -10,7 +10,7 @@ const NEMOTRON_REPOSITORY = {
 } as const;
 
 /** NVIDIA Nemotron-3-Diarization, Q8_0, on transcribe-cpp's DIARIZE role. At most 8 voices. */
-export const NEMOTRON_DIARIZER: ModelFile = {
+const NEMOTRON_DIARIZER: ModelFile = {
   ...NEMOTRON_REPOSITORY,
   filename: "Nemotron-3-Diarization-Q8_0.gguf",
   size: 108_664_384,
@@ -45,7 +45,7 @@ const PYANNOTE_REPOSITORY = {
 } as const;
 
 /** pyannote segmentation-3.0 (MIT), exported to ONNX by sherpa-onnx. */
-export const PYANNOTE_SEGMENTATION: ModelFile = {
+const PYANNOTE_SEGMENTATION: ModelFile = {
   ...PYANNOTE_REPOSITORY,
   filename: "model.onnx",
   localName: "pyannote-segmentation-3.0.onnx",
@@ -54,7 +54,7 @@ export const PYANNOTE_SEGMENTATION: ModelFile = {
 };
 
 /** WeSpeaker ResNet34-LM trained on VoxCeleb (CC-BY-4.0), from sherpa-onnx's release. */
-export const WESPEAKER_EMBEDDING: ModelFile = {
+const WESPEAKER_EMBEDDING: ModelFile = {
   id: "k2-fsa/sherpa-onnx",
   revision: "speaker-recongition-models",
   filename: "wespeaker_en_voxceleb_resnet34_LM.onnx",
