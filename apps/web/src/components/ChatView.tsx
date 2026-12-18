@@ -5620,6 +5620,11 @@ function ChatViewContent(props: ChatViewProps) {
                                                 : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
+                                scrollToEndShown={
+                                  // SCIENT-FORK: queued messages below also show Scroll to end.
+                                  (showScrollToBottom || queuedRunsHiddenBelow) &&
+                                  !isThreadFindActive
+                                }
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS

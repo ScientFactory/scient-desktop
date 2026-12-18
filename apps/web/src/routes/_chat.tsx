@@ -2,6 +2,11 @@ import { RecordingCapture } from "../scient/recordings/RecordingCapture";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
+import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+// SCIENT-FORK:START — the first mic press offers ChatGPT; saved voice choices carry over.
+import { DictationOffer } from "../scient/voice/DictationOffer";
+import { DictationSettingsMigration } from "../scient/voice/dictationSettingsMigration";
+// SCIENT-FORK:END
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -25,7 +30,12 @@ function ChatRouteLayout() {
         <Outlet />
       )}
       {modalOpen ? <Outlet /> : null}
+      <GlobalVoiceInputIndicator hidden={modalOpen} />
+      {/* SCIENT-FORK:START */}
+      <DictationOffer />
+      <DictationSettingsMigration />
       <RecordingCapture />
+      {/* SCIENT-FORK:END */}
     </>
   );
 }

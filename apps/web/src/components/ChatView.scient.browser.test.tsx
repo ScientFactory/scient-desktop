@@ -35,20 +35,10 @@ const lab = await vi.hoisted(async () => {
     await import("@t3tools/client-runtime/state/threads");
   const state = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
   const registry = AtomRegistry.make();
-  const listeners = new Set<() => void>();
-  const voice = {
-    phase: "idle" as "idle" | "recording",
-    publish(phase: "idle" | "recording") {
-      voice.phase = phase;
-      for (const listener of listeners) listener();
-    },
-  };
   return {
     state,
     registry,
     details: createEnvironmentThreadDetailAtoms(() => state),
-    voice,
-    listeners,
     command: vi.fn(async (_request: unknown) => AsyncResult.success({ queued: false })),
   };
 });
@@ -68,32 +58,6 @@ vi.mock("../localEnvironment", () => ({ isLocalEnvironmentDisabled: () => true }
 vi.mock("../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => lab.command,
 }));
-vi.mock("../scient/voice/catalogDictation", () => ({
-  useCatalogDictation: () => ({ enabled: true, setup: {} }),
-}));
-vi.mock("../scient/voice/useScientVoiceController", async (original) => {
-  const { useSyncExternalStore } = await import("react");
-  return {
-    ...(await original()),
-    useScientVoiceController: () => ({
-      phase: useSyncExternalStore(
-        (listener) => {
-          lab.listeners.add(listener);
-          return () => lab.listeners.delete(listener);
-        },
-        () => lab.voice.phase,
-      ),
-      levels: [0.1],
-      elapsedMs: 1000,
-      errorMessage: null,
-      microphonePermissionDenied: false,
-      downloadPercent: 0,
-      modelSnapshot: null,
-      activate: () => lab.voice.publish("recording"),
-      cancel: () => lab.voice.publish("idle"),
-    }),
-  };
-});
 
 it("does not replay a pending question the shell already showed once the thread detail loads", async () => {
   await using cleanup = new AsyncDisposableStack();

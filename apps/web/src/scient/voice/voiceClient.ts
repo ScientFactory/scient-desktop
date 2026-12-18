@@ -11,7 +11,7 @@ export function getVoiceBridge(): DesktopVoiceBridge | null {
   return window.desktopBridge?.voice ?? null;
 }
 
-import type { VoiceJobTranscriber } from "./voiceProcessing";
+import type { VoiceJobTranscriber } from "./chatGptDictation";
 
 export interface VoiceSetupSnapshot {
   readonly runtimeAvailable: boolean;

@@ -46,10 +46,13 @@ export interface VoiceDraftEndpoint {
   readonly submit: () => void;
 }
 
+/** What a notice names and opens. */
+export type VoiceDraftNoticeOrigin = Pick<VoiceDraftOrigin, "title" | "open">;
+
 export type VoiceDraftNotice =
-  | { readonly kind: "added" | "not-sent"; readonly origin: VoiceDraftOrigin }
+  | { readonly kind: "added" | "not-sent"; readonly origin: VoiceDraftNoticeOrigin }
   | { readonly kind: "unavailable"; readonly text: string }
-  | { readonly kind: "failed"; readonly origin: VoiceDraftOrigin; readonly message: string };
+  | { readonly kind: "failed"; readonly origin: VoiceDraftNoticeOrigin; readonly message: string };
 
 const endpoints = new Map<string, VoiceDraftEndpoint>();
 
@@ -93,6 +96,14 @@ export interface VoiceDraftDeliveryDependencies {
 
 function showVoiceDraftNotice(notice: VoiceDraftNotice): void {
   void getMessages().then((m) => addVoiceDraftToast(notice, m));
+}
+
+/** Names the draft a transcript went to after its composer moved on, and whether it was sent. */
+export function showStoredVoiceTranscriptNotice(
+  kind: "added" | "not-sent",
+  origin: VoiceDraftNoticeOrigin,
+): void {
+  showVoiceDraftNotice({ kind, origin });
 }
 
 function addVoiceDraftToast(notice: VoiceDraftNotice, m: MessageResolver): void {

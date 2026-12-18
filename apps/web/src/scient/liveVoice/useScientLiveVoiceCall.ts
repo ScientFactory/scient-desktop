@@ -14,7 +14,7 @@ import type { MessageResolver } from "../../i18n/messages.ts";
 import { useAtomCommand } from "../../state/use-atom-command.ts";
 import { getVoiceBridge } from "../voice/voiceClient.ts";
 import { acquireCurrentMicrophone } from "../voice/voiceMedia.ts";
-import { describeMicrophoneAccessRefusal } from "../voice/useScientVoiceController.ts";
+import { describeMicrophoneAccessRefusal } from "../voice/microphoneAccess.ts";
 import {
   deliverVoiceTranscriptToDraft,
   type VoiceDraftOrigin,

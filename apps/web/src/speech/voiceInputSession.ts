@@ -1,4 +1,3 @@
-import { readDictationWords } from "../scient/transcription/readDictationWords";
 import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
@@ -22,7 +21,20 @@ import type {
   SpeechStreamText,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
-import { dictationSpelling } from "@t3tools/shared/speech";
+// SCIENT-FORK:START — Words, ChatGPT and Accounts engines, provider clean-up and analytics.
+import type {
+  ScientDictationContext,
+  ScientDictationDestination,
+} from "../scient/voice/dictationDestination";
+import {
+  cleanUpTranscript,
+  DictationAnalytics,
+  readDictationVocabulary,
+  type ScientCleanup,
+} from "../scient/voice/dictationSession";
+import { requestDesktopMicrophonePermission } from "../scient/voice/microphoneAccess";
+import { createScientDictationPlatform } from "../scient/voice/scientDictationPlatform";
+// SCIENT-FORK:END
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -55,7 +67,11 @@ type DraftInput = {
 export type VoiceRecordingContext = {
   readonly environmentId: EnvironmentId;
   readonly projectName: string | null;
+  // SCIENT-FORK:START — the project's Words are read from its environment when recording starts.
   readonly projectId: ProjectId | null;
+  /** Which ChatGPT sign-in a ChatGPT destination uses. */
+  readonly scient: ScientDictationContext | null;
+  // SCIENT-FORK:END
   readonly clientSettings: ClientSettings;
   readonly cleanup: boolean;
   readonly cleanupPrepared: PreparedConnection | null;
@@ -83,12 +99,15 @@ export type VoiceInputSessionSnapshot = {
   readonly target: VoiceInputTarget | null;
   /** Wall-clock start of the current recording, so every view shows the same elapsed time. */
   readonly recordingStartedAt: number | null;
+  /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
   readonly sendPending: boolean;
 };
 
 export type VoiceInputSessionActivity = {
   readonly level: number;
+  /** Counts levels received, so a meter redraws its scrolling history even when the level repeats. */
+  readonly levels: number;
   readonly preview: SpeechStreamText | null;
 };
 
@@ -98,9 +117,15 @@ type SessionKey = {
   readonly grantId: string | null;
   readonly cloudProvider: CloudSpeechProvider | undefined;
   readonly cloudModel: CloudSpeechModelId | undefined;
+  // SCIENT-FORK:START
+  readonly scient?: ScientDictationDestination | undefined;
+  // SCIENT-FORK:END
 };
 
-const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, preview: null };
+const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, levels: 0, preview: null };
+/** More levels than any meter draws at once, newest last. */
+const VOICE_LEVEL_HISTORY = 512;
+export const SILENT_LEVEL_HISTORY: Float32Array = new Float32Array(VOICE_LEVEL_HISTORY);
 
 function cleanupContext({ text, selection }: DraftInput): DraftInput {
   const limit = 1_024;
@@ -135,13 +160,30 @@ export class VoiceInputSession {
     sendPending: false,
   };
   private activity = SILENT_ACTIVITY;
+  // Kept here, not in a meter, so a meter that remounts (a thread switch) draws the same recording.
+  private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
   private readonly listeners = new Set<() => void>();
   private readonly activityListeners = new Set<() => void>();
+  private readonly levelListeners = new Set<() => void>();
   private disposed = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
+  // SCIENT-FORK:START
+  private readonly analytics: DictationAnalytics;
+  // SCIENT-FORK:END
 
   constructor(key: SessionKey) {
     this.key = key;
+    // SCIENT-FORK:START
+    this.analytics = new DictationAnalytics(
+      key.scient?.kind === "chatgpt"
+        ? "chatgpt"
+        : key.scient || key.cloudProvider
+          ? "other"
+          : key.prepared
+            ? "local-whisper"
+            : "system",
+    );
+    // SCIENT-FORK:END
     const hasAudioConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
     let recordingPreferences:
       | {
@@ -149,6 +191,9 @@ export class VoiceInputSession {
           readonly cleanup: SpeechPostProcessingOptions | null;
           readonly cleanupGrant: string | null;
           readonly cleanupPrepared: PreparedConnection | null;
+          // SCIENT-FORK:START
+          readonly scientCleanup: ScientCleanup | null;
+          // SCIENT-FORK:END
         }
       | undefined;
     const platformInput = {
@@ -165,17 +210,21 @@ export class VoiceInputSession {
         const cleanupGrant = context.cleanup ? readCleanupGrant() : null;
         const cleanupEnabled = cleanupGrant !== null;
         const cue = cleanupEnabled && context.cleanupPrepared ? settings.speechCorrectionWord : "";
-        const { words, hints } = await readDictationWords(
-          context.environmentId,
-          context.projectId,
-          settings.speechLanguage,
+        // SCIENT-FORK:START — Words come from the environment's Words list, and the clean-up runs
+        // through the chat's provider when "Clean up dictation" is on.
+        const { applySpelling, speechHints, hints } = await readDictationVocabulary({
+          environmentId: context.environmentId,
+          projectId: context.projectId,
+          projectName: context.projectName,
+          language: settings.speechLanguage,
+          cue,
           signal,
-        );
-        signal.throwIfAborted();
-        const applySpelling = dictationSpelling(words);
-        const speechHints = [...new Set([cue.trim(), ...hints, context.projectName?.trim() ?? ""])]
-          .filter((term) => term.length > 0 && term.length <= 160)
-          .slice(0, 16);
+        });
+        const scientCleanup =
+          context.cleanup && settings.voiceTranscriptCorrectionEnabled
+            ? { environmentId: context.environmentId, language: settings.speechLanguage, hints }
+            : null;
+        // SCIENT-FORK:END
         recordingPreferences = {
           applySpelling,
           cleanupGrant,
@@ -187,6 +236,7 @@ export class VoiceInputSession {
                 ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
               }
             : null,
+          scientCleanup,
         };
         return {
           speechLanguage: settings.speechLanguage,
@@ -199,27 +249,51 @@ export class VoiceInputSession {
         };
       },
       getMicrophoneId: chooseRecordingMicrophone,
-      onLevel: (level: number) => this.publishActivity({ ...this.activity, level }),
+      onLevel: (level: number) => {
+        this.levelHistory.copyWithin(0, 1);
+        this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
+        for (const listener of this.levelListeners) listener();
+        this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
+      },
       onError: (failure: VoiceInputFailure) => {
         if (!this.disposed) void this.controller.interruptRecording(failure);
       },
     };
-    const platform = key.prepared
-      ? createBrowserVoiceInputPlatform({
+    // SCIENT-FORK:START
+    const scient = key.scient;
+    const platform = scient
+      ? createScientDictationPlatform({
           ...platformInput,
-          prepared: key.prepared,
-          cloudProvider: key.cloudProvider,
-          cloudModel: key.cloudModel,
-          onText: (preview) => {
-            if (!this.disposed) this.publishActivity({ ...this.activity, preview });
-          },
+          destination: scient,
+          getContext: () => this.target?.readContext().scient ?? null,
         })
-      : createAppleSpeechVoiceInputPlatform(platformInput);
+      : // SCIENT-FORK:END
+        key.prepared
+        ? createBrowserVoiceInputPlatform({
+            ...platformInput,
+            prepared: key.prepared,
+            cloudProvider: key.cloudProvider,
+            cloudModel: key.cloudModel,
+            onText: (preview) => {
+              if (!this.disposed) this.publishActivity({ ...this.activity, preview });
+            },
+          })
+        : createAppleSpeechVoiceInputPlatform(platformInput);
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
       options,
     ) => {
       const preferences = recordingPreferences;
+      // SCIENT-FORK:START
+      const scientCleanup = preferences?.scientCleanup;
+      if (scientCleanup) {
+        if (!hasAudioConsent() || this.target?.ownerKey !== options.draft.ownerKey) return null;
+        return cleanUpTranscript(transcript, scientCleanup, options.signal).then((outcome) => {
+          this.analytics.corrected(outcome.kind);
+          return preferences.applySpelling(outcome.text);
+        });
+      }
+      // SCIENT-FORK:END
       if (
         !preferences?.cleanup ||
         !hasAudioConsent() ||
@@ -261,7 +335,8 @@ export class VoiceInputSession {
         };
       },
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
-      requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      // SCIENT-FORK: the desktop app asks the system for the microphone before capture.
+      requestPermission: requestDesktopMicrophonePermission,
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
@@ -296,8 +371,14 @@ export class VoiceInputSession {
           this.pendingSubmission.text = text;
         }
       },
+      // SCIENT-FORK:START
+      onDraftCommitted: () => this.analytics.draftCommitted(),
+      // SCIENT-FORK:END
       onStateChange: (state) => {
         if (this.disposed) return;
+        // SCIENT-FORK:START
+        if (!this.target?.attachRecording) this.analytics.observe(state);
+        // SCIENT-FORK:END
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
         this.publish({
@@ -344,7 +425,16 @@ export class VoiceInputSession {
     return () => this.activityListeners.delete(listener);
   };
 
+  /** Notifies as each level joins the history, so a meter can draw it without a React render. */
+  readonly subscribeLevel = (listener: () => void): (() => void) => {
+    this.levelListeners.add(listener);
+    return () => this.levelListeners.delete(listener);
+  };
+
   readonly getActivity = (): VoiceInputSessionActivity => this.activity;
+
+  /** The recording's levels so far, mutated in place as each one arrives. */
+  readonly getLevelHistory = (): Float32Array => this.levelHistory;
 
   /** Starts recording into `target`, or does nothing while another draft holds the microphone. */
   start(
@@ -359,12 +449,15 @@ export class VoiceInputSession {
     this.pendingSubmission = null;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
+    // SCIENT-FORK:START
+    const context = target.readContext();
+    this.analytics.begin(context.environmentId, context.clientSettings.speechLanguage);
+    // SCIENT-FORK:END
+    this.levelHistory.fill(0);
+    for (const listener of this.levelListeners) listener();
     this.publishActivity(SILENT_ACTIVITY);
-    this.publish({
-      ...this.snapshot,
-      target,
-      draftHadText: (target.readDraft()?.text.trim().length ?? 0) > 0,
-    });
+    const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
+    this.publish({ ...this.snapshot, target, draftHadText });
     return this.controller.start();
   }
 
@@ -402,6 +495,9 @@ export class VoiceInputSession {
   }
 
   skipPostProcessing(): void {
+    // SCIENT-FORK:START
+    this.analytics.corrected("bypassed");
+    // SCIENT-FORK:END
     this.controller.skipPostProcessing();
   }
 
@@ -427,7 +523,11 @@ export class VoiceInputSession {
   }
 
   private publishActivity(activity: VoiceInputSessionActivity): void {
-    if (activity.level === this.activity.level && activity.preview === this.activity.preview)
+    if (
+      activity.level === this.activity.level &&
+      activity.levels === this.activity.levels &&
+      activity.preview === this.activity.preview
+    )
       return;
     this.activity = activity;
     for (const listener of this.activityListeners) listener();
@@ -462,9 +562,37 @@ function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
     session.key.prepared === key.prepared &&
     session.key.grantId === key.grantId &&
     session.key.cloudProvider === key.cloudProvider &&
-    session.key.cloudModel === key.cloudModel
+    session.key.cloudModel === key.cloudModel &&
+    // SCIENT-FORK:START
+    sameScientDestination(session.key.scient, key.scient)
+    // SCIENT-FORK:END
   );
 }
+
+// SCIENT-FORK:START
+function scientDestination(
+  kind: ScientDictationDestination["kind"] | undefined,
+  environmentId: EnvironmentId | undefined,
+  engineId: string | undefined,
+): ScientDictationDestination | undefined {
+  if (!kind || !environmentId) return undefined;
+  return kind === "engine"
+    ? { kind, environmentId, engineId: engineId ?? "" }
+    : { kind, environmentId };
+}
+
+function sameScientDestination(
+  a: ScientDictationDestination | undefined,
+  b: ScientDictationDestination | undefined,
+): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.kind === b.kind &&
+    a.environmentId === b.environmentId &&
+    (a.kind === "engine" && b.kind === "engine" ? a.engineId === b.engineId : true)
+  );
+}
+// SCIENT-FORK:END
 
 function findSession(key: SessionKey): VoiceInputSession | null {
   for (const session of sessions.keys()) if (sameKey(session, key)) return session;
@@ -511,6 +639,9 @@ export function useRetainedVoiceInputSession(input: {
   readonly onDevice?: boolean | undefined;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   readonly cloudModel?: CloudSpeechModelId | undefined;
+  // SCIENT-FORK:START
+  readonly scient?: ScientDictationDestination | undefined;
+  // SCIENT-FORK:END
 }) {
   const [rawAudio] = useRawAudioChoice();
   const recording = useSyncExternalStore(subscribeRegistry, activeRecording);
@@ -520,13 +651,42 @@ export function useRetainedVoiceInputSession(input: {
   const prepared = input.onDevice ? null : input.prepared;
   const grantId = input.onDevice || prepared ? input.grantId : null;
   const ready = grantId !== null || rawAudio === true;
+  // SCIENT-FORK:START — keyed by its fields: the grant decodes to a new object on every read.
+  const scientKind = input.scient?.kind;
+  const scientEnvironment = input.scient?.environmentId;
+  const scientEngine = input.scient?.kind === "engine" ? input.scient.engineId : undefined;
+  // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || typeof navigator === "undefined") return;
-    return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
-  }, [ready, prepared, grantId, cloudProvider, cloudModel]);
+    // SCIENT-FORK:START
+    const scient = scientDestination(scientKind, scientEnvironment, scientEngine);
+    // SCIENT-FORK:END
+    return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel, scient });
+  }, [
+    ready,
+    prepared,
+    grantId,
+    cloudProvider,
+    cloudModel,
+    // SCIENT-FORK:START
+    scientKind,
+    scientEnvironment,
+    scientEngine,
+    // SCIENT-FORK:END
+  ]);
   const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
-    ready ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
+    ready
+      ? findSession({
+          prepared,
+          grantId,
+          cloudProvider,
+          cloudModel,
+          // SCIENT-FORK:START
+          scient: scientDestination(scientKind, scientEnvironment, scientEngine),
+          // SCIENT-FORK:END
+        })
+      : null,
   );
   return { session: recording ?? destinationSession, destinationSession };
 }

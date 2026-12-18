@@ -12,6 +12,8 @@ import {
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
+  type VoiceCancelTranscriptionRequest,
+  type VoiceTranscribeRequest,
   voiceLanguageRequestFields,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -23,7 +25,16 @@ import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { useEnvironmentProviders } from "../../state/environments.ts";
 import { useAtomCommand } from "../../state/use-atom-command.ts";
 import { scientAgentChatGptSignedIn } from "../liveVoice/liveVoiceAvailability.ts";
-import type { VoiceJobTranscriber } from "./voiceProcessing.ts";
+
+/** Sends one recording to a dictation engine. */
+export interface VoiceJobTranscriber {
+  readonly transcribe: (
+    request: VoiceTranscribeRequest,
+    signal?: AbortSignal,
+  ) => Promise<{ readonly text: string }>;
+  readonly waitingForWorker?: (signal: AbortSignal) => Promise<boolean>;
+  readonly cancelTranscriptionRequest?: (request: VoiceCancelTranscriptionRequest) => Promise<void>;
+}
 
 export const SIGN_IN_TO_DICTATE_MESSAGE = new ChatGptDictationError({ reason: "signed-out" })
   .message;

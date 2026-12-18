@@ -135,3 +135,15 @@ export function useBeginVoiceAnalytics(explicitEnvironmentId?: EnvironmentId) {
     return connection === null ? () => {} : gate.beginVoiceOperation(connection);
   };
 }
+
+/** The same binding outside React: a dictation's events go to the connection it began on. */
+export function beginVoiceAnalytics(
+  environmentId: EnvironmentId,
+): (event: ScientAnalyticsUiEvent) => void {
+  try {
+    const connection = readPreparedConnection(environmentId);
+    return connection === null ? () => {} : gate.beginVoiceOperation(connection);
+  } catch {
+    return () => {};
+  }
+}
