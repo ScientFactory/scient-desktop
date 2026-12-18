@@ -2,7 +2,8 @@
 
 Link your WhatsApp account to Scient as a device so your agents can work with
 your messages. The link runs on the computer running the Scient environment you
-choose in **Tools on**.
+choose in **Tools on**. Agents see your chats as you do: deleted messages are left
+out, and forwarded messages are marked as forwarded.
 
 ## Link WhatsApp
 
@@ -106,6 +107,35 @@ For preferences that apply across chats, edit `MEMORY.md`, `LESSONS.md` or
 `FOLLOWUPS.md` in the WhatsApp project. All its conversations can read those files.
 Review any `.suggested.md` files alongside instructions you customized.
 
+#### Notes about each chat
+
+Each chat can have its own notes in the WhatsApp project, at
+`chats/<chat ID>.md`. Scient adds them to every request from that chat. To
+brief Scient before you tag it somewhere, ask in your Scient chat or Message
+Yourself, for example "@scient for my chat with Dana: she's my co-author, use
+the shared draft". The assistant writes it there, and nobody in that chat sees it.
+
+With **Chat memory** on, the first time you tag Scient in a chat, it also gets
+to know that chat once, in a separate background thread, so your answer isn't
+delayed. It reads the stored history, all of it when the conversation is short
+and the beginning and recent months when it's long, and looks at the groups you
+share with the person. It then adds a short, dated **About this chat** section
+to that chat's notes, with only what the messages show. Edit or delete anything
+there. If the notes already have an **About this chat** heading, yours or
+Scient's, Scient leaves it as it is. Scient never rereads a chat it already
+knows. It can only read the
+history WhatsApp synced to your computer when you linked it.
+
+When you tag Scient in another chat, it also gets the messages just before your
+tag, with each sender's name, so it knows what the conversation is about. It
+treats them as background, never as requests, and marks forwarded messages so
+they aren't taken as yours. Deleted messages are left out. It can read further
+back when it needs to.
+
+Turning off messaging, **@scient anywhere** or **Chat memory** asks a chat
+reading that is still running to stop, and its result isn't saved. The reading
+stays visible as an "About …" conversation in the WhatsApp project.
+
 ### Daily review
 
 For a dedicated assistant, open **Customize** (or **Change** after setup), leave
@@ -187,10 +217,13 @@ before asking again. Scient skips an uncertain send to avoid duplicates.
 If Scient asks a private question, reply directly to it in **Message Yourself**. The result goes back to the original audience. To cancel a task, reply
 `stop` to your request or the acknowledgment.
 
-With **@scient anywhere** on, reply to a document in another WhatsApp chat
-with `@scient` for a summary or add a specific request. Scient uses your request and the message
-or file you replied to. If you attach a file to the request, Scient uses that
-file instead of the quoted content.
+Reply to a message with `@scient` for a summary or add a specific request,
+in Message Yourself or, with **@scient anywhere** on, in another WhatsApp chat.
+When your Scient group is the home chat, Message Yourself shares its
+conversation, so replies there don't bring the quoted message along.
+Scient uses your request and the message or file you replied to. A file you
+send as the reply comes along with the quoted content. If the quote can't come
+along, the file still does.
 Quoted photos and audio from other people are skipped because Scient can’t
 tell whether they were meant to disappear. If the quote is missing or
 unsupported, Scient asks you to resend the request privately. Only include

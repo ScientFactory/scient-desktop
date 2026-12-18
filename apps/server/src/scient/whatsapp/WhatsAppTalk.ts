@@ -22,6 +22,7 @@ import { makeFollowUp, makeOutbox } from "./talkDelivery.ts";
 import * as Clock from "effect/Clock";
 import { makeMaintenance } from "./talkMaintenance.ts";
 import { makeTalkMemory } from "./talkMemory.ts";
+import { makeTalkChatNotes } from "./talkChatNotes.ts";
 import { makeTalkThreads } from "./talkThreads.ts";
 
 export class WhatsAppTalk extends Context.Service<
@@ -132,6 +133,7 @@ const make = Effect.gen(function* () {
     transport,
     home: yield* makeTalkHome,
     memory: yield* makeTalkMemory,
+    chatNotes: yield* makeTalkChatNotes,
     maintenance: yield* makeMaintenance,
     ...(yield* makeTalkUpdates),
     outbox: yield* makeOutbox,
