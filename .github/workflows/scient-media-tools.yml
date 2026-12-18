@@ -1,0 +1,94 @@
+# Builds Scient's audio-only FFmpeg and FFprobe (scripts/stage-media-tools.ts) for every
+# platform the server pins, and runs each build on the computer it is for. A pull request that
+# changes the build proves it here; publishing the archives and repinning
+# apps/server/src/scient/media/mediaToolsManifest.ts follow docs/operations/media-tools.md.
+name: Scient Media Tools
+
+on:
+  pull_request:
+    paths:
+      - scripts/stage-media-tools.ts
+      - .github/workflows/scient-media-tools.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scient-media-tools-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build / ${{ matrix.key }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { key: darwin-arm64, runner: macos-26, platform: mac, arch: arm64 }
+          - { key: darwin-x64, runner: macos-26-intel, platform: mac, arch: x64 }
+          - { key: linux-x64, runner: ubuntu-24.04, platform: linux, arch: x64 }
+          - { key: linux-arm64, runner: ubuntu-24.04-arm, platform: linux, arch: arm64 }
+          # Cross-compiled with MinGW-w64; the smoke job below runs it on Windows.
+          - { key: win32-x64, runner: ubuntu-24.04, platform: win, arch: x64 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/stage-media-tools.ts
+            package.json
+          sparse-checkout-cone-mode: false
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - name: Install the Windows cross-compiler
+        if: matrix.platform == 'win'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - name: Build, check and pack
+        run: node scripts/stage-media-tools.ts --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --output "$RUNNER_TEMP/media-tools"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: media-tools-${{ matrix.key }}
+          path: ${{ runner.temp }}/media-tools/*.tar.gz
+          if-no-files-found: error
+
+  windows_smoke:
+    name: Run on Windows / win32-x64
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/stage-media-tools.ts
+            package.json
+          sparse-checkout-cone-mode: false
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: media-tools-win32-x64
+          path: ${{ runner.temp }}/archive
+      # The server unpacks with Windows' own tar.exe, so check with the same one.
+      - name: Unpack and run
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tools"
+          /c/Windows/System32/tar.exe -xzf "$(cygpath -w "$RUNNER_TEMP"/archive/*.tar.gz)" -C "$(cygpath -w "$RUNNER_TEMP/tools")"
+          node scripts/stage-media-tools.ts --platform win --arch x64 --smoke "$RUNNER_TEMP/tools"
