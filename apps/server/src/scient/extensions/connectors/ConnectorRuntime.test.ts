@@ -101,7 +101,7 @@ interface FakeVendor {
   base: string;
   validTokens: Set<string>;
   accessTokenTtlSeconds: number;
-  refreshMode: "ok" | "invalid_grant";
+  refreshMode: "ok" | "invalid_grant" | "unavailable";
   refresh: Gate;
   exchange: Gate;
   /** Tokens answered with HTTP 403: naming an auth error in JSON, or with a `WWW-Authenticate` challenge. */
@@ -441,6 +441,9 @@ const handleVendor = async (
         await passGate(vendor.refresh);
         if (vendor.refreshMode === "invalid_grant" || form.resource === undefined) {
           return json(response, 400, { error: "invalid_grant" });
+        }
+        if (vendor.refreshMode === "unavailable") {
+          return json(response, 503, { error: "temporarily_unavailable" });
         }
         return issueTokens(response, 3600, "refresh_token");
       }
@@ -1584,6 +1587,21 @@ describe("connector token lifecycle", () => {
       });
       restarted.delivered.add(connectorId);
       yield* readText(yield* restarted.proxy(connectorId, toolCall(1)));
+      expect(recorder.names).toContain("extension.tool.called");
+      expect(recorder.names).not.toContain("extension.broke");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("opens no outage for a sign-in that could not be refreshed right now", () =>
+    Effect.gen(function* () {
+      const recorder = outageRecorder();
+      const harness = yield* makeHarness({ analytics: recorder.service });
+      const connectorId = yield* harness.connectSecure();
+      // The service refuses the access token, and its authorization server can't renew it yet.
+      vendor.validTokens.delete("vendor-access-token-1");
+      vendor.refreshMode = "unavailable";
+      yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+      expect(vendor.refreshCount).toBe(1);
       expect(recorder.names).toContain("extension.tool.called");
       expect(recorder.names).not.toContain("extension.broke");
     }).pipe(Effect.provide(testLayer)),

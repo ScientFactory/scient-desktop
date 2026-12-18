@@ -284,12 +284,17 @@ type SendOutcome =
       readonly forbidden?: ForbiddenClassification;
     }
   | { readonly type: "lost"; readonly message: string }
-  /** `movedTo`: a same-origin move, never followed. */
+  /**
+   * `movedTo`: a same-origin move, never followed. `unreachable`: the request could not reach the
+   * service, the only failure that says the service may be down; a credential that could not be
+   * read, lent or refreshed says nothing about it.
+   */
   | {
       readonly type: "failed";
       readonly message: string;
       readonly movedTo?: string;
       readonly vaultUnavailable?: boolean;
+      readonly unreachable?: boolean;
     }
   | CredentialRejected;
 
@@ -508,7 +513,15 @@ const egressFailed = (
   cause: unknown,
   secrets: ReadonlyArray<string | undefined>,
 ): Extract<SendOutcome, { type: "failed" }> => {
-  if (!isConnectorMoved(cause)) return { type: "failed", message: describeEgressFailure(cause) };
+  if (!isConnectorMoved(cause)) {
+    // Scient's own address policy refusing the request is not the service failing.
+    const reason = cause instanceof TypeError && cause.cause !== undefined ? cause.cause : cause;
+    return {
+      type: "failed",
+      message: describeEgressFailure(cause),
+      ...(isConnectorEgressRejected(reason) ? {} : { unreachable: true }),
+    };
+  }
   const movedTo = offeredMove(cause.url, secrets);
   return movedTo === undefined
     ? { type: "failed", message: REDIRECT_REFUSED_MESSAGE }
@@ -4078,7 +4091,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
         yield* recordToolUse(outcome.type === "lost" ? "denied" : "allowed", "error");
         yield* recordToolCall("error", { failureClass: outcome.type });
-        if (outcome.type === "failed" && outcome.vaultUnavailable !== true)
+        if (outcome.type === "failed" && outcome.unreachable === true)
           yield* recordOutage("error", { failureClass: "failed" });
         // A refused key, Source Control token or sign-in is the user's to fix, so the agent's
         // session hears it fail; a connector that is gone or a failed transport meets the empty
