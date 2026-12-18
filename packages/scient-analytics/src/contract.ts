@@ -1408,7 +1408,7 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
   };
 }
 
-const DOWNLOAD_MODES = ["differential", "full", "cached", "unknown"];
+const DOWNLOAD_MODES = ["differential", "full", "unknown"];
 /** How an install began: a click, or Scient's own install at Quit, after inactivity or at launch. */
 const UPDATE_INSTALL_MODES = ["click", "quit", "idle", "launch"];
 /** Why a Quit or a launch with a downloaded update left it. */
@@ -1420,6 +1420,7 @@ const UPDATE_SKIP_REASONS = [
   "not-installable",
   "unsaved",
   "check-failed",
+  "launch-tried",
   "not-ready",
   "newer-offer",
 ];

@@ -1079,7 +1079,7 @@ URLs, hosts, paths, raw errors and the updater's `message` never enter them.
 `check` and `download` (`started`, `completed`, `failed`), `install` (`handoff-attempted`,
 `failed`, `skipped`) and `apply` (`completed`, `not-applied`, `superseded`). `trigger`
 is `user` or `background` (startup and four-hourly checks, the background download, and
-Scient's own installs).
+Scient's own installs); `apply` carries no `trigger`.
 `installMode` on `install` and `apply` says how the install began: `click` (Restart now, Settings,
 the menu, startup recovery or another device), or Scient's own at `quit`, after inactivity
 (`idle`) or at `launch`. The install record carries it to the next launch's `apply`, so
@@ -1088,9 +1088,12 @@ a Quit or a launch that found a downloaded update and left it, once per opportun
 for the idle check, with `installMode` `quit` or `launch` and `skipReason`: `automatic-off`,
 `work-running` (work, terminals or recordings, or readiness that could not be read),
 `quit-confirmed` (the person confirmed stopping work; an update never starts over it),
-`update-busy`, `not-installable` (this version's install did not apply before, or its archive
-is gone), `unsaved`, `check-failed`, `not-ready` (the cached archive or macOS preparation was
-not ready in time, or the feed stopped offering it) or `newer-offer`. A skipped outcome is not
+`update-busy`, `not-installable` (this version's install did not apply before, its archive is
+gone, or the launch could not record its attempt), `unsaved`, `check-failed` (failed, or no
+answer within 10 seconds; the check itself still records its own outcome when it ends),
+`launch-tried` (a launch install of this version already began once), `not-ready` (the cached
+archive or macOS preparation was not ready in time, or the feed stopped offering it) or
+`newer-offer`. A Quit during a launch install records nothing for it. A skipped outcome is not
 an install attempt and has no later `apply`.
 `failureClass` (failed only) comes from electron-updater's codes, HTTP statuses and Node/Chromium
 network errors: `network`, `timeout`, `certificate`, `http_4xx`, `http_5xx`, `feed` (the feed lacks
@@ -1119,11 +1122,8 @@ download that fell back to the whole package is `full`. A failed download last s
 transfer is `unknown`: electron-updater falls back, and the whole package can fail before its first
 report. So is a smaller one from an administrator's feed: a differential download that fails its
 checksum falls back to the whole package, and a server that sends that without a `Content-Length`
-gets no report of it. Scient's mirror and GitHub send one. It is `cached`, with no size or
-speed, when a completed download reported no progress and an earlier run had already finished
-downloading that version: electron-updater verified the archive in its cache and transferred
-nothing, as after every launch that still waits on a downloaded update. Otherwise a download
-without a progress event is `unknown`: a small differential download, or a failure within the
+gets no report of it. Scient's mirror and GitHub send one. It is also `unknown`, with no size or
+speed, when there was no progress event: a package already in the cache or a failure within the
 first second. Size and speed are also absent when the
 reports do not cover the download: a transfer first reported with bytes already held, a completed
 one whose end was not reported, and any administrator's feed, where electron-updater can request

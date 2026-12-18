@@ -442,16 +442,15 @@ export function buildAnalyticsConformanceFixture() {
       installMode: "idle",
       durationMs: 40_000,
     }),
-    fixtureCase("download-cached", "app.update.outcome", {
-      step: "download",
-      outcome: "completed",
+    fixtureCase("install-skipped-launch", "app.update.outcome", {
+      step: "install",
+      outcome: "skipped",
       trigger: "background",
       targetVersion: "0.6.43",
-      sourceKind: "github",
-      packageKind: "zip",
+      packageKind: "nsis",
       attemptRef: "3f9a0c1d2e4b5a67",
-      durationMs: 2_000,
-      downloadMode: "cached",
+      installMode: "launch",
+      skipReason: "launch-tried",
     }),
     fixtureCase("outcome-hostile", "app.update.outcome", {
       step: "install",

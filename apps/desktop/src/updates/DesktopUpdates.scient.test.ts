@@ -1201,13 +1201,6 @@ describe("DesktopUpdates install at launch", () => {
           })),
           [{ outcome: "handoff-attempted", trigger: "background", installMode: "launch" }],
         );
-        // Verifying the cached archive transferred nothing.
-        assert.deepEqual(
-          outcomes("download")
-            .filter(({ outcome }) => outcome === "completed")
-            .map(({ downloadMode }) => downloadMode),
-          ["cached"],
-        );
         // The next launch reports how this install began.
         const [installRecord] = [...harness.installRecords.values()];
         assert.equal(JSON.parse(installRecord ?? "{}").installMode, "launch");

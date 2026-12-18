@@ -1109,13 +1109,7 @@ export const make = Effect.gen(function* () {
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
       // SCIENT-FORK: a download that never ends still counts as started.
-      yield* outcomes.downloadStarted(
-        state.availableVersion,
-        Option.exists(
-          yield* Ref.get(readyRecordRef),
-          (ready) => ready.version === state.availableVersion,
-        ),
-      );
+      yield* outcomes.downloadStarted(state.availableVersion);
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );

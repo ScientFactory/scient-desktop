@@ -45,6 +45,8 @@ export type InstallSkipReason =
   | "unsaved"
   /** The launch's update check failed or timed out. */
   | "check-failed"
+  /** A launch install of this version already began once; it is never repeated at launch. */
+  | "launch-tried"
   /** The downloaded archive was not ready in time, or the feed no longer offers it. */
   | "not-ready"
   /** The feed now offers a newer release, which downloads first. */
@@ -159,8 +161,7 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
   const downloadRef = yield* Ref.make<{
     readonly startedAtNanos: bigint;
     readonly transfer: DownloadTransfer | undefined;
-    readonly cachedExpected: boolean;
-  }>({ startedAtNanos: 0n, transfer: undefined, cachedExpected: false });
+  }>({ startedAtNanos: 0n, transfer: undefined });
   const context = options.sourceKind.pipe(
     Effect.map((sourceKind) => ({
       ...(options.packageKind === undefined ? {} : { packageKind: options.packageKind }),
@@ -231,7 +232,7 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
   const downloadTransfer = Effect.fn("DesktopUpdateOutcomes.downloadTransfer")(function* (
     completed: boolean,
   ) {
-    const { startedAtNanos, transfer, cachedExpected } = yield* Ref.get(downloadRef);
+    const { startedAtNanos, transfer } = yield* Ref.get(downloadRef);
     return downloadTransferProperties({
       transfer,
       packageKind: options.packageKind,
@@ -239,7 +240,6 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       startedAtNanos,
       completed,
       sourceKind: yield* options.sourceKind,
-      cachedExpected,
     });
   });
 
@@ -334,17 +334,14 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
     /** The update electron-updater would download next. */
     updateOffered: (updateInfo: unknown) =>
       Ref.set(packageSizesRef, offeredPackageSizes(updateInfo, options.packageKind)),
-    /** `cachedExpected`: an earlier download of this version should still be in the cache. */
     downloadStarted: Effect.fn("DesktopUpdateOutcomes.downloadStarted")(function* (
       targetVersion: string | null,
-      cachedExpected = false,
     ) {
       const attempt = yield* begin("download", targetVersion);
       yield* outcome("download", attempt, "started");
       yield* Ref.set(downloadRef, {
         startedAtNanos: yield* Clock.monotonicTimeNanos,
         transfer: undefined,
-        cachedExpected,
       });
     }),
     downloadProgress: (progress: unknown) =>

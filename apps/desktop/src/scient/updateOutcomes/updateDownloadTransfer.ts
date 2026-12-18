@@ -82,7 +82,7 @@ export function addProgress(
 }
 
 export type DownloadTransferProperties = {
-  readonly downloadMode: "differential" | "full" | "cached" | "unknown";
+  readonly downloadMode: "differential" | "full" | "unknown";
   readonly downloadedBytes?: number;
   readonly bytesPerSecond?: number;
 };
@@ -99,18 +99,9 @@ export function downloadTransferProperties(input: {
   readonly startedAtNanos: bigint;
   readonly completed: boolean;
   readonly sourceKind: UpdateSourceKind | undefined;
-  /** An earlier download of the same version should still be in electron-updater's cache. */
-  readonly cachedExpected?: boolean;
 }): DownloadTransferProperties {
   const { transfer, packageSizes } = input;
-  if (transfer === undefined) {
-    // electron-updater reuses a cached archive whose checksum matches without transferring it,
-    // so no progress is reported. A small differential download can also finish unreported,
-    // so only a version known to be cached counts.
-    return {
-      downloadMode: input.completed && input.cachedExpected === true ? "cached" : "unknown",
-    };
-  }
+  if (transfer === undefined) return { downloadMode: "unknown" };
   const administrator = input.sourceKind === "administrator";
   const full = packageSizes.includes(transfer.total);
   const finished = input.completed && transfer.transferred === transfer.total;
