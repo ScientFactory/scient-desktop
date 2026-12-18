@@ -1151,9 +1151,9 @@ describe("compute session startup", () => {
           const closedFor = (session: ComputeSessionRecord | null) =>
             session?.sessionId === agent && session.lostReason !== null ? session : null;
           const closed = yield* waitForComputeEvent(
-            service.getSession({ projectId: PROJECT_ID, sessionId: agent }).pipe(
-              Effect.map(closedFor),
-            ),
+            service
+              .getSession({ projectId: PROJECT_ID, sessionId: agent })
+              .pipe(Effect.map(closedFor)),
             (event) => (event._tag === "session-updated" ? closedFor(event.session) : null),
           );
           expect(closed).toMatchObject({

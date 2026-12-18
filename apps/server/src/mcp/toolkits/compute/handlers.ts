@@ -350,7 +350,12 @@ export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* 
     waitSeconds: input.waitSeconds,
   });
   return withNotice(
-    yield* describeRun(scope, yield* refreshed(scope, session), execution, input.includeImages ?? true),
+    yield* describeRun(
+      scope,
+      yield* refreshed(scope, session),
+      execution,
+      input.includeImages ?? true,
+    ),
     notice,
   );
 });

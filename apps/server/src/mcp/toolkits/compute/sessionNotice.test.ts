@@ -5,7 +5,9 @@ import { endedPredecessor, endedSessionMessage, replacedSessionNotice } from "./
 
 const owner = { _tag: "agent", threadId: "thread" } as const;
 
-const session = (overrides: Partial<ComputeSessionRecord>): ComputeSessionRecord =>
+const session = (
+  overrides: Partial<Record<keyof ComputeSessionRecord, unknown>>,
+): ComputeSessionRecord =>
   ({
     sessionId: "agent-new",
     languageId: "python",
@@ -16,7 +18,7 @@ const session = (overrides: Partial<ComputeSessionRecord>): ComputeSessionRecord
     closedAt: null,
     lostReason: null,
     ...overrides,
-  }) as ComputeSessionRecord;
+  }) as unknown as ComputeSessionRecord;
 
 describe("the notice for a replaced session", () => {
   const current = session({});
@@ -47,8 +49,12 @@ describe("the notice for a replaced session", () => {
 
   it("says nothing for a first session, another chat's, another language's or a fresh run's", () => {
     const others = [
-      session({ sessionId: "other-chat", status: "stopped", owner: { _tag: "agent", threadId: "x" } }),
-      session({ sessionId: "r", status: "stopped", languageId: "r" as never }),
+      session({
+        sessionId: "other-chat",
+        status: "stopped",
+        owner: { _tag: "agent", threadId: "x" },
+      }),
+      session({ sessionId: "r", status: "stopped", languageId: "r" }),
       session({ sessionId: "fresh", status: "stopped", lifetime: "fresh" }),
       // Never answered, so it held nothing to lose.
       session({ sessionId: "failed-start", status: "failed", identity: null }),

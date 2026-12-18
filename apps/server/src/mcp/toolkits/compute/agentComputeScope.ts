@@ -157,12 +157,13 @@ export const ownedSessionWithNotice = Effect.fn("ScientComputeToolkit.ownedSessi
 );
 
 /** The live session this owner holds for the language, started on first use. */
-export const ownedSession = Effect.fn("ScientComputeToolkit.ownedSession")(
-  function* (scope: AgentScope, requestedLanguage: string | undefined, owner: ComputeSessionOwner) {
-    return (yield* findOrStartOwned(scope, requestedLanguage, owner, false)).session;
-  },
-  Effect.mapError(computeFailed),
-);
+export const ownedSession = Effect.fn("ScientComputeToolkit.ownedSession")(function* (
+  scope: AgentScope,
+  requestedLanguage: string | undefined,
+  owner: ComputeSessionOwner,
+) {
+  return (yield* findOrStartOwned(scope, requestedLanguage, owner, false)).session;
+}, Effect.mapError(computeFailed));
 
 const findOrStart = Effect.fn("ScientComputeToolkit.findOrStartSession")(function* (
   scope: AgentScope,

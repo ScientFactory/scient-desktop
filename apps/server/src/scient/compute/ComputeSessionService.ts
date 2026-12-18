@@ -3340,7 +3340,9 @@ const make = Effect.gen(function* () {
         // not strand a reservation before its independent startup fiber exists.
         return yield* Effect.gen(function* () {
           const releaseCapacity = yield* hostCapacity.acquire(
-            input.owner?._tag === "agent" || input.runOnce?.actor !== undefined ? "agent" : "person",
+            input.owner?._tag === "agent" || input.runOnce?.actor !== undefined
+              ? "agent"
+              : "person",
           );
           return yield* withComputeWorkspaceReservation(
             input.workingDirectory,
@@ -4256,46 +4258,44 @@ const make = Effect.gen(function* () {
   };
 
   /** Ready, nothing running or queued, and not a one-run lifetime that ends by itself. */
-  const isIdle = (live: LiveComputeSession) =>
-    Effect.gen(function* () {
-      const record = yield* Ref.get(live.recordRef);
-      const queue = yield* Ref.get(live.queueRef);
-      const idle =
-        record.lifetime !== "fresh" &&
-        record.status === "ready" &&
-        record.activity === "idle" &&
-        queue.active === null &&
-        queue.pending.length === 0;
-      return idle ? record : null;
-    });
+  const isIdle = Effect.fn("ComputeSessionService.isIdle")(function* (live: LiveComputeSession) {
+    const record = yield* Ref.get(live.recordRef);
+    const queue = yield* Ref.get(live.queueRef);
+    const idle =
+      record.lifetime !== "fresh" &&
+      record.status === "ready" &&
+      record.activity === "idle" &&
+      queue.active === null &&
+      queue.pending.length === 0;
+    return idle ? record : null;
+  });
 
   /**
    * Stops an idle session and records why, so its owner learns what happened: a person on the
    * tab, an agent on its next call. Stop is admitted only if it is still idle, so a run that
    * arrived after the check is never cancelled.
    */
-  const closeIdleSession = (
+  const closeIdleSession = Effect.fn("ComputeSessionService.closeIdleSession")(function* (
     live: LiveComputeSession,
     record: ComputeSessionRecord,
     reason: string,
-  ) =>
-    Effect.gen(function* () {
-      const stopped = yield* stopSession({
-        projectId: live.projectId,
-        sessionId: live.sessionId,
-        expectedGeneration: record.generation,
-        onlyIfIdle: true,
-      }).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      );
-      if (!stopped) return false;
-      const closed = { ...(yield* Ref.get(live.recordRef)), lostReason: shortText(reason) };
-      yield* persistSession("stop", closed).pipe(Effect.ignoreCause({ log: true }));
-      yield* Ref.set(live.recordRef, closed);
-      yield* publishSession(closed);
-      return true;
-    });
+  ) {
+    const stopped = yield* stopSession({
+      projectId: live.projectId,
+      sessionId: live.sessionId,
+      expectedGeneration: record.generation,
+      onlyIfIdle: true,
+    }).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!stopped) return false;
+    const closed = { ...(yield* Ref.get(live.recordRef)), lostReason: shortText(reason) };
+    yield* persistSession("stop", closed).pipe(Effect.ignoreCause({ log: true }));
+    yield* Ref.set(live.recordRef, closed);
+    yield* publishSession(closed);
+    return true;
+  });
 
   const sweepIdleSessions = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -4326,40 +4326,41 @@ const make = Effect.gen(function* () {
    * asking for room leaves alone an agent session used in the last few minutes, or two chats on a
    * small machine would keep closing each other's work.
    */
-  const reclaimIdleSession = (requester: ComputeHostCapacity.ComputeCapacityRequester) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const candidates: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
-      for (const live of (yield* Ref.get(sessionsRef)).values()) {
-        const record = yield* isIdle(live);
-        if (record === null) continue;
-        const owner = record.owner;
-        const reclaimable =
-          owner?._tag === "agent"
-            ? requester === "person" ||
-              now - Date.parse(record.lastActivityAt) >= AGENT_SESSION_IN_USE_MS
-            : owner?._tag === "file" && !owner.path.toLowerCase().endsWith(".ipynb");
-        if (reclaimable) candidates.push({ live, record });
-      }
-      candidates.sort((left, right) =>
-        left.record.lastActivityAt.localeCompare(right.record.lastActivityAt),
-      );
-      for (const { live, record } of candidates) {
-        const reason =
-          record.owner?._tag === "agent"
-            ? CLOSED_FOR_ROOM_REASON
-            : "Closed to make room. Run the file again to bring its variables back.";
-        if (!(yield* closeIdleSession(live, record, reason))) continue;
-        yield* Effect.logInfo("compute session stopped to make room", {
-          projectId: live.projectId,
-          sessionId: live.sessionId,
-          owner: record.owner?._tag ?? "console",
-          requester,
-        });
-        return true;
-      }
-      return false;
-    });
+  const reclaimIdleSession = Effect.fn("ComputeSessionService.reclaimIdleSession")(function* (
+    requester: ComputeHostCapacity.ComputeCapacityRequester,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const candidates: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
+    for (const live of (yield* Ref.get(sessionsRef)).values()) {
+      const record = yield* isIdle(live);
+      if (record === null) continue;
+      const owner = record.owner;
+      const reclaimable =
+        owner?._tag === "agent"
+          ? requester === "person" ||
+            now - Date.parse(record.lastActivityAt) >= AGENT_SESSION_IN_USE_MS
+          : owner?._tag === "file" && !owner.path.toLowerCase().endsWith(".ipynb");
+      if (reclaimable) candidates.push({ live, record });
+    }
+    candidates.sort((left, right) =>
+      left.record.lastActivityAt.localeCompare(right.record.lastActivityAt),
+    );
+    for (const { live, record } of candidates) {
+      const reason =
+        record.owner?._tag === "agent"
+          ? CLOSED_FOR_ROOM_REASON
+          : "Closed to make room. Run the file again to bring its variables back.";
+      if (!(yield* closeIdleSession(live, record, reason))) continue;
+      yield* Effect.logInfo("compute session stopped to make room", {
+        projectId: live.projectId,
+        sessionId: live.sessionId,
+        owner: record.owner?._tag ?? "console",
+        requester,
+      });
+      return true;
+    }
+    return false;
+  });
   yield* hostCapacity.setReclaim(reclaimIdleSession);
 
   const shortestIdleLimit = [idleTimeoutMs, agentIdleTimeoutMs].filter(
