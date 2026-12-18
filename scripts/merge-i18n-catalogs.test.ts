@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 
 import { type Catalog, formatCatalog, mergeCatalogs } from "./lib/i18n-catalog-merge.ts";
-import { readTerms, runDriver } from "./merge-i18n-catalogs.ts";
+import { SOURCES_ENV, driverConfig, readTerms, runDriver } from "./merge-i18n-catalogs.ts";
 
 const temporary: string[] = [];
 afterAll(() => {
@@ -19,6 +19,28 @@ const tempDir = (prefix: string) => {
 };
 
 const SNOOZE = readTerms().pl ?? [];
+const SOURCES: Record<string, string> = {
+  snooze: "Snooze",
+  other: "Edit",
+  // Mobile's computer-sleep setting: its Polish says "usypia", but it is not about snoozing.
+  "6422aaf10e826a7a":
+    "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
+};
+const source = (key: string) => SOURCES[key];
+
+/** Runs `run` with `env` set in this process, for the in-process driver. */
+function withEnv<T>(env: Record<string, string>, run: () => T): T {
+  const previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, env);
+  try {
+    return run();
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
 
 describe("mergeCatalogs", () => {
   it("takes a change made on one side", () => {
@@ -79,6 +101,7 @@ describe("mergeCatalogs", () => {
       ours: { snooze: "Uśpij", other: "Edytuj" },
       incoming: { snooze: "Odrocz", other: "Zmień" },
       terms: SNOOZE,
+      source,
     });
     assert.deepStrictEqual(catalog, { snooze: "Uśpij", other: "Zmień" });
     assert.deepStrictEqual(
@@ -88,6 +111,28 @@ describe("mergeCatalogs", () => {
         { key: "other", choice: "incoming", term: undefined },
       ],
     );
+  });
+
+  it("applies a term only to keys whose English source names its concept", () => {
+    const ours = {
+      "6422aaf10e826a7a":
+        "Powstrzymuj komputer przed usypianiem, gdy pracują agenci. Zamknięcie pokrywy laptopa nadal go usypia.",
+    };
+    const incoming = { "6422aaf10e826a7a": "Nie pozwalaj komputerowi zasnąć, gdy pracują agenci." };
+    for (const known of [source, undefined]) {
+      const { catalog, disputes } = mergeCatalogs({
+        base: { "6422aaf10e826a7a": "Stop the computer from sleeping." },
+        ours,
+        incoming,
+        terms: SNOOZE,
+        ...(known ? { source: known } : {}),
+      });
+      assert.deepStrictEqual(catalog, incoming);
+      assert.deepStrictEqual(
+        disputes.map(({ choice, term }) => ({ choice, term })),
+        [{ choice: "incoming", term: undefined }],
+      );
+    }
   });
 
   it("reports incoming text that brings in wording a Scient term replaces", () => {
@@ -263,17 +308,15 @@ describe("Git merge driver", () => {
     git("merge", "--abort");
 
     const log = NodePath.join(root, "merge.log");
-    const setup = NodeChildProcess.spawnSync(
-      process.execPath,
-      ["scripts/merge-i18n-catalogs.ts", "setup"],
-      { cwd: root, encoding: "utf8" },
+    const merge = NodeChildProcess.spawnSync(
+      "git",
+      [...driverConfig(), "merge", "--no-commit", "t3"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, SCIENT_I18N_MERGE_LOG: log },
+      },
     );
-    assert.strictEqual(setup.status, 0, setup.stderr);
-    const merge = NodeChildProcess.spawnSync("git", ["merge", "--no-commit", "t3"], {
-      cwd: root,
-      encoding: "utf8",
-      env: { ...process.env, SCIENT_I18N_MERGE_LOG: log },
-    });
     assert.strictEqual(merge.status, 0, merge.stdout + merge.stderr);
     const merged = JSON.parse(NodeFS.readFileSync(NodePath.join(root, catalogFile("de")), "utf8"));
     assert.deepStrictEqual(Object.entries(merged), [
@@ -341,5 +384,87 @@ describe("Git merge driver", () => {
     );
     assert.strictEqual(result.status, 1);
     assert.include(NodeFS.readFileSync(ours, "utf8"), "<<<<<<< ours");
+  });
+
+  /** Three files for one in-process driver run, with the merge log in the same folder. */
+  function driverFiles(texts: { base: string; ours: string; incoming: string }) {
+    const directory = tempDir("scient-i18n-driver-");
+    const paths = {
+      base: NodePath.join(directory, "base"),
+      ours: NodePath.join(directory, "ours"),
+      incoming: NodePath.join(directory, "incoming"),
+    };
+    for (const name of ["base", "ours", "incoming"] as const) {
+      NodeFS.writeFileSync(paths[name], texts[name]);
+    }
+    const run = (path: string, options?: { upstream: boolean }, env: Record<string, string> = {}) =>
+      withEnv({ SCIENT_I18N_MERGE_LOG: NodePath.join(directory, "log"), ...env }, () =>
+        runDriver([paths.base, paths.ours, paths.incoming, path, "ours", "incoming"], options),
+      );
+    return { directory, paths, run, ours: () => NodeFS.readFileSync(paths.ours, "utf8") };
+  }
+
+  it("sends an empty or whitespace-only side to Git's line conflict, never an empty catalog", () => {
+    const valid = '{\n  "a": "1"\n}\n';
+    for (const [ours, incoming] of [
+      ["", '{\n  "a": "3"\n}\n'],
+      ['{\n  "a": "2"\n}\n', " \n\t"],
+      ["", "\n"],
+    ] as const) {
+      const files = driverFiles({ base: valid, ours, incoming });
+      assert.strictEqual(files.run(catalogFile("de")), 1, JSON.stringify([ours, incoming]));
+    }
+    // Only the base may be empty: both sides added the catalog.
+    const added = driverFiles({
+      base: "",
+      ours: '{\n  "a": "1"\n}\n',
+      incoming: '{\n  "b": "2"\n}\n',
+    });
+    assert.strictEqual(added.run(catalogFile("de")), 0);
+    assert.deepStrictEqual(JSON.parse(added.ours()), { a: "1", b: "2" });
+  });
+
+  it("gives Hebrew Git's line merge, never a key-by-key merge", () => {
+    const files = driverFiles({
+      base: '{\n  "a": "ערך"\n}\n',
+      ours: '{\n  "a": "ערך של Scient"\n}\n',
+      incoming: '{\n  "a": "ערך אחר"\n}\n',
+    });
+    assert.strictEqual(files.run(catalogFile("he")), 1);
+    assert.include(files.ours(), "<<<<<<< ours");
+    assert.include(files.ours(), "ערך של Scient");
+  });
+
+  it("gives the driver command an earlier version registered in clone config Git's line merge", () => {
+    const files = driverFiles({
+      base: '{\n  "a": "Wert"\n}\n',
+      ours: '{\n  "a": "Wert auf main"\n}\n',
+      incoming: '{\n  "a": "Wert im Feature"\n}\n',
+    });
+    assert.strictEqual(files.run(catalogFile("de"), { upstream: false }), 1);
+    assert.include(files.ours(), "<<<<<<< ours");
+    assert.include(files.ours(), "Wert auf main");
+  });
+
+  it("keeps Scient's snooze wording only in Polish, for keys whose source is about snoozing", () => {
+    const texts = {
+      base: '{\n  "snooze": "Snooze"\n}\n',
+      ours: '{\n  "snooze": "Uśpij"\n}\n',
+      incoming: '{\n  "snooze": "Odrocz"\n}\n',
+    };
+    const sources = NodePath.join(tempDir("scient-i18n-sources-"), "sources.json");
+    NodeFS.writeFileSync(sources, JSON.stringify({ snooze: "snooze" }));
+    const env = { [SOURCES_ENV]: sources };
+    const polish = driverFiles(texts);
+    assert.strictEqual(polish.run(catalogFile("pl"), undefined, env), 0);
+    assert.deepStrictEqual(JSON.parse(polish.ours()), { snooze: "Uśpij" });
+    // Another locale has no Polish terms, even for the same wording.
+    const czech = driverFiles(texts);
+    assert.strictEqual(czech.run(catalogFile("cs"), undefined, env), 0);
+    assert.deepStrictEqual(JSON.parse(czech.ours()), { snooze: "Odrocz" });
+    // Without the English sources no term applies.
+    const unknown = driverFiles(texts);
+    assert.strictEqual(unknown.run(catalogFile("pl")), 0);
+    assert.deepStrictEqual(JSON.parse(unknown.ours()), { snooze: "Odrocz" });
   });
 });

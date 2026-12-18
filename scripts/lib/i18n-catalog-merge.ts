@@ -8,6 +8,11 @@ export type Catalog = Record<string, unknown>;
 /** One concept whose wording Scient fixes in a locale. Stems match case-insensitively. */
 export interface ScientTerm {
   readonly concept: string;
+  /**
+   * Stems of the concept in the English source, e.g. "snooz". Scient's wording wins a dispute only
+   * for a key whose English text uses one: Polish "usypia" also says a computer goes to sleep.
+   */
+  readonly source: readonly string[];
   /** Stems of Scient's wording, e.g. "uśpi" for "Uśpij", "uśpienie", "uśpione". */
   readonly use: readonly string[];
   /** Stems of the wording Scient replaces, reported when incoming text brings them in. */
@@ -98,8 +103,13 @@ export function mergeCatalogs(input: {
   readonly ours: Catalog;
   readonly incoming: Catalog;
   readonly terms?: readonly ScientTerm[];
+  /**
+   * The English source text of a key, when known. A term decides a dispute only for a key whose
+   * source uses its concept; without a source no term applies. Term warnings need no source.
+   */
+  readonly source?: (key: string) => string | undefined;
 }): CatalogMerge {
-  const { base, ours, incoming, terms = [] } = input;
+  const { base, ours, incoming, terms = [], source } = input;
   const merged: Catalog = {};
   const disputes: Dispute[] = [];
   const termWarnings: TermWarning[] = [];
@@ -145,9 +155,16 @@ export function mergeCatalogs(input: {
     } else {
       const oursText = messageText(o);
       const incomingText = messageText(t);
-      const term = terms.find(
-        (candidate) => usesAny(oursText, candidate.use) && !usesAny(incomingText, candidate.use),
-      );
+      const sourceText = source?.(key)?.toLocaleLowerCase();
+      const term =
+        sourceText === undefined
+          ? undefined
+          : terms.find(
+              (candidate) =>
+                usesAny(sourceText, candidate.source) &&
+                usesAny(oursText, candidate.use) &&
+                !usesAny(incomingText, candidate.use),
+            );
       const choice = term ? "ours" : "incoming";
       disputes.push({
         key,

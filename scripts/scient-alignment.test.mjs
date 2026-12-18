@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   alignmentFacts,
+  extendAlignment,
   inspectAlignment,
   resolveReplaced,
   startAlignment,
@@ -471,27 +472,40 @@ describe("alignment workflow", () => {
 });
 
 describe("replaced T3 areas and translation catalogs", () => {
-  const PDF = "apps/web/src/components/files/PdfViewer.tsx";
-  const PDF_ADDED = "apps/web/src/components/files/pdfSearch.ts";
+  const FILES = "apps/web/src/components/files";
+  const PDF = `${FILES}/PdfViewer.tsx`;
+  // Listed in `remove`; T3 adds it back here.
+  const PDF_LAYOUT = `${FILES}/pdfLayout.ts`;
+  // Matches the review patterns but is not listed: a surviving file imports it.
+  const PDF_METADATA = `${FILES}/pdfMetadata.ts`;
   const CATALOG = "apps/web/src/i18n/translations/de.json";
+  const HEBREW = "apps/web/src/i18n/translations/he.json";
+  const FRENCH = "apps/web/src/i18n/translations/fr.json";
+  const SWEDISH = "apps/web/src/i18n/translations/sv.json";
+  const DRIVER_CONFIG = "merge.scient-i18n-catalog.driver";
   const script = (name) => NodeFS.readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
 
-  /** T3 changes its PDF viewer and a catalog key; Scient deleted the viewer and changed the key. */
+  /**
+   * T3 changes its PDF viewer and catalogs; Scient deleted the viewer and changed one catalog key.
+   * French and Swedish are as in the base on Scient's side: T3 drops a French key and the Swedish
+   * catalog, so Git takes T3's files whole.
+   */
   function divergedFixture() {
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-alignment-test-"));
     directories.push(directory);
     const root = NodePath.join(directory, "repo");
     NodeFS.mkdirSync(root);
-    const git = (...args) =>
-      NodeChildProcess.execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-    const write = (file, text) => {
-      NodeFS.mkdirSync(NodePath.dirname(NodePath.join(root, file)), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(root, file), text);
+    const run = (cwd, ...args) =>
+      NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const git = (...args) => run(root, ...args);
+    const write = (file, text, cwd = root) => {
+      NodeFS.mkdirSync(NodePath.dirname(NodePath.join(cwd, file)), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(cwd, file), text);
     };
-    const commit = (message) => {
-      git("add", "--all");
-      git("commit", "-qm", message);
-      return git("rev-parse", "HEAD");
+    const commit = (message, cwd = root) => {
+      run(cwd, "add", "--all");
+      run(cwd, "commit", "-qm", message);
+      return run(cwd, "rev-parse", "HEAD");
     };
     git("init", "-q", "-b", "main");
     git("config", "user.email", "test@example.com");
@@ -500,14 +514,24 @@ describe("replaced T3 areas and translation catalogs", () => {
     git("remote", "add", "upstream", root);
     git("config", "remote.upstream.pushurl", "DISABLED");
     write(PDF, "export const viewer = 1;\n");
+    write(`${FILES}/FileInfo.ts`, "export const info = 1;\n");
     write(CATALOG, '{\n  "a": "Umbenennen",\n  "b": "Vorschau"\n}\n');
+    write(FRENCH, '{\n  "x": "Renommer",\n  "gone": "Aperçu"\n}\n');
+    write(SWEDISH, '{\n  "x": "Byt namn"\n}\n');
     write("docs/user/pdf.md", "# PDFs\n");
     const previous = commit("initial");
     git("switch", "-q", "-c", "official");
     write(PDF, "export const viewer = 2;\n");
     commit("fix(web): go to the previous PDF match with Shift+Enter");
-    write(PDF_ADDED, "export const search = 1;\n");
+    write(PDF_LAYOUT, "export const layout = 1;\n");
+    write(PDF_METADATA, "export const metadata = 1;\n");
+    write(
+      `${FILES}/FileInfo.ts`,
+      'import { metadata } from "./pdfMetadata";\nexport const info = metadata;\n',
+    );
     write(CATALOG, '{\n  "a": "Neu benennen",\n  "b": "Vorschau"\n}\n');
+    write(FRENCH, '{\n  "x": "Renommer (T3)"\n}\n');
+    NodeFS.rmSync(NodePath.join(root, SWEDISH));
     const target = commit("perf(web): faster PDF search");
     write("docs/user/pdf.md", "# PDFs\n\nShift+Enter finds the previous match.\n");
     write("docs/user/t3-json.md", "# t3.json\n");
@@ -523,11 +547,33 @@ describe("replaced T3 areas and translation catalogs", () => {
     write("scripts/lib/i18n-catalog-merge.ts", script("lib/i18n-catalog-merge.ts"));
     write("scripts/i18n-scient-terms.json", script("i18n-scient-terms.json"));
     write(CATALOG, '{\n  "s": "Scient",\n  "a": "Umbenennen (Scient)",\n  "b": "Vorschau"\n}\n');
+    write(HEBREW, '{\n  "a": "שינוי שם",\n  "b": "תצוגה מקדימה"\n}\n');
     NodeFS.rmSync(NodePath.join(root, PDF));
     const base = commit("Scient replaces the PDF viewer");
     git("update-ref", "refs/remotes/origin/main", base);
-    return { directory, root, git, previous, base, target, helpTarget };
+    return { directory, root, run, git, write, commit, previous, base, target, helpTarget };
   }
+
+  const startIn = (f, worktree, branch = "codex/t") =>
+    startAlignment(
+      inspectAlignment(
+        [
+          "start",
+          "--base",
+          f.base,
+          "--target",
+          f.target,
+          "--worktree",
+          worktree,
+          "--branch",
+          branch,
+        ],
+        { cwd: f.root },
+      ),
+    );
+  const driverConfigured = (cwd) =>
+    NodeChildProcess.spawnSync("git", ["config", "--get", DRIVER_CONFIG], { cwd }).status === 0;
+  const read = (cwd, file) => NodeFS.readFileSync(NodePath.join(cwd, file), "utf8");
 
   it("plans the replaced-area checklist and the catalog disputes without changing config", () => {
     const f = divergedFixture();
@@ -536,6 +582,7 @@ describe("replaced T3 areas and translation catalogs", () => {
     });
     expect(plan.predictedConflicts).toEqual([PDF]);
     expect(plan.replacedConflicts).toEqual([PDF]);
+    expect(plan.replacedUnclassified).toEqual([PDF_METADATA]);
     expect(plan.replacedChanges).toMatchObject([
       {
         id: "pdf-viewer",
@@ -560,39 +607,24 @@ describe("replaced T3 areas and translation catalogs", () => {
     ]);
     expect(plan.catalogMergeLog).toContain("- `a`: took incoming (incoming wording wins)");
     expect(plan.catalogMergeLog).toContain("  - ours (");
-    expect(
-      NodeChildProcess.spawnSync("git", ["config", "--get", "merge.scient-i18n-catalog.driver"], {
-        cwd: f.root,
-      }).status,
-    ).toBe(1);
+    expect(driverConfigured(f.root)).toBe(false);
   });
 
-  it("starts with the catalog driver and keeps the replaced viewer deleted", () => {
+  it("starts with the catalog driver for that merge only and keeps the replaced files deleted", () => {
     const f = divergedFixture();
     const worktree = NodePath.join(f.directory, "candidate");
-    const plan = inspectAlignment(
-      [
-        "start",
-        "--base",
-        f.base,
-        "--target",
-        f.target,
-        "--worktree",
-        worktree,
-        "--branch",
-        "codex/t",
-      ],
-      { cwd: f.root },
-    );
-    const result = startAlignment(plan);
+    const result = startIn(f, worktree);
     expect(result).toMatchObject({
       status: "awaiting-review",
       unmergedPaths: [],
-      keptDeleted: [PDF, PDF_ADDED],
+      keptDeleted: [PDF, PDF_LAYOUT],
+      replacedKept: [],
+      replacedUnclassified: [PDF_METADATA],
     });
     expect(NodeFS.existsSync(NodePath.join(worktree, PDF))).toBe(false);
-    expect(NodeFS.existsSync(NodePath.join(worktree, PDF_ADDED))).toBe(false);
-    expect(JSON.parse(NodeFS.readFileSync(NodePath.join(worktree, CATALOG), "utf8"))).toEqual({
+    expect(NodeFS.existsSync(NodePath.join(worktree, PDF_LAYOUT))).toBe(false);
+    expect(read(worktree, PDF_METADATA)).toBe("export const metadata = 1;\n");
+    expect(JSON.parse(read(worktree, CATALOG))).toEqual({
       s: "Scient",
       a: "Neu benennen",
       b: "Vorschau",
@@ -600,21 +632,169 @@ describe("replaced T3 areas and translation catalogs", () => {
     expect(NodeFS.readFileSync(result.catalogMergeLog, "utf8")).toContain(
       '  - ours (HEAD): "Umbenennen (Scient)"',
     );
+    expect(driverConfigured(worktree)).toBe(false);
   });
 
-  it("keeps a replaced area deleted in a merge started by hand", () => {
+  it("keeps translations of catalogs Git took whole from T3 until regeneration", () => {
     const f = divergedFixture();
-    NodeChildProcess.execFileSync(process.execPath, ["scripts/merge-i18n-catalogs.ts", "setup"], {
-      cwd: f.root,
+    const worktree = NodePath.join(f.directory, "candidate");
+    const result = startIn(f, worktree);
+    expect(result.catalogs).toEqual({ reconciled: [FRENCH], restored: [SWEDISH], skipped: [] });
+    expect(JSON.parse(read(worktree, FRENCH))).toEqual({ x: "Renommer (T3)", gone: "Aperçu" });
+    expect(read(worktree, SWEDISH)).toBe('{\n  "x": "Byt namn"\n}\n');
+    expect(f.run(worktree, "diff", "--name-only")).toBe("");
+    expect(f.run(worktree, "diff", "--cached", "--name-only", "--", FRENCH, SWEDISH)).toBe(FRENCH);
+    const log = NodeFS.readFileSync(result.catalogMergeLog, "utf8");
+    expect(log).toContain(
+      `### ${FRENCH}\n\nOurs matched the base, so Git took the incoming catalog whole`,
+    );
+    expect(log).toContain(`### ${SWEDISH}\n\nThe incoming side deleted this catalog; kept ours`);
+  });
+
+  it("leaves ordinary rebases in a linked worktree to Git's own conflicts", () => {
+    const f = divergedFixture();
+    startIn(f, NodePath.join(f.directory, "candidate"));
+    // A feature branch from main; main then rewords `a` in German and Hebrew and drops `b`.
+    const feature = NodePath.join(f.directory, "feature");
+    f.git("worktree", "add", "-q", "-b", "feature", feature, f.base);
+    f.write(
+      CATALOG,
+      '{\n  "s": "Scient",\n  "a": "Umbenennen (Feature)",\n  "b": "Vorschau"\n}\n',
+      feature,
+    );
+    f.write(HEBREW, '{\n  "a": "שינוי שם (פיצ\'ר)",\n  "b": "תצוגה מקדימה"\n}\n', feature);
+    f.commit("feature wording", feature);
+    f.write(CATALOG, '{\n  "s": "Scient",\n  "a": "Umbenennen (main)"\n}\n');
+    f.write(HEBREW, '{\n  "a": "שינוי שם (main)"\n}\n');
+    f.commit("main wording");
+    const rebase = () =>
+      NodeChildProcess.spawnSync("git", ["rebase", "main"], { cwd: feature, encoding: "utf8" });
+    const expectGitConflicts = () => {
+      const result = rebase();
+      expect(result.status).not.toBe(0);
+      expect(f.run(feature, "diff", "--name-only", "--diff-filter=U").split("\n").sort()).toEqual(
+        [CATALOG, HEBREW].sort(),
+      );
+      expect(read(feature, CATALOG)).toContain("<<<<<<<");
+      expect(read(feature, CATALOG)).toContain("Umbenennen (main)");
+      expect(read(feature, HEBREW)).toContain("שינוי שם (main)");
+      f.run(feature, "rebase", "--abort");
+    };
+    expect(driverConfigured(feature)).toBe(false);
+    expectGitConflicts();
+    // A clone where an earlier version registered the driver persistently behaves the same.
+    f.git(
+      "config",
+      "--local",
+      DRIVER_CONFIG,
+      "node scripts/merge-i18n-catalogs.ts driver %O %A %B %P %X %Y",
+    );
+    expectGitConflicts();
+  });
+
+  it("extends a committed alignment with the driver for that merge only", () => {
+    const f = divergedFixture();
+    const worktree = NodePath.join(f.directory, "candidate");
+    startIn(f, worktree);
+    const merge = f.commit("Merge T3", worktree);
+    f.write(
+      "upstream-state.json",
+      JSON.stringify({
+        updateMode: "thin-fork-merge",
+        integrationBase: f.target,
+        lastRefreshBranch: "codex/t",
+        lastRefreshMerge: merge,
+      }),
+      worktree,
+    );
+    f.write(
+      CATALOG,
+      '{\n  "s": "Scient",\n  "a": "Neu benennen",\n  "b": "Vorschau (Scient)"\n}\n',
+      worktree,
+    );
+    f.commit("Record the alignment", worktree);
+    f.git("switch", "-q", "official");
+    f.write(CATALOG, '{\n  "a": "Neu benennen",\n  "b": "Vorschau (T3)",\n  "c": "Neu"\n}\n');
+    const next = f.commit("fix(web): wording");
+    f.git("update-ref", "refs/remotes/upstream/main", next);
+    f.git("switch", "-q", "main");
+    expect(() => extendAlignment(next.slice(0, 12), { cwd: worktree })).toThrow();
+    const { result } = extendAlignment(next, { cwd: worktree });
+    expect(result).toMatchObject({ status: "awaiting-review", unmergedPaths: [] });
+    expect(JSON.parse(read(worktree, CATALOG))).toEqual({
+      s: "Scient",
+      a: "Neu benennen",
+      b: "Vorschau (T3)",
+      c: "Neu",
     });
+    expect(NodeFS.readFileSync(result.catalogMergeLog, "utf8")).toContain(
+      "- `b`: took incoming (incoming wording wins)",
+    );
+    expect(driverConfigured(worktree)).toBe(false);
+  });
+
+  it("keeps a replaced file deleted in a merge started by hand", () => {
+    const f = divergedFixture();
     expect(
       NodeChildProcess.spawnSync("git", ["merge", "--no-ff", "--no-commit", f.target], {
         cwd: f.root,
       }).status,
     ).toBe(1);
-    const { keptDeleted, changes } = resolveReplaced({ cwd: f.root });
-    expect(keptDeleted).toEqual([PDF, PDF_ADDED]);
+    const { keptDeleted, kept, unclassified, changes } = resolveReplaced({ cwd: f.root });
+    expect(keptDeleted).toEqual([PDF, PDF_LAYOUT]);
+    expect(kept).toEqual([]);
+    expect(unclassified).toEqual([PDF_METADATA]);
     expect(changes[0].commits).toHaveLength(2);
-    expect(f.git("diff", "--name-only", "--diff-filter=U")).toBe("");
+    // Without `start` or `extend` the catalogs keep Git's line merge.
+    expect(f.git("diff", "--name-only", "--diff-filter=U")).toBe(CATALOG);
+  });
+
+  it("never removes a staged file that did not come from the incoming side", () => {
+    const f = divergedFixture();
+    NodeChildProcess.spawnSync("git", ["merge", "--no-ff", "--no-commit", f.target], {
+      cwd: f.root,
+    });
+    // Listed in `remove`, but in neither parent: a person created it.
+    const created = `${FILES}/pdfDocument.ts`;
+    f.write(created, "export const document = 1;\n");
+    f.git("add", "--", created);
+    f.write(created, "export const document = 2;\n");
+    // Not listed: never considered.
+    const helper = `${FILES}/pdfHelper.ts`;
+    f.write(helper, "export const helper = 1;\n");
+    f.git("add", "--", helper);
+    const { keptDeleted, kept } = resolveReplaced({ cwd: f.root });
+    expect(keptDeleted).toEqual([PDF, PDF_LAYOUT]);
+    expect(kept).toEqual([{ path: created, reason: "not in the incoming side" }]);
+    expect(read(f.root, created)).toBe("export const document = 2;\n");
+    expect(read(f.root, helper)).toBe("export const helper = 1;\n");
+    expect(f.git("diff", "--cached", "--name-only", "--", created, helper).split("\n")).toEqual([
+      created,
+      helper,
+    ]);
+  });
+
+  it("never removes a replaced file edited during conflict resolution", () => {
+    const f = divergedFixture();
+    NodeChildProcess.spawnSync("git", ["merge", "--no-ff", "--no-commit", f.target], {
+      cwd: f.root,
+    });
+    f.write(PDF, "export const viewer = 2; // ported by hand\n");
+    f.write(PDF_LAYOUT, "export const layout = 2;\n");
+    const { keptDeleted, kept } = resolveReplaced({ cwd: f.root });
+    expect(keptDeleted).toEqual([]);
+    expect(kept).toEqual([
+      { path: PDF, reason: "edited during conflict resolution" },
+      { path: PDF_LAYOUT, reason: "edited in the working copy" },
+    ]);
+    expect(read(f.root, PDF)).toBe("export const viewer = 2; // ported by hand\n");
+    expect(read(f.root, PDF_LAYOUT)).toBe("export const layout = 2;\n");
+    expect(f.git("diff", "--name-only", "--diff-filter=U").split("\n")).toEqual([PDF, CATALOG]);
+    // A staged copy that differs from T3's is kept too.
+    f.git("add", "--", PDF_LAYOUT);
+    expect(resolveReplaced({ cwd: f.root }).kept).toContainEqual({
+      path: PDF_LAYOUT,
+      reason: "staged content differs from the incoming side",
+    });
   });
 });

@@ -7,23 +7,31 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import {
-  DRIVER_COMMAND as CATALOG_DRIVER_COMMAND,
-  DRIVER_NAME as CATALOG_DRIVER,
   LOG_NAME as CATALOG_LOG,
-  setup as setupCatalogDriver,
+  driverConfig as catalogDriverConfig,
+  reconcileCatalogs,
+  writeSourceTexts,
 } from "./merge-i18n-catalogs.ts";
 
 const { replacements } = JSON.parse(
   NodeFS.readFileSync(new URL("./scient-replaced-upstream-paths.json", import.meta.url), "utf8"),
 );
-const replacedPathspecs = (replacement) =>
-  replacement.upstream.map((pattern) => `:(glob)${pattern}`);
-const replacedPattern = (replacement) =>
+// `review` globs find the commits to check and new files to classify; only `remove` files are deleted.
+const reviewPathspecs = (replacement) => replacement.review.map((pattern) => `:(glob)${pattern}`);
+const reviewPattern = (replacement) =>
   new RegExp(
-    `^(?:${replacement.upstream
+    `^(?:${replacement.review
       .map((pattern) => pattern.replace(/[.+?^${}()|[\]\\]/gu, "\\$&").replaceAll("*", "[^/]*"))
       .join("|")})$`,
     "u",
+  );
+const removedPaths = new Set(replacements.flatMap((replacement) => replacement.remove));
+/** Incoming paths under a replaced area that `remove` does not list: a person classifies each. */
+const unclassifiedPaths = (paths) =>
+  paths.filter(
+    (path) =>
+      !removedPaths.has(path) &&
+      replacements.some((replacement) => reviewPattern(replacement).test(path)),
   );
 const git = (cwd, args, options = {}) => {
   const result = NodeChildProcess.spawnSync("git", args, {
@@ -58,7 +66,7 @@ export function replacedPathCommits(root, from, to) {
         "--format=%h %s",
         `${from}..${to}`,
         "--",
-        ...replacedPathspecs(replacement),
+        ...reviewPathspecs(replacement),
       ])
         .split("\n")
         .filter(Boolean),
@@ -67,8 +75,9 @@ export function replacedPathCommits(root, from, to) {
 }
 
 /**
- * Keeps T3 areas Scient replaced deleted in the merge in progress: removes modify/delete conflicts
- * where Scient deleted the file and files the incoming side adds there. Returns the removed paths.
+ * Keeps `remove` files (scient-replaced-upstream-paths.json) deleted in the upstream merge: Scient's
+ * modify/delete conflicts and files T3 adds back, only while staged and working copy are exactly
+ * T3's version; anything else is kept with a reason. Also lists unlisted incoming review matches.
  */
 export function resolveReplacedPaths(worktree) {
   if (
@@ -76,37 +85,124 @@ export function resolveReplacedPaths(worktree) {
   ) {
     throw new Error("No merge in progress");
   }
+  const object = (spec) => {
+    const result = git(worktree, ["rev-parse", "-q", "--verify", spec], { allowConflict: true });
+    return result.status === 0 ? result.stdout.trim() : undefined;
+  };
+  const working = (path) =>
+    NodeFS.existsSync(NodePath.join(worktree, path))
+      ? output(worktree, ["hash-object", "--", path])
+      : undefined;
   const removed = [];
-  for (const replacement of replacements) {
-    const pathspecs = replacedPathspecs(replacement);
-    const stages = new Map();
-    for (const entry of nulPaths(
-      git(worktree, ["ls-files", "-u", "-z", "--", ...pathspecs]).stdout,
-    )) {
-      const [info, path] = entry.split("\t");
-      stages.set(path, [...(stages.get(path) ?? []), info.split(" ")[2]]);
+  const kept = [];
+  for (const path of removedPaths) {
+    const pathspec = `:(literal)${path}`;
+    const incoming = object(`MERGE_HEAD:${path}`);
+    const stages = new Map(
+      nulPaths(git(worktree, ["ls-files", "-s", "-z", "--", pathspec]).stdout).map((entry) => {
+        const [, oid, stage] = entry.split("\t")[0].split(" ");
+        return [stage, { oid }];
+      }),
+    );
+    if (stages.size === 0) continue;
+    let reason;
+    if (stages.has("0")) {
+      // Clean in the index: only a file the incoming side adds back is removed.
+      if (object(`HEAD:${path}`) !== undefined) continue;
+      const staged = stages.get("0").oid;
+      if (incoming === undefined) reason = "not in the incoming side";
+      else if (staged !== incoming) reason = "staged content differs from the incoming side";
+      else if (working(path) !== staged) reason = "edited in the working copy";
+    } else {
+      // A conflict: remove it only when Scient deleted the file and T3 changed it.
+      if (stages.has("2") || !stages.has("3")) continue;
+      const current = working(path);
+      if (stages.get("3").oid !== incoming)
+        reason = "conflict stage differs from the incoming side";
+      else if (current !== undefined && current !== incoming) {
+        reason = "edited during conflict resolution";
+      }
     }
-    const deletedByScient = [...stages]
-      .filter(([, entryStages]) => !entryStages.includes("2"))
-      .map(([path]) => path);
-    const addedIncoming = nulPaths(
+    if (reason) {
+      kept.push({ path, reason });
+      continue;
+    }
+    git(worktree, ["rm", "-q", "-f", "--", pathspec]);
+    removed.push(path);
+  }
+  const mergeBase = output(worktree, ["merge-base", "HEAD", "MERGE_HEAD"]);
+  const unclassified = unclassifiedPaths(
+    nulPaths(
       git(worktree, [
         "diff",
-        "--cached",
+        "--no-renames",
         "--name-only",
-        "--diff-filter=A",
         "-z",
-        "HEAD",
+        mergeBase,
+        "MERGE_HEAD",
         "--",
-        ...pathspecs,
+        ...replacements.flatMap(reviewPathspecs),
       ]).stdout,
+    ),
+  );
+  return { removed, kept, unclassified };
+}
+
+/**
+ * Runs the upstream merge of `target` in `worktree` with the translation-catalog driver enabled for
+ * this one command, then keeps replaced T3 files deleted and reconciles catalogs Git took whole.
+ * Ordinary merges, rebases and owned-main catch-ups never get the driver.
+ */
+function upstreamMerge(worktree, target, { from = "HEAD" } = {}) {
+  const catalogMergeLog = output(worktree, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    CATALOG_LOG,
+  ]);
+  NodeFS.rmSync(catalogMergeLog, { force: true });
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-alignment-merge-"));
+  let merge;
+  try {
+    const env = {
+      ...process.env,
+      ...writeSourceTexts(worktree, [from, target], NodePath.join(directory, "sources.json")),
+    };
+    merge = git(
+      worktree,
+      [
+        ...catalogDriverConfig(),
+        "merge",
+        "--no-ff",
+        "--no-commit",
+        "--no-rerere-autoupdate",
+        target,
+      ],
+      { allowConflict: true, env },
     );
-    for (const path of [...deletedByScient, ...addedIncoming]) {
-      git(worktree, ["rm", "-q", "-f", "--", path]);
-      removed.push(path);
-    }
+  } finally {
+    NodeFS.rmSync(directory, { recursive: true, force: true });
   }
-  return removed;
+  if (output(worktree, ["rev-parse", "--verify", "MERGE_HEAD"]) !== target) {
+    throw new Error("Merge did not retain the frozen official target");
+  }
+  const unmerged = () =>
+    nulPaths(git(worktree, ["diff", "--name-only", "--diff-filter=U", "-z"]).stdout);
+  if (merge.status === 1 && unmerged().length === 0) {
+    throw new Error("Merge failed without unresolved paths");
+  }
+  const replaced = resolveReplacedPaths(worktree);
+  const catalogs = reconcileCatalogs(worktree);
+  const unmergedPaths = unmerged();
+  return {
+    status: unmergedPaths.length === 0 ? "awaiting-review" : "needs-resolution",
+    unmergedPaths,
+    keptDeleted: replaced.removed,
+    replacedKept: replaced.kept,
+    replacedUnclassified: replaced.unclassified,
+    catalogs,
+    catalogMergeLog,
+  };
 }
 
 /**
@@ -196,7 +292,15 @@ function argumentsFor(argv) {
     if (rest.length > 0) throw new Error("replaced takes no arguments");
     return { command, args: {} };
   }
-  if (!["plan", "start"].includes(command)) throw new Error("Use plan, start, facts or replaced");
+  if (command === "extend") {
+    if (rest.length !== 2 || rest[0] !== "--target") {
+      throw new Error("extend requires exactly --target <frozen full official commit ID>");
+    }
+    return { command, args: { "--target": rest[1] } };
+  }
+  if (!["plan", "start"].includes(command)) {
+    throw new Error("Use plan, start, extend, facts or replaced");
+  }
   const args = {};
   const allowed = new Set(["--base", "--target", "--format", "--worktree", "--branch"]);
   for (let i = 0; i < rest.length; i += 1) {
@@ -245,6 +349,7 @@ export function simulatedConflicts(root, base, target) {
     const catalogLog = NodePath.join(directory, CATALOG_LOG);
     const env = {
       ...process.env,
+      ...writeSourceTexts(root, [base, target], NodePath.join(directory, "sources.json")),
       GIT_OBJECT_DIRECTORY: privateObjects,
       GIT_ALTERNATE_OBJECT_DIRECTORIES: [
         JSON.stringify(objects),
@@ -254,12 +359,11 @@ export function simulatedConflicts(root, base, target) {
         .join(NodePath.delimiter),
       SCIENT_I18N_MERGE_LOG: catalogLog,
     };
-    // Simulate with the catalog driver `start` registers, without changing this clone's config.
+    // Simulate with the catalog driver `start` merges with; no config changes.
     const result = git(
       root,
       [
-        "-c",
-        `merge.${CATALOG_DRIVER}.driver=${CATALOG_DRIVER_COMMAND}`,
+        ...catalogDriverConfig(),
         "merge-tree",
         "--write-tree",
         "--name-only",
@@ -392,9 +496,8 @@ export function inspectAlignment(argv, { cwd = process.cwd() } = {}) {
     predictedConflicts: conflicts.paths,
     predictedCleanMerge: conflicts.clean,
     // `start` keeps these deleted; the commits behind them are the replaced-area checklist.
-    replacedConflicts: conflicts.paths.filter((path) =>
-      replacements.some((replacement) => replacedPattern(replacement).test(path)),
-    ),
+    replacedConflicts: conflicts.paths.filter((path) => removedPaths.has(path)),
+    replacedUnclassified: unclassifiedPaths(officialPaths),
     replacedChanges: replacedPathCommits(root, previous, target),
     helpChanges: helpPageChanges(root, base, previous, target),
     catalogMergeLog: conflicts.catalogLog,
@@ -437,37 +540,10 @@ export function startAlignment(plan) {
   // A successful merge deliberately remains uncommitted; conflicts deliberately
   // remain in the new worktree. Neither outcome advances the integration cursor.
   try {
-    // Translation catalogs merge key by key; disputed keys go to the worktree's merge log.
-    setupCatalogDriver(plan.worktree);
-    const catalogMergeLog = output(plan.worktree, [
-      "rev-parse",
-      "--path-format=absolute",
-      "--git-path",
-      CATALOG_LOG,
-    ]);
-    NodeFS.rmSync(catalogMergeLog, { force: true });
-    const merge = git(
-      plan.worktree,
-      ["merge", "--no-ff", "--no-commit", "--no-rerere-autoupdate", plan.target],
-      { allowConflict: true },
-    );
-    if (output(plan.worktree, ["rev-parse", "--verify", "MERGE_HEAD"]) !== plan.target) {
-      throw new Error("Merge did not retain the frozen official target");
-    }
-    const unmerged = () =>
-      nulPaths(git(plan.worktree, ["diff", "--name-only", "--diff-filter=U", "-z"]).stdout);
-    if (merge.status === 1 && unmerged().length === 0) {
-      throw new Error("Merge failed without unresolved paths");
-    }
-    const keptDeleted = resolveReplacedPaths(plan.worktree);
-    const unmergedPaths = unmerged();
     return {
       worktree: plan.worktree,
       branch: plan.branch,
-      status: unmergedPaths.length === 0 ? "awaiting-review" : "needs-resolution",
-      unmergedPaths,
-      keptDeleted,
-      catalogMergeLog,
+      ...upstreamMerge(plan.worktree, plan.target),
     };
   } catch (error) {
     throw new Error(
@@ -631,10 +707,11 @@ function printPlan(plan, result) {
   }
   process.stdout.write("Predicted conflicts:\n");
   for (const path of plan.predictedConflicts) {
-    const kept = plan.replacedConflicts.includes(path) ? " (start keeps it deleted)" : "";
+    const kept = plan.replacedConflicts.includes(path) ? " (the merge keeps it deleted)" : "";
     process.stdout.write(`  ${path}${kept}\n`);
   }
   printReplacedChecklist(plan.replacedChanges);
+  printUnclassified(plan.replacedUnclassified);
   if (plan.helpChanges.length > 0) {
     process.stdout.write(
       "Incoming T3 changes to Help (docs/user/). Decide whether each behaviour applies to Scient " +
@@ -654,17 +731,43 @@ function printPlan(plan, result) {
   );
   if (review) process.stdout.write(`${review}\n`);
   if (result) {
-    for (const path of result.keptDeleted) {
-      process.stdout.write(`Kept deleted (Scient replaced it): ${path}\n`);
+    printReplacedResolution(result.keptDeleted, result.replacedKept);
+    const { reconciled, restored, skipped } = result.catalogs;
+    for (const path of reconciled) {
+      process.stdout.write(`Catalog Git took whole from T3, merged key by key: ${path}\n`);
     }
+    for (const path of restored) {
+      process.stdout.write(`Catalog T3 deleted, kept from Scient (see the log): ${path}\n`);
+    }
+    for (const path of skipped) {
+      process.stdout.write(`Catalog left as Git merged it, for a person: ${path}\n`);
+    }
+    const verb = plan.command === "extend" ? "Merged into" : "Created";
     process.stdout.write(
-      `Created ${result.worktree} on ${result.branch}: ${result.status}; ` +
+      `${verb} ${result.worktree} on ${result.branch}: ${result.status}; ` +
         `${result.unmergedPaths.length} unmerged paths. Review before staging or committing.\n` +
         `Catalog merge log: ${result.catalogMergeLog}\n`,
     );
   } else {
     process.stdout.write("Read-only plan; no worktree, branch, cursor, or commit changed.\n");
   }
+}
+
+function printReplacedResolution(removed, kept) {
+  for (const path of removed) process.stdout.write(`Kept deleted (Scient replaced it): ${path}\n`);
+  for (const { path, reason } of kept) {
+    process.stdout.write(`Not deleted, ${reason}; resolve it by hand: ${path}\n`);
+  }
+}
+
+function printUnclassified(paths) {
+  if (paths.length === 0) return;
+  process.stdout.write(
+    "Incoming files under a replaced T3 area that scripts/scient-replaced-upstream-paths.json does " +
+      "not list. Classify each: add it to `remove` if Scient's implementation replaces it, or keep " +
+      "it if surviving code uses it:\n",
+  );
+  for (const path of paths) process.stdout.write(`  ${path}\n`);
 }
 
 function printReplacedChecklist(changes) {
@@ -676,16 +779,41 @@ function printReplacedChecklist(changes) {
   }
 }
 
-/** For a merge started by hand: keeps replaced T3 areas deleted and prints their checklist. */
+/**
+ * For an upstream merge started without `start` or `extend`: keeps replaced T3 files deleted where
+ * that is safe and prints their checklist.
+ */
 export function resolveReplaced({ cwd = process.cwd() } = {}) {
   const root = output(cwd, ["rev-parse", "--show-toplevel"]);
-  const keptDeleted = resolveReplacedPaths(root);
-  for (const path of keptDeleted) {
-    process.stdout.write(`Kept deleted (Scient replaced it): ${path}\n`);
-  }
+  const { removed, kept, unclassified } = resolveReplacedPaths(root);
+  printReplacedResolution(removed, kept);
+  printUnclassified(unclassified);
   const changes = replacedPathCommits(root, "HEAD", "MERGE_HEAD");
   printReplacedChecklist(changes);
-  return { keptDeleted, changes };
+  return { keptDeleted: removed, kept, unclassified, changes };
+}
+
+/**
+ * Extends the committed alignment branch checked out in `cwd` with one more official target: the
+ * same checks as `plan --existing`, then the upstream merge with the catalog driver, as in `start`.
+ */
+export function extendAlignment(target, { cwd = process.cwd() } = {}) {
+  if (!/^[0-9a-f]{40}$/u.test(target)) {
+    throw new Error("extend requires the frozen full official commit ID");
+  }
+  const plan = {
+    ...inspectAlignment(["plan", "--existing", "--base", "HEAD", "--target", target], { cwd }),
+    command: "extend",
+  };
+  if (git(plan.root, ["status", "--porcelain=v1", "-z", "--untracked-files=no"]).stdout) {
+    throw new Error("Commit or set aside tracked changes before extending the alignment");
+  }
+  const result = {
+    worktree: plan.root,
+    branch: output(plan.root, ["branch", "--show-current"]),
+    ...upstreamMerge(plan.root, plan.target),
+  };
+  return { plan, result };
 }
 
 export function runAlignment(argv = process.argv.slice(2), options) {
@@ -696,6 +824,11 @@ export function runAlignment(argv = process.argv.slice(2), options) {
     return { facts };
   }
   if (command === "replaced") return resolveReplaced(options);
+  if (command === "extend") {
+    const extended = extendAlignment(args["--target"], options);
+    printPlan(extended.plan, extended.result);
+    return extended;
+  }
   const plan = inspectAlignment(argv, options);
   const result = plan.command === "start" ? startAlignment(plan) : null;
   printPlan(plan, result);

@@ -96,14 +96,20 @@ Verify the open PR separately. Finish any current merge before using it; do not 
 ancestry manually and repair the recorded branch name; do not restart the alignment to satisfy
 the helper.
 `start` requires full frozen SHAs, creates a new dedicated worktree, and runs Git's ordinary
-`--no-ff --no-commit --no-rerere-autoupdate` merge. A clean merge remains uncommitted; a conflict
-remains unresolved. It does not stage, advance the cursor, commit, push, or accept a resolution.
+`--no-ff --no-commit --no-rerere-autoupdate` merge. A clean merge remains uncommitted, and it does
+not advance the cursor, commit, push, or accept a resolution. Conflicts remain unresolved, with
+three exceptions that `start` makes itself and prints:
+
+- the merge runs with the [translation-catalog merge driver](#translation-catalogs), passed with
+  `git -c` to that one command and never saved in Git config, so catalogs merge key by key;
+- catalogs Git took whole from T3 are [reconciled](#translation-catalogs) and staged;
+- [T3 files Scient replaced](#t3-areas-scient-replaced) are kept deleted, which resolves their
+  modify/delete conflicts, when they are exactly T3's version.
+
 If a post-creation step fails, the new worktree is retained for inspection.
-Before merging, `start` registers the [translation-catalog merge driver](#translation-catalogs)
-in the clone's Git config; after merging, it keeps the [T3 areas Scient replaced](#t3-areas-scient-replaced)
-deleted. `plan` simulates with the same driver without changing any config, and prints the
-catalog keys both sides changed, the checklist of incoming commits to replaced areas and the
-incoming [Help changes](#help-pages-docsuser).
+`plan` simulates with the same driver without changing any config, and prints the
+catalog keys both sides changed, the checklist of incoming commits to replaced areas, incoming files
+under those areas to classify, and the incoming [Help changes](#help-pages-docsuser).
 
 An observed tip is not an integrated tip. Never update `integrationBase` merely because a commit was
 reviewed or fetched.
@@ -186,8 +192,10 @@ Continue in its current branch and worktree; do **not** use `alignment:start` or
 worktree for new upstream commits. Verify the open PR, clean or in-progress merge state, recorded
 integration boundary, and current remotes. Finish and review an in-progress merge before beginning
 another. Freeze one new official target, use the read-only `plan --existing` to inventory it, then
-merge that exact commit with
-`git merge --no-ff --no-commit --no-rerere-autoupdate <target-sha>`. Review the new overlap and
+merge that exact commit with `pnpm alignment:extend --target <target-sha>` from the alignment
+worktree. It repeats the `plan --existing` checks, requires no tracked changes, and runs
+`git merge --no-ff --no-commit --no-rerere-autoupdate <target-sha>` with the same exceptions as
+`start`. Review the new overlap and
 downstream impact, qualify the composed candidate, and update the same receipt, state, and PR.
 New upstream commits observed while composing are a later extension, not a reason to keep moving
 this pass's target. The user can request another extension on the same PR.
@@ -197,7 +205,8 @@ this pass's target. The user can request another extension on the same PR.
 Keep the reviewed alignment branch and its original upstream merge. Once that merge is committed
 and the worktree is clean, fetch `origin/main`, freeze its new commit ID, and confirm it contains
 the original owned base. Merge that exact owned-main commit into the alignment branch with
-`git merge --no-ff --no-commit --no-rerere-autoupdate <new-owned-main-sha>`. Inspect both sides of
+`git merge --no-ff --no-commit --no-rerere-autoupdate <new-owned-main-sha>`; it is not an upstream
+merge, so catalog conflicts get Git's ordinary line merge. Inspect both sides of
 new conflicts and all overlapping changes, including cleanly merged files, before staging and
 committing the catch-up. A recorded `rerere` resolution is a proposal to review, not acceptance.
 
@@ -234,24 +243,35 @@ is the recorded example.
 The GT catalogs (`apps/{web,mobile,desktop}/src/i18n/translations/*.json`) are generated and keyed
 by a hash of the English text, and Scient's extra keys sit between T3's, so a line merge
 conflicts in nearly every catalog while only a handful of keys disagree. `.gitattributes` gives
-them a key-by-key merge driver, `scripts/merge-i18n-catalogs.ts`. `start` registers it; for a merge
-you start by hand (an extension or an owned-main catch-up), run
-`node scripts/merge-i18n-catalogs.ts setup` once per clone first. Without that config Git merges
-the catalogs line by line.
+them a key-by-key merge driver, `scripts/merge-i18n-catalogs.ts`, for upstream merges only: its
+rules treat the incoming side as T3. No clone registers it. `start`, `extend` and `plan` pass it
+with `git -c` to their one merge or simulation, so every other merge, rebase and
+[owned-main catch-up](#if-owned-main-advances-during-the-alignment) keeps Git's line merge and its
+conflicts. A clone where an earlier version saved the driver in Git config gets the line merge
+too, with a message naming the `git config --remove-section` command that clears it.
 
 The driver takes a change made on one side. It keeps a key one side deleted, because a dropped key
 loses its translations and the generator re-adds it in English; the regeneration in
 [§5](#5-validate-progressively) removes it if the composed source no longer uses it. When both
-sides changed a key, T3's wording wins unless Scient's uses a term
+sides changed a key, T3's wording wins unless the key's English text names a concept
 [`scripts/i18n-scient-terms.json`](../../scripts/i18n-scient-terms.json) fixes for that locale and
-T3's does not. Output keeps Scient's key order with T3's new keys after their neighbours, as
-`gt generate` orders them, in `vp fmt` layout. A catalog only Scient has, such as Hebrew, is
-left alone. The driver exits 1, leaving Git's line conflict, only when a side is not a JSON object.
+Scient's wording uses the term while T3's does not. Output keeps Scient's key order with T3's new
+keys after their neighbours, as `gt generate` orders them, in `vp fmt` layout. Scient-only locales
+(Hebrew) are never merged key by key: they get Git's line merge. The driver exits 1, leaving Git's
+line conflict, when ours or T3's side is empty or not a JSON object; only the base may be empty,
+when both sides added the catalog.
 
-Every catalog merge appends to `scient-i18n-merge.log` in the worktree's Git directory
-(`git rev-parse --git-path scient-i18n-merge.log`; `start` prints the path): the keys both sides
-changed with both values, the choice and the base, and incoming text that uses wording a Scient
-term replaces. Review each disputed key and warning, change a translation where Scient's wording
+Git runs no driver when Scient's catalog equals the merge base: it takes T3's file whole, which
+drops the keys T3 deleted. After the merge, `start` and `extend` apply the driver's rules to those
+catalogs from the parent commits and stage the result. When T3 deletes a whole catalog Scient left
+unchanged, they restore Scient's file and log it; delete it in the merge if Scient no longer ships
+that locale. When either side changed a catalog the other deleted, Git reports a modify/delete
+conflict for a person to resolve.
+
+Every catalog merge and reconciliation appends to `scient-i18n-merge.log` in the worktree's Git
+directory (`git rev-parse --git-path scient-i18n-merge.log`; `start` and `extend` print the path):
+the keys both sides changed with both values, the choice and the base, keys kept that one side
+deleted, restored catalogs, and incoming text that uses wording a Scient term replaces, for any key. Review each disputed key and warning, change a translation where Scient's wording
 should stay, and record the outcome in the receipt. Add a term to the terms file when a choice
 should hold in later alignments. `node scripts/merge-i18n-catalogs.ts terms` lists catalog values
 that still use replaced wording.
@@ -261,9 +281,15 @@ that still use replaced wording.
 Some T3 files are deleted because a Scient implementation replaces them, such as T3's web PDF
 viewer, replaced by Scient's PDF reader (`apps/web/src/scient/pdf/`).
 [`scripts/scient-replaced-upstream-paths.json`](../../scripts/scient-replaced-upstream-paths.json)
-lists them. `start` keeps them deleted: it removes modify/delete conflicts where Scient deleted the
-file and files T3 adds there. After a merge started by hand, `pnpm alignment:replaced` does the
-same and prints the checklist.
+lists each deleted file under `remove`. `start` and `extend` keep those files deleted: they remove a
+modify/delete conflict where Scient deleted the file, and a listed file T3 adds back, but only
+while the staged and working copies are exactly T3's version. A file edited during conflict
+resolution, or staged with other content, stays for a person, with the reason printed. After an
+upstream merge started another way, `pnpm alignment:replaced` does the same and prints the checklist.
+
+The `review` patterns cover the whole area and never delete anything. An incoming file they match
+that `remove` does not list, such as a new T3 helper a surviving file imports, is listed for a
+person to classify: add it to `remove` if Scient's implementation replaces it, or keep it.
 
 The fixes T3 makes there still matter. `plan` and `alignment:replaced` list the incoming commits
 that touch a replaced area. Check each against Scient's implementation and record it in the
@@ -444,7 +470,7 @@ entire staged diff for conflict markers, duplicated branches, stale product copy
 changes, and silently reintroduced upstream authority. Regenerate generated artifacts and lockfiles
 from the composed sources; do not hand-edit generated conflict blocks. Once the source conflicts are
 resolved, run `vp run i18n:generate` in `apps/web`, `apps/mobile` and `apps/desktop` (with
-dependencies installed: GT reads types), then `vp run i18n:check`. Generation drops the keys the
+dependencies installed: GT reads types), then `vp run i18n:check` from the repository root. Generation drops the keys the
 catalog merge kept that the composed source no longer uses and seeds new keys in English;
 translate those, Hebrew included.
 

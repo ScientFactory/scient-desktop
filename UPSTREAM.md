@@ -1599,11 +1599,10 @@ The canonical procedure and stop conditions live in the
 2. Create a dedicated short-lived branch from the current owned `main`.
 3. Merge one explicit official T3 range with its real Git history. Do not
    squash, replay, or manually rewrite ordinary upstream work.
-   `pnpm alignment:start` first registers the key-by-key merge driver for the
-   generated translation catalogs, then keeps T3 files Scient replaced (its
-   PDF viewer) deleted. For a merge started by hand, run
-   `node scripts/merge-i18n-catalogs.ts setup` once per clone before it and
-   `pnpm alignment:replaced` after it.
+   `pnpm alignment:start` merges the generated translation catalogs key by key
+   for that merge only, then keeps T3 files Scient replaced (its PDF viewer)
+   deleted. Extend a committed alignment with `pnpm alignment:extend`; an
+   owned-main catch-up is an ordinary `git merge`.
 4. Audit every protected divergence in the D4 bootstrap record: identity,
    state roots, protocols, preview partitions, telemetry/provider identity,
    OTLP, cloud/relay, service/updater/signing/publication, and workflow guards.
