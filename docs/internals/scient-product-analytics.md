@@ -851,8 +851,10 @@ instance (`providerInstance`, and `callerProviderInstance` on tool calls) is sen
   `tool`, `callerProviderInstance` and what the agent got: `ok`,
   `denied` (off, not signed in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`,
   `rejected`, `not_mcp`, `http` with `httpStatus`, `unanswered`: MCP headers whose answer never
-  came). A call is `ok` only once its answer arrives; an MCP result that reports a tool error still
-  counts as `ok`.
+  came, a 202 or 204 with no answer, or the error Scient writes for a local program that stopped or
+  restarted before answering). A call is `ok` only once the service's or program's own answer
+  arrives; an MCP result that reports a tool error still counts as `ok`. An unanswered call neither
+  opens nor ends an outage.
 - Extensions page actions carry the connector they add, and `providers.plugin.action` the
   instance, plugin and MCP server it acts on; removing or switching a Scient plugin names it. These
   `feature.used` actions (`extensions.*`, `providers.plugin.*`, `providers.store.*`,

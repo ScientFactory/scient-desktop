@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { credentialSet } from "./ConnectorRedaction.ts";
 import {
+  answeredByHost,
   type LocalConnectorEvent,
   type LocalSignInHandler,
   makeLocalConnectorHost,
@@ -356,9 +357,27 @@ serve({ name: "hours", version: "1", tools: [{ name: "hours", description: "Hour
         const [cut] = yield* readEvents(writing).pipe(Effect.timeout("5 seconds"));
         expect(cut).toMatchObject({ result: { isError: true } });
         expect(textOf(cut)).toContain("its outcome is unknown");
+        expect(answeredByHost(writing, "2")).toBe(true);
         expect(yield* writes).toEqual(["write"]);
         yield* host.stop("con_site", "done");
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("tells the program's own answer apart from the error Scient writes when it stops", () =>
+    Effect.gen(function* () {
+      const { startWrite, host } = yield* setup(freshAfterSignIn);
+      const answered = yield* startWrite(2);
+      expect(textOf((yield* readEvents(answered))[0])).toBe("written");
+      expect(answeredByHost(answered, "2")).toBe(false);
+      const hanging = yield* startWrite(3, true);
+      yield* host.stop("con_site", "Site was removed.");
+      expect((yield* readEvents(hanging))[0]).toMatchObject({
+        id: 3,
+        error: { message: "Site was removed." },
+      });
+      expect(answeredByHost(hanging, "3")).toBe(true);
+      expect(answeredByHost(hanging, "2")).toBe(false);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.live("starts no replacement when the session ends while a new sign-in waits", () =>

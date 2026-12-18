@@ -185,7 +185,11 @@ import {
 } from "../../../telemetry/CredentialAnalytics.ts";
 import { withNeedEnded } from "../../../telemetry/AccountCredentialAnalytics.ts";
 import { callTools, makeLocalConnectorAuthoring } from "./LocalConnectorAuthoring.ts";
-import { type LocalSignInHandler, makeLocalConnectorHost } from "./LocalConnectorProcesses.ts";
+import {
+  answeredByHost,
+  type LocalSignInHandler,
+  makeLocalConnectorHost,
+} from "./LocalConnectorProcesses.ts";
 import { makeLocalConnectors } from "./LocalConnectors.ts";
 import { makeRunTool, type RunTool } from "./PackageSource.ts";
 
@@ -4104,16 +4108,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const answerType = response.headers.get("content-type")?.toLowerCase() ?? "";
       const mcpAnswer =
         answerType.includes("text/event-stream") || answerType.includes("application/json");
+      // A 202 or 204 to a call carries no answer: the call went unanswered, the service is up.
+      const bodiless = response.status === 202 || response.status === 204;
       // A call that got MCP headers succeeded only once its answer arrives (below).
-      const awaitsAnswer = response.ok && mcpAnswer;
+      const awaitsAnswer = response.ok && mcpAnswer && !bodiless;
       if (!awaitsAnswer)
         yield* recordToolCall(
           "error",
           response.ok
-            ? { failureClass: "not_mcp" }
+            ? { failureClass: bodiless ? "unanswered" : "not_mcp" }
             : { failureClass: "http", httpStatus: response.status },
         );
-      if (!response.ok || !mcpAnswer)
+      if (!response.ok || (!mcpAnswer && !bodiless))
         yield* recordOutage(
           "error",
           response.ok
@@ -4136,7 +4142,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         (response.status === 405 && request.method === "GET") ||
         (request.method === "DELETE" && response.ok)
       ) {
-        if (awaitsAnswer) yield* recordToolCall("ok");
         return yield* settle({ status: response.status, headers: {}, body: Stream.empty });
       }
       // Only MCP results pass through. Every other upstream answer is replaced
@@ -4232,7 +4237,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         onMessage: (document) => {
           if (answered || agentIdToken === "null") return;
           answered = answers(document, agentIdToken);
-          if (answered) Deferred.doneUnsafe(callAnswered, Exit.void);
+          // What Scient writes for a local program that stopped first is not the program's answer.
+          if (answered)
+            Deferred.doneUnsafe(
+              callAnswered,
+              answeredByHost(response, agentIdToken) ? Exit.fail("unanswered" as const) : Exit.void,
+            );
         },
       };
       /** After a cut SSE answer, the agent hears why, if its request is still unanswered. */

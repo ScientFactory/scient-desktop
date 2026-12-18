@@ -347,6 +347,12 @@ const handleMcp = async (
           return json(response, 403, { error: `debug ${authorization}` });
         case "fail-500":
           return json(response, 500, { error: "upstream down" });
+        case "accept-202":
+          response.writeHead(202);
+          return void response.end();
+        case "accept-202-json":
+          response.writeHead(202, { "content-type": "application/json" });
+          return void response.end();
         case "echo-sse-split": {
           response.writeHead(200, { "content-type": "text/event-stream" });
           const text = sse(result({ content: [{ type: "text", text: authorization }] }));
@@ -4078,6 +4084,30 @@ describe("hosted exchange clocks", () => {
         expect.objectContaining({ outcome: "error", failureClass: "unanswered" }),
       ]);
       expect(recorder.names).not.toContain("extension.restored");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("counts a call accepted with 202 and never answered as unanswered, not an outage", () =>
+    Effect.gen(function* () {
+      const recorder = outageRecorder();
+      const harness = yield* makeHarness({ analytics: recorder.service });
+      const connectorId = yield* harness.connectSecure();
+      for (const [id, tool] of [
+        [1, "accept-202"],
+        [2, "accept-202-json"],
+      ] as const) {
+        const response = yield* harness.proxy(connectorId, toolCall(id, tool));
+        // The agent still gets the service's 202, as before.
+        expect(response.status).toBe(202);
+        expect(yield* readText(response)).toBe("");
+      }
+      yield* Effect.yieldNow;
+      const calls = recorder.sent.filter(({ name }) => name === "extension.tool.called");
+      expect(calls.map(({ properties }) => properties)).toEqual([
+        expect.objectContaining({ outcome: "error", failureClass: "unanswered" }),
+        expect.objectContaining({ outcome: "error", failureClass: "unanswered" }),
+      ]);
+      expect(recorder.names).not.toContain("extension.broke");
     }).pipe(Effect.provide(testLayer)),
   );
 

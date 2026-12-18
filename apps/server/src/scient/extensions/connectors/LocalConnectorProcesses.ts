@@ -114,6 +114,8 @@ interface Channel {
 interface PostChannel extends Channel {
   /** Request ids still owed a response, by their JSON spelling. */
   readonly pending: Map<string, unknown>;
+  /** Request ids this host answered in the program's place, by their JSON spelling. */
+  readonly byHost: Set<string>;
 }
 
 interface Session {
@@ -202,6 +204,20 @@ const rpcError = (id: unknown, message: string) => ({
 
 const isMessage = (value: unknown): value is JsonMessage =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Per response, the request ids this host answered itself because the program could not. */
+const hostAnswers = new WeakMap<Response, ReadonlySet<string>>();
+
+/** Whether this host, not the program, answered request `idToken` (its JSON text) in `response`. */
+export const answeredByHost = (response: Response, idToken: string): boolean => {
+  const answered = hostAnswers.get(response);
+  if (answered === undefined) return false;
+  try {
+    return answered.has(idKey(JSON.parse(idToken)));
+  } catch {
+    return false;
+  }
+};
 
 const isResponse = (message: JsonMessage) =>
   "id" in message && !("method" in message) && ("result" in message || "error" in message);
@@ -351,11 +367,17 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   };
 
   /** Returns true when this is the program's first answer. */
-  const deliver = (session: Session, message: JsonMessage, key: string | undefined): boolean => {
+  const deliver = (
+    session: Session,
+    message: JsonMessage,
+    key: string | undefined,
+    byHost = false,
+  ): boolean => {
     const text = toJson(message);
     if (key !== undefined) {
       for (const post of session.posts) {
         if (!post.pending.has(key)) continue;
+        if (byHost) post.byHost.add(key);
         post.write(text);
         post.pending.delete(key);
         if (post.pending.size === 0) {
@@ -381,7 +403,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   /** Owed responses become errors so no agent waits on a program that is gone. */
   const settle = (session: Session, message: string) => {
     for (const post of session.posts) {
-      for (const id of post.pending.values()) post.write(toJson(rpcError(id, message)));
+      for (const [key, id] of post.pending) {
+        post.byHost.add(key);
+        post.write(toJson(rpcError(id, message)));
+      }
       post.close();
     }
     session.posts.clear();
@@ -749,7 +774,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       const request = session.inFlight.get(key);
       session.inFlight.delete(key);
       session.retried.delete(key);
-      if (request !== undefined) deliver(session, toolError(request.id, text), key);
+      if (request !== undefined) deliver(session, toolError(request.id, text), key, true);
     }
     session.awaiting.clear();
   };
@@ -825,7 +850,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     if (again) {
       session.inFlight.delete(key);
       session.retried.delete(key);
-      deliver(session, toolError(request.id, yield* signIn.stillExpired), key);
+      deliver(session, toolError(request.id, yield* signIn.stillExpired), key, true);
       return;
     }
     session.retried.add(key);
@@ -864,6 +889,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
           ? toolError(message.id, unknown)
           : rpcError(message.id, unknown),
         pending,
+        true,
       );
     }
     const replaced = yield* replaceProcess(session).pipe(Effect.result);
@@ -1001,7 +1027,20 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         owner,
         messages.filter((message) => !isRequest(message)),
       ).pipe(Effect.ignore);
-      return jsonResponse(200, Array.isArray(parsed.value) ? answers : answers[0], headers);
+      const starting = jsonResponse(
+        200,
+        Array.isArray(parsed.value) ? answers : answers[0],
+        headers,
+      );
+      hostAnswers.set(
+        starting,
+        new Set(
+          requests
+            .filter(({ method }) => method !== "tools/list" && method !== "ping")
+            .map(({ id }) => idKey(id)),
+        ),
+      );
+      return starting;
     }
     if (
       owner.lateList !== undefined &&
@@ -1022,7 +1061,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     const { stream, channel: base } = channelStream(() => {
       if (channel !== undefined) owner.posts.delete(channel);
     });
-    channel = { ...base, pending };
+    channel = { ...base, pending, byHost: new Set() };
     const registered = channel;
     // Registered before writing, so a fast response always finds its stream.
     owner.posts.add(registered);
@@ -1054,10 +1093,12 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
           );
       }
     }
-    return new Response(stream, {
+    const response = new Response(stream, {
       status: 200,
       headers: { ...headers, "content-type": "text/event-stream" },
     });
+    hostAnswers.set(response, registered.byHost);
+    return response;
   });
 
   const exchange = Effect.fn("LocalConnectorHost.exchange")(function* (
