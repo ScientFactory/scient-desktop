@@ -163,7 +163,9 @@ export const dispatchFailure = (
   error._tag === "OrchestratorProviderSelectionBusyError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
     : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-        error._tag === "OrchestratorSubagentThreadReadOnlyError"
+        error._tag === "OrchestratorSubagentThreadReadOnlyError" ||
+        // SCIENT-FORK: an archived thread refuses sends until it is unarchived.
+        error._tag === "OrchestratorThreadArchivedError"
       ? // SCIENT-FORK: the recovery names Scient's tools.
         new OrchestratorMcpFailure({
           code: "thread_not_sendable",

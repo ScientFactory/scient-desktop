@@ -8,6 +8,7 @@ import {
   ChatAttachmentId,
   CommandId,
   EventId,
+  MessageId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -23,7 +24,7 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { OrchestratorDispatchError } from "./Orchestrator.ts";
+import { OrchestratorDispatchError, OrchestratorThreadArchivedError } from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { attachmentHasReservations } from "./AttachmentFileUse.ts";
@@ -182,6 +183,53 @@ it.effect("retains claimed copies referenced by a fresh recorded answer", () =>
     )) {
       expect(yield* attachmentHasReservations(name.slice(0, -4))).toBe(false);
     }
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("releases a send's claimed files when its archived thread refuses it", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const threadId = ThreadId.make("thread-archived-intake");
+    const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${pendingId}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const result = yield* dispatchCommand({
+      type: "message.dispatch",
+      commandId: CommandId.make("archived-intake-send"),
+      threadId,
+      messageId: MessageId.make("archived-intake-message"),
+      text: "With a screenshot",
+      attachments: [
+        { type: "image", id: pendingId, name: "screen.png", mimeType: "image/png", sizeBytes: 3 },
+      ],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed(null),
+          dispatch: (command) => {
+            captured.push(command);
+            return Effect.fail(
+              new OrchestratorThreadArchivedError({ commandId: command.commandId, threadId }),
+            );
+          },
+        }),
+      ),
+      Effect.result,
+    );
+    expect(result._tag).toBe("Failure");
+    expect(captured).toHaveLength(1);
+    // The claim copied the upload into the thread; the refusal leaves no copy behind.
+    expect(
+      NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
+        entry.startsWith("thread-archived-intake-"),
+      ),
+    ).toEqual([]);
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 

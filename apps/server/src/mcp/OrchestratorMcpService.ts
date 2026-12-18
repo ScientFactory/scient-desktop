@@ -4518,7 +4518,9 @@ const make = Effect.gen(function* () {
             isThreadManagementError(error)
               ? threadManagementFailure(error)
               : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-                  error._tag === "OrchestratorSubagentThreadReadOnlyError"
+                  error._tag === "OrchestratorSubagentThreadReadOnlyError" ||
+                  // SCIENT-FORK: an archived thread refuses sends until it is unarchived.
+                  error._tag === "OrchestratorThreadArchivedError"
                 ? // SCIENT-FORK: the recovery names Scient's tools.
                   failure("thread_not_sendable", scientAgentCopy(error.message))
                 : failure(
