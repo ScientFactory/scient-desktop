@@ -386,6 +386,8 @@ export function useComposerAttachmentIntake(input: {
       images: ComposerImageAttachment[];
     } | null = null;
     let stagedCount = 0;
+    // SCIENT-FORK: claims the draft from the batch's commit until its late files have landed.
+    let claimedDraft = false;
     const stageAttachments = async () => {
       const staged = await stageComposerAttachmentBatch({
         resize: readResizeImageAttachments(),
@@ -468,6 +470,23 @@ export function useComposerAttachmentIntake(input: {
               });
             }
           }
+          // SCIENT-FORK:START — local paths and the read of a file matching one the draft now holds
+          // finish after this commit, and the images joining the draft below release a send held
+          // for them. Claim the draft first, as T3 does, so that send is refused instead of
+          // leaving those files out. Only the draft as committed shows which files will be read.
+          const draftFileIds = new Set(
+            getComposerDraft(attachmentDraftTarget)?.files.map((file) => file.id),
+          );
+          if (
+            !claimedDraft &&
+            ((localPathFallbacks.length > 0 && insertLocalFileFallbackPaths !== undefined) ||
+              (!questionAttachmentTarget &&
+                acceptedFiles.some((file) => !draftFileIds.has(file.id))))
+          ) {
+            claimedDraft = true;
+            pendingDraftWork.begin(attachmentTargetKey);
+          }
+          // SCIENT-FORK:END
           const nextImages: ComposerImageAttachment[] = images.map(({ id, file }) => ({
             type: "image",
             id,
@@ -652,29 +671,10 @@ export function useComposerAttachmentIntake(input: {
       }
       return { inserted, staged: stagedCount };
     };
-    // SCIENT-FORK:START — local paths and the read of a file matching a held one finish after the
-    // batch commits, and a send held for the batch's images resumes at that commit. Claim the
-    // draft first, as T3 does, so a send pressed meanwhile is refused instead of leaving them out.
-    const heldFileKeys = new Set(
-      getComposerDraft(attachmentDraftTarget)?.files.map(composerFileDedupKey),
-    );
-    const mayKeepRepeatedFiles =
-      !questionAttachmentTarget &&
-      acceptedFiles.some((file) => {
-        const key = composerFileDedupKey(file);
-        if (heldFileKeys.has(key)) return true;
-        heldFileKeys.add(key);
-        return false;
-      });
-    const claimsDraft =
-      mayKeepRepeatedFiles ||
-      (localPathFallbacks.length > 0 && insertLocalFileFallbackPaths !== undefined);
-    if (claimsDraft) pendingDraftWork.begin(attachmentTargetKey);
-    // SCIENT-FORK:END
     return await stageAttachments().finally(() => {
       pendingInsertion?.dispose();
       releasePreparingImages(true);
-      if (claimsDraft) pendingDraftWork.end(attachmentTargetKey);
+      if (claimedDraft) pendingDraftWork.end(attachmentTargetKey);
     });
   };
 

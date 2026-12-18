@@ -161,6 +161,8 @@ import {
   holdComposerSend,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
+// SCIENT-FORK: a send held for images re-checks the draft's pending work once they land.
+import { notifyIfDraftWorkPending } from "./pendingDraftWork";
 import {
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
@@ -707,6 +709,8 @@ export function useComposerSend(input: ComposerSendInput) {
     // SCIENT-FORK:END
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
+      // SCIENT-FORK: files the images' batch adds after its commit claim the draft before release.
+      if (notifyIfDraftWorkPending(composerTargetKey(composerDraftTarget), m)) return;
       // SCIENT-FORK: the held send was pressed on its thread; leaving afterwards does not cancel it.
       releasedFromImageHold = true;
       const draftAfterHold = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -2433,6 +2437,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const held = holdComposerSend(composerDraftTarget);
       if (held === null) return postToRoom.post();
       if ((await held).status === "cancelled" || !postToRoom.appliesNow()) return;
+      if (notifyIfDraftWorkPending(composerTargetKey(composerDraftTarget), m)) return;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       return postToRoom.post({ prompt: draft?.prompt ?? "" });
     }
