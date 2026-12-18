@@ -2725,13 +2725,8 @@ export function deriveMessagesTimelineRows(
           createdAt: timelineEntry.createdAt,
           groupedEntries: [timelineEntry.entry],
           isExpandedToolGroup: false,
-          ...(repeats > 1
-            ? {
-                displayLabel: resolve(
-                  msg`${{ notice: timelineEntry.entry.label }} (${plural({ count: repeats }, { one: part`${n} time`, other: part`${n} times` })})`,
-                ),
-              }
-            : {}),
+          // The count is language-neutral, like the agent's own notice text.
+          ...(repeats > 1 ? { displayLabel: `${timelineEntry.entry.label} ×${repeats}` } : {}),
         });
         index += repeats - 1;
         // SCIENT-FORK:END
