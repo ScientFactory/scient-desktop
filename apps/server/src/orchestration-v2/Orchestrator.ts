@@ -18758,6 +18758,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             path,
             fileSystem,
             projections: projectionStore,
+            // SCIENT-FORK: retiring-session-worktree-retention
+            providerSessions,
           },
         ).pipe(
           Effect.mapError(
