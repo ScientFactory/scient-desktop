@@ -864,6 +864,11 @@ checks, connectors, and clearing or closing after a sign-in) goes on as soon
 as the person is done, because nobody would take that snapshot for it.
 In a tab the person opened, what Scient runs for them (a code fill, opening an
 article through their university) never pauses: it answers what they just did.
+A sign-in still joins an agent's tab while the person's streamed view holds it
+(its join only observes), and types once they pause. A page dialog the person
+left open is the agent's to answer once they pause: the first answer is refused
+with the dialog's kind and text, the next goes through, and anything else still
+needs a fresh snapshot.
 
 **Take over** on an agent's tab is the same pause started by a button: it ends by
 the same quiet period, when the person leaves, or with **Hand back**. A streamed
@@ -1011,7 +1016,12 @@ revocation or expiry ends the old stream. A restart invalidates the link.
 Requests and console messages from a protected tab are never recorded, so a
 code typed there cannot reach an agent later through `preview_network`. This
 holds for the page the person typed into until it loads another one, because
-they can finish on this computer after the link ends. A link lasts three
+they can finish on this computer after the link ends. Until then agents can only
+leave that page (`offGuestPage`): a new address, close or stopping a recording.
+Reading or using it, Back included, is refused with a message to open the page
+again, and leaving needs no fresh look first. Once the tab leaves it, the browser
+drops the tab's history (`Page.resetNavigationHistory`), so Back can't bring the
+typed text back for anyone. A link lasts three
 minutes (`LINK_MS`) even when its card waits longer.
 
 While a person uses the page, no code goes in: Scient keeps waiting and tries
@@ -1187,7 +1197,8 @@ names nobody stays signed in, with a note to check it when the site has
 several saved logins. An attempt stopped at a second factor keeps
 its tab as the key's pending attempt, in memory, with its submissions; the next person press or
 attended agent call in that tab's thread resumes it (`SignInOptions.resume`) instead of typing
-again. Person mode opens a visible tab and hands whatever Scient can't do to the person for 15
+again. A person's press on a kept tab back at the password form starts over instead; that look
+runs in Accounts' own world, the one read a tab its person still uses allows. Person mode opens a visible tab and hands whatever Scient can't do to the person for 15
 minutes at 400 ms. Website checks and the handoff recognize the same sign-out controls, including
 a same-site logout link inside a collapsed menu with a visible toggle. After a prompt, a fresh
 website check can also confirm a manual return if it sees a sign-out control on the same origin

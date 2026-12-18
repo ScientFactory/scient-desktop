@@ -673,6 +673,8 @@ interface ServerTab {
   privateSignIn?: () => boolean;
   /** Someone on another device typed into this document; its traffic stays private with it. */
   guestDocument: boolean;
+  /** Back could still bring that document's typed text back; reset before an agent goes on. */
+  guestHistory: boolean;
   temporaryViewer: ViewerState | null;
   guardInput: () => void;
   // SCIENT-FORK:END
@@ -1830,6 +1832,7 @@ const make = Effect.gen(function* () {
       privateSignIn: () =>
         isolatedSignIns.has(snapshot.threadId) || privateSignIns.protected(snapshot.tabId),
       guestDocument: false,
+      guestHistory: false,
       activityLifetime: new AbortController(),
       temporaryViewer: null,
       guardInput: constVoid,
@@ -2023,8 +2026,12 @@ const make = Effect.gen(function* () {
     });
     // frameNavigated is cross-document only; a select's handle dies with its document.
     cdp.on("Page.frameNavigated", ({ frame }) => {
-      // SCIENT-FORK
-      if (!frame.parentId) tab.guestDocument = false;
+      // SCIENT-FORK:START — Left, the guest's page is never one Back returns to, for anyone.
+      if (!frame.parentId && tab.guestDocument) {
+        tab.guestDocument = false;
+        void forgetGuestHistory(tab).catch(constVoid);
+      }
+      // SCIENT-FORK:END
       if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
     page.on("framenavigated", (frame) => {
@@ -3619,6 +3626,14 @@ const make = Effect.gen(function* () {
     (request.operation === "accountType" &&
       asRecord(request.input)?.text === "" &&
       typeof asRecord(request.input)?.expected === "string");
+  /** Requests that leave the page as it is, unread: to another address, or closing it. */
+  const leavesPage = (request: PreviewAutomationRequest) =>
+    request.operation === "close" ||
+    request.operation === "recordingStop" ||
+    ((request.operation === "navigate" || request.operation === "open") &&
+      asRecord(request.input)?.url !== undefined);
+  /** Dialogs the person left open whose text an agent was already shown. */
+  const shownDialogs = new WeakSet<PendingDialog>();
   const onlyReads = (request: PreviewAutomationRequest) =>
     READ_OPERATIONS.has(request.operation) ||
     request.operation === "accountCookies" ||
@@ -3627,9 +3642,17 @@ const make = Effect.gen(function* () {
       request.operation === "open" &&
       asRecord(request.input)?.url === undefined) ||
     signInObservation(request);
+  // An agent leaves a page another device typed into without reading it first, which it can't.
+  const leavesGuestPage = (tab: ServerTab, request: PreviewAutomationRequest) =>
+    tab.guestDocument && !tab.privateSignIn?.() && leavesPage(request);
+  /** Work that needs no fresh look first: Scient's own, leaving a guest page, a pending dialog. */
+  const needsNoLook = (tab: ServerTab, request: PreviewAutomationRequest) =>
+    scientOwnWork(request) ||
+    leavesGuestPage(tab, request) ||
+    (request.operation === "dialog" && tab.dialog !== null);
   const writeGuard = (tab: ServerTab, request: PreviewAutomationRequest) => {
     if (onlyReads(request)) return constVoid;
-    const own = scientOwnWork(request);
+    const own = needsNoLook(tab, request);
     // In the person's own tab Scient acts on what they just did, a click or a password: no pause.
     const theirs = tab.control.agentId === null && personRun(request.agentSessionId);
     if (own && !theirs) tab.human.settle();
@@ -3784,8 +3807,20 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
         const agentSessionId = request.agentSessionId;
         const assertCurrent = writeGuard(tab, request);
+        // A sign-in joins an agent's tab whose person is still at its streamed view: joining only
+        // observes, and its first look waits for their pause.
+        const joinsPerson =
+          existing !== undefined &&
+          onlyReads(request) &&
+          tab.temporaryViewer !== null &&
+          tab.control.controller === tab.temporaryViewer.id &&
+          tab.control.agentMayAct(agentSessionId);
         const agentOffPrivateHistory = <A>(run: () => Promise<A>, deadline: number) =>
-          offPrivateHistory(tab, request, () => tab.control.agent(agentSessionId, run, deadline));
+          offPrivateHistory(tab, request, () =>
+            joinsPerson
+              ? tab.control.observe(run)
+              : tab.control.agent(agentSessionId, run, deadline),
+          );
         return agentOffPrivateHistory(
           // SCIENT-FORK:END
           async () => {
@@ -3928,6 +3963,20 @@ const make = Effect.gen(function* () {
           await temporary.returnControl();
       });
     }
+    // The person left a page dialog open and paused: an answer is the agent's to give. Control
+    // goes back at once; the release's drain waits for the dialog itself.
+    if (
+      temporary &&
+      request.operation === "dialog" &&
+      tab.dialog !== null &&
+      tab.control.agentId === request.agentSessionId &&
+      tab.human.ready &&
+      !tab.fileChooser
+    )
+      await offPrivateHistory(tab, request, async () => {
+        if (temporary === tab.temporaryViewer && tab.control.controller === temporary.id)
+          void temporary.returnControl().catch(constVoid);
+      });
     const assertCurrent = writeGuard(tab, request);
     const resume = request.operation === "snapshot" && asRecord(input)?.resumeAfterGesture === true;
     if (resume && !tab.control.agentCanActNow(request.agentSessionId!))
@@ -3971,6 +4020,15 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
       return offPrivateHistory(tab, request, async () => {
         assertCurrent();
+        // A dialog the person left: the agent reads what it asks before answering it.
+        const left = tab.dialog;
+        if (left && tab.human.paused && !tab.guestDocument && !shownDialogs.has(left)) {
+          shownDialogs.add(left);
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message: `The person left this ${left.type} dialog open: "${left.message.slice(0, 500)}". Answer it with preview_dialog if that is right, then call preview_snapshot.`,
+          });
+        }
         await resolveDialog(tab, { accept, promptText, authChallengeId });
         return statusWithTitle(tab, request.agentSessionId);
       });
@@ -4047,7 +4105,35 @@ const make = Effect.gen(function* () {
     (request.scientSignIn === true && request.operation !== "snapshot") ||
     (accountsOwnRequest(request) && !tab.privateSignIn?.())
       ? run()
-      : outsidePrivateHistory(tab, run);
+      : outsidePrivateHistory(tab, () => offGuestPage(tab, request, run));
+
+  /** What a shared sign-in's visitor typed stays on its page: agents only leave it, never Back. */
+  const offGuestPage = async <A>(
+    tab: ServerTab,
+    request: PreviewAutomationRequest,
+    run: () => Promise<A>,
+  ) => {
+    // Dismissing a dialog shows nothing and lets the agent leave the page.
+    const dismisses = request.operation === "dialog" && asRecord(request.input)?.accept === false;
+    if (tab.guestDocument && !leavesPage(request) && !dismisses)
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message:
+          "Someone finished a step on this page from another device, and what they typed may still be on it. Open the page again with preview_navigate before reading or using it.",
+      });
+    if (!tab.guestDocument) {
+      await forgetGuestHistory(tab);
+      return run();
+    }
+    const result = await run();
+    if (!tab.guestDocument) await forgetGuestHistory(tab);
+    return result;
+  };
+  const forgetGuestHistory = async (tab: ServerTab) => {
+    if (!tab.guestHistory || tab.closing || tab.page.isClosed()) return;
+    await tab.cdp.send("Page.resetNavigationHistory");
+    tab.guestHistory = false;
+  };
   // SCIENT-FORK:END
 
   const executeTabOperation = async (
@@ -4439,8 +4525,10 @@ const make = Effect.gen(function* () {
       (message.type === "text" ||
         (message.type === "key" && message.action !== "up") ||
         (message.type === "mouse" && message.action === "down"))
-    )
+    ) {
       tab.guestDocument = true;
+      tab.guestHistory = true;
+    }
     // SCIENT-FORK:END
     const modifiers = modifiersOf(message);
     switch (message.type) {
@@ -5124,7 +5212,10 @@ const make = Effect.gen(function* () {
               typeof message.accept === "boolean"
             ) {
               // SCIENT-FORK: A page can ask for the code in a dialog.
-              if (viewer.privateSignIn) tab.guestDocument = true;
+              if (viewer.privateSignIn) {
+                tab.guestDocument = true;
+                tab.guestHistory = true;
+              }
               await resolveDialog(tab, {
                 accept: message.accept,
                 ...(typeof message.promptText === "string"

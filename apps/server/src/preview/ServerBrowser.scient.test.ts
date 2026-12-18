@@ -1510,6 +1510,97 @@ it.live("a sign-in joins an agent's tab a person is using, and types only once t
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("a sign-in joins a tab whose person is still at its view, and types once they pause", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      contexts[0]!.page.commit("https://example.test/verify");
+      const step = (
+        operation: Broker.PreviewAutomationInvokeInput["operation"],
+        input: object = {},
+      ) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation,
+          guardedSignIn: true,
+          input,
+        });
+      const join = step("open", { reuseExistingTab: true, open: false });
+      const look = step("evaluate", { world: "accounts", expression: signInDetectionScript });
+      const type = step("evaluate", { expression: "act()" });
+      const inUse = { reason: "humanControl" };
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({
+        type: "takeControl",
+        temporary: true,
+        generation: (yield* step("status")).control!.generation,
+      });
+      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+      // regression: with their view still open, joining queued as the agent's own work and was
+      // refused, so the sign-in ended before it could look.
+      expect((yield* join).tabId).toBe(tabId);
+      expect(yield* Effect.flip(type)).toMatchObject(inUse);
+      now += 15_000;
+      expect((yield* join).tabId).toBe(tabId);
+      // Their pause hands the page back at the sign-in's first look.
+      yield* look;
+      yield* type;
+      // Taking over with the button ends by itself too: the sign-in joins and waits longer.
+      yield* viewer.input({
+        type: "takeControl",
+        generation: (yield* step("status")).control!.generation,
+      });
+      expect((yield* join).tabId).toBe(tabId);
+      now += 5_000;
+      expect(yield* Effect.flip(look.pipe(Effect.andThen(type)))).toMatchObject(inUse);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a page dialog the person left open is the agent's to answer, once it has read it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const call = (operation: Broker.PreviewAutomationInvokeInput["operation"], input: object) =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation, input });
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({
+        type: "takeControl",
+        temporary: true,
+        generation: (yield* call("status", {})).control!.generation,
+      });
+      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+      const accept = vi.fn(async () => undefined);
+      contexts[0]!.page.emit("dialog", {
+        type: () => "confirm",
+        message: () => "Leave this page?",
+        defaultValue: () => "",
+        accept,
+        dismiss: async () => undefined,
+      });
+      const answer = call("dialog", { accept: true });
+      const act = call("evaluate", { expression: "act()" });
+      const inUse = { reason: "humanControl" };
+      expect(yield* Effect.flip(answer)).toMatchObject(inUse);
+      now += 15_000;
+      // regression: the answer waited for a look, and the look for the answer, for good.
+      expect(yield* refusalOf(answer)).toContain("Leave this page?");
+      expect(accept).not.toHaveBeenCalled();
+      expect((yield* answer).dialog).toBeNull();
+      expect(accept).toHaveBeenCalledTimes(1);
+      // Anything else still looks at what the person did first.
+      expect(yield* Effect.flip(act)).toMatchObject(inUse);
+      yield* call("snapshot", {});
+      yield* act;
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("protects the page as soon as the job begins sign-in, even before a phone connects", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1809,7 +1900,7 @@ const viewerPermit = () => {
   return { signal: controller.signal, revoke: () => controller.abort() };
 };
 
-it.live("a private viewer permits only the engine's inspection and never an agent's snapshot", () =>
+it.live("a private viewer permits only the engine's look; agents never see what it typed", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { browser, broker, tabId } = yield* ready;
@@ -1850,6 +1941,8 @@ it.live("a private viewer permits only the engine's inspection and never an agen
           ...(trusted ? { guardedSignIn: true } : {}),
           input: { expression: "act()" },
         });
+      const step = (operation: Broker.PreviewAutomationInvokeInput["operation"], input: object) =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation, input });
       using clock = vi.spyOn(performance, "now").mockReturnValue(0);
       yield* viewer.input({
         type: "takeControl",
@@ -1881,9 +1974,24 @@ it.live("a private viewer permits only the engine's inspection and never an agen
       expect(yield* snapshot.pipe(Effect.flip)).toBeDefined();
       protectedPage = false;
       permit.revoke();
+      // regression: a sign-in cancelled on the page left what the visitor typed there for agents.
+      const away = /from another device/;
+      expect(yield* refusalOf(snapshot)).toMatch(away);
+      // Its edits wait for that snapshot first.
+      for (const use of [write(false), step("navigate", { target: "back" })])
+        expect(yield* refusalOf(use)).not.toBe("it succeeded");
+      expect((yield* status).url).toBe("https://example.test/private");
+      // Leaving needs no look first; once left, Back never returns to that page.
+      yield* step("navigate", { url: "https://example.test/next" });
+      context.sessions[0]!.emit("Page.frameNavigated", { frame: { id: "main" } });
+      const resets = () =>
+        context.sessions[0]!.send.mock.calls.filter(
+          ([method]) => method === "Page.resetNavigationHistory",
+        ).length;
+      yield* Effect.promise(() => vi.waitFor(() => expect(resets()).toBe(1)));
       expect((yield* snapshot).accessibilityTree).toBeDefined();
       yield* write(false);
-      expect((yield* status).url).toBe("https://example.test/private");
+      expect(resets()).toBe(1);
     }),
   ).pipe(Effect.provide(layer)),
 );

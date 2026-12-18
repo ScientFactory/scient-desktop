@@ -26,7 +26,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
-import { signInStopScript } from "../signIn/detection.ts";
+import { signInDetectionScript, signInStopScript } from "../signIn/detection.ts";
 import { HujiTrial, observeHujiTrial } from "../hujiDiagnostics.ts";
 import { AnalyticsService } from "../../../telemetry/AnalyticsService.ts";
 import { CredentialAnalytics } from "../../../telemetry/CredentialAnalytics.ts";
@@ -1133,6 +1133,8 @@ const codeSite = (rows: Array<AccountSummary>) => {
     goesWhileKept: false,
     /** The login's hour, as Accounts would report it. */
     hour: undefined as "site-failed" | "site-busy" | undefined,
+    /** The person uses the page: the browser allows Accounts' own reads, nothing in the page's world. */
+    personHere: false,
   };
   const fake = fakeAccounts({ accounts: rows, values: { password: "synthetic-password" } });
   const service = AccountsService.of({
@@ -1191,77 +1193,94 @@ const codeSite = (rows: Array<AccountSummary>) => {
       readonly input: unknown;
       readonly tabId?: string;
     }) =>
-      request.operation === "close" && site.closeRefused
-        ? Effect.sync(() => void site.closed.push("refused")).pipe(
-            Effect.andThen(
-              Effect.fail(
-                new PreviewAutomationTimeoutError({
-                  operation: "close",
-                  environmentId: EnvironmentId.make("env-fixture"),
-                  threadId: scope.threadId,
-                  clientId: "server-browser",
-                  connectionId: "fixture-connection",
-                  requestId: "fixture-request",
-                  timeoutMs: 1_000,
-                }),
-              ),
-            ),
+      // Refused in the page's world while the person holds the page, as the browser refuses it.
+      request.operation === "evaluate" &&
+      site.personHere &&
+      (request.input as { expression?: unknown; world?: unknown }).expression ===
+        signInDetectionScript &&
+      (request.input as { world?: unknown }).world !== "accounts"
+        ? Effect.fail(
+            new PreviewAutomationTimeoutError({
+              operation: "evaluate",
+              environmentId: EnvironmentId.make("env-fixture"),
+              threadId: scope.threadId,
+              clientId: "server-browser",
+              connectionId: "fixture-connection",
+              requestId: "fixture-request",
+              timeoutMs: 1_000,
+            }),
           )
-        : Effect.sync(() => {
-            const input = (request.input ?? {}) as Record<string, unknown>;
-            // After the code succeeds, the university is checked in a separate tab.
-            if (
-              request.operation === "open" &&
-              input.open === false &&
-              site.phase === "done" &&
-              rows[0]?.details.kind === "website" &&
-              rows[0].details.institution
+        : request.operation === "close" && site.closeRefused
+          ? Effect.sync(() => void site.closed.push("refused")).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new PreviewAutomationTimeoutError({
+                    operation: "close",
+                    environmentId: EnvironmentId.make("env-fixture"),
+                    threadId: scope.threadId,
+                    clientId: "server-browser",
+                    connectionId: "fixture-connection",
+                    requestId: "fixture-request",
+                    timeoutMs: 1_000,
+                  }),
+                ),
+              ),
             )
-              return { tabId: "tab-check", tabs: [] } as A;
-            if (request.operation === "evaluate" && request.tabId === "tab-check")
-              return {
-                finalUrl: "https://www.nature.com/",
-                title: "",
-                passwordField: false,
-                deniedText: false,
-              } as A;
-            // A new page opens in a tab of its own.
-            if (request.operation === "open" && input.url) {
-              site.opens++;
-              site.gone = false;
-            }
-            if (request.operation === "close") {
-              site.closed.push("closed");
-              if ((request.tabId ?? "tab-fixture") === "tab-fixture") site.gone = true;
-            }
-            if (request.operation === "accountType" && input.selector === "#password")
-              site.passwords++;
-            if (request.operation === "click" && site.phase === "login") {
-              site.phase = "code";
-              if (site.goesAtCode) site.gone = true;
-            }
-            if (request.operation === "evaluate")
-              return {
-                origin: "https://example.com",
-                username: site.phase === "login" ? "#user" : null,
-                password: site.phase === "login" ? "#password" : null,
-                otp: site.phase === "code" ? "#code" : null,
-                submit: "button",
-                challenge: null,
-                signedIn: site.phase === "done",
-              } as A;
-            // As the browser answers for a tab it no longer has.
-            return (
-              site.gone
-                ? { available: false, tabId: null }
-                : {
-                    tabId: "tab-fixture",
-                    tabs: [
-                      { tabId: "tab-fixture", url, profileId: "default", ownedByCaller: true },
-                    ],
-                  }
-            ) as A;
-          }),
+          : Effect.sync(() => {
+              const input = (request.input ?? {}) as Record<string, unknown>;
+              // After the code succeeds, the university is checked in a separate tab.
+              if (
+                request.operation === "open" &&
+                input.open === false &&
+                site.phase === "done" &&
+                rows[0]?.details.kind === "website" &&
+                rows[0].details.institution
+              )
+                return { tabId: "tab-check", tabs: [] } as A;
+              if (request.operation === "evaluate" && request.tabId === "tab-check")
+                return {
+                  finalUrl: "https://www.nature.com/",
+                  title: "",
+                  passwordField: false,
+                  deniedText: false,
+                } as A;
+              // A new page opens in a tab of its own.
+              if (request.operation === "open" && input.url) {
+                site.opens++;
+                site.gone = false;
+              }
+              if (request.operation === "close") {
+                site.closed.push("closed");
+                if ((request.tabId ?? "tab-fixture") === "tab-fixture") site.gone = true;
+              }
+              if (request.operation === "accountType" && input.selector === "#password")
+                site.passwords++;
+              if (request.operation === "click" && site.phase === "login") {
+                site.phase = "code";
+                if (site.goesAtCode) site.gone = true;
+              }
+              if (request.operation === "evaluate")
+                return {
+                  origin: "https://example.com",
+                  username: site.phase === "login" ? "#user" : null,
+                  password: site.phase === "login" ? "#password" : null,
+                  otp: site.phase === "code" ? "#code" : null,
+                  submit: "button",
+                  challenge: null,
+                  signedIn: site.phase === "done",
+                } as A;
+              // As the browser answers for a tab it no longer has.
+              return (
+                site.gone
+                  ? { available: false, tabId: null }
+                  : {
+                      tabId: "tab-fixture",
+                      tabs: [
+                        { tabId: "tab-fixture", url, profileId: "default", ownedByCaller: true },
+                      ],
+                    }
+              ) as A;
+            }),
   });
   const run = (
     signIn: AccountSummary,
@@ -1566,6 +1585,24 @@ it.effect("with the kept tab gone, the press is one fresh attempt", () =>
     expect(site.passwords).toBe(2);
     // A new page for the fresh attempt; the first one stayed on the tab it was given.
     expect(site.opens).toBe(1);
+  }),
+);
+
+it.effect("with the site back at its password form, the person's press is one fresh attempt", () =>
+  Effect.gen(function* () {
+    const rows = [row("restarted")];
+    const { run, site } = codeSite(rows);
+    yield* run(rows[0]!, paper("user"));
+    expect(site.passwords).toBe(1);
+    // The site started over while the person was at its page; the kept tab is still open.
+    site.phase = "login";
+    site.personHere = true;
+    // regression: the look ran in the page's world, which the browser refuses while the person
+    // uses the page, so the press resumed the dead attempt and waited for a code.
+    expect(yield* run(rows[0]!, { kind: "person" })).not.toMatchObject({
+      message: "Finish signing in on the site's page.",
+    });
+    expect(site.passwords).toBe(2);
   }),
 );
 

@@ -500,9 +500,10 @@ const resumable = Effect.fn("AccountsAgent.resumable")(function* (
   )
     return undefined;
   // Back at the password form, the site started over: for a press that is a fresh attempt.
+  // Read in Accounts' own world, the one look a tab its person still uses allows.
   const page = yield* invoke<unknown>(
     "evaluate",
-    { expression: signInDetectionScript },
+    { expression: signInDetectionScript, world: "accounts" },
     kept.tabId,
   ).pipe(Effect.flatMap(decodeDetection), Effect.option);
   const restarted =
