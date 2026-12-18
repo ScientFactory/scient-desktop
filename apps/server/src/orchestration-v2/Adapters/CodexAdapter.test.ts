@@ -4175,6 +4175,86 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // SCIENT-FORK:START — Codex failing to reach ChatGPT for the workspace lookup says what to check.
+  it.effect.each([
+    {
+      name: "terminal-only",
+      nativeMessage: "workspace routing discovery failed",
+      expectedClass: "provider_error" as const,
+    },
+    {
+      name: "after-transport-notice",
+      nativeMessage: "workspace routing discovery failed",
+      notice: { responseStreamConnectionFailed: { httpStatusCode: null } },
+      expectedClass: "transport_error" as const,
+    },
+    {
+      name: "timed-out-after-retry",
+      nativeMessage: "workspace routing discovery timed out",
+      retry: { responseStreamConnectionFailed: { httpStatusCode: null } },
+      expectedClass: "transport_error" as const,
+    },
+  ])("explains a Codex workspace routing lookup failure ($name)", (testCase) =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: `workspace-routing-${testCase.name}`,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (testCase.retry !== undefined) {
+                yield* controller.emitError({
+                  threadId,
+                  turnId,
+                  willRetry: true,
+                  message: "Reconnecting... 1/5",
+                  additionalDetails: testCase.nativeMessage,
+                  codexErrorInfo: testCase.retry,
+                });
+              }
+              if (testCase.notice !== undefined) {
+                yield* controller.emitError({
+                  threadId,
+                  turnId,
+                  willRetry: false,
+                  message: testCase.nativeMessage,
+                  codexErrorInfo: testCase.notice,
+                });
+              }
+              yield* controller.completeTurn({
+                threadId,
+                turnId,
+                status: "failed",
+                error: { message: testCase.nativeMessage, codexErrorInfo: "other" },
+              });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "account/rateLimits/read"
+              ? Effect.fail(codexRpcError(method, -32600, "Not signed in."))
+              : fallback(),
+        },
+      });
+      const { terminal } = yield* thread.turn("Continue.");
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, testCase.expectedClass);
+      assert.equal(terminal.failure.code, "other");
+      assert.equal(
+        terminal.failure.message,
+        "Codex couldn't reach ChatGPT to look up your workspace. Check your internet connection, VPN or proxy, then retry.",
+      );
+      if (testCase.retry === undefined) return;
+      const retryItem = harness
+        .eventsOf("turn_item.updated")
+        .find((event) => event.turnItem.type === "error" && event.turnItem.retry !== undefined);
+      assert.isDefined(retryItem);
+      if (retryItem?.turnItem.type !== "error") return;
+      assert.equal(retryItem.turnItem.failure.class, "transport_error");
+      assert.equal(retryItem.turnItem.failure.code, "responseStreamConnectionFailed");
+      assert.include(retryItem.turnItem.failure.message, "couldn't reach ChatGPT");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+  // SCIENT-FORK:END
+
   // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
   it.effect.each(["first-request-reset", "newer-reset-during-read", "late-reset"] as const)(
     "resolves usage-limit resetAt from rate-limit snapshots (%s)",
