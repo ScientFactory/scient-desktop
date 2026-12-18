@@ -733,12 +733,14 @@ upstream adds later, are sent as recorded.
 features the way T3's `FeatureUsage` records T3's:
 
 - **People:** Scient WebSocket requests (Compute, data tables, Run File, Accounts and papers,
-  extensions, skills, custom models, PDF export) join T3's `feature.used` table, credited to the
+  extensions, skills, custom models, PDF export, podcasts, transcription words) join T3's
+  `feature.used` table, credited to the
   connecting surface. Scient's HTTP actions (Overleaf, Sources, LaTeX SyncTeX and toolchain,
   images, thread queue, conversation import/export, Word export) record `feature.used` with
   `outcome` (`ok` or `error`) and `durationMs` through one router middleware keyed on the path.
 - **Agents:** Scient's working tools (`SCIENT_ACTION_TOOLS`: compute, notebooks, LaTeX, PDF,
-  export, Overleaf, papers, sources, accounts, projects, skills) record `mcp.tool.invoked` on
+  export, Overleaf, papers, sources, accounts, podcasts, transcription, projects, skills) record
+  `mcp.tool.invoked` on
   success too. Read, list and status tools stay failure-only, as in T3, except
   explicit WhatsApp reads, which count successful calls to measure adoption. Background
   WhatsApp sync and successful status polls are excluded.
@@ -1495,6 +1497,13 @@ so the share of jobs FFmpeg stopped could not be seen. Since Scient downloads it
 (#1484), each download sends `feature.used` `media_tools.install` with its `outcome`,
 `durationMs` and, when it fails, the step (`failureClass`: `download`, `verify`, `setup`,
 `timeout`). No file, path, language, word or transcript text is sent.
+
+Podcasts had no signal at all. A person's podcast request now records `feature.used`
+`podcast.generate` (variant: the narrator's provider, or `staged` when publishing audio already
+made), `podcast.publish` (`desktop`, a recording made on this computer) or `podcast.cancel`;
+status checks and upload chunks are not features. Changes to transcription words record
+`transcription.words` (`add`, `remove`, `accept`), never the word. The agent's podcast and
+transcription start and cancel tools count every call.
 
 ### WhatsApp
 

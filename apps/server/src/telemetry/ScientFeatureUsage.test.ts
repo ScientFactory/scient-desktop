@@ -70,6 +70,36 @@ describe("Scient feature usage", () => {
     expect(featureUsage(WS_METHODS.accountsSnapshot, {})).toBe(undefined);
   });
 
+  it("records podcast and transcription actions, never their status reads or chunks", () => {
+    expect(
+      featureUsage(WS_METHODS.projectsPodcastJob, {
+        action: "start",
+        narrator: { provider: "phonon", engineId: "private" },
+      }),
+    ).toEqual({ feature: "podcast.generate", variant: "phonon" });
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "start" })).toEqual({
+      feature: "podcast.generate",
+      variant: "staged",
+    });
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "publish-upload" })).toEqual({
+      feature: "podcast.publish",
+      variant: "desktop",
+    });
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "cancel" })).toEqual({
+      feature: "podcast.cancel",
+    });
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "status" })).toBe(undefined);
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "upload-local" })).toBe(undefined);
+    expect(
+      featureUsage(WS_METHODS.voiceManageWords, {
+        action: "words-add",
+        level: "project",
+        word: { text: "private" },
+      }),
+    ).toEqual({ feature: "transcription.words", variant: "add" });
+    expect(featureUsage(WS_METHODS.voiceManageWords, { action: "words-list" })).toBe(undefined);
+  });
+
   it("records an HTTP action with its outcome, and never fails the request", async () => {
     const recorded: Array<readonly [string, Readonly<Record<string, unknown>> | undefined]> = [];
     const analytics = Layer.succeed(AnalyticsService, {
