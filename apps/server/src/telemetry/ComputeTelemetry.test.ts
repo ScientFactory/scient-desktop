@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { makeComputeSessionAnalytics } from "./ComputeSessionAnalytics.ts";
@@ -53,6 +54,12 @@ function recorder() {
 const PRIVATE = /private|patient|\/|\\|@/iu;
 const values = (events: ReadonlyArray<{ properties: Readonly<Record<string, unknown>> }>) =>
   events.flatMap((event) => Object.values(event.properties).map(String));
+
+/** A failure with no message of its own: only its mark may decide the owner. */
+class NotebookSetupError extends Schema.TaggedError<NotebookSetupError>()(
+  "NotebookSetupError",
+  {},
+) {}
 
 describe("compute session analytics", () => {
   const session = {
@@ -354,7 +361,7 @@ describe("notebook run analytics", () => {
       yield* observeNotebookRun(
         observe,
         dimensions,
-        Effect.fail(markNotebookRunError(new Error("private"), "setup-failed")),
+        Effect.fail(markNotebookRunError(new NotebookSetupError(), "setup-failed")),
         () => undefined,
       ).pipe(Effect.ignore);
       yield* observeNotebookRun(
