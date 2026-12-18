@@ -46,6 +46,22 @@ it.effect("keeps the owner's brief and replaces only Scient's section", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("keeps an edit made while the write was being allowed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const notes = yield* makeTalkChatNotes;
+    const file = path.join(root, "chats", DM + ".md");
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fs.writeFileString(file, "# Dana\n");
+    const edit = fs.writeFileString(file, "# Dana\n\nEdited meanwhile.\n").pipe(Effect.as(true));
+    yield* notes.writeAbout(root, DM, "Dana", "- Something.", 0, edit.pipe(Effect.orDie));
+    expect(yield* fs.readFileString(file)).toBe("# Dana\n\nEdited meanwhile.\n");
+    expect(yield* fs.readDirectory(path.dirname(file))).toEqual([DM + ".md"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("starts a new file with the chat's name and never follows a link", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

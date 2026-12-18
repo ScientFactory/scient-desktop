@@ -311,20 +311,25 @@ With Chat memory on, the first request Scient takes in a direct chat or group
 queues a one-time read of that chat. Each read is one record in `reads` (in
 `talk.json`), from the request that queues it until the read is over, with the
 account and home project it belongs to. After the tick checks replies,
-`advanceReads` moves each record one step:
+`advanceReads` moves each record one step. While WhatsApp is offline or not
+linked, the tick still stops and collects reads but starts none.
 
 - **Not wanted** (messaging paused, @scient anywhere or Chat memory off, another
   account or home project, or more than six hours since its first start
   attempt): find its run, by the stored run ID or by the read's keys
-  (`threads.sentRun`), and ask it to stop. `threads.cancel` follows restart
-  continuations and confirms only a run that has ended. The record stays until
-  the run has ended, no run turns out to exist, or a day has passed; a lookup
-  that can't be answered yet keeps it.
+  (`threads.sentRun`), and ask it to stop. The record is marked `stopping`
+  and stays that way, so undoing the change later never lets its answer be
+  written. `threads.cancel` follows restart continuations and confirms only a
+  run that has ended. The record stays until the run has ended, no run turns
+  out to exist, or a day has passed; a lookup that can't be answered yet keeps
+  it.
 - **Started:** collect the answer. A finished answer replaces only the marked
   "About this chat" section of the notes, refusing the write if the file
-  changed meanwhile. Just before the rename, the bridge checks again that the
-  read is still wanted. The temporary file sits next to the notes file; it is
-  created exclusively and removed whatever happens after.
+  changed meanwhile. The bridge checks again that the read is still wanted,
+  then the file is compared and renamed with nothing in between; without a
+  lock every editor honours, a change in that instant is the one edit it can
+  miss. The temporary file sits next to the notes file; it is created
+  exclusively, written through that handle and removed whatever happens after.
 - **Waiting:** start it, one start per tick: a new thread in the same project,
   titled "About …", with the peer's settings. For a direct chat,
   `transport.groupsOf` lists the groups the person wrote in (`messages list
@@ -332,7 +337,10 @@ account and home project it belongs to. After the tick checks replies,
   and no actions. The attempt is saved first, with its first start time. The
   thread and its message are keyed, so a failed start, or notes that can't be
   read (anything but a missing file), repeats as the same read on later ticks.
-  After three failures the bridge only looks for a run that started anyway.
+  After three failures the bridge only looks for a run that started anyway;
+  that lookup doesn't take the tick's one start. If a retry finds the section
+  already written, an earlier attempt may have started a run after all, so the
+  record is marked `stopping` instead of dropped.
 
 A record that was tried adds its chat to `aboutChats` when it ends, so each
 chat gets one read per home project. Settings changes never drop records; the

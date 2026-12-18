@@ -102,25 +102,29 @@ export const makeTalkChatNotes = Effect.gen(function* () {
           "\n";
     // Next to the file, so the rename stays on one disk and leaves no folder behind.
     const temp = path.join(directory, `.about-${chat}-${(yield* Random.nextInt).toString(36)}.tmp`);
-    // Created exclusively, without interruption, and removed whatever happens after: never a
-    // file this call didn't create, never one left behind.
-    const created = fs
-      .writeFileString(temp, "", { mode: 0o600, flag: "wx" })
-      .pipe(
-        Effect.tapError((error) =>
-          error.reason._tag === "AlreadyExists"
-            ? Effect.void
-            : fs.remove(temp, { force: true }).pipe(Effect.ignore),
-        ),
-      );
+    // Created exclusively and filled through the same handle, without interruption, then
+    // removed whatever happens after: never a file this call didn't create, never one left behind.
+    const created = Effect.scoped(
+      fs
+        .open(temp, { flag: "wx", mode: 0o600 })
+        .pipe(Effect.flatMap((handle) => handle.writeAll(new TextEncoder().encode(next)))),
+    ).pipe(
+      Effect.tapError((error) =>
+        error.reason._tag === "AlreadyExists"
+          ? Effect.void
+          : fs.remove(temp, { force: true }).pipe(Effect.ignore),
+      ),
+    );
     yield* Effect.acquireUseRelease(
       created,
       () =>
         Effect.gen(function* () {
-          yield* fs.writeFileString(temp, next, { mode: 0o600 });
-          // Another writer may have changed the file meanwhile: never overwrite their edit.
+          if (!(yield* allowed)) return;
+          // Another writer may have changed the file meanwhile: never overwrite their edit. The
+          // check and the rename follow each other directly; without a lock every editor honours,
+          // that is as close as replacing a file can come.
           const now = (yield* fs.exists(file)) ? yield* readFile(file) : "";
-          if (now === old && (yield* allowed)) yield* fs.rename(temp, file);
+          if (now === old) yield* fs.rename(temp, file);
         }),
       () => fs.remove(temp, { force: true }).pipe(Effect.ignore),
     );

@@ -100,6 +100,8 @@ const fixture = Effect.gen(function* () {
     offline: false,
     disconnected: false,
     statusFailed: false,
+    restricted: false,
+    saves: 0,
     more: false,
     fail: false,
     uncertainPart: "",
@@ -489,11 +491,13 @@ const fixture = Effect.gen(function* () {
       status: Effect.sync(() => {
         if (data.statusFailed) throw new Error("transport unavailable");
         return {
-          state: {
-            _tag: "Linked" as const,
-            connection: data.disconnected ? ("offline" as const) : ("connected" as const),
-            account: "+123",
-          },
+          state: data.restricted
+            ? ({ _tag: "Restricted" } as const)
+            : ({
+                _tag: "Linked",
+                connection: data.disconnected ? "offline" : "connected",
+                account: "+123",
+              } as const),
           deviceName: "test",
           platformSupported: true,
         };
@@ -510,6 +514,7 @@ const fixture = Effect.gen(function* () {
             (data.failWrite === "attempt" && !!value?.reads?.some((r) => r.tries))
           )
             return yield* new WhatsAppError({ message: "write failed" });
+          data.saves++;
           data.saved = value;
           const invitationState = value?.jobs[0]?.invitations?.[0]?.outcome;
           if (typeof invitationState === "string") {
@@ -3546,12 +3551,107 @@ it.effect("keeps asking a chat read to stop until it has ended, never writing it
     yield* bridge.tick;
     expect(f.data.stops).toBe(1);
     expect(f.data.saved?.reads).toHaveLength(1);
+    // Asking again saves nothing new.
+    const saves = f.data.saves;
     yield* bridge.tick;
     expect(f.data.stops).toBe(2);
+    expect(f.data.saves).toBe(saves);
+    // Turning it back on doesn't bring the read back: it is still only stopped.
+    yield* reenable(f, bridge);
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(3);
+    expect(f.data.aboutWrites).toEqual([]);
     f.data.cancels = true;
     yield* bridge.tick;
     expect(f.data.saved?.reads).toEqual([]);
     expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("stops a read whose start went through before the chat's notes gained an About", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    f.data.failReads = 1;
+    f.data.failReadsAfter = true;
+    const bridge = yield* f.build();
+    f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
+    yield* bridge.tick;
+    expect(f.data.saved?.reads?.[0]?.runId).toBeUndefined();
+    f.data.notes.set(dm, "## About this chat\n\nWritten by the owner.");
+    yield* bridge.tick;
+    expect(f.data.saved?.reads).toMatchObject([{ chat: dm, stopping: true }]);
+    f.data.ready = true;
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(1);
+    expect(f.data.saved?.reads).toEqual([]);
+    expect(f.data.aboutWrites).toEqual([]);
+    expect(briefsOf(f)).toHaveLength(1);
+  }),
+);
+
+it.effect("stops reads while WhatsApp is offline and starts none until it is back", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    const bridge = yield* f.build();
+    const start = yield* Clock.currentTimeMillis;
+    f.add("@scient first?", { chat: dm, id: "a1", at: start });
+    f.add("@scient second?", { chat: "15555550199@s.whatsapp.net", id: "b1", at: start });
+    yield* bridge.tick;
+    expect(briefsOf(f)).toHaveLength(1);
+    f.data.disconnected = true;
+    yield* bridge.tick;
+    expect(briefsOf(f)).toHaveLength(1);
+    f.data.disconnected = false;
+    yield* bridge.tick;
+    expect(briefsOf(f)).toHaveLength(2);
+    // Off and offline for hours: the runs are still asked to stop.
+    f.data.disconnected = true;
+    yield* TestClock.adjust("7 hours");
+    f.data.ready = true;
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(2);
+    expect(f.data.saved?.reads).toEqual([]);
+    expect(f.data.aboutWrites).toEqual([]);
+  }),
+);
+
+it.effect("stops reads while WhatsApp restricts the account", () =>
+  Effect.gen(function* () {
+    const { f, bridge } = yield* startedRead;
+    f.data.restricted = true;
+    yield* TestClock.adjust("7 hours");
+    yield* bridge.tick;
+    expect(f.data.stops).toBe(1);
+    expect(f.data.saved?.reads).toEqual([]);
+  }),
+);
+
+it.effect("starts other chats' reads while one read's start can't be confirmed", () =>
+  Effect.gen(function* () {
+    const f = yield* setupMemory;
+    f.data.chatNotes = true;
+    f.data.ready = false;
+    f.data.failReads = 3;
+    f.data.failReadsAfter = true;
+    f.data.sentRunFails = true;
+    const bridge = yield* f.build();
+    const start = yield* Clock.currentTimeMillis;
+    const other = "15555550199@s.whatsapp.net";
+    f.add("@scient first?", { chat: dm, id: "a1", at: start });
+    f.add("@scient second?", { chat: other, id: "b1", at: start });
+    yield* bridge.tick;
+    yield* bridge.tick;
+    yield* bridge.tick;
+    expect(f.data.saved?.reads).toMatchObject([{ chat: dm, tries: 3 }, { chat: other }]);
+    yield* bridge.tick;
+    expect(f.data.saved?.reads).toMatchObject([
+      { chat: dm, tries: 3 },
+      { chat: other, runId: expect.any(String) },
+    ]);
   }),
 );
 

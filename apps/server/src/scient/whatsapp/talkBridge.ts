@@ -83,6 +83,9 @@ const ChatRead = Schema.Struct({
   // The read's thread and run, once known.
   thread: Schema.optionalKey(Destination),
   runId: Schema.optionalKey(RunId),
+  // Set once the read is no longer wanted. It is only stopped from then on, never written,
+  // even if what ended it is undone.
+  stopping: Schema.optionalKey(Schema.Boolean),
 });
 type ChatRead = typeof ChatRead.Type;
 const Receipt = Schema.Struct({
@@ -1370,6 +1373,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   });
 
   const wantedRead = (read: ChatRead, now: number) =>
+    !read.stopping &&
     !!state &&
     !paused &&
     state.anywhere === true &&
@@ -1407,7 +1411,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   const startRead = Effect.fn("WhatsApp.startRead")(function* (read: ChatRead, now: number) {
     const notes = options.chatNotes;
     if (!state || !notes) return read;
-    if ((read.tries ?? 0) >= 3) return yield* recoverRead(read);
     const route = peersFor(state).find((p) => p.chat === read.chat);
     const binding =
       route && route.projectId === read.projectId && !route.worktree
@@ -1443,7 +1446,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       );
       return { thread, runId };
     }).pipe(Effect.orElseSucceed(() => undefined));
-    if (started === "known") return undefined;
+    // An earlier attempt may have started a run after all: stop it rather than replace the notes.
+    if (started === "known")
+      return read.at === undefined ? undefined : { ...attempt, stopping: true };
     if (started) return { ...attempt, ...started };
     // Failed: try the same keyed read again on a later tick, then only look for its run.
     return attempt.tries < 3 ? attempt : yield* recoverRead(attempt);
@@ -1475,8 +1480,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   });
 
   // Moves each chat's read one step: stop it when it's no longer wanted, collect it when it's
-  // done, or start it, one start per tick. A record stays until its read is over.
-  const advanceReads = Effect.fn("WhatsApp.advanceReads")(function* () {
+  // done, look for the run of one whose start can't be confirmed, or start it. Only starts need
+  // WhatsApp connected, and only one starts per tick. A record stays until its read is over.
+  const advanceReads = Effect.fn("WhatsApp.advanceReads")(function* (online: boolean) {
     let startedOne = false;
     for (const read of state?.reads ?? []) {
       if (!state || paused || writeFailed) return;
@@ -1484,10 +1490,16 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       let next: ChatRead | undefined = read;
       if (!wantedRead(read, now)) {
         const ended = yield* endRead(read, now);
-        next = ended.done ? undefined : { ...read, ...ended.found };
+        next = ended.done
+          ? undefined
+          : read.stopping && (!ended.found || read.runId === ended.found.runId)
+            ? read
+            : { ...read, ...ended.found, stopping: true };
       } else if (read.thread && read.runId) {
         next = yield* collectRead(read, { thread: read.thread, runId: read.runId }, now);
-      } else if (!startedOne) {
+      } else if ((read.tries ?? 0) >= 3) {
+        next = yield* recoverRead(read);
+      } else if (online && !startedOne) {
         startedOne = true;
         next = yield* startRead(read, now);
       }
@@ -2787,11 +2799,18 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         yield* clear;
         return;
       }
+      // Reads that are no longer wanted are stopped even while WhatsApp is away.
+      const offlineReads = state.reads?.length
+        ? advanceReads(false).pipe(Effect.ignore)
+        : Effect.void;
       if (link._tag !== "Linked") {
         disarm();
-        return;
+        return yield* offlineReads;
       }
-      if (link.connection !== "connected") return yield* offline;
+      if (link.connection !== "connected") {
+        yield* offline;
+        return yield* offlineReads;
+      }
       const page = yield* transport
         .changes(
           state.checkpoint,
@@ -2920,7 +2939,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           ),
         );
       }
-      if (!writeFailed && state?.reads?.length) yield* advanceReads().pipe(Effect.ignore);
+      if (!writeFailed && state?.reads?.length) yield* advanceReads(true).pipe(Effect.ignore);
       if (writeFailed)
         warning = "Couldn’t save WhatsApp reply progress. Check the conversation in Scient.";
     }),
