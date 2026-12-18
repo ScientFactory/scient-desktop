@@ -492,8 +492,10 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
     installedArtifact: Option.isSome(managedStatus) ? managedStatus.value.activeArtifact : null,
     managedInstallationAllowed,
   });
+  // A selected release whose executable is gone keeps its own path: launching another
+  // release on disk would run it under the selected release's name.
   const effectiveBinaryPath = initialPolicy.useManagedPath
-    ? managedInstalled && Option.isSome(managedStatus)
+    ? (managedInstalled || managedSelected) && Option.isSome(managedStatus)
       ? managedStatus.value.launchPath
       : runtime.launchPath((artifact ?? inspection?.artifact)!)
     : input.configuredBinaryPath;
@@ -530,7 +532,9 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
         : latestSource === "system"
           ? `Scient is using the healthy ${providerName} runtime already installed on this computer.`
           : latestSource === "scient_managed"
-            ? `Scient is using an app-private, verified ${providerName} runtime.`
+            ? latestManagedInstalled
+              ? `Scient is using an app-private, verified ${providerName} runtime.`
+              : `Scient-managed ${providerName} ${latestManagedVersion ?? ""} needs repair: its executable is missing.`
             : hasCustomRuntime
               ? `Scient could not launch the custom ${providerName} runtime configured for this account. Update or clear the custom path in advanced provider settings.`
               : currentArtifact
@@ -541,7 +545,7 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
                   ? `No qualified ${providerName} release is available yet. You can use a configured executable.`
                   : `Scient does not have a qualified managed ${providerName} artifact for this computer.`;
     const executable = policy.useManagedPath
-      ? latestManagedInstalled && latest
+      ? (latestManagedInstalled || latestManagedSelected) && latest
         ? latest.launchPath
         : availableArtifact
           ? runtime.launchPath(availableArtifact)
@@ -571,6 +575,7 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
       catalog: yield* catalogService.freshness,
       operation: null,
       message,
+      ...(latestSource === "scient_managed" && !latestManagedInstalled ? { healthy: false } : {}),
       diagnostics: makeManagedProviderRuntimeDiagnostics({
         executable,
         source: latestSource,

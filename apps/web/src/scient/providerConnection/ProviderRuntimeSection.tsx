@@ -45,6 +45,7 @@ import { describeProviderRuntimeCatalog } from "./providerRuntimeCatalogFreshnes
 import {
   cancelRuntimeActionLabel,
   isActiveProviderRuntimeOperation,
+  isSelectedManagedRuntimeUnhealthy,
   isUserFacingRuntimeFailure,
   runtimeDownloadPercent,
   needsManagedRuntimeRecovery,
@@ -684,6 +685,7 @@ export function ProviderRuntimeSection(props: {
   const providerRuntimeError = needsManagedRuntimeRecovery(provider) ? provider.message : null;
   const statusMessage =
     (terminalOperation?.status === "failed" ? terminalOperation.message : null) ??
+    (isSelectedManagedRuntimeUnhealthy(runtime) ? runtime.message : null) ??
     providerRuntimeError ??
     (runtime.source === "missing" &&
     !(provider.driver === "pi" && runtime.actions.includes("install"))
@@ -691,6 +693,7 @@ export function ProviderRuntimeSection(props: {
       : null);
   const statusIcon =
     runtime.source === "missing" ||
+    isSelectedManagedRuntimeUnhealthy(runtime) ||
     isUserFacingRuntimeFailure(terminalOperation) ||
     providerRuntimeError ? (
       <TriangleAlertIcon className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden />
