@@ -39,7 +39,14 @@ import {
   SPEECH_MODELS,
   type SpeechModel,
 } from "./model.ts";
-import { listNativeSpeechGpuDevices, loadNativeSpeechModel } from "./native.ts";
+import { PYANNOTE_CLUSTER_THRESHOLD, SPEAKER_MODEL_FILES } from "./diarizer.ts";
+import {
+  listNativeSpeechGpuDevices,
+  loadNativeSpeakerFinder,
+  loadNativeSpeechModel,
+  type NativeSpeakerFinder,
+  type SpeakerEngine,
+} from "./native.ts";
 import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
 import { isSpeechPlatformSupported } from "./platform.ts";
@@ -149,6 +156,7 @@ const isSpeechError = Schema.is(
 );
 
 type LoadedModel = Awaited<ReturnType<typeof loadNativeSpeechModel>>;
+export type SpeakerFinder = NativeSpeakerFinder;
 type SpeechModels = { readonly models: ReadonlyArray<EnvironmentSpeechModel> };
 
 export type SpeechStream = {
@@ -181,6 +189,15 @@ export class SpeechService extends Context.Service<
       scoreFrames: LoadedModel["scoreFrames"];
       dispose: LoadedModel["dispose"];
     }>;
+    /**
+     * Downloads a speaker model on first use, reporting the share received, and loads it in its own
+     * worker process. Aborting `signal` stops the download or kills the worker.
+     */
+    readonly openSpeakerFinder: (
+      engine: SpeakerEngine,
+      signal: AbortSignal,
+      onDownload?: (fraction: number) => void,
+    ) => Promise<SpeakerFinder>;
     readonly waitingForWorker: Effect.Effect<boolean>;
     readonly withRecordingWindow: <A>(
       path: string,
@@ -1241,6 +1258,35 @@ const make = Effect.gen(function* () {
     });
 
   return SpeechService.of({
+    openSpeakerFinder: async (engine, signal, onDownload) => {
+      const request = AbortSignal.any([signal, lifetime.signal]);
+      const files = SPEAKER_MODEL_FILES[engine];
+      const total = files.reduce((sum, file) => sum + file.size, 0);
+      const paths: string[] = [];
+      let done = 0;
+      for (const file of files) {
+        paths.push(
+          await run(
+            store.download(file, {
+              onProgress: (downloaded) => onDownload?.((done + downloaded) / total),
+            }),
+            { signal: request },
+          ),
+        );
+        done += file.size;
+      }
+      return loadNativeSpeakerFinder(
+        engine,
+        paths[0]!,
+        request,
+        // Metal finds an hour's speakers in seconds. Vulkan on a Windows test PC was only 1.4x
+        // faster than its CPU and took 9 s to load, so other platforms stay on the CPU.
+        engine === "nemotron" && platform === "darwin" ? "auto" : "cpu",
+        engine === "pyannote"
+          ? { embeddingPath: paths[1]!, threshold: PYANNOTE_CLUSTER_THRESHOLD }
+          : undefined,
+      );
+    },
     openRecordingVad: async (signal) => {
       const request = AbortSignal.any([signal, lifetime.signal]);
       const path = await run(store.download(SILERO_VAD), { signal: request });

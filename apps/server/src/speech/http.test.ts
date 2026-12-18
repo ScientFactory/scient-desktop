@@ -128,6 +128,9 @@ const makeSpeechService = (overrides: Partial<SpeechService.SpeechService["Servi
       openRecordingVad: async () => {
         throw new Error("not used");
       },
+      openSpeakerFinder: async () => {
+        throw new Error("not used");
+      },
       waitingForWorker: Effect.succeed(false),
       withRecordingWindow: async () => {
         throw new Error("not used");

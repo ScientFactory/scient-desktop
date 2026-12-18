@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
 import type { TranscriptionResult } from "transcribe-cpp";
 import type { SpeechStreamText } from "@t3tools/contracts";
+import type { SpeakerTurn } from "../transcription/speakerAssignment.ts";
 import { createSpeechAudio } from "./audio.ts";
 
 // Inline the small child entry so the packaged CLI does not need a separate worker artifact.
@@ -149,8 +150,67 @@ const feed = async (pcm, final = false) => {
   }
   return await decode(final);
 };
+let diarizer;
+let diarizeStream;
+let pyannote;
+let heardChunks;
+const toTurns = (segments) => segments.map((segment) => ({
+  start: segment.t0Ms / 1000, end: segment.t1Ms / 1000, speaker: segment.speakerId,
+}));
 process.on("message", async (message) => {
   try {
+    if (message.kind === "load" && message.role === "pyannote") {
+      const sherpa = loadSherpaModule();
+      pyannote = new sherpa.OfflineSpeakerDiarization({
+        segmentation: { pyannote: { model: message.path }, numThreads: message.nThreads, debug: 0 },
+        embedding: { model: message.embeddingPath, numThreads: message.nThreads, debug: 0 },
+        clustering: { numClusters: -1, threshold: message.threshold },
+        minDurationOn: 0.2,
+        minDurationOff: 0.5,
+      });
+      if (pyannote.sampleRate !== 16000) throw new Error("Unsupported speaker model rate.");
+      process.send({ type: "t3-speech-reply", ok: true, backend: "cpu" });
+      return;
+    }
+    if (message.kind === "diarize-begin") {
+      if (pyannote) {
+        // Whole recording at once: the clustering needs every voice before it numbers them.
+        pyannote.setConfig({ clustering: { numClusters: message.speakers ?? -1,
+          threshold: pyannote.config.clustering.threshold } });
+        heardChunks = [];
+      } else {
+        await diarizeStream?.reset();
+        diarizer ??= model.createDiarizeSession(threads);
+        diarizeStream = await diarizer.stream({ family: message.family });
+      }
+      process.send({ type: "t3-speech-reply", ok: true });
+      return;
+    }
+    if (message.kind === "diarize-feed") {
+      if (pyannote) heardChunks.push(message.pcm);
+      else await diarizeStream.feed(message.pcm);
+      process.send({ type: "t3-speech-reply", ok: true });
+      return;
+    }
+    if (message.kind === "diarize-flush") {
+      let turns;
+      if (pyannote) {
+        const samples = new Float32Array(heardChunks.reduce((size, chunk) => size + chunk.length, 0));
+        let at = 0;
+        for (const chunk of heardChunks) {
+          samples.set(chunk, at);
+          at += chunk.length;
+        }
+        heardChunks = undefined;
+        turns = samples.length ? pyannote.process(samples) : [];
+      } else {
+        turns = toTurns((await diarizeStream.flush()).segments);
+        diarizeStream = undefined;
+      }
+      process.send({ type: "t3-speech-reply", ok: true, turns: turns.map(({ start, end, speaker }) =>
+        ({ start, end, speaker })) });
+      return;
+    }
     if (message.kind === "load") {
       speech = await loadSpeechModule(message.moduleUrl);
       const { TranscribeModel, getAvailableBackends } = speech;
@@ -165,6 +225,11 @@ process.on("message", async (message) => {
       threads = { nThreads: message.nThreads };
       if (message.role === "vad") {
         process.send({ type: "t3-speech-reply", ok: true, backend: model.backend });
+        return;
+      }
+      if (message.role === "diarize") {
+        process.send({ type: "t3-speech-reply", ok: true, backend: model.backend,
+          maxSpeakers: model.diarizeInfo.maxSpeakers });
         return;
       }
       // A smaller window finalizes sooner but costs several times the compute, which only a
@@ -280,7 +345,15 @@ type Reply = {
   readonly languages?: unknown;
   readonly revision?: number;
   readonly preview?: SpeechStreamText | null;
+  readonly maxSpeakers?: number;
+  readonly turns?: readonly SpeakerTurn[];
 };
+
+/** Which local model finds speakers: Nemotron on transcribe-cpp, or pyannote on sherpa-onnx. */
+export type SpeakerEngine = "nemotron" | "pyannote";
+
+/** Where to find the pyannote pipeline's second model and how it clusters voices. */
+type PyannoteOptions = { readonly embeddingPath: string; readonly threshold: number };
 
 // transcribe-cpp has an import-only export. Load its disk entry with require so
 // Node SEA can reach it, including its native dependencies.
@@ -304,6 +377,13 @@ const loaderEntry = `
           : process.platform === "darwin" ? "libtranscribe.dylib" : "libtranscribe.so");
     }
     return speech;
+  };
+  // sherpa-onnx-node finds its platform package beside it; Electron reads the native file from
+  // the unpacked ASAR copy by itself.
+  const loadSherpaModule = () => {
+    const packagePath = findPackageJSON("sherpa-onnx-node", baseUrl);
+    if (!packagePath) throw new Error("The speaker package is unavailable.");
+    return createRequire(packagePath)(join(dirname(packagePath), "sherpa-onnx.js"));
   };
 `;
 
@@ -407,38 +487,87 @@ export async function loadNativeSpeechModel(
   role: "asr" | "vad" = "asr",
   vadPath?: string,
 ) {
-  try {
-    return await loadNativeSpeechModelOnce(
-      path,
-      signal,
-      moduleUrl,
-      acceleration,
-      gracefulStop,
-      role,
-      vadPath,
+  const load = (placement: string) =>
+    startNativeWorker(path, signal, moduleUrl, placement, gracefulStop, role, vadPath).then(
+      asrModel,
     );
+  try {
+    return await load(acceleration);
   } catch (error) {
     if (acceleration !== "auto" || signal.aborted) throw error;
-    return await loadNativeSpeechModelOnce(
-      path,
-      signal,
-      moduleUrl,
-      "cpu",
-      gracefulStop,
-      role,
-      vadPath,
-    );
+    return await load("cpu");
   }
 }
 
-async function loadNativeSpeechModelOnce(
+/**
+ * Loads a speaker model in its own process: Nemotron on transcribe-cpp ("auto" retries on the
+ * CPU), or pyannote on sherpa-onnx. Audio goes in with `feedSpeakers` and turns come out of
+ * `flushSpeakers`.
+ */
+export async function loadNativeSpeakerFinder(
+  engine: SpeakerEngine,
+  path: string,
+  signal: AbortSignal,
+  acceleration: string,
+  pyannote?: PyannoteOptions,
+) {
+  const load = (placement: string) =>
+    startNativeWorker(
+      path,
+      signal,
+      undefined,
+      placement,
+      false,
+      engine === "nemotron" ? "diarize" : "pyannote",
+      undefined,
+      pyannote,
+    );
+  let worker: NativeWorker;
+  try {
+    worker = await load(acceleration);
+  } catch (error) {
+    if (acceleration !== "auto" || signal.aborted) throw error;
+    worker = await load("cpu");
+  }
+  const { loaded, send, dispose } = worker;
+  return {
+    maxSpeakers: loaded.maxSpeakers,
+    /** Starts a recording; `speakers` is a known count, which only pyannote takes. */
+    beginSpeakers: async (speakers?: number) => {
+      await send({
+        kind: "diarize-begin",
+        speakers,
+        family: { kind: "nemotron3_diar_diarize", preset: "very_high_latency" },
+      });
+    },
+    feedSpeakers: async (pcm: Float32Array) => {
+      await send({ kind: "diarize-feed", pcm });
+    },
+    /** Turns in seconds from the first sample fed, with the model's own speaker ids. */
+    flushSpeakers: async () => {
+      const { turns } = await send({ kind: "diarize-flush" });
+      if (!turns) throw new Error("Invalid speaker response.");
+      return turns;
+    },
+    dispose,
+  };
+}
+export type NativeSpeakerFinder = Awaited<ReturnType<typeof loadNativeSpeakerFinder>>;
+
+/** "diarize" is Nemotron on transcribe-cpp's DIARIZE role; "pyannote" loads sherpa-onnx. */
+type NativeSpeechRole = "asr" | "vad" | "diarize" | "pyannote";
+
+type NativeWorker = Awaited<ReturnType<typeof startNativeWorker>>;
+
+async function startNativeWorker(
   path: string,
   signal: AbortSignal,
   moduleUrl?: string,
   acceleration = "auto",
   gracefulStop = false,
-  role: "asr" | "vad" = "asr",
+  role: NativeSpeechRole = "asr",
   vadPath?: string,
+  pyannote?: PyannoteOptions,
 ) {
   signal.throwIfAborted();
   const child = NodeChildProcess.spawn(process.execPath, speechWorkerArgs("model"), {
@@ -537,15 +666,30 @@ async function loadNativeSpeechModelOnce(
       acceleration,
       role,
       vadPath,
+      ...pyannote,
       // The library default is a thread per core, and those threads spin while they wait on
       // each other, so a decode on a machine busy with agents slows down several times over.
-      // Half the cores avoids most of that at a modest cost when the machine is idle.
-      nThreads: Math.min(cores, Math.max(2, Math.floor(cores / 2))),
+      // Half the cores avoids most of that at a modest cost when the machine is idle. Speaker
+      // models gained nothing past 4 threads on a 4-core PC, and their output does not change.
+      nThreads:
+        role === "diarize" || role === "pyannote"
+          ? Math.min(4, cores)
+          : Math.min(cores, Math.max(2, Math.floor(cores / 2))),
     });
   } catch (error) {
     await dispose();
     throw error;
   }
+  return {
+    loaded,
+    send,
+    dispose,
+    inFlight: () => pending?.promise,
+    isStopped: () => stopped,
+  };
+}
+
+function asrModel({ loaded, send, dispose, inFlight: running, isStopped }: NativeWorker) {
   return {
     backend: loaded.backend ?? "unknown",
     languages: Array.isArray(loaded.languages)
@@ -577,7 +721,7 @@ async function loadNativeSpeechModelOnce(
       return reply.text;
     },
     reset: async () => {
-      const inFlight = pending?.promise;
+      const inFlight = running();
       if (inFlight) {
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -627,7 +771,7 @@ async function loadNativeSpeechModelOnce(
       if (!result) throw new Error("Invalid speech process response.");
       return result;
     },
-    isStopped: () => stopped,
+    isStopped,
     dispose,
   };
 }

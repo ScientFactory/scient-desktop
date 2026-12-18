@@ -80,6 +80,7 @@ const layer = (transcribe: SpeechService.SpeechService["Service"]["transcribe"])
     Layer.mock(SpeechService.SpeechService)({
       transcribe,
       openRecordingVad: () => Promise.reject(new Error("unused")),
+      openSpeakerFinder: () => Promise.reject(new Error("unused")),
       withRecordingWindow: () => Promise.reject(new Error("unused")),
     }),
     Layer.mock(TranscriptionJobs.TranscriptionJobs)({
