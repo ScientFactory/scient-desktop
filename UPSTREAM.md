@@ -2981,6 +2981,22 @@ resets the parent's opens, list position and snooze wake, as T3's own fork does.
 decides every thread field for subagents, so an alignment that adds one fails typecheck until it
 is classified.
 
+## Thread shell
+
+T3 builds the thread shell in `apps/server/src/orchestration-v2/ProjectionStore.ts`:
+`threadShellFromProjection` from a projection and `shellFromState` from the shell query. Both must
+give the same shell. Scient keeps T3's builders and their helpers as T3 writes them, so take T3's
+changes there as they come. Each builder spreads `scientThreadShellFields`
+(`scient-fork/ScientThreadShell.ts`) last for room people, section, conversation import, fork
+lineage and the latest completed answer, and adds room guests' waiting messages to
+`pendingGuestMessageCount` at a marked line. A new Scient shell field goes in that module, which
+both builders call. The shell query computes the completed answer; `latestCompletedAnswerFromProjection`
+in `packages/shared/src/scientCompletedAnswer.ts` mirrors it in memory and holds the unread-answer
+rules the web and client runtime read. The direct-link fallback shell in `ChatView.logic.ts` keeps
+T3's inline code but orders provider history oldest first, as the server does. Tests:
+`ProjectionStore.scient.test.ts` (memory and database parity of Scient's fields) and
+`scientCompletedAnswer.test.ts`.
+
 ## Copied guest links
 
 Forks made before #914 copied their source's `guestShare`, so an invite to the source could open
