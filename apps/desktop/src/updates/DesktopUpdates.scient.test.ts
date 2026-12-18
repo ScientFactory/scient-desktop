@@ -1184,20 +1184,27 @@ describe("DesktopUpdates install at launch", () => {
     return recording;
   }
 
-  const runLaunch = Effect.fn("test.runLaunch")(function* () {
+  /** No shutdown is requested; `activationPending` says whether a file or link opened the app. */
+  const runLaunch = Effect.fn("test.runLaunch")(function* (
+    activationPending: Effect.Effect<boolean> = Effect.succeed(false),
+  ) {
     const updates = yield* DesktopUpdates.DesktopUpdates;
     yield* updates.configure;
     let attempts = 0;
     const fiber = yield* updates
-      .installReadyUpdateAtLaunch(
-        Effect.sync(() => {
+      .installReadyUpdateAtLaunch({
+        onAttempt: Effect.sync(() => {
           attempts += 1;
         }),
-        Effect.never,
-      )
+        shutdown: { awaitRequest: Effect.never, isRequested: Effect.succeed(false) },
+        activationPending,
+      })
       .pipe(Effect.forkChild);
     yield* TestClock.adjust("2 seconds");
-    return { result: yield* Fiber.join(fiber), attempts };
+    const result = yield* Fiber.join(fiber);
+    // A skip is journaled in the background.
+    yield* flushCallbacks;
+    return { result, attempts };
   });
 
   it.effect("installs an update an earlier run downloaded, before the app starts", () => {
@@ -1299,6 +1306,77 @@ describe("DesktopUpdates install at launch", () => {
     },
   );
 
+  it.effect("leaves the update when a file or link opened the app, without checking", () => {
+    const { harness, outcomes, layer } = launch();
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { result, attempts } = yield* runLaunch(Effect.succeed(true));
+        assert.equal(result, "skipped");
+        assert.equal(attempts, 0);
+        assert.equal(harness.checkCount(), 0);
+        assert.deepEqual(
+          outcomes("install").map(({ skipReason }) => skipReason),
+          ["pending-open"],
+        );
+        // Not counted as a launch attempt: the next plain launch may still install it.
+        assert.isUndefined(JSON.parse(harness.readyRecord() ?? "{}").launchAttempted);
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a file or link that arrives while the update prepares postpones the handoff", () => {
+    const preparing = gate();
+    let opened = false;
+    const { harness, outcomes, layer } = launch({
+      platform: "darwin",
+      prepareUpdate: () => preparing.wait.pipe(Effect.asVoid),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const fiber = yield* updates
+          .installReadyUpdateAtLaunch({
+            onAttempt: Effect.void,
+            shutdown: { awaitRequest: Effect.never, isRequested: Effect.succeed(false) },
+            activationPending: Effect.sync(() => opened),
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("2 seconds");
+        assert.equal((yield* updates.getState).status, "preparing");
+        opened = true;
+        preparing.open();
+        yield* TestClock.adjust("1 second");
+        assert.equal(yield* Fiber.join(fiber), "skipped");
+        assert.equal(harness.quitAndInstalls(), 0);
+        assert.isFalse(yield* updates.isActionActive);
+        assert.deepEqual(
+          outcomes("install").map(({ outcome, skipReason }) => skipReason ?? outcome),
+          ["pending-open"],
+        );
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect("startup never waits on the facts journal to record a skip", () => {
+    const journal = gate();
+    const { harness, outcomes, layer } = launch({}, () => journal.wait.pipe(Effect.asVoid));
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* (yield* DesktopAppSettings.DesktopAppSettings).setAutomaticUpdates(false);
+        const { result } = yield* runLaunch();
+        assert.equal(result, "skipped");
+        assert.equal(harness.checkCount(), 0);
+        journal.open();
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(
+          outcomes("install").map(({ skipReason }) => skipReason),
+          ["automatic-off"],
+        );
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
   /** A gate the test opens; effects waiting on it resume in order. */
   function gate() {
     let open: (fail?: boolean) => void = () => {};
@@ -1314,7 +1392,14 @@ describe("DesktopUpdates install at launch", () => {
     yield* updates.configure;
     const shutdown = yield* Deferred.make<void>();
     const fiber = yield* updates
-      .installReadyUpdateAtLaunch(Effect.void, Deferred.await(shutdown))
+      .installReadyUpdateAtLaunch({
+        onAttempt: Effect.void,
+        shutdown: {
+          awaitRequest: Deferred.await(shutdown),
+          isRequested: Deferred.isDone(shutdown),
+        },
+        activationPending: Effect.succeed(false),
+      })
       .pipe(Effect.forkChild);
     return { fiber, requestShutdown: Deferred.succeed(shutdown, undefined) };
   });
@@ -1381,7 +1466,7 @@ describe("DesktopUpdates install at launch", () => {
     },
   );
 
-  it.effect("a Quit or signal the lifecycle ignores leaves the handoff to reopen Scient", () => {
+  it.effect("without a shutdown request, the handoff leaves the installer to reopen Scient", () => {
     const blocked = gate();
     const { harness, layer } = launch({ platform: "darwin" }, (name, properties) =>
       name === "app.update.outcome" && properties.outcome === "handoff-attempted"
@@ -1393,7 +1478,7 @@ describe("DesktopUpdates install at launch", () => {
         const state = yield* DesktopState.DesktopState;
         const { fiber } = yield* startLaunch;
         yield* TestClock.adjust("2 seconds");
-        // The install marks the app quitting; a signal now finds it so and requests nothing.
+        // The install marks the app quitting; nothing requested a shutdown.
         assert.isTrue(yield* Ref.get(state.quitting));
         blocked.open();
         assert.equal(yield* Fiber.join(fiber), "handed-off");

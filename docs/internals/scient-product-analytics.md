@@ -1092,9 +1092,11 @@ for the idle check, with `installMode` `quit` or `launch` and `skipReason`: `aut
 gone, or the launch could not record its attempt), `unsaved`, `check-failed` (failed, or no
 answer within 10 seconds; the check itself still records its own outcome when it ends),
 `launch-tried` (a launch install of this version already began once), `not-ready` (the cached
-archive or macOS preparation was not ready in time, or the feed stopped offering it) or
-`newer-offer`. A Quit during a launch install records nothing for it. A skipped outcome is not
-an install attempt and has no later `apply`.
+archive or macOS preparation was not ready in time, or the feed stopped offering it),
+`newer-offer` or `pending-open` (Scient was opened with a file or link that waits for the app,
+which the restart would lose). A Quit or signal during a launch install records nothing for it.
+A launch skip is written to the facts journal in the background, so startup never waits on it.
+A skipped outcome is not an install attempt and has no later `apply`.
 `failureClass` (failed only) comes from electron-updater's codes, HTTP statuses and Node/Chromium
 network errors: `network`, `timeout`, `certificate`, `http_4xx`, `http_5xx`, `feed` (the feed lacks
 a channel file, release or asset), `checksum`, `signature`, `disk_full`, `permission`,

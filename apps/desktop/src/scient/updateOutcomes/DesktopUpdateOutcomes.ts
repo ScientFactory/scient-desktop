@@ -50,7 +50,9 @@ export type InstallSkipReason =
   /** The downloaded archive was not ready in time, or the feed no longer offers it. */
   | "not-ready"
   /** The feed now offers a newer release, which downloads first. */
-  | "newer-offer";
+  | "newer-offer"
+  /** Scient was opened with a file or link that waits for the app; a restart would lose it. */
+  | "pending-open";
 export type UpdatePackageKind = "zip" | "nsis" | "appimage" | "deb";
 export type UpdateSourceKind = "github" | "scient_mirror" | "administrator";
 

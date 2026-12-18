@@ -213,6 +213,8 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
         awaitRequest: Effect.void,
         request: Effect.void,
         markComplete: Effect.void,
+        // SCIENT-FORK: startup goes on after the install at launch.
+        isRequested: Effect.succeed(false),
       }),
       Layer.mock(DesktopRendererHistory.DesktopRendererHistory, { shutdown: Effect.void }),
       // SCIENT-FORK:START — the keep-awake IPC handler needs its service.

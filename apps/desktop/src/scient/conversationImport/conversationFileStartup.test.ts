@@ -51,6 +51,18 @@ describe("file-only startup boundary", () => {
     cancel();
     expect(await startup).toBe(true);
   });
+  it("a file accepted at a cold launch holds off the install at launch", async () => {
+    const { app } = await import("electron");
+    const module = await import("./openedConversationFiles.ts");
+    const activation = await import("../automaticUpdates/launchActivation.ts");
+    expect(activation.hasExternalActivation()).toBe(false);
+    module.captureConversationFileOpens();
+    app.emit("open-file", { preventDefault() {} }, "/tmp/accepted.scic");
+    mocks.review.mockResolvedValue({ dev: "1", ino: "2", size: "3", mtimeNs: "4" });
+    expect(await module.prepareConversationFileOpening()).toBe(true);
+    // Queued in memory for the renderer, which a restart would lose.
+    expect(activation.hasExternalActivation()).toBe(true);
+  });
   it("rechecks handed-off file identity without a duplicate review", async () => {
     const directory = await NodeFSP.mkdtemp(
       NodePath.join(NodeOS.tmpdir(), "scient-approved-handoff-"),

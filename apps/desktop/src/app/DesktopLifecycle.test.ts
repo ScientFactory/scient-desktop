@@ -209,6 +209,8 @@ describe("DesktopLifecycle", () => {
         markComplete: Deferred.succeed(allowShutdown, undefined).pipe(Effect.asVoid),
         awaitComplete: Deferred.await(allowShutdown),
         isComplete: Deferred.isDone(allowShutdown),
+        // SCIENT-FORK: startup reads whether shutdown was requested.
+        isRequested: Deferred.isDone(shutdownRequested),
       });
 
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
