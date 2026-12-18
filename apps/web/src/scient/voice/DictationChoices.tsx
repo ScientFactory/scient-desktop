@@ -124,18 +124,16 @@ export function DictationChoices({
     if (local && localPrepared) {
       if (pending) return;
       onPendingChange(true);
+      // The catalog reports a failure and reads the environment's model again afterwards.
       void andFinally(
-        async () => {
-          try {
+        () =>
+          catalog.run(gt`Could not select the model`, async () => {
             await runEnvironmentSpeech(selectEnvironmentSpeechModel(localPrepared, local.id));
             chooseAudioDestination({
               kind: "environment",
               environmentId: localPrepared.environmentId,
             });
-          } catch {
-            toastManager.add({ type: "error", title: gt`Could not select the model` });
-          }
-        },
+          }),
         () => onPendingChange(false),
       );
       return;
