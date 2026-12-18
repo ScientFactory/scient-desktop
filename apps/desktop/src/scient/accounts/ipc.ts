@@ -147,7 +147,7 @@ const Sites = Schema.Struct({
 const Capture = Schema.Struct({
   url: Schema.String.check(Schema.isMaxLength(2048)),
   path: Schema.String.check(Schema.isMaxLength(2048)),
-  step: Schema.Literals(["password", "username", "huji-id", "huji-confirmed"]),
+  step: Schema.Literals(["password", "username", "huji-id", "huji-confirmed", "huji-page"]),
   username: Value,
   password: Value,
   newPassword: Schema.optional(Value),
@@ -1283,20 +1283,30 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   if (origin === null || decoded.value.url !== origin) return;
   const { step, username, password, path, newPassword, hujiId } = decoded.value;
   // An ID typed beside an email on HUJI's texted-code tab: for the HUJI login, never a password
-  // or a later step's name, and only once HUJI matched the two and asks for its code.
+  // or a later step's name. It is kept only when the very next HUJI page in this tab asks for the
+  // code HUJI texted, which it does only when the two match. Any other submission or page, or
+  // closing the tab, drops it.
   const hujiKey = `${tabId}\u0000${origin}`;
   const now = yield* Clock.currentTimeMillis;
-  if (step === "huji-id") {
+  if (step === "huji-id" || step === "huji-confirmed" || step === "huji-page") {
     for (const [stale, { at }] of hujiIdsSent)
-      if (now - at >= USERNAME_STEP_MS) hujiIdsSent.delete(stale);
-    if (hujiId && username && origin === "https://idp.cc.huji.ac.il")
-      hujiIdsSent.set(hujiKey, { hujiId, email: username, at: now });
-    return;
-  }
-  if (step === "huji-confirmed") {
+      if (now - at >= HUJI_CONFIRM_MS) hujiIdsSent.delete(stale);
     const sent = hujiIdsSent.get(hujiKey);
     hujiIdsSent.delete(hujiKey);
-    if (sent && now - sent.at < USERNAME_STEP_MS)
+    if (origin !== "https://idp.cc.huji.ac.il") return;
+    if (step === "huji-id") {
+      if (!hujiId || !username) return;
+      hujiIdsSent.set(hujiKey, { hujiId, email: username, at: now });
+      if (!hujiTabsWatched.has(contents)) {
+        hujiTabsWatched.add(contents);
+        contents.once("destroyed", () => {
+          for (const key of hujiIdsSent.keys())
+            if (key.startsWith(`${tabId}\u0000`)) hujiIdsSent.delete(key);
+        });
+      }
+      return;
+    }
+    if (step === "huji-confirmed" && sent)
       hostWindow.value.webContents.send(Channels.HUJI_ID_TYPED, {
         tabId,
         profileId: identity.profileId,
@@ -1337,7 +1347,14 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
 });
 
 const USERNAME_STEP_MS = 10 * 60_000;
-/** The ID and email a HUJI texted-code request sent from each tab, until HUJI asks for the code. */
+/**
+ * How long a HUJI texted-code request waits for HUJI's next page, a captcha included. The server
+ * refuses an ID for a login whose codes setup was removed for longer than this
+ * (`HUJI_CODES_REMOVED_MS`).
+ */
+const HUJI_CONFIRM_MS = 3 * 60_000;
+const hujiTabsWatched = new WeakSet<Electron.WebContents>();
+/** The ID and email a HUJI texted-code request sent from each tab, until HUJI's next page. */
 const hujiIdsSent = new Map<
   string,
   { readonly hujiId: string; readonly email: string; readonly at: number }

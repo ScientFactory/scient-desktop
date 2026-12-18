@@ -7611,6 +7611,29 @@ it.effect(
       });
       expect(yield* remember("222222226", "coded@mail.huji.ac.il")).toBe(false);
       expect(yield* idOf(coded)).toBe("111111118");
+      // The same person's copy in another profile, with a password alone, still keeps its own.
+      const { accountId: lab } = yield* service.save({
+        ...base,
+        details: { ...huji, username: "coded@mail.huji.ac.il", profileId: "lab" },
+        secrets: { password: { type: "scient" as const, value: "test-password" } },
+      });
+      expect(yield* remember("222222226", "coded@mail.huji.ac.il")).toBe(true);
+      expect([yield* idOf(coded), yield* idOf(lab)]).toEqual(["111111118", "222222226"]);
+      // Removing the codes setup removes its ID, and an ID HUJI matched before then never brings
+      // it back; one sent later does.
+      yield* service.save({
+        ...base,
+        accountId: coded,
+        details: { ...huji, username: "coded@mail.huji.ac.il" },
+        secrets: {},
+        removeHujiOtp: true,
+      });
+      expect(yield* idOf(coded)).toBe(undefined);
+      expect(yield* remember("333333334", "coded@mail.huji.ac.il")).toBe(true);
+      expect([yield* idOf(coded), yield* idOf(lab)]).toEqual([undefined, "333333334"]);
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* remember("333333334", "coded@mail.huji.ac.il")).toBe(true);
+      expect(yield* idOf(coded)).toBe("333333334");
     }),
 );
 

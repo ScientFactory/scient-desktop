@@ -591,6 +591,8 @@ describe("HUJI's sign-in in the person's own tab", () => {
 
   it("puts proven codes in With OTP beside the ID, fresh each period while still Scient's", async () => {
     listed.accounts = [university(true)];
+    // A second into a period: each 61 seconds below crosses exactly one period's end.
+    vi.setSystemTime(60_000 * 1000 + 1_000);
     server.hujiCodes = ["000011112222", "000033334444", "000055556666"];
     const tab = shopTab();
     // On the texted-code tab the code goes along: the desktop chooses With OTP with it.

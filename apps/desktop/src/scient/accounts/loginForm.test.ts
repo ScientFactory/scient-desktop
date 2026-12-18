@@ -787,6 +787,10 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
       (value) => captured.push(value),
     ),
   };
+  // A HUJI page says it isn't the code step, so nothing sent before it is kept.
+  const nothing = { url: location.origin, path: location.pathname, username: "", password: "" };
+  expect(captured).toEqual([{ ...nothing, step: "huji-page" }]);
+  captured.length = 0;
   // Synthetic values in HUJI's shapes: nine digits, and a HUJI address.
   const id = String(NodeCrypto.randomInt(100_000_000, 1_000_000_000));
   const address = `${NodeCrypto.randomBytes(6).toString("hex")}@mail.huji.ac.il`;
@@ -809,7 +813,8 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
   expect([tz9!.value, email!.value]).toEqual([id, address]);
   // Each box once: a second report of the same form fills nothing over it.
   expect(window.eval(loginFillScript(values, location.origin, sms))).toBe(false);
-  // Sending the code request keeps no password, and Scient's own fill isn't kept again.
+  // Sending the code request keeps no password, and Scient's own fill isn't kept again: the
+  // submission goes with nothing to keep, so it can't confirm an earlier one.
   const trusted = <E extends Event>(event: E) => {
     Object.defineProperty(event, "isTrusted", { value: true });
     return event;
@@ -817,22 +822,24 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
   const send = () =>
     tz9!.form!.dispatchEvent(trusted(new Event("submit", { bubbles: true, cancelable: true })));
   send();
-  expect(captured).toEqual([]);
-  // The ID the person typed goes as an ID alone, with the address beside it.
+  expect(captured).toEqual([{ ...nothing, step: "huji-id" }]);
+  captured.length = 0;
+  // The ID the person typed goes as an ID alone, with the address beside it, once per submit.
   const typed = String(NodeCrypto.randomInt(100_000_000, 1_000_000_000));
-  tz9!.value = typed;
-  tz9!.dispatchEvent(trusted(new Event("input", { bubbles: true })));
+  const typedId = (value: string) => {
+    tz9!.value = value;
+    tz9!.dispatchEvent(trusted(new Event("input", { bubbles: true })));
+  };
+  typedId(typed);
   send();
-  expect(captured).toEqual([
-    {
-      url: location.origin,
-      path: location.pathname,
-      step: "huji-id",
-      username: address,
-      password: "",
-      hujiId: typed,
-    },
-  ]);
+  send();
+  const kept = (hujiId: string) => ({ ...nothing, step: "huji-id", username: address, hujiId });
+  expect(captured).toEqual([kept(typed)]);
+  // Corrected at once, the new ID goes too: the last one sent is the one HUJI answers.
+  const corrected = String(NodeCrypto.randomInt(100_000_000, 1_000_000_000));
+  typedId(corrected);
+  send();
+  expect(captured).toEqual([kept(typed), kept(corrected)]);
   captured.length = 0;
   // With OTP, without proven codes: the ID alone; the PIN and code are the person's.
   tz9!.form!.hidden = true;
@@ -858,7 +865,7 @@ it("reads HUJI's ID as who signs in on its code tabs, never a password, and keep
   otpId!.dispatchEvent(trusted(new Event("input", { bubbles: true })));
   otpCode!.value = "1234567890";
   otpId!.form!.dispatchEvent(trusted(new Event("submit", { bubbles: true, cancelable: true })));
-  expect(captured).toEqual([]);
+  expect(captured).toEqual([{ ...nothing, step: "huji-id" }]);
   otpId!.value = id;
   otpCode!.value = "";
   expect(window.eval(loginFillScript({ password: id }, location.origin))).toBe(false);
@@ -900,6 +907,9 @@ it("fills HUJI's email alone where no ID is saved yet, and keeps no ID that isn'
   };
   const address = `${NodeCrypto.randomBytes(6).toString("hex")}@mail.huji.ac.il`;
   const options = { documentId: loginDocumentState()!.documentId, automatic: true };
+  const nothing = { url: location.origin, path: location.pathname, username: "", password: "" };
+  expect(captured).toEqual([{ ...nothing, step: "huji-page" }]);
+  captured.length = 0;
   // No address, or a tab that isn't the texted code: nothing.
   expect(window.eval(loginFillScript({}, location.origin, { ...options, hujiStep: "sms" }))).toBe(
     false,
@@ -920,10 +930,10 @@ it("fills HUJI's email alone where no ID is saved yet, and keeps no ID that isn'
   const send = new Event("submit", { bubbles: true, cancelable: true });
   Object.defineProperty(send, "isTrusted", { value: true });
   tz9!.form!.dispatchEvent(send);
-  expect(captured).toEqual([]);
+  expect(captured).toEqual([{ ...nothing, step: "huji-id" }]);
 });
 
-it("says when HUJI asks for the code it texted, and nothing on any other page", () => {
+it("says on each HUJI page whether HUJI asks for the code it texted, and nothing elsewhere", () => {
   const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
   const before = location.href;
   using _url = { [Symbol.dispose]: () => happy.setURL(before) };
@@ -953,7 +963,15 @@ it("says when HUJI asks for the code it texted, and nothing on any other page", 
   ]);
   expect(
     page("https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login", "<form></form>"),
-  ).toEqual([]);
+  ).toEqual([
+    {
+      url: "https://idp.cc.huji.ac.il",
+      path: "/simplesaml/module.php/hujicc/login",
+      step: "huji-page",
+      username: "",
+      password: "",
+    },
+  ]);
   expect(page("https://example.com/login", verify)).toEqual([]);
 });
 

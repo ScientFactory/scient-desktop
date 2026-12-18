@@ -2445,14 +2445,17 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   (`hujicc-username`, `hujicc-password-input`), which fills and captures like any site.
   `collectLoginFields` reports the ID box as the username box and the email beside it as the
   second box, never as a password, with `hujiStep` (`sms` or `otp`). It never reports the PIN-and-code
-  box. Capture never keeps these tabs as a login. A 9-digit ID the person typed on the texted-code
-  tab, with an email beside it, waits in the desktop (`huji-id`). Only when HUJI then shows its
-  code step (`hujicc-form-sms-verify`, `huji-confirmed`) in the same tab, within ten minutes, does
-  it go to `rememberHujiId` with that email. HUJI shows that step only when the ID and email match.
-  An ID Scient filled, or one sent from "With OTP", is never kept. The server saves it in Scient as
-  `hujiId` on each HUJI login whose username is that email and that has no codes setup, replacing
-  an older ID. Such a `hujiId` must be a 9-digit value kept in Scient, and changing the login's
-  username clears it. Removing the codes setup removes it too. Scient's own sign-in
+  box. Capture never keeps these tabs as a login. Each submission there goes as `huji-id`: with
+  `hujiId` and the email beside it when the person typed a 9-digit ID on the texted-code tab, and
+  empty otherwise (Scient's own fill, "With OTP", no ID), which drops any earlier one. The desktop
+  holds the last one per tab. The next HUJI page in that tab settles it: the code step
+  (`hujicc-form-sms-verify`, `huji-confirmed`), which HUJI shows only when the ID and email match,
+  sends it to `rememberHujiId` once; any other page (`huji-page`), three minutes, or closing the
+  tab drops it. The server saves it in Scient as `hujiId` on each HUJI login whose username is
+  that email, skipping those with a codes setup and those whose setup was removed in the last five
+  minutes, and replaces an older ID. Such a `hujiId` must be a 9-digit value kept in Scient, and
+  changing the login's username clears it. Removing the codes setup removes it too. HUJI's code
+  step itself is any site's code step, as before 0.6.42. Scient's own sign-in
   passes `skipHujiIdBoxes` and reads these forms by id, so it never sends a text by itself.
   On a `hujiStep` form in the person's own tab, any profile, autofill asks `hujiTabLogin` with a
   server at `ACCOUNTS_PROTOCOL_12` or later. It picks the tab profile's own HUJI login, else the only

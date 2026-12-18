@@ -3,15 +3,14 @@ import { collectLoginFields, loginFieldsKit } from "@t3tools/shared/scientLoginF
 import { loginDocumentState } from "./loginFields.ts";
 
 /**
- * What a submit sent: the password step, or a username step before it (empty password). On HUJI's
- * texted-code tab (`huji-id`), the ID the person typed (`hujiId`) and the email beside it
- * (`username`), never a password; `huji-confirmed` when HUJI then asks for the code it sent them,
- * having matched the two.
+ * What a submit sent: the password step, or a username step before it (empty password). HUJI's ID
+ * tabs send `huji-id`, never a password: a typed ID (`hujiId`) with its email, or nothing to keep.
+ * Each HUJI page says whether HUJI asked for its texted code (`huji-confirmed`) or not (`huji-page`).
  */
 export interface CapturedStep {
   readonly url: string;
   readonly path: string;
-  readonly step: "password" | "username" | "huji-id" | "huji-confirmed";
+  readonly step: "password" | "username" | "huji-id" | "huji-confirmed" | "huji-page";
   readonly hujiId?: string;
   readonly username: string;
   readonly password: string;
@@ -29,7 +28,8 @@ function createCaptureDeduplicator() {
       last.url === capture.url &&
       last.step === capture.step &&
       last.username === capture.username &&
-      last.password === capture.password
+      last.password === capture.password &&
+      last.hujiId === capture.hujiId
     )
       return false;
     last = capture;
@@ -55,27 +55,26 @@ export function installSignInCapture(
     const inputs = Array.from(form.querySelectorAll("input"));
     const fields = collectLoginFields(inputs);
     // A national ID is never a username or password to keep, even for a later step's login: only
-    // the ID the person typed beside an email, never Scient's own fill, and never "With OTP".
+    // the ID the person typed beside an email, never Scient's own fill, and never "With OTP". Any
+    // other submission here still goes, without an ID, so an earlier one is never confirmed by it.
     if (fields.hujiStep) {
       const idBox = fields.inputs[fields.username];
       const id = idBox?.value.trim() ?? "";
       const email = fields.inputs[fields.other]?.value.trim() ?? "";
       const state = loginDocumentState();
-      if (
-        fields.hujiStep !== "sms" ||
-        !/^\d{9}$/.test(id) ||
-        !email ||
-        !idBox ||
-        (state?.filled.has(idBox) && !state.edited.has(idBox))
-      )
-        return;
+      const typed =
+        fields.hujiStep === "sms" &&
+        /^\d{9}$/.test(id) &&
+        !!email &&
+        !!idBox &&
+        !(state?.filled.has(idBox) && !state.edited.has(idBox));
       const value: CapturedStep = {
         url: location.origin,
         path: location.pathname,
         step: "huji-id",
-        username: email,
+        username: typed ? email : "",
         password: "",
-        hujiId: id,
+        ...(typed ? { hujiId: id } : {}),
       };
       if (accept(value, performance.now())) send(value);
       return;
@@ -112,18 +111,14 @@ export function installSignInCapture(
     if (target instanceof HTMLInputElement || target instanceof HTMLButtonElement)
       capture(target.form);
   };
-  // HUJI asking for the code it texted: it matched the ID and email just sent from this tab.
+  // The HUJI page after a submission: asking for the code it texted means it matched the ID and
+  // email just sent from this tab; any other page means it didn't, or something else was sent.
   const confirmed = () => {
-    if (
-      !allowed() ||
-      location.origin !== "https://idp.cc.huji.ac.il" ||
-      !document.getElementById("hujicc-form-sms-verify")
-    )
-      return;
+    if (!allowed() || location.origin !== "https://idp.cc.huji.ac.il") return;
     send({
       url: location.origin,
       path: location.pathname,
-      step: "huji-confirmed",
+      step: document.getElementById("hujicc-form-sms-verify") ? "huji-confirmed" : "huji-page",
       username: "",
       password: "",
     });

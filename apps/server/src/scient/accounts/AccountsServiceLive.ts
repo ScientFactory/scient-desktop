@@ -240,6 +240,11 @@ const GH_SIGN_IN_REFUSED =
 /** How often the leak check looks for passwords it hasn't asked about, and how long an answer holds. */
 const LEAK_CHECK_GAP = Duration.minutes(1);
 const LEAK_RECHECK_MS = 24 * 60 * 60_000;
+/**
+ * Longer than the desktop waits for HUJI to confirm a typed ID (`HUJI_CONFIRM_MS`, three minutes),
+ * so an ID sent before a login's codes setup was removed never brings it back.
+ */
+const HUJI_CODES_REMOVED_MS = 5 * 60_000;
 /** Senders kept for each site whose sign-in code they sent, and sites kept in all. */
 const CODE_SENDERS_PER_SITE = 8;
 const CODE_SENDER_SITES = 400;
@@ -767,6 +772,8 @@ export const layer = Layer.effect(
         }
     >();
     let state: AccountsState = emptyState;
+    /** When each login's HUJI codes setup was removed: an ID sent before then is never kept. */
+    const hujiCodesRemovedAt = new Map<string, number>();
     /** New passwords whose form was sent and whose site's answer is still being looked for. */
     const settling = new Set<string>();
     /**
@@ -2742,6 +2749,8 @@ export const layer = Layer.effect(
       // the codes setup removes its ID with it.
       const idOnly =
         period === undefined && oldWebsite?.hujiOtp === undefined && hujiAccount(input.details);
+      if (oldWebsite?.hujiOtp !== undefined && period === undefined && input.accountId)
+        hujiCodesRemovedAt.set(input.accountId, yield* Clock.currentTimeMillis);
       const id = input.secrets.hujiId;
       // Kept in Scient alone, like the codes setup's ID.
       if (
@@ -9600,25 +9609,24 @@ export const layer = Layer.effect(
             if (URL.parse(origin)?.origin !== "https://idp.cc.huji.ac.il" || !/^\d{9}$/.test(id))
               return false;
             const person = loginUserKey(email);
+            const now = yield* Clock.currentTimeMillis;
+            for (const [accountId, at] of hujiCodesRemovedAt)
+              if (now - at >= HUJI_CODES_REMOVED_MS) hujiCodesRemovedAt.delete(accountId);
             // HUJI texted a code for this ID and email: the logins saved under that email, in any
-            // profile. One with codes keeps the ID it was set up with.
+            // profile. One with codes keeps the ID it was set up with, and one whose codes were
+            // removed since the ID was sent keeps none.
             const theirs = state.accounts
               .map((row) => row.summary)
               .filter(
-                ({ details }) =>
+                ({ accountId, details }) =>
                   details.kind === "website" &&
                   hujiAccount(details) &&
+                  details.hujiOtp === undefined &&
+                  !hujiCodesRemovedAt.has(accountId) &&
                   siteMatches(details.sites, origin) &&
                   !!details.username &&
                   loginUserKey(details.username) === person,
               );
-            if (
-              theirs.length === 0 ||
-              theirs.some(
-                ({ details }) => details.kind === "website" && details.hujiOtp !== undefined,
-              )
-            )
-              return false;
             let saved = false;
             for (const row of theirs) {
               if (row.details.kind !== "website" || /^\d{9}$/.test(row.details.username ?? ""))
