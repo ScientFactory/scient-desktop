@@ -2110,7 +2110,7 @@ export const layer: Layer.Layer<
           event: ProviderAdapter.ProviderAdapterEvent,
         ) {
           // SCIENT-FORK:START — do not let refused children route, reserve positions or add work.
-          if (refusedChildren.blocks(event)) return { event, accepted: false };
+          if (refusedChildren.recordAndBlock(event)) return { event, accepted: false };
           // SCIENT-FORK:END
           const previous = yield* Ref.get(eventRouting);
           const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);

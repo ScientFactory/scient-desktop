@@ -35,8 +35,9 @@ function targetsUnavailableChild(
 interface RefusedChildThreads {
   /** Whether `event` targets a child thread whose creation was refused. */
   readonly targets: (event: ProviderAdapterEvent) => boolean;
-  /** Drop an event targeting a refused child; a subagent under a refused parent is refused too. */
-  readonly blocks: (event: ProviderAdapterEvent) => boolean;
+  /** Whether to drop `event` because it targets a refused child. Records a subagent child
+   * created under a refused parent as refused too, so call it once per event. */
+  readonly recordAndBlock: (event: ProviderAdapterEvent) => boolean;
   /** Synchronous check for whether child creation requires a live-thread verification. */
   readonly needsLiveCheck: (
     event: ProviderAdapterEvent,
@@ -60,7 +61,7 @@ export function makeRefusedChildThreads(input: {
     targetsUnavailableChild(event, unavailable);
   return {
     targets,
-    blocks: (event: ProviderAdapterEvent): boolean => {
+    recordAndBlock: (event: ProviderAdapterEvent): boolean => {
       if (event.type === "app_thread.created") {
         const { id, lineage } = event.appThread;
         if (
@@ -81,12 +82,16 @@ export function makeRefusedChildThreads(input: {
       event.type === "app_thread.created" &&
       event.appThread.id !== input.rootThreadId &&
       input.isLiveThread !== undefined,
-    recordChildCreation: Effect.fnUntraced(function* (childId: ThreadId, storedEventCount: number) {
-      if (storedEventCount > 0 || (yield* input.isLiveThread!(childId))) {
-        unavailable.delete(childId);
-      } else {
-        unavailable.add(childId);
-      }
-    }),
+    recordChildCreation: (childId: ThreadId, storedEventCount: number) => {
+      const isLiveThread = input.isLiveThread;
+      if (isLiveThread === undefined) return Effect.void;
+      return Effect.gen(function* () {
+        if (storedEventCount > 0 || (yield* isLiveThread(childId))) {
+          unavailable.delete(childId);
+        } else {
+          unavailable.add(childId);
+        }
+      });
+    },
   };
 }
