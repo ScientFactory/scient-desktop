@@ -828,11 +828,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const owner = latestRef.current.input.ownerKey;
     // SCIENT-FORK:START — ChatGPT and Accounts engines record like cloud providers.
     if (onDevice || cloudProvider || scient) {
-      // A saved ChatGPT or engine that cannot run asks where to dictate instead of failing.
+      // A saved ChatGPT or engine that cannot run asks where to dictate instead of failing; a
+      // Retry sends its kept recording where it was going.
       const reoffer = destination.reoffer;
+      const retrying =
+        session === destinationSession &&
+        state.phase === "error" &&
+        state.errorCode === "transcription-failed";
       if (
         scient &&
         reoffer &&
+        !retrying &&
         canOfferDictation() &&
         !scientDictationRuns(scient, latestRef.current.scientContext)
       ) {

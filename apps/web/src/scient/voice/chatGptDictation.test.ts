@@ -12,6 +12,7 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  chatGptDictationReadiness,
   chatGptDictationUnavailableMessage,
   chatGptDictationWait,
   makeDictationTranscriber,
@@ -92,6 +93,43 @@ describe("a ChatGPT sign-in that is not ready", () => {
     expect(wait([codex("codex", "chatgpt")], "removed")).toBe("pin-missing");
     expect(wait([codex("codex", undefined)], "codex")).toBeNull();
     expect(wait([checking(codex("codex", undefined))], "codex")).toBe("pending");
+  });
+});
+
+describe("the ChatGPT connection a dictation was started for", () => {
+  const readiness = (providers: readonly ServerProvider[] | undefined, instanceId: string | null) =>
+    chatGptDictationReadiness(providers, {
+      instanceId: instanceId === null ? null : ProviderInstanceId.make(instanceId),
+      active: null,
+    });
+  const unknown = (id: string): ServerProvider => ({
+    ...codex(id, undefined),
+    auth: { status: "unknown" },
+  });
+
+  it("sends only to that connection, once its own sign-in is ready", () => {
+    expect(readiness(undefined, "a")).toEqual({ kind: "pending" });
+    expect(readiness([unknown("a"), codex("b", "chatgpt")], "a")).toEqual({ kind: "pending" });
+    expect(readiness([codex("a", "chatgpt"), codex("b", "chatgpt")], "a")).toEqual({
+      kind: "ready",
+      instanceId: "a",
+    });
+    expect(readiness([codex("a", undefined), codex("b", "chatgpt")], "a")).toEqual({
+      kind: "signed-out",
+      message: chatGptDictationUnavailableMessage([]),
+    });
+    expect(readiness([codex("b", "chatgpt")], "a")).toMatchObject({ kind: "signed-out" });
+  });
+
+  it("takes the first to turn out signed in when automatic still checked several", () => {
+    expect(readiness([unknown("a"), unknown("b")], null)).toEqual({ kind: "pending" });
+    expect(readiness([unknown("a"), codex("b", "chatgpt")], null)).toEqual({
+      kind: "ready",
+      instanceId: "b",
+    });
+    expect(readiness([codex("a", undefined), codex("b", undefined)], null)).toMatchObject({
+      kind: "signed-out",
+    });
   });
 });
 

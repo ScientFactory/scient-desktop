@@ -32,5 +32,9 @@ export function useScientDictationContext(
     chatGptInstanceId: connection.ready ? (connection.selected?.instanceId ?? null) : null,
     chatGptUnavailableMessage: chatGptDictationUnavailableMessage(providers),
     chatGptWait: chatGptDictationWait(providers, pinned, connection),
+    chatGptTarget: {
+      instanceId: pinned ?? connection.selected?.instanceId ?? null,
+      active: active ?? null,
+    },
   };
 }

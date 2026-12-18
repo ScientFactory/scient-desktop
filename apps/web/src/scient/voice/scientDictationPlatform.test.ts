@@ -1,10 +1,15 @@
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   EnvironmentId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { SIGN_IN_TO_DICTATE_MESSAGE } from "./chatGptDictation";
+import type { ScientDictationContext, ScientDictationDestination } from "./dictationDestination";
+import type { DictationRecoveryDraft } from "./dictationRecovery";
 import {
   createScientDictationPlatform,
   dictationRequestLanguage,
@@ -28,6 +33,8 @@ const engine = vi.hoisted(() => ({
   first: Promise.withResolvers<void>(),
   selections: [] as unknown[],
 }));
+/** The environment's providers as the app lists them now; undefined while not listed yet. */
+const listed = vi.hoisted(() => ({ providers: undefined as unknown[] | undefined, reads: 0 }));
 
 vi.mock("../../speech/browserPcmCapture", () => ({
   createBrowserPcmCapture: (_input: unknown, prepare: CapturePrepare) => {
@@ -46,9 +53,91 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   },
 }));
 
+vi.mock("../../state/environments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/environments")>()),
+  readEnvironmentProviders: () => {
+    listed.reads += 1;
+    return listed.providers;
+  },
+}));
+
 const ENVIRONMENT = EnvironmentId.make("environment-primary");
 const CODEX = ProviderInstanceId.make("codex");
 const RATE = 16_000;
+const STILL_CHECKING = "ChatGPT is still checking its sign-in. Try again in a moment.";
+
+function codex(id: string, auth: "unknown" | "authenticated" | "unauthenticated"): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make(id),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: "0.169.0",
+    status: "ready",
+    auth: auth === "authenticated" ? { status: auth, type: "chatgpt" } : { status: auth },
+    checkedAt: "2026-12-18T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  } as ServerProvider;
+}
+
+/** What the editor says when the mic is pressed while these sign-ins are still being checked. */
+function checking(instanceId: string | null): ScientDictationContext {
+  return {
+    chatGptInstanceId: null,
+    chatGptUnavailableMessage: SIGN_IN_TO_DICTATE_MESSAGE,
+    chatGptWait: "pending",
+    chatGptTarget: {
+      instanceId: instanceId === null ? null : ProviderInstanceId.make(instanceId),
+      active: null,
+    },
+  };
+}
+
+/** A dictation into one draft, with the editor's context as `context` says when read. */
+async function startDictation(
+  destination: ScientDictationDestination,
+  context: () => ScientDictationContext | null,
+) {
+  const draft = {
+    ownerKey: "draft",
+    readContext: () => ({ environmentId: ENVIRONMENT }),
+    readDraft: () => ({ text: "", selection: { start: 0, end: 0 } }),
+    commitDraft: () => {},
+  } as unknown as DictationRecoveryDraft;
+  const platform = createScientDictationPlatform({
+    destination,
+    hasAudioConsent: () => true,
+    getTranscriptionOptions: () => ({
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechLanguage: "en",
+    }),
+    getContext: context,
+    getMicrophoneId: () => "",
+    onLevel: () => {},
+    onError: () => {},
+    getDraft: () => draft,
+    keptReport: () => () => {},
+    retryDelaysMs: [0, 0],
+  });
+  const signal = new AbortController().signal;
+  const prepared = await capture.prepare!({ signal }, () => true, Promise.resolve());
+  engine.selections = [];
+  return {
+    platform,
+    feed: (seconds: number) => prepared.streaming!.feed(tone(seconds)),
+    pause: (seconds: number) => prepared.streaming!.feed(new Float32Array(seconds * RATE)),
+    finish: () => prepared.streaming!.finish({ signal }),
+    // The recording T3's Retry names: this platform's first.
+    retry: () =>
+      (
+        prepared as {
+          transcribe: (uri: string, options: { signal: AbortSignal }) => Promise<string>;
+        }
+      ).transcribe("scient-dictation:1", { signal }),
+  };
+}
 
 function tone(seconds: number): Float32Array {
   const samples = new Float32Array(Math.round(seconds * RATE));
@@ -90,39 +179,113 @@ describe("long dictation", () => {
 });
 
 describe("a ChatGPT sign-in still being checked", () => {
-  it("records at once and sends the first piece to the sign-in once it is known", async () => {
-    let checks = 0;
-    createScientDictationPlatform({
-      destination: { kind: "chatgpt", environmentId: ENVIRONMENT },
-      hasAudioConsent: () => true,
-      getTranscriptionOptions: () => ({
-        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechLanguage: "en",
-      }),
-      // Still being checked when recording starts and at the piece's first try.
-      getContext: () =>
-        (checks += 1) <= 2
-          ? {
-              chatGptInstanceId: null,
-              chatGptUnavailableMessage: "Sign in",
-              chatGptWait: "pending",
-            }
-          : { chatGptInstanceId: CODEX, chatGptUnavailableMessage: "" },
-      getMicrophoneId: () => "",
-      onLevel: () => {},
-      onError: () => {},
-      getDraft: () => null,
-      keptReport: () => () => {},
+  it("records at once, and a piece cut while recording goes out once the sign-in is known", async () => {
+    listed.providers = [codex("codex", "unknown")];
+    const dictation = await startDictation({ kind: "chatgpt", environmentId: ENVIRONMENT }, () =>
+      checking("codex"),
+    );
+    engine.first = Promise.withResolvers<void>();
+
+    dictation.feed(12);
+    // A second of silence ends the first piece, which waits for the sign-in while recording goes on.
+    listed.reads = 0;
+    dictation.pause(1);
+    await vi.waitFor(() => expect(listed.reads).toBeGreaterThan(1));
+    expect(engine.selections).toEqual([]);
+    listed.providers = [codex("codex", "authenticated")];
+    await engine.first.promise;
+    dictation.feed(2);
+
+    await expect(dictation.finish()).resolves.toMatch(/^piece\d+ piece\d+$/u);
+    expect(engine.selections).toEqual([
+      { kind: "chatgpt", instanceId: CODEX },
+      { kind: "chatgpt", instanceId: CODEX },
+    ]);
+  });
+
+  it("sends to the connection pinned when recording started, even once the pin changes", async () => {
+    // Both are pinned in turn while their sign-ins are still being checked.
+    let context = checking("codex-a");
+    listed.providers = [codex("codex-a", "unknown"), codex("codex-b", "unknown")];
+    const dictation = await startDictation(
+      { kind: "chatgpt", environmentId: ENVIRONMENT },
+      () => context,
+    );
+
+    context = {
+      chatGptInstanceId: ProviderInstanceId.make("codex-b"),
+      chatGptUnavailableMessage: "",
+    };
+    listed.providers = [codex("codex-a", "authenticated"), codex("codex-b", "authenticated")];
+    dictation.feed(1);
+
+    await expect(dictation.finish()).resolves.toMatch(/^piece\d+$/u);
+    expect(engine.selections).toEqual([
+      { kind: "chatgpt", instanceId: ProviderInstanceId.make("codex-a") },
+    ]);
+  });
+
+  it("leaves an Accounts engine dictating", async () => {
+    listed.providers = [codex("codex", "unknown")];
+    const starting = startDictation(
+      { kind: "engine", environmentId: ENVIRONMENT, engineId: "deepgram" },
+      () => checking(null),
+    );
+    await expect(starting).resolves.toBeDefined();
+    const dictation = await starting;
+
+    dictation.feed(1);
+
+    await expect(dictation.finish()).resolves.toMatch(/^piece\d+$/u);
+    expect(engine.selections).toEqual([{ kind: "cloud", engineId: "deepgram" }]);
+  });
+
+  it("says the sign-in is still being checked, not to sign in, when it is unknown after the recording", async () => {
+    listed.providers = [codex("codex", "unknown")];
+    const dictation = await startDictation({ kind: "chatgpt", environmentId: ENVIRONMENT }, () =>
+      checking("codex"),
+    );
+
+    dictation.feed(1);
+
+    await expect(dictation.finish()).rejects.toMatchObject({
+      code: "transcription-failed",
+      message: STILL_CHECKING,
     });
-    const signal = new AbortController().signal;
-    const prepared = await capture.prepare!({ signal }, () => true, Promise.resolve());
-    engine.selections = [];
+    expect(dictation.platform.signInNeeded()).toBe(false);
+    expect(dictation.platform.recovery()?.open).toBe(true);
+    expect(engine.selections).toEqual([]);
+  });
 
-    prepared.streaming!.feed(tone(1));
+  it("keeps the recording when its connection turns out signed out, and Retry sends it once signed in", async () => {
+    let context = checking("codex");
+    listed.providers = [codex("codex", "unknown")];
+    const dictation = await startDictation(
+      { kind: "chatgpt", environmentId: ENVIRONMENT },
+      () => context,
+    );
+    dictation.feed(1);
+    context = {
+      chatGptInstanceId: null,
+      chatGptUnavailableMessage: SIGN_IN_TO_DICTATE_MESSAGE,
+      chatGptWait: null,
+    };
+    listed.providers = [codex("codex", "unauthenticated")];
 
-    await expect(prepared.streaming!.finish({ signal })).resolves.toMatch(/^piece\d+$/u);
+    const failed = { code: "transcription-failed", message: SIGN_IN_TO_DICTATE_MESSAGE };
+    await expect(dictation.finish()).rejects.toMatchObject(failed);
+    expect(dictation.platform.signInNeeded()).toBe(true);
+    expect(dictation.platform.recovery()?.open).toBe(true);
+    // Retry before signing in fails the same way and still keeps it.
+    await expect(dictation.retry()).rejects.toMatchObject(failed);
+    expect(dictation.platform.recovery()?.open).toBe(true);
+    expect(engine.selections).toEqual([]);
+
+    context = { chatGptInstanceId: CODEX, chatGptUnavailableMessage: "" };
+    listed.providers = [codex("codex", "authenticated")];
+
+    await expect(dictation.retry()).resolves.toMatch(/^piece\d+$/u);
     expect(engine.selections).toEqual([{ kind: "chatgpt", instanceId: CODEX }]);
-    expect(checks).toBe(3);
   });
 });
 

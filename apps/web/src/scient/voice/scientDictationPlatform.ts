@@ -24,14 +24,21 @@ import { msg } from "gt-react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { createBrowserPcmCapture } from "../../speech/browserPcmCapture";
+import { readEnvironmentProviders } from "../../state/environments";
 import {
+  chatGptDictationReadiness,
   cloudDictationChoicesCommand,
   dictationCommand,
   makeDictationTranscriber,
   SIGN_IN_TO_DICTATE_MESSAGE,
+  type VoiceJobTranscriber,
 } from "./chatGptDictation";
 import type { ScientDictationContext, ScientDictationDestination } from "./dictationDestination";
-import { DictationPieceStream, isVoiceTranscriptionError } from "./dictationPieces";
+import {
+  DictationPieceStream,
+  isVoiceTranscriptionError,
+  LastingDictationError,
+} from "./dictationPieces";
 import {
   DictationRecovery,
   type DictationRecoveryDraft,
@@ -41,6 +48,8 @@ import { encodeWavClip } from "./voiceWavEncoder";
 
 /** The capture worklet's output rate. */
 const CAPTURE_SAMPLE_RATE_HZ = 16_000;
+/** How often a piece waiting for its ChatGPT sign-in looks again while the recording continues. */
+const SIGN_IN_CHECK_MS = 250;
 /** Names a streamed recording, which has no file of its own: its audio lives in its pieces. */
 const STREAMED_RECORDING = "scient-dictation:";
 let languageGuard: ((value: unknown) => value is VoiceTranscriptionLanguage) | undefined;
@@ -153,7 +162,10 @@ export function createScientDictationPlatform(input: {
   readonly getDraft: () => DictationRecoveryDraft | null;
   /** Taken when a dictation fails: reports its heard text once it is kept for its draft. */
   readonly keptReport: () => () => void;
+  /** How long a failed piece waits before each further try; the default suits real engines. */
+  readonly retryDelaysMs?: readonly number[];
 }) {
+  const pieceOptions = input.retryDelaysMs ? { retryDelaysMs: input.retryDelaysMs } : {};
   const dictations = new Map<string, Dictation>();
   const recordings = new WeakMap<AbortSignal, string>();
   let count = 0;
@@ -163,10 +175,20 @@ export function createScientDictationPlatform(input: {
     readonly signal: AbortSignal;
   } | null = null;
   let stopped: string | null = null;
-  /** The last failure said the destination cannot run, which T3's state carries only as text. */
-  let unavailable = false;
+  /** Refusals because the ChatGPT connection a recording is for is signed out: its audio is kept. */
+  const signInFailures = new WeakSet<object>();
+  /**
+   * Why the last failure happened, which T3's state carries only as text: a destination that cannot
+   * run, or a recording whose ChatGPT connection needs a sign-in before Retry.
+   */
+  let failure: "unavailable" | "sign-in" | null = null;
   const noteFailure = (cause: unknown) => {
-    unavailable = isVoiceTranscriptionError(cause) && cause.code === "unavailable";
+    failure =
+      isVoiceTranscriptionError(cause) && cause.code === "unavailable"
+        ? "unavailable"
+        : typeof cause === "object" && cause !== null && signInFailures.has(cause)
+          ? "sign-in"
+          : null;
   };
 
   /** Drops a recording's audio and every reference to it; a failed one first keeps what it heard. */
@@ -218,34 +240,75 @@ export function createScientDictationPlatform(input: {
     throwIfVoiceTranscriptionAborted(signal);
     const language = dictationRequestLanguage(options.speechLanguage);
     const applySpelling = options.applySpelling ?? ((text: string) => text);
-    // A ChatGPT sign-in still being checked is chosen when the first piece is sent; until then a
-    // piece fails in a way that is tried again.
-    const transcriberFor = (context: ScientDictationContext | null) => {
-      if (!context?.chatGptInstanceId && context?.chatGptWait === "pending")
-        throw new VoiceTranscriptionError({
-          code: "transcription-failed",
-          message: context.chatGptUnavailableMessage,
-        });
-      return makeDictationTranscriber(
-        runDictation,
-        input.destination.environmentId,
-        dictationSelection(input.destination, context),
-      );
+    // What the recording is for is frozen when it starts: an engine, or one ChatGPT connection,
+    // whose sign-in may still be being checked. Nothing later sends it anywhere else.
+    const { destination } = input;
+    const pressed = input.getContext();
+    const frozen =
+      destination.kind === "chatgpt" &&
+      !pressed?.chatGptInstanceId &&
+      pressed?.chatGptWait === "pending"
+        ? (pressed.chatGptTarget ?? { instanceId: null, active: null })
+        : null;
+    let transcriber: VoiceJobTranscriber | null = frozen
+      ? null
+      : makeDictationTranscriber(
+          runDictation,
+          destination.environmentId,
+          dictationSelection(destination, pressed),
+        );
+    // While recording, a piece waits for that connection's sign-in; once it stopped, a sign-in
+    // still unknown fails in a way that is tried again.
+    let ended = false;
+    const ending = Promise.withResolvers<void>();
+    const end = () => {
+      ended = true;
+      ending.resolve();
     };
-    const starting = input.getContext();
-    let transcriber =
-      input.destination.kind === "chatgpt" && starting?.chatGptWait === "pending"
-        ? null
-        : transcriberFor(starting);
+    const transcriberNow = async (pieceSignal: AbortSignal): Promise<VoiceJobTranscriber> => {
+      for (;;) {
+        if (transcriber) return transcriber;
+        const readiness = chatGptDictationReadiness(
+          readEnvironmentProviders(destination.environmentId),
+          frozen ?? { instanceId: null, active: null },
+        );
+        if (readiness.kind === "ready") {
+          transcriber = makeDictationTranscriber(runDictation, destination.environmentId, {
+            kind: "chatgpt",
+            instanceId: readiness.instanceId,
+          });
+        } else if (readiness.kind === "signed-out") {
+          const refused = new LastingDictationError({ message: readiness.message });
+          signInFailures.add(refused);
+          throw refused;
+        } else if (ended) {
+          throw new VoiceTranscriptionError({
+            code: "transcription-failed",
+            ...translatableMessage(
+              msg("ChatGPT is still checking its sign-in. Try again in a moment."),
+            ),
+          });
+        } else {
+          const { promise: looked, resolve: look } = Promise.withResolvers<void>();
+          const stopLooking = () => look();
+          const timer = setTimeout(stopLooking, SIGN_IN_CHECK_MS);
+          pieceSignal.addEventListener("abort", stopLooking, { once: true });
+          await Promise.race([looked, ending.promise]);
+          clearTimeout(timer);
+          pieceSignal.removeEventListener("abort", stopLooking);
+          pieceSignal.throwIfAborted();
+        }
+      }
+    };
     const transcribePiece = async (samples: Float32Array, pieceSignal: AbortSignal) => {
       if (!input.hasAudioConsent())
         throw new VoiceTranscriptionError({
           code: "cancelled",
           ...translatableMessage(msg("Voice transcription was cancelled.")),
         });
-      transcriber ??= transcriberFor(input.getContext());
+      const sending = await transcriberNow(pieceSignal);
       const clip = encodeWavClip([samples], CAPTURE_SAMPLE_RATE_HZ);
-      const result = await transcriber.transcribe(
+      const result = await sending.transcribe(
         {
           audioBase64: clip.base64,
           mimeType: "audio/wav",
@@ -260,19 +323,27 @@ export function createScientDictationPlatform(input: {
     };
     const locale = language ?? "auto";
     // Audio streams in while recording; pieces go out as they are cut.
-    const live = new DictationPieceStream(CAPTURE_SAMPLE_RATE_HZ, transcribePiece, signal);
+    const live = new DictationPieceStream(
+      CAPTURE_SAMPLE_RATE_HZ,
+      transcribePiece,
+      signal,
+      pieceOptions,
+    );
     const dictation: Dictation = { pieces: live, applySpelling, locale, recovery: null };
     dictations.set(recording, dictation);
     return {
       locale,
       streaming: {
         feed: (pcm: Float32Array) => live.feed(pcm),
-        finish: ({ signal: finishSignal }) =>
-          settle(recording, dictation, finishSignal, () => live.finish(finishSignal)),
+        finish: ({ signal: finishSignal }) => {
+          end();
+          return settle(recording, dictation, finishSignal, () => live.finish(finishSignal));
+        },
       },
       // A failed dictation sends only its missing pieces again. A recording that ended before
       // streaming began is read back a second at a time.
       transcribe: async (uri, { signal: transcriptionSignal }) => {
+        end();
         const retried = dictations.get(uri);
         if (retried?.recovery?.open)
           return settle(uri, retried, transcriptionSignal, () =>
@@ -285,6 +356,7 @@ export function createScientDictationPlatform(input: {
           CAPTURE_SAMPLE_RATE_HZ,
           transcribePiece,
           transcriptionSignal,
+          pieceOptions,
         );
         const readBack: Dictation = { pieces: stream, applySpelling, locale, recovery: null };
         dictations.set(uri, readBack);
@@ -333,7 +405,7 @@ export function createScientDictationPlatform(input: {
         for (const uri of dictations.keys()) forget(uri);
         const uri = `${STREAMED_RECORDING}${(count += 1)}`;
         recordings.set(options.signal, uri);
-        unavailable = false;
+        failure = null;
         const prepared = await capture.transcriber.prepare(options).catch((cause: unknown) => {
           noteFailure(cause);
           throw cause;
@@ -352,7 +424,9 @@ export function createScientDictationPlatform(input: {
       },
     },
     /** Whether the last failure was a destination that cannot run, such as a missing sign-in. */
-    unavailable: (): boolean => unavailable,
+    unavailable: (): boolean => failure === "unavailable",
+    /** Whether the last failure kept a recording whose ChatGPT connection must be signed in first. */
+    signInNeeded: (): boolean => failure === "sign-in",
     /** The failed dictation whose fate is still open, if any. */
     recovery: (): DictationRecovery | null => {
       for (const dictation of [...dictations.values()].toReversed())

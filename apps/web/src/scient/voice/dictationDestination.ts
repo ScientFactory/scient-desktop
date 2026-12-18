@@ -4,6 +4,8 @@
 import { EnvironmentId, type ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import type { ChatGptDictationTarget } from "./chatGptDictation";
+
 export const ScientDictationDestination = Schema.Union([
   // ChatGPT through a provider's ChatGPT sign-in on this environment (Scient Agent or Codex).
   Schema.Struct({ kind: Schema.Literal("chatgpt"), environmentId: EnvironmentId }),
@@ -30,4 +32,6 @@ export type ScientDictationContext = {
   readonly chatGptUnavailableMessage: string;
   /** While none is signed in: a sign-in still being checked, or a pinned connection that is gone. */
   readonly chatGptWait?: "pending" | "pin-missing" | null;
+  /** The connection a dictation started now is for, signed in or not. */
+  readonly chatGptTarget?: ChatGptDictationTarget;
 };

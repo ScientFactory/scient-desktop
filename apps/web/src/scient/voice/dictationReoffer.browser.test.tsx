@@ -166,6 +166,7 @@ vi.mock("../../state/environments", async () => {
   return {
     usePrimaryEnvironmentId: () => "primary-env",
     useEnvironmentProviders: () => useSyncExternalStore(subscribe, () => mocks.providers),
+    readEnvironmentProviders: (environmentId: string) => mocks.providers.get(environmentId),
     useEnvironment: (environmentId: string | null) =>
       environmentId === "primary-env"
         ? {
@@ -425,6 +426,42 @@ it("records while the ChatGPT sign-in is still being checked and sends to it onc
 
   await vi.waitFor(() => expect(mocks.draft).toBe("dictated"));
   expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
+});
+
+it("keeps a recording whose ChatGPT sign-in turns out signed out, for Retry once signed in", async () => {
+  choose({ kind: "chatgpt", environmentId: PRIMARY });
+  setProviders([codex("unknown")]);
+  await using screen = await render(
+    <>
+      <Composer />
+      <DictationOffer />
+    </>,
+  );
+  await page.getByRole("button", { name: "Dictate", exact: true }).click();
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("recording"));
+  mocks.streaming?.feed(new Float32Array(16_000).fill(0.1));
+  await act(() => setProviders([codex("unauthenticated")]));
+  await act(() => mocks.voice.stop());
+
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+  expect(mocks.voice.state.errorCode).toBe("transcription-failed");
+  await expect.element(page.getByText("Transcription failed")).toBeVisible();
+  // Retry before signing in fails the same way and still keeps the recording.
+  await page.getByRole("button", { name: "Retry transcription" }).click();
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+  expect(mocks.voice.state.errorCode).toBe("transcription-failed");
+  await page.getByRole("button", { name: "Sign in to ChatGPT" }).click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/settings/providers"),
+  );
+  expect(mocks.dictated).toEqual([]);
+
+  await act(() => setProviders([codex("authenticated")]));
+  await page.getByRole("button", { name: "Retry transcription" }).click();
+
+  await vi.waitFor(() => expect(mocks.draft).toBe("dictated"));
+  expect(mocks.dictated).toEqual([{ kind: "chatgpt", instanceId: "codex" }]);
+  expect(mocks.opened).toEqual(["scient"]);
 });
 
 it("shows ChatGPT in an open offer once its sign-in turns out ready", async () => {

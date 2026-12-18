@@ -419,13 +419,20 @@ export class VoiceInputSession {
       onStateChange: (state) => {
         if (this.disposed) return;
         // SCIENT-FORK:START — a destination that cannot run says so and leads to its settings,
-        // since recording again would fail the same way.
+        // since recording again would fail the same way. A recording kept because its ChatGPT
+        // connection is signed out offers a sign-in beside Retry.
         if (
           state.phase === "error" &&
           (state.errorCode === "unavailable" ||
             (state.errorCode === undefined && this.scientPlatform?.unavailable()))
         )
           state = { ...state, errorCode: "unavailable", errorAction: "settings" };
+        else if (
+          state.phase === "error" &&
+          state.errorCode === "transcription-failed" &&
+          this.scientPlatform?.signInNeeded()
+        )
+          state = { ...state, errorAction: "settings" };
         if (!this.target?.attachRecording) this.analytics.observe(state);
         // SCIENT-FORK:END
         const recordingStartedAt =

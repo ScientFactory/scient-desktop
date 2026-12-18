@@ -226,6 +226,46 @@ export function chatGptDictationWait(
   return unknown ? "pending" : null;
 }
 
+/** The ChatGPT connection a dictation is for, frozen when recording starts. */
+export type ChatGptDictationTarget = {
+  /** The connection signed in, pinned or picked then; null while automatic still checks several. */
+  readonly instanceId: ProviderInstanceId | null;
+  /** The chat's provider, which automatic prefers among those still being checked. */
+  readonly active: ProviderInstanceId | null;
+};
+
+/**
+ * Whether the connection a dictation is for can send now. A frozen connection never moves to
+ * another; automatic, with several still being checked, takes the first to turn out signed in.
+ */
+export function chatGptDictationReadiness(
+  providers: readonly ServerProvider[] | undefined,
+  target: ChatGptDictationTarget,
+):
+  | { readonly kind: "ready"; readonly instanceId: ProviderInstanceId }
+  | { readonly kind: "pending" }
+  | { readonly kind: "signed-out"; readonly message: string } {
+  if (providers === undefined) return { kind: "pending" };
+  const message = chatGptDictationUnavailableMessage(providers);
+  if (target.instanceId !== null) {
+    const provider = providers.find(
+      (candidate) => candidate.instanceId === target.instanceId && candidate.enabled,
+    );
+    if (!provider) return { kind: "signed-out", message };
+    if (signedInToChatGpt(provider) && !agentTooOldToDictate(provider))
+      return { kind: "ready", instanceId: provider.instanceId };
+    return chatGptSignInUnknown(provider)
+      ? { kind: "pending" }
+      : { kind: "signed-out", message: chatGptDictationUnavailableMessage([provider]) };
+  }
+  const connection = resolveChatGptConnection(providers, null, target.active ?? undefined);
+  if (connection.ready && connection.selected)
+    return { kind: "ready", instanceId: connection.selected.instanceId };
+  return chatGptDictationWait(providers, null, connection) === "pending"
+    ? { kind: "pending" }
+    : { kind: "signed-out", message };
+}
+
 export interface ChatGptDictation {
   readonly connection: ReturnType<typeof resolveChatGptConnection>;
   readonly pinned: ProviderInstanceId | null;
