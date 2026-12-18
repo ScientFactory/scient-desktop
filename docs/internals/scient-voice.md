@@ -20,13 +20,22 @@ the device. Scient adds two destinations to it (`dictationDestination.ts`):
 
 Both run through `voice.dictate`. T3's environment, Apple Speech and cloud
 destinations are unchanged. **Automatic** means no grant. Its first press asks
-between ChatGPT and this computer when the primary environment has a ChatGPT
-sign-in (`DictationOffer.tsx`), and otherwise follows T3: it uses this computer
-when it transcribes, or opens setup.
+where to dictate when the primary environment has a ChatGPT sign-in
+(`DictationOffer.tsx`), and otherwise follows T3: it uses this computer when it
+transcribes, or opens setup.
+
+A press whose saved destination cannot run asks the same way instead of
+recording and failing: ChatGPT without a ready sign-in, or an Accounts engine no
+longer listed with its key and upload consent. The offer lists ChatGPT (its
+sign-in, in Providers, while it has none), this computer, and the other engines
+in Transcription settings. A choice replaces the grant and records, as the first
+press does. Where no offer can show, the press fails with **Voice input
+unavailable** and a Settings button, as does any other unavailable failure.
 
 `DictationSettingsMigration` moves the choice saved by Scient's earlier voice
 controls into the grant once per device, after settings load. A grant chosen
-since then wins.
+since then wins. A ChatGPT choice it carries over without a sign-in is left to
+the press to ask again.
 
 ## Long recordings
 
@@ -42,8 +51,9 @@ A failed piece is sent twice more, after 1 and 3 seconds, unless the engine
 refused it for good (sign-in, key, quota, consent). An empty transcript for a
 piece with half a second of speech counts as a failure. Speech there is measured
 against the recording's noise floor, three times the level of its quietest
-frames, so steady microphone noise is not speech. Each frame of the recording
-counts once toward that floor, even when a cut analyses it again. Short stretches
+frames, so steady microphone noise is not speech. The floor hears the recording
+in its own 20 ms frames from its start, each sample once, whatever the cuts and
+however often a cut analyses audio again. Short stretches
 joined into one ending add up. Once a piece fails, nothing new is sent. Waiting
 and failed pieces are kept as Blobs, and a recording discarded while it streams
 releases them.
@@ -67,10 +77,13 @@ Its fate is decided once:
 Deciding releases the recording's audio. A draft with a stored copy (a chat
 draft or a question's answer) takes the text there at once, even while its
 editor is disabled, so it is saved, follows the draft into the thread it becomes,
-and goes when the draft is deleted. An editor with no stored draft keeps the
-text in memory until an editor showing that draft, on the same environment, can
-take it. In the composer, an open menu, dialog or thread find takes Esc before
-the failed dictation does.
+and goes when the draft is deleted. Once a question's answer is sent, its text
+goes to the thread's own draft instead, since resolution prunes the answer. An
+editor with no stored draft keeps the text in memory until an editor showing
+that draft, on the same environment, can take it. In the composer, an open menu,
+dialog, stash drawer or thread find takes Esc before the failed dictation does,
+but only one that handles that key: not a layer around the composer, one in an
+inert part of the window, or another composer's stash drawer.
 
 Local models follow T3. A model with long-form support, such as ivrit.ai
 Whisper for Hebrew, gets the whole recording in one pass when it ends. On a
