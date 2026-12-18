@@ -198,7 +198,15 @@ function makeEnvironmentSessionAtoms<R, E>(
           backoffConnection = connection.value;
           consecutiveFailures = 0;
         }
-        return loadEnvironmentSessionState(prepared).pipe(
+        return loadEnvironmentSessionState(
+          prepared,
+          // SCIENT-FORK:START — the host said this credential is unauthenticated: its earlier
+          // answer is withdrawn now, even if the renewal is interrupted and never reports back.
+          () => {
+            grantedAuthorization = undefined;
+          },
+          // SCIENT-FORK:END
+        ).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               consecutiveFailures = 0;
