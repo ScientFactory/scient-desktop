@@ -3657,18 +3657,16 @@ const make = Effect.gen(function* () {
         };
         // SCIENT-FORK:START — a folder with no repository to check out (or a repository with
         // nothing to branch from) cannot give the child a checkout, so its preparation would fail.
-        // The strategy names its base, so resolving it never asks for one.
-        const resolved = yield* threadLaunch
-          .resolveClientWorkspaceStrategy({
+        if (
+          yield* threadLaunch.worktreeHasNothingToCheckOut({
             projectId: parent.thread.projectId,
             workspaceStrategy,
           })
-          .pipe(Effect.orDie);
-        if (resolved.type === "root") {
+        ) {
           const project = yield* requireProject(parent.thread.projectId);
           return yield* failure(
             "invalid_request",
-            `Project "${project.title}" (${project.workspaceRoot}) has no Git repository a worktree could check out, so isolation "worktree" cannot give this task its own checkout. Use isolation "shared" to work in the parent's folder.`,
+            `Project "${project.title}" (${project.workspaceRoot}) has no Git repository with a commit a worktree could start from, so isolation "worktree" cannot give this task its own checkout. Use isolation "shared" to work in the parent's folder.`,
           );
         }
         // SCIENT-FORK:END

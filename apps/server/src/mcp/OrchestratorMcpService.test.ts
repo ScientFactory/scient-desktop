@@ -2773,11 +2773,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
-  // SCIENT-FORK:START — a plain project folder gives a worktree child a checkout only when it
-  // holds a repository; without one the child's preparation could only fail.
+  // SCIENT-FORK:START — a project folder that cannot hold a worktree gives a worktree child a
+  // checkout only when it holds a repository or lays the folder out; otherwise the child's
+  // preparation could only fail.
+  type PlainFolderContents =
+    | "nothing"
+    | "a repository"
+    | "an unborn repository"
+    | "an unborn repository with a layout command";
   const delegateWorktreeFromPlainFolder = (input: {
     readonly name: string;
-    readonly nestedRepository: boolean;
+    readonly contents: PlainFolderContents;
   }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2786,7 +2792,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const workspaceRoot = yield* fileSystem.realPath(
         yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-delegate-plain-" }),
       );
-      if (input.nestedRepository) {
+      if (input.contents === "a repository") {
         const repository = `${workspaceRoot}/app`;
         yield* fileSystem.makeDirectory(repository);
         for (const args of [
@@ -2796,6 +2802,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           ["commit", "--allow-empty", "-m", "app"],
         ]) {
           yield* git.execute({ operation: "delegate-plain-test", cwd: repository, args });
+        }
+      } else if (input.contents !== "nothing") {
+        // No commit, branch or remote: nothing a worktree could start from.
+        yield* git.execute({
+          operation: "delegate-plain-test",
+          cwd: workspaceRoot,
+          args: ["init", "-b", "main"],
+        });
+        if (input.contents === "an unborn repository with a layout command") {
+          yield* fileSystem.writeFileString(
+            `${workspaceRoot}/t3.json`,
+            JSON.stringify({ worktreeLayout: { create: "node layout.cjs" } }),
+          );
         }
       }
       const plainProjectId = ProjectId.make(`project:mcp-plain-${input.name}`);
@@ -2879,42 +2898,46 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       ),
     );
 
-  it.effect("refuses a worktree child of a plain folder with no repository to check out", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { result, commands, workspaceRoot } = yield* delegateWorktreeFromPlainFolder({
-          name: "empty",
-          nestedRepository: false,
-        });
-        assert.isTrue(Result.isFailure(result), "the child was launched into a failing worktree");
-        if (Result.isFailure(result)) {
-          assert.equal(result.failure.code, "invalid_request");
-          assert.include(result.failure.message, workspaceRoot);
-          assert.include(result.failure.message, 'Use isolation "shared"');
-        }
-        assert.lengthOf(commands, 0);
-      }),
-    ),
+  it.effect.each(["nothing", "an unborn repository"] as const)(
+    "refuses a worktree child of a project folder holding %s",
+    (contents) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { result, commands, workspaceRoot } = yield* delegateWorktreeFromPlainFolder({
+            name: contents.replaceAll(" ", "-"),
+            contents,
+          });
+          assert.isTrue(Result.isFailure(result), "the child was launched into a failing worktree");
+          if (Result.isFailure(result)) {
+            assert.equal(result.failure.code, "invalid_request");
+            assert.include(result.failure.message, workspaceRoot);
+            assert.include(result.failure.message, 'Use isolation "shared"');
+          }
+          assert.lengthOf(commands, 0);
+        }),
+      ),
   );
 
-  it.effect("gives a worktree child of a plain folder holding a repository its checkout", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { result, commands } = yield* delegateWorktreeFromPlainFolder({
-          name: "with-repository",
-          nestedRepository: true,
-        });
-        assert.isTrue(
-          Result.isSuccess(result),
-          `worktree isolation was refused: ${Result.isFailure(result) ? result.failure.message : ""}`,
-        );
-        const command = commands[0];
-        assert.equal(command?.type, "delegated_task.request");
-        if (command?.type === "delegated_task.request") {
-          assert.deepInclude(command.workspaceStrategy, { type: "worktree", baseRef: "HEAD" });
-        }
-      }),
-    ),
+  it.effect.each(["a repository", "an unborn repository with a layout command"] as const)(
+    "gives a worktree child of a project folder holding %s its own folder",
+    (contents) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { result, commands } = yield* delegateWorktreeFromPlainFolder({
+            name: contents.replaceAll(" ", "-"),
+            contents,
+          });
+          assert.isTrue(
+            Result.isSuccess(result),
+            `worktree isolation was refused: ${Result.isFailure(result) ? result.failure.message : ""}`,
+          );
+          const command = commands[0];
+          assert.equal(command?.type, "delegated_task.request");
+          if (command?.type === "delegated_task.request") {
+            assert.deepInclude(command.workspaceStrategy, { type: "worktree", baseRef: "HEAD" });
+          }
+        }),
+      ),
   );
   // SCIENT-FORK:END
 
