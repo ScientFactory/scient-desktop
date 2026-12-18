@@ -32,6 +32,7 @@ export {
   type ProjectSkillLockReadResult,
 } from "./projectLock.ts";
 export {
+  addonSkillReleaseFromFiles,
   digestReleaseFiles,
   isStrictSemver,
   loadEmbeddedSkillRelease,

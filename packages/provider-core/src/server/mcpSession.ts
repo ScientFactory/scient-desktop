@@ -131,6 +131,11 @@ export interface McpProviderSessionConfig {
    * reads, so the adapter hands them to the agent process it starts.
    */
   readonly codexRemotePlugins?: ReadonlyArray<string>;
+  /**
+   * Scient Agent: the Agent Plugins package folders from Scient's layer it loads itself, each
+   * passed as `--plugin-dir`, so their hooks run there too.
+   */
+  readonly agentPluginDirs?: ReadonlyArray<string>;
   // SCIENT-FORK:END
   /**
    * Set when the session may drive devices. Adapters spread this into the

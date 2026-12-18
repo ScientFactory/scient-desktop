@@ -194,6 +194,8 @@ export const ServerProviderPlugin = Schema.Struct({
   canSetEnabled: Schema.optional(Schema.Boolean),
   sourceLabel: Schema.optional(TrimmedNonEmptyString),
   scope: Schema.optional(TrimmedNonEmptyString),
+  /** Hook events the plugin declares; they run only in this agent. Absent when unknown. */
+  hookEvents: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type ServerProviderPlugin = typeof ServerProviderPlugin.Type;
 
@@ -450,6 +452,16 @@ export const ServerProvider = Schema.Struct({
    * `config.toml` and Scient lists for it when a conversation starts.
    */
   usesCodexRemotePlugins: Schema.optional(Schema.Boolean),
+  /**
+   * The Agent Plugins (agent-plugins.org) versions and component types this agent loads itself
+   * from a plugin folder Scient passes it. Absent: it loads none that way.
+   */
+  agentPlugins: Schema.optional(
+    Schema.Struct({
+      versions: Schema.Array(TrimmedNonEmptyString),
+      components: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
   /**
    * The Claude Code and Codex homes whose installed plugins this agent loads: a Claude
    * instance's own home, and for Scient Agent the homes it reads. An install reaches an agent

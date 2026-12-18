@@ -353,6 +353,20 @@ export const ScientPluginSummary = Schema.Struct({
   /** In-app settings route that controls this plugin's behavior. */
   settingsPath: Schema.optional(TrimmedNonEmptyString),
   connectorIds: Schema.Array(ConnectorId),
+  /**
+   * An Agent Plugins (agent-plugins.org) package: the spec version it targets, what it carries,
+   * and its portable hook events, which run only in agents that load the package themselves.
+   */
+  agentPlugin: Schema.optional(
+    Schema.Struct({
+      specVersion: TrimmedNonEmptyString,
+      hasSkills: Schema.Boolean,
+      hasServers: Schema.Boolean,
+      hookEvents: Schema.Array(TrimmedNonEmptyString),
+      /** Parts Scient's layer cannot carry, and why; agents that load the package still get them. */
+      notes: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
 });
 export type ScientPluginSummary = typeof ScientPluginSummary.Type;
 
@@ -934,10 +948,19 @@ export const DiscoverPage = Schema.Struct({
 });
 export type DiscoverPage = typeof DiscoverPage.Type;
 
-export const ScientPluginInstallInput = Schema.Struct({
-  /** Absolute path on the server host to a bundle directory containing `scient.plugin.json`. */
-  path: TrimmedNonEmptyString,
-});
+export const ScientPluginInstallInput = Schema.Union([
+  /** Absolute path on the server host to an Agent Plugins package (root `plugin.json`). */
+  Schema.Struct({ path: TrimmedNonEmptyString }),
+  /**
+   * An Agent Plugins package one agent already has installed, copied into Scient's layer so
+   * every agent gets it.
+   */
+  Schema.Struct({
+    instanceId: ProviderInstanceId,
+    pluginId: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)),
+    cwd: Schema.optional(TrimmedNonEmptyString),
+  }),
+]);
 export type ScientPluginInstallInput = typeof ScientPluginInstallInput.Type;
 
 export const ScientPluginRemoveInput = Schema.Struct({ pluginId: ScientPluginId });
@@ -964,6 +987,8 @@ export const ExtensionDeliverySkipReason = Schema.Literals([
   "native-servers-unknown",
   /** The agent was given the connector but could not register or connect it. */
   "registration-failed",
+  /** The connector's plugin reaches this agent another way: its own copy, or loaded whole. */
+  "plugin-in-agent",
 ]);
 export type ExtensionDeliverySkipReason = typeof ExtensionDeliverySkipReason.Type;
 
