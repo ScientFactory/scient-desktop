@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 
 import {
+  type ComposerImageAttachment,
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
   composerFileMatchesReattachMarker,
@@ -255,4 +256,38 @@ export function refuseComposerImagesPastLimit(
     );
   }
   return refused;
+}
+
+// Per draft, the pasted files still being compared byte for byte with a held file of the same name.
+const comparedFileSlots = new Map<string, number>();
+
+/** Slots held by files still being compared, so another paste cannot take them meanwhile. */
+export function countComparedFileSlots(targetKey: string): number {
+  return comparedFileSlots.get(targetKey) ?? 0;
+}
+
+/** Holds a slot per compared file until it is added or dropped; disposing frees what is left. */
+export function reserveComparedFileSlots(targetKey: string, count: number) {
+  let held = count;
+  const release = (slots: number) => {
+    const freed = Math.min(slots, held);
+    held -= freed;
+    const left = countComparedFileSlots(targetKey) - freed;
+    if (left > 0) comparedFileSlots.set(targetKey, left);
+    else comparedFileSlots.delete(targetKey);
+  };
+  comparedFileSlots.set(targetKey, countComparedFileSlots(targetKey) + count);
+  return { releaseOne: () => release(1), [Symbol.dispose]: () => release(held) };
+}
+
+/** Whether the draft turned away a prepared image that it does not already hold: it was full. */
+export function composerImagesTurnedAway(
+  draft: Pick<ComposerThreadDraftState, "images"> | null,
+  images: ReadonlyArray<ComposerImageAttachment>,
+  storedIds: ReadonlySet<string>,
+): boolean {
+  const held = new Set((draft?.images ?? []).map(composerImageDedupKey));
+  return images.some(
+    (image) => !storedIds.has(image.id) && !held.has(composerImageDedupKey(image)),
+  );
 }

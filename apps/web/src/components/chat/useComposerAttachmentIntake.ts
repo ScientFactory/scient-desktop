@@ -1,8 +1,10 @@
 import { useMessages, msg } from "gt-react";
 // SCIENT-FORK:START — Scient checks a paste against the message's limits before it lands.
 import {
+  composerImagesTurnedAway,
   composerPasteLimitError,
   refuseComposerImagesPastLimit,
+  reserveComparedFileSlots,
 } from "./composerAttachmentStaging";
 // SCIENT-FORK:END
 
@@ -398,6 +400,9 @@ export function useComposerAttachmentIntake(input: {
     // Claimed while the fallbacks still run, so a waiting send cannot slip in between them.
     const keepDistinctFiles = async (fallbacks: Promise<void>) => {
       if (repeatedFiles.length === 0 || questionAttachmentTarget) return fallbacks;
+      // SCIENT-FORK:START — a file being compared keeps its slot until it is added or dropped.
+      using comparing = reserveComparedFileSlots(attachmentTargetKey, repeatedFiles.length);
+      // SCIENT-FORK:END
       await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
         await fallbacks;
         let storedAll = true;
@@ -417,6 +422,7 @@ export function useComposerAttachmentIntake(input: {
               !held.file || !file.file || (await composerFilesHaveSameBytes(held.file, file.file));
             held = nextHeld();
           }
+          comparing.releaseOne(); // SCIENT-FORK: the draft now counts it, or it is dropped.
           if (drop) continue;
           // Another paste may have taken the last slot during the read.
           if (addFilesToDraft([file], undefined, { allowDuplicates: true }).length === 0) {
@@ -605,6 +611,11 @@ export function useComposerAttachmentIntake(input: {
       .filter(([id]) => isPreparingComposerImage(completionTargetKey, id))
       .map(([, message]) => message)
       .slice(-1);
+    // SCIENT-FORK:START — an image the full draft turned away is reported and cancels a held send.
+    const draftAfterJoin = movedThread ? null : getComposerDraft(attachmentDraftTarget);
+    if (draftAfterJoin && composerImagesTurnedAway(draftAfterJoin, nextImages, storedImageIds))
+      completionErrors.push(attachmentLimitError);
+    // SCIENT-FORK:END
     // Keep the placeholders until the draft decides whether the recovered images fit,
     // so a held send can be cancelled before the last placeholder disappears.
     const stillPreparingIds = removePreparingComposerImages(

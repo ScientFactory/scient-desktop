@@ -11,8 +11,10 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { questionAttachmentDraftId } from "../../questionAttachments";
+import { countComparedFileSlots } from "./composerAttachmentStaging";
 import {
   getPreparingComposerImages,
+  holdComposerSend,
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
@@ -73,7 +75,8 @@ async function renderIntake(target: ComposerThreadTarget, overrides: Partial<Int
           return (
             (draft?.images.length ?? 0) +
             (draft?.files.length ?? 0) +
-            getPreparingComposerImages(targetKey).length
+            getPreparingComposerImages(targetKey).length +
+            countComparedFileSlots(targetKey)
           );
         },
         addComposerImage: (image) => store.addImages(target, [image]),
@@ -232,4 +235,103 @@ it("moves a closed question's file to the message even after its preparing image
   const threadDraft = useComposerDraftStore.getState().getComposerDraft(thread);
   expect(threadDraft?.files.map((file) => file.name)).toEqual(["paper.pdf"]);
   expect(threadDraft?.images ?? []).toEqual([]);
+});
+
+const notes = (text: string, name = "notes.txt") => new File([text], name, { type: "text/plain" });
+
+function fillDraftFiles(target: ComposerThreadTarget, files: ReadonlyArray<File>) {
+  useComposerDraftStore.getState().addFiles(
+    target,
+    files.map((file, index) => ({
+      type: "file" as const,
+      id: `held-file-${file.name}-${index}`,
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+    })),
+  );
+}
+
+/** A file whose bytes are read only once `gate` resolves, to hold a byte comparison open. */
+function slowFile(text: string, name: string, gate: Promise<void>) {
+  return new (class extends File {
+    override slice(...args: Parameters<File["slice"]>) {
+      const part = super.slice(...args);
+      return Object.assign(part, {
+        arrayBuffer: async () => {
+          await gate;
+          return Blob.prototype.arrayBuffer.call(part);
+        },
+      });
+    }
+  })([text], name, { type: "text/plain" });
+}
+
+it("keeps a compared file's slot, so another paste cannot push out a preparing image", async () => {
+  const target = DraftId.make("scient-intake-compared-slot");
+  fillDraftFiles(target, [
+    notes("abc"),
+    ...Array.from({ length: 97 }, (_, index) => notes("x", `other-${index}.txt`)),
+  ]);
+  await using fixture = await renderIntake(target);
+  const compressing = Promise.withResolvers<void>();
+  compression.prepare.mockReset().mockImplementation(async (file: File) => {
+    await compressing.promise;
+    return passThrough(file);
+  });
+  const reading = Promise.withResolvers<void>();
+
+  let first!: Promise<boolean>;
+  await act(() => {
+    first = fixture.intake.addComposerAttachments([
+      png("figure.png", 10),
+      // Same name, type and size as the held notes, so its bytes are compared.
+      slowFile("xyz", "notes.txt", reading.promise),
+    ]);
+  });
+  await act(() => fixture.intake.addComposerAttachments([pdf()]));
+  expect(fixture.draft()?.files.map((file) => file.name)).not.toContain("paper.pdf");
+
+  await act(async () => {
+    reading.resolve();
+    compressing.resolve();
+    await first;
+  });
+  const draft = fixture.draft();
+  expect(draft?.images.map((image) => image.name)).toEqual(["figure.png"]);
+  expect(draft?.files).toHaveLength(99);
+});
+
+it("reports an image the full draft turns away and cancels the send waiting for it", async () => {
+  const target = DraftId.make("scient-intake-turned-away");
+  fillDraftFiles(
+    target,
+    Array.from({ length: 99 }, (_, index) => notes("x", `held-${index}.txt`)),
+  );
+  await using fixture = await renderIntake(target);
+  const compressing = Promise.withResolvers<void>();
+  compression.prepare.mockReset().mockImplementation(async (file: File) => {
+    await compressing.promise;
+    return passThrough(file);
+  });
+
+  let adding!: Promise<boolean>;
+  await act(() => {
+    adding = fixture.intake.addComposerAttachments([png("figure.png", 10)]);
+  });
+  const held = holdComposerSend(target);
+  // Something outside the paste, such as an imported thread, takes the last slot meanwhile.
+  fillDraftFiles(target, [notes("late", "late.txt")]);
+  await act(async () => {
+    compressing.resolve();
+    await adding;
+  });
+
+  expect(fixture.draft()?.images ?? []).toEqual([]);
+  expect(await held).toEqual({ status: "cancelled" });
+  expect(fixture.setThreadError).toHaveBeenLastCalledWith(
+    threadId,
+    expect.stringContaining("100 files per message"),
+  );
 });
