@@ -25,6 +25,7 @@ import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { useEnvironmentProviders } from "../../state/environments.ts";
 import { useAtomCommand } from "../../state/use-atom-command.ts";
 import { scientAgentChatGptSignedIn } from "../liveVoice/liveVoiceAvailability.ts";
+import { LastingDictationError } from "./dictationPieces";
 
 /** Sends one recording to a dictation engine. */
 export interface VoiceJobTranscriber {
@@ -79,12 +80,36 @@ export function chatGptDictationUnavailableMessage(
     : SIGN_IN_TO_DICTATE_MESSAGE;
 }
 
-async function failureMessage(cause: Cause.Cause<unknown>): Promise<string> {
+/** Refusals that sending the same audio again cannot change: sign-in, key, quota, language, audio. */
+const LASTING_REFUSALS = new Set<string>([
+  "signed-out",
+  "update-required",
+  "invalid-audio",
+  "model-not-found",
+  "unsupported-language",
+  "consent-required",
+  "key-rejected",
+  "rate-limited",
+]);
+
+function lastingRefusal(error: Error): boolean {
+  const { _tag: tag, reason } = error as { readonly _tag?: unknown; readonly reason?: unknown };
+  if (tag === "EnvironmentAuthorizationError") return true;
+  return (
+    (tag === "DictationError" || tag === "ChatGptDictationError") &&
+    typeof reason === "string" &&
+    LASTING_REFUSALS.has(reason)
+  );
+}
+
+async function failure(cause: Cause.Cause<unknown>): Promise<Error> {
   for (const reason of cause.reasons) {
     if (reason._tag === "Fail" && reason.error instanceof Error && reason.error.message)
-      return reason.error.message;
+      return lastingRefusal(reason.error)
+        ? new LastingDictationError({ message: reason.error.message })
+        : new Error(reason.error.message);
   }
-  return (await getMessages())(msg("Dictation isn't responding. Try again."));
+  return new Error((await getMessages())(msg("Dictation isn't responding. Try again.")));
 }
 
 export function makeDictationTranscriber<E>(
@@ -118,7 +143,7 @@ export function makeDictationTranscriber<E>(
         },
       };
       const result = signal ? await run(target, { signal }) : await run(target);
-      if (result._tag === "Failure") throw new Error(await failureMessage(result.cause));
+      if (result._tag === "Failure") throw await failure(result.cause);
       return { text: result.value.text };
     },
   };

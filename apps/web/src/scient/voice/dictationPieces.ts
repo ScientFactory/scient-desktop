@@ -1,39 +1,48 @@
 // SCIENT-OWNED: engines take one clip per request, so a dictation is cut while it arrives, at the
-// first pause once a piece is 10 s long or at 30 s, and pieces are transcribed while recording
-// continues. A cut without a pause repeats a second, deduplicated where pieces meet. Waiting pieces
-// are Blobs, which Chromium keeps outside the page and pages to disk.
+// first pause once a piece is 10 s long, or else at its quietest moment before 30 s, with nothing
+// repeated across a cut. Pieces are transcribed while recording continues. Waiting and failed
+// pieces are Blobs, which Chromium keeps outside the page; a failed piece is sent again on Retry.
 
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-react";
 
-/** Audio a piece cut without a pause repeats from the one before. */
-export const DICTATION_PIECE_OVERLAP_SECONDS = 1;
-/** The longest piece, its repeated second included. */
+/** The longest piece. */
 const DICTATION_PIECE_MAX_SECONDS = 30;
 /** A last piece shorter than this joins the one before when that fits, or is padded with silence. */
 const DICTATION_PIECE_MIN_SECONDS = 0.5;
 /** A piece is cut at the first pause once it is this long. */
 const PAUSE_CUT_AFTER_SECONDS = 10;
 const PAUSE_SECONDS = 0.5;
+/** Without a pause, the cut goes at the quietest frame of this last stretch before the limit. */
+const QUIETEST_SEARCH_SECONDS = 5;
 const FRAME_SECONDS = 0.02;
 /** Frame loudness below this is quiet. */
 const QUIET_RMS = 0.01;
-/** The most words one second of overlap can repeat. */
-const MAX_REPEATED_WORDS = 8;
-/** Waits before each new attempt at a piece that failed. */
+/** A piece this loud for this long holds speech, so an empty transcript for it is a failure. */
+const SPOKEN_SECONDS = 0.5;
+/** Waits before the second and third attempt at a piece. */
 const RETRY_DELAYS_MS: readonly number[] = [1_000, 3_000];
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+
+/** An engine refusal that sending again cannot change, such as a sign-in, key or quota. */
+export class LastingDictationError extends Schema.TaggedError<LastingDictationError>()(
+  "LastingDictationError",
+  { message: Schema.String },
+) {}
+const isLastingDictationError = Schema.is(LastingDictationError);
 
 export type DictationPiece = {
   /** Sample offsets into the recording; `samples` may run past `end` with padding. */
   readonly start: number;
   readonly end: number;
   readonly samples: Float32Array<ArrayBuffer>;
-  /** Starts with the last second of the piece before. */
-  readonly overlaps: boolean;
-  /** Its own audio, past any repeated second, crossed the speech level. */
+  /** Some frame crossed the speech level. */
   readonly speech: boolean;
+  /** Enough of it crossed the level that an empty transcript means a lost answer. */
+  readonly spoken: boolean;
 };
 
 function rms(samples: Float32Array, start: number, end: number): number {
@@ -51,25 +60,25 @@ function concat(first: Float32Array, second: Float32Array): Float32Array<ArrayBu
 
 /**
  * Cuts mono audio into pieces as it arrives; the same audio fed in any chunk sizes gives the same
- * pieces. A piece cut at a pause waits until half a second more arrives, so a shorter ending can
- * join it.
+ * pieces. A piece waits until half a second more arrives, so a shorter ending can join it.
  */
 export class DictationPieceCutter {
   private readonly frame: number;
   private readonly max: number;
-  private readonly overlap: number;
   private readonly pauseAfter: number;
   private readonly pause: number;
   private readonly min: number;
+  private readonly spokenLength: number;
+  private readonly searchFrom: number;
   private readonly buffer: Float32Array<ArrayBuffer>;
+  /** Loudness of each analyzed frame of the piece being cut. */
+  private readonly levels: Float32Array;
   /** Recording offset of `buffer[0]`. */
   private offset = 0;
   private length = 0;
-  /** Samples whose loudness is counted; the repeated second is not counted again. */
   private analyzed = 0;
-  /** Leading samples repeated from the piece before. */
-  private repeated = 0;
-  private speech = false;
+  private frames = 0;
+  private voiced = 0;
   private quiet = 0;
   private held: DictationPiece | null = null;
 
@@ -79,11 +88,13 @@ export class DictationPieceCutter {
   ) {
     this.frame = Math.max(1, Math.round(sampleRate * FRAME_SECONDS));
     this.max = Math.round(sampleRate * DICTATION_PIECE_MAX_SECONDS);
-    this.overlap = Math.round(sampleRate * DICTATION_PIECE_OVERLAP_SECONDS);
     this.pauseAfter = Math.round(sampleRate * PAUSE_CUT_AFTER_SECONDS);
     this.pause = Math.round(sampleRate * PAUSE_SECONDS);
     this.min = Math.round(sampleRate * DICTATION_PIECE_MIN_SECONDS);
+    this.spokenLength = Math.round(sampleRate * SPOKEN_SECONDS);
+    this.searchFrom = this.max - Math.round(sampleRate * QUIETEST_SEARCH_SECONDS);
     this.buffer = new Float32Array(this.max);
+    this.levels = new Float32Array(Math.ceil(this.max / this.frame));
   }
 
   /** Audio held in memory: the piece being cut and the one kept back. */
@@ -105,22 +116,19 @@ export class DictationPieceCutter {
   /** Ends the recording: emits every piece still held. */
   finish(): void {
     this.analyze(true);
-    if (this.length > this.repeated) {
+    if (this.length > 0) {
       const tail = this.buffer.slice(0, this.length);
       const end = this.offset + this.length;
       const held = this.held;
-      if (
-        held &&
-        this.repeated === 0 &&
-        tail.length < this.min &&
-        held.samples.length + tail.length <= this.max
-      ) {
+      const speech = this.voiced > 0;
+      const spoken = this.voiced >= this.spokenLength;
+      if (held && tail.length < this.min && held.samples.length + tail.length <= this.max) {
         this.held = {
           start: held.start,
           end,
           samples: concat(held.samples, tail),
-          overlaps: held.overlaps,
-          speech: held.speech || this.speech,
+          speech: held.speech || speech,
+          spoken: held.spoken || spoken,
         };
       } else {
         this.release({
@@ -128,20 +136,24 @@ export class DictationPieceCutter {
           end,
           samples:
             tail.length < this.min ? concat(tail, new Float32Array(this.min - tail.length)) : tail,
-          overlaps: this.repeated > 0,
-          speech: this.speech,
+          speech,
+          spoken,
         });
       }
     }
     this.offset += this.length;
     this.length = 0;
-    this.analyzed = 0;
-    this.repeated = 0;
-    this.speech = false;
-    this.quiet = 0;
+    this.restart();
     const held = this.held;
     this.held = null;
     if (held) this.emit(held);
+  }
+
+  private restart(): void {
+    this.analyzed = 0;
+    this.frames = 0;
+    this.voiced = 0;
+    this.quiet = 0;
   }
 
   private analyze(ending: boolean): void {
@@ -151,39 +163,55 @@ export class DictationPieceCutter {
       const partial = (ending || this.length === this.max) && this.length > this.analyzed;
       if (!whole && !partial) break;
       const end = Math.min(this.length, this.analyzed + this.frame);
-      if (rms(this.buffer, this.analyzed, end) >= QUIET_RMS) {
-        this.speech = true;
+      const level = rms(this.buffer, this.analyzed, end);
+      this.levels[this.frames] = level;
+      this.frames += 1;
+      if (level >= QUIET_RMS) {
+        this.voiced += end - this.analyzed;
         this.quiet = 0;
       } else this.quiet += end - this.analyzed;
       this.analyzed = end;
-      if (this.analyzed >= this.max) this.cut(this.analyzed, true);
-      else if (this.speech && this.quiet >= this.pause && this.analyzed >= this.pauseAfter)
-        this.cut(this.analyzed, false);
+      if (this.voiced > 0 && this.quiet >= this.pause && this.analyzed >= this.pauseAfter)
+        this.cut(this.analyzed, this.frames);
+      else if (this.analyzed >= this.max) this.cutAtQuietest();
     }
     // An ending this long no longer joins the piece kept back, so that piece can go.
-    if (this.held && !ending && (this.repeated > 0 || this.length - this.repeated >= this.min)) {
+    if (this.held && !ending && this.length >= this.min) {
       const held = this.held;
       this.held = null;
       this.emit(held);
     }
   }
 
-  private cut(at: number, forced: boolean): void {
+  /** No pause came in time: cut in the middle of the quietest frame near the limit. */
+  private cutAtQuietest(): void {
+    let quietest = this.frames - 1;
+    for (let index = this.frames - 1; index * this.frame >= this.searchFrom; index -= 1) {
+      if (this.levels[index]! < this.levels[quietest]!) quietest = index;
+    }
+    const start = quietest * this.frame;
+    const at = Math.min(this.length, start + Math.ceil(this.frame / 2));
+    this.cut(at, quietest + 1);
+  }
+
+  /** Emits `[0, at)`; `frames` of it were analyzed. What follows is analyzed again as a new piece. */
+  private cut(at: number, frames: number): void {
+    let voiced = 0;
+    for (let index = 0; index < frames; index += 1) {
+      if (this.levels[index]! >= QUIET_RMS)
+        voiced += Math.min(this.frame, this.length - index * this.frame);
+    }
     const piece = {
       start: this.offset,
       end: this.offset + at,
       samples: this.buffer.slice(0, at),
-      overlaps: this.repeated > 0,
-      speech: this.speech,
+      speech: voiced > 0,
+      spoken: voiced >= this.spokenLength,
     };
-    const keepFrom = forced ? at - this.overlap : at;
-    this.buffer.copyWithin(0, keepFrom, this.length);
-    this.offset += keepFrom;
-    this.length -= keepFrom;
-    this.analyzed = at - keepFrom;
-    this.repeated = forced ? this.overlap : 0;
-    this.speech = false;
-    this.quiet = 0;
+    this.buffer.copyWithin(0, at, this.length);
+    this.offset += at;
+    this.length -= at;
+    this.restart();
     this.release(piece);
   }
 
@@ -207,14 +235,24 @@ export function cutDictationPieces(
 }
 
 type Slot = {
-  readonly overlaps: boolean;
+  /** Kept until a transcript arrives, so a failed piece can be sent again. */
   audio: Blob | null;
+  readonly spoken: boolean;
   text: string | null;
-  /** A send started while recording; it settles without throwing. */
+  /** Why the last attempt failed, once no attempt is left. */
+  error: unknown;
+  /** Attempts in progress, started while recording; they settle without throwing. */
   sending: Promise<void> | null;
 };
 
+const notTranscribed = () =>
+  new VoiceTranscriptionError({
+    code: "transcription-failed",
+    ...translatableMessage(msg("Could not transcribe this recording.")),
+  });
+
 function retryable(error: unknown): boolean {
+  if (isLastingDictationError(error)) return false;
   return !(
     isVoiceTranscriptionError(error) &&
     (error.code === "cancelled" || error.code === "unavailable")
@@ -237,9 +275,9 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Transcribes a recording while it arrives. Silence is skipped once the recording has speech; a
- * recording with none, as from a quiet microphone, is sent whole so the engine decides. A piece that
- * fails while recording waits, with the rest, until the recording ends, then is tried again.
+ * Transcribes a recording while it arrives, skipping silence once it has speech. A failed piece is
+ * tried twice more unless refused for good; `finish` then fails, keeping the heard text and the
+ * failed audio, and `retry` sends only what is missing.
  */
 export class DictationPieceStream {
   private readonly cutter: DictationPieceCutter;
@@ -247,25 +285,22 @@ export class DictationPieceStream {
   /** Pieces before any speech, sent only if the recording never has any. */
   private silent: Slot[] = [];
   private heardSpeech = false;
-  private previousSent = false;
+  private recording = true;
+  /** A piece failed for good: nothing new is sent until `retry`. */
+  private halted = false;
   private next = 0;
   private running = 0;
-  /** No new piece starts in the background: after a failure, or once `finish` sends the rest. */
-  private paused = false;
   private decoded = 0;
-  private readonly failed = new AbortController();
-  private readonly signal: AbortSignal;
 
   constructor(
     sampleRate: number,
     private readonly transcribe: (samples: Float32Array, signal: AbortSignal) => Promise<string>,
-    signal: AbortSignal,
+    private readonly signal: AbortSignal,
     private readonly options: {
       readonly concurrency?: number;
       readonly retryDelaysMs?: readonly number[];
     } = {},
   ) {
-    this.signal = AbortSignal.any([signal, this.failed.signal]);
     this.cutter = new DictationPieceCutter(sampleRate, (piece) => this.take(piece));
   }
 
@@ -274,64 +309,78 @@ export class DictationPieceStream {
     return this.cutter.retainedSamples + this.decoded;
   }
 
-  feed(samples: Float32Array): void {
-    if (!this.signal.aborted) this.cutter.push(samples);
+  /** What the pieces transcribed so far say, in order. */
+  get heard(): string {
+    return joinDictationPieces(this.slots.map((slot) => slot.text ?? ""));
   }
 
-  async finish(signal: AbortSignal): Promise<string> {
-    this.cutter.finish();
-    if (!this.heardSpeech) this.slots.push(...this.silent);
-    this.silent = [];
-    this.paused = true;
-    const pieceSignal = AbortSignal.any([signal, this.signal]);
-    let nextIndex = 0;
-    const worker = async () => {
-      while (nextIndex < this.slots.length) {
-        const slot = this.slots[nextIndex]!;
-        nextIndex += 1;
-        try {
-          if (slot.sending) await slot.sending;
-          if (slot.text === null) await this.sendWithRetries(slot, pieceSignal);
-        } catch (error) {
-          this.failed.abort(error);
-          throw error;
-        }
-      }
-    };
-    await Promise.all(
-      Array.from({ length: Math.min(this.concurrency, this.slots.length) }, () => worker()),
-    );
-    return joinDictationPieces(
-      this.slots.map((slot) => ({ text: slot.text ?? "", overlaps: slot.overlaps })),
-    );
+  feed(samples: Float32Array): void {
+    if (this.recording && !this.signal.aborted) this.cutter.push(samples);
+  }
+
+  /** Ends the recording; fails if a piece could not be transcribed, keeping it for `retry`. */
+  finish(signal: AbortSignal): Promise<string> {
+    if (this.recording) {
+      this.recording = false;
+      this.cutter.finish();
+      if (!this.heardSpeech) this.slots.push(...this.silent);
+      this.silent = [];
+    }
+    return this.settle(AbortSignal.any([signal, this.signal]));
+  }
+
+  /** Sends again only the pieces without a transcript. */
+  retry(signal: AbortSignal): Promise<string> {
+    this.halted = false;
+    for (const slot of this.slots) if (slot.text === null) slot.error = undefined;
+    return this.settle(signal);
   }
 
   private get concurrency(): number {
     return this.options.concurrency ?? 3;
   }
 
+  private async settle(signal: AbortSignal): Promise<string> {
+    let index = 0;
+    const worker = async () => {
+      while (!this.halted && index < this.slots.length) {
+        const slot = this.slots[index]!;
+        index += 1;
+        if (slot.sending) await slot.sending;
+        else if (slot.text === null && slot.error === undefined) await this.attempt(slot, signal);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(this.concurrency, this.slots.length) }, () => worker()),
+    );
+    // A failure stops the workers early; pieces already on their way still finish.
+    await Promise.all(this.slots.map((slot) => slot.sending));
+    signal.throwIfAborted();
+    if (this.slots.some((slot) => slot.text === null))
+      throw this.slots.find((slot) => slot.error !== undefined)?.error ?? notTranscribed();
+    return this.heard;
+  }
+
   private take(piece: DictationPiece): void {
-    const slot = (overlaps: boolean): Slot => ({
-      overlaps,
+    const slot: Slot = {
       audio: new Blob([piece.samples]),
+      spoken: piece.spoken,
       text: null,
+      error: undefined,
       sending: null,
-    });
+    };
     if (piece.speech) {
       this.heardSpeech = true;
       this.silent = [];
-      this.slots.push(slot(piece.overlaps && this.previousSent));
-      this.previousSent = true;
+      this.slots.push(slot);
       this.pump();
-      return;
-    }
-    this.previousSent = false;
-    if (!this.heardSpeech) this.silent.push(slot(piece.overlaps && this.silent.length > 0));
+    } else if (!this.heardSpeech) this.silent.push(slot);
   }
 
   private pump(): void {
     while (
-      !this.paused &&
+      this.recording &&
+      !this.halted &&
       !this.signal.aborted &&
       this.running < this.concurrency &&
       this.next < this.slots.length
@@ -339,13 +388,7 @@ export class DictationPieceStream {
       const slot = this.slots[this.next]!;
       this.next += 1;
       this.running += 1;
-      slot.sending = this.send(slot, this.signal).then(
-        () => undefined,
-        () => {
-          this.paused = true;
-        },
-      );
-      void slot.sending.then(() => {
+      slot.sending = this.attempt(slot, this.signal).finally(() => {
         slot.sending = null;
         this.running -= 1;
         this.pump();
@@ -353,17 +396,26 @@ export class DictationPieceStream {
     }
   }
 
-  private async sendWithRetries(slot: Slot, signal: AbortSignal): Promise<void> {
+  /** Sends a piece, then again after each delay while the failure may pass. Never throws. */
+  private async attempt(slot: Slot, signal: AbortSignal): Promise<void> {
     const delays = this.options.retryDelaysMs ?? RETRY_DELAYS_MS;
-    for (let attempt = 0; ; attempt += 1) {
+    for (let tried = 0; ; tried += 1) {
       try {
         await this.send(slot, signal);
         return;
       } catch (error) {
-        signal.throwIfAborted();
-        const delay = delays[attempt];
-        if (delay === undefined || !retryable(error)) throw error;
-        await wait(delay, signal);
+        if (signal.aborted) return;
+        const delay = delays[tried];
+        if (delay === undefined || !retryable(error)) {
+          slot.error = error;
+          this.halted = true;
+          return;
+        }
+        try {
+          await wait(delay, signal);
+        } catch {
+          return;
+        }
       }
     }
   }
@@ -374,7 +426,10 @@ export class DictationPieceStream {
     signal.throwIfAborted();
     this.decoded += samples.length;
     try {
-      slot.text = await this.transcribe(samples, signal);
+      const text = await this.transcribe(samples, signal);
+      // Speech the engine returned nothing for is missing, not silence.
+      if (slot.spoken && !text.trim()) throw notTranscribed();
+      slot.text = text;
       slot.audio = null;
     } finally {
       this.decoded -= samples.length;
@@ -382,60 +437,10 @@ export class DictationPieceStream {
   }
 }
 
-const normalize = (word: string) => word.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-
-/**
- * Where `next` repeats the end of `previous`. The repeat is kept from `next`, whose punctuation
- * runs on into its own words. An edge word is dropped only when it is part of a word the other
- * piece heard whole: the start of the word after the repeat, or the end of the word before it.
- */
-function repeatedWords(previous: readonly string[], next: readonly string[]) {
-  const before = previous.map(normalize);
-  const after = next.map(normalize);
-  let best: { readonly dropPrevious: number; readonly dropNext: number } | null = null;
-  let bestLength = 0;
-  for (const trailing of [0, 1]) {
-    for (const leading of [0, 1]) {
-      const fragments = trailing + leading;
-      const longest = Math.min(
-        MAX_REPEATED_WORDS,
-        before.length - trailing,
-        after.length - leading,
-      );
-      for (let length = longest; length >= (fragments ? 2 : 1); length -= 1) {
-        if (length <= bestLength) break;
-        const tailStart = before.length - trailing - length;
-        const tail = before.slice(tailStart, before.length - trailing);
-        const head = after.slice(leading, leading + length);
-        if (!tail.every((word, index) => word.length > 0 && word === head[index])) continue;
-        const trailingPart = before.at(-1) ?? "";
-        if (trailing && !(trailingPart && (after[leading + length] ?? "").startsWith(trailingPart)))
-          continue;
-        const leadingPart = after[0] ?? "";
-        if (leading && !(leadingPart && (before[tailStart - 1] ?? "").endsWith(leadingPart)))
-          continue;
-        best = { dropPrevious: trailing + length, dropNext: leading };
-        bestLength = length;
-        break;
-      }
-    }
-  }
-  return best;
-}
-
-/** Joins piece transcripts in order, dropping words an overlapping piece heard twice. */
-export function joinDictationPieces(
-  pieces: readonly { readonly text: string; readonly overlaps: boolean }[],
-): string {
-  let words: string[] = [];
-  for (const piece of pieces) {
-    const next = piece.text.trim().split(/\s+/u).filter(Boolean);
-    if (next.length === 0) continue;
-    const repeated = piece.overlaps ? repeatedWords(words, next) : null;
-    if (repeated) {
-      words = words.slice(0, words.length - repeated.dropPrevious);
-      words.push(...next.slice(repeated.dropNext));
-    } else words.push(...next);
-  }
-  return words.join(" ");
+/** Joins piece transcripts in order; pieces never repeat audio, so every word is kept. */
+export function joinDictationPieces(texts: readonly string[]): string {
+  return texts
+    .map((text) => text.trim())
+    .filter(Boolean)
+    .join(" ");
 }

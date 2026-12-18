@@ -1,15 +1,22 @@
 import {
+  ChatGptDictationError,
+  DictationError,
+  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderConnectionAccount,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   chatGptDictationUnavailableMessage,
+  makeDictationTranscriber,
   resolveChatGptConnection,
 } from "./chatGptDictation.ts";
+import { LastingDictationError } from "./dictationPieces.ts";
 
 const scientAgent = (
   id: string,
@@ -147,5 +154,33 @@ describe("ChatGPT dictation repair", () => {
       version: "0.0.1",
     };
     expect(resolveChatGptConnection([outdated]).signInNeeded).toBeUndefined();
+  });
+});
+
+describe("dictation refusals", () => {
+  const refusing = (error: Error) =>
+    makeDictationTranscriber(
+      async () => AsyncResult.failure(Cause.fail(error)),
+      EnvironmentId.make("environment-local"),
+      { kind: "chatgpt", instanceId: ProviderInstanceId.make("codex") },
+    ).transcribe({ audioBase64: "", mimeType: "audio/wav", sampleRateHz: 16_000, durationMs: 0 });
+
+  it.each([
+    new DictationError({ reason: "rate-limited" }),
+    new DictationError({ reason: "key-rejected" }),
+    new ChatGptDictationError({ reason: "signed-out" }),
+  ])("marks $reason as lasting, so the audio is not sent again on its own", async (error) => {
+    await expect(refusing(error)).rejects.toBeInstanceOf(LastingDictationError);
+    await expect(refusing(error)).rejects.toThrow(error.message);
+  });
+
+  it.each([
+    new DictationError({ reason: "cloud-unavailable" }),
+    new ChatGptDictationError({ reason: "unavailable" }),
+  ])("lets $reason be tried again", async (error) => {
+    const failure = await refusing(error).catch((caught: unknown) => caught);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(LastingDictationError);
+    expect((failure as Error).message).toBe(error.message);
   });
 });

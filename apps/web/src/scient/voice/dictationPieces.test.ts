@@ -1,12 +1,13 @@
 import { VOICE_AUDIO_BASE64_MAX_CHARS } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   cutDictationPieces,
-  DICTATION_PIECE_OVERLAP_SECONDS,
+  type DictationPiece,
   DictationPieceCutter,
   DictationPieceStream,
   joinDictationPieces,
+  LastingDictationError,
 } from "./dictationPieces";
 import { encodeWavClip } from "./voiceWavEncoder";
 
@@ -29,6 +30,16 @@ function recording(parts: readonly (readonly ["speech" | "pause", number])[]): F
   return samples;
 }
 
+/** Every piece starts where the one before ended, fits one request, and the last ends the audio. */
+function expectContiguous(pieces: readonly DictationPiece[], length: number): void {
+  expect(pieces[0]!.start).toBe(0);
+  for (const [index, piece] of pieces.entries()) {
+    if (index > 0) expect(piece.start).toBe(pieces[index - 1]!.end);
+    expect(piece.samples.length / RATE).toBeLessThanOrEqual(30);
+  }
+  expect(pieces.at(-1)!.end).toBe(length);
+}
+
 describe("cutDictationPieces", () => {
   it("cuts a 10-minute dictation at pauses into pieces that each fit one request", () => {
     // 12 s of speech, then a 1 s pause, for ten minutes.
@@ -40,15 +51,9 @@ describe("cutDictationPieces", () => {
     const pieces = cutDictationPieces(samples, RATE);
 
     expect(pieces.length).toBeGreaterThanOrEqual(40);
-    expect(pieces.every((piece) => !piece.overlaps)).toBe(true);
     // Only the half second of silence after the last pause has no speech.
     expect(pieces.filter((piece) => !piece.speech)).toHaveLength(1);
-    // Every piece starts where the previous ended: no audio is lost between them.
-    for (const [index, piece] of pieces.entries()) {
-      if (index > 0) expect(piece.start).toBe(pieces[index - 1]!.end);
-    }
-    expect(pieces[0]!.start).toBe(0);
-    expect(pieces.at(-1)!.end).toBe(samples.length);
+    expectContiguous(pieces, samples.length);
     const longest = pieces.reduce((max, piece) =>
       piece.end - piece.start > max.end - max.start ? piece : max,
     );
@@ -56,22 +61,26 @@ describe("cutDictationPieces", () => {
     expect(encoded.base64.length).toBeLessThan(VOICE_AUDIO_BASE64_MAX_CHARS);
   });
 
-  it("forces a cut at 30 s of unbroken speech and repeats a second across it", () => {
-    const samples = recording([["speech", 95]]);
+  it("cuts unbroken speech at its quietest moment before 30 s, repeating nothing", () => {
+    // A 20 ms dip at 27.3 s is the quietest moment in the last five seconds before the limit.
+    const samples = recording([
+      ["speech", 27.3],
+      ["pause", 0.02],
+      ["speech", 12.68],
+    ]);
 
     const pieces = cutDictationPieces(samples, RATE);
 
-    expect(pieces.map((piece) => piece.overlaps)).toEqual([false, true, true, true]);
-    expect(pieces[1]!.start).toBe(30 * RATE - DICTATION_PIECE_OVERLAP_SECONDS * RATE);
-    for (const piece of pieces) expect(piece.samples.length / RATE).toBeLessThanOrEqual(30);
-    expect(pieces.at(-1)!.end).toBe(samples.length);
+    expect(pieces).toHaveLength(2);
+    expect(pieces[0]!.end).toBe(Math.round(27.31 * RATE));
+    expectContiguous(pieces, samples.length);
   });
 
   it("marks a quiet recording as having no speech instead of dropping it", () => {
     const samples = new Float32Array(RATE * 4).fill(0.004);
 
     expect(cutDictationPieces(samples, RATE)).toEqual([
-      expect.objectContaining({ start: 0, end: samples.length, overlaps: false, speech: false }),
+      expect.objectContaining({ start: 0, end: samples.length, speech: false, spoken: false }),
     ]);
   });
 
@@ -81,6 +90,10 @@ describe("cutDictationPieces", () => {
       ["pause", 0.7],
       ["speech", 31],
       ["pause", 40],
+      ["speech", 27.3],
+      ["pause", 0.02],
+      ["speech", 40],
+      ["pause", 1],
       ["speech", 0.3],
     ]);
     const whole = cutDictationPieces(samples, RATE);
@@ -119,42 +132,57 @@ describe("cutDictationPieces", () => {
   });
 });
 
+describe("piece boundaries keep every word", () => {
+  it.each([30.4, 60.4, 95])("keeps the end of %d s of unbroken speech", (seconds) => {
+    const samples = recording([["speech", seconds]]);
+
+    expectContiguous(cutDictationPieces(samples, RATE), samples.length);
+  });
+
+  it("keeps a short spoken ending after a pause", () => {
+    const samples = recording([
+      ["speech", 9.5],
+      ["pause", 0.5],
+      ["speech", 0.4],
+    ]);
+
+    const pieces = cutDictationPieces(samples, RATE);
+
+    expect(pieces.at(-1)!.end).toBe(samples.length);
+    expect(pieces.some((piece) => piece.end === samples.length && piece.speech)).toBe(true);
+  });
+
+  it("cuts inside a pause that reaches the 30 s limit", () => {
+    const samples = recording([
+      ["speech", 29.7],
+      ["pause", 1],
+      ["speech", 5],
+    ]);
+
+    const pieces = cutDictationPieces(samples, RATE);
+
+    expect(pieces[0]!.end / RATE).toBeGreaterThan(29.7);
+    expect(pieces[0]!.end / RATE).toBeLessThanOrEqual(30);
+    expectContiguous(pieces, samples.length);
+  });
+});
+
 describe("joinDictationPieces", () => {
-  it("drops the words an overlapping piece heard twice", () => {
-    expect(
-      joinDictationPieces([
-        { text: "We measured the quick brown fox", overlaps: false },
-        { text: "brown fox. Then it jumped", overlaps: true },
-      ]),
-    ).toBe("We measured the quick brown fox. Then it jumped");
-  });
-
-  it("replaces a word the cut split with its whole form", () => {
-    expect(
-      joinDictationPieces([
-        { text: "we measured the samp", overlaps: false },
-        { text: "measured the sample size twice", overlaps: true },
-      ]),
-    ).toBe("we measured the sample size twice");
-  });
-
-  it("keeps repeated words across a pause, where nothing was heard twice", () => {
-    expect(
-      joinDictationPieces([
-        { text: "yes", overlaps: false },
-        { text: "yes", overlaps: false },
-      ]),
-    ).toBe("yes yes");
+  it("keeps every word where pieces meet, since no audio is sent twice", () => {
+    expect(joinDictationPieces(["the patient is not", "patient is stable"])).toBe(
+      "the patient is not patient is stable",
+    );
+    expect(joinDictationPieces(["the patient is not", "patient is noticeably better"])).toBe(
+      "the patient is not patient is noticeably better",
+    );
+    expect(joinDictationPieces(["we tested the sam", "sample twice"])).toBe(
+      "we tested the sam sample twice",
+    );
+    expect(joinDictationPieces(["yes", "yes"])).toBe("yes yes");
   });
 
   it("joins Hebrew pieces and skips empty ones", () => {
-    expect(
-      joinDictationPieces([
-        { text: "שלום לכולם", overlaps: false },
-        { text: "  ", overlaps: false },
-        { text: "לכולם היום נדבר", overlaps: true },
-      ]),
-    ).toBe("שלום לכולם היום נדבר");
+    expect(joinDictationPieces(["שלום לכולם", "  ", "היום נדבר"])).toBe("שלום לכולם היום נדבר");
   });
 });
 
@@ -169,6 +197,19 @@ function growingPieces(count: number): Float32Array {
 function pieceIndex(samples: Float32Array): number {
   const seconds = samples.length / RATE;
   return seconds === 10.5 ? 0 : seconds - 11;
+}
+
+/** An engine that answers `p<index>`, or fails pieces listed in `failing` until they are removed. */
+function engine(failing: Map<number, () => Error | string>) {
+  const requests: number[] = [];
+  const transcribe = async (samples: Float32Array) => {
+    const index = pieceIndex(samples);
+    requests.push(index);
+    const failure = failing.get(index)?.();
+    if (failure instanceof Error) throw failure;
+    return failure ?? `p${index}`;
+  };
+  return { requests, transcribe };
 }
 
 describe("DictationPieceStream", () => {
@@ -196,50 +237,17 @@ describe("DictationPieceStream", () => {
     expect(text).toBe("p0 p1 p2 p3 p4 p5 p6");
   });
 
-  it("tries a piece that failed while recording again when the recording ends", async () => {
+  it("tries a piece that failed while recording again, after a pause", async () => {
     const signal = new AbortController().signal;
     let failures = 1;
-    let calls = 0;
-    const stream = new DictationPieceStream(
-      RATE,
-      async (samples) => {
-        calls += 1;
-        if (pieceIndex(samples) === 0 && failures > 0) {
-          failures -= 1;
-          throw new Error("network dropped");
-        }
-        return `p${pieceIndex(samples)}`;
-      },
-      signal,
-      { retryDelaysMs: [0] },
+    const { requests, transcribe } = engine(
+      new Map([[0, () => (failures-- > 0 ? new Error("network dropped") : "p0")]]),
     );
+    const stream = new DictationPieceStream(RATE, transcribe, signal, { retryDelaysMs: [0] });
     stream.feed(growingPieces(3));
 
     await expect(stream.finish(signal)).resolves.toBe("p0 p1 p2");
-    expect(calls).toBe(4);
-  });
-
-  it("fails once a piece keeps failing, and stops the others", async () => {
-    const signal = new AbortController().signal;
-    const aborted = vi.fn();
-    const stream = new DictationPieceStream(
-      RATE,
-      (samples, pieceSignal) => {
-        if (pieceIndex(samples) === 0) return Promise.reject(new Error("engine failed"));
-        return new Promise((_, reject) =>
-          pieceSignal.addEventListener("abort", () => {
-            aborted();
-            reject(pieceSignal.reason);
-          }),
-        );
-      },
-      signal,
-      { retryDelaysMs: [] },
-    );
-    stream.feed(growingPieces(5));
-
-    await expect(stream.finish(signal)).rejects.toThrow("engine failed");
-    expect(aborted).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveLength(4);
   });
 
   it("sends a recording with no speech whole, and skips silence once there is speech", async () => {
@@ -247,15 +255,23 @@ describe("DictationPieceStream", () => {
     const sent: number[] = [];
     const transcribe = async (samples: Float32Array) => {
       sent.push(samples.length / RATE);
-      return "words";
+      return "";
     };
     const quiet = new DictationPieceStream(RATE, transcribe, signal);
     quiet.feed(new Float32Array(RATE * 65).fill(0.004));
-    await expect(quiet.finish(signal)).resolves.toBe("words");
+    // Nothing was said, so an empty transcript is an answer, not a failure.
+    await expect(quiet.finish(signal)).resolves.toBe("");
     expect(sent.reduce((sum, seconds) => sum + seconds, 0)).toBeGreaterThanOrEqual(65);
 
     sent.length = 0;
-    const spoken = new DictationPieceStream(RATE, transcribe, signal);
+    const spoken = new DictationPieceStream(
+      RATE,
+      async (samples) => {
+        sent.push(samples.length / RATE);
+        return "words";
+      },
+      signal,
+    );
     spoken.feed(
       recording([
         ["pause", 45],
@@ -306,39 +322,62 @@ describe("DictationPieceStream", () => {
   });
 });
 
-describe("review regressions: no speech is lost at piece edges", () => {
-  it("keeps the last 0.4 s of 30.4 s of unbroken speech", () => {
-    const samples = recording([["speech", 30.4]]);
+describe("a piece that fails", () => {
+  it("is sent three times in all, never again at once when recording stops", async () => {
+    const signal = new AbortController().signal;
+    const { requests, transcribe } = engine(new Map([[0, () => new Error("engine failed")]]));
+    const stream = new DictationPieceStream(RATE, transcribe, signal, { retryDelaysMs: [0, 0] });
+    stream.feed(growingPieces(3));
 
-    const pieces = cutDictationPieces(samples, RATE);
-
-    expect(pieces.at(-1)!.end).toBe(samples.length);
+    await expect(stream.finish(signal)).rejects.toThrow("engine failed");
+    expect(requests.filter((index) => index === 0)).toHaveLength(3);
   });
 
-  it("keeps a short spoken ending after a pause", () => {
-    const samples = recording([
-      ["speech", 9.5],
-      ["pause", 0.5],
-      ["speech", 0.4],
-    ]);
+  it("is sent once when the engine refused it for good", async () => {
+    const signal = new AbortController().signal;
+    const { requests, transcribe } = engine(
+      new Map([[1, () => new LastingDictationError({ message: "Sign in to dictate." })]]),
+    );
+    const stream = new DictationPieceStream(RATE, transcribe, signal, { retryDelaysMs: [0, 0] });
+    stream.feed(growingPieces(3));
 
-    const pieces = cutDictationPieces(samples, RATE);
-
-    expect(pieces.at(-1)!.end).toBe(samples.length);
+    await expect(stream.finish(signal)).rejects.toThrow("Sign in to dictate.");
+    expect(requests.filter((index) => index === 1)).toHaveLength(1);
   });
 
-  it("keeps a forced piece within 30 s, its repeated second included", () => {
-    const pieces = cutDictationPieces(recording([["speech", 95]]), RATE);
+  it("keeps the pieces heard around it, and Retry sends only what is missing", async () => {
+    const signal = new AbortController().signal;
+    const failing = new Map<number, () => Error | string>([[1, () => new Error("engine failed")]]);
+    const { requests, transcribe } = engine(failing);
+    const stream = new DictationPieceStream(RATE, transcribe, signal, {
+      retryDelaysMs: [],
+      concurrency: 1,
+    });
+    stream.feed(growingPieces(4));
 
-    for (const piece of pieces) expect((piece.end - piece.start) / RATE).toBeLessThanOrEqual(30);
+    await expect(stream.finish(signal)).rejects.toThrow("engine failed");
+    // Nothing new starts after the failure; the piece already heard is kept.
+    expect(stream.heard).toBe("p0");
+    expect(requests).toEqual([0, 1]);
+
+    failing.clear();
+    requests.length = 0;
+    await expect(stream.retry(new AbortController().signal)).resolves.toBe("p0 p1 p2 p3");
+    expect(requests).toEqual([1, 2, 3]);
   });
 
-  it("keeps an edge word that is not a piece of a repeated word", () => {
-    expect(
-      joinDictationPieces([
-        { text: "the patient is not", overlaps: false },
-        { text: "patient is stable", overlaps: true },
-      ]),
-    ).toBe("the patient is not patient is stable");
+  it("counts an empty transcript for speech as a failure, not as silence", async () => {
+    const signal = new AbortController().signal;
+    const failing = new Map<number, () => Error | string>([[1, () => ""]]);
+    const { requests, transcribe } = engine(failing);
+    const stream = new DictationPieceStream(RATE, transcribe, signal, { retryDelaysMs: [0, 0] });
+    stream.feed(growingPieces(3));
+
+    await expect(stream.finish(signal)).rejects.toThrow("Could not transcribe this recording.");
+    expect(requests.filter((index) => index === 1)).toHaveLength(3);
+    expect(stream.heard).toBe("p0 p2");
+
+    failing.clear();
+    await expect(stream.retry(new AbortController().signal)).resolves.toBe("p0 p1 p2");
   });
 });
