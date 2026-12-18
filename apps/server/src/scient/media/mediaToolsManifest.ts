@@ -51,11 +51,31 @@ const asset = (platformArch: MediaToolsPlatformArch, sha256: string, sizeBytes: 
 const MEDIA_TOOLS_MANIFEST: MediaToolsManifest = {
   release: RELEASE,
   assets: {
-    "darwin-arm64": asset("darwin-arm64", "", 0),
-    "darwin-x64": asset("darwin-x64", "", 0),
-    "linux-x64": asset("linux-x64", "", 0),
-    "linux-arm64": asset("linux-arm64", "", 0),
-    "win32-x64": asset("win32-x64", "", 0),
+    "darwin-arm64": asset(
+      "darwin-arm64",
+      "48ba5d32357933fa41f836c67cacdb49aa4b792b74c0cb0f579cd245b4af93c0",
+      4532823,
+    ),
+    "darwin-x64": asset(
+      "darwin-x64",
+      "e0a62c3b384b8ad13e5caf2f1c57d354726fba6107e926ce25018702466296a3",
+      4522002,
+    ),
+    "linux-x64": asset(
+      "linux-x64",
+      "c2132504261e6b7bb6356ff1514f53f40cd92497431de783b3068326ee9bc2b8",
+      6111525,
+    ),
+    "linux-arm64": asset(
+      "linux-arm64",
+      "cdfc2a4d86dc1310387c92ed1d4c4759699cd3e94d0cb40c68a9a8a2dd94fbc3",
+      5838737,
+    ),
+    "win32-x64": asset(
+      "win32-x64",
+      "093c5df7f8dd2ba1358b77e38c5b4f7f62b1af56e4132155865f6bb637a53dd3",
+      5014272,
+    ),
     // Not built yet: Windows on Arm uses an FFmpeg of its own.
     "win32-arm64": null,
   },
