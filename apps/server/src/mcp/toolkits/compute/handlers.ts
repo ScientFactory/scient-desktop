@@ -208,7 +208,6 @@ const latestExecution = Effect.fn("ScientComputeToolkit.latestExecution")(functi
   return execution;
 });
 
-/** Reads a run back as text plus figure images the model can look at. */
 /** The module a Python run stopped on, with the Python that lacked it and the call that adds it. */
 function missingInSession(
   session: ComputeSessionRecord,
@@ -231,6 +230,7 @@ function missingInSession(
   });
 }
 
+/** Reads a run back as text plus figure images the model can look at. */
 const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
   scope: AgentScope,
   session: ComputeSessionRecord,

@@ -46,10 +46,10 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
     leaving those free made the resolver pick newer versions that the plan then refused), refuses a
     resolution that needs another version of something installed, and installs only the missing
     pins with `--no-deps`. Nothing in the project records these.
-  Python's descriptor carries the `packages` capability only when this is available. The app offers
-  it for the reviewed names in `@t3tools/shared/pythonPackages`; agents use `scient_compute_setup`
-  with `package`, and a run that stops on `ModuleNotFoundError` returns `missing` (module, package
-  name when known, the Python that ran, and that call).
+    Python's descriptor carries the `packages` capability only when this is available. The app offers
+    it for the reviewed names in `@t3tools/shared/pythonPackages`; agents use `scient_compute_setup`
+    with `package`, and a run that stops on `ModuleNotFoundError` returns `missing` (module, package
+    name when known, the Python that ran, and that call).
 - **Shell and Compute.** A `pip install` in the agent's shell reaches whichever `pip` is first on
   its PATH, which need not be the Python a session runs; Compute does not adopt it. A run's
   `missing` names the exact interpreter so an agent can tell, and `scient_compute_setup` is the one

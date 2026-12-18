@@ -69,11 +69,11 @@ export const INSTALLED_SCRIPT = [
   "    out.write(''.join(key + '\\t' + version + '\\n' for key, (version, _) in seen.items()))",
 ].join("\n");
 
-export const normalizedName = (name: string) => name.replace(/[-_.]+/gu, "-").toLowerCase();
+const normalizedName = (name: string) => name.replace(/[-_.]+/gu, "-").toLowerCase();
 const PIN = /^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)$/u;
 
 /** `name<TAB>version` lines, as the installed script writes them, keyed by normalized name. */
-export const presentVersions = (present: string): ReadonlyMap<string, string> =>
+const presentVersions = (present: string): ReadonlyMap<string, string> =>
   new Map(
     present
       .split(/\r?\n/u)
@@ -439,7 +439,11 @@ export function makePythonLibraries(input: {
           const file = NodePath.join(root, "requirements.txt");
           recorded = yield* Effect.tryPromise({
             try: async () => {
-              const next = withRequirement(await NodeFSP.readFile(file, "utf8"), distribution, version);
+              const next = withRequirement(
+                await NodeFSP.readFile(file, "utf8"),
+                distribution,
+                version,
+              );
               if (next !== null) await NodeFSP.writeFile(file, next);
               return "requirements.txt";
             },
@@ -585,7 +589,9 @@ export function makePythonLibraries(input: {
         ),
       ),
     );
-    const pin = missing.find((entry) => normalizedName(entry.split("==")[0]!) === normalizedName(distribution));
+    const pin = missing.find(
+      (entry) => normalizedName(entry.split("==")[0]!) === normalizedName(distribution),
+    );
     return {
       into: "scient" as const,
       installed: missing,
@@ -655,14 +661,14 @@ export function makePythonLibraries(input: {
                 target.launched !== undefined
                   ? target.launched.privateFolder
                   : yield* Effect.promise(async () => {
-                  const kernel = privateKernelDirectory(
-                    input.computeDir,
-                    "python",
-                    python.real,
-                    python.version,
-                  );
-                  return (await exists(kernel)) ? kernel : null;
-                }),
+                      const kernel = privateKernelDirectory(
+                        input.computeDir,
+                        "python",
+                        python.real,
+                        python.version,
+                      );
+                      return (await exists(kernel)) ? kernel : null;
+                    }),
               distribution,
               because: plan.because,
             });

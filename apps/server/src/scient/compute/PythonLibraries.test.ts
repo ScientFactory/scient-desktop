@@ -101,8 +101,9 @@ describe("planPackageDestination", () => {
       records: null,
     });
     // uv add syncs .venv, so another project venv is installed into directly.
-    expect(plan({ prefix: "/work/study/env", basePrefix: "/usr" }, { pyproject: true, uvLock: true }))
-      .toMatchObject({ manager: "uv-pip" });
+    expect(
+      plan({ prefix: "/work/study/env", basePrefix: "/usr" }, { pyproject: true, uvLock: true }),
+    ).toMatchObject({ manager: "uv-pip" });
   });
 
   it("follows an explicit choice, refusing to install into a Python that is not the project's", () => {
@@ -141,8 +142,9 @@ describe("withRequirement", () => {
 
   it("leaves a file that already names the package, however it is spelled", () => {
     expect(withRequirement("PyYAML==6.0\n", "pyyaml", "6.0.3")).toBeNull();
-    expect(withRequirement("python_dateutil>=2 ; python_version>'3'\n", "python-dateutil", "2"))
-      .toBeNull();
+    expect(
+      withRequirement("python_dateutil>=2 ; python_version>'3'\n", "python-dateutil", "2"),
+    ).toBeNull();
   });
 });
 
