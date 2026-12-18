@@ -387,6 +387,11 @@
       "path": "vite.config.ts",
       "anchor": "const SCIENT_ENGLISH_ONLY_FILES = [",
       "purpose": "Scient-owned screens, including the static asset image surface, stay outside T3's untranslated-copy lint until they are translated."
+    },
+    {
+      "path": "apps/server/src/provider/ProviderInstanceRegistryHydration.ts",
+      "anchor": "yield* agentShellHostEnvironment(",
+      "purpose": "Put the agent shell Python shims first on PATH in the provider host environment when scientificComputing.agentShellPython is on; otherwise the environment is unchanged."
     }
   ],
   "scientMounts": [

@@ -8,11 +8,11 @@ import * as Schema from "effect/Schema";
  * Shims change only with Scient itself; settings and choices change only `routes.json` and
  * `bootstrap`, because cmd.exe reads a running batch file by offset.
  */
-export const AGENT_SHELL_FOLDER = "agent-shell";
+const AGENT_SHELL_FOLDER = "agent-shell";
 /** Present in `bin/`, so neither shim nor launcher ever finds itself when stepping aside. */
 export const AGENT_SHELL_MARKER = ".scient-shell-python";
-export const AGENT_SHELL_COMMANDS = ["python", "python3"] as const;
-export const AGENT_SHELL_ROUTES_VERSION = 1;
+const AGENT_SHELL_COMMANDS = ["python", "python3"] as const;
+const AGENT_SHELL_ROUTES_VERSION = 1;
 /** Runs kept per project; older ones are removed when routes are refreshed. */
 export const AGENT_SHELL_RUNS_KEPT = 2000;
 
