@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   cutDictationPieces,
   DICTATION_PIECE_OVERLAP_SECONDS,
+  DictationPieceCutter,
+  DictationPieceStream,
   joinDictationPieces,
-  transcribeDictationPieces,
 } from "./dictationPieces";
 import { encodeWavClip } from "./voiceWavEncoder";
 
@@ -40,12 +41,14 @@ describe("cutDictationPieces", () => {
 
     expect(pieces.length).toBeGreaterThanOrEqual(40);
     expect(pieces.every((piece) => !piece.overlaps)).toBe(true);
+    // Only the half second of silence after the last pause has no speech.
+    expect(pieces.filter((piece) => !piece.speech)).toHaveLength(1);
     // Every piece starts where the previous ended: no audio is lost between them.
     for (const [index, piece] of pieces.entries()) {
       if (index > 0) expect(piece.start).toBe(pieces[index - 1]!.end);
     }
     expect(pieces[0]!.start).toBe(0);
-    expect(pieces.at(-1)!.end).toBeGreaterThan(samples.length - RATE * 2);
+    expect(pieces.at(-1)!.end).toBe(samples.length);
     const longest = pieces.reduce((max, piece) =>
       piece.end - piece.start > max.end - max.start ? piece : max,
     );
@@ -60,23 +63,46 @@ describe("cutDictationPieces", () => {
 
     expect(pieces.map((piece) => piece.overlaps)).toEqual([false, true, true, true]);
     expect(pieces[1]!.start).toBe(30 * RATE - DICTATION_PIECE_OVERLAP_SECONDS * RATE);
-    for (const piece of pieces) {
-      expect((piece.end - piece.start) / RATE).toBeLessThanOrEqual(
-        30 + DICTATION_PIECE_OVERLAP_SECONDS,
-      );
-    }
+    for (const piece of pieces) expect(piece.samples.length / RATE).toBeLessThanOrEqual(30);
     expect(pieces.at(-1)!.end).toBe(samples.length);
   });
 
-  it("sends a quiet recording whole instead of dropping it", () => {
+  it("marks a quiet recording as having no speech instead of dropping it", () => {
     const samples = new Float32Array(RATE * 4).fill(0.004);
 
     expect(cutDictationPieces(samples, RATE)).toEqual([
-      { start: 0, end: samples.length, overlaps: false },
+      expect.objectContaining({ start: 0, end: samples.length, overlaps: false, speech: false }),
     ]);
   });
 
-  it("skips a stretch of silence between spoken parts", () => {
+  it("cuts the same pieces whatever size the audio arrives in", () => {
+    const samples = recording([
+      ["speech", 14],
+      ["pause", 0.7],
+      ["speech", 31],
+      ["pause", 40],
+      ["speech", 0.3],
+    ]);
+    const whole = cutDictationPieces(samples, RATE);
+    const streamed: { start: number; end: number; samples: Float32Array }[] = [];
+    const cutter = new DictationPieceCutter(RATE, (piece) => streamed.push(piece));
+    // Awkward sizes: frames and seconds never line up with them.
+    for (
+      let offset = 0, size = 37;
+      offset < samples.length;
+      offset += size, size = ((size * 7) % 4099) + 1
+    )
+      cutter.push(samples.subarray(offset, Math.min(samples.length, offset + size)));
+    cutter.finish();
+
+    expect(streamed.map(({ start, end }) => [start, end])).toEqual(
+      whole.map(({ start, end }) => [start, end]),
+    );
+    for (const [index, piece] of streamed.entries())
+      expect(piece.samples).toEqual(whole[index]!.samples);
+  });
+
+  it("marks a stretch of silence between spoken parts as having no speech", () => {
     const samples = recording([
       ["speech", 11],
       ["pause", 40],
@@ -84,9 +110,11 @@ describe("cutDictationPieces", () => {
     ]);
 
     const pieces = cutDictationPieces(samples, RATE);
-    const heard = pieces.reduce((sum, piece) => sum + piece.end - piece.start, 0) / RATE;
+    const heard = pieces
+      .filter((piece) => piece.speech)
+      .reduce((sum, piece) => sum + piece.end - piece.start, 0);
 
-    expect(heard).toBeLessThan(25);
+    expect(heard / RATE).toBeLessThan(30);
     expect(pieces.at(-1)!.end).toBe(samples.length);
   });
 });
@@ -130,55 +158,187 @@ describe("joinDictationPieces", () => {
   });
 });
 
-describe("transcribeDictationPieces", () => {
-  const pieces = Array.from({ length: 7 }, (_, index) => ({
-    start: index * RATE,
-    end: (index + 1) * RATE,
-    overlaps: false,
-  }));
+/** Pieces of different lengths: speech of 10 s, 11 s, 12 s … each ending at a 1 s pause. */
+function growingPieces(count: number): Float32Array {
+  const parts: ["speech" | "pause", number][] = [];
+  for (let index = 0; index < count; index += 1) parts.push(["speech", 10 + index], ["pause", 1]);
+  return recording(parts);
+}
 
+/** Which of `growingPieces` this is: the first is 10.5 s, the next 12 s, 13 s … */
+function pieceIndex(samples: Float32Array): number {
+  const seconds = samples.length / RATE;
+  return seconds === 10.5 ? 0 : seconds - 11;
+}
+
+describe("DictationPieceStream", () => {
   it("keeps the recording's order while pieces finish out of order", async () => {
     // Each even piece finishes only after the odd piece behind it, so later pieces land first.
-    const finishedPieces = Array.from({ length: pieces.length + 1 }, () =>
-      Promise.withResolvers<void>(),
-    );
+    const finished = Array.from({ length: 8 }, () => Promise.withResolvers<void>());
     const finishOrder: number[] = [];
-    const text = await transcribeDictationPieces(
-      pieces,
-      async (piece) => {
-        const index = piece.start / RATE;
-        if (index % 2 === 0 && index + 1 < pieces.length) await finishedPieces[index + 1]!.promise;
+    const signal = new AbortController().signal;
+    const stream = new DictationPieceStream(
+      RATE,
+      async (samples) => {
+        const index = pieceIndex(samples);
+        if (index % 2 === 0 && index + 1 < 7) await finished[index + 1]!.promise;
         finishOrder.push(index);
-        finishedPieces[index]!.resolve();
+        finished[index]!.resolve();
         return `p${index}`;
       },
-      new AbortController().signal,
+      signal,
     );
+    stream.feed(growingPieces(7));
+
+    const text = await stream.finish(signal);
 
     expect(finishOrder.slice(0, 2)).toEqual([1, 0]);
     expect(text).toBe("p0 p1 p2 p3 p4 p5 p6");
   });
 
-  it("stops the other pieces once one fails", async () => {
-    const started = vi.fn();
+  it("tries a piece that failed while recording again when the recording ends", async () => {
+    const signal = new AbortController().signal;
+    let failures = 1;
+    let calls = 0;
+    const stream = new DictationPieceStream(
+      RATE,
+      async (samples) => {
+        calls += 1;
+        if (pieceIndex(samples) === 0 && failures > 0) {
+          failures -= 1;
+          throw new Error("network dropped");
+        }
+        return `p${pieceIndex(samples)}`;
+      },
+      signal,
+      { retryDelaysMs: [0] },
+    );
+    stream.feed(growingPieces(3));
+
+    await expect(stream.finish(signal)).resolves.toBe("p0 p1 p2");
+    expect(calls).toBe(4);
+  });
+
+  it("fails once a piece keeps failing, and stops the others", async () => {
+    const signal = new AbortController().signal;
     const aborted = vi.fn();
-    const result = transcribeDictationPieces(
-      pieces,
-      (piece, signal) => {
-        started(piece.start / RATE);
-        if (piece.start === RATE) return Promise.reject(new Error("engine failed"));
+    const stream = new DictationPieceStream(
+      RATE,
+      (samples, pieceSignal) => {
+        if (pieceIndex(samples) === 0) return Promise.reject(new Error("engine failed"));
         return new Promise((_, reject) =>
-          signal.addEventListener("abort", () => {
+          pieceSignal.addEventListener("abort", () => {
             aborted();
-            reject(signal.reason);
+            reject(pieceSignal.reason);
           }),
         );
       },
-      new AbortController().signal,
+      signal,
+      { retryDelaysMs: [] },
     );
+    stream.feed(growingPieces(5));
 
-    await expect(result).rejects.toThrow("engine failed");
-    expect(started).toHaveBeenCalledTimes(3);
+    await expect(stream.finish(signal)).rejects.toThrow("engine failed");
     expect(aborted).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends a recording with no speech whole, and skips silence once there is speech", async () => {
+    const signal = new AbortController().signal;
+    const sent: number[] = [];
+    const transcribe = async (samples: Float32Array) => {
+      sent.push(samples.length / RATE);
+      return "words";
+    };
+    const quiet = new DictationPieceStream(RATE, transcribe, signal);
+    quiet.feed(new Float32Array(RATE * 65).fill(0.004));
+    await expect(quiet.finish(signal)).resolves.toBe("words");
+    expect(sent.reduce((sum, seconds) => sum + seconds, 0)).toBeGreaterThanOrEqual(65);
+
+    sent.length = 0;
+    const spoken = new DictationPieceStream(RATE, transcribe, signal);
+    spoken.feed(
+      recording([
+        ["pause", 45],
+        ["speech", 5],
+        ["pause", 45],
+      ]),
+    );
+    await spoken.finish(signal);
+    expect(sent.reduce((sum, seconds) => sum + seconds, 0)).toBeLessThan(45);
+  });
+
+  it("holds at most a few pieces of audio in memory however long the dictation runs", async () => {
+    const signal = new AbortController().signal;
+    const called = Array.from({ length: 300 }, () => Promise.withResolvers<void>());
+    let pieces = 0;
+    let peak = 0;
+    const stream: DictationPieceStream = new DictationPieceStream(
+      RATE,
+      async () => {
+        peak = Math.max(peak, stream.retainedSamples);
+        called[pieces]!.resolve();
+        pieces += 1;
+        return `p${pieces}`;
+      },
+      signal,
+    );
+    // An hour of speech with a pause every 13 s, as the microphone delivers it.
+    const pattern = recording([
+      ["speech", 12],
+      ["pause", 1],
+    ]);
+    const patterns = Math.ceil(3_600 / 13);
+    for (let index = 0; index < patterns; index += 1) {
+      for (let offset = 0; offset < pattern.length; offset += 2_048) {
+        stream.feed(pattern.subarray(offset, offset + 2_048));
+        peak = Math.max(peak, stream.retainedSamples);
+      }
+      // Each piece goes out while the next is still being recorded.
+      await called[index]!.promise;
+    }
+
+    const text = await stream.finish(signal);
+
+    expect(pieces).toBe(patterns);
+    expect(text.split(" ")).toHaveLength(patterns);
+    // The piece being cut, the one kept back for a short ending, and three being sent.
+    expect(peak / RATE).toBeLessThanOrEqual(5 * 30);
+  });
+});
+
+describe("review regressions: no speech is lost at piece edges", () => {
+  it("keeps the last 0.4 s of 30.4 s of unbroken speech", () => {
+    const samples = recording([["speech", 30.4]]);
+
+    const pieces = cutDictationPieces(samples, RATE);
+
+    expect(pieces.at(-1)!.end).toBe(samples.length);
+  });
+
+  it("keeps a short spoken ending after a pause", () => {
+    const samples = recording([
+      ["speech", 9.5],
+      ["pause", 0.5],
+      ["speech", 0.4],
+    ]);
+
+    const pieces = cutDictationPieces(samples, RATE);
+
+    expect(pieces.at(-1)!.end).toBe(samples.length);
+  });
+
+  it("keeps a forced piece within 30 s, its repeated second included", () => {
+    const pieces = cutDictationPieces(recording([["speech", 95]]), RATE);
+
+    for (const piece of pieces) expect((piece.end - piece.start) / RATE).toBeLessThanOrEqual(30);
+  });
+
+  it("keeps an edge word that is not a piece of a repeated word", () => {
+    expect(
+      joinDictationPieces([
+        { text: "the patient is not", overlaps: false },
+        { text: "patient is stable", overlaps: true },
+      ]),
+    ).toBe("the patient is not patient is stable");
   });
 });

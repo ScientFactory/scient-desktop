@@ -1,6 +1,7 @@
 // SCIENT-OWNED: dictation with ChatGPT or a cloud engine from Accounts. These engines take one clip
-// per request, so the recording is captured like T3's, then cut at pauses into pieces that are
-// transcribed and joined. Nothing limits how long a dictation runs.
+// per request, so the recording is captured like T3's and streamed into pieces cut at pauses, which
+// are transcribed while recording continues and joined at the end. Nothing limits how long a
+// dictation runs, and memory holds only the pieces in progress.
 
 import {
   throwIfVoiceTranscriptionAborted,
@@ -25,7 +26,7 @@ import {
   SIGN_IN_TO_DICTATE_MESSAGE,
 } from "./chatGptDictation";
 import type { ScientDictationContext, ScientDictationDestination } from "./dictationDestination";
-import { cutDictationPieces, transcribeDictationPieces } from "./dictationPieces";
+import { DictationPieceStream } from "./dictationPieces";
 import { encodeWavClip } from "./voiceWavEncoder";
 
 /** The capture worklet's output rate. */
@@ -87,51 +88,63 @@ export function createScientDictationPlatform(input: {
       input.destination.environmentId,
       selection,
     );
+    const transcribePiece = async (samples: Float32Array, pieceSignal: AbortSignal) => {
+      if (!input.hasAudioConsent())
+        throw new VoiceTranscriptionError({
+          code: "cancelled",
+          ...translatableMessage(msg("Voice transcription was cancelled.")),
+        });
+      const clip = encodeWavClip([samples], CAPTURE_SAMPLE_RATE_HZ);
+      const result = await transcriber.transcribe(
+        {
+          audioBase64: clip.base64,
+          mimeType: "audio/wav",
+          sampleRateHz: clip.sampleRateHz,
+          durationMs: clip.durationMs,
+          ...(options.speechHints?.length ? { hints: options.speechHints } : {}),
+          ...(language ? { language } : {}),
+        },
+        pieceSignal,
+      );
+      return result.text;
+    };
+    const finish = async (stream: DictationPieceStream, finishSignal: AbortSignal) => {
+      try {
+        return applySpelling(await stream.finish(finishSignal));
+      } catch (cause) {
+        throwIfVoiceTranscriptionAborted(finishSignal);
+        if (isVoiceTranscriptionError(cause)) throw cause;
+        throw new VoiceTranscriptionError({
+          code: "transcription-failed",
+          message: cause instanceof Error ? cause.message : String(cause),
+          cause,
+        });
+      }
+    };
+    // Audio streams in while recording; pieces go out as they are cut.
+    const live = new DictationPieceStream(CAPTURE_SAMPLE_RATE_HZ, transcribePiece, signal);
     return {
       locale: language ?? "auto",
+      streaming: {
+        feed: (pcm: Float32Array) => live.feed(pcm),
+        finish: ({ signal: finishSignal }) => finish(live, finishSignal),
+      },
+      // A recording that ended before streaming began, or a retry, is read back a second at a time.
       transcribe: async (uri, { signal: transcriptionSignal }) => {
         const response = await fetch(uri, { signal: transcriptionSignal });
-        const samples = new Float32Array(await response.arrayBuffer());
+        const recording = await response.blob();
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
-        const pieces = cutDictationPieces(samples, CAPTURE_SAMPLE_RATE_HZ);
-        try {
-          const text = await transcribeDictationPieces(
-            pieces,
-            async (piece, pieceSignal) => {
-              if (!input.hasAudioConsent())
-                throw new VoiceTranscriptionError({
-                  code: "cancelled",
-                  ...translatableMessage(msg("Voice transcription was cancelled.")),
-                });
-              const clip = encodeWavClip(
-                [samples.subarray(piece.start, piece.end)],
-                CAPTURE_SAMPLE_RATE_HZ,
-              );
-              const result = await transcriber.transcribe(
-                {
-                  audioBase64: clip.base64,
-                  mimeType: "audio/wav",
-                  sampleRateHz: clip.sampleRateHz,
-                  durationMs: clip.durationMs,
-                  ...(options.speechHints?.length ? { hints: options.speechHints } : {}),
-                  ...(language ? { language } : {}),
-                },
-                pieceSignal,
-              );
-              return result.text;
-            },
-            transcriptionSignal,
-          );
-          return applySpelling(text);
-        } catch (cause) {
+        const stream = new DictationPieceStream(
+          CAPTURE_SAMPLE_RATE_HZ,
+          transcribePiece,
+          transcriptionSignal,
+        );
+        const step = CAPTURE_SAMPLE_RATE_HZ * Float32Array.BYTES_PER_ELEMENT;
+        for (let offset = 0; offset < recording.size; offset += step) {
+          stream.feed(new Float32Array(await recording.slice(offset, offset + step).arrayBuffer()));
           throwIfVoiceTranscriptionAborted(transcriptionSignal);
-          if (isVoiceTranscriptionError(cause)) throw cause;
-          throw new VoiceTranscriptionError({
-            code: "transcription-failed",
-            message: cause instanceof Error ? cause.message : String(cause),
-            cause,
-          });
         }
+        return finish(stream, transcriptionSignal);
       },
     };
   });
