@@ -13,9 +13,12 @@ import {
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
@@ -78,6 +81,39 @@ const sendChunk = (
   const bytes = chunkOf(file, index);
   return uploads.receiveChunk({ token, index, sha256: sha256(bytes), body: Stream.make(bytes) });
 };
+
+const sendAll = Effect.fn(function* (
+  uploads: ChunkedAttachmentUploads,
+  token: string,
+  file: Uint8Array,
+) {
+  for (let index = 0; index * CHUNK < file.byteLength; index++) {
+    expect(yield* sendChunk(uploads, token, file, index)).toEqual({ ok: true });
+  }
+});
+
+/** The one session directory in progress. */
+const sessionDirectory = Effect.fn(function* (uploads: ChunkedAttachmentUploads) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const entries = yield* fileSystem.readDirectory(uploads.sessionsRoot);
+  expect(entries).toHaveLength(1);
+  return `${uploads.sessionsRoot}/${entries[0]}`;
+});
+
+/** A file system whose stats of session chunks wait for `gate` once `armed` is set. */
+const gatedChunkStats = (
+  fileSystem: FileSystem.FileSystem,
+  gate: { armed: boolean; started: Deferred.Deferred<void>; open: Deferred.Deferred<void> },
+): FileSystem.FileSystem => ({
+  ...fileSystem,
+  stat: (target) =>
+    gate.armed && target.includes("attachment-upload-sessions")
+      ? Deferred.succeed(gate.started, undefined).pipe(
+          Effect.andThen(Deferred.await(gate.open)),
+          Effect.andThen(fileSystem.stat(target)),
+        )
+      : fileSystem.stat(target),
+});
 
 const storedBytes = Effect.fn(function* (attachmentId: string) {
   const config = yield* ServerConfig.ServerConfig;
@@ -157,8 +193,9 @@ describe("ChunkedAttachmentUpload", () => {
           body: Stream.make(middle.subarray(0, 10)),
         }),
       ).toMatchObject({ ok: false, status: 400 });
-      const sessionDirectory = `${uploads.sessionsRoot}/${attachmentId}`;
-      expect((yield* fileSystem.readDirectory(sessionDirectory)).toSorted()).toEqual(["0", "2"]);
+      expect(
+        (yield* fileSystem.readDirectory(yield* sessionDirectory(uploads))).toSorted(),
+      ).toEqual(["0", "2"]);
 
       expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({
         ok: false,
@@ -313,6 +350,312 @@ describe("ChunkedAttachmentUpload", () => {
       Effect.provide(layerTest),
     );
   });
+
+  it.effect("lets one request write a chunk at a time, the latest replacing a stalled one", () =>
+    Effect.gen(function* () {
+      const uploads = yield* makeChunkedAttachmentUploads;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK + 5));
+      const { attachmentId, token } = yield* mint(file.byteLength);
+      const first = chunkOf(file, 0);
+
+      // A request whose connection went quiet halfway, still open on the server.
+      const halfRead = yield* Deferred.make<void>();
+      const stalled = yield* uploads
+        .receiveChunk({
+          token,
+          index: 0,
+          sha256: sha256(first),
+          body: Stream.make(first.subarray(0, CHUNK / 2)).pipe(
+            Stream.tap(() => Deferred.succeed(halfRead, undefined)),
+            Stream.concat(Stream.never),
+          ),
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(halfRead);
+
+      // The client's resend replaces it; its partial copy is gone before the resend is kept.
+      expect(yield* sendChunk(uploads, token, file, 0)).toEqual({ ok: true });
+      expect(
+        (yield* fileSystem.readDirectory(yield* sessionDirectory(uploads))).toSorted(),
+      ).toEqual(["0"]);
+      expect(yield* Fiber.join(stalled)).toMatchObject({ ok: false, status: 503 });
+
+      expect(yield* sendChunk(uploads, token, file, 1)).toEqual({ ok: true });
+      expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+      expect(sha256((yield* storedBytes(attachmentId))!)).toBe(sha256(file));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("drops each chunk as it is assembled, so a copied file stays within the claim", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const chunksLeftAtPublish: Array<ReadonlyArray<string>> = [];
+      let sessionDirectoryPath = "";
+      // A file system without hard links: the store copies the assembled file instead.
+      const withoutLinks: FileSystem.FileSystem = {
+        ...fileSystem,
+        link: (fromPath, toPath) =>
+          fileSystem.readDirectory(sessionDirectoryPath).pipe(
+            Effect.orElseSucceed(() => []),
+            Effect.tap((entries) => Effect.sync(() => chunksLeftAtPublish.push(entries))),
+            Effect.andThen(
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "FileSystem",
+                  method: "link",
+                  pathOrDescriptor: `${fromPath} -> ${toPath}`,
+                  description: "Hard links are not supported.",
+                }),
+              ),
+            ),
+          ),
+      };
+      return yield* Effect.gen(function* () {
+        const uploads = yield* makeChunkedAttachmentUploads;
+        const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK * 2 + 17));
+        const { attachmentId, token } = yield* mint(file.byteLength);
+        yield* sendAll(uploads, token, file);
+        sessionDirectoryPath = yield* sessionDirectory(uploads);
+
+        expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+        expect(chunksLeftAtPublish).toEqual([[]]);
+        expect(sha256((yield* storedBytes(attachmentId))!)).toBe(sha256(file));
+      }).pipe(Effect.provideService(FileSystem.FileSystem, withoutLinks));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("frees the session and its room when a client drops during completion", () => {
+    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+    const freeDiskBytes = sizeBytes * 2 + GiB;
+    return Effect.gen(function* () {
+      const gate = {
+        armed: false,
+        started: yield* Deferred.make<void>(),
+        open: yield* Deferred.make<void>(),
+      };
+      const uploads = yield* makeChunkedAttachmentUploads.pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          gatedChunkStats(yield* FileSystem.FileSystem, gate),
+        ),
+      );
+      const dropped = yield* mint(sizeBytes);
+      const firstChunk = new Uint8Array(CHUNK);
+      expect(
+        yield* uploads.receiveChunk({
+          token: dropped.token,
+          index: 0,
+          sha256: sha256(firstChunk),
+          body: Stream.make(firstChunk),
+        }),
+      ).toEqual({ ok: true });
+
+      // The connection drops while the server checks the chunks.
+      gate.armed = true;
+      const completing = yield* uploads
+        .complete({ token: dropped.token, sha256: "0".repeat(64) })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(gate.started);
+      yield* Fiber.interrupt(completing);
+
+      // The client's abort still ends the session and gives its room back.
+      yield* uploads.abort(dropped.token);
+      expect(uploads.sessionCount()).toBe(0);
+      const next = yield* mint(sizeBytes);
+      expect(
+        yield* uploads.receiveChunk({
+          token: next.token,
+          index: 0,
+          sha256: sha256(firstChunk),
+          body: Stream.make(firstChunk),
+        }),
+      ).toEqual({ ok: true });
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(FreeDiskBytes, () => Effect.succeed(freeDiskBytes)),
+      Effect.provide(layerTest),
+    );
+  });
+
+  it.effect("finishes an assembly whose request dropped, and answers the next complete", () =>
+    Effect.gen(function* () {
+      const gate = {
+        armed: false,
+        started: yield* Deferred.make<void>(),
+        open: yield* Deferred.make<void>(),
+      };
+      const uploads = yield* makeChunkedAttachmentUploads.pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          gatedChunkStats(yield* FileSystem.FileSystem, gate),
+        ),
+      );
+      const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK + 5));
+      const { attachmentId, token } = yield* mint(file.byteLength);
+      yield* sendAll(uploads, token, file);
+
+      gate.armed = true;
+      const completing = yield* uploads
+        .complete({ token, sha256: sha256(file) })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(gate.started);
+      yield* Fiber.interrupt(completing);
+      yield* Deferred.succeed(gate.open, undefined);
+
+      // The retried complete waits for the same assembly.
+      expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+      expect(sha256((yield* storedBytes(attachmentId))!)).toBe(sha256(file));
+      expect(uploads.sessionCount()).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("answers a long assembly with 202 and the result once it is done", () =>
+    Effect.gen(function* () {
+      const gate = {
+        armed: false,
+        started: yield* Deferred.make<void>(),
+        open: yield* Deferred.make<void>(),
+      };
+      const uploads = yield* makeChunkedAttachmentUploads.pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          gatedChunkStats(yield* FileSystem.FileSystem, gate),
+        ),
+      );
+      const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK + 5));
+      const { token } = yield* mint(file.byteLength);
+      yield* sendAll(uploads, token, file);
+
+      gate.armed = true;
+      const completing = yield* uploads
+        .complete({ token, sha256: sha256(file) })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(gate.started);
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Fiber.join(completing)).toMatchObject({ ok: false, status: 202 });
+      // A chunk cannot change the file while it is assembled.
+      expect(yield* sendChunk(uploads, token, file, 0)).toMatchObject({ ok: false, status: 409 });
+
+      yield* Deferred.succeed(gate.open, undefined);
+      expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "never strands the disk claim of a chunk request dropped while it opens a session",
+    () => {
+      const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
+      const freeDiskBytes = sizeBytes * 2 + GiB;
+      return Effect.gen(function* () {
+        const sampling = yield* Deferred.make<void>();
+        const sampled = yield* Deferred.make<void>();
+        let samples = 0;
+        // The first sample waits until the test lets it finish.
+        const readFreeDiskBytes = () =>
+          Effect.suspend(() => {
+            samples += 1;
+            return samples === 1
+              ? Deferred.succeed(sampling, undefined).pipe(
+                  Effect.andThen(Deferred.await(sampled)),
+                  Effect.as(freeDiskBytes),
+                )
+              : Effect.succeed(freeDiskBytes);
+          });
+        const uploads = yield* makeChunkedAttachmentUploads;
+        const firstChunk = new Uint8Array(CHUNK);
+        const send = (token: string) =>
+          uploads
+            .receiveChunk({
+              token,
+              index: 0,
+              sha256: sha256(firstChunk),
+              body: Stream.make(firstChunk),
+            })
+            .pipe(Effect.provideService(FreeDiskBytes, readFreeDiskBytes));
+        const dropped = yield* mint(sizeBytes);
+        const request = yield* send(dropped.token).pipe(Effect.forkChild);
+
+        // The connection drops while the server samples the free space.
+        yield* Deferred.await(sampling);
+        const interrupting = yield* Fiber.interrupt(request).pipe(Effect.forkChild);
+        // The interrupt is pending before the sample returns.
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(sampled, undefined);
+        yield* Fiber.join(interrupting);
+
+        // The session holds the claim it took, so abort or the sweep gives it back.
+        yield* uploads.abort(dropped.token);
+        const next = yield* mint(sizeBytes);
+        expect(yield* send(next.token)).toEqual({ ok: true });
+        expect(samples).toBe(2);
+      }).pipe(Effect.scoped, Effect.provide(layerTest));
+    },
+  );
+
+  it.effect("recovers a session lost to a restart after the last chunk", () =>
+    Effect.gen(function* () {
+      const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK * 2 + 17));
+      const { attachmentId, token } = yield* mint(file.byteLength);
+      const before = yield* Scope.make();
+      const first = yield* makeChunkedAttachmentUploads.pipe(Scope.provide(before));
+      yield* sendAll(first, token, file);
+      yield* Scope.close(before, Exit.void);
+
+      // The restarted server has no session: every chunk is missing while the token is valid.
+      const uploads = yield* makeChunkedAttachmentUploads;
+      expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({
+        ok: false,
+        status: 409,
+        detail: "Some chunks are missing.",
+        missingChunks: [0, 1, 2],
+      });
+      yield* sendAll(uploads, token, file);
+      expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+      expect(sha256((yield* storedBytes(attachmentId))!)).toBe(sha256(file));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("recognises a stored file whose complete response was lost across a restart", () =>
+    Effect.gen(function* () {
+      const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK + 5));
+      const { token } = yield* mint(file.byteLength);
+      const before = yield* Scope.make();
+      const first = yield* makeChunkedAttachmentUploads.pipe(Scope.provide(before));
+      yield* sendAll(first, token, file);
+      expect(yield* first.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+      yield* Scope.close(before, Exit.void);
+
+      const uploads = yield* makeChunkedAttachmentUploads;
+      expect(yield* uploads.complete({ token, sha256: "0".repeat(64) })).toMatchObject({
+        ok: false,
+        status: 409,
+      });
+      expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+      expect(uploads.sessionCount()).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("answers a replayed complete only for the SHA-256 it verified", () =>
+    Effect.gen(function* () {
+      const uploads = yield* makeChunkedAttachmentUploads;
+      const file = new Uint8Array(NodeCrypto.randomBytes(CHUNK + 5));
+      const { token } = yield* mint(file.byteLength);
+      yield* sendAll(uploads, token, file);
+      expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+
+      expect(yield* uploads.complete({ token, sha256: "0".repeat(64) })).toMatchObject({
+        ok: false,
+        status: 409,
+      });
+      expect(yield* uploads.complete({ token, sha256: "abc" })).toMatchObject({
+        ok: false,
+        status: 400,
+      });
+      expect(yield* uploads.complete({ token, sha256: sha256(file) })).toEqual({ ok: true });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
 
   it.effect("refuses images, bad indexes and malformed checksums", () =>
     Effect.gen(function* () {
