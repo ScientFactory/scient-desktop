@@ -66,7 +66,7 @@ import {
   WacliProcessError,
   type WacliOutput,
 } from "./wacliProcess.ts";
-import { exportDigest } from "./talkDelivery.ts";
+import { exportDigest, INLINE_AUDIO } from "./talkDelivery.ts";
 import { makeTalkTransport, type TalkSendGuard, type WacliReply } from "./talkTransport.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
 
@@ -87,6 +87,8 @@ const TALK_SENT_KEEP = 2_000;
 const FILE_SEND_BUDGET_MS = 180_000;
 /** wacli's own default cap for one sent file; it reads the whole file into memory. */
 const TALK_FILE_MAX_BYTES = 100 * 1024 * 1024;
+/** Types WhatsApp shows inline as a photo, video or audio; every other file goes as a document. */
+const INLINE_MEDIA = /^\.(?:jpe?g|png|mp4|3gp|mp3|m4a|aac|ogg|opus|amr)$/iu;
 /** How long the text of a send WhatsApp never confirmed still blocks the same owner text. */
 const UNCONFIRMED_KEEP_MS = 24 * 60 * 60_000;
 /** Agent calls in flight at once; unlinking takes them all, so it waits for the rest to finish. */
@@ -966,6 +968,7 @@ const make = Effect.gen(function* () {
       readonly replyTo?: string | undefined;
       readonly start?: TalkSendGuard["start"];
       readonly sha256?: string;
+      readonly asDocument?: boolean;
     }) {
       const link = yield* requireLink;
       if (link.connection !== "connected") return yield* notConnected;
@@ -1027,6 +1030,12 @@ const make = Effect.gen(function* () {
                 to: request.to,
                 file: staged,
                 filename: name,
+                // wacli would send any image, video or audio type inline; phones show only these.
+                ...(request.asDocument ||
+                !INLINE_MEDIA.test(extension) ||
+                (INLINE_AUDIO.test(extension) && request.caption.trim() !== "")
+                  ? { as: "document" }
+                  : {}),
                 ...(request.caption.trim() === "" ? {} : { caption: request.caption }),
                 ...(request.replyTo === undefined ? {} : { reply_to: request.replyTo }),
                 max_size_bytes: TALK_FILE_MAX_BYTES,
@@ -1361,6 +1370,46 @@ const make = Effect.gen(function* () {
       agentSending.withPermits(1),
       asAgentCall,
     ),
+    sendFile: Effect.fn("WhatsAppService.sendFile")(
+      function* ({ to, path: file, caption = "", replyTo, asDocument }) {
+        if (caption.length > MAX_TEXT_LENGTH) {
+          return yield* new WhatsAppToolError({
+            code: "invalid-input",
+            message: `The caption can have up to ${MAX_TEXT_LENGTH} characters.`,
+          });
+        }
+        const recipient = recipientFor(to);
+        if (recipient === undefined) {
+          return yield* new WhatsAppToolError({
+            code: "invalid-input",
+            message:
+              "Send to one person or group: a phone number, or a JID ending in @s.whatsapp.net, @lid or @g.us. Status updates, broadcast lists and channels aren't supported.",
+          });
+        }
+        // As for texts, never the user's own number: wacli checks that for texts only. A LID
+        // form of the user's own chat can't be recognized from the link alone.
+        const own = (yield* requireLink).account.replace(/\D/gu, "");
+        if (/^(\d+)(?::\d+)?@s\.whatsapp\.net$/u.exec(recipient)?.[1] === own) {
+          return yield* new WhatsAppToolError({
+            code: "invalid-input",
+            message: "Agents send files to other people, not to the user's own number.",
+          });
+        }
+        // The file is copied privately for the send; the send and its record finish together.
+        const messageId = yield* Effect.uninterruptible(
+          delegateFile({
+            to: recipient,
+            path: file,
+            caption,
+            replyTo,
+            ...(asDocument ? { asDocument: true } : {}),
+          }).pipe(Effect.tap(rememberTalkSent)),
+        );
+        return { messageId, to: recipient };
+      },
+      agentSending.withPermits(1),
+      asAgentCall,
+    ),
     talk: {
       createGroup,
       checkpoint: () => talkCall(talkTransport.checkpoint()),
@@ -1368,12 +1417,14 @@ const make = Effect.gen(function* () {
       selfChat: () => talkCall(talkTransport.selfChat()),
       message: (chat, id, mention, allowUnprefixed) =>
         ownerRead(allowUnprefixed, talkTransport.message(chat, id, mention, allowUnprefixed)),
+      // Untagged reads wait for agent sends, which carry no tag either.
+      recent: (chat, after, mention) => ownerRead(true, talkTransport.recent(chat, after, mention)),
       quote: (request, allowUnprefixed) => talkCall(talkTransport.quote(request, allowUnprefixed)),
       send: (chat, text, replyTo) => talkCall(talkTransport.send(chat, text, replyTo)),
       sendChat: (chat, text, replyTo, guard) =>
         talkCall(talkTransport.sendChat(chat, text, replyTo, guard)),
-      sendFile: (chat, file, caption, replyTo, guard) =>
-        talkCall(talkTransport.sendFile(chat, file, caption, replyTo, guard)),
+      sendFile: (chat, file, caption, replyTo, guard, options) =>
+        talkCall(talkTransport.sendFile(chat, file, caption, replyTo, guard, options)),
       chatInfo: (chat) => talkCall(talkTransport.chatInfo(chat)),
       privateGroups: (only) => talkCall(talkTransport.privateGroups(only)),
       download: (chat, id, mention, allowUnprefixed) =>

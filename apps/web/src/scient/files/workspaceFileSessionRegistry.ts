@@ -8,10 +8,10 @@ import type {
 import type { MarkdownPersistenceTarget } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 
 import {
-  FileSaveCoordinator,
+  WorkspaceFileSaveCoordinator,
   type FileSaveResolutionAction,
-  type FileSaveCoordinatorOptions,
-} from "./fileSaveCoordinator";
+  type WorkspaceFileSaveCoordinatorOptions,
+} from "./workspaceFileSaveCoordinator";
 
 type AtomCommandFailure<A, E> = Extract<AtomCommandResult<A, E>, { readonly _tag: "Failure" }>;
 
@@ -38,11 +38,11 @@ interface WorkspaceFileSessionTransport<A, E> {
     createOnly?: boolean,
   ) => Promise<AtomCommandResult<A, E>>;
   readonly revisionFromResult: (value: A) => string;
-  readonly classifyFailure?: FileSaveCoordinatorOptions<A, E>["classifyFailure"];
-  readonly describeAttention?: FileSaveCoordinatorOptions<A, E>["describeAttention"];
-  readonly publicationOutcome?: FileSaveCoordinatorOptions<A, E>["publicationOutcome"];
-  readonly readForRecovery?: FileSaveCoordinatorOptions<A, E>["readForRecovery"];
-  readonly resolveRecovery?: FileSaveCoordinatorOptions<A, E>["resolveRecovery"];
+  readonly classifyFailure?: WorkspaceFileSaveCoordinatorOptions<A, E>["classifyFailure"];
+  readonly describeAttention?: WorkspaceFileSaveCoordinatorOptions<A, E>["describeAttention"];
+  readonly publicationOutcome?: WorkspaceFileSaveCoordinatorOptions<A, E>["publicationOutcome"];
+  readonly readForRecovery?: WorkspaceFileSaveCoordinatorOptions<A, E>["readForRecovery"];
+  readonly resolveRecovery?: WorkspaceFileSaveCoordinatorOptions<A, E>["resolveRecovery"];
   /** Shared cache publication that must run once per successful write. */
   readonly onPersisted?: (contents: string, value: A) => boolean | void;
 }
@@ -83,6 +83,8 @@ export interface WorkspaceFileSessionLease {
   /** `id` names one choice: a choice is applied at most once, whichever view sends it. */
   readonly discardPending: (revision: string, id: number) => void;
   readonly retryPending: (revision: string, id: number) => void;
+  /** **Try again** after a transient failure: sends the retained request again, nothing else. */
+  readonly resendPending: (id: number) => void;
   /** A read found the file gone. */
   readonly checkMissing: () => void;
   readonly reconcileMatchingFile: (revision: string) => void;
@@ -136,7 +138,7 @@ interface LeaseRecord<A, E> {
 interface SessionEntry<A, E> {
   readonly key: string;
   readonly target: MarkdownPersistenceTarget | undefined;
-  coordinator: FileSaveCoordinator<A, E>;
+  coordinator: WorkspaceFileSaveCoordinator<A, E>;
   readonly leases: Map<symbol, LeaseRecord<A, E>>;
   readonly pendingCallbacks: Set<(pending: boolean) => void>;
   fallbackTransport: WorkspaceFileSessionTransport<A, E>;
@@ -313,6 +315,10 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         ifActive(() => this.resolve(currentEntry, "discard", revision, id)),
       retryPending: (revision, id) =>
         ifActive(() => this.resolve(currentEntry, "retry", revision, id)),
+      resendPending: (id) =>
+        ifActive(() => {
+          if (this.firstUse(currentEntry, id)) currentEntry.coordinator.resendPending();
+        }),
       checkMissing: () => ifActive(() => currentEntry.coordinator.checkMissing()),
       observePublicationAttention: (attention) =>
         ifActive(() => currentEntry.coordinator.observePublicationAttention(attention)),
@@ -410,7 +416,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     const entry: SessionEntry<A, E> = {
       key,
       target: options.target,
-      coordinator: null as unknown as FileSaveCoordinator<A, E>,
+      coordinator: null as unknown as WorkspaceFileSaveCoordinator<A, E>,
       leases: new Map<symbol, LeaseRecord<A, E>>(),
       pendingCallbacks: new Set<(pending: boolean) => void>(),
       fallbackTransport: transport,
@@ -421,7 +427,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
       usedResolutionIds: new Set(),
       generation: 0,
     };
-    entry.coordinator = new FileSaveCoordinator({
+    entry.coordinator = new WorkspaceFileSaveCoordinator({
       debounceMs,
       initialRevision,
       initialSource,
@@ -532,13 +538,20 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
     revision: string,
     id: number,
   ): void {
-    // Views can replay a single click. A new click at the same revision is a new
-    // choice, even if a failed re-read prevented the previous one from applying.
-    if (entry.usedResolutionIds.has(id)) return;
-    entry.usedResolutionIds.add(id);
+    if (!this.firstUse(entry, id)) return;
     if (entry.coordinator.choiceBlocked) return;
     if (action === "discard") entry.coordinator.discardPending(revision);
     else entry.coordinator.retryPending(revision);
+  }
+
+  /**
+   * Views can replay a single click. A new click at the same revision is a new
+   * choice, even if a failed re-read prevented the previous one from applying.
+   */
+  private firstUse(entry: SessionEntry<A, E>, id: number): boolean {
+    if (entry.usedResolutionIds.has(id)) return false;
+    entry.usedResolutionIds.add(id);
+    return true;
   }
 
   private release(entry: SessionEntry<A, E>, record: LeaseRecord<A, E>): void {

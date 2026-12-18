@@ -977,6 +977,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             caption: "Scient · the report",
             reply_to: "OWN0",
             max_size_bytes: 100 * 1024 * 1024,
+            // A PDF is never inline media.
+            as: "document",
           });
           // wacli read Scient's private copy, which is gone once the send ended.
           expect(staged).toHaveLength(1);
@@ -987,6 +989,32 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             expect(yield* toolError(talk.sendFile(DM, bad, ""))).toBe("invalid-input");
           }
           expect(delegate.requests).toHaveLength(2);
+          // A photo goes inline unless asked to keep the original; an SVG is never inline.
+          const photo = NodePath.join(NodePath.dirname(storeDir), "chart.png");
+          NodeFS.writeFileSync(photo, "png");
+          const svg = NodePath.join(NodePath.dirname(storeDir), "chart.svg");
+          NodeFS.writeFileSync(svg, "<svg/>");
+          yield* talk.sendFile(DM, photo, "");
+          yield* talk.sendFile(DM, photo, "", undefined, undefined, { asDocument: true });
+          yield* talk.sendFile(DM, svg, "");
+          // Inline audio drops its caption, so captioned audio goes as a document.
+          const voice = NodePath.join(NodePath.dirname(storeDir), "note.mp3");
+          NodeFS.writeFileSync(voice, "mp3");
+          yield* talk.sendFile(DM, voice, "");
+          yield* talk.sendFile(DM, voice, "Scient · the note");
+          expect(delegate.requests.slice(2).map((r) => (r as { as?: string }).as)).toEqual([
+            undefined,
+            "document",
+            "document",
+            undefined,
+            "document",
+          ]);
+          // Agents send files to others, never to the user's own number.
+          expect(yield* toolError(service.sendFile({ to: "+972 50-000-0001", path: photo }))).toBe(
+            "invalid-input",
+          );
+          expect(delegate.requests).toHaveLength(7);
+          delegate.requests.splice(2);
 
           expect(yield* toolError(talk.sendChat(DM, "empty id", "OWN0", guard))).toBe(
             "send-uncertain",

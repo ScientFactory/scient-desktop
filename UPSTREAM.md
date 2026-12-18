@@ -1599,15 +1599,34 @@ The canonical procedure and stop conditions live in the
 2. Create a dedicated short-lived branch from the current owned `main`.
 3. Merge one explicit official T3 range with its real Git history. Do not
    squash, replay, or manually rewrite ordinary upstream work.
+   `pnpm alignment:start` merges the generated translation catalogs key by key
+   for that merge only, then keeps T3 files Scient replaced (its PDF viewer)
+   deleted. Extend a committed alignment with `pnpm alignment:extend`; an
+   owned-main catch-up is an ordinary `git merge`.
 4. Audit every protected divergence in the D4 bootstrap record: identity,
    state roots, protocols, preview partitions, telemetry/provider identity,
    OTLP, cloud/relay, service/updater/signing/publication, and workflow guards.
 5. Resolve conflicts consciously, audit auto-merged overlaps, and document any
    changed Scient-owned seam. Keep feature work out of the merge.
-6. Open a draft PR to start CI. Verify cross-client and persisted-state
+   - Translation catalogs: review the keys both sides changed and the
+     terminology warnings in the merge log (`git rev-parse --git-path
+     scient-i18n-merge.log`). T3's wording wins unless Scient's uses a term in
+     `scripts/i18n-scient-terms.json`. After the source is resolved,
+     regenerate the catalogs (`vp run i18n:generate` in each app) and run
+     `vp run i18n:check`.
+   - Replaced T3 areas: check every incoming T3 commit that touches them
+     (`pnpm alignment:plan` lists them) against Scient's implementation and
+     record it as "Scient's reader already does this (test: …)" or
+     "port: …".
+6. Check every incoming T3 change under `docs/user/`, Scient's own public Help.
+   If the behaviour it documents applies to Scient, update Scient's page in
+   Scient's wording and terminology; never paste T3's wording or document a
+   T3-only feature. Check whether the change reveals a Scient behaviour or Help
+   gap, and record each decision in the alignment record.
+7. Open a draft PR to start CI. Verify cross-client and persisted-state
    compatibility, check affected seams and test user-facing behavior in an
    isolated candidate app. Cover gaps in CI locally and get independent review.
-7. Advance `integrationBase` only when the exact upstream ancestry is actually
+8. Advance `integrationBase` only when the exact upstream ancestry is actually
    present in owned history and the resulting owned head has passed its gate.
 
 The first 2026-08-07 refresh was one such bounded update. It required one small
@@ -2841,7 +2860,10 @@ Marked blocks in T3-owned files, to offer upstream and then drop:
   Tested in `ClaudeProcessGroup.scient.test.ts`. Reported as pingdotgg/t3code#34459.
 - `ClaudeAdapterV2.ts` (`makeClaudeDescendantPoll`): a failed exit read is retried twice and an unverified cleanup is logged. The CLI's pid is a root only as the process (pid and start time) first seen there, and a refresh that waited behind the CLI's exit records nothing, so a reused pid's processes are never stopped. Tested in `ClaudeAgentSdkQueryRunner.scient.test.ts`.
 - `storageCleanup.ts` (`removeLeftover`): only a missing `gitdir` back-pointer frees leftover metadata; an unreadable one is kept and reported. A leftover record holds its admin directory's file identity and back-pointer; the directory is deleted only while it is still that one, after being moved aside and checked again, so a worktree Git creates under the reused name is kept and the record dropped. Tested in `storageCleanup.test.ts`.
+- `storageCleanup.ts` (`readActiveSessions` and its path check), `CheckpointRestoreSafety.ts` and `ProviderSessionManager.ts` (`getClosingSessionFolders`): a provider session whose close timed out is recorded stopped, and a deleted thread's binding is gone, while its process can still write to its folder. The manager lists each closing session's folder and attached threads; cleanup keeps a worktree that equals or contains such a folder, and restore refuses when such a folder and the restored folders contain one another, unless the session belongs only to the restoring thread. Cleanup keeps T3's indexed read of unstopped sessions but decodes only live ones, since rows a crash left unstopped are never marked stopped. Tested in `storageCleanup.scient.test.ts`, `CheckpointRestoreSafety.scient.test.ts` and `ProviderSessionManager.scient.test.ts`. T3's manager forgets a session before its close begins, so T3 has the same gap; a patch is prepared but not offered.
+- `storageCleanup.ts` (`occupies`) and `CheckpointRestoreSafety.ts` (`resolve`), with `scient/storage/onDiskPath.ts`: Node's JS realpath keeps the spelling it was given, so on macOS and Windows a session naming a worktree with another letter case did not protect it. Both compare paths by the OS realpath's on-disk spelling as well. Tested in `storageCleanup.scient.test.ts` and `CheckpointRestoreSafety.scient.test.ts`.
 - `McpProviderSessions.ts` and `McpHttpServer.ts` (`withToolResultCapture`): tool-result generations are unique tokens deleted on clear, not per-thread counters kept forever. A generation is issued, and a write naming a provider session accepted, only while that session is the thread's open one, so a call admitted before teardown cannot recreate a closed thread's results. Tested in `McpProviderSessions.scient.test.ts`.
+- `ProviderRegistry.ts` (`mergeProviderSnapshot`, with `scientClaudeModelsFromOtherGateway` in `ScientProviderModelMerge.ts`): a Claude refresh marked `modelsIncomplete` keeps earlier models only when a ready check with the same sign-in type and endpoint listed them, so an instance moved to another gateway with an empty gateway cache does not offer the old gateway's models. Tested in `ProviderRegistry.scient.test.ts`.
 
 When T3 takes an equal change, use its version and delete the block and its `.scient` test.
 
@@ -2980,6 +3002,22 @@ resets the parent's opens, list position and snooze wake, as T3's own fork does.
 `delegatedFrom` itself. The field table in `scient-fork/DelegatedTaskFromFork.test.ts`
 decides every thread field for subagents, so an alignment that adds one fails typecheck until it
 is classified.
+
+## Thread shell
+
+T3 builds the thread shell in `apps/server/src/orchestration-v2/ProjectionStore.ts`:
+`threadShellFromProjection` from a projection and `shellFromState` from the shell query. Both must
+give the same shell. Scient keeps T3's builders and their helpers as T3 writes them, so take T3's
+changes there as they come. Each builder spreads `scientThreadShellFields`
+(`scient-fork/ScientThreadShell.ts`) last for room people, section, conversation import, fork
+lineage and the latest completed answer, and adds room guests' waiting messages to
+`pendingGuestMessageCount` at a marked line. A new Scient shell field goes in that module, which
+both builders call. The shell query computes the completed answer; `latestCompletedAnswerFromProjection`
+in `packages/shared/src/scientCompletedAnswer.ts` mirrors it in memory and holds the unread-answer
+rules the web and client runtime read. The direct-link fallback shell in `ChatView.logic.ts` keeps
+T3's inline code but orders provider history oldest first, as the server does. Tests:
+`ProjectionStore.scient.test.ts` (memory and database parity of Scient's fields) and
+`scientCompletedAnswer.test.ts`.
 
 ## Copied guest links
 
@@ -3307,3 +3345,24 @@ reporting low power is honored at once; give the switch back then. Tests:
 `SettingsPanels.logic.scient.test.ts` and
 `apps/server/src/background/BackgroundPolicy.scient.test.ts`. When T3 changes these switches or
 this copy, compare, then take its version and drop the seam.
+
+## Files panel saves and T3's save mirror
+
+Scient's revision-checked Files panel saves live in `apps/web/src/scient/files/`:
+`workspaceFileSaveCoordinator.ts` (one save session's writes, journal and recovery),
+`workspaceFileSessionRegistry.ts` (one session per file, shared by every view) and
+`useFileSaveCoordinator.ts` (the hook `FilePreviewPanel.tsx` mounts through one import in its
+first marked region). See [file saving](docs/internals/scient-file-saving.md#plain-text-and-code).
+
+T3's `apps/web/src/components/files/fileSaveCoordinator.ts`, `fileSaveSessions.ts` and their
+tests stay byte-identical to upstream as a mirror that nothing in the app imports. They compile
+and their tests run, so a T3 save fix merges cleanly and shows up as a diff against them. Only
+`confirmProjectFileQueryData`'s `revision` is optional for this; Scient's saves call
+`scient/files/confirmSavedProjectFile.ts`, which requires it. When T3 changes those files,
+read the change, port what applies to Scient's coordinator or registry (with a test), and take
+T3's files as they are. Not ported yet: #56115, a save that failed while disconnected goes again
+once write access settles. A retry widens the window in which a choice is made while a save is
+out, and Scient's sessions still apply such a choice after the reply; it waits for the
+session-owned model in #1516. Not ported: #58094, because a view switch keeps the shared
+session in Scient rather than flushing it, and an explicit flush there includes edits typed while
+it runs.

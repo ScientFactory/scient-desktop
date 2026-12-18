@@ -239,3 +239,28 @@ it.effect("still delivers a voice note when local transcription is unavailable",
     ),
   ),
 );
+
+it.effect("keeps a video as a file with a transcript of its audio, and a GIF without one", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    const ingest = yield* makeTalkAttachments;
+    // FFmpeg reads the container from the bytes, so a WAV stands in for a clip's soundtrack.
+    const clip = yield* ingest({ ...base, bytes: wav(), mimeType: "video/mp4", media: "video" });
+    assert.strictEqual(clip.text, "[Video: transcript of its audio]\nhello from whatsapp");
+    assert.deepInclude(clip.attachments[0], {
+      type: "file",
+      name: "video.mp4",
+      mimeType: "video/mp4",
+    });
+    const gif = yield* ingest({
+      ...base,
+      messageId: MessageId.make("message-gif"),
+      bytes: wav(),
+      mimeType: "video/mp4",
+      media: "gif",
+    });
+    assert.strictEqual(gif.text, "");
+    assert.strictEqual(gif.attachments[0]?.type, "file");
+    assert.strictEqual(calls.length, 1);
+  }).pipe(Effect.provide(recordingSpeech)),
+);

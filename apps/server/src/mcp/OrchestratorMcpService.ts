@@ -3655,6 +3655,21 @@ const make = Effect.gen(function* () {
           baseRef: parent.thread.branch ?? "HEAD",
           ...repositories,
         };
+        // SCIENT-FORK:START — a folder with no repository to check out (or a repository with
+        // nothing to branch from) cannot give the child a checkout, so its preparation would fail.
+        if (
+          yield* threadLaunch.worktreeHasNothingToCheckOut({
+            projectId: parent.thread.projectId,
+            workspaceStrategy,
+          })
+        ) {
+          const project = yield* requireProject(parent.thread.projectId);
+          return yield* failure(
+            "invalid_request",
+            `Project "${project.title}" (${project.workspaceRoot}) has no Git repository with a commit a worktree could start from, so isolation "worktree" cannot give this task its own checkout. Use isolation "shared" to work in the parent's folder.`,
+          );
+        }
+        // SCIENT-FORK:END
       } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
         const project = yield* requireProject(parent.thread.projectId);
         const base = yield* gitDriver
@@ -4518,7 +4533,9 @@ const make = Effect.gen(function* () {
             isThreadManagementError(error)
               ? threadManagementFailure(error)
               : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-                  error._tag === "OrchestratorSubagentThreadReadOnlyError"
+                  error._tag === "OrchestratorSubagentThreadReadOnlyError" ||
+                  // SCIENT-FORK: an archived thread refuses sends until it is unarchived.
+                  error._tag === "OrchestratorThreadArchivedError"
                 ? // SCIENT-FORK: the recovery names Scient's tools.
                   failure("thread_not_sendable", scientAgentCopy(error.message))
                 : failure(

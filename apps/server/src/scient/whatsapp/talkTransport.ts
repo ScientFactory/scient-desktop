@@ -4,7 +4,7 @@
  * `--read-only` wacli commands, sends go through the running sync's delegate, and a download never
  * logs in: nothing opens a second WhatsApp session. See docs/internals/scient-whatsapp.md.
  */
-import { WhatsAppToolError } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES, WhatsAppToolError } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -18,6 +18,7 @@ import {
   readGroups,
   readShownChat,
   readShownMessage,
+  readMessageIds,
   readOwnerMessageKeys,
   type WacliDoctor,
   type WacliGroup,
@@ -32,10 +33,12 @@ export type TalkMessage = {
   readonly at: number;
   readonly text: string;
   readonly quotedId?: string;
-  /** wacli's media kind: `audio` (voice notes too), `image`, `video`, `document`. */
+  /** wacli's media kind: `audio` (voice notes too), `image`, `sticker`, `video`, `gif`, `document`. */
   readonly media?: string;
   readonly filename?: string;
   readonly mimeType?: string;
+  /** Forwarded from elsewhere: reference material, never the owner's own request or tag. */
+  readonly forwarded?: true;
 };
 
 type MentionScope = { readonly chat: string; readonly self: string; readonly since: number };
@@ -58,6 +61,12 @@ export interface TalkMedia {
   readonly bytes: Uint8Array;
   readonly filename: string;
   readonly mimeType: string;
+}
+
+/** How a file goes out. WhatsApp shows only some photo, video and audio types inline; every
+ * other file, and any file sent `asDocument`, goes as a document with its original bytes. */
+export interface TalkFileOptions {
+  readonly asDocument?: boolean;
 }
 
 /** Validate the original link under the send lock. Start only after all local
@@ -115,6 +124,15 @@ export interface WhatsAppTalkTransport {
     },
     WhatsAppToolError
   >;
+  /**
+   * The owner's messages in `chat` stored after `after` (epoch ms), oldest first, at most 40,
+   * each checked as {@link message} checks it with `allowUnprefixed`.
+   */
+  readonly recent?: (
+    chat: string,
+    after: number,
+    mention: boolean,
+  ) => Effect.Effect<ReadonlyArray<TalkMessage>, WhatsAppToolError>;
   /** One text to the user's own chat; the sent message's id. */
   readonly send: (
     chat: string,
@@ -125,7 +143,7 @@ export interface WhatsAppTalkTransport {
   readonly privateGroups: (
     only?: string,
   ) => Effect.Effect<ReadonlyArray<TalkGroup>, WhatsAppToolError>;
-  /** The file of a voice note, audio, photo or document that {@link message} returns, up to 32 MiB. */
+  /** The file of a voice note, audio, photo, sticker, video or document that {@link message} returns, up to 50 MiB. */
   readonly download: (
     chat: string,
     id: string,
@@ -153,6 +171,7 @@ export interface WhatsAppTalkTransport {
     caption: string,
     replyTo?: string,
     guard?: TalkSendGuard & { readonly sha256: string },
+    options?: TalkFileOptions,
   ) => Effect.Effect<string, WhatsAppToolError>;
   /**
    * The chat's stored name, and whether it is confirmed gone: a group the user left or was
@@ -201,6 +220,7 @@ export interface TalkTransportDeps {
     readonly replyTo?: string | undefined;
     readonly start?: TalkSendGuard["start"];
     readonly sha256?: string;
+    readonly asDocument?: boolean;
   }) => Effect.Effect<string, WhatsAppToolError>;
   /** One exact message's file, fetched without logging in, capped at `maxBytes`. */
   readonly downloadMedia: (input: {
@@ -224,7 +244,8 @@ export interface TalkTransportDeps {
 }
 
 const TALK_MAX_TEXT_LENGTH = 4096;
-const TALK_MEDIA_MAX_BYTES = 32 * 1024 * 1024;
+/** As large as a chat attachment may be. */
+const TALK_MEDIA_MAX_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
 /**
  * How old a group's member list may be to count as proof. wacli reads a group's members live
  * when it stores a message there and its last answer is older than this (its own reuse window)
@@ -235,7 +256,7 @@ export const GROUP_PROOF_MAX_AGE_MS = 10 * 60_000;
 const CHANGES_PAGE = 500;
 /** Groups `privateGroups` checks, newest first: one member-list read each. */
 const PRIVATE_GROUP_CANDIDATES = 200;
-const MEDIA_KINDS = new Set(["audio", "image", "video", "document"]);
+const MEDIA_KINDS = new Set(["audio", "image", "sticker", "video", "gif", "document"]);
 
 const GROUP_JID = /^[\d-]+@g\.us$/u;
 export const talkPrefix = /^@scient(?=\s|$)/iu;
@@ -315,7 +336,7 @@ function talkMessageFrom(
   if (row.chat !== input.chat || row.id !== input.id) return undefined;
   // FromMe alone also covers what this device sent; those carry no sender in wacli's store.
   if (!row.fromMe || row.senderJid !== input.ownChat) return undefined;
-  if (row.edited || row.deleted || row.forwarded || row.reaction || row.hasButtons) {
+  if (row.edited || row.deleted || row.reaction || row.hasButtons) {
     return undefined;
   }
   if (row.at === undefined) return undefined;
@@ -331,10 +352,11 @@ function talkMessageFrom(
     ...(row.mediaType === undefined ? {} : { media: row.mediaType }),
     ...(row.filename === undefined ? {} : { filename: row.filename }),
     ...(row.mimeType === undefined ? {} : { mimeType: row.mimeType }),
+    ...(row.forwarded ? { forwarded: true as const } : {}),
   };
 }
 
-/** What a downloaded file must be: a voice note or audio, a photo, or a document. */
+/** What a downloaded file must be: audio, a photo or sticker, a video, or a document. */
 function talkMediaProblem(
   message: TalkMessage,
   file: { readonly bytes: Uint8Array; readonly mimeType: string | undefined },
@@ -342,19 +364,24 @@ function talkMediaProblem(
   const mimeType =
     (file.mimeType ?? message.mimeType ?? "").toLowerCase().split(";", 1)[0]?.trim() ?? "";
   if (file.bytes.byteLength === 0) return "The file is empty.";
-  if (file.bytes.byteLength > TALK_MEDIA_MAX_BYTES) return "The file is larger than 32 MB.";
+  if (file.bytes.byteLength > TALK_MEDIA_MAX_BYTES)
+    return `The file is larger than ${TALK_MEDIA_MAX_BYTES / 1024 / 1024} MB.`;
   switch (message.media) {
     case "audio":
       return mimeType.startsWith("audio/") ? undefined : "The voice note isn't audio.";
     case "image":
+    case "sticker":
       return mimeType.startsWith("image/") ? undefined : "The photo isn't an image.";
+    case "video":
+    case "gif":
+      return mimeType.startsWith("video/") ? undefined : "The video isn't a video.";
     case "document": {
       if (mimeType !== "application/pdf") return undefined;
       const pdf = new TextDecoder().decode(file.bytes.subarray(0, 5)) === "%PDF-";
       return pdf ? undefined : "The file isn’t a PDF.";
     }
     default:
-      return "Scient opens voice notes, audio, photos and documents only.";
+      return "Scient opens voice notes, audio, photos, videos and documents only.";
   }
 }
 
@@ -375,6 +402,9 @@ const safeFilename = (message: TalkMessage, mimeType: string) => {
       "audio/ogg": ".ogg",
       "audio/mpeg": ".mp3",
       "audio/mp4": ".m4a",
+      "video/mp4": ".mp4",
+      "video/3gpp": ".3gp",
+      "video/quicktime": ".mov",
     }[mimeType] ?? "";
   return `whatsapp-${message.id}${extension}`;
 };
@@ -503,7 +533,9 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
     const found = talkMessageFrom(row, { chat, id, ownChat: own });
     if (!found) return undefined;
     const unprefixed = mention && allowUnprefixed;
-    if (mention && !unprefixed && !talkMention.test(found.text)) return undefined;
+    // A forwarded @scient is someone else's words: it never addresses Scient.
+    if (mention && !unprefixed && (found.forwarded || !talkMention.test(found.text)))
+      return undefined;
     if (yield* deps.sent.has(id)) return undefined;
     // Without a prefix, only the sender tells the owner from Scient. A send whose id never came
     // back can't be remembered by id, so its text stands in.
@@ -518,8 +550,8 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
   });
 
   const downloadFile = Effect.fn("WhatsAppTalk.downloadFile")(function* (found: TalkMessage) {
-    if (found.media === undefined || found.media === "video") {
-      return yield* invalid("Scient opens voice notes, audio, photos and documents only.");
+    if (found.media === undefined) {
+      return yield* invalid("Scient opens voice notes, audio, photos, videos and documents only.");
     }
     const file = yield* deps.downloadMedia({
       chat: found.chat,
@@ -584,7 +616,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
   });
 
   const transport: WhatsAppTalkTransport &
-    Required<Pick<WhatsAppTalkTransport, "sendFile" | "chatInfo">> = {
+    Required<Pick<WhatsAppTalkTransport, "sendFile" | "chatInfo" | "recent">> = {
     checkpoint,
     changes: Effect.fn("WhatsAppTalk.changes")(function* (
       checkpoint: string,
@@ -652,6 +684,33 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
     }),
     selfChat: () => ownChat,
     message,
+    recent: Effect.fn("WhatsAppTalk.recent")(function* (
+      chat: string,
+      after: number,
+      mention: boolean,
+    ) {
+      const ids =
+        readMessageIds(
+          yield* readOk(
+            [
+              "messages",
+              "list",
+              `--chat=${chat}`,
+              "--from-me",
+              `--after=${DateTime.formatIso(DateTime.makeUnsafe(after))}`,
+              "--asc",
+              "--limit=40",
+            ],
+            "messages list",
+          ),
+        ) ?? [];
+      const found = yield* Effect.forEach(
+        ids.filter((row) => row.chat === chat),
+        (row) => message(chat, row.id, mention, true),
+        { concurrency: 4 },
+      );
+      return found.filter((m): m is TalkMessage => m !== undefined && m.at > after);
+    }),
     send: Effect.fn("WhatsAppTalk.send")(function* (chat: string, text: string, replyTo?: string) {
       if (text.trim() === "" || text.length > TALK_MAX_TEXT_LENGTH) {
         return yield* invalid(
@@ -739,6 +798,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       caption: string,
       replyTo?: string,
       guard?: TalkSendGuard & { readonly sha256: string },
+      options?: TalkFileOptions,
     ) {
       yield* answerChat(chat);
       yield* answerText(caption, "caption", true);
@@ -758,6 +818,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
                 caption,
                 replyTo,
                 ...(guard ? { start: guard.start, sha256: guard.sha256 } : {}),
+                ...(options?.asDocument ? { asDocument: true } : {}),
               })
               .pipe(Effect.tap(deps.sent.add)),
           );
@@ -798,6 +859,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       const owner = yield* readRow(request.chat, request.id);
       if (
         !owner ||
+        owner.forwarded ||
         owner.quotedId !== request.quotedId ||
         !talkMessageFrom(owner, { chat: request.chat, id: request.id, ownChat: yield* ownChat }) ||
         (!allowUnprefixed && !talkMention.test(owner.text || owner.caption)) ||

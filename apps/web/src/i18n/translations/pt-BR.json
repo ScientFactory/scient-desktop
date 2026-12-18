@@ -10359,6 +10359,7 @@
   "8178a60ae9696668": "Atualize este servidor para enviar arquivos com respostas a perguntas",
   "ed9c6eb7c5321dcf": "Anexe novamente o arquivo interrompido ou remova-o",
   "9c1fd8d1616cfe23": "Anexe novamente os arquivos interrompidos ou remova-os",
+  "22bc91fb3e0bfbf7": "Carregando modelos",
   "2221248c726b52db": "Selecione pelo menos um modelo.",
   "971b21465081ce11": "Enviando quando estiver pronto",
   "80391d61ed9e0839": "Retomar thread",
@@ -12410,6 +12411,7 @@
   "bf9c8cb14ae143ef": "Sua mensagem mudou ou você saiu desta thread, então ela não foi enviada.",
   "58d838478a049933": "Uma aprovação já está sendo respondida, então sua mensagem não foi enviada.",
   "1d68310f4882ee9a": "Chegou outra aprovação, então sua mensagem não foi enviada.",
+  "320c32081f89acf5": "Ainda não é possível enviar",
   "553b48357ec73911": [
     [
       "count",
@@ -12524,6 +12526,12 @@
   "d20f79d41609a48e": "Bloco de código do chat",
   "31b60d3150b19482": "Esta pergunta não aceita anexos.",
   "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
+  "b147f31675520f61": "Images can total up to 80 MiB per message. Use smaller images or send fewer at once.",
+  "8b06985bd4e219a1": [
+    "'",
+    ["name"],
+    "' was not added: images can total up to 80 MiB per message. Use smaller images or send fewer at once."
+  ],
   "ae7c801438d57a3c": ["Não foi possível ler '", ["name"], "' como imagem."],
   "019717b4c58809c6": ["'", ["name"], "' é grande demais para anexar, mesmo após a compressão."],
   "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
@@ -12580,6 +12588,7 @@
   "71ee8b6390cd3633": "Envie novamente quando estiver pronto.",
   "6d933a30db34b594": "Anotação anexada ao rascunho",
   "e6df81b10404ce9e": "Não é possível enviar agora. Termine a ação atual e depois envie.",
+  "76c6556a71b526aa": "Carregando configurações",
   "02da35530eecabd3": "Ainda enviando sua mensagem anterior.",
   "3c5a55eb59f37122": "Envie novamente quando ela for enviada ou falhar.",
   "13e193600720c760": "Chat paralelo não iniciado",

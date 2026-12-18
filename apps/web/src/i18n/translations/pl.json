@@ -11368,6 +11368,7 @@
   "8178a60ae9696668": "Zaktualizuj ten serwer, aby wysyłać pliki z odpowiedziami na pytania",
   "ed9c6eb7c5321dcf": "Załącz ponownie przerwany plik albo usuń go",
   "9c1fd8d1616cfe23": "Załącz ponownie przerwane pliki albo usuń je",
+  "22bc91fb3e0bfbf7": "Wczytywanie modeli",
   "2221248c726b52db": "Wybierz co najmniej jeden model.",
   "971b21465081ce11": "Wysyłanie, gdy gotowe",
   "80391d61ed9e0839": "Wznów wątek",
@@ -13468,6 +13469,7 @@
   "bf9c8cb14ae143ef": "Wiadomość się zmieniła lub opuściłeś ten wątek, więc nie została wysłana.",
   "58d838478a049933": "Zatwierdzenie jest już obsadzone odpowiedzią, więc Twoja wiadomość nie została wysłana.",
   "1d68310f4882ee9a": "Pojawiło się inne zatwierdzenie, więc Twoja wiadomość nie została wysłana.",
+  "320c32081f89acf5": "Nie można jeszcze wysłać",
   "553b48357ec73911": [
     [
       "count",
@@ -13606,6 +13608,12 @@
   "d20f79d41609a48e": "Blok kodu w czacie",
   "31b60d3150b19482": "To pytanie nie może przyjmować załączników.",
   "422734bb99eac85f": ["Możesz załączyć do ", ["max"], " plików na wiadomość."],
+  "b147f31675520f61": "Images can total up to 80 MiB per message. Use smaller images or send fewer at once.",
+  "8b06985bd4e219a1": [
+    "'",
+    ["name"],
+    "' was not added: images can total up to 80 MiB per message. Use smaller images or send fewer at once."
+  ],
   "ae7c801438d57a3c": ["Nie udało się odczytać '", ["name"], "' jako obrazu."],
   "019717b4c58809c6": ["'", ["name"], "' jest za duży do załączenia, nawet po kompresji."],
   "d4e09351930b6f94": ["'", ["name"], "' jest pusty albo nie udało się go odczytać."],
@@ -13662,6 +13670,7 @@
   "71ee8b6390cd3633": "Wyślij ponownie, gdy będzie gotowe.",
   "6d933a30db34b594": "Adnotacja dołączona do wersji roboczej",
   "e6df81b10404ce9e": "Wysyłanie jest teraz niedostępne. Zakończ bieżącą akcję i wyślij.",
+  "76c6556a71b526aa": "Wczytywanie ustawień",
   "02da35530eecabd3": "Trwa jeszcze wysyłanie Twojej poprzedniej wiadomości.",
   "3c5a55eb59f37122": "Wyślij ponownie, gdy się powiedzie albo nie powiedzie.",
   "13e193600720c760": "Czat boczny nie został uruchomiony",

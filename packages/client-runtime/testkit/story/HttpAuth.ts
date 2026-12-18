@@ -217,7 +217,10 @@ type EndpointResponseMode =
   | { readonly kind: "unauthenticated-once-then-ok" }
   | { readonly kind: "hang-first-gate-second" }
   | { readonly kind: "gate-then-ok" }
-  | { readonly kind: "status"; readonly status: number; readonly body: unknown };
+  | { readonly kind: "status"; readonly status: number; readonly body: unknown }
+  // SCIENT-FORK:START — the renewal after an unauthenticated answer fails without the host refusing.
+  | { readonly kind: "unauthenticated-once-then-status"; readonly status: number };
+// SCIENT-FORK:END
 
 type FetchOptions = {
   readonly auth?: "stale-relay" | "current-prepared" | "cookie" | "bearer";
@@ -642,6 +645,12 @@ export const HttpAuth = {
                 return Response.json(mode.body, { status: mode.status });
               case "unauthenticated-once-then-ok":
                 return Response.json(attempt === 1 ? FIXTURES.UNAUTHENTICATED_SESSION : okResponse);
+              // SCIENT-FORK:START
+              case "unauthenticated-once-then-status":
+                return attempt === 1
+                  ? Response.json(FIXTURES.UNAUTHENTICATED_SESSION)
+                  : new Response(null, { status: mode.status });
+              // SCIENT-FORK:END
               case "reject-once-then-ok":
                 if (attempt > 1) return Response.json(okResponse);
                 if (mode.rotateRelayOriginOnReject !== undefined) {

@@ -218,10 +218,14 @@ describe("Claude model catalog", () => {
       },
     ];
 
-    // SCIENT-FORK: Scient's claudeReportedModels returns only the models to add; Claude's
-    // catalog is authoritative, so nothing tracks non-catalog inventory.
-    assert.deepStrictEqual(claudeReportedModels(catalog, ["GATEWAY/current"], reported), []);
-    assert.deepStrictEqual(claudeReportedModels(catalog, [], reported), []);
+    assert.deepStrictEqual(claudeReportedModels(catalog, ["GATEWAY/current"], reported), {
+      models: [],
+      hasNonCatalogModels: true,
+    });
+    assert.deepStrictEqual(claudeReportedModels(catalog, [], reported), {
+      models: [],
+      hasNonCatalogModels: false,
+    });
   });
 
   it("lists a modelPicker model that the family aliases resolve to", () => {
@@ -238,8 +242,7 @@ describe("Claude model catalog", () => {
       },
     ].map((model) => ({ ...model, description: "" }));
 
-    // SCIENT-FORK: Scient's claudeReportedModels returns the models directly (see above).
-    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).map(
+    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.map(
       (model) => model.slug,
     );
 
@@ -258,12 +261,9 @@ describe("Claude model catalog", () => {
         value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
       const reported = [{ value, resolvedModel, displayName: "", description: "" }];
 
-      // SCIENT-FORK: Scient returns only the models to add (see above); a family alias that
-      // resolves to a gateway model adds that model's row.
-      void hasNonCatalogModels;
-      assert.deepStrictEqual(
-        claudeReportedModels(catalog, customModels, reported).map((model) => model.slug),
-        value === "sonnet" ? [resolvedModel] : [],
+      assert.strictEqual(
+        claudeReportedModels(catalog, customModels, reported).hasNonCatalogModels,
+        hasNonCatalogModels,
       );
     },
   );

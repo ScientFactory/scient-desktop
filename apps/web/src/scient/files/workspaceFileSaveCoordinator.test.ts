@@ -10,19 +10,22 @@ import {
   type DocumentRenameIntent,
   type MarkdownDraftCheckpointStore,
 } from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
-import { FileSaveCoordinator, type FileSaveCoordinatorOptions } from "./fileSaveCoordinator";
+import {
+  WorkspaceFileSaveCoordinator,
+  type WorkspaceFileSaveCoordinatorOptions,
+} from "./workspaceFileSaveCoordinator";
 
 type Result = { readonly revision: string };
-const owners: FileSaveCoordinator<Result, Error>[] = [];
+const owners: WorkspaceFileSaveCoordinator<Result, Error>[] = [];
 const keys = new Set<string>();
 let sequence = 0;
 function open(
-  options: Partial<FileSaveCoordinatorOptions<Result, Error>> &
-    Pick<FileSaveCoordinatorOptions<Result, Error>, "persist">,
+  options: Partial<WorkspaceFileSaveCoordinatorOptions<Result, Error>> &
+    Pick<WorkspaceFileSaveCoordinatorOptions<Result, Error>, "persist">,
 ) {
   const key = options.journal?.key ?? `generic-save-${++sequence}`;
   keys.add(key);
-  const owner = new FileSaveCoordinator<Result, Error>({
+  const owner = new WorkspaceFileSaveCoordinator<Result, Error>({
     debounceMs: 500,
     initialSource: "A",
     initialRevision: "rA",
@@ -180,8 +183,8 @@ describe("durable generic file publication", () => {
           return indexedDbMarkdownDrafts.replace(key, token, next);
         },
       };
-      const persist = vi.fn<FileSaveCoordinatorOptions<Result, Error>["persist"]>(async () =>
-        AsyncResult.success({ revision: "rB" }),
+      const persist = vi.fn<WorkspaceFileSaveCoordinatorOptions<Result, Error>["persist"]>(
+        async () => AsyncResult.success({ revision: "rB" }),
       );
       const offered = vi.fn<(accepted: boolean) => void>();
       const owner = open({
@@ -846,7 +849,7 @@ describe("durable generic file publication", () => {
       const destinationKey = projectFileOperationKey(destination);
       keys.add(destinationKey);
       let typeDuringDestination = true;
-      let owner!: FileSaveCoordinator<Result, Error>;
+      let owner!: WorkspaceFileSaveCoordinator<Result, Error>;
       const store: MarkdownDraftCheckpointStore = {
         read: indexedDbMarkdownDrafts.read,
         replace: async (rowKey, token, next) => {
@@ -1049,5 +1052,125 @@ describe("durable publication lifecycle", () => {
     await expect(owner.flush()).resolves.toBe(true);
     expect(onConfirmed).toHaveBeenCalledWith("C", { revision: "rC" });
     expect(owner.hasPendingChanges).toBe(false);
+  });
+});
+
+describe("Try again while a request that failed for a transient reason is out again", () => {
+  type Click = (owner: WorkspaceFileSaveCoordinator<Result, Error>) => void;
+  /** Try again on the transient failure's notice. */
+  const tryAgain: Click = (owner) => owner.resendPending();
+
+  /**
+   * A save fails without reaching the file, and a folder flush sends its retained request again.
+   * `click` runs either while that request is out, or once its reply has arrived but before the
+   * journal write that follows it ends, while the notice it answers is still on screen.
+   */
+  async function resent(click: Click, when: "out" | "settling", outside?: string) {
+    let disk = { source: "A", revision: "rA" };
+    let reachable = false;
+    let reply: PromiseWithResolvers<void> | null = null;
+    let journalHeld: Array<() => void> | null = null;
+    const requests: Array<[string, string | undefined, string]> = [];
+    const pending = vi.fn();
+    const store: MarkdownDraftCheckpointStore = {
+      read: (key) => indexedDbMarkdownDrafts.read(key),
+      replace: async (key, expected, next) => {
+        if (journalHeld !== null) {
+          const go = Promise.withResolvers<void>();
+          journalHeld.push(go.resolve);
+          await go.promise;
+        }
+        return indexedDbMarkdownDrafts.replace(key, expected, next);
+      },
+    };
+    const owner = open({
+      journal: { key: `generic-save-resend-${++sequence}`, store },
+      onPendingChange: pending,
+      classifyFailure: (cause) => {
+        const error = Cause.isCause(cause) ? Cause.squash(cause) : cause;
+        return error instanceof Error && error.message === "Revision changed"
+          ? "conflict"
+          : "transient";
+      },
+      persist: async (source, expected, mutationId) => {
+        requests.push([source, expected, mutationId]);
+        const reached = reachable;
+        if (reply !== null) await reply.promise;
+        if (!reached) return refused();
+        if (expected !== disk.revision)
+          return AsyncResult.failure<Result, Error>(Cause.fail(new Error("Revision changed")));
+        disk = { source, revision: `r${source}` };
+        return AsyncResult.success({ revision: disk.revision });
+      },
+    });
+    await owner.ready();
+    owner.change("B");
+    await expect(owner.flush()).resolves.toBe(false);
+    if (outside !== undefined) disk = { source: outside, revision: `r${outside}` };
+    // A read shows the file as it is now; the notice's choices would carry its revision.
+    owner.syncConfirmedFileRevision(disk.revision, disk.source);
+    reachable = true;
+    reply = Promise.withResolvers<void>();
+    // The folder flush an agent turn asks for sends the retained request again.
+    const flushing = owner.flush();
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    if (when === "out") {
+      click(owner);
+      reply.resolve();
+    } else {
+      const held: Array<() => void> = [];
+      journalHeld = held;
+      reply.resolve();
+      await vi.waitFor(() => expect(held.length).toBeGreaterThan(0));
+      click(owner);
+      journalHeld = null;
+      for (const go of held) go();
+    }
+    await flushing;
+    await vi.advanceTimersByTimeAsync(500);
+    return {
+      owner,
+      requests,
+      pending,
+      get disk() {
+        return disk;
+      },
+    };
+  }
+
+  /** Saved at the revision the request wrote: the next edit saves over it without a conflict. */
+  async function expectSavedAtResent(fixture: Awaited<ReturnType<typeof resent>>) {
+    await vi.waitFor(() => expect(fixture.pending).toHaveBeenLastCalledWith(false));
+    expect(fixture.disk).toEqual({ source: "B", revision: "rB" });
+    expect(fixture.requests).toEqual([fixture.requests[0], fixture.requests[0]]);
+    expect(fixture.owner.hasPendingChanges).toBe(false);
+    fixture.owner.change("BC");
+    await expect(fixture.owner.flush()).resolves.toBe(true);
+    expect(fixture.requests[2]?.[1]).toBe("rB");
+  }
+
+  /** The conflict waits for a choice: nothing more was sent and the outside text stays. */
+  async function expectConflictKept(fixture: Awaited<ReturnType<typeof resent>>) {
+    expect(fixture.requests).toEqual([fixture.requests[0], fixture.requests[0]]);
+    expect(fixture.disk.source).toBe("outside");
+    expect(fixture.owner.hasPendingChanges).toBe(true);
+    await expect(fixture.owner.flush()).resolves.toBe(false);
+    expect(fixture.requests).toHaveLength(2);
+  }
+
+  it("joins the request while it is out, and its success leaves the file saved", async () => {
+    await expectSavedAtResent(await resent(tryAgain, "out"));
+  });
+
+  it("joins the request while it is out, and a conflict it meets authorizes no overwrite", async () => {
+    await expectConflictKept(await resent(tryAgain, "out", "outside"));
+  });
+
+  it("sends nothing once the reply has arrived, while the success is still being recorded", async () => {
+    await expectSavedAtResent(await resent(tryAgain, "settling"));
+  });
+
+  it("sends nothing once the reply has arrived, while the conflict is still being recorded", async () => {
+    await expectConflictKept(await resent(tryAgain, "settling", "outside"));
   });
 });

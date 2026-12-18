@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import type * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   ProviderAdapterTurnStartError,
+  type ProviderAdapterEvent,
   type ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { RunExecutionServiceV2StartRootRunInput } from "../RunExecutionService.ts";
@@ -145,6 +146,14 @@ export const ownedFailedStartReceipt = (error: unknown, input: RootReceiptOwner)
   error.providerTurn.providerThreadId === input.providerThread.id
     ? error.providerTurn
     : undefined;
+
+/** Whether a provider-turn event of this root attempt also has the root's exact driver and node.
+ * T3's caller already matches the attempt and provider thread. */
+export const isOwnRootProviderTurnEvent = (
+  event: Extract<ProviderAdapterEvent, { readonly type: "provider_turn.updated" }>,
+  input: RootReceiptOwner,
+): boolean =>
+  event.driver === input.session.driver && event.providerTurn.nodeId === input.rootNode.id;
 
 /** A stored provider-turn row that is this root attempt's own committed receipt. */
 export const isCommittedRootProviderTurn = (

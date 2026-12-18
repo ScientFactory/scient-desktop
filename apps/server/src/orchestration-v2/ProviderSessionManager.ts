@@ -373,6 +373,20 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
       readonly state: "pending" | "failed";
     }>
   >;
+  // SCIENT-FORK:START retiring-session-worktree-retention
+  /**
+   * Released sessions whose process has not exited yet, with the folder it was opened in and the
+   * threads still attached. A close that times out records its session stopped, and a deleted
+   * thread's binding is gone, while that process can still write to the folder.
+   */
+  readonly getClosingSessionFolders?: () => Effect.Effect<
+    ReadonlyArray<{
+      readonly providerSessionId: ProviderSessionId;
+      readonly cwd: string;
+      readonly threadIds: ReadonlyArray<ThreadId>;
+    }>
+  >;
+  // SCIENT-FORK:END retiring-session-worktree-retention
   /** Closes live and retained retiring runtimes owned by one exact provider instance. */
   readonly closeInstance: (
     instanceId: ProviderInstanceId,
@@ -5167,6 +5181,16 @@ export const layerWithOptions = (
                   state: owner.state,
                 });
           }),
+        // SCIENT-FORK:START retiring-session-worktree-retention
+        getClosingSessionFolders: () =>
+          Effect.sync(() =>
+            [...closingSessions.values()].map(({ entry }) => ({
+              providerSessionId: entry.runtime.providerSessionId,
+              cwd: entry.runtime.providerSession.cwd,
+              threadIds: [...entry.attachedThreadIds],
+            })),
+          ),
+        // SCIENT-FORK:END retiring-session-worktree-retention
         close: (providerSessionId) =>
           releaseEntry({ providerSessionId, reason: "manual_shutdown" }).pipe(
             Effect.mapError(

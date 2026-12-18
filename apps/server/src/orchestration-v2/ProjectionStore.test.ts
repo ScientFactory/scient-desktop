@@ -53,8 +53,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -1978,18 +1976,6 @@ it.effect("shows the running run past removed queue entries without walking olde
         requested_at, completed_at,
         json_set(payload_json, '$.id', 'run:removed-queue:' || i, '$.ordinal', i)
       FROM n, orchestration_v2_projection_runs WHERE run_id = ${id(2)}`;
-    // SCIENT-FORK:START — Scient's latest-answer subquery walks completed runs newest first until
-    // one has an answer, so answerless history would measure that walk (a tracked follow-up), not
-    // the removed-queue walk. The newest history run answers, as a real conversation's would.
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_messages (
-        message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
-      )
-      SELECT 'message:removed-queue:answer', thread_id, run_id,
-        json_extract(payload_json, '$.rootNodeId'), 'assistant', 0, requested_at, requested_at,
-        json_object('text', 'Done.')
-      FROM orchestration_v2_projection_runs WHERE run_id = ${id(history + 1)}`;
-    // SCIENT-FORK:END
 
     const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
     const shell = yield* store.getThreadShell(threadId).pipe(
@@ -9771,7 +9757,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       )!;
       for (const stoppedShell of [
         stoppedSqlShell,
-        threadShellFromProjection(stoppedProjection, threadPullRequestsOf),
+        ProjectionStore.threadShellFromProjection(stoppedProjection),
       ]) {
         assert.equal(stoppedShell.latestRunId, runId);
         assert.isTrue(stoppedShell.latestRunStopRequested);
@@ -9870,7 +9856,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           const sqlShell = (yield* projectionStore.getShellSnapshot()).threads.find(
             (row) => row.id === threadId,
           )!;
-          const memoryShell = threadShellFromProjection(projection, threadPullRequestsOf);
+          const memoryShell = ProjectionStore.threadShellFromProjection(projection);
           const expected = activityStatus === "completed" ? null : DateTime.toEpochMillis(now);
           const timestamp = (value: DateTime.Utc | null | undefined) =>
             value == null ? null : DateTime.toEpochMillis(value);
@@ -9924,7 +9910,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       )!;
       for (const heldShell of [
         heldSqlShell,
-        threadShellFromProjection(heldProjection, threadPullRequestsOf),
+        ProjectionStore.threadShellFromProjection(heldProjection),
       ]) {
         assert.equal(heldShell.latestRunId, runId);
         assert.equal(heldShell.status, "completed");
@@ -10223,7 +10209,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         lastErrorClass: string | null,
       ) {
         const projection = yield* store.getThreadProjection(threadId);
-        const memoryShell = threadShellFromProjection(projection, threadPullRequestsOf);
+        const memoryShell = ProjectionStore.threadShellFromProjection(projection);
         const shells = yield* store.getShellSnapshot();
         const sqlShell = shells.threads.find((row) => row.id === threadId)!;
         for (const shell of [memoryShell, sqlShell]) {
@@ -10293,7 +10279,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       yield* assertSummary("Plan limit reached.", "usage_limit");
       const queuedProjection = yield* store.getThreadProjection(threadId);
-      const queuedMemoryShell = threadShellFromProjection(queuedProjection, threadPullRequestsOf);
+      const queuedMemoryShell = ProjectionStore.threadShellFromProjection(queuedProjection);
       const queuedSqlShell = (yield* store.getShellSnapshot()).threads.find(
         (row) => row.id === threadId,
       )!;

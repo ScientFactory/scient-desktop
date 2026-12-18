@@ -46,7 +46,7 @@ freshness policy, and future additions stay below `apps/web/src/scient`. This is
 conflict-containment boundary.
 
 The generic file-truth changes are protected upstream seams: `WorkspaceFileSystem`, the project
-read/write/watch contract, `FileSaveCoordinator`, and the two additive `FilePreviewPanel` bindings.
+read/write/watch contract, Scient's `WorkspaceFileSaveCoordinator` (`scient/files/`), and the two additive `FilePreviewPanel` bindings.
 Every T3 refresh that touches those files must preserve conditional-write/truncation behavior,
 exact-file freshness, and both Scient mounts. The static viewer-seam audit enforces those bindings;
 MATLAB names, commands, and routing must not move into the inherited panel.

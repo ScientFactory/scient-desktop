@@ -87,6 +87,7 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [168, "LiveRunForkIndex"],
       [169, "ProjectSettledThreadsIndex"],
       [170, "TimelineHistoryReadIndexes"],
+      [171, "LatestAnswerCandidates"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

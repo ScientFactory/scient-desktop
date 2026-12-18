@@ -58,7 +58,7 @@ vi.mock(import("~/rpc/atomRegistry"), async (original) => {
     }) as typeof actual.appAtomRegistry,
   };
 });
-vi.mock(import("./projectFilesQueryState"), async (original) => ({
+vi.mock(import("~/components/files/projectFilesQueryState"), async (original) => ({
   ...(await original()),
   setProjectFileQueryData: ((
     _environment: unknown,
@@ -84,12 +84,9 @@ import {
   type FileSaveOptions,
   type FileSaveSessionActions,
 } from "./useFileSaveCoordinator";
-// SCIENT-FORK:START — the server's editor flush reaches a mounted editor by its file.
+// The server's editor flush reaches a mounted editor by its file.
 import { workspaceFileSessionFlush } from "./useFileSaveCoordinator";
-// SCIENT-FORK:END
-// SCIENT-FORK:START
-import { subscribeWorkspaceFileSaves } from "~/scient/files/workspaceFileSaves";
-// SCIENT-FORK:END
+import { subscribeWorkspaceFileSaves } from "./workspaceFileSaves";
 const environmentId = EnvironmentId.make("generic-save-hook");
 const props: FileSaveOptions = {
   environmentId,
@@ -450,7 +447,7 @@ it("writes a pending draft once when the file switches surfaces under StrictMode
   expect(runtime.pending).toBe(false);
 });
 
-// SCIENT-FORK:START — the server's editor flush reaches a mounted editor by its file.
+// The server's editor flush reaches a mounted editor by its file.
 describe("folder flush of a mounted editor", () => {
   it("saves the editor's text when its file is picked, and leaves it when not", async () => {
     await using fixture = await setup();
@@ -483,9 +480,7 @@ describe("folder flush of a mounted editor", () => {
     expect(writes).toEqual(["B"]);
   });
 });
-// SCIENT-FORK:END
 
-// SCIENT-FORK:START — a confirmed save is announced to features that follow a folder
 describe("confirmed saves are announced", () => {
   it("announces a plain file's confirmed save, and nothing before it is confirmed", async () => {
     await using fixture = await setup();
@@ -511,4 +506,3 @@ describe("confirmed saves are announced", () => {
     }
   });
 });
-// SCIENT-FORK:END

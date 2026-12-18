@@ -14,7 +14,7 @@ import {
 import * as Stream from "effect/Stream";
 import { useState } from "react";
 
-import { workspaceFileSessionFlush } from "~/components/files/useFileSaveCoordinator";
+import { workspaceFileSessionFlush } from "~/scient/files/useFileSaveCoordinator";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";

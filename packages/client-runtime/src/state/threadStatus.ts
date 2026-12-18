@@ -1,5 +1,5 @@
 // SCIENT-FORK: unread follows the latest completed answer, shared with the server's read state.
-import { hasUnreadCompletedAnswer } from "@t3tools/shared/orchestrationV2ThreadShell";
+import { hasUnreadCompletedAnswer } from "@t3tools/shared/scientCompletedAnswer";
 
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";

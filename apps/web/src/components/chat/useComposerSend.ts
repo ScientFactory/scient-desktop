@@ -19,6 +19,7 @@ import { collectSelectedScientSkillNames } from "~/scient/skills/selectedSkillNa
 import {
   queueSubmissionId,
   acknowledgeQueueSubmission,
+  retireRejectedQueueSubmission,
   composerSubmissionMatchesDraft,
 } from "../../scient/threadQueue/submission";
 import { CommandId } from "@t3tools/contracts";
@@ -161,8 +162,10 @@ import {
   holdComposerSend,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
-// SCIENT-FORK: a send held for images re-checks the draft's pending work once they land.
+// SCIENT-FORK: work claimed while a send waits for images (a thread import) still blocks it.
 import { notifyIfDraftWorkPending } from "./pendingDraftWork";
+// SCIENT-FORK: a blocked send says why.
+import { notifyComposerSendBlocked } from "./composerSendBlocked";
 import {
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
@@ -656,21 +659,36 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
-    if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
-      !activeThread ||
-      // Saving a queued edit is fine; steering or restarting with it starts a turn.
-      (input.workspaceMissing &&
-        (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
-      isRevertingCheckpoint ||
-      !clientSettingsHydrated ||
-      threadDetailLoading ||
-      readPendingEnvironmentChange() !== null ||
-      feedbackUploadsInFlightRef.current.has(routeThreadKey)
-    ) {
-      notifyDirectAnnotationAttached();
+    // SCIENT-FORK:START — a draft send that cannot start yet says why instead of doing nothing.
+    const sendBlockedReason = !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      ? m(msg("This connection cannot change threads."))
+      : // Saving a queued edit is fine; steering or restarting with it starts a turn.
+        input.workspaceMissing &&
+          (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")
+        ? m(msg("Workspace folder missing"))
+        : isRevertingCheckpoint
+          ? m(msg("Rewinding conversation"))
+          : !clientSettingsHydrated
+            ? m(msg("Loading settings"))
+            : threadDetailLoading
+              ? m(msg("Messages loading"))
+              : readPendingEnvironmentChange() !== null
+                ? m(msg("Preparing machine"))
+                : feedbackUploadsInFlightRef.current.has(routeThreadKey)
+                  ? m(msg("Sending feedback"))
+                  : null;
+    if (sendBlockedReason !== null || !activeThread) {
+      if (directAnnotation) {
+        notifyDirectAnnotationAttached();
+      } else if (
+        sendBlockedReason !== null &&
+        (promptAtSend.trim().length > 0 || draftHasNonPromptContent(composerDraftTarget))
+      ) {
+        notifyComposerSendBlocked(sendBlockedReason, m);
+      }
       return;
     }
+    // SCIENT-FORK:END
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
@@ -702,19 +720,15 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     // SCIENT-FORK:START — a direct prompt sends only its own text, so it never waits for the
-    // draft's images; a send that waited may finish after its thread left the screen. A draft
-    // still taking in files or paths sends nothing, before the hold or once it is released.
-    const sendsDraft = !directAnnotation && directPrompt === null;
-    const draftWorkPending = () =>
-      sendsDraft && notifyIfDraftWorkPending(composerTargetKey(composerDraftTarget), m);
-    if (draftWorkPending()) return;
-    const heldForImages = sendsDraft ? holdComposerSend(composerDraftTarget) : null;
+    // draft's images; a send that waited may finish after its thread left the screen.
+    const heldForImages =
+      directAnnotation || directPrompt !== null ? null : holdComposerSend(composerDraftTarget);
     let releasedFromImageHold = false;
     // SCIENT-FORK:END
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
-      // SCIENT-FORK: a batch can claim the draft while the send waits for its images.
-      if (draftWorkPending()) return;
+      // SCIENT-FORK: work claimed during the wait, such as a dropped thread's transcript, blocks it.
+      if (notifyIfDraftWorkPending(composerTargetKey(composerDraftTarget), m)) return;
       // SCIENT-FORK: the held send was pressed on its thread; leaving afterwards does not cancel it.
       releasedFromImageHold = true;
       const draftAfterHold = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -2090,12 +2104,13 @@ export function useComposerSend(input: ComposerSendInput) {
             }
             // SCIENT-FORK:START — the turn packet carries the submission's durable command id and
             // the selected Scient skills.
+            const commandIdForSend = CommandId.make(
+              submissionId ? `composer-submission:${submissionId}` : randomUUID(),
+            );
             const preparedPacket: Parameters<typeof startThreadTurn>[0] = {
               environmentId,
               input: {
-                commandId: CommandId.make(
-                  submissionId ? `composer-submission:${submissionId}` : randomUUID(),
-                ),
+                commandId: commandIdForSend,
                 threadId: threadIdForSend,
                 selectedScientSkillNames,
                 message: {
@@ -2176,6 +2191,20 @@ export function useComposerSend(input: ComposerSendInput) {
                 : null;
             if (startResult._tag === "Failure" && !streamed) {
               failure = startResult;
+              // A durably rejected identity would refuse this draft forever; a new one can be
+              // admitted once the user resolves the cause.
+              if (submissionId) {
+                try {
+                  retireRejectedQueueSubmission(
+                    submissionTargetKey,
+                    submissionId,
+                    commandIdForSend,
+                    squashAtomCommandFailure(startResult),
+                  );
+                } catch {
+                  // Unwritable storage keeps the identity, which only repeats the rejection.
+                }
+              }
               // SCIENT-FORK:END
             } else {
               turnStartSucceeded = true;
@@ -2436,15 +2465,13 @@ export function useComposerSend(input: ComposerSendInput) {
       })
     ) {
       if (postToRoom.appliesAtRender !== roomAppliesNow) return;
-      // A draft still taking in files or paths posts nothing, before the hold or once released.
-      const draftKey = composerTargetKey(composerDraftTarget);
-      if (notifyIfDraftWorkPending(draftKey, m)) return;
       // An image still compressing would be left out of the post, so it waits as a send to the
       // agent does; the people stay its destination.
       const held = holdComposerSend(composerDraftTarget);
       if (held === null) return postToRoom.post();
       if ((await held).status === "cancelled" || !postToRoom.appliesNow()) return;
-      if (notifyIfDraftWorkPending(draftKey, m)) return;
+      // Work claimed during the wait, such as a dropped thread's transcript, blocks the post.
+      if (notifyIfDraftWorkPending(composerTargetKey(composerDraftTarget), m)) return;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       return postToRoom.post({ prompt: draft?.prompt ?? "" });
     }

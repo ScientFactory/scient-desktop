@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   EnvironmentId,
   MessageId,
+  OrchestrationV2DispatchCommandError,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -34,6 +35,10 @@ import {
   usePreparingComposerImages,
 } from "./preparingComposerImages";
 import * as imageCompression from "../../lib/imageCompression";
+import * as attachmentUploads from "../../lib/attachmentUploadQueue";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentServerConfigsAtom } from "../../state/server";
+import { pendingDraftWork } from "./pendingDraftWork";
 import * as roomComposer from "../../scient/room/roomComposer";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { useQueuedRunEdit } from "./useQueuedRunEdit";
@@ -67,6 +72,7 @@ vi.mock("@tanstack/react-router", { spy: true });
 vi.mock("../../state/session", { spy: true });
 vi.mock("../../scient/threadQueue/submission", { spy: true });
 vi.mock("../../lib/imageCompression", { spy: true });
+vi.mock("../../lib/attachmentUploadQueue", { spy: true });
 vi.mock("../../scient/room/roomComposer", { spy: true });
 vi.mock("../ChatView.logic", { spy: true });
 
@@ -732,17 +738,15 @@ describe("mounted composer send admission owner", () => {
     expect(fixture.command.mock.calls[0]?.[0].input.message.attachments).toHaveLength(1);
   });
 
-  // A file matching a held one is read, and a local path converted, after the batch commits. As
-  // in T3, a batch with files claims the draft from its start, so a send meanwhile is refused.
-  describe("a send while a batch with files is staging", () => {
-    const notes = (text: string) => new File([text], "notes.txt", { type: "text/plain" });
+  // As in T3, a paste's files join the draft at once and its images prepare in the strip. A send
+  // pressed meanwhile waits for the images, then goes; editing the message cancels the wait.
+  describe("a send while a paste with files prepares its images", () => {
+    const notes = (text: string, name = "notes.txt") =>
+      new File([text], name, { type: "text/plain" });
+    const draftOf = (fixture: Awaited<ReturnType<typeof setup>>) =>
+      useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget);
     const draftFileTexts = (fixture: Awaited<ReturnType<typeof setup>>) =>
-      Promise.all(
-        (
-          useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget)
-            ?.files ?? []
-        ).map((file) => file.file?.text()),
-      );
+      Promise.all((draftOf(fixture)?.files ?? []).map((file) => file.file?.text()));
     const holdImage = () => {
       const converted =
         Promise.withResolvers<
@@ -771,79 +775,196 @@ describe("mounted composer send admission owner", () => {
       return { post, [Symbol.dispose]: () => spy.mockRestore() };
     };
 
+    /** The server takes file uploads, and each attachment uploads at once. */
+    const acceptUploads = () => {
+      const config = {
+        environment: { capabilities: { fileAttachments: { maxUploadBytes: 100 * 1024 * 1024 } } },
+      };
+      const read = appAtomRegistry.get.bind(appAtomRegistry);
+      const configs = vi
+        .spyOn(appAtomRegistry, "get")
+        .mockImplementation(((atom: Parameters<typeof read>[0]) =>
+          atom === environmentServerConfigsAtom ? { get: () => config } : read(atom)) as never);
+      const upload = vi
+        .mocked(attachmentUploads.startAttachmentUpload)
+        .mockImplementation(() => {});
+      const refresh = vi
+        .mocked(attachmentUploads.refreshExpiredAttachmentUploads)
+        .mockResolvedValue(undefined as never);
+      const uploaded = vi.mocked(attachmentUploads.getUploadedAttachments).mockImplementation(
+        ({ images }) =>
+          images.map(({ type, id, name, mimeType, sizeBytes }) => ({
+            type,
+            id,
+            name,
+            mimeType,
+            sizeBytes,
+          })) as never,
+      );
+      return {
+        [Symbol.dispose]: () => {
+          for (const spy of [configs, upload, refresh, uploaded]) spy.mockRestore();
+        },
+      };
+    };
+    /** A file whose bytes are read only once `gate` resolves, to hold a byte comparison open. */
+    const slowNotes = (text: string, gate: Promise<void>) =>
+      new (class extends File {
+        override slice(...args: Parameters<File["slice"]>) {
+          const part = super.slice(...args);
+          return Object.assign(part, {
+            arrayBuffer: async () => {
+              await gate;
+              return Blob.prototype.arrayBuffer.call(part);
+            },
+          });
+        }
+      })([text], "notes.txt", { type: "text/plain" });
+    const sentNames = (
+      destination: "agent" | "room",
+      fixture: Awaited<ReturnType<typeof setup>>,
+      posted: Promise<ReadonlyArray<string>>,
+    ) =>
+      destination === "agent"
+        ? (fixture.command.mock.calls[0]?.[0].input.message.attachments ?? []).map(
+            (attachment) => attachment.name,
+          )
+        : posted;
+    /** What the room post would carry, read from the draft as it posts. */
+    const capturePost = (
+      room: { post: ReturnType<typeof vi.fn> },
+      fixture: Awaited<ReturnType<typeof setup>>,
+    ) => {
+      const posted = Promise.withResolvers<ReadonlyArray<string>>();
+      room.post.mockImplementationOnce(async () => {
+        const draft = draftOf(fixture);
+        posted.resolve([
+          ...(draft?.images ?? []).map((image) => image.name),
+          ...(draft?.files ?? []).map((file) => file.name),
+        ]);
+      });
+      return posted.promise;
+    };
+
+    // The paste's images prepare only after its edited files are read, and the composer refuses
+    // a send during the read (T3's pending work), so a send presses after it, as the image prepares.
     it.each(["agent", "room"] as const)(
-      "refuses a %s send pressed while an edited file waits for its batch's image",
+      "a %s send waits for the image and goes with an edited file read before it",
+      async (destination) => {
+        using room = sendTo(destination);
+        using _uploads = acceptUploads();
+        await using fixture = await setup();
+        using toast = vi.spyOn(toastManager, "add");
+        const draftKey = composerTargetKey(fixture.input.composerDraftTarget);
+        await act(() => fixture.intake([notes("abc")]));
+        const { image, release } = holdImage();
+        const reading = Promise.withResolvers<void>();
+        let adding!: Promise<boolean>;
+        await act(() => {
+          adding = fixture.intake([image, slowNotes("xyz", reading.promise)]);
+        });
+        expect(pendingDraftWork.has(draftKey)).toBe(true);
+        await act(async () => reading.resolve());
+        await vi.waitFor(() => expect(pendingDraftWork.has(draftKey)).toBe(false));
+        expect(await draftFileTexts(fixture)).toEqual(["abc", "xyz"]);
+        const posted = capturePost(room, fixture);
+        const sending = fixture.send();
+        await act(async () => {});
+        expect(fixture.command).not.toHaveBeenCalled();
+        expect(room.post).not.toHaveBeenCalled();
+        release();
+        await adding;
+        await sending;
+        expect(toast).not.toHaveBeenCalledWith(stillAttaching);
+        await vi.waitFor(async () =>
+          expect([...(await sentNames(destination, fixture, posted))].toSorted()).toEqual([
+            "notes.txt",
+            "notes.txt",
+            "shot.png",
+          ]),
+        );
+      },
+    );
+
+    it.each(["agent", "room"] as const)(
+      "cancels a waiting %s send when a file is added after Send",
+      async (destination) => {
+        using room = sendTo(destination);
+        await using fixture = await setup();
+        const { image, release } = holdImage();
+        let adding!: Promise<boolean>;
+        await act(() => {
+          adding = fixture.intake([image]);
+        });
+        const sending = fixture.send();
+        await act(async () => {});
+        await act(() => fixture.intake([notes("abc")]));
+        release();
+        await adding;
+        await sending;
+        expect(fixture.command).not.toHaveBeenCalled();
+        expect(room.post).not.toHaveBeenCalled();
+        expect(await draftFileTexts(fixture)).toEqual(["abc"]);
+        expect(draftOf(fixture)?.images).toHaveLength(1);
+      },
+    );
+
+    it.each(["agent", "room"] as const)(
+      "refuses a held %s send when work claimed during the wait is still pending",
       async (destination) => {
         using room = sendTo(destination);
         await using fixture = await setup();
         using toast = vi.spyOn(toastManager, "add");
-        await act(() => fixture.intake([notes("abc")]));
+        const draftKey = composerTargetKey(fixture.input.composerDraftTarget);
         const { image, release } = holdImage();
         let adding!: Promise<boolean>;
         await act(() => {
-          adding = fixture.intake([image, notes("xyz")]);
+          adding = fixture.intake([image]);
         });
         const sending = fixture.send();
+        await act(async () => {});
+        // A thread dropped meanwhile claims the draft while its transcript downloads.
+        pendingDraftWork.begin(draftKey);
+        using _work = { [Symbol.dispose]: () => pendingDraftWork.end(draftKey) };
         release();
         await adding;
         await sending;
         expect(fixture.command).not.toHaveBeenCalled();
         expect(room.post).not.toHaveBeenCalled();
         expect(toast).toHaveBeenCalledWith(stillAttaching);
-        expect(await draftFileTexts(fixture)).toEqual(["abc", "xyz"]);
       },
     );
 
     it.each(["agent", "room"] as const)(
-      "refuses a %s send while a matching file arrives during its image's preparation",
+      "a %s send goes at once with the paste's files after its preparing image is removed",
       async (destination) => {
         using room = sendTo(destination);
-        await using fixture = await setup();
-        using toast = vi.spyOn(toastManager, "add");
-        const { image, release } = holdImage();
-        let adding!: Promise<boolean>;
-        await act(() => {
-          adding = fixture.intake([image, notes("xyz")]);
-        });
-        await act(() => fixture.intake([notes("abc")]));
-        const sending = fixture.send();
-        release();
-        await adding;
-        await sending;
-        expect(fixture.command).not.toHaveBeenCalled();
-        expect(room.post).not.toHaveBeenCalled();
-        expect(toast).toHaveBeenCalledWith(stillAttaching);
-        expect(await draftFileTexts(fixture)).toEqual(["abc", "xyz"]);
-      },
-    );
-
-    it.each(["agent", "room"] as const)(
-      "refuses a %s send after the batch's preparing image is removed",
-      async (destination) => {
-        using room = sendTo(destination);
+        using _uploads = acceptUploads();
         await using fixture = await setup();
         using toast = vi.spyOn(toastManager, "add");
         await act(() => fixture.intake([notes("abc")]));
         const { image, release } = holdImage();
         let adding!: Promise<boolean>;
         await act(() => {
-          adding = fixture.intake([image, notes("xyz")]);
+          adding = fixture.intake([image, notes("xyz", "data.txt")]);
         });
         await act(() => fixture.removeImage(fixture.preparingImages[0]!.id));
+        // Like the composer, the send reads the draft's attachments as it is pressed.
+        const composer = fixture.input.composerRef.current!;
+        const fixedContext = composer.getSendContext;
+        composer.getSendContext = () => ({
+          ...fixedContext(),
+          images: draftOf(fixture)?.images ?? [],
+          files: draftOf(fixture)?.files ?? [],
+        });
+        const posted = capturePost(room, fixture);
         await fixture.send();
-        expect(fixture.command).not.toHaveBeenCalled();
-        expect(room.post).not.toHaveBeenCalled();
-        expect(toast).toHaveBeenCalledWith(stillAttaching);
+        expect(toast).not.toHaveBeenCalledWith(stillAttaching);
+        await vi.waitFor(async () =>
+          expect(await sentNames(destination, fixture, posted)).toEqual(["notes.txt", "data.txt"]),
+        );
         release();
         await adding;
-        expect(await draftFileTexts(fixture)).toEqual(["abc", "xyz"]);
-
-        if (destination === "room") {
-          // Once the batch has landed, the draft posts with every file. (An agent send needs the
-          // server's file support, which this fixture does not offer.)
-          await fixture.send();
-          expect(room.post).toHaveBeenCalledTimes(1);
-        }
       },
     );
 
@@ -1186,6 +1307,31 @@ describe("mounted composer send admission owner", () => {
       ),
     ).toBe(false);
   });
+  it("sends the same draft under a new identity after the server durably rejected it", async () => {
+    await using fixture = await setup();
+    fixture.command.mockImplementationOnce((packet) =>
+      settlePromise(async () => {
+        throw new OrchestrationV2DispatchCommandError({
+          commandId: packet.input.commandId!,
+          commandType: "message.dispatch",
+          message: "Command was previously rejected.",
+          commandDisposition: "rejected",
+        });
+      }),
+    );
+    await fixture.send();
+    const first = fixture.command.mock.calls[0]?.[0];
+    expect(first?.input.commandId).toMatch(/^composer-submission:qitem_/);
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget)?.prompt,
+    ).toBe("$captured Please investigate");
+    await fixture.send();
+    const retry = fixture.command.mock.calls[1]?.[0];
+    expect(retry?.input.commandId).toMatch(/^composer-submission:qitem_/);
+    expect(retry?.input.commandId).not.toBe(first?.input.commandId);
+    expect(retry?.input.message.messageId).not.toBe(first?.input.message.messageId);
+  });
+
   it("keeps a newer draft when an ordinary acknowledgement arrives late", async () => {
     await using fixture = await setup({});
     const admitted = Promise.withResolvers<void>();
@@ -1293,7 +1439,7 @@ describe("mounted composer send admission owner", () => {
     expect(draftSendState(fixture.input.routeThreadKey).sendInFlight.current).toBe(false);
   });
 
-  it("rechecks current attachment bytes after conversion and rejects the whole new batch", async () => {
+  it("rechecks current image bytes after conversion and refuses only the image", async () => {
     await using fixture = await setup();
     const converted =
       Promise.withResolvers<
@@ -1319,14 +1465,17 @@ describe("mounted composer send admission owner", () => {
         uploadedAttachmentId: `synthetic-upload-${index}`,
       })),
     );
-    const before = useComposerDraftStore
+    converted.resolve({ ok: true, file: image, recompressed: false });
+    await adding;
+    // The paste's file joined at once; only the image that no longer fits is left out.
+    const draft = useComposerDraftStore
       .getState()
       .getComposerDraft(fixture.input.composerDraftTarget);
-    converted.resolve({ ok: true, file: image, recompressed: false });
-    expect(await adding).toBe(false);
-    expect(
-      useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget),
-    ).toBe(before);
+    expect(draft?.files.map((file) => file.name)).toEqual([
+      "paper.pdf",
+      ...Array.from({ length: 8 }, (_, index) => `ready-${index}.png`),
+    ]);
+    expect(draft?.images ?? []).toEqual([]);
     expect(fixture.input.setThreadError).toHaveBeenLastCalledWith(
       fixture.input.activeThread?.id,
       expect.stringContaining("80 MiB"),

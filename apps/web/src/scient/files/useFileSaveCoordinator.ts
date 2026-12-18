@@ -27,16 +27,17 @@ import {
   documentPublicationOutcome,
 } from "~/scient/markdownEditor/persistence/documentFailureReason";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-// SCIENT-FORK:START
-import { notifyWorkspaceFileSaved } from "~/scient/files/workspaceFileSaves";
-// SCIENT-FORK:END
-
-import type { FileSaveCoordinator, FileSaveResolutionAction } from "./fileSaveCoordinator";
 import {
-  confirmProjectFileQueryData,
   setProjectFileQueryData,
   getProjectFileQueryAtom,
-} from "./projectFilesQueryState";
+} from "~/components/files/projectFilesQueryState";
+
+import type {
+  WorkspaceFileSaveCoordinator,
+  FileSaveResolutionAction,
+} from "./workspaceFileSaveCoordinator";
+import { confirmSavedProjectFile } from "./confirmSavedProjectFile";
+import { notifyWorkspaceFileSaved } from "./workspaceFileSaves";
 import {
   WorkspaceFileSessionRegistry,
   type WorkspaceFileSessionLease,
@@ -49,7 +50,7 @@ export function clearWorkspaceFileSessionsForTests(): void {
   workspaceFileSessions.clear();
 }
 
-// SCIENT-FORK:START — the server's editor flush saves the file sessions of one folder.
+/** The server's editor flush saves the file sessions of one folder. */
 export const workspaceFileSessionFlush: Pick<
   WorkspaceFileSessionRegistry,
   "flushWhere" | "sessionTargets" | "unsavedWhere"
@@ -58,7 +59,6 @@ export const workspaceFileSessionFlush: Pick<
   sessionTargets: () => workspaceFileSessions.sessionTargets(),
   unsavedWhere: (select) => workspaceFileSessions.unsavedWhere(select),
 };
-// SCIENT-FORK:END
 
 export interface FileSaveOptions {
   enabled?: boolean;
@@ -96,7 +96,7 @@ export interface GenericFileRenameJournal {
 }
 
 export interface FileSaveSessionActions extends Pick<
-  FileSaveCoordinator,
+  WorkspaceFileSaveCoordinator,
   | "change"
   | "setSuspended"
   | "flush"
@@ -179,7 +179,7 @@ export function useFileSaveCoordinator({
   useEffect(() => {
     latestRevision.current = revision;
   }, [revision]);
-  // SCIENT-FORK:START — the shared revisioned lease outlives compiler cache eviction.
+  // The shared revisioned lease outlives compiler cache eviction.
   const readRevision = useStableCallback(() => latestRevision.current);
   const readSource = useStableCallback(() => latestSource.current);
   const readAttention = useStableCallback(() => latestAttention.current);
@@ -213,7 +213,6 @@ export function useFileSaveCoordinator({
     setCurrent({ inputs, session: createFileSaveSession(inputs) });
   }
   const session = current.session;
-  // SCIENT-FORK:END
 
   // StrictMode replays effect setup. Retired leases stay inert, while deferred
   // final cleanup lets the replay rejoin the same live persistence session.
@@ -266,7 +265,7 @@ function useProjectFileWriter() {
   return useAtomCommand(projectEnvironment.writeFile);
 }
 
-// SCIENT-FORK:START — share writes and revisions between mounted file surfaces.
+/** Shares writes and revisions between mounted file surfaces. */
 function createFileSaveSession({
   environmentId,
   cwd,
@@ -336,7 +335,8 @@ function createFileSaveSession({
     noteMutationFailure: (error: unknown, mutationId: string) =>
       leaseRef.current?.noteMutationFailure(error, mutationId),
     resolve: (resolution: FileSaveResolution) => {
-      if (resolution.action === "discard")
+      if (resolution.action === "resend") leaseRef.current?.resendPending(resolution.id);
+      else if (resolution.action === "discard")
         leaseRef.current?.discardPending(resolution.revision, resolution.id);
       else leaseRef.current?.retryPending(resolution.revision, resolution.id);
     },
@@ -373,10 +373,9 @@ function createFileSaveSession({
           }),
         revisionFromResult: (result) => result.revision,
         onPersisted: (confirmedContents, result) => {
-          // SCIENT-FORK:START — a confirmed save is news for features that follow a folder
+          // A confirmed save is news for features that follow a folder.
           notifyWorkspaceFileSaved({ environmentId, cwd, relativePath });
-          // SCIENT-FORK:END
-          return confirmProjectFileQueryData(
+          return confirmSavedProjectFile(
             environmentId,
             cwd,
             relativePath,
@@ -422,4 +421,3 @@ function createFileSaveSession({
     },
   };
 }
-// SCIENT-FORK:END
