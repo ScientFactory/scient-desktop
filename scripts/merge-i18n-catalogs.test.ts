@@ -278,6 +278,9 @@ describe("Git merge driver", () => {
       git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", message);
     };
     git("init", "-q", "-b", "main");
+    // CI has no global identity, and `git merge` needs one even with --no-commit.
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
     write("scripts/merge-i18n-catalogs.ts", script("merge-i18n-catalogs.ts"));
     write("scripts/lib/i18n-catalog-merge.ts", script("lib/i18n-catalog-merge.ts"));
     write("scripts/i18n-scient-terms.json", script("i18n-scient-terms.json"));
