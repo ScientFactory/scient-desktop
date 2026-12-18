@@ -8,6 +8,7 @@ import {
   DictationPieceStream,
   joinDictationPieces,
   LastingDictationError,
+  NoiseFloor,
 } from "./dictationPieces";
 import { encodeWavClip } from "./voiceWavEncoder";
 
@@ -39,6 +40,29 @@ function noise(seconds: number, level: number): Float32Array {
     samples[index] = (seed / 1_073_741_824 - 1) * level * Math.sqrt(3);
   }
   return samples;
+}
+
+/**
+ * 30.04 s at one level, quiet only at its start, at one frame near the limit and at 30 s. The cut
+ * lands mid-frame at 28.45 s, so the 1.59 s ending is analysed again in frames 10 ms off the
+ * recording's; the noise floor must still hear each 20 ms of the recording once.
+ */
+function gridShiftingRecording(): Float32Array {
+  const FRAME = 0.02 * RATE;
+  const audio = new Float32Array(Math.round(30.04 * RATE)).fill(0.1);
+  audio.fill(0.02, 0, 29 * FRAME);
+  audio.fill(0.015, 1422 * FRAME, 1423 * FRAME);
+  audio.fill(0.02, 1500 * FRAME, 1501 * FRAME);
+  return audio;
+}
+
+/** Remembers every frame level the cutter gives its noise floor. */
+class HeardNoise extends NoiseFloor {
+  readonly levels: number[] = [];
+  override add(level: number): void {
+    this.levels.push(level);
+    super.add(level);
+  }
 }
 
 /** Every piece starts where the one before ended, fits one request, and the last ends the audio. */
@@ -460,29 +484,70 @@ describe("a piece that fails", () => {
     await expect(stream.finish(signal)).resolves.toBe("");
   });
 
-  it("judges the ending after a quietest-frame cut against the recording, counting each frame once", async () => {
-    // 30 s at one level, quiet only at its start and at one frame near the limit: the cut lands
-    // there, and the 1.55 s after it are analysed again as the next piece.
-    const FRAME = 0.02 * RATE;
-    const audio = new Float32Array(30 * RATE).fill(0.1);
-    audio.fill(0.02, 0, 29 * FRAME);
-    audio.fill(0.015, 1422 * FRAME, 1423 * FRAME);
+  it("judges the ending after a cut that moves the frame grid against the whole recording", async () => {
+    const audio = gridShiftingRecording();
     const pieces = cutDictationPieces(audio, RATE);
-    expect(pieces.map((piece) => piece.end - piece.start)).toEqual([455_200, 24_800]);
-    expect(pieces[1]).toMatchObject({ voiced: 24_800, spoken: true });
+    expect(pieces.map((piece) => piece.end - piece.start)).toEqual([455_200, 25_440]);
+    expect(pieces[1]).toMatchObject({ voiced: 25_440, spoken: true });
 
     // An empty answer for that ending is a lost answer, so the dictation fails instead of
     // finishing as "first".
     const signal = new AbortController().signal;
     const stream = new DictationPieceStream(
       RATE,
-      async (samples) => (samples.length > 24_800 ? "first" : ""),
+      async (samples) => (samples.length > 25_440 ? "first" : ""),
       signal,
       { retryDelaysMs: [0, 0] },
     );
     stream.feed(audio);
     await expect(stream.finish(signal)).rejects.toThrow("Could not transcribe this recording.");
     expect(stream.heard).toBe("first");
+  });
+
+  it.each([
+    ["a cut that moves the frame grid", () => gridShiftingRecording()],
+    [
+      "pauses",
+      () =>
+        recording([
+          ["speech", 12],
+          ["pause", 1],
+          ["speech", 14],
+          ["pause", 0.7],
+          ["speech", 9],
+        ]),
+    ],
+    [
+      "a dip between frames",
+      () =>
+        recording([
+          ["speech", 27.31],
+          ["pause", 0.02],
+          ["speech", 30],
+        ]),
+    ],
+    ["95 s of unbroken speech", () => recording([["speech", 95]])],
+    ["steady microphone noise", () => noise(70, 0.02)],
+  ])("feeds the noise floor every 20 ms of the recording once, cut at %s", (_, make) => {
+    const audio = make();
+    const FRAME = 0.02 * RATE;
+    const whole: number[] = [];
+    for (let start = 0; start < audio.length; start += FRAME) {
+      let sum = 0;
+      const end = Math.min(audio.length, start + FRAME);
+      for (let index = start; index < end; index += 1) sum += audio[index]! * audio[index]!;
+      whole.push(Math.sqrt(sum / (end - start)));
+    }
+    for (const size of [audio.length, 16_000, 4_099, 333, 37]) {
+      const heard = new HeardNoise();
+      const pieces: DictationPiece[] = [];
+      const cutter = new DictationPieceCutter(RATE, (piece) => pieces.push(piece), heard);
+      for (let offset = 0; offset < audio.length; offset += size)
+        cutter.push(audio.subarray(offset, offset + size));
+      cutter.finish();
+      expect(pieces.length).toBeGreaterThan(1);
+      expect(heard.levels).toEqual(whole);
+    }
   });
 
   it("still counts speech over that noise as spoken", () => {

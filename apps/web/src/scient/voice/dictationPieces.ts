@@ -68,7 +68,7 @@ function rms(samples: Float32Array, start: number, end: number): number {
 }
 
 /** The level the quietest frames of a recording stay under: its noise floor. */
-class NoiseFloor {
+export class NoiseFloor {
   private readonly counts = new Uint32Array(-LEVEL_FLOOR_DB * LEVEL_STEPS_PER_DB + 1);
   private total = 0;
 
@@ -112,11 +112,15 @@ export class DictationPieceCutter {
   private readonly buffer: Float32Array<ArrayBuffer>;
   /** Loudness of each analyzed frame of the piece being cut. */
   private readonly levels: Float32Array;
-  private readonly noise = new NoiseFloor();
   /** Recording offset of `buffer[0]`. */
   private offset = 0;
-  /** Recording offset up to which frames went into the noise floor: audio after a cut is analyzed again, but counted once. */
-  private counted = 0;
+  /**
+   * The noise floor hears the recording in its own frames, 20 ms each from its start, whatever the
+   * cuts: every sample once, as far as analysis has reached. Audio after a cut is analyzed again.
+   */
+  private noiseHeard = 0;
+  private noiseSum = 0;
+  private noiseSamples = 0;
   private length = 0;
   private analyzed = 0;
   private frames = 0;
@@ -127,6 +131,7 @@ export class DictationPieceCutter {
   constructor(
     sampleRate: number,
     private readonly emit: (piece: DictationPiece) => void,
+    private readonly noise = new NoiseFloor(),
   ) {
     this.frame = Math.max(1, Math.round(sampleRate * FRAME_SECONDS));
     this.max = Math.round(sampleRate * DICTATION_PIECE_MAX_SECONDS);
@@ -158,6 +163,7 @@ export class DictationPieceCutter {
   /** Ends the recording: emits every piece still held. */
   finish(): void {
     this.analyze(true);
+    this.addNoiseFrame();
     if (this.length > 0) {
       const tail = this.buffer.slice(0, this.length);
       const end = this.offset + this.length;
@@ -210,10 +216,7 @@ export class DictationPieceCutter {
       const level = rms(this.buffer, this.analyzed, end);
       this.levels[this.frames] = level;
       this.frames += 1;
-      if (this.offset + this.analyzed >= this.counted) {
-        this.noise.add(level);
-        this.counted = this.offset + end;
-      }
+      this.hearNoise(this.offset + end);
       if (level >= QUIET_RMS) {
         this.voiced += end - this.analyzed;
         this.quiet = 0;
@@ -229,6 +232,24 @@ export class DictationPieceCutter {
       this.held = null;
       this.emit(held);
     }
+  }
+
+  /** Feeds the noise floor the recording up to offset `end`, skipping what it already heard. */
+  private hearNoise(end: number): void {
+    for (; this.noiseHeard < end; this.noiseHeard += 1) {
+      const sample = this.buffer[this.noiseHeard - this.offset]!;
+      this.noiseSum += sample * sample;
+      this.noiseSamples += 1;
+      if (this.noiseSamples === this.frame) this.addNoiseFrame();
+    }
+  }
+
+  /** Counts the frame heard so far; at the end, a shorter last one. */
+  private addNoiseFrame(): void {
+    if (this.noiseSamples === 0) return;
+    this.noise.add(Math.sqrt(this.noiseSum / this.noiseSamples));
+    this.noiseSum = 0;
+    this.noiseSamples = 0;
   }
 
   /** No pause came in time: cut in the middle of the quietest frame near the limit. */
