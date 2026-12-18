@@ -29,6 +29,34 @@ const expectClear = (result: ReturnType<typeof resolve>) => {
 // Scient's compact chat lane (padding 20 instead of upstream's 48) moves these boundaries;
 // the upstream cases they replace are marked in chatCanvasLayout.test.ts.
 describe("chat canvas layout", () => {
+  it("ends the overlap when the composer pushes a dropped player clear of the chat", () => {
+    const result = resolveChatCanvasLayout({
+      container: { width: 1500, height: 900 },
+      preview: { ...preview, position: { x: 150, y: 688 } },
+      composerHeight: 720,
+    });
+    expect(result.frame!.x + result.frame!.width).toBeLessThanOrEqual(result.chat.left);
+    expect(result.overlapsChat).toBe(false);
+  });
+
+  it("tells the controls bubble about the composer and find bar the frame keeps clear of", () => {
+    const findBar = { left: 900, right: 1300, bottom: 60 };
+    const result = resolveChatCanvasLayout({
+      container: { width: 1344, height: 900 },
+      preview: { ...preview, position: { x: 400, y: 100 } },
+      composerHeight: 180,
+      findBar,
+    });
+    expect(result.frameObstacles).toEqual({
+      composer: {
+        left: result.chat.left,
+        right: result.chat.left + result.chat.width,
+        height: 180,
+      },
+      detailsCard: findBar,
+    });
+  });
+
   it("lets a dragged player float over the chat once no readable lane fits beside it", () => {
     const centered = resolve(1344, null).chat;
     // While a readable lane fits on its left, the chat moves aside.

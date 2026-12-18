@@ -111,6 +111,10 @@ function ceilingFor(span: HorizontalSpan, obstacles: PreviewMiniPlayerObstacles)
   return detailsCard && spansOverlap(span, detailsCard) ? Math.max(0, detailsCard.bottom) : 0;
 }
 
+// SCIENT-FORK:START — the controls bubble keeps to the same floor and ceiling as the frame.
+export { ceilingFor as previewMiniPlayerCeiling, floorFor as previewMiniPlayerFloor };
+// SCIENT-FORK:END
+
 const availableArea = (
   container: PreviewMiniPlayerSize,
   obstacles: PreviewMiniPlayerObstacles,

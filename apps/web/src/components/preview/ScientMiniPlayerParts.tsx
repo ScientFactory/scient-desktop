@@ -21,7 +21,10 @@ import { observeResize } from "~/lib/observeResize";
 import {
   clampPreviewMiniPlayerPosition,
   clampPreviewMiniPlayerSize,
+  NO_PREVIEW_MINI_PLAYER_OBSTACLES,
   PREVIEW_MINI_PLAYER_DEFAULT_SIZE,
+  previewMiniPlayerCeiling,
+  previewMiniPlayerFloor,
   type PreviewMiniPlayerFrame,
   type PreviewMiniPlayerObstacles,
   type PreviewMiniPlayerResizeDirection,
@@ -51,16 +54,26 @@ export const MINI_PLAYER_BUBBLE_PILL =
   "flex h-8 cursor-grab items-center gap-0.5 rounded-full border border-border/80 bg-popover p-0.5 ps-0 shadow-lg/20 active:cursor-grabbing";
 
 /**
- * Where the bubble goes: above the frame, else below it. When neither side has room, it takes
- * the roomier side and the page gives up what the bubble still needs, so it stays on screen.
+ * Where the bubble goes: above the frame, else below it, within the band the frame keeps to
+ * (clear of the composer and the find bar). When neither side has room, it takes the roomier
+ * side and the page gives up what the bubble still needs.
  */
 export const miniPlayerBubblePlacement = (
-  frame: { readonly y: number; readonly height: number },
-  containerHeight: number | null,
+  frame: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  },
+  container: { readonly width: number; readonly height: number } | null,
+  obstacles: PreviewMiniPlayerObstacles | null,
 ): { readonly below: boolean; readonly inset: number } => {
-  const above = frame.y;
-  const below =
-    containerHeight === null ? Number.POSITIVE_INFINITY : containerHeight - frame.y - frame.height;
+  const span = { left: frame.x, right: frame.x + frame.width };
+  const blocked = obstacles ?? NO_PREVIEW_MINI_PLAYER_OBSTACLES;
+  const above = frame.y - previewMiniPlayerCeiling(span, blocked);
+  const below = container
+    ? previewMiniPlayerFloor(span, container, blocked) - frame.y - frame.height
+    : Number.POSITIVE_INFINITY;
   if (above >= MINI_PLAYER_BUBBLE_SPACE) return { below: false, inset: 0 };
   if (below >= MINI_PLAYER_BUBBLE_SPACE) return { below: true, inset: 0 };
   const room = Math.max(0, above, below);

@@ -531,7 +531,13 @@ function MiniPlayerShell({
   const radius = frame ? cornerRadius(frame) : PREVIEW_MINI_PLAYER_CORNER_RADIUS;
   const pillInset = Math.max(8, Math.round(radius * 0.55));
   // SCIENT-FORK:START — the bubble goes below a frame too near the top, or insets the page.
-  const bubble = frame && miniPlayerBubblePlacement(frame, container?.height ?? null);
+  const bubble =
+    frame &&
+    miniPlayerBubblePlacement(
+      frame,
+      container,
+      canvasFrame ? (canvas?.layout.frameObstacles ?? null) : obstacles,
+    );
   const bubbleOffset = `calc(100% + 6px - ${bubble?.inset ?? 0}px)`;
   // SCIENT-FORK:END
 

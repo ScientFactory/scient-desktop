@@ -180,6 +180,11 @@ export function resolveChatCanvasLayout({
           ),
         };
       }
+      // SCIENT-FORK:START — a clamp that moved the player clear of the chat ends the overlap.
+      if (frame.x + frame.width <= chat.left || frame.x >= chat.left + chat.width) {
+        overlapsChat = false;
+      }
+      // SCIENT-FORK:END
     }
   }
   const overlapsDetailsCard = Boolean(
@@ -205,5 +210,22 @@ export function resolveChatCanvasLayout({
           width: htmlPreviewWidth,
         }
       : { left: chat.left, width: chat.width };
-  return { chat, htmlPreview, frame, overlapsChat, overlapsDetailsCard };
+  // SCIENT-FORK:START — what the frame keeps clear of, for the controls bubble outside it.
+  const frameObstacles: PreviewMiniPlayerObstacles = {
+    composer:
+      composerHeight > 0
+        ? { left: chat.left, right: chat.left + chat.width, height: composerHeight }
+        : null,
+    detailsCard: overlapsDetailsCard
+      ? findBar
+      : detailsCard && findBar
+        ? {
+            left: Math.min(detailsCard.left, findBar.left),
+            right: Math.max(detailsCard.right, findBar.right),
+            bottom: Math.max(detailsCard.bottom, findBar.bottom),
+          }
+        : (detailsCard ?? findBar),
+  };
+  return { chat, htmlPreview, frame, overlapsChat, overlapsDetailsCard, frameObstacles };
+  // SCIENT-FORK:END
 }
