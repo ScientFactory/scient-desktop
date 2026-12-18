@@ -1,7 +1,7 @@
 import type { RecordingEngineSelection, RecordingSessionType } from "@t3tools/contracts";
 
 import { getClientSettings } from "../../hooks/useSettings";
-import { TranscriptionRequestError, transcriptionCommand } from "../../rpc/transcription";
+import { isTranscriptionRequestError, transcriptionCommand } from "../../rpc/transcription";
 import { readPrimaryEnvironmentId } from "../../state/environments";
 import { dictationRecordingEngine } from "./recordingCaptureStore";
 
@@ -38,7 +38,7 @@ export async function startTranscription(
     await followNewest(workspaceRoot, sources);
     return transcription;
   } catch (cause) {
-    if (cause instanceof TranscriptionRequestError && cause.code === "model-unavailable")
+    if (isTranscriptionRequestError(cause) && cause.code === "model-unavailable")
       return "no-engine";
     throw cause;
   }

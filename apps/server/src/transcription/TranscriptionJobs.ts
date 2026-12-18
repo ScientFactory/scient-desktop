@@ -395,6 +395,8 @@ export type Status = {
   subtitles?: SubtitleProvenance;
   created?: number;
   reviewCount?: number;
+  /** The voices a completed transcript names, in order of first word. */
+  speakers?: string[];
   duration?: number;
   modelName?: string;
   snippet?: string;

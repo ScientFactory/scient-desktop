@@ -342,6 +342,7 @@ export class TranscriptionRequestError extends Schema.TaggedError<TranscriptionR
     return `Transcription request failed (${this.status}).`;
   }
 }
+export const isTranscriptionRequestError = Schema.is(TranscriptionRequestError);
 
 export type LessonCaptionEngine =
   | { kind: "local"; modelId: string }

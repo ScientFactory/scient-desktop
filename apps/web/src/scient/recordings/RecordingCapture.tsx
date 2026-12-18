@@ -105,7 +105,7 @@ const rememberProject = (id: string) => {
 const set = useCaptureUi.setState;
 
 /** The project's server would not start a recording there, for example its folder is gone. */
-class ProjectUnavailable extends Error {}
+const projectUnavailable = "ProjectUnavailable";
 
 /**
  * Records sessions from the microphone. Mounted once for the window, so a recording goes on while
@@ -310,7 +310,7 @@ export function RecordingCapture() {
       const id = randomUUID();
       const format = mimeType.startsWith("audio/webm") ? "webm" : "m4a";
       const lesson = await captureStart(target, id).catch(() => {
-        throw new ProjectUnavailable();
+        fail(projectUnavailable);
       });
       context = new AudioContext();
       const analyser = context.createAnalyser();
@@ -372,7 +372,7 @@ export function RecordingCapture() {
       set({
         status: "idle",
         error:
-          cause instanceof ProjectUnavailable
+          cause instanceof Error && cause.message === projectUnavailable
             ? "destination"
             : cause instanceof DOMException && cause.name === "NotAllowedError"
               ? "permission"

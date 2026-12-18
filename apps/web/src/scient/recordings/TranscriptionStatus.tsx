@@ -13,7 +13,7 @@ import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSet
 import { andFinally, fail } from "../../lib/compilerSafe";
 import { formatBytes } from "../../lib/formatBytes";
 import {
-  TranscriptionRequestError,
+  isTranscriptionRequestError,
   transcriptionCommand,
   type RecordingStatus,
 } from "../../rpc/transcription";
@@ -72,9 +72,7 @@ export function TranscriptionStatus({
           onChange();
         } catch (cause) {
           setError(
-            cause instanceof TranscriptionRequestError && cause.code === "io"
-              ? "unreadable"
-              : "start",
+            isTranscriptionRequestError(cause) && cause.code === "io" ? "unreadable" : "start",
           );
         }
       },
