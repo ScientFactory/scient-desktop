@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic files exercise publication during an interrupted write.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic files exercise publication during an interrupted write.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

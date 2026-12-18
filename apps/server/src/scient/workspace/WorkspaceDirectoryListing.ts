@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Scient's one-level workspace directory listing for the Files view. It lists
  * a directory canonically inside the workspace root, hides internal entries

@@ -1,5 +1,5 @@
 import type { SignInFactor } from "./signInCodes.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque record ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import * as Equal from "effect/Equal";
 import {

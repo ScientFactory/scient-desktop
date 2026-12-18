@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Write tokens and PDF hashes are content digests; sync state records ISO times like the store.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Write tokens and PDF hashes are content digests; sync state records ISO times like the store.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

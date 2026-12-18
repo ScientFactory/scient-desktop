@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Categories share the source store's filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Categories share the source store's filesystem boundary.
 import * as NodePath from "node:path";
 
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- qualification graph tests read checked-in workflows.
+// oxlint-disable effecttsgo/node-builtin-import -- qualification graph tests read checked-in workflows.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import { expect, it } from "@effect/vitest";

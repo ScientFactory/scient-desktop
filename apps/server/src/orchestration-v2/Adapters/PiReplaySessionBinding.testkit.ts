@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - test-only replay binds host paths and pins the original controlled transcript.
+// oxlint-disable effecttsgo/node-builtin-import -- test-only replay binds host paths and pins the original controlled transcript.
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
 import * as Predicate from "effect/Predicate";

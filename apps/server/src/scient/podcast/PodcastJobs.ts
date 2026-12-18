@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- MP3 identity needs nanosecond ctime, which Effect's stat omits.
+// oxlint-disable effecttsgo/node-builtin-import -- MP3 identity needs nanosecond ctime, which Effect's stat omits.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

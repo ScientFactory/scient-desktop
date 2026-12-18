@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- session ids are random UUIDs.
+// oxlint-disable effecttsgo/node-builtin-import -- session ids are random UUIDs.
 import * as NodeCrypto from "node:crypto";
 
 import {

@@ -30,18 +30,18 @@ it("replaces prior injection and hashes the same ordered code that will be saved
     notebook,
     {
       limit: "0",
-      labels: '["\\\"\\nprint(42)"]',
+      labels: '["\\"\\nprint(42)"]',
       flag: "false",
     },
     "injected",
   );
   expect(plan.cells.map((entry) => entry.id)).toEqual(["parameters", "injected", "analysis"]);
   expect(plan.injection?.source).toBe(
-    '# Parameters\nlimit = 0\nlabels = ["\\\"\\nprint(42)"]\nflag = False',
+    '# Parameters\nlimit = 0\nlabels = ["\\"\\nprint(42)"]\nflag = False',
   );
   expect(plan.parameters.map(({ value, source }) => [value, source])).toEqual([
     ["0", "override"],
-    ['["\\\"\\nprint(42)"]', "override"],
+    ['["\\"\\nprint(42)"]', "override"],
     ["false", "override"],
   ]);
   expect(planNotebookRun(notebook, {}, "injected").cells.map(({ id }) => id)).toEqual([

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- workflow fixtures use files and the fake Claude CLI uses Node streams
+// oxlint-disable effecttsgo/node-builtin-import -- workflow fixtures use files and the fake Claude CLI uses Node streams
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -2458,7 +2458,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
       yield* h.startTurn("Run the probe.");
-      // @effect-diagnostics-next-line abortControllerInEffect:off - Claude, not the test fiber, withdraws the request.
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Claude, not the test fiber, withdraws the request.
       const withdrawal = new AbortController();
       const perm = yield* h.claude
         .requestToolPermission({ toolName, toolInput, signal: withdrawal.signal })
@@ -5163,7 +5163,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           assert.equal(h.harness.requests().length, countBeforeUnsupported);
 
           // SDK abort withdraws open card
-          // @effect-diagnostics-next-line abortControllerInEffect:off - simulating SDK cancellation
+          // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- simulating SDK cancellation
           const abort = new AbortController();
           const aborted = yield* h.claude
             .requestElicitation({ ...approvalOnly, serverName: "builds" }, { signal: abort.signal })

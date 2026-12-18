@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated integration uses a selected MATLAB install.
+// oxlint-disable effecttsgo/node-builtin-import -- gated integration uses a selected MATLAB install.
 import * as NodeProcess from "node:process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

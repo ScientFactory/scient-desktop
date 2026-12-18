@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 

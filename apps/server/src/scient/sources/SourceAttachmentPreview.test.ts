@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test writes a synthetic project and PDF to a temporary folder.
+// oxlint-disable effecttsgo/node-builtin-import -- The test writes a synthetic project and PDF to a temporary folder.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

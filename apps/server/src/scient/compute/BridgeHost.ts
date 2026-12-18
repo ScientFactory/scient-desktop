@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- runs its own check inside an unpublished generation.
+// oxlint-disable effecttsgo/node-builtin-import -- runs its own check inside an unpublished generation.
 import * as NodeCrypto from "node:crypto";
 
 import { ComputeRuntimeError } from "@scientfactory/compute";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs a synthetic ACP agent with Node.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs a synthetic ACP agent with Node.
 import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

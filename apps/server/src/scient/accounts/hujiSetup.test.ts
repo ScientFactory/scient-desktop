@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic one-use test seals.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic one-use test seals.
 import * as NodeCrypto from "node:crypto";
 import { AccountId, AccountsError, ThreadId } from "@t3tools/contracts";
 import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";

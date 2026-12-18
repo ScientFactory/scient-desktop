@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native keyring and metadata-only OS commands are lazy adapters.
+// oxlint-disable effecttsgo/node-builtin-import -- Native keyring and metadata-only OS commands are lazy adapters.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";

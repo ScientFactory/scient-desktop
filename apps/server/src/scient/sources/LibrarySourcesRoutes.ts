@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The list revision is a digest of its parts.
+// oxlint-disable effecttsgo/node-builtin-import -- The list revision is a digest of its parts.
 import { transferPapers, promoteLibrary } from "./NestedLibraryOperations.ts";
 import { updateNestedLibrary } from "@scientfactory/scient-sources/project-pins";
 import {

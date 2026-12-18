@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Static audit for the inherited chat-markdown seam.
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 

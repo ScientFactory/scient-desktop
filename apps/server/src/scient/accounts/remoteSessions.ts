@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off nodeBuiltinImport:off -- Cookie expiries follow the wall clock Chromium uses; digests use node:crypto.
+// oxlint-disable effecttsgo/global-date, effecttsgo/node-builtin-import -- Cookie expiries follow the wall clock Chromium uses; digests use node:crypto.
 import {
   AccountsError,
   type AccountSessionsApplied,

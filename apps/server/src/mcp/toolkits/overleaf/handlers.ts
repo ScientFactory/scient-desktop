@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Random request IDs; a bounded look at a linked folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Random request IDs; a bounded look at a linked folder.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

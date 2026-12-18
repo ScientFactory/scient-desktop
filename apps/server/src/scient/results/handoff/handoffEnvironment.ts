@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- environment evidence is read from recorded project files.
+// oxlint-disable effecttsgo/node-builtin-import -- environment evidence is read from recorded project files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

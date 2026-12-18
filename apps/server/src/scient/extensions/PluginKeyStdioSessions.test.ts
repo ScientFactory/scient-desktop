@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic subprocess and private-file lifecycle witnesses.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic subprocess and private-file lifecycle witnesses.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

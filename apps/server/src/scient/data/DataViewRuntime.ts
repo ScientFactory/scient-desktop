@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gives each DuckDB process a private output directory.
+// oxlint-disable effecttsgo/node-builtin-import -- gives each DuckDB process a private output directory.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

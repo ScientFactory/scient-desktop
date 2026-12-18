@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bounded, read-only access to provider-owned plugin files.
+// oxlint-disable effecttsgo/node-builtin-import -- Bounded, read-only access to provider-owned plugin files.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

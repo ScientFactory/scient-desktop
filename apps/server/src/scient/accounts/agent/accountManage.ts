@@ -10,7 +10,7 @@ import {
   BrowserProfileId,
   type ProfileOperateResult,
 } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off -- Operation ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Operation ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Option from "effect/Option";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This test verifies the Node filesystem adapter.
+// oxlint-disable effecttsgo/node-builtin-import -- This test verifies the Node filesystem adapter.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

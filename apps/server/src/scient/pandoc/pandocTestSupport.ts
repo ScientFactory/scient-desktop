@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test support: reads produced .docx packages and probes fake Pandoc processes.
+// oxlint-disable effecttsgo/node-builtin-import -- Test support: reads produced .docx packages and probes fake Pandoc processes.
 /**
  * Real-Pandoc tests use SCIENT_PANDOC_BINARY and skip when absent; fixtures must never download a
  * tool implicitly.

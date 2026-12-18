@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A shell-script stand-in for wacli plays scripted output for the real service.
+// oxlint-disable effecttsgo/node-builtin-import -- A shell-script stand-in for wacli plays scripted output for the real service.
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";

@@ -1,6 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics preferSchemaOverJson:off
-// @effect-diagnostics globalFetch:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-fetch -- reason not recorded before the move to Oxlint
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

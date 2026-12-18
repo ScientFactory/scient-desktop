@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- injects the host hard-link error before publication.
+// oxlint-disable effecttsgo/node-builtin-import -- injects the host hard-link error before publication.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
 

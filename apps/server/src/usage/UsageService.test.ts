@@ -1,5 +1,5 @@
 import * as CodexSampleUsage from "./CodexSampleUsage.ts";
-// @effect-diagnostics nodeBuiltinImport:off - the suite seeds and grows real
+// oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

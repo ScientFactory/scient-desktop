@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ZIP packaging streams attachment files into the export file.
+// oxlint-disable effecttsgo/node-builtin-import -- ZIP packaging streams attachment files into the export file.
 /**
  * Signed export URLs expire with their temporary directories. Clear exports on startup as well as
  * retention expiry so no export survives a server restart.

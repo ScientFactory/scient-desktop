@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads project documents and bibliographies beside the Promise-based Sources store.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads project documents and bibliographies beside the Promise-based Sources store.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

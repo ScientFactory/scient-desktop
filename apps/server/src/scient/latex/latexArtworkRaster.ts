@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Raster processes have private execution identities.
+// oxlint-disable effecttsgo/node-builtin-import -- Raster processes have private execution identities.
 import * as NodeCrypto from "node:crypto";
 import { ExecutionRunId } from "@scientfactory/execution";
 import * as HostProcess from "@t3tools/shared/HostProcess";

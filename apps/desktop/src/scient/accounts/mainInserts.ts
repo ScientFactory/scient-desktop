@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Electron cookie events run outside Effect.
+// oxlint-disable effecttsgo/global-date -- Electron cookie events run outside Effect.
 import { DEFAULT_BROWSER_PROFILE_ID, type SessionCookie } from "@t3tools/contracts";
 import { cookieSlot } from "@t3tools/shared/scientSessionCookies";
 import type { Cookie, Session } from "electron";

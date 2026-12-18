@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic desktop window events only.
 import * as NodeBuffer from "node:buffer";
 import { AccountId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";

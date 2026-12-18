@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- attachment copies stream through Node files with hashing.
+// oxlint-disable effecttsgo/node-builtin-import -- attachment copies stream through Node files with hashing.
 /**
  * Publishing a staged attachment into Scient's attachment store: a verified
  * copy through a temporary file, flushed to disk before and after the rename,

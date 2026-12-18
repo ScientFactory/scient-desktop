@@ -1,5 +1,5 @@
-// @effect-diagnostics globalDate:off -- Playwright calls these listeners outside any Effect.
-// @effect-diagnostics globalTimers:off -- Bounds Playwright lookups made outside any Effect.
+// oxlint-disable effecttsgo/global-date -- Playwright calls these listeners outside any Effect.
+// oxlint-disable effecttsgo/global-timers -- Bounds Playwright lookups made outside any Effect.
 /**
  * What an agent studying a site needs from a tab's traffic: its recent requests, and for one of
  * them the headers and bodies. Every value Scient knows is secret in the tab is hidden from all

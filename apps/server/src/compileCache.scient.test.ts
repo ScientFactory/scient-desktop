@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs real Node processes against an isolated compile cache.
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";

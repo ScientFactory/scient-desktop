@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Skill release verification is a Node filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Skill release verification is a Node filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -33,7 +33,7 @@ const SEMVER_PATTERN = new RegExp(
 export const isStrictSemver = (value: string): boolean => SEMVER_PATTERN.test(value);
 const verifiedFiles = new WeakMap<SkillRelease, ReadonlyMap<string, Uint8Array>>();
 
-// @effect-diagnostics-next-line extendsNativeError:off - @scientfactory/scient-skills has no Effect runtime; this is a local validation throw.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- @scientfactory/scient-skills has no Effect runtime; this is a local validation throw.
 class SkillReleaseValidationError extends Error {
   override readonly name = "SkillReleaseValidationError";
 }

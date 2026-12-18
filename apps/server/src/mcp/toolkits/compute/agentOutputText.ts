@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node's VT parser strips terminal controls.
 import * as NodeUtil from "node:util";
 
 import { notebookStreamText } from "@t3tools/shared/notebookOutput";

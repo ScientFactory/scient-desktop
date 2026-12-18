@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Agent Zotero import operation IDs use the system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Agent Zotero import operation IDs use the system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 
 import {

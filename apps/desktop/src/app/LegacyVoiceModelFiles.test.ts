@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Dirent checks preserve the distinction between model files and symlinks.
+// oxlint-disable effecttsgo/node-builtin-import -- Dirent checks preserve the distinction between model files and symlinks.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

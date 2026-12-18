@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalConsole:off -- standalone verified build tool.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-console -- standalone verified build tool.
 /* oxlint-disable t3code/no-global-process-runtime -- standalone CLI runtime detection; pure helpers are exported for tests. */
 /**
  * Builds Scient's audio-only FFmpeg and FFprobe from pinned sources, one archive per platform with

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local startup transaction under the exclusive server ownership lock.
+// oxlint-disable effecttsgo/node-builtin-import -- Local startup transaction under the exclusive server ownership lock.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- bridge contract is a filesystem layout.
+// oxlint-disable effecttsgo/node-builtin-import -- bridge contract is a filesystem layout.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 

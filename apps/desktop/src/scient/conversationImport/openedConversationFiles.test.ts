@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- test fixtures are local OS-opened files.
+// oxlint-disable effecttsgo/node-builtin-import -- test fixtures are local OS-opened files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

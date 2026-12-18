@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This owned Promise-based Sources adapter reads bounded reference files from the project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- This owned Promise-based Sources adapter reads bounded reference files from the project filesystem boundary.
 import { nestedLocation, readNestedLibraries } from "@scientfactory/scient-sources/project-files";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Personal skills are plain folders on this computer.
+// oxlint-disable effecttsgo/node-builtin-import -- Personal skills are plain folders on this computer.
 /**
  * Plain folder work for personal skills: reading a skill folder within the skill limits,
  * finding skill folders in something the user gave, and saving one with the history that backs
@@ -33,7 +33,7 @@ const RELEASE_MANIFEST = "scient.skill.json";
 const MAX_SEARCH_DEPTH = 4;
 const MAX_SEARCH_ENTRIES = 5_000;
 
-// @effect-diagnostics-next-line extendsNativeError:off -- plain async folder helpers; the service maps it to a typed error.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- plain async folder helpers; the service maps it to a typed error.
 export class SkillFolderError extends Error {
   override readonly name = "SkillFolderError";
   readonly reason: PersonalSkillFailure;

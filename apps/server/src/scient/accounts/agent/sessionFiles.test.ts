@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Probe real filesystem modes, symlinks and shell parsing with synthetic values.
+// oxlint-disable effecttsgo/node-builtin-import -- Probe real filesystem modes, symlinks and shell parsing with synthetic values.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

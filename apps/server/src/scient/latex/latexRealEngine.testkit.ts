@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the round trip reads the published PDF with Poppler.
+// oxlint-disable effecttsgo/node-builtin-import -- the round trip reads the published PDF with Poppler.
 /**
  * Real-engine scenarios for LatexBuildService with every production service. Two callers run
  * them: `LatexRealEngine.test.ts` against an engine already on PATH, and the TinyTeX asset

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pin public DNS checks to the actual outbound socket.
 import * as NodeDns from "node:dns";
 import * as NodeNet from "node:net";
 import * as NodeModule from "node:module";

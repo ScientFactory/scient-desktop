@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The annotation store is Scient's filesystem boundary for .scient/annotations and the library's annotations, beside the Sources store.
+// oxlint-disable effecttsgo/node-builtin-import -- The annotation store is Scient's filesystem boundary for .scient/annotations and the library's annotations, beside the Sources store.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

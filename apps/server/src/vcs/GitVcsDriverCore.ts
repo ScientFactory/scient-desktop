@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - index swaps hold Git's lock and review copies need ctime, unavailable in Effect FileSystem
+// oxlint-disable effecttsgo/node-builtin-import -- index swaps hold Git's lock and review copies need ctime, unavailable in Effect FileSystem
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import * as NodeFS from "node:fs";
 

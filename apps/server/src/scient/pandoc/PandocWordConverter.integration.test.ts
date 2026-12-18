@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local integration: builds attack fixtures on disk and copies review artifacts.
+// oxlint-disable effecttsgo/node-builtin-import -- Local integration: builds attack fixtures on disk and copies review artifacts.
 /**
  * Run only with SCIENT_PANDOC_BINARY naming the pinned binary; never download implicitly.
  * SCIENT_PANDOC_FIXTURE_OUT keeps docx artifacts for manual Word review.

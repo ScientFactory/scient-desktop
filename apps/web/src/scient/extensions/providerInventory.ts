@@ -177,7 +177,7 @@ export function createProviderInventoryRequest({
 
   const drain = async () => {
     emit(true);
-    // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- fetch clears pending and can dispose; refresh/dispose also update these flags while reads await.
+    // fetch clears pending and can dispose; refresh/dispose also update these flags while reads await.
     while (pending && !disposed) {
       const listed = await fetch({});
       if (initial && listed && !disposed) {
@@ -190,7 +190,7 @@ export function createProviderInventoryRequest({
         let next = 0;
         await Promise.all(
           Array.from({ length: Math.min(READ_CONCURRENCY, targets.length) }, async () => {
-            // oxlint-disable-next-line eslint/no-unmodified-loop-condition -- workers share `next`; dispose sets `disposed` while reads await.
+            // Workers share `next`; dispose sets `disposed` while reads await.
             while (next < targets.length && !disposed) await fetch(targets[next++]!);
           }),
         );

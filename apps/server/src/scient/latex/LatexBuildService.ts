@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Build work directories are keyed by a host SHA-256 digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Build work directories are keyed by a host SHA-256 digest.
 /**
  * Coalesce rebuilds and bound compiles; keep aux files outside the workspace. Superseded
  * generations cannot mutate binding/failure state. Publish only clean exits, retaining stale

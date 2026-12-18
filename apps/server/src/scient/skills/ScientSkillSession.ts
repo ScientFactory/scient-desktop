@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Project skill cache signatures read local file metadata.
+// oxlint-disable effecttsgo/node-builtin-import -- Project skill cache signatures read local file metadata.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

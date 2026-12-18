@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 fingerprint of the reviewed conversation settings.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 fingerprint of the reviewed conversation settings.
 import { fastOption, replyOptions } from "./talkSpeed.ts";
 import * as NodeCrypto from "node:crypto";
 import {

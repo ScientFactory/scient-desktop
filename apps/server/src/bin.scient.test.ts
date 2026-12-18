@@ -1,5 +1,5 @@
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises Node HTTP and filesystem boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises Node HTTP and filesystem boundaries.
 import { describe } from "vite-plus/test";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";

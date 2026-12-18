@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Notes are stored with the project's transcripts.
+// oxlint-disable effecttsgo/node-builtin-import -- Notes are stored with the project's transcripts.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

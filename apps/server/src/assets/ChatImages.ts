@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - copies are content-addressed and published by rename.
+// oxlint-disable effecttsgo/node-builtin-import -- copies are content-addressed and published by rename.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

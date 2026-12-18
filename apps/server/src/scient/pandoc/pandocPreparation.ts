@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Mermaid rendering ids are content hashes computed with node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- Mermaid rendering ids are content hashes computed with node:crypto.
 /**
  * Pandoc's grammar differs from Scient's: explicitly prepare
  * structure/details/alerts/tasks/Mermaid/tables rather than letting it guess. Preserve details

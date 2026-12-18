@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- uses exclusive creation and checks project-relative file paths.
+// oxlint-disable effecttsgo/node-builtin-import -- uses exclusive creation and checks project-relative file paths.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -198,7 +198,7 @@ function viewSql(input: DataViewSaveInput, table: TableSource) {
   const relation = raw
     ? `read_csv(${source}, header = true, delim = ${literal(table.delimiter!)}, quote = '"', escape = '"', all_varchar = true, null_padding = true) WITH ORDINALITY AS source(${[...fields, ordinalColumn].join(", ")})`
     : /\.(tsv|tab)$/iu.test(input.path)
-      ? `read_csv(${source}, header = true, delim = '${"\t"}')`
+      ? `read_csv(${source}, header = true, delim = '\t')`
       : source;
   const select =
     indices.length > 0

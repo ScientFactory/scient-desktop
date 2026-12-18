@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Fixed Date values make provenance assertions deterministic.
+// oxlint-disable effecttsgo/global-date -- Fixed Date values make provenance assertions deterministic.
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import type { ScientSourceCandidate, ScientSourceIdentifier } from "@scientfactory/scient-sources";

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixture packages are built as ZIP bytes in memory.
 /**
  * Shared `.scic` fixtures for tests: a captured snapshot with an image, a
  * PDF, and an unavailable attachment; its package; and a ZIP builder that can

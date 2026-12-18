@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node's own digest pins the stored fingerprint format.
+// oxlint-disable effecttsgo/node-builtin-import -- Node's own digest pins the stored fingerprint format.
 import * as NodeCrypto from "node:crypto";
 
 import type { SessionCookie } from "@t3tools/contracts";

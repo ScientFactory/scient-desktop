@@ -1,5 +1,5 @@
 import * as Base64Url from "effect/encoding/Base64Url";
-// @effect-diagnostics nodeBuiltinImport:off -- Operation identity stays server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- Operation identity stays server-owned.
 import { ArtifactProducerId, ProducingOperationId } from "@scientfactory/document-artifacts";
 import {
   BROWSER_PDF_EXPORT_MAX_BYTES,

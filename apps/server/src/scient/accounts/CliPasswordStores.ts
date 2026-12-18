@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bounded shell-free processes call user-installed CLIs.
+// oxlint-disable effecttsgo/node-builtin-import -- Bounded shell-free processes call user-installed CLIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeFS from "node:fs";

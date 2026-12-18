@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic child and isolated temporary profiles.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic child and isolated temporary profiles.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";

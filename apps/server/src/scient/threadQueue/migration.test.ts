@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic legacy queue fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic legacy queue fixtures.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

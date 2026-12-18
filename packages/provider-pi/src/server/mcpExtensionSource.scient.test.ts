@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pi extensions run outside Effect; these tests exercise their native filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Pi extensions run outside Effect; these tests exercise their native filesystem boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
@@ -546,7 +546,7 @@ describe("Pi settings servers", () => {
             secrets: ["lab-secret"],
           },
         ],
-        // @effect-diagnostics-next-line globalFetch:off -- Pi's extension sends with fetch itself.
+        // oxlint-disable-next-line effecttsgo/global-fetch -- Pi's extension sends with fetch itself.
         network: (url, init) => (url === redirecting.url ? fetch(url, init) : undefined),
       });
       await bridge.handlers.get("session_start")!(

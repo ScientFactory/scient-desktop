@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Recognize Windows catalog paths on any host.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Recognize Windows catalog paths on any host.
 import * as NodePath from "node:path";
 import { WindowPriority } from "./WindowPriority.ts";
 import { legacyUploadVocabulary } from "./legacyUploadVocabulary.ts";
@@ -297,7 +297,7 @@ const make = Effect.gen(function* () {
     );
   // SCIENT-FORK:END
   let closing = false;
-  // @effect-diagnostics-next-line abortControllerInEffect:off - Cached native workers must also stop on service shutdown.
+  // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Cached native workers must also stop on service shutdown.
   let lifetime = new AbortController();
   let unloadTimeout: SpeechModelUnloadTimeout = "min_15";
 
@@ -737,7 +737,7 @@ const make = Effect.gen(function* () {
     const vadPath = yield* store.installedPath(SILERO_VAD);
     // The load and its deadline run in the service scope: a client that leaves must not abort a
     // load a recording may be waiting on, and a stalled load must still end.
-    // @effect-diagnostics-next-line abortControllerInEffect:off - The load outlives the request fiber by design.
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The load outlives the request fiber by design.
     const stall = new AbortController();
     const load = yield* attempt("model preparation", () =>
       loadModel(
@@ -941,7 +941,7 @@ const make = Effect.gen(function* () {
     const operation = "streaming transcription";
     yield* requireSupported;
     const released = Promise.withResolvers<void>();
-    // @effect-diagnostics-next-line abortControllerInEffect:off - Stream cancellation must abort native work independently of the caller fiber.
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Stream cancellation must abort native work independently of the caller fiber.
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, lifetime.signal]);
     let finished = false;

@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Delivery times are UI labels; decisions use revisions.
 import { msg } from "gt-react";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { AtomCommand } from "@t3tools/client-runtime/state/runtime";

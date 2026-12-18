@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Managed Codex capability checks must verify the provider-owned companion executable beside the selected binary.
+// oxlint-disable effecttsgo/node-builtin-import -- Managed Codex capability checks must verify the provider-owned companion executable beside the selected binary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

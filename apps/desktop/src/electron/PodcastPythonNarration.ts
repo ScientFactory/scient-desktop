@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The Electron protocol adapter owns the Python worker's native stdio.
-// @effect-diagnostics globalTimers:off -- Idle workers expire even when no protocol request is active.
+// oxlint-disable effecttsgo/node-builtin-import -- The Electron protocol adapter owns the Python worker's native stdio.
+// oxlint-disable effecttsgo/global-timers -- Idle workers expire even when no protocol request is active.
 import { app } from "electron";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

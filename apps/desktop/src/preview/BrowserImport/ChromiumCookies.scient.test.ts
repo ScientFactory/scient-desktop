@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Encrypts fixtures with the same OSCrypt primitive
+// oxlint-disable effecttsgo/node-builtin-import -- Encrypts fixtures with the same OSCrypt primitive
 // the module under test decrypts.
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

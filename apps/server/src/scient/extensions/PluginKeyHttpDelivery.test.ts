@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic plugin files and private binding state only.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic plugin files and private binding state only.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

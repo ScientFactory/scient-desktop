@@ -117,7 +117,8 @@ function Choice<T extends string>(props: {
               // The next choice exists already: focus it now, so Space next presses it.
               event.currentTarget.parentElement
                 ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
-                [target]?.focus();
+                .item(target)
+                ?.focus();
             }}
           >
             {option.label}

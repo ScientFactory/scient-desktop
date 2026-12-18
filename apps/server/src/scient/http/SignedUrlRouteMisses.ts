@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the methods Node's HTTP parser admits.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the methods Node's HTTP parser admits.
 import * as NodeHttp from "node:http";
 import type * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpRouter from "effect/http/HttpRouter";

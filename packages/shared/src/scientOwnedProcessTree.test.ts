@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the live test starts real processes.
+// oxlint-disable effecttsgo/node-builtin-import -- the live test starts real processes.
 import * as NodeChildProcess from "node:child_process";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The replay subprocess publishes synchronous status snapshots.
+// oxlint-disable effecttsgo/node-builtin-import -- The replay subprocess publishes synchronous status snapshots.
 import * as NodeFS from "node:fs";
 
 /** Publish a complete snapshot without exposing a truncated file to the parent. */

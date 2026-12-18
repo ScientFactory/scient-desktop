@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Qualification hashes inputs and writes review evidence.
+// oxlint-disable effecttsgo/node-builtin-import -- Qualification hashes inputs and writes review evidence.
 /**
  * Real-engine qualification. Runs only with SCIENT_DOCUMENT_LAB_SOFFICE naming the pinned
  * LibreOffice; never downloads. SCIENT_DOCUMENT_LAB_EVIDENCE_OUT keeps the PDFs, the edited

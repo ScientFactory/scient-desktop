@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Moves are keyed by the project folder's real path.
+// oxlint-disable effecttsgo/node-builtin-import -- Moves are keyed by the project folder's real path.
 import { nestedLocation, readNestedLibraries } from "@scientfactory/scient-sources/project-files";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

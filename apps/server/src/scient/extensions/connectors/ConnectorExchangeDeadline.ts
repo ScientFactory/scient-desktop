@@ -32,7 +32,7 @@ export interface ExchangeTimers {
 
 export const systemExchangeTimers: ExchangeTimers = {
   start: (ms, fire) => {
-    // @effect-diagnostics-next-line globalTimers:off - It aborts a native fetch outside any fiber.
+    // oxlint-disable-next-line effecttsgo/global-timers -- It aborts a native fetch outside any fiber.
     const timer = setTimeout(fire, ms);
     return () => clearTimeout(timer);
   },

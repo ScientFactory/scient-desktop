@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Fixes rewrite project .bib files in place, atomically.
-// @effect-diagnostics globalDate:off -- Ignore entries carry interoperable timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixes rewrite project .bib files in place, atomically.
+// oxlint-disable effecttsgo/global-date -- Ignore entries carry interoperable timestamps.
 import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

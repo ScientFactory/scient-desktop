@@ -1,4 +1,4 @@
-// @effect-diagnostics anyUnknownInErrorContext:off -- ScratchStack.deploy/destroy are typed with `any` in their error channel by Alchemy.
+// oxlint-disable effecttsgo/any-unknown-in-error-context -- ScratchStack.deploy/destroy are typed with `any` in their error channel by Alchemy.
 import { inMemoryState } from "alchemy/State";
 import * as Test from "@alchemy.run/test/Vitest";
 import * as ConfigProvider from "effect/ConfigProvider";

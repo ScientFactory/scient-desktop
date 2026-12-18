@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- synchronous SHA-256 command keys and unbiased randomInt for a six-digit challenge.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous SHA-256 command keys and unbiased randomInt for a six-digit challenge.
 import { invitationText, privateSignInMessage } from "./signInMessage.ts";
 import { chatKind, makeWhatsAppUsage } from "./usage.ts";
 import * as NodeCrypto from "node:crypto";

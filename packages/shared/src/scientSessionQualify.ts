@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Plain async browser work; expiries follow the wall clock CDP uses.
+// oxlint-disable effecttsgo/global-date -- Plain async browser work; expiries follow the wall clock CDP uses.
 import type { DesktopQualifyCase, SessionCookie } from "@t3tools/contracts";
 
 import { sameUnit } from "./scientSessionCookies.ts";

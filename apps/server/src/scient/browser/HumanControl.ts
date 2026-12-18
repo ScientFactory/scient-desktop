@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- A bounded wait for input on one browser tab, outside its action queue.
+// oxlint-disable effecttsgo/global-timers -- A bounded wait for input on one browser tab, outside its action queue.
 import { BrowserControlInterrupted, type SessionControl } from "../../preview/SessionControl.ts";
 
 const IDLE_MS = 5_000;

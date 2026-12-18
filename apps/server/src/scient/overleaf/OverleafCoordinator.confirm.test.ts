@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
 /**
  * What a confirm checks again, and what it does not redo when nothing changed
  * since its review: against a real local bare repository standing in for

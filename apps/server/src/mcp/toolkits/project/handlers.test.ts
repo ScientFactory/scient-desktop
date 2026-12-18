@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a directory junction needs no privilege on Windows.
+// oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 // SCIENT-FORK: the fallback case reads the clock.
 import * as DateTime from "effect/DateTime";
 import * as NodeFSP from "node:fs/promises";

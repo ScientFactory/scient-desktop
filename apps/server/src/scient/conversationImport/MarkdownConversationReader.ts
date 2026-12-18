@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the staged Markdown bytes are hashed and copied as a file.
+// oxlint-disable effecttsgo/node-builtin-import -- the staged Markdown bytes are hashed and copied as a file.
 /** Adapts Scient conversation Markdown v1 (or an ordinary document) to the existing import lease. */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

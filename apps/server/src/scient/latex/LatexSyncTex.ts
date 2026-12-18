@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SyncTeX indexes are gzip files read once per build.
 import * as NodeZlib from "node:zlib";
 
 import {
