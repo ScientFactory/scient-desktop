@@ -810,10 +810,17 @@ from a local folder or a private repository, under any name. So the contract nam
 `openai-curated`, `openai-curated-remote`, `openai-bundled`, `antigravity-plugins-official`,
 `antigravity-plugins-partners`), and drops both otherwise. Every other plugin, from a person's
 own marketplace, a local manifest, or an npm or git package, is counted by its `pluginSource`
-alone. A plugin's marketplace is read from its `name@marketplace` id or name, then the one its
-agent reports; a scoped npm id is never split to guess one. A person who names their own
-marketplace after a public catalog would still have its plugins named; the agents give no
-offline way to tell the two apart.
+alone. Every marketplace a plugin gives (its `name@marketplace` id and name, and the one its
+agent reports, Codex's display name read as an id) must be the same public catalog, or the plugin
+stays unnamed; a scoped npm id is never split to guess one. A person who names their own
+marketplace after a public catalog in every one of these places would still have its plugins
+named; the agents give no offline way to tell the two apart.
+
+Every extension event is closed: the contract keeps only the fields below, each a closed value,
+count or public name, and drops anything else. An agent is named by its driver (`owner`) and
+whether it is the default or a custom instance (`providerInstanceKind`), never by its instance id,
+which can be a name the person chose. A plugin's `version` (release numbers only) and `scope` come
+only with a public plugin's name, and `pluginSource` is `local`, `remote` or `unknown`.
 
 - `extension.observed`: each Scient connector when Scient starts and then once a day
   (`owner: "scient"`), and each agent's own plugin and MCP server from its provider snapshot
@@ -828,9 +835,10 @@ offline way to tell the two apart.
   `exchange_failed`, `service_<OAuth error code>`, `service_error`, …).
 - `extension.broke` and `extension.restored`: see Breaks and recoveries.
 - `extension.tool.called`: every tool call an agent makes through Scient's connector proxy, with
-  `tool`, the calling provider instance and what the agent got: `ok`, `denied` (off, not signed
-  in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`, `rejected`, `not_mcp`,
-  `http` with `httpStatus`). An MCP result that reports a tool error still counts as `ok`.
+  `tool` (only for a registry or catalog connector, whose tools are public), `callerProvider`
+  (only an agent's default instance, whose id is its driver) and what the agent got: `ok`,
+  `denied` (off, not signed in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`,
+  `rejected`, `not_mcp`, `http` with `httpStatus`). An MCP result that reports a tool error still counts as `ok`.
 - Extensions page actions carry the connector they add, and `providers.plugin.action` the store
   entry it installs. Removing or switching a plugin names none.
 

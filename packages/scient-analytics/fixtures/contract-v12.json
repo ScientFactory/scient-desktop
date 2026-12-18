@@ -5035,12 +5035,12 @@
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
-        "connector": "io.github.example/papers",
         "owner": "scient",
         "extensionKind": "connector",
         "connectorSource": "registry",
         "status": "connected",
         "enabled": true,
+        "connector": "io.github.example/papers",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -5066,13 +5066,15 @@
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
-        "plugin": "linear",
-        "marketplace": "openai-curated",
         "owner": "codex",
-        "providerInstance": "codex",
+        "providerInstanceKind": "default",
         "extensionKind": "plugin",
         "pluginSource": "remote",
         "enabled": true,
+        "plugin": "linear",
+        "marketplace": "openai-curated",
+        "version": "1.2.0",
+        "scope": "user",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -5085,10 +5087,64 @@
       "consentLevel": "product",
       "properties": {
         "owner": "claudeAgent",
-        "providerInstance": "claudeAgent",
+        "providerInstanceKind": "custom",
+        "extensionKind": "plugin",
+        "enabled": true,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.observed:public-plugin-private-version",
+      "name": "extension.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "claudeAgent",
+        "providerInstanceKind": "default",
         "extensionKind": "plugin",
         "pluginSource": "local",
-        "enabled": true,
+        "plugin": "notion",
+        "marketplace": "claude-plugins-official",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.tool.called:local-connector-tool",
+      "name": "extension.tool.called",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "extensionKind": "connector",
+        "connectorSource": "local",
+        "localKind": "command",
+        "status": "connected",
+        "outcome": "ok",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "extension.tool.called:registry-connector-tool",
+      "name": "extension.tool.called",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "owner": "scient",
+        "callerProvider": "codex",
+        "extensionKind": "connector",
+        "connectorSource": "registry",
+        "status": "connected",
+        "outcome": "error",
+        "failureClass": "http",
+        "httpStatus": 503,
+        "connector": "io.github.example/papers",
+        "tool": "search_papers",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
@@ -5100,12 +5156,12 @@
       "privacyLevel": "product",
       "consentLevel": "product",
       "properties": {
-        "connector": "mcp.notion.com",
-        "connectorHost": "mcp.notion.com",
         "owner": "scient",
         "extensionKind": "connector",
         "connectorSource": "url",
         "outcome": "ok",
+        "connector": "mcp.notion.com",
+        "connectorHost": "mcp.notion.com",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

@@ -188,7 +188,7 @@ describe("createProviderExtensionAnalyticsMapper", () => {
     expect(mapper.observe([provider], 0).map((event) => event.properties)).toEqual([
       {
         owner: "codex",
-        providerInstance: "codex",
+        providerInstanceKind: "default",
         extensionKind: "plugin",
         plugin: "gmail",
         marketplace: "openai-curated",
@@ -197,7 +197,7 @@ describe("createProviderExtensionAnalyticsMapper", () => {
       },
       {
         owner: "codex",
-        providerInstance: "codex",
+        providerInstanceKind: "default",
         extensionKind: "mcp_server",
         status: "needs-auth",
         toolCount: 12,
@@ -356,6 +356,132 @@ describe("a person's own plugins", () => {
     });
     expect(own).not.toHaveProperty("plugin");
     expect(own).not.toHaveProperty("marketplace");
+  });
+});
+
+describe("what an extension event never carries", () => {
+  it("names a plugin only when every marketplace it gives is the same public catalog", () => {
+    const sent = createProviderExtensionAnalyticsMapper()
+      .observe(
+        [
+          {
+            driver: "codex",
+            instanceId: "codex",
+            plugins: [
+              // A person's own marketplace whose display name copies a public catalog's id.
+              {
+                id: "private-notes@lab-market",
+                name: "private-notes",
+                marketplace: "openai-curated",
+                source: "local",
+                enabled: true,
+              },
+              // A public catalog's id under another marketplace's display name.
+              {
+                id: "private-notes@openai-curated",
+                name: "private-notes",
+                marketplace: "Lab Market",
+                source: "local",
+                enabled: true,
+              },
+            ],
+          } as unknown as ServerProvider,
+        ],
+        0,
+      )
+      .map(wire);
+    expect(JSON.stringify(sent)).not.toMatch(/private|lab/iu);
+    expect(sent).toEqual([
+      expect.objectContaining({ extensionKind: "plugin", pluginSource: "local" }),
+      expect.objectContaining({ extensionKind: "plugin", pluginSource: "local" }),
+    ]);
+    expect(sent.some((event) => event?.plugin !== undefined)).toBe(false);
+  });
+
+  it("drops instance ids, a private plugin's version and scope, local tool names and stray fields", () => {
+    const observed = createProviderExtensionAnalyticsMapper()
+      .observe(
+        [
+          {
+            driver: "claudeAgent",
+            instanceId: "jane-private-lab-claude",
+            plugins: [
+              {
+                id: "claude:user:protocols@lab-marketplace:0",
+                name: "protocols@lab-marketplace",
+                marketplace: "lab-marketplace",
+                version: "1.2.3-private-lab",
+                scope: "private-lab-scope",
+                source: "local",
+                enabled: true,
+              },
+              {
+                id: "claude:user:notion@claude-plugins-official:0",
+                name: "notion@claude-plugins-official",
+                marketplace: "claude-plugins-official",
+                version: "2.0.1-private-lab",
+                scope: "user",
+                source: "local",
+                enabled: true,
+              },
+            ],
+          } as unknown as ServerProvider,
+        ],
+        0,
+      )
+      .map(wire);
+    expect(JSON.stringify(observed)).not.toMatch(/private|lab|jane/iu);
+    expect(observed).toEqual([
+      expect.objectContaining({ owner: "claudeAgent", providerInstanceKind: "custom" }),
+      expect.objectContaining({ plugin: "notion", scope: "user" }),
+    ]);
+    // A producer that still sends them is cut at the contract.
+    const forged = [
+      wire({
+        name: "extension.tool.called",
+        properties: {
+          owner: "scient",
+          extensionKind: "connector",
+          connectorSource: "local",
+          localKind: "command",
+          tool: "private_protocol_search",
+          callerProviderInstance: "jane-private-lab-claude",
+          callerProvider: "jane-private-lab-claude",
+          outcome: "ok",
+        },
+      }),
+      wire({
+        name: "extension.observed",
+        properties: {
+          owner: "codex",
+          providerInstance: "jane-private-lab-codex",
+          extensionKind: "plugin",
+          pluginSource: "private-lab-source",
+          version: "1.2.3-private-lab",
+          labNotes: "private",
+        },
+      }),
+      wire({
+        name: "feature.used",
+        properties: { feature: "providers.plugin.action", providerInstance: "jane-private-lab" },
+      }),
+    ];
+    expect(JSON.stringify(forged)).not.toMatch(/private|lab|jane/iu);
+    expect(forged[0]).toMatchObject({ owner: "scient", outcome: "ok", connectorSource: "local" });
+    // A registry connector's tools are public, and named.
+    expect(
+      wire({
+        name: "extension.tool.called",
+        properties: {
+          owner: "scient",
+          connector: "io.github.example/papers",
+          connectorSource: "registry",
+          tool: "search_papers",
+          callerProvider: "codex",
+          outcome: "ok",
+        },
+      }),
+    ).toMatchObject({ tool: "search_papers", callerProvider: "codex" });
   });
 });
 

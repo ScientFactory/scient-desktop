@@ -28,7 +28,6 @@ describe("Scient feature usage", () => {
     ).toEqual({
       feature: "providers.plugin.action",
       variant: "install",
-      providerInstance: "codex",
       plugin: "gmail",
       marketplace: "openai-curated",
     });
@@ -47,7 +46,6 @@ describe("Scient feature usage", () => {
     ).toEqual({
       feature: "providers.plugin.action",
       variant: "uninstall",
-      providerInstance: "scient",
     });
     expect(
       featureUsage(WS_METHODS.providerPluginsAct, {
@@ -57,7 +55,6 @@ describe("Scient feature usage", () => {
     ).toEqual({
       feature: "providers.plugin.action",
       variant: "install",
-      providerInstance: "scient",
     });
   });
 
@@ -80,7 +77,6 @@ describe("Scient feature usage", () => {
     ).toEqual({
       feature: "providers.plugin.action",
       variant: "install",
-      providerInstance: "codex",
     });
     // Reads, refreshes and subscriptions are not features someone chose.
     expect(featureUsage(WS_METHODS.computeListSessions, { projectId: "p" })).toBe(undefined);

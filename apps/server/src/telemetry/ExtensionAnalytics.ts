@@ -69,21 +69,35 @@ export function storeEntryFacts(entryId: string | undefined): Readonly<Record<st
     : { plugin, marketplace: entry.marketplace };
 }
 
+/** A marketplace display name as the id it would have: lower case, words joined by dashes. */
+const asMarketplaceId = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-|-$/gu, "");
+
 /**
- * An agent's plugin, named only from a public marketplace. Agents don't say where a marketplace
- * came from, so its name (from the plugin's `name@marketplace` id or name, else the reported one,
- * which Codex gives as a display name) must be a public catalog's; any other plugin stays unnamed.
+ * An agent's plugin, named only when every marketplace it gives (its `name@marketplace` id and
+ * name, and the marketplace it reports, which Codex gives as a display name) is the same public
+ * catalog. Any disagreement, or no public catalog, leaves it unnamed, counted by its source.
  */
 function marketplacePluginFacts(
   plugin: Pick<ServerProviderPlugin, "id" | "name" | "marketplace"> | undefined,
 ): Readonly<Record<string, string>> {
   if (plugin === undefined) return {};
-  const fromId = splitEntryId(plugin.id);
-  const fromName = splitEntryId(plugin.name);
-  const marketplace = [fromId?.marketplace, fromName?.marketplace, plugin.marketplace].find(
-    isPublicPluginMarketplace,
-  );
-  if (marketplace === undefined) return {};
+  const reported = label(plugin.marketplace);
+  const signals = [
+    splitEntryId(plugin.id)?.marketplace,
+    splitEntryId(plugin.name)?.marketplace,
+    reported === undefined ? undefined : asMarketplaceId(reported),
+  ].filter((signal) => signal !== undefined);
+  const marketplace = signals[0];
+  if (
+    marketplace === undefined ||
+    !isPublicPluginMarketplace(marketplace) ||
+    signals.some((signal) => signal !== marketplace)
+  )
+    return {};
   const suffix = `@${marketplace}`;
   const named = label(
     plugin.name.endsWith(suffix) ? plugin.name.slice(0, -suffix.length) : plugin.name,
@@ -97,7 +111,7 @@ const defined = (facts: Record<string, string | number | boolean | undefined>): 
   Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined)) as Facts;
 
 /** A connector's registry or catalog name, the one name it has that no person chose. */
-function catalogName(source: ConnectorRecord["source"]): string | undefined {
+export function connectorCatalogName(source: ConnectorRecord["source"]): string | undefined {
   return source.type === "registry" || source.type === "catalog"
     ? source.name
     : source.type === "local"
@@ -114,7 +128,7 @@ export function connectorFacts(record: Pick<ConnectorRecord, "url" | "source" | 
   const host = record.local === undefined ? extensionHost(record.url) : undefined;
   return defined({
     extensionKind: "connector",
-    connector: label(catalogName(source) ?? (source.type === "url" ? host : undefined)),
+    connector: label(connectorCatalogName(source) ?? (source.type === "url" ? host : undefined)),
     connectorSource: source.type,
     connectorHost: host,
     // A Scient plugin's id comes from its own manifest, which anyone can write, so it is not sent.
@@ -317,7 +331,7 @@ const MAX_BROKEN_CONNECTORS = 500;
  */
 function connectorPublicFacts(record: Pick<ConnectorRecord, "url" | "source" | "local">): Facts {
   const { source } = record;
-  const connector = catalogName(source);
+  const connector = connectorCatalogName(source);
   return defined({
     owner: "scient",
     extensionKind: "connector",
@@ -410,22 +424,30 @@ export function createProviderExtensionAnalyticsMapper() {
         events.push({ name: "extension.observed", properties });
       };
       for (const provider of snapshot) {
-        const owner = { owner: provider.driver, providerInstance: provider.instanceId };
+        // An instance's id can be a name the person chose, so only whether it is the default.
+        const owner = {
+          owner: provider.driver,
+          providerInstanceKind:
+            String(provider.instanceId) === String(provider.driver) ? "default" : "custom",
+        };
         const plugins = [
           ...(provider.plugins ?? []),
           ...(provider.workspaceSnapshots ?? []).flatMap((workspace) => workspace.plugins ?? []),
         ];
         const byId = new Map(plugins.map((plugin) => [plugin.id, plugin]));
         for (const plugin of plugins) {
+          const listed = marketplacePluginFacts(plugin);
+          // A public plugin is named as its marketplace lists it, with its version and scope; a
+          // person's own plugin carries none of the three.
+          const named = listed.plugin !== undefined;
           add(
             defined({
               ...owner,
               extensionKind: "plugin",
-              // A marketplace's plugin is named as it lists it; a person's own plugin is not named.
-              ...marketplacePluginFacts(plugin),
-              version: label(plugin.version),
+              ...listed,
+              version: named ? label(plugin.version) : undefined,
               pluginSource: plugin.source,
-              scope: label(plugin.scope),
+              scope: named ? label(plugin.scope) : undefined,
               enabled: plugin.enabled,
               apps: plugin.apps?.length,
             }),

@@ -64,10 +64,8 @@ const providerPluginTarget = (payload: Payload) => {
     typeof payload.action === "object" && payload.action !== null
       ? (payload.action as Payload)
       : {};
-  return {
-    providerInstance: literal(payload, "instanceId"),
-    ...storeEntryFacts(text(action, "entryId")),
-  };
+  // The agent instance's id is not sent: a custom instance is named by the person.
+  return storeEntryFacts(text(action, "entryId"));
 };
 
 /** A podcast request: making or publishing an episode, or stopping it. Status and upload chunks are not. */

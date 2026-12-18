@@ -2127,6 +2127,125 @@ function extensionIdentity(input: Readonly<Record<string, unknown>>): Record<str
   };
 }
 
+const EXTENSION_OWNERS: ReadonlyArray<string> = READINESS_PROVIDERS;
+const EXTENSION_KINDS = ["connector", "plugin", "mcp_server"];
+const PLUGIN_SOURCES = ["local", "remote", "unknown"];
+const EXTENSION_SCOPES = ["user", "project", "local", "managed", "workspace", "global", "system"];
+const EXTENSION_STATUSES = [
+  "connected",
+  "needs-auth",
+  "needs-credential",
+  "failed",
+  "pending",
+  "disabled",
+  "unknown",
+];
+const CONNECTOR_AUTH_TYPES = ["none", "oauth", "credential", "source-control"];
+const LOCAL_CONNECTOR_KINDS = ["bundle", "command", "package", "import"];
+const EXTENSION_CHANGES = [
+  "added",
+  "removed",
+  "connected",
+  "credential_replaced",
+  "needs_sign_in",
+  "needs_key",
+  "enabled",
+  "disabled",
+];
+const EXTENSION_OUTCOMES = ["ok", "error", "denied"];
+const EXTENSION_FAILURE_CLASSES = [
+  // A tool call: the proxy's own refusals, then how the exchange failed.
+  "session_gone",
+  "busy",
+  "disabled",
+  "unavailable",
+  "needs-auth",
+  "needs-credential",
+  "failed",
+  "lost",
+  "rejected",
+  "not_mcp",
+  "http",
+  "unanswered",
+  // A sign-in that could not start.
+  "not-found",
+  "invalid-input",
+  "unreachable",
+  "not-an-mcp-server",
+  "sign-in-failed",
+  "registration-unsupported",
+  "limit-reached",
+  "state-unavailable",
+  "unsupported",
+  "provider-rejected",
+];
+const SIGN_IN_END_REASONS = [
+  "connected",
+  "expired_link",
+  "removed",
+  "denied",
+  "no_code",
+  "exchange_failed",
+  "superseded",
+  "save_failed",
+  "service_error",
+  "service_invalid_request",
+  "service_unauthorized_client",
+  "service_unsupported_response_type",
+  "service_invalid_scope",
+  "service_server_error",
+  "service_temporarily_unavailable",
+  "service_login_required",
+  "service_consent_required",
+  "service_interaction_required",
+];
+/** A release number only: a pre-release or build label can carry any text its author chose. */
+const PLUGIN_VERSION_PATTERN = /^\d{1,6}(?:\.\d{1,6}){0,3}$/u;
+
+/**
+ * An extension event, every field closed: owner driver, default or custom instance, public
+ * identity, closed states, codes and counts. A plugin's version and scope come only with a public
+ * plugin's name, a tool's name only with a catalog connector's; anything else is dropped.
+ */
+function extensionProperties(
+  input: Readonly<Record<string, unknown>>,
+): NormalizedEvent["properties"] {
+  closedEvent(input);
+  const identity = extensionIdentity(input);
+  const publicPlugin = identity.plugin !== undefined;
+  const version = property(input, "version");
+  const tool = property(input, "tool");
+  const catalogConnector =
+    identity.connector !== undefined && CONNECTOR_NAME_PATTERN.test(identity.connector);
+  return {
+    owner: closedCategory(property(input, "owner"), EXTENSION_OWNERS),
+    ...optionalClosed(input, "providerInstanceKind", ["default", "custom"]),
+    // A default instance's id is its driver's kind; a custom instance's is its own name.
+    ...optionalClosed(input, "callerProvider", EXTENSION_OWNERS),
+    ...optionalClosed(input, "extensionKind", EXTENSION_KINDS),
+    ...optionalClosed(input, "connectorSource", CONNECTOR_SOURCES),
+    ...optionalClosed(input, "localKind", LOCAL_CONNECTOR_KINDS),
+    ...optionalClosed(input, "pluginSource", PLUGIN_SOURCES),
+    ...optionalClosed(input, "status", EXTENSION_STATUSES),
+    ...optionalClosed(input, "previousStatus", EXTENSION_STATUSES),
+    ...optionalClosed(input, "authType", CONNECTOR_AUTH_TYPES),
+    ...optionalClosed(input, "change", EXTENSION_CHANGES),
+    ...optionalClosed(input, "outcome", EXTENSION_OUTCOMES),
+    ...optionalClosed(input, "failureClass", EXTENSION_FAILURE_CLASSES),
+    ...optionalClosed(input, "reason", SIGN_IN_END_REASONS),
+    ...optionalProperties(input, { enabled: "boolean", apps: "count", toolCount: "count" }),
+    ...httpStatusProperty(input),
+    ...identity,
+    ...(publicPlugin && typeof version === "string" && PLUGIN_VERSION_PATTERN.test(version)
+      ? { version }
+      : {}),
+    ...(property(input, "extensionKind") !== "plugin" || publicPlugin
+      ? optionalClosed(input, "scope", EXTENSION_SCOPES)
+      : {}),
+    ...(catalogConnector && isIdentifier(tool) ? { tool } : {}),
+  };
+}
+
 /**
  * A plugin is named only with the public marketplace that lists it. A plugin from any other
  * marketplace, or without one, is the person's own (a local manifest or marketplace, an npm or git
@@ -2811,6 +2930,8 @@ function normalizeEvent(
         workspaceStrategy: normalizedIdentifier(property(input, "workspaceStrategy"), "unknown"),
       });
     case "feature.used":
+      // An agent instance's id can be a name the person chose, so it never passes through.
+      property(input, "providerInstance");
       return event(name, "product", "summary", {
         feature: normalizedIdentifier(property(input, "feature"), "other"),
         surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
@@ -3272,13 +3393,12 @@ function normalizeEvent(
     case "extension.broke":
     case "extension.restored":
       return event(name, "product", "core", connectorOutageProperties(name, input));
-    // Their other fields are ids, states and counts; only the identity needs a rule.
     case "extension.observed":
     case "extension.changed":
     case "extension.sign_in.started":
     case "extension.sign_in.finished":
     case "extension.tool.called":
-      return event(name, "product", "core", extensionIdentity(input));
+      return event(name, "product", "core", extensionProperties(input));
     default:
       // Like T3, an event without a Scient normalizer is still sent; its properties pass through.
       return event(name, "product", "core", {});
