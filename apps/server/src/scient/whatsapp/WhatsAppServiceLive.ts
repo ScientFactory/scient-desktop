@@ -1366,6 +1366,35 @@ const make = Effect.gen(function* () {
       agentSending.withPermits(1),
       asAgentCall,
     ),
+    sendFile: Effect.fn("WhatsAppService.sendFile")(
+      function* ({ to, path: file, caption = "", replyTo, asDocument }) {
+        if (caption.length > MAX_TEXT_LENGTH) {
+          return yield* new WhatsAppToolError({
+            code: "invalid-input",
+            message: `The caption can have up to ${MAX_TEXT_LENGTH} characters.`,
+          });
+        }
+        const recipient = recipientFor(to);
+        if (recipient === undefined) {
+          return yield* new WhatsAppToolError({
+            code: "invalid-input",
+            message:
+              "Send to one person or group: a phone number, or a JID ending in @s.whatsapp.net, @lid or @g.us. Status updates, broadcast lists and channels aren't supported.",
+          });
+        }
+        // As for texts, never the user's own number. The file is copied privately for the send.
+        const messageId = yield* delegateFile({
+          to: recipient,
+          path: file,
+          caption,
+          replyTo,
+          ...(asDocument ? { asDocument: true } : {}),
+        }).pipe(Effect.tap(rememberTalkSent));
+        return { messageId, to: recipient };
+      },
+      agentSending.withPermits(1),
+      asAgentCall,
+    ),
     talk: {
       createGroup,
       checkpoint: () => talkCall(talkTransport.checkpoint()),

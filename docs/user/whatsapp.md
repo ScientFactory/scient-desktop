@@ -242,7 +242,7 @@ attachments in Scient. Cancel running or scheduled work separately.
 ## What agents can do
 
 Agents can check whether WhatsApp is connected, list chats, read a chat, search
-messages, find contacts, and send one text message to one chat. Send the first
+messages, find contacts, and send one text message or one file to one chat. Send the first
 message to someone new from your phone.
 
 Agents on another machine [linked](./remote-access.md#link-another-environment)

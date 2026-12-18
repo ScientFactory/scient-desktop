@@ -44,6 +44,10 @@ const layerWhatsAppMock = Layer.mock(WhatsAppService)({
       }),
     );
   },
+  sendFile: (input) => {
+    calls.push({ operation: "sendFile", input });
+    return Effect.succeed({ messageId: "F1", to: "972501234567@s.whatsapp.net" });
+  },
 });
 
 const layerTest = McpHttpServer.layerWhatsAppToolkit.pipe(
@@ -114,6 +118,31 @@ it.effect("sends to one recipient only", () =>
       expect(refused).toBeInstanceOf(McpSchema.InvalidParams);
     }
     expect(calls).toEqual([]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends one file with its caption, and refuses a send with neither", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    yield* call("whatsapp_send", {
+      to: "+972501234567",
+      file: "/Users/me/outbox/chart.png",
+      text: "The chart",
+      asDocument: true,
+    });
+    yield* call("whatsapp_send", { to: "+972501234567" });
+    expect(calls).toEqual([
+      {
+        operation: "sendFile",
+        input: {
+          to: "+972501234567",
+          path: "/Users/me/outbox/chart.png",
+          caption: "The chart",
+          replyTo: undefined,
+          asDocument: true,
+        },
+      },
+    ]);
   }).pipe(Effect.provide(layerTest)),
 );
 

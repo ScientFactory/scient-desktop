@@ -136,7 +136,25 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
     "whatsapp",
     McpToolAccess.writesWithCapability((input) =>
       requireWhatsApp.pipe(
-        Effect.flatMap((whatsapp) => whatsapp.sendText(input).pipe(Effect.mapError(withCode))),
+        Effect.flatMap((whatsapp) =>
+          (input.file !== undefined
+            ? whatsapp.sendFile({
+                to: input.to,
+                path: input.file,
+                caption: input.text,
+                replyTo: input.replyTo,
+                asDocument: input.asDocument,
+              })
+            : input.text !== undefined
+              ? whatsapp.sendText({ to: input.to, text: input.text, replyTo: input.replyTo })
+              : Effect.fail(
+                  new WhatsAppToolError({
+                    code: "invalid-input",
+                    message: "Give the text to send, a file, or both.",
+                  }),
+                )
+          ).pipe(Effect.mapError(withCode)),
+        ),
       ),
     ),
   ),
