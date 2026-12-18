@@ -20,3 +20,22 @@ export function notifyComposerSendBlocked(reason: string, resolve: MessageResolv
     id: COMPOSER_SEND_BLOCKED_TOAST_ID,
   });
 }
+
+/**
+ * Whether Enter would submit if the send were not blocked, so a blocked Enter only speaks up
+ * when it had something to do. A pending question submits on its last step once answered and
+ * advances on earlier steps only when they allow it; any other draft submits when it has a message.
+ */
+export function composerEnterWouldSubmit(input: {
+  readonly hasMessageToSend: boolean;
+  readonly pendingProgress: {
+    readonly isLastQuestion: boolean;
+    readonly canAdvance: boolean;
+  } | null;
+  readonly pendingAnswersResolved: boolean;
+}): boolean {
+  if (input.pendingProgress === null) return input.hasMessageToSend;
+  return input.pendingProgress.isLastQuestion
+    ? input.pendingAnswersResolved
+    : input.pendingProgress.canAdvance;
+}
