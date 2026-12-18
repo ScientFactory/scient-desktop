@@ -15,6 +15,11 @@ export * from "./managedProviderRuntime.ts";
 export * from "./managedRuntimes.ts";
 export * from "./runtimeFiles.ts";
 export * from "./runtimeFilesystem.ts";
+export {
+  ManagedRuntimeMutationLockLostError,
+  tryAcquireManagedRuntimeMutationLock,
+  type ManagedRuntimeMutationLock,
+} from "./runtimeMutationLock.ts";
 export * from "./target.ts";
 export * from "./museManifest.ts";
 export * from "./museVersion.ts";

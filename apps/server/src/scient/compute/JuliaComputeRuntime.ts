@@ -154,6 +154,15 @@ export const JULIA_KERNEL_LANGUAGE: KernelLanguage = {
       IJULIA_NODEFAULTKERNEL: "1",
     },
   }),
+  // Julia skips an environment without its manifest, which locates IJulia's source in the depot.
+  privatePayload: (privateDirectory) => [
+    NodePath.join(privateDirectory, "environment", "Project.toml"),
+    NodePath.join(privateDirectory, "environment", "Manifest.toml"),
+    {
+      directory: NodePath.join(privateDirectory, "depot", "packages", "IJulia"),
+      relative: NodePath.join("src", "IJulia.jl"),
+    },
+  ],
   launch: ({ executable, privateDirectory, environment }) => ({
     argv:
       privateDirectory === null

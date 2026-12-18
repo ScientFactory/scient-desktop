@@ -125,6 +125,14 @@ export interface KernelLanguage {
           readonly signal: AbortSignal;
         }) => Promise<void>;
       };
+  /**
+   * Files Scient's kernel cannot start without. Its marker can outlive them, so setup counts only
+   * while each is there. An object names a folder where some entry must hold `relative`.
+   */
+  readonly privatePayload: (
+    privateDirectory: string,
+    platform: NodeJS.Platform,
+  ) => ReadonlyArray<string | { readonly directory: string; readonly relative: string }>;
   /** Null `privateDirectory` means the installation's own kernel. */
   readonly launch: (input: {
     readonly executable: string;
@@ -351,10 +359,38 @@ export const makeKernelRuntimeBinding = Effect.fn("KernelComputeRuntime.makeBind
       }),
     );
 
+  const payloadPresent = Effect.fn("KernelComputeRuntime.payloadPresent")(function* (
+    privateDirectory: string,
+  ) {
+    for (const entry of language.privatePayload(privateDirectory, platform)) {
+      const candidates =
+        typeof entry === "string"
+          ? [entry]
+          : (yield* fileSystem
+              .readDirectory(entry.directory)
+              .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))).map((name) =>
+              NodePath.join(entry.directory, name, entry.relative),
+            );
+      const files = yield* Effect.forEach(candidates, (path) =>
+        fileSystem.stat(path).pipe(
+          Effect.map((info) => info.type === "File"),
+          Effect.orElseSucceed(() => false),
+        ),
+      );
+      if (!files.includes(true)) return false;
+    }
+    return true;
+  });
+
   const privateKernelVersion = (privateDirectory: string) =>
     fileSystem.readFileString(NodePath.join(privateDirectory, MARKER_FILE)).pipe(
       Effect.map((text) => decodeMarker(text).kernelVersion),
       Effect.orElseSucceed(() => null),
+      Effect.flatMap((version) =>
+        version === null
+          ? Effect.succeed(null)
+          : Effect.map(payloadPresent(privateDirectory), (present) => (present ? version : null)),
+      ),
     );
 
   /** An installation's state from its files; nothing starts. */
