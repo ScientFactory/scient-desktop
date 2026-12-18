@@ -1129,6 +1129,113 @@ describe("ProviderRuntimeSection", () => {
     expect(onActionSucceeded).not.toHaveBeenCalled();
   });
 
+  it("warns that a selected managed runtime missing its executable needs repair, even for Cursor", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await _setupFixture2(_fixture);
+
+    const runtime = {
+      source: "scient_managed" as const,
+      supportTier: "fully_assisted" as const,
+      target: "darwin-arm64",
+      actions: ["repair", "remove"] as const,
+      managedVersion: "2026.01.02-abcdef1",
+      previousManagedVersion: null,
+      operation: null,
+      message: "Scient is using an app-private, verified Cursor CLI runtime.",
+    };
+    const cursorProvider = (healthy?: false): ServerProvider => ({
+      ...provider,
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated", required: true },
+      connection: {
+        methods: ["cursor_browser"],
+        canDisconnect: true,
+        operation: null,
+        runtime:
+          healthy === false
+            ? {
+                ...runtime,
+                healthy,
+                message:
+                  "Scient-managed Cursor CLI 2026.01.02-abcdef1 needs repair: its executable is missing.",
+              }
+            : runtime,
+      },
+    });
+
+    const intact = serialize(
+      await renderSection(_fixture, {
+        environmentId,
+        provider: cursorProvider(),
+        displayName: "Cursor CLI",
+      }),
+    );
+    expect(intact).toContain("text-success");
+    expect(intact).not.toContain("text-warning");
+    expect(intact).not.toContain("verified Cursor CLI runtime");
+
+    const damaged = await renderSection(_fixture, {
+      environmentId,
+      provider: cursorProvider(false),
+      displayName: "Cursor CLI",
+    });
+    const markup = serialize(damaged);
+    expect(markup).toContain(
+      "Scient-managed Cursor CLI 2026.01.02-abcdef1 needs repair: its executable is missing.",
+    );
+    expect(markup).toContain("text-warning");
+    expect(markup).not.toContain("text-success");
+    expect(findActionButton(damaged, "Repair")).toBeDefined();
+  });
+
+  it("prefers a missing managed executable's repair diagnosis over Claude's generic failure", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await _setupFixture2(_fixture);
+
+    const repairMessage = "Scient-managed Claude 2.1.170 needs repair: its executable is missing.";
+    const markup = serialize(
+      await renderSection(_fixture, {
+        environmentId,
+        displayName: "Claude",
+        provider: {
+          ...provider,
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          installed: false,
+          status: "error",
+          auth: { status: "unknown", required: true },
+          message: "Claude Agent CLI (`claude`) is not installed or not on PATH.",
+          connection: {
+            methods: ["claude_subscription"],
+            canDisconnect: false,
+            operation: null,
+            runtime: {
+              source: "scient_managed",
+              supportTier: "fully_assisted",
+              target: "darwin-arm64",
+              actions: ["repair", "remove"],
+              managedVersion: "2.1.170",
+              previousManagedVersion: null,
+              operation: null,
+              message: repairMessage,
+              healthy: false,
+            },
+          },
+        },
+      }),
+    );
+    expect(markup).toContain(repairMessage);
+    expect(markup).not.toContain("not on PATH");
+    expect(markup).toContain("text-warning");
+  });
+
   it("returns to the current runtime state after setup is cancelled", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

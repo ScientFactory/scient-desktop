@@ -122,6 +122,10 @@ export const make = Effect.gen(function* () {
   const markerMatches = Effect.gen(function* () {
     const raw = yield* fs.readFileString(join(versionDir, MARKER_FILE_NAME));
     const marker = yield* decodeMarker(raw);
+    // SCIENT-FORK:START — the marker must not vouch for a tree whose server entry is gone.
+    const entry = yield* fs.stat(join(versionDir, "apps", "server", "dist", "bin.mjs"));
+    if (entry.type !== "File") return false;
+    // SCIENT-FORK:END
     return marker.version === version;
   }).pipe(Effect.orElseSucceed(() => false));
 

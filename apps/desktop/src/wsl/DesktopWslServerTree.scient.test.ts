@@ -61,6 +61,39 @@ const ensureWith = (input: {
     Effect.provide(DesktopWslServerTree.layer.pipe(Layer.provideMerge(layerEnvironment(input)))),
   );
 
+describe("DesktopWslServerTree cache integrity", () => {
+  it.effect("reuses an intact cache and re-extracts one whose server entry is missing", () =>
+    withTempDir((tempDir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const resourcesPath = path.join(tempDir, "resources");
+        const serverRoot = path.join(resourcesPath, "server.asar");
+        yield* fs.makeDirectory(path.join(serverRoot, "apps/server/dist"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(serverRoot, "apps/server/dist/bin.mjs"),
+          "server-entry",
+        );
+        const first = yield* ensureWith({ baseDir: tempDir, resourcesPath });
+        if (!first.ok) return yield* Effect.die(first.reason);
+        const sentinel = path.join(first.root, "reuse-sentinel");
+        yield* fs.writeFileString(sentinel, "kept");
+
+        const intact = yield* ensureWith({ baseDir: tempDir, resourcesPath });
+        assert.deepEqual(intact, first);
+        assert.isTrue(yield* fs.exists(sentinel));
+
+        const entry = path.join(first.root, "apps/server/dist/bin.mjs");
+        yield* fs.remove(entry);
+        const repaired = yield* ensureWith({ baseDir: tempDir, resourcesPath });
+        assert.deepEqual(repaired, first);
+        assert.equal(yield* fs.readFileString(entry), "server-entry");
+        assert.isFalse(yield* fs.exists(sentinel));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("DesktopWslServerTree Cursor helpers", () => {
   it.effect(
     "rebuilds an old same-version cache with Linux Cursor helpers and preserves executable mode",

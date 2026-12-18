@@ -2,9 +2,14 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 
 import { ComputeRuntimeError } from "@scientfactory/compute";
 import type { ExecutionProcessPort } from "@scientfactory/execution";
+import {
+  tryAcquireManagedRuntimeMutationLock,
+  type ManagedRuntimeMutationLock,
+} from "@scientfactory/provider-runtime";
 import * as Effect from "effect/Effect";
 
 import { privateKernelDirectory } from "./KernelSpecs.ts";
@@ -21,14 +26,46 @@ function kernelError(message: string, cause?: unknown): ComputeRuntimeError {
   });
 }
 
+/** What the private kernel's starter imports; a folder without them cannot start a kernel. */
+const KERNEL_FILES = [
+  NodePath.join("ipykernel", "__init__.py"),
+  NodePath.join("ipykernel", "kernelapp.py"),
+];
+
+const kernelPresent = (directory: string) =>
+  Promise.all(
+    KERNEL_FILES.map((file) =>
+      NodeFSP.stat(NodePath.join(directory, file)).then(
+        (info) => info.isFile(),
+        () => false,
+      ),
+    ),
+  ).then((present) => present.every(Boolean));
+
+const PUBLICATION_ATTEMPTS = 600;
+const PUBLICATION_RETRY_MS = 50;
+
 /** One folder per interpreter and version, since compiled packages are built for one. */
 export function makePythonPrivateKernels(input: {
   readonly computeDir: string;
   readonly processes: ExecutionProcessPort;
   readonly environment: Readonly<Record<string, string>>;
   readonly uv: (signal: AbortSignal) => Promise<string>;
+  /** Takes the lock servers publish a kernel folder under; undefined while another holds it. */
+  readonly tryLock?: (lockPath: string) => Promise<ManagedRuntimeMutationLock | undefined>;
 }) {
   const installing = new Map<string, Promise<void>>();
+  const tryLock = input.tryLock ?? tryAcquireManagedRuntimeMutationLock;
+
+  // Publishing takes milliseconds; a lock left by a server that exited is reclaimed at once.
+  const lockPublication = async (directory: string, signal: AbortSignal) => {
+    for (let attempt = 0; attempt < PUBLICATION_ATTEMPTS; attempt += 1) {
+      const held = await tryLock(`${directory}.lock`);
+      if (held !== undefined) return held;
+      await NodeTimersPromises.setTimeout(PUBLICATION_RETRY_MS, undefined, { signal });
+    }
+    throw new Error("Another Scient server is still adding this kernel. Try again.");
+  };
 
   const install = async (executable: string, directory: string, signal: AbortSignal) => {
     const staging = `${directory}.new-${NodeCrypto.randomUUID()}`;
@@ -65,14 +102,29 @@ export function makePythonPrivateKernels(input: {
         }),
         { signal },
       );
-      // A folder at its final name is complete, whoever finished first.
-      await NodeFSP.rename(staging, directory).catch(async (cause: unknown) => {
-        const finished = await NodeFSP.stat(directory).then(
+      // Other servers share this folder: publish under its lock, keeping a kernel one finished first.
+      const held = await lockPublication(directory, signal);
+      try {
+        if (await kernelPresent(directory)) return;
+        // A lock taken over no longer keeps others out, so nothing here may be moved.
+        held.signal.throwIfAborted();
+        const previous = `${directory}.previous-${NodeCrypto.randomUUID()}`;
+        const replaced = await NodeFSP.rename(directory, previous).then(
           () => true,
-          () => false,
+          (cause: NodeJS.ErrnoException) => {
+            if (cause.code !== "ENOENT") throw cause;
+            return false;
+          },
         );
-        if (!finished) throw cause;
-      });
+        await NodeFSP.rename(staging, directory).catch(async (cause: unknown) => {
+          if (replaced) await NodeFSP.rename(previous, directory).catch(() => undefined);
+          throw cause;
+        });
+        if (replaced)
+          await NodeFSP.rm(previous, { recursive: true, force: true }).catch(() => undefined);
+      } finally {
+        await held.release();
+      }
     } finally {
       await NodeFSP.rm(staging, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -83,11 +135,7 @@ export function makePythonPrivateKernels(input: {
     const directory = privateKernelDirectory(input.computeDir, "python", realExecutable, version);
     return Effect.tryPromise({
       try: async (signal) => {
-        const present = await NodeFSP.stat(directory).then(
-          () => true,
-          () => false,
-        );
-        if (present) return directory;
+        if (await kernelPresent(directory)) return directory;
         const pending =
           installing.get(directory) ??
           install(executable, directory, signal).finally(() => installing.delete(directory));
