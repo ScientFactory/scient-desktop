@@ -68,7 +68,9 @@ so no relay setting changes it. The server takes a file in one request only up t
 tunnel; larger files, up to 2 GiB like a direct route, go in 8 MiB chunks, each checked by SHA-256,
 through `/api/scient/attachments/chunked-upload`
 (`packages/contracts/src/scient/chunkedAttachmentUpload.ts`). If the zone's plan or **Maximum
-Upload Size** ever changes, keep the chunk size well below it.
+Upload Size** ever changes, keep the chunk size well below it. The edge also ends a request whose
+response takes more than 100 seconds, so the server answers a long assembly with 202 after 20
+seconds and keeps going, and the client asks again.
 
 Idle tunnels are deleted by the relay's reaper (`RELAY_TUNNEL_CLEANUP_MODE=enabled`) and come back
 at the same address when the computer returns. Cloudflare charges per tunnel above 1,000 per
