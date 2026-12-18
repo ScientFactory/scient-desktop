@@ -192,12 +192,40 @@ const OFFICE_MIME_TYPES = {
 
 export type OfficePreviewKind = keyof typeof OFFICE_MIME_TYPES;
 
+// SCIENT-FORK:START — shows, macro-enabled decks and templates share the .pptx package; the
+// read-only viewer renders them and never runs their VBA project.
+const POWERPOINT_VARIANT_MIME_TYPES = new Map([
+  [".pptm", "application/vnd.ms-powerpoint.presentation.macroenabled.12"],
+  [".ppsx", "application/vnd.openxmlformats-officedocument.presentationml.slideshow"],
+  [".ppsm", "application/vnd.ms-powerpoint.slideshow.macroenabled.12"],
+  [".potx", "application/vnd.openxmlformats-officedocument.presentationml.template"],
+  [".potm", "application/vnd.ms-powerpoint.template.macroenabled.12"],
+]);
+const POWERPOINT_VARIANT_MIMES = new Set(POWERPOINT_VARIANT_MIME_TYPES.values());
+
+function isPowerPointVariant(name: string, mime: string): boolean {
+  if (POWERPOINT_VARIANT_MIMES.has(mime)) return true;
+  const lowerName = name.toLowerCase();
+  return (
+    (!mime ||
+      GENERIC_MIME_TYPES.has(mime) ||
+      mime === "text/plain" ||
+      mime === "application/x-ole-storage" ||
+      mime === "application/cdfv2") &&
+    POWERPOINT_VARIANT_MIME_TYPES.has(lowerName.slice(lowerName.lastIndexOf(".")))
+  );
+}
+// SCIENT-FORK:END
+
 export function officePreviewKind(file: {
   readonly name: string;
   readonly mimeType?: string;
 }): OfficePreviewKind | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (mime === "text/rtf") return "rtf";
+  // SCIENT-FORK:START — PowerPoint variants open in the .pptx viewer.
+  if (isPowerPointVariant(file.name, mime)) return "pptx";
+  // SCIENT-FORK:END
   for (const kind of Object.keys(OFFICE_MIME_TYPES) as OfficePreviewKind[]) {
     if (mime === OFFICE_MIME_TYPES[kind]) return kind;
     if (
@@ -275,6 +303,9 @@ export function hostPreviewMimeTypeFromExtension(extension: string): string | nu
     audioMimeTypeFromExtension(extension) ??
     BROWSER_MIME_TYPE_BY_EXTENSION.get(extension.toLowerCase()) ??
     FONT_MIME_TYPE_BY_EXTENSION.get(extension.toLowerCase()) ??
+    // SCIENT-FORK:START — PowerPoint variants are served with their own types.
+    POWERPOINT_VARIANT_MIME_TYPES.get(extension.toLowerCase()) ??
+    // SCIENT-FORK:END
     BINARY_MIME_TYPES.get(extension.toLowerCase()) ??
     (Object.hasOwn(OFFICE_MIME_TYPES, extension.toLowerCase().slice(1))
       ? OFFICE_MIME_TYPES[extension.toLowerCase().slice(1) as OfficePreviewKind]
