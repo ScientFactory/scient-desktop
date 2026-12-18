@@ -291,11 +291,9 @@ export interface ComputeRuntimeVerificationRequest {
 }
 
 /**
- * A person's own sessions are never closed for being idle: they come back to the tab expecting
- * their variables. An agent's session is, because the agent is told on its next call and starting
- * one again takes about a second, while an idle kernel keeps its memory until someone stops it.
- * Keep execution/session output ceilings separate so runaway cells and accumulated session output
- * report distinct causes.
+ * People's sessions never close for being idle; an agent's does, since its agent is told on the
+ * next call and a new session takes about a second. Keep execution/session output ceilings
+ * separate so runaway cells and accumulated session output report distinct causes.
  */
 export interface ComputeSessionServiceOptions {
   readonly maximumConcurrentStarts: number;
@@ -4318,13 +4316,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Makes room on a full host by ending the reclaimable session idle longest.
-   *
-   * A Console and a notebook hold work a person built up by hand and are never chosen. A script
-   * tab gets its variables back by running the file again. An agent's session is told to its agent
-   * on the next call, so a person's Run never fails because an agent's session sits idle. An agent
-   * asking for room leaves alone an agent session used in the last few minutes, or two chats on a
-   * small machine would keep closing each other's work.
+   * Ends the idle script tab or agent session used longest ago; never a Console or notebook. A
+   * person may take any idle agent session. An agent leaves one used in the last few minutes alone,
+   * or two chats on a small machine would keep closing each other's work.
    */
   const reclaimIdleSession = Effect.fn("ComputeSessionService.reclaimIdleSession")(function* (
     requester: ComputeHostCapacity.ComputeCapacityRequester,
@@ -4383,11 +4377,8 @@ const make = Effect.gen(function* () {
     yield* sweepLoop.pipe(Effect.forkIn(serviceScope));
   }
 
-  // Settle what an earlier server left behind in every project, not only the ones someone opens
-  // again: otherwise a session in an untouched project says "ready" forever with no process behind
-  // it. In the background and a little after startup, so the app's own startup reads go first;
-  // each project still recovers under the same lock its first reader takes, so nothing is admitted
-  // into a project before it is settled.
+  // Settle every project's leftovers, or an unopened project says "ready" forever with no process.
+  // Each project recovers under the lock its first reader takes, so nothing is admitted first.
   yield* Effect.gen(function* () {
     yield* Effect.sleep(STARTUP_RECOVERY_DELAY);
     const projectIds = yield* store.loadProjectIds();
