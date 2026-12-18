@@ -181,6 +181,16 @@ function makeEnvironmentSessionAtoms<R, E>(
         const connection = AsyncResult.getOrElse(get(transportSessionAtom(environmentId)), () =>
           Option.none(),
         );
+        // SCIENT-FORK:START — a different credential retires the earlier one's answer for good,
+        // so clearing the connection later (a disconnect) cannot bring that answer back.
+        if (
+          prepared !== null &&
+          grantedAuthorization !== undefined &&
+          !sameHttpAuthorization(grantedAuthorization, prepared.httpAuthorization)
+        ) {
+          grantedAuthorization = undefined;
+        }
+        // SCIENT-FORK:END
         if (prepared === null || Option.isNone(connection)) {
           return Effect.never;
         }

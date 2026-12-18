@@ -106,7 +106,9 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
       if (!result.waiting && result._tag !== "Initial") return result;
     }
   });
-  return { transport, prepared, originChecks, nextSettled };
+  // SCIENT-FORK: what the atom shows right now, settled or not.
+  const current = () => registry.get(atom);
+  return { transport, prepared, originChecks, nextSettled, current };
 });
 
 const unreachable = () => Promise.reject(new TypeError("Network request failed"));
@@ -236,6 +238,35 @@ describe("environment session state", () => {
       expect(AsyncResult.getOrElse(lostAgain, () => null)).toEqual(narrower);
       expect(sessionKeepsScope(lostAgain, "orchestration:read")).toBe(false);
     }),
+  );
+
+  it.effect(
+    "does not bring back a replaced credential's grant once the connection is cleared",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness((requestNumber) =>
+          requestNumber === 1 ? Promise.resolve(Response.json(SESSION)) : unreachable(),
+        );
+        expect(sessionKeepsScope(yield* harness.nextSettled(), "orchestration:read")).toBe(true);
+
+        // Paired again; the new credential's first read is lost on the network.
+        yield* SubscriptionRef.set(
+          harness.prepared,
+          Option.some({
+            ...PREPARED,
+            httpAuthorization: { _tag: "Bearer", token: "paired-again" },
+          }),
+        );
+        const lost = yield* harness.nextSettled();
+        expect(sessionKeepsScope(lost, "orchestration:read")).toBe(false);
+
+        // Disconnecting clears the prepared connection; the first credential's grant stays gone.
+        yield* SubscriptionRef.set(harness.prepared, Option.none());
+        yield* Effect.yieldNow;
+        const cleared = harness.current();
+        expect(sessionKeepsScope(cleared, "orchestration:read")).toBe(false);
+        expect(AsyncResult.getOrElse(cleared, () => null)).toBeNull();
+      }),
   );
   // SCIENT-FORK:END
 });

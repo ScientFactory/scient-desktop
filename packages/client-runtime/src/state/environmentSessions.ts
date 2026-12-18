@@ -1,5 +1,6 @@
+import { msg } from "gt-i18n"; // SCIENT-FORK
 import {
-  type AuthSessionState,
+  AuthSessionState, // SCIENT-FORK: also a schema, to recognize an unauthenticated answer.
   clientRpcRequiredScopes,
   type EnvironmentAuthorizationError,
   type EnvironmentId,
@@ -26,7 +27,13 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import { scopeRequiredError } from "../rpc/client.ts";
-import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
+// SCIENT-FORK:START
+import { translatableMessage } from "../errors/translatable.ts";
+import {
+  RemoteEnvironmentAuthFetchError,
+  type RemoteEnvironmentRequestError,
+} from "../rpc/http.ts";
+// SCIENT-FORK:END
 import type { RpcSession } from "../rpc/session.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
@@ -40,6 +47,17 @@ export class SessionHttpClientUnavailable extends Schema.TaggedError<SessionHttp
 const DEFAULT_SESSION_STATE_TIMEOUT_MS = 6_000;
 const MAX_SESSION_STATE_TIMEOUT_MS = 60_000;
 
+// SCIENT-FORK:START — the host itself refused: an auth error, or the twice-unauthenticated answer.
+const isUnauthenticatedAnswer = Schema.is(AuthSessionState);
+const isHostRejection = (error: RemoteEnvironmentRequestError): boolean =>
+  error._tag === "EnvironmentAuthInvalidError" ||
+  error._tag === "EnvironmentScopeRequiredError" ||
+  error._tag === "EnvironmentOperationForbiddenError" ||
+  (error._tag === "RemoteEnvironmentAuthFetchError" && isUnauthenticatedAnswer(error.cause)) ||
+  (error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" &&
+    (error.status === 401 || error.status === 403));
+// SCIENT-FORK:END
+
 export const fetchEnvironmentSessionState = Effect.fn(
   "clientRuntime.state.fetchEnvironmentSessionState",
 )(function* (input: {
@@ -50,6 +68,9 @@ export const fetchEnvironmentSessionState = Effect.fn(
   >;
   readonly timeoutMs?: number;
 }) {
+  // SCIENT-FORK:START — the host's unauthenticated answer, kept in case its renewal then fails.
+  let unauthenticatedAnswer: AuthSessionState | undefined;
+  // SCIENT-FORK:END
   const request = (
     timeoutMs: number,
   ): Effect.Effect<AuthSessionState, RemoteEnvironmentRequestError, HttpClient.HttpClient> =>
@@ -61,7 +82,12 @@ export const fetchEnvironmentSessionState = Effect.fn(
       timeoutMs,
       request: ({ client, headers }) => client.session({ headers }),
       // This endpoint returns 200 with authenticated:false for expired credentials.
-      isUnauthorizedResponse: (response) => !response.authenticated,
+      isUnauthorizedResponse: (response) => {
+        // SCIENT-FORK:START
+        if (!response.authenticated) unauthenticatedAnswer = response;
+        // SCIENT-FORK:END
+        return !response.authenticated;
+      },
     }).pipe(
       // A timeout says nothing about grants; failing would show a busy host as read-only.
       Effect.catchTags({
@@ -71,7 +97,19 @@ export const fetchEnvironmentSessionState = Effect.fn(
         },
       }),
     );
-  return yield* request(input.timeoutMs ?? DEFAULT_SESSION_STATE_TIMEOUT_MS);
+  // SCIENT-FORK:START — once the host said this credential is unauthenticated, a renewal that
+  // fails on the network is still that rejection, not a lookup that says nothing about grants.
+  return yield* request(input.timeoutMs ?? DEFAULT_SESSION_STATE_TIMEOUT_MS).pipe(
+    Effect.mapError((error) =>
+      unauthenticatedAnswer === undefined || isHostRejection(error)
+        ? error
+        : new RemoteEnvironmentAuthFetchError({
+            ...translatableMessage(msg("Could not authorize the environment request.")),
+            cause: unauthenticatedAnswer,
+          }),
+    ),
+  );
+  // SCIENT-FORK:END
 });
 
 interface SessionStateServices {
