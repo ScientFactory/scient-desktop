@@ -34,6 +34,7 @@ import {
   usePreparingComposerImages,
 } from "./preparingComposerImages";
 import * as imageCompression from "../../lib/imageCompression";
+import { pendingDraftWork } from "./pendingDraftWork";
 import * as roomComposer from "../../scient/room/roomComposer";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { useQueuedRunEdit } from "./useQueuedRunEdit";
@@ -820,6 +821,32 @@ describe("mounted composer send admission owner", () => {
         expect(room.post).not.toHaveBeenCalled();
         expect(await draftFileTexts(fixture)).toEqual(["abc"]);
         expect(draftOf(fixture)?.images).toHaveLength(1);
+      },
+    );
+
+    it.each(["agent", "room"] as const)(
+      "refuses a held %s send when work claimed during the wait is still pending",
+      async (destination) => {
+        using room = sendTo(destination);
+        await using fixture = await setup();
+        using toast = vi.spyOn(toastManager, "add");
+        const draftKey = composerTargetKey(fixture.input.composerDraftTarget);
+        const { image, release } = holdImage();
+        let adding!: Promise<boolean>;
+        await act(() => {
+          adding = fixture.intake([image]);
+        });
+        const sending = fixture.send();
+        await act(async () => {});
+        // A thread dropped meanwhile claims the draft while its transcript downloads.
+        pendingDraftWork.begin(draftKey);
+        using _work = { [Symbol.dispose]: () => pendingDraftWork.end(draftKey) };
+        release();
+        await adding;
+        await sending;
+        expect(fixture.command).not.toHaveBeenCalled();
+        expect(room.post).not.toHaveBeenCalled();
+        expect(toast).toHaveBeenCalledWith(stillAttaching);
       },
     );
 

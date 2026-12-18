@@ -161,6 +161,8 @@ import {
   holdComposerSend,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
+// SCIENT-FORK: work claimed while a send waits for images (a thread import) still blocks it.
+import { notifyIfDraftWorkPending } from "./pendingDraftWork";
 import {
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
@@ -707,6 +709,8 @@ export function useComposerSend(input: ComposerSendInput) {
     // SCIENT-FORK:END
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
+      // SCIENT-FORK: work claimed during the wait, such as a dropped thread's transcript, blocks it.
+      if (notifyIfDraftWorkPending(composerTargetKey(composerDraftTarget), m)) return;
       // SCIENT-FORK: the held send was pressed on its thread; leaving afterwards does not cancel it.
       releasedFromImageHold = true;
       const draftAfterHold = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -2433,6 +2437,8 @@ export function useComposerSend(input: ComposerSendInput) {
       const held = holdComposerSend(composerDraftTarget);
       if (held === null) return postToRoom.post();
       if ((await held).status === "cancelled" || !postToRoom.appliesNow()) return;
+      // Work claimed during the wait, such as a dropped thread's transcript, blocks the post.
+      if (notifyIfDraftWorkPending(composerTargetKey(composerDraftTarget), m)) return;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       return postToRoom.post({ prompt: draft?.prompt ?? "" });
     }
