@@ -64,7 +64,7 @@ interface SessionProject {
 }
 
 /** The same "Dana: Hello" speaker prefix the transcript page reads (recordingPresentation.ts). */
-const speakerPrefix = /^([\p{Lu}\p{Lo}][\p{Lu}\p{Lo}\p{Ll}\p{N} .'-]{0,39}):\s+/u;
+export const speakerPrefix = /^([\p{Lu}\p{Lo}][\p{Lu}\p{Lo}\p{Ll}\p{N} .'-]{0,39}):\s+/u;
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 

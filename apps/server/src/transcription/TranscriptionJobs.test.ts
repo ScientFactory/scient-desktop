@@ -197,6 +197,22 @@ it.effect("leaves empty projects untouched and isolates corrupt revisions from v
     expect(
       yield* jobs.execute({ action: "list", project, includeCreated: true, query: "QUANTUM" }),
     ).toMatchObject([{ job: { id }, snippet: "A longer lesson about quantum coherence." }]);
+    // The list names the voices of a finished transcript, in order of their first words.
+    yield* Effect.promise(() =>
+      NodeFSP.writeFile(
+        NodePath.join(revisionPath, "transcript.json"),
+        JSON.stringify({
+          segments: [
+            { text: "Welcome to the seminar.", speaker: "Speaker 1" },
+            { text: "Thanks for having me.", speaker: "Dana" },
+            { text: "Let us begin.", speaker: "Speaker 1" },
+          ],
+        }),
+      ),
+    );
+    expect(yield* jobs.execute({ action: "list", project, includeCreated: true })).toMatchObject([
+      { job: { id }, speakers: ["Speaker 1", "Dana"] },
+    ]);
     const recording = NodePath.join(project, "added.wav");
     yield* Effect.promise(() => NodeFSP.writeFile(recording, "media"));
     yield* jobs.execute({ action: "media-register", project, source: recording });

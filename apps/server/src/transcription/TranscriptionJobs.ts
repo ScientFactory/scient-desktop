@@ -88,6 +88,7 @@ import {
   InvalidSessionOperation,
   makeRecordingSessions,
   recordingContentHash,
+  speakerPrefix,
 } from "./RecordingSessions.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -499,6 +500,7 @@ export class TranscriptionJobs extends Context.Service<
       | { sdpAnswer: string }
       | { trashed: true }
       | { detectedLanguage: string | null }
+      | { title: string | null }
       | Published
       | typeof EngineInventory.Type
       | TranscriptionWord[]
@@ -736,25 +738,42 @@ const make = Effect.gen(function* () {
       return undefined;
     }
   };
-  // A corrected transcript's review count, parsed once per version of the file: the Recordings
+  // A transcript's review count and voices, parsed once per version of the file: the Recordings
   // page lists every few seconds, and each review decision adds a corrected revision.
-  const reviewCounts = new Map<string, { fingerprint: string; count: number | undefined }>();
-  const reviewCountFor = async (directory: string) => {
+  type TranscriptFacts = { reviewCount?: number; speakers?: string[] };
+  const transcriptFacts = new Map<string, { fingerprint: string; facts: TranscriptFacts }>();
+  const transcriptFactsFor = async (
+    directory: string,
+    transcriptOnly: boolean,
+  ): Promise<TranscriptFacts> => {
     const file = NodePath.join(directory, "transcript.json");
     try {
       const stat = await NodeFSP.lstat(file);
       const fingerprint = `${stat.size}:${stat.mtimeMs}`;
-      const cached = reviewCounts.get(file);
-      if (cached?.fingerprint === fingerprint) return cached.count;
-      const count = (await readJson<Published>(directory, "transcript.json")).reviewItems?.length;
-      if (reviewCounts.size >= 2048) {
-        const oldest = reviewCounts.keys().next();
-        if (!oldest.done) reviewCounts.delete(oldest.value);
+      const cached = transcriptFacts.get(file);
+      if (cached?.fingerprint === fingerprint) return cached.facts;
+      const published = await readJson<Published>(directory, "transcript.json");
+      // The voices in order of first word; an imported transcript names them as "Name: ".
+      const speakers = new Set<string>();
+      for (const segment of published.segments) {
+        const speaker =
+          segment.speaker ??
+          (transcriptOnly ? speakerPrefix.exec(segment.text)?.[1]?.trim() : undefined);
+        if (speaker) speakers.add(speaker);
+        if (speakers.size >= 12) break;
       }
-      reviewCounts.set(file, { fingerprint, count });
-      return count;
+      const facts: TranscriptFacts = {
+        ...(published.reviewItems ? { reviewCount: published.reviewItems.length } : {}),
+        ...(speakers.size ? { speakers: [...speakers] } : {}),
+      };
+      if (transcriptFacts.size >= 2048) {
+        const oldest = transcriptFacts.keys().next();
+        if (!oldest.done) transcriptFacts.delete(oldest.value);
+      }
+      transcriptFacts.set(file, { fingerprint, facts });
+      return facts;
     } catch {
-      return undefined;
+      return {};
     }
   };
   // A found file's duration is listed once probed; the listing never waits for the probe, and
@@ -2189,15 +2208,23 @@ const make = Effect.gen(function* () {
                   current.job.settings?.engine === "local"
                     ? getTranscriptionModel(current.job.settings.model)?.name
                     : undefined;
+                const facts =
+                  current.state.stage === "completed"
+                    ? await transcriptFactsFor(
+                        NodePath.join(root, name),
+                        current.job.transcriptOnly === true,
+                      )
+                    : {};
                 const reviewCount = searched
                   ? published?.reviewItems?.length
                   : corrected
-                    ? await reviewCountFor(NodePath.join(root, name))
+                    ? facts.reviewCount
                     : undefined;
                 return {
                   ...current,
                   created: metadata.birthtimeMs || metadata.mtimeMs,
                   ...(reviewCount === undefined ? {} : { reviewCount }),
+                  ...(facts.speakers ? { speakers: facts.speakers } : {}),
                   ...match,
                   ...(duration === undefined ? {} : { duration }),
                   ...(modelName ? { modelName } : {}),
