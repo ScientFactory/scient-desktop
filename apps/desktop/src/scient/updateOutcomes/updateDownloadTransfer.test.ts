@@ -117,6 +117,32 @@ describe("download transfer", () => {
   });
 });
 
+describe("cached downloads", () => {
+  it("reports a completed download without progress as cached only for a version held before", () => {
+    const quiet = {
+      transfer: undefined,
+      packageKind: "zip",
+      packageSizes: [FULL],
+      startedAtNanos: 0n,
+      sourceKind: "github",
+    } as const;
+    assert.deepEqual(
+      downloadTransferProperties({ ...quiet, completed: true, cachedExpected: true }),
+      {
+        downloadMode: "cached",
+      },
+    );
+    // A small differential download can also finish before its first report.
+    assert.deepEqual(downloadTransferProperties({ ...quiet, completed: true }), {
+      downloadMode: "unknown",
+    });
+    assert.deepEqual(
+      downloadTransferProperties({ ...quiet, completed: false, cachedExpected: true }),
+      { downloadMode: "unknown" },
+    );
+  });
+});
+
 describe("offeredPackageSizes", () => {
   it("reads only readable sizes of the updater's own package kind", () => {
     const offer = {

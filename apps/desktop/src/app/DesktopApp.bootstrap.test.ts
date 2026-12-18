@@ -240,6 +240,8 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.mock(DesktopApplicationMenu.DesktopApplicationMenu, { configure: Effect.void }),
       Layer.mock(DesktopUpdates.DesktopUpdates, {
         configure: Effect.void,
+        // SCIENT-FORK: no update is ready at launch.
+        installReadyUpdateAtLaunch: () => Effect.succeed("none"),
         subscribe: Effect.succeed({
           latest: createInitialDesktopUpdateState(
             "0.0.0-test",

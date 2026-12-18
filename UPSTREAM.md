@@ -270,7 +270,13 @@ update source on every channel. Keep electron-updater's own install-on-quit off.
 Scient owns automatic installs in `apps/desktop/src/scient/automaticUpdates`. The per-machine
 preference defaults on. After the quit guard or a 30-minute idle period and cancellable
 notice, require a fresh backend preflight and use the same version-bound save barriers.
-Quit must stay closed. Only idle and requested restarts ask the installer to reopen. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
+Quit must stay closed. Only idle, launch and requested restarts ask the installer to reopen.
+At launch, before the backend starts (a `DesktopApp.ts` seam calling
+`DesktopUpdates.installReadyUpdateAtLaunch`), an update an earlier run finished downloading
+(`runtime/desktop-update-ready.json`) installs when the preference is on, without either save
+barrier: no window has loaded the app and nothing runs. It never retries a version whose install
+did not apply. Its check, the cached archive's verification and macOS native preparation wait at
+most 10, 15 and 45 seconds; past any of them the app starts as usual. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
 whose `downloadAndPrepareUpdate` arms installation after ordinary termination. Electron's
 public API has no prepare-without-arming or cancellation operation; changing
 `electron-updater.autoInstallOnAppQuit` cannot change that native guarantee.

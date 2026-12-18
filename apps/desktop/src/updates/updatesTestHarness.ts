@@ -60,6 +60,8 @@ export interface UpdatesHarnessOptions {
   readonly idleSeconds?: () => number;
   readonly idleState?: () => ElectronPowerMonitor.ElectronIdleState;
   readonly installRecord?: string | undefined;
+  // SCIENT-FORK: an update an earlier run finished downloading.
+  readonly readyRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
   /** Starts from in-memory settings with this track saved, as after a restart. */
@@ -93,6 +95,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   readonly installRecords: Map<string, string>;
   readonly deletedFiles: Set<string>;
   readonly previousInstallRecord: () => string | undefined;
+  // SCIENT-FORK: the ready update the app recorded, as the next launch reads it.
+  readonly readyRecord: () => string | undefined;
   readonly downloadCount: () => number;
   readonly feedUrls: () => ElectronUpdater.ElectronUpdaterFeedUrl[];
   readonly fullChangelog: () => boolean;
@@ -349,6 +353,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
   let previousInstallRecord = options.installRecord;
   const isInstallRecord = (path: string) =>
     path.endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
+  // SCIENT-FORK:START — the ready record persists like a file between runs of one harness.
+  let readyRecord = options.readyRecord;
+  const isReadyRecord = (path: string) =>
+    path.endsWith(DesktopUpdates.DESKTOP_UPDATE_READY_RECORD_FILE);
+  // SCIENT-FORK:END
   const layerFileSystem = FileSystem.layerNoop({
     stat: (path) =>
       path === "/missing/AppRun"
@@ -365,6 +374,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
             }),
           ),
     readFileString: (path) => {
+      // SCIENT-FORK:START
+      if (isReadyRecord(path) && readyRecord !== undefined) return Effect.succeed(readyRecord);
+      // SCIENT-FORK:END
       const installRecord = isInstallRecord(path)
         ? (installRecords.get(path) ?? previousInstallRecord)
         : undefined;
@@ -386,7 +398,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
       Effect.sync(() => {
-        if (isInstallRecord(path)) installRecords.set(path, data);
+        // SCIENT-FORK: the ready record.
+        if (isReadyRecord(path)) readyRecord = data;
+        else if (isInstallRecord(path)) installRecords.set(path, data);
         else {
           if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
           updateMarkerContents.set(path, data);
@@ -404,6 +418,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
         updateMarkerContents.delete(path);
         installRecords.delete(path);
         if (isInstallRecord(path)) previousInstallRecord = undefined;
+        // SCIENT-FORK: the ready record.
+        if (isReadyRecord(path)) readyRecord = undefined;
       }),
   });
 
@@ -453,6 +469,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
     /** Paths removed behind the app's back, as by a cache cleaner. */
     deletedFiles,
     previousInstallRecord: () => previousInstallRecord,
+    // SCIENT-FORK: the ready record.
+    readyRecord: () => readyRecord,
     downloadCount: () => downloadCount,
     feedUrls: (): ElectronUpdater.ElectronUpdaterFeedUrl[] => feedUrls,
     fullChangelog: () => fullChangelog,

@@ -11,6 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
@@ -1145,3 +1146,191 @@ it.effect.each(["pending", "native-error"] as const)(
     ).pipe(Effect.provide(layer));
   },
 );
+
+describe("DesktopUpdates install at launch", () => {
+  const ARCHIVE = "/cache/Scient-1.2.4.zip";
+  const ready = (version = "1.2.4", readySince = 0) =>
+    JSON.stringify({ version, readySince, downloadedFile: ARCHIVE });
+
+  /** A feed offering `offered`, whose archive is already in electron-updater's cache. */
+  function launch(options: UpdatesHarnessOptions & { readonly offered?: string } = {}) {
+    const offered = options.offered ?? "1.2.4";
+    let emit: (eventName: string, payload?: unknown) => void = () => {};
+    const recording = recordingHarness({
+      readyRecord: ready(),
+      checkForUpdates: Effect.sync(() => emit("update-available", { version: offered })),
+      // A cached archive is verified, not transferred: no progress events.
+      downloadUpdate: Effect.sync(() =>
+        emit("update-downloaded", { version: offered, downloadedFile: ARCHIVE }),
+      ),
+      ...options,
+    });
+    emit = recording.harness.emit;
+    return recording;
+  }
+
+  const runLaunch = Effect.fn("test.runLaunch")(function* () {
+    const updates = yield* DesktopUpdates.DesktopUpdates;
+    yield* updates.configure;
+    let attempts = 0;
+    const fiber = yield* updates
+      .installReadyUpdateAtLaunch(
+        Effect.sync(() => {
+          attempts += 1;
+        }),
+      )
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust("2 seconds");
+    return { result: yield* Fiber.join(fiber), attempts };
+  });
+
+  it.effect("installs an update an earlier run downloaded, before the app starts", () => {
+    const { harness, outcomes, layer } = launch();
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { result, attempts } = yield* runLaunch();
+        assert.equal(result, "handed-off");
+        assert.equal(attempts, 1);
+        // Reopens after installing, as an idle restart does.
+        assert.deepEqual(harness.relaunches, [true]);
+        assert.deepEqual(
+          outcomes("install").map(({ outcome, trigger, installMode }) => ({
+            outcome,
+            trigger,
+            installMode,
+          })),
+          [{ outcome: "handoff-attempted", trigger: "background", installMode: "launch" }],
+        );
+        // Verifying the cached archive transferred nothing.
+        assert.deepEqual(
+          outcomes("download")
+            .filter(({ outcome }) => outcome === "completed")
+            .map(({ downloadMode }) => downloadMode),
+          ["cached"],
+        );
+        // The next launch reports how this install began.
+        const [installRecord] = [...harness.installRecords.values()];
+        assert.equal(JSON.parse(installRecord ?? "{}").installMode, "launch");
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect.each(["off", "not-applied", "archive-gone"] as const)(
+    "leaves the update and starts as usual when %s",
+    (scenario) => {
+      const { harness, outcomes, layer } = launch(
+        scenario === "not-applied"
+          ? {
+              installRecord: JSON.stringify({
+                fromVersion: "1.2.3",
+                targetVersion: "1.2.4",
+                startedAt: 0,
+              }),
+            }
+          : {},
+      );
+      if (scenario === "archive-gone") harness.deletedFiles.add(ARCHIVE);
+      return Effect.scoped(
+        Effect.gen(function* () {
+          if (scenario === "off") {
+            yield* (yield* DesktopAppSettings.DesktopAppSettings).setAutomaticUpdates(false);
+          }
+          const { result, attempts } = yield* runLaunch();
+          assert.equal(result, "skipped");
+          assert.equal(attempts, 0);
+          assert.equal(harness.checkCount(), 0);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.deepEqual(
+            outcomes("install").map(({ outcome, installMode, skipReason }) => ({
+              outcome,
+              installMode,
+              skipReason,
+            })),
+            [
+              {
+                outcome: "skipped",
+                installMode: "launch",
+                skipReason: scenario === "off" ? "automatic-off" : "not-installable",
+              },
+            ],
+          );
+        }),
+      ).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect.each(["check-failed", "newer-offer"] as const)(
+    "starts as usual without installing when %s",
+    (scenario) => {
+      const { harness, outcomes, layer } = launch(
+        scenario === "check-failed"
+          ? {
+              checkForUpdates: Effect.fail(
+                new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                  channel: "latest",
+                  cause: new Error("offline"),
+                }),
+              ),
+            }
+          : { offered: "1.2.5" },
+      );
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const { result, attempts } = yield* runLaunch();
+          assert.equal(result, "skipped");
+          assert.equal(attempts, 1);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.deepEqual(
+            outcomes("install").map(({ skipReason }) => skipReason),
+            [scenario],
+          );
+        }),
+      ).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("does nothing without an update an earlier run downloaded", () => {
+    const { harness, outcomes, layer } = launch({ readyRecord: undefined });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { result, attempts } = yield* runLaunch();
+        assert.equal(result, "none");
+        assert.equal(attempts, 0);
+        assert.equal(harness.checkCount(), 0);
+        assert.deepEqual(outcomes("install"), []);
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect("forgets a ready update once this version or a newer one runs", () => {
+    const { harness, layer } = launch({ readyRecord: ready("1.2.3") });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { result } = yield* runLaunch();
+        assert.equal(result, "none");
+        assert.isUndefined(harness.readyRecord());
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+
+  it.effect("counts a ready update's wait from its first download, across launches", () => {
+    const { harness, recorded, layer } = launch({ readyRecord: ready("1.2.4", 0) });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* TestClock.adjust("2 days");
+        yield* updates.configure;
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: ARCHIVE });
+        yield* Stream.runHead(changes);
+        yield* flushCallbacks;
+        const summary = recorded
+          .filter(({ name }) => name === "app.update.summary")
+          .map(({ properties }) => properties)
+          .find(({ status }) => status === "downloaded");
+        assert.equal(summary?.readyAgeMs, 2 * 86_400_000);
+        assert.equal(JSON.parse(harness.readyRecord() ?? "{}").readySince, 0);
+      }),
+    ).pipe(Effect.provide(layer));
+  });
+});

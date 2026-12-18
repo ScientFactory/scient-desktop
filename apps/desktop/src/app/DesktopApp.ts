@@ -482,6 +482,12 @@ const startup = Effect.gen(function* () {
   yield* appIdentity.configure;
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
   yield* updates.configure;
+  // SCIENT-FORK:START — before the backend starts nothing runs and no window holds work, so an
+  // update an earlier run downloaded installs here, with the connecting splash up meanwhile.
+  yield* updates.installReadyUpdateAtLaunch(
+    (yield* DesktopWindow.DesktopWindow).showConnectingSplash,
+  );
+  // SCIENT-FORK:END
   yield* DesktopRemoteUpdates.listen;
   yield* DesktopStartupRecovery.listen;
   // SCIENT-FORK:START — Scient keeps running in the background: the Windows/Linux tray icon.
