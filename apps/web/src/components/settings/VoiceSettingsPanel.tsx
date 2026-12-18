@@ -78,6 +78,9 @@ import {
   // SCIENT-FORK:END
   useCleanupGrant,
 } from "../../speech/voiceConsent";
+// SCIENT-FORK:START — a model managed here ends the settings migration's model step.
+import { markDictationModelChosen } from "../../scient/voice/dictationSettingsMigration";
+// SCIENT-FORK:END
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import {
@@ -695,6 +698,10 @@ export function useVoiceModels(prepared: PreparedConnection | null) {
 
   const run = async (label: string, work: () => Promise<unknown>, downloadId?: string) => {
     if (!prepared || !canManage) return;
+    // SCIENT-FORK:START — the person now chooses this computer's model; the settings migration
+    // never selects one over theirs.
+    markDictationModelChosen();
+    // SCIENT-FORK:END
     const current = epoch.current;
     if (downloadId) setRequestedDownload(downloadId);
     else setBusy(true);

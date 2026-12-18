@@ -1,6 +1,6 @@
 // SCIENT-OWNED: carries the dictation choice Scient saved before it adopted T3's audio grant.
 // Plans once per device, after settings load; a grant chosen since then wins. A step that could
-// not finish is tried again on later starts unless the person has chosen for themselves since.
+// not finish is tried again on later starts; a model the person chooses ends the model step.
 import { useAtomValue } from "@effect/atom-react";
 import {
   getEnvironmentSpeechStatus,
@@ -29,6 +29,8 @@ import { getVoiceBridge } from "./voiceClient";
 
 const MIGRATED_KEY = "scient:voice-dictation-migrated:v1";
 const PENDING_KEY = "scient:voice-dictation-migration-pending:v1";
+/** Set once the person chooses a speech model: the migration never selects one after that. */
+const MODEL_CHOSEN_KEY = "scient:voice-dictation-model-chosen:v1";
 /** Starts on which a model that cannot be selected is tried before it is left alone. */
 const MODEL_ATTEMPTS = 5;
 const HEBREW_TURBO = "vladkens/ivrit-whisper-large-v3-turbo-gguf";
@@ -180,9 +182,36 @@ function writePending(storage: MigrationStorage, steps: PendingSteps): void {
   }
 }
 
+function modelChosen(storage: MigrationStorage): boolean {
+  try {
+    return storage.getItem(MODEL_CHOSEN_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** The person chose or fetched a speech model, so the migration leaves models to them for good. */
+export function markDictationModelChosen(
+  storage: MigrationStorage | null = browserStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(MODEL_CHOSEN_KEY, "1");
+  } catch {
+    return;
+  }
+  const steps = readPending(storage);
+  if (steps?.model)
+    writePending(
+      storage,
+      steps.speechLanguage === undefined ? {} : { speechLanguage: steps.speechLanguage },
+    );
+}
+
 async function selectPendingModel(
   model: NonNullable<PendingSteps["model"]>,
   models: NonNullable<DictationMigrationIo["localModels"]>,
+  chosen: () => boolean,
 ): Promise<PendingSteps["model"]> {
   const retry = (before: string | null | undefined) =>
     model.attempts + 1 < MODEL_ATTEMPTS
@@ -194,7 +223,7 @@ async function selectPendingModel(
   } catch {
     return retry(model.before);
   }
-  if (selected === model.id) return undefined;
+  if (selected === model.id || chosen()) return undefined;
   if (model.before !== undefined && selected !== model.before) return undefined;
   try {
     await models.select(model.id);
@@ -207,6 +236,7 @@ async function selectPendingModel(
 async function runPendingSteps(
   steps: PendingSteps,
   io: DictationMigrationIo,
+  chosen: () => boolean,
 ): Promise<PendingSteps> {
   let speechLanguage: string | undefined;
   if (steps.speechLanguage !== undefined && io.settings().speechLanguage === "auto") {
@@ -218,12 +248,12 @@ async function runPendingSteps(
   }
   // Without this computer's environment the model waits, uncounted, for a start that has it.
   const model =
-    steps.model && io.localModels
-      ? await selectPendingModel(steps.model, io.localModels)
+    steps.model && io.localModels && !chosen()
+      ? await selectPendingModel(steps.model, io.localModels, chosen)
       : steps.model;
   return {
     ...(speechLanguage === undefined ? {} : { speechLanguage }),
-    ...(model ? { model } : {}),
+    ...(model && !chosen() ? { model } : {}),
   };
 }
 
@@ -256,7 +286,9 @@ export async function migrateDictationSettings(io: DictationMigrationIo): Promis
     if (plan.destination !== undefined) io.chooseDestination(plan.destination);
     steps = {
       ...(plan.speechLanguage ? { speechLanguage: plan.speechLanguage } : {}),
-      ...(plan.localModelId ? { model: { id: plan.localModelId, attempts: 0 } } : {}),
+      ...(plan.localModelId && !modelChosen(storage)
+        ? { model: { id: plan.localModelId, attempts: 0 } }
+        : {}),
     };
     writePending(storage, steps);
     try {
@@ -265,7 +297,7 @@ export async function migrateDictationSettings(io: DictationMigrationIo): Promis
       // Storage is unavailable; the next start plans again and keeps any grant made since.
     }
   }
-  if (steps) writePending(storage, await runPendingSteps(steps, io));
+  if (steps) writePending(storage, await runPendingSteps(steps, io, () => modelChosen(storage)));
 }
 
 function browserStorage(): MigrationStorage | null {

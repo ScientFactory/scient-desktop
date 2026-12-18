@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   type DictationMigrationIo,
   legacyDictationCatalogModel,
+  markDictationModelChosen,
   migrateDictationSettings,
   planDictationSettingsMigration,
 } from "./dictationSettingsMigration";
@@ -188,6 +189,47 @@ describe("dictation settings migration across starts", () => {
 
     expect(device.environment.selected).toBe("model-c");
     expect(device.select).toHaveBeenCalledOnce();
+  });
+
+  it("never replaces a model the person picks after the first read of the environment failed", async () => {
+    const device = computer(
+      settings({ voiceDictationEngine: "local", voiceCatalogModelId: "model-b" }),
+      "model-a",
+    );
+    const starting = async (): Promise<string | null> => {
+      throw new Error("The environment is starting.");
+    };
+    await migrateDictationSettings({
+      ...device.io,
+      localModels: { selected: starting, select: device.select },
+    });
+
+    device.environment.selected = "model-c";
+    markDictationModelChosen(device.io.storage);
+    await migrateDictationSettings(device.io);
+    await migrateDictationSettings(device.io);
+
+    expect(device.environment.selected).toBe("model-c");
+    expect(device.select).not.toHaveBeenCalled();
+  });
+
+  it("never selects over a model the person picks while the migration runs", async () => {
+    const device = computer(
+      settings({ voiceDictationEngine: "local", voiceCatalogModelId: "model-b" }),
+      "model-a",
+    );
+    const reading = Promise.withResolvers<string | null>();
+    const running = migrateDictationSettings({
+      ...device.io,
+      localModels: { selected: () => reading.promise, select: device.select },
+    });
+
+    markDictationModelChosen(device.io.storage);
+    reading.resolve("model-a");
+    await running;
+    await migrateDictationSettings(device.io);
+
+    expect(device.select).not.toHaveBeenCalled();
   });
 });
 

@@ -42,6 +42,7 @@ import {
 // SCIENT-FORK:START — ChatGPT and Accounts engines, and the first-use ChatGPT offer.
 import { isScientDictationDestination } from "../scient/voice/dictationDestination";
 import { requestDictationOffer } from "../scient/voice/DictationOffer";
+import { markDictationModelChosen } from "../scient/voice/dictationSettingsMigration";
 import {
   useScientDictationContext,
   useScientDictationSupported,
@@ -508,6 +509,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const downloadSetupModel = useStableCallback(async (chosenModelId?: string) => {
     const modelId = chosenModelId ?? setupModelId;
     if (!prepared || !modelId || setup.downloading) return;
+    // SCIENT-FORK:START — the model set up here is the person's choice, which the settings
+    // migration never overrides.
+    markDictationModelChosen();
+    // SCIENT-FORK:END
     const request = ++startRequestRef.current;
     setSetup((current) => ({ ...current, downloading: true, error: null }));
     try {
