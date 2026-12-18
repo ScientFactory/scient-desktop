@@ -55,6 +55,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import { ThreadViewers } from "./ThreadViewers.ts";
 import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
+import { shouldPrepareBackgroundCompaction } from "./BackgroundCompaction.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -62,6 +63,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import { hasMessageMediaMarkup, readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+// SCIENT-FORK: the chat keeps its own copy of the images it shows from files.
+import { ChatImageKeeper, makeChatImageCapture } from "./scient-provider/ChatImageKeeper.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -914,6 +917,7 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
+    const chatImageKeeper = yield* ChatImageKeeper; // SCIENT-FORK
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
     const readMediaSizes = (markdown: string, workspaceRoot: string) =>
       readMessageMediaSizes(markdown, workspaceRoot).pipe(
@@ -1620,6 +1624,8 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const usage = makeTurnUsageCheckpoints();
+        // The turn and threshold whose background compaction trigger was last stored at once.
+        let compactionTrigger: string | undefined;
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
@@ -2116,6 +2122,20 @@ export const layer: Layer.Layer<
           }
           return event;
         });
+        // SCIENT-FORK:START — copied while the files are still what the agent saw. The stream runs
+        // ahead of the router, so this follows its own routing and never copies another run's image.
+        let imageRouting = yield* Ref.get(eventRouting);
+        const withChatImages = makeChatImageCapture(
+          chatImageKeeper,
+          input.checkpointScope.cwd,
+          (event) => {
+            if (event.type === "internal.text_snapshot") return false;
+            const [accepted, next] = routeProviderEvent(event, routeIdentity, imageRouting);
+            imageRouting = next;
+            return accepted && !targetsUnavailableChild(event, unavailableChildThreads);
+          },
+        );
+        // SCIENT-FORK:END
         // SCIENT-FORK:START — a running fork reads this live root's streamed text.
         const runningForkText = makeRunningForkTextSnapshots({
           owner: textSnapshotOwner,
@@ -2351,6 +2371,7 @@ export const layer: Layer.Layer<
             // Image reads happen here, before an event can join the shared provider commit.
             (snapshotSubscription?.snapshotEvents ?? eventSubscription.events).pipe(
               Stream.mapEffect(withMessageMediaSizes),
+              Stream.mapEffect(withChatImages), // SCIENT-FORK
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
@@ -2443,12 +2464,32 @@ export const layer: Layer.Layer<
                   yield* Ref.set(observedRootProviderTurn, event.providerTurn);
                   // BackgroundCompactionService starts from committed running-turn usage. A held
                   // threshold crossing could otherwise go unseen until the turn has ended.
+                  const tokenUsage = event.providerTurn.tokenUsage;
+                  let crossesCompactionTrigger = false;
+                  if (
+                    input.session.prepareCompaction !== undefined &&
+                    event.providerTurn.status === "running" &&
+                    tokenUsage !== undefined &&
+                    (yield* backgroundCompactionEnabled)
+                  ) {
+                    const nativeThreadId = (yield* Ref.get(latestProviderThread)).nativeThreadRef
+                      ?.nativeId;
+                    const threshold =
+                      tokenUsage.autoCompactThreshold ??
+                      (nativeThreadId == null
+                        ? undefined
+                        : yield* (
+                            input.session.compactionThreshold?.(nativeThreadId) ?? Effect.undefined
+                          ));
+                    const trigger = shouldPrepareBackgroundCompaction(tokenUsage, threshold)
+                      ? `${event.providerTurn.id}:${threshold}`
+                      : undefined;
+                    crossesCompactionTrigger =
+                      trigger !== undefined && trigger !== compactionTrigger;
+                    compactionTrigger = trigger;
+                  }
                   const immediate =
-                    viewers.isViewed(input.run.threadId) ||
-                    (input.session.prepareCompaction !== undefined &&
-                      event.providerTurn.status === "running" &&
-                      event.providerTurn.tokenUsage !== undefined &&
-                      (yield* backgroundCompactionEnabled));
+                    viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
                   const { flush, hold } = usage.offer(event, now, immediate);
                   if (flush) yield* flushUsage(flush);
                   if (hold) return yield* scheduleIdleFlush;

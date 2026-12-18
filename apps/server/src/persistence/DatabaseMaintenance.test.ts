@@ -15,6 +15,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 import * as Sqlite from "./Sqlite.ts";
+// SCIENT-FORK:START — the search rebuild marker lives in a Scient module.
+import { searchRebuildMarker } from "./ScientSearchRebuildRecovery.ts";
+// SCIENT-FORK:END
 
 it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
   "DatabaseMaintenance",
@@ -181,7 +184,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.equal(yield* autoVacuum, 2);
         // SCIENT-FORK:START — the search rebuild marker lasts only until the repair finishes.
         assert.isFalse(
-          yield* fs.exists(DatabaseMaintenance.searchRebuildMarker(path, dbPath)),
+          yield* fs.exists(searchRebuildMarker(path, dbPath)),
           "a finished repair leaves no search rebuild pending",
         );
         // SCIENT-FORK:END
@@ -207,6 +210,10 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          // Offline repair does not migrate, so it must work on a database from before 168.
+          yield* sql`DROP INDEX orchestration_v2_projection_threads_live_run_fork_idx`;
+          yield* sql`DROP INDEX orchestration_v2_projection_threads_project_settled_idx`;
+          yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 168`;
           yield* sql`PRAGMA auto_vacuum = NONE`;
           yield* sql`VACUUM`;
           yield* sql`CREATE TABLE retained_data (value TEXT)`;

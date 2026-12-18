@@ -320,6 +320,11 @@ export function hasInstallableCompatibilityRemedy(provider: ServerProvider | und
   );
 }
 
+/** The selected Scient-managed runtime itself reports that it needs repair, whatever its provider says. */
+export function isSelectedManagedRuntimeUnhealthy(runtime: ProviderRuntimeSummary): boolean {
+  return runtime.source === "scient_managed" && runtime.healthy === false;
+}
+
 /** Provider execution errors can diagnose its runtime; Cursor SDK errors cannot diagnose its CLI. */
 export function needsManagedRuntimeRecovery(provider: ServerProvider | undefined): boolean {
   const runtime = provider?.connection?.runtime;

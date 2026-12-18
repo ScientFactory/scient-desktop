@@ -13,17 +13,17 @@ describe("thread details items", () => {
   it.each([
     {
       legacy: true,
-      items: { context: false, repositories: false },
+      items: { context: false },
       usageLimits: true,
       context: false,
-      gitActions: true,
+      repositories: true,
     },
     {
       legacy: false,
       items: { context: true, retired: false, gitActions: false },
       usageLimits: true,
       context: true,
-      gitActions: false,
+      repositories: false,
     },
   ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
@@ -33,12 +33,14 @@ describe("thread details items", () => {
     expect(visibility.usageLimits).toBe(row.usageLimits);
     expect(visibility.context).toBe(row.context);
     expect(visibility.servers).toBe(true);
-    expect(visibility.gitActions).toBe(row.gitActions);
-    expect(visibility.repositories).toBe(false);
+    expect(visibility.gitActions).toBe(false);
+    expect(visibility.branch).toBe(true);
+    expect(visibility.changes).toBe(true);
+    expect(visibility.repositories).toBe(row.repositories);
   });
   // SCIENT-FORK:END
 
-  it.each([{}, { gitActions: false }])(
+  it.each([{}, { gitActions: false }, { gitActions: true, repositories: false }])(
     "keeps Repositories where it was when Git actions changes: %o",
     (items) => {
       const settings = { threadDetailsItems: items, threadDetailsUsageEnabled: false };

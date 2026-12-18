@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Ark's setup writes its program through a promise; kernel paths are host paths.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { ExecutionProcessPort } from "@scientfactory/execution";
@@ -6,7 +10,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Stream from "effect/Stream";
 
+import { ARK_VERSION, arkProgram } from "./ArkKernel.ts";
 import { JULIA_KERNEL_LANGUAGE } from "./JuliaComputeRuntime.ts";
 import {
   makeKernelRuntimeBinding,
@@ -104,6 +110,145 @@ describe("kernel language inventory", () => {
           null,
         ],
       ]);
+    }),
+  );
+});
+
+describe("trusting a private kernel only while its files are there", () => {
+  const reinstallsOnlyWithoutPayload = (input: {
+    readonly executable: string;
+    readonly probe: string;
+    readonly language: (installed: () => void) => KernelLanguage;
+    /** The setup process, for a language whose setup runs one. */
+    readonly setup?: (
+      fileSystem: FileSystem.FileSystem,
+      environment: Readonly<Record<string, string>>,
+    ) => Effect.Effect<string>;
+    /** Each is removed alone, with the marker kept. */
+    readonly payload: (privateDirectory: string) => ReadonlyArray<string>;
+    readonly launchesFrom: (argv: ReadonlyArray<string>, privateDirectory: string) => boolean;
+  }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const computeDir = yield* fileSystem.makeTempDirectoryScoped();
+      let installs = 0;
+      const output = (text: string) => ({
+        output: Stream.make({ stream: "stdout" as const, text }),
+        exitCode: Effect.succeed(0),
+        cancel: Effect.void,
+      });
+      const binding = yield* makeKernelRuntimeBinding(
+        input.language(() => (installs += 1)),
+        {
+          host: {
+            bridgePath: "/bridge.py",
+            mayHost: () => Effect.succeed(true),
+            transport: () => ({ open: () => Effect.die("unused") }),
+            executable: () => Effect.succeed("/managed/python"),
+          },
+          computeDir,
+          processes: {
+            start: (request) =>
+              Effect.gen(function* () {
+                if (request.args.some((arg) => arg.includes("scient-probe")))
+                  return output(`scient-probe\t${input.probe}\n`);
+                if (input.setup === undefined) return yield* Effect.die("no setup process");
+                installs += 1;
+                return output(yield* input.setup(fileSystem, request.environment));
+              }),
+          },
+          configuredExecutable: () => Effect.succeed(null),
+        },
+      );
+      const [profile] = yield* binding.adapter.discover({
+        projectRoot: null,
+        configuredExecutable: null,
+      });
+      expect(profile?.executable).toBe(input.executable);
+      const prepare = Effect.forEach(
+        [0, 1],
+        () =>
+          binding.adapter.prepareLaunch({ profile: profile!, cwd: computeDir, environment: {} }),
+        { concurrency: "unbounded" },
+      );
+
+      const plans = yield* prepare;
+      expect(installs).toBe(1);
+      const kernels = NodePath.join(computeDir, "kernels", profile!.languageId);
+      const directory = NodePath.join(kernels, (yield* fileSystem.readDirectory(kernels)).join());
+      for (const plan of plans) expect(input.launchesFrom(plan.kernel!.argv, directory)).toBe(true);
+
+      yield* fileSystem.writeFileString(`${directory}/kept`, "intact");
+      yield* prepare;
+      expect(installs).toBe(1);
+      expect(yield* fileSystem.readFileString(`${directory}/kept`)).toBe("intact");
+
+      for (const [index, file] of input.payload(directory).entries()) {
+        yield* fileSystem.writeFileString(`${directory}/kept`, "intact");
+        yield* fileSystem.remove(file);
+        expect(yield* fileSystem.exists(`${directory}/scient-kernel.json`)).toBe(true);
+        yield* prepare;
+        expect(installs, file).toBe(index + 2);
+        expect(yield* fileSystem.exists(file)).toBe(true);
+        expect(yield* fileSystem.exists(`${directory}/kept`)).toBe(false);
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(
+        RuntimeDiscoveryHostReference,
+        fakeDiscoveryHost({ files: [input.executable] }),
+      ),
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, { PATH: "/usr/bin", HOME: "/home/ada" }),
+      Effect.provide(NodeServices.layer),
+    );
+
+  it.live("adds Ark again when its program is gone", () =>
+    reinstallsOnlyWithoutPayload({
+      executable: "/usr/bin/R",
+      probe: "4.4.1\taarch64\t/usr/lib/R\t",
+      language: (installed) => ({
+        ...R_KERNEL_LANGUAGE,
+        setup: {
+          version: ARK_VERSION,
+          add: async ({ directory, platform }) => {
+            installed();
+            await NodeFSP.mkdir(`${directory}/ark`, { recursive: true });
+            await NodeFSP.writeFile(arkProgram(directory, platform), "ark");
+          },
+        },
+      }),
+      payload: (directory) => [arkProgram(directory, "linux")],
+      launchesFrom: (argv, directory) => argv[0] === arkProgram(directory, "linux"),
+    }),
+  );
+
+  it.live("adds IJulia again when its source or manifest is gone", () =>
+    reinstallsOnlyWithoutPayload({
+      executable: "/usr/bin/julia",
+      probe: "1.11.2\taarch64\t/usr/bin\t",
+      language: () => JULIA_KERNEL_LANGUAGE,
+      setup: (fileSystem, environment) =>
+        Effect.gen(function* () {
+          const source = `${environment.JULIA_DEPOT_PATH}/packages/IJulia/Vbe1m/src`;
+          yield* fileSystem.makeDirectory(source, { recursive: true });
+          yield* fileSystem.writeFileString(`${source}/IJulia.jl`, "module IJulia end");
+          yield* fileSystem.makeDirectory(environment.JULIA_PROJECT!, { recursive: true });
+          yield* fileSystem.writeFileString(
+            `${environment.JULIA_PROJECT}/Project.toml`,
+            '[deps]\nIJulia = "7073ff75-c697-5162-941a-fcdaad2a7d2a"\n',
+          );
+          yield* fileSystem.writeFileString(
+            `${environment.JULIA_PROJECT}/Manifest.toml`,
+            '[[deps.IJulia]]\ngit-tree-sha1 = "ad1fd5c4c4e8b11d5b4e1d5c4c4e8b11d5b4e1d5"\n',
+          );
+          return "\n1.26.0\n";
+        }).pipe(Effect.orDie),
+      payload: (directory) => [
+        NodePath.join(directory, "depot", "packages", "IJulia", "Vbe1m", "src", "IJulia.jl"),
+        NodePath.join(directory, "environment", "Manifest.toml"),
+      ],
+      launchesFrom: (argv, directory) => argv.includes(NodePath.join(directory, "environment")),
     }),
   );
 });

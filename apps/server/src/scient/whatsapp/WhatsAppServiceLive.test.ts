@@ -886,6 +886,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
         "doctor.stdout": LINKED_DOCTOR,
         "sync.stderr": event("connected", {}, 1_000),
         "sync.hold": "",
+        "changes.stdout": JSON.stringify({
+          success: true,
+          data: { store_id: "s1", changes: [], has_more: false, next_checkpoint: "CP7" },
+          error: null,
+        }),
         "show.stdout": JSON.stringify({
           success: true,
           data: {
@@ -925,6 +930,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           const delegate = yield* serveDelegate(delegateOf(fake), (request) => {
             const body = request as { kind: string; to: string; file?: string; message?: string };
             if (body.message === "lost words") return undefined;
+            if (body.message === "empty id") return { ok: true, id: "  ", to: body.to };
+            if (body.message === "ambiguous")
+              return { ok: false, error: "not connected, message may still have gone through" };
+            if (body.message === "not sent") return { ok: false, error: "request was not sent" };
             if (body.kind === "file" && body.file) {
               staged.push({ path: body.file, content: NodeFS.readFileSync(body.file, "utf8") });
               return { ok: true, id: "F1", to: body.to };
@@ -932,8 +941,33 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             return { ok: true, id: "R1", to: body.to };
           });
 
-          expect(yield* talk.sendChat(DM, "Scient · the answer", "OWN0")).toBe("R1");
-          expect(yield* talk.sendFile(DM, source, "Scient · the report", "OWN0")).toBe("F1");
+          let starts = 0;
+          const guard = {
+            storeId: "s1",
+            self: OWN_CHAT,
+            start: Effect.sync(() => {
+              starts++;
+            }),
+          };
+          const original = {
+            ...guard,
+            sha256: "336276927fc27d28c262f08eae5511abe9336bfb08fdeca8c7845c8a69d2e5e7",
+          };
+          yield* Effect.flip(talk.sendChat(DM, "wrong owner", "OWN0", { ...guard, self: DM }));
+          yield* Effect.flip(
+            talk.sendFile(DM, source, "wrong store", "OWN0", { ...original, storeId: "s2" }),
+          );
+          NodeFS.writeFileSync(source, "%PDF-1.7 replaced");
+          yield* Effect.flip(talk.sendFile(DM, source, "changed file", "OWN0", original));
+          expect(starts).toBe(0);
+          expect(delegate.requests).toEqual([]);
+          expect(NodeFS.readdirSync(outbox)).toEqual([]);
+          NodeFS.writeFileSync(source, "%PDF-1.7 report");
+          expect(yield* talk.sendChat(DM, "Scient · the answer", "OWN0", guard)).toBe("R1");
+          expect(yield* talk.sendFile(DM, source, "Scient · the report", "OWN0", original)).toBe(
+            "F1",
+          );
+          expect(starts).toBe(2);
           expect(delegate.requests[0]).toMatchObject({ kind: "text", to: DM, reply_to: "OWN0" });
           expect(delegate.requests[0]).not.toHaveProperty("allow_self");
           expect(delegate.requests[1]).toMatchObject({
@@ -953,6 +987,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             expect(yield* toolError(talk.sendFile(DM, bad, ""))).toBe("invalid-input");
           }
           expect(delegate.requests).toHaveLength(2);
+
+          expect(yield* toolError(talk.sendChat(DM, "empty id", "OWN0", guard))).toBe(
+            "send-uncertain",
+          );
+          expect(yield* toolError(talk.sendChat(DM, "ambiguous", "OWN0", guard))).toBe(
+            "send-uncertain",
+          );
+          expect(yield* toolError(talk.sendChat(DM, "not sent", "OWN0", guard))).toBe(
+            "not-connected",
+          );
 
           // An unprefixed owner message counts until an unconfirmed send leaves the same text.
           expect(yield* talk.message(DM, "OWN1", true, true)).toMatchObject({ text: "lost words" });

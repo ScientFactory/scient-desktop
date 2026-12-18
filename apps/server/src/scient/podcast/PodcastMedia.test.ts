@@ -8,9 +8,26 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { pcm24kHzWav } from "../../speech/pcm24kHzWav.ts";
 import { MediaToolUnavailable, runMediaTool } from "../../transcription/subtitleMedia.ts";
+import { MediaTools, MediaToolsError, type MediaToolPaths } from "../media/MediaTools.ts";
 import { PodcastMedia, layer, make } from "./PodcastMedia.ts";
 
 type MediaRunner = Parameters<typeof make>[0];
+
+const hostTools: MediaToolPaths = {
+  ffmpeg: process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg",
+  ffprobe: "ffprobe",
+  source: "system",
+};
+/** The host's FFmpeg, as CI and developer machines have it. */
+const hostMediaTools = Layer.succeed(
+  MediaTools,
+  MediaTools.of({
+    installable: false,
+    current: Effect.succeedSome(hostTools),
+    ensure: Effect.succeed(hostTools),
+  }),
+);
+const testServices = Layer.mergeAll(NodeServices.layer, hostMediaTools);
 
 /** Quiet lead-in and tail around a tone, so trimming has something to cut. */
 function narratedPcm() {
@@ -25,7 +42,7 @@ it.live("encodes the server's PCM narration into a decodable MP3", () =>
     const media = yield* PodcastMedia;
     const audio = yield* media.encode((consume) => consume(pcm24kHzWav(narratedPcm())));
     expect(audio.length).toBeGreaterThan(100);
-  }).pipe(Effect.provide(layer.pipe(Layer.provide(NodeServices.layer)))),
+  }).pipe(Effect.provide(layer.pipe(Layer.provide(testServices)))),
 );
 
 it.live("stages a server WAV without decoding it, as FFmpeg would decode it", () =>
@@ -61,7 +78,7 @@ it.live("stages a server WAV without decoding it, as FFmpeg would decode it", ()
     expect(direct.staged?.length).toBeGreaterThan(0);
     expect(direct.staged?.length).toBeLessThan(48_000);
     expect(direct.staged?.equals(decoded.staged!)).toBe(true);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(testServices)),
 );
 
 it.effect("stops an FFmpeg run that outlasts its deadline", () =>
@@ -91,7 +108,7 @@ it.effect("stops an FFmpeg run that outlasts its deadline", () =>
       "FFmpeg took too long to encode the podcast MP3 and was stopped. Check the server's load and try again.",
     );
     expect(killedWith).toBe("SIGKILL");
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(testServices)),
 );
 
 it.effect("reports a missing FFmpeg before narrating anything", () =>
@@ -107,5 +124,36 @@ it.effect("reports a missing FFmpeg before narrating anything", () =>
       "FFmpeg is unavailable on the project environment. Install or configure it to generate podcast audio.",
     );
     expect(narrated).toBe(false);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(testServices)),
+);
+
+it.effect("reports audio tools Scient could not install before narrating anything", () =>
+  Effect.gen(function* () {
+    let narrated = false;
+    const media = yield* make(runMediaTool);
+    const error = yield* media
+      .encode(() => Effect.sync(() => void (narrated = true)))
+      .pipe(Effect.flip);
+    expect(error.detail).toBe("Scient could not download its audio tools.");
+    expect(narrated).toBe(false);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        Layer.succeed(
+          MediaTools,
+          MediaTools.of({
+            installable: true,
+            current: Effect.succeedNone,
+            ensure: Effect.fail(
+              new MediaToolsError({
+                reason: "install-failed",
+                message: "Scient could not download its audio tools.",
+              }),
+            ),
+          }),
+        ),
+      ),
+    ),
+  ),
 );

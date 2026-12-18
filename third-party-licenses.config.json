@@ -1155,6 +1155,40 @@
     {
       "bundles": ["server"],
       "includeInBundles": ["web"],
+      "license": "LGPL-2.1-or-later",
+      "name": "FFmpeg",
+      "sourceUrl": "https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.gz",
+      "version": "9.0.3",
+      "generatedNotices": [
+        {
+          "licenseId": "LGPL-2.1-or-later",
+          "copyrights": ["Copyright (c) 2000-2026 the FFmpeg developers"],
+          "preamble": [
+            "FFmpeg\n\nWhen the computer running Scient has no FFmpeg, Scient downloads its own audio-only FFmpeg and FFprobe 9.0.3 for transcription, podcasts and voice notes; Scient does not bundle them. They are built by scripts/stage-media-tools.ts in https://github.com/ScientFactory/scient-desktop from the unmodified FFmpeg 9.0.3 source with only LGPL components enabled, linked statically with LAME 3.100. Each download carries the exact configure line, the source addresses and these licenses."
+          ]
+        }
+      ]
+    },
+    {
+      "bundles": ["server"],
+      "includeInBundles": ["web"],
+      "license": "LGPL-2.0-or-later",
+      "name": "LAME",
+      "sourceUrl": "https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz",
+      "version": "3.100",
+      "generatedNotices": [
+        {
+          "licenseId": "LGPL-2.0-or-later",
+          "copyrights": ["Copyright (c) 1999-2017 the LAME developers"],
+          "preamble": [
+            "LAME\n\nThe LAME 3.100 MP3 encoder library is linked statically, unmodified, into the FFmpeg Scient downloads when the computer has none. Project: https://lame.sourceforge.io/."
+          ]
+        }
+      ]
+    },
+    {
+      "bundles": ["server"],
+      "includeInBundles": ["web"],
       "license": "MIT",
       "name": "wacli",
       "sourceUrl": "https://github.com/openclaw/wacli/archive/refs/tags/v0.26.1.tar.gz",

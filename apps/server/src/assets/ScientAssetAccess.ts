@@ -24,6 +24,7 @@ import type { ResolvedComputeOutputResource } from "../scient/compute/LocalCompu
 import type { ResolvedGeneratedDocumentRevision } from "../scient/documentArtifacts/GeneratedDocumentStore.ts";
 import { decodeRelativePath, type ResolvedAsset } from "./AssetAccess.ts";
 import { optionOnNotFound } from "../project/ProjectFaviconResolver.ts";
+import { readChatImage } from "./ChatImages.ts";
 import { ScientAssetClaimsSchemas, type ScientAssetClaims } from "./ScientAssetClaims.ts";
 
 /**
@@ -390,6 +391,20 @@ export const resolveScientAsset = Effect.fnUntraced(function* (
     return documentFile
       ? ({ kind: "file", path: documentFile, cacheControl: "no-store" } satisfies ResolvedAsset)
       : null;
+  }
+
+  if (claims.kind === "chat-image") {
+    if (decodeRelativePath(relativePath) !== claims.fileName) return null;
+    const image = yield* readChatImage(claims.chatImageId);
+    return image === null
+      ? null
+      : ({
+          kind: "file",
+          path: image.path,
+          mimeType: claims.download ? "application/octet-stream" : image.mimeType,
+          fileName: claims.fileName,
+          ...(claims.download ? { download: true } : {}),
+        } satisfies ResolvedAsset);
   }
   return null;
 });

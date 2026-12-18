@@ -1,3 +1,5 @@
+import { invitationText } from "./signInMessage.ts";
+import { readMessages } from "./wacliJson.ts";
 import { describe, expect, it } from "@effect/vitest";
 import { WhatsAppToolError } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -851,3 +853,29 @@ describe("authorized chats", () => {
     }),
   );
 });
+
+it.effect(
+  "keeps a direct approval quote only on the owner path and ignores uncertain agent sends",
+  () =>
+    Effect.gen(function* () {
+      const Text = "/approve 12345678";
+      const approval = row({ Text, quoted_msg_id: "S2" });
+      const messages = { [OWN + "/M1"]: approval };
+      const { talk } = yield* transportFor({ messages });
+      expect(yield* talk.message(OWN, "M1", false, true)).toMatchObject({
+        text: Text,
+        quotedId: "S2",
+      });
+      const uncertain = yield* transportFor({ messages, unconfirmed: [Text] });
+      expect(yield* uncertain.talk.message(OWN, "M1", false, true)).toBeUndefined();
+      const agent = readMessages({
+        messages: [
+          approval,
+          row({ Text: "", DisplayText: Text }),
+          row({ Text: "✦ *Scient*\n" + invitationText + "\nhttps://example.invalid/finish#token" }),
+          row({ Text: "normal" }),
+        ],
+      });
+      expect(agent.map((m) => m.text)).toEqual(["normal"]);
+    }),
+);

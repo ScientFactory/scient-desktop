@@ -15,10 +15,11 @@ vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources
 import { Schema } from "@tiptap/pm/model";
 import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { createVisualTypingJournal } from "./visualTypingJournal";
-import { parseTypingDraft } from "./visualTyping";
+import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { checkpointVisualDraft, clearVisualDraft, flushVisualDraft } from "./visualDrafts";
+import "../../index.css";
 import "./scient-latex.css";
 
 const KEY = "browser-recovery-locks";
@@ -35,8 +36,8 @@ Alpha \todo{check this} beta.`);
 let latest = SOURCE;
 let changeOutside: (source: string) => void = () => {};
 
-function Harness() {
-  const [source, setSource] = useState(SOURCE);
+function Harness({ opens = SOURCE }: { opens?: string }) {
+  const [source, setSource] = useState(opens);
   useEffect(() => {
     changeOutside = setSource;
   });
@@ -150,6 +151,9 @@ async function expectJournalOffered(container: HTMLElement) {
   expect(copy).toBe("Keep me\n\nbold and italic");
   await page.getByRole("button", { name: "Hide", exact: true }).click();
   expect(tiptap(container)).toBe("false");
+  // The notice takes a line of its own; the page, zoom and search controls keep theirs.
+  const footer = container.querySelector(".scient-latex-reader-footer")!;
+  expect(footer.querySelector(".scient-document-controls")!.clientWidth).toBe(footer.clientWidth);
 }
 
 it("keeps a retained journal offered when the file changes while storage stays full", async () => {
@@ -240,8 +244,8 @@ it("keeps the paused editor in place through a failed Retry, then imports the ex
 it("acts on a retained journal once, however often its actions are pressed", async () => {
   await using stack = new AsyncDisposableStack();
   const { container } = await openRetained(stack);
-  const replace = vi.spyOn(indexedDbDocumentInputs, "replace");
-  const read = vi.spyOn(indexedDbDocumentInputs, "read");
+  using replace = vi.spyOn(indexedDbDocumentInputs, "replace");
+  using read = vi.spyOn(indexedDbDocumentInputs, "read");
   const row = container.querySelector(".scient-latex-visual-recovery")!;
   const button = (name: string) =>
     [...row.querySelectorAll<HTMLButtonElement>("button[data-wide]")].find(
@@ -256,4 +260,60 @@ it("acts on a retained journal once, however often its actions are pressed", asy
   expect(read).toHaveBeenCalledTimes(1);
   expect(await indexedDbDocumentInputs.read(JOURNAL)).toBeUndefined();
   expect(latest).toBe(SOURCE);
+});
+
+/** Types into a document and closes it once the typing is stored, before its source is published. */
+async function closeWhileTyping(stack: AsyncDisposableStack, beforeAccepted: Promise<void>) {
+  localStorage.clear();
+  clearVisualDraft(KEY);
+  stack.defer(() => {
+    clearVisualDraft(KEY);
+    localStorage.clear();
+  });
+  mocks.readScientSources.mockReset().mockResolvedValue({
+    projectState: "initialized",
+    issues: [],
+    recordDiagnostics: [],
+    activeOperation: null,
+    records: [],
+  });
+  await page.viewport(1200, 900);
+  const { replace } = indexedDbDocumentInputs;
+  const stored = Promise.withResolvers<void>();
+  stack
+    .adopt(vi.spyOn(indexedDbDocumentInputs, "replace"), (spy) => spy.mockRestore())
+    .mockImplementation(async (...update) => {
+      const typing = update[2]?.checkpoint.pending === true;
+      if (!typing) await beforeAccepted;
+      const accepted = await replace(...update);
+      if (typing) stored.resolve();
+      return accepted;
+    });
+  await using open = await _fixtureRender(<Harness opens={document_("Alpha.")} />, {
+    router: false,
+  });
+  await expect.poll(() => tiptap(open.container)).toBe("true");
+  const { view } = readMountedLatexVisualTestEditor(open.container)!;
+  view.dispatch(view.state.tr.insertText(" Typed", 1 + "Alpha.".length));
+  await stored.promise;
+}
+
+it("has no unsaved work when a document closed while typing is reopened at once", async () => {
+  await using stack = new AsyncDisposableStack();
+  // Storage is slow: closing has published the typing, but its record still says pending.
+  const reopened = Promise.withResolvers<void>();
+  stack.defer(() => reopened.resolve());
+  await closeWhileTyping(stack, reopened.promise);
+  expect(latest).toBe(document_("Alpha. Typed"));
+  await using again = await _fixtureRender(<Harness opens={latest} />, { router: false });
+  reopened.resolve();
+  await expect.poll(() => tiptap(again.container)).toBe("true");
+  expect(message(again.container)).toBeUndefined();
+  expect(typingDraftIdentity(KEY)).toBeNull();
+});
+
+it("leaves no record of published typing when a document closes", async () => {
+  await using stack = new AsyncDisposableStack();
+  await closeWhileTyping(stack, Promise.resolve());
+  await expect.poll(() => indexedDbDocumentInputs.read(JOURNAL)).toBeUndefined();
 });

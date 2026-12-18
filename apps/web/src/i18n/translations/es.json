@@ -3083,7 +3083,6 @@
   "fa8574804caba656": ["Durmiendo en ", ["step"]],
   "2f83677044ff3a39": ["En cola para ", ["pool"]],
   "9857884318f5d36c": ["Ejecuta ", ["run"]],
-  "b587ba15d20394a8": [["count"], " ejecuciones en curso"],
   "6826ad7049c1da32": "Esperando",
   "3f4c4394275ba960": ["Esperando a ", ["step"]],
   "96e261ec462ae465": "Finalizada",
@@ -4510,7 +4509,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " y ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " y ", ["last"]],
   "645318050ff9cf71": "Razonamiento",
   "fa44b4c161a9e427": ["Razonamiento (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -10323,7 +10321,6 @@
   "d3287679a6193a80": "En ejecución",
   "2188eee8f81b0f51": "Abrir subagente",
   "b90e87f4b7125237": "Detalles",
-  "16dc67f5429d8bae": "Trabajo en segundo plano",
   "cd4d7b3556bc9fdf": "La imagen pegada aún no ha terminado de copiarse. Vuelve a pegarla en un momento.",
   "3a630343c380cc91": "La salida de la terminal no se puede añadir a la respuesta de una pregunta.",
   "f18898795b277134": "Responde o descarta primero la pregunta y luego añádelo al chat.",
@@ -11602,7 +11599,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos.",
   "74e11fa4858279e7": "Memoria",
   "1c528b5b00db717f": [["available"], " disponibles"],
   "2a38ecc77815d9a8": "Los agentes esperan una y otra vez mientras el sistema libera memoria.",
@@ -23226,8 +23222,6 @@
     ["free"],
     " donde Scient guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites."
   ],
-  "79c1175191d93fb9": "El trabajo espera una CPU libre la mayor parte del tiempo, así que los agentes y las compilaciones van lentos.",
-  "a6932d527b6e3772": "El trabajo espera la mayor parte del tiempo a lecturas y escrituras del disco, así que los agentes van lentos.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -25213,7 +25207,7 @@
   ],
   "9e231b8d68a3cff0": "Compartir con scripts",
   "b55942168e110942": "Sitios con sesión iniciada",
-  "9b20df3e21a3d401": "Cambiar nombre",
+  "9b20df3e21a3d401": "Renombrar",
   "d20460f202da27bc": "Asociar a un perfil del navegador…",
   "1759526f697b46a0": "Usar para las pestañas nuevas",
   "39f23534a7c915cb": "Olvidar la ventana de inicio de sesión",
@@ -38473,5 +38467,117 @@
   "812f23673557afe5": "Mensajes está disponible. Mail no está disponible.",
   "f70123dc4b82b992": "Mensajes y Mail están disponibles.",
   "7ccf080abfc30b6e": "Esta cuenta ha cambiado. Revisa los datos y empieza de nuevo.",
-  "df00198d80f83e72": "Mensajes y Mail"
+  "df00198d80f83e72": "Mensajes y Mail",
+  "4c15793178058d30": "Dejar de ver",
+  "6a4c8edee7d78217": "Terminar de iniciar sesión",
+  "d2fa2f0c9ab1c50a": "Abre el enlace más reciente en un dispositivo conectado a Scient o termina de iniciar sesión en tu computadora.",
+  "483cc5de4d44cc20": "Dejaste de ver la página",
+  "f7e23bc0879f96e3": "Vuelve a Scient para comprobar si se completó el inicio de sesión.",
+  "ede0f827b6cc61df": "Revisar el inicio de sesión",
+  "847915ca5e0fb1cd": "Este inicio de sesión está abierto en otro dispositivo.",
+  "f52bb46e02addf2f": "Abre la página solo si reconoces esta solicitud.",
+  "bae9800e7c001b03": "Sitio",
+  "45c4f7021deb9af4": "Computadora",
+  "32ef652de613dbd4": "Perfil del navegador",
+  "1008240682a35e1a": "Inicio de sesión no disponible",
+  "5c759a3be3dd77e7": "Para revisar el inicio de sesión, elige la computadora en la que se está ejecutando tu tarea.",
+  "e39a57514be028e9": "Revisar",
+  "c388d952a3779de7": "La sesión terminó",
+  "c38f1721f6418ae4": "Iniciar sesión en otro dispositivo…",
+  "f6108edf33ab9122": "Finalizar",
+  "7d69b969d91f1b36": "Aprobar este navegador",
+  "928372b3cc382cc4": "En WhatsApp, abre el chat contigo mismo y responde directamente a la invitación original con este comando. También puedes aprobar el código en el equipo que solicitó el inicio de sesión.",
+  "68cd87242be1f694": "Introduce este código en Scient en el equipo que solicitó el inicio de sesión.",
+  "ad147bfeb488d5ae": "Continúa solo si reconoces el sitio y confías en este equipo.",
+  "a5c2ab36ac8eff7c": [
+    "Se abrirá un perfil de navegador independiente. Tras iniciar sesión, elige «Finalizar» para que Scient guarde la sesión en ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " y puedas usarla más adelante. Elige «Cancelar» para descartarla."
+  ],
+  "ab0f86e52fd069b2": [
+    "Controlarás una página de inicio de sesión en ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Una vez que inicies sesión, ese equipo podrá seguir usando la cuenta."
+  ],
+  "0f27a4d9030ed030": "Aceptar y abrir la página de inicio de sesión",
+  "3492cd61a30a33b8": "Usar un navegador ya conectado",
+  "d6478c7d90e612f5": "Guardando el inicio de sesión…",
+  "85461c663bca90ac": "Inicio de sesión guardado",
+  "e9ee62b00579ccb3": "Puedes cerrar esta página.",
+  "841ee07a95f8093e": "Comprueba en el equipo que solicitó el inicio de sesión si se guardó la sesión.",
+  "72f35100c448e539": "Vuelve a Scient para comprobar el inicio de sesión o solicitar otro enlace.",
+  "c25008707a4c6648": "No se pudo copiar el enlace. Vuelve a intentarlo.",
+  "628059e1af8f0249": "Los enlaces necesitan Scient Connect. Actívalo en Ajustes > Compartir y acceso.",
+  "b3c2cae74bdc264a": "No se puede compartir este inicio de sesión. Aún puedes iniciar sesión aquí.",
+  "050e12fa468d957a": "No se pudo aprobar este dispositivo. Comprueba el código y vuelve a intentarlo.",
+  "b2d835b9676e397b": "No se pudo revocar el enlace. Vuelve a intentarlo.",
+  "6bc16c2986fda4d3": "Enlace copiado",
+  "e6c7505319e32ebe": "Código de 8 dígitos",
+  "93726cd06509b60e": "Esta invitación ya no está activa.",
+  "bec689afb0f49655": "No se puede crear un enlace para este sitio. Comprueba la dirección y vuelve a intentarlo.",
+  "f05f14a794706c73": "Inicio de sesión guardado. No se pudo añadir el perfil a esta lista.",
+  "44974ecbe3b56e6f": "Esperando a que se inicie sesión en otro dispositivo",
+  "b01076ecee918e51": "Crear y copiar enlace",
+  "7d638334c27799c2": "Iniciar sesión en otro dispositivo",
+  "56d4f1ca78b1e193": "Comparte este enlace solo con alguien de confianza. Esa persona podrá ver y controlar esta pestaña de inicio de sesión. La sesión se queda en este equipo.",
+  "7fdfe741d4e02868": "Dispositivo aprobado. Revoca el enlace para retirar el acceso.",
+  "e1033c7b9d5b4d29": "Aprueba el dispositivo solo si lo reconoces. Introduce el código que aparece en él.",
+  "1e749700a79cbdcb": "Revocar enlace",
+  "8698b6b4274fd606": "Aprobar dispositivo",
+  "3ec6caeb4ff5b83c": "Comparte el enlace en privado. Si la persona que lo recibe elige «Finalizar», podrás usar su sesión en un perfil de navegador nuevo en este equipo. El acceso de los agentes está desactivado de forma predeterminada.",
+  "df5832874b1f91e7": "No se pudo añadir el perfil guardado. Comprueba que quede espacio en tu lista de perfiles.",
+  "7ecc91290d904871": "Puedes cerrar este cuadro de diálogo. Vuelve a «Perfiles del navegador» para revocar el enlace.",
+  "c92529ee81315ae8": "Página pública de inicio de sesión por HTTPS",
+  "9ad99fb3e9e872d7": "Volver a intentar añadir el perfil",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ejecución en curso"],
+        "other": [["count"], " ejecuciones en curso"]
+      }
+    ]
+  ],
+  "a3a757da09429992": "Trabajo en segundo plano",
+  "f375755981ab2e2b": "Resuelve los nombres de clave duplicados antes de enviar.",
+  "32137d14e14a2f21": "Protege o elimina las claves pendientes antes de enviar.",
+  "107939c6a1f8b95e": "Esta respuesta requiere una selección. Revisa las claves pegadas en el borrador después de responder.",
+  "ceb38970ff933095": "No se pudieron proteger todas las claves. Inténtalo de nuevo.",
+  "6f4555929091e289": "Proteger clave",
+  "c26bcadea290b1d5": ["Proteger todas (", ["count"], ")"],
+  "e899a947a2091ee6": "Nombre de la clave",
+  "0754bbb9be3c7dbc": "Pegar tal cual",
+  "8cbef9d49220e19b": "Nombre de clave duplicado",
+  "8322e484448eb9c1": "Reemplazar la anterior",
+  "fe7cbb7c366db384": "La clave completa aparecerá en el borrador y, si lo envías, en el historial del chat.",
+  "fca93266dde179b4": "Protege o elimina las claves pendientes antes de guardar el borrador.",
+  "21143872c444ccc5": "No se pudieron cargar los artefactos",
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "5eb8c8980296dbfb": "Siguiente",
+  "c317fa79a76d4963": "Código fuente",
+  "552a619e54d5a384": "No hay artefactos para esta revisión",
+  "fbbc0fcfaa7c13a2": "Artefactos",
+  "5941295d99a5750d": ["Esperas de E/S de disco en ", ["count"], " equipos"],
+  "761dcc4ab9495a43": "Esperas de E/S de disco",
+  "7a223883fd320bba": ["Esperas de E/S de disco en ", ["name"]],
+  "a2ef71d438eccb33": "Algunas tareas esperan a que se libere una CPU.",
+  "17fa2f20e4ca5c3f": "Algunas tareas esperan a que finalicen las lecturas o escrituras en disco.",
+  "1e8399e4f616e26d": "E/S de disco",
+  "e8b1eff0331c7115": "Espera alta",
+  "4c87b38125336ea7": "Espera moderada"
 }

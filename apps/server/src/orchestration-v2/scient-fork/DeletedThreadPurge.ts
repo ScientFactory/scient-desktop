@@ -51,6 +51,29 @@ export const scientShownSources = (sql: SqlClient.SqlClient) => sql`
   JOIN scient_fork_block_sources AS member ON member.block=span.block
 `;
 
+/**
+ * Non-recursive `shown` seeds. T3 seeds only what live run forks show; a live Scient fork shows its
+ * sources through `scient_fork_history` and compact spans instead. Like T3's seed, it starts from
+ * deleted threads only, since only they are candidates; the recursion adds their own sources.
+ */
+export const scientLiveForkShownThreads = (sql: SqlClient.SqlClient) => sql`
+  UNION
+  SELECT dead.thread_id FROM orchestration_v2_projection_threads AS dead
+  WHERE dead.deleted_at IS NOT NULL AND (
+    EXISTS (
+      SELECT 1 FROM scient_fork_history AS history
+      JOIN orchestration_v2_projection_threads AS live ON live.thread_id = history.thread_id
+      WHERE history.source_thread_id = dead.thread_id AND live.deleted_at IS NULL
+    )
+    OR EXISTS (
+      SELECT 1 FROM scient_fork_block_sources AS member
+      JOIN scient_fork_spans AS span ON span.block = member.block
+      JOIN orchestration_v2_projection_threads AS live ON live.thread_id = span.thread_id
+      WHERE member.source_thread_id = dead.thread_id AND live.deleted_at IS NULL
+    )
+  )
+`;
+
 /** Recursive `candidate` branches: deleting a Scient fork can release the sources it showed. */
 export const scientCandidateSources = (sql: SqlClient.SqlClient) => sql`
   UNION

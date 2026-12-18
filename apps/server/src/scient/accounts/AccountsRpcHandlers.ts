@@ -51,6 +51,7 @@ import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import type { ScientRpcObservers } from "../ScientRpcObservers.ts";
 import * as Queue from "effect/Queue";
 import { makeSignInAttempts } from "./agent/signInAttempts.ts";
+import type { SignInDevice } from "./agent/PrivateSignIns.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
 import { checkKey } from "./keyCheck.ts";
 import { observeHujiTrial } from "./hujiDiagnostics.ts";
@@ -142,10 +143,14 @@ const fillDecision = (caller: AccountsCallerSession | undefined, shows: TabShows
 /** The person's own sign-ins and typing; absent where Accounts runs without a browser. */
 const accountAgent = Effect.serviceOption(AccountAgentService);
 
+import { ownerSignInLink, type LinkBrowser } from "./agent/ownerSignInLink.ts";
+
 export const makeAccountsRpcHandlers = ({
   accounts,
   analytics,
   caller,
+  signInDevice,
+  linkBrowser,
   observeRpcEffect,
   observeRpcStream,
   check,
@@ -174,6 +179,9 @@ export const makeAccountsRpcHandlers = ({
   readonly speechConsumers?: Effect.Effect<readonly AccountSpeechConsumer[]>;
   /** The socket's authenticated session; another computer's copies are bound to it. */
   readonly caller?: AccountsCallerSession;
+  /** A proof-bound owner on this host. Re-evaluate trust for each request. */
+  readonly linkBrowser?: LinkBrowser;
+  readonly signInDevice?: Effect.Effect<SignInDevice | undefined>;
   readonly check: (
     input: AccountsCheckInput,
   ) => Effect.Effect<
@@ -687,6 +695,31 @@ export const makeAccountsRpcHandlers = ({
       observeEmpty(WS_METHODS.accountsProfileChoose, accounts.chooseProfile(input)),
     [WS_METHODS.accountsHandoffShow]: (input) =>
       observeEmpty(WS_METHODS.accountsHandoffShow, accounts.showHandoff(input.handoffId)),
+    [WS_METHODS.accountsSignInLink]: (input) =>
+      observe(
+        WS_METHODS.accountsSignInLink,
+        Effect.gen(function* () {
+          const device = signInDevice && (yield* signInDevice);
+          if (!linkBrowser || (caller?.subject !== "desktop-bootstrap" && !device))
+            return { state: "unavailable" } as const;
+          return yield* ownerSignInLink(
+            accounts,
+            linkBrowser,
+            input,
+            device?.trusted ?? Effect.succeed(true),
+          );
+        }),
+      ),
+    [WS_METHODS.accountsHandoffAccess]: (input) =>
+      observe(
+        WS_METHODS.accountsHandoffAccess,
+        Effect.gen(function* () {
+          const device = signInDevice && (yield* signInDevice);
+          if (!device) return { state: "unavailable" } as const;
+          const { privateSignIns } = yield* accounts.signInAttempts;
+          return yield* privateSignIns.access(input, device);
+        }),
+      ),
     [WS_METHODS.accountsHandoffCancel]: (input) =>
       observeEmpty(WS_METHODS.accountsHandoffCancel, accounts.cancelHandoff(input.handoffId)),
     [WS_METHODS.accountsNeedsYouDismiss]: (input) =>
@@ -1001,6 +1034,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         claimHandoffCode: Effect.fn("AccountsService.claimHandoffCode")(() =>
           Effect.succeed(false),
         ),
+        releaseHandoffCode: Effect.fn("AccountsService.releaseHandoffCode")(() => Effect.void),
         setNeedsYou: unavailable,
         rememberSignOut: unavailable,
         signedOut: Effect.succeed([]),
@@ -1053,6 +1087,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         passwordVersion: Effect.fn("AccountsService.passwordVersion")(() => Effect.undefined),
         rowVersion: Effect.fn("AccountsService.rowVersion")(() => Effect.undefined),
         takeFallback: Effect.fn("AccountsService.takeFallback")(() => Effect.succeed(false)),
+        returnFallback: Effect.fn("AccountsService.returnFallback")(() => Effect.void),
         signInBudget: Effect.fn("AccountsService.signInBudget")(() => Effect.undefined),
         peek: Effect.fn("AccountsService.peek")(() =>
           Effect.succeed({ decision: "denied", reason: "off" } as const),

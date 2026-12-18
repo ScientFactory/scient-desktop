@@ -1,5 +1,6 @@
 import { useMessages, msg, plural, part } from "gt-react";
 
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ComposerContextRecord,
@@ -122,6 +123,7 @@ export function useComposerStash(input: {
   readonly composerReviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly composerThreadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly attachmentTargetKey: string;
+  readonly hasPendingKeys?: boolean;
   readonly isComposerDraftTargetOpen: (targetKey: string) => boolean;
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly isRevertingCheckpoint: () => boolean;
@@ -249,6 +251,7 @@ export function useComposerStash(input: {
     return true;
   });
 
+  const currentEnvironment = useStableCallback(() => environmentId);
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
     // SCIENT-FORK:START — a stash saved by older Scient builds keeps its draft in a journal.
     if (menuEntry.queueEditKey !== undefined) {
@@ -268,7 +271,11 @@ export function useComposerStash(input: {
     }
     // SCIENT-FORK:END
     const filesToVerify = menuEntry.files ?? [];
-    if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
+    if (
+      (menuEntry.secretEnvironmentId !== undefined &&
+        menuEntry.secretEnvironmentId !== environmentId) ||
+      filesToVerify.some((file) => file.environmentId !== environmentId)
+    ) {
       toastManager.add({
         type: "error",
         title: m(msg("Stashed files belong to another environment")),
@@ -328,6 +335,7 @@ export function useComposerStash(input: {
     // so abort and leave the entry restorable where the user now is.
     if (
       isRevertingCheckpoint() ||
+      currentEnvironment() !== environmentId ||
       !isComposerDraftTargetOpen(composerTargetKey(composerDraftTarget)) ||
       refuseRestoreDuringQuestion(menuEntry)
     ) {
@@ -656,6 +664,13 @@ export function useComposerStash(input: {
   const deleteStashEntryStable = useStableCallback(deleteStashEntry);
 
   const stashCurrentPrompt = async () => {
+    if (input.hasPendingKeys) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Secure or remove pending keys before stashing.")),
+      });
+      return;
+    }
     // SCIENT-FORK:START — a stash holds only the draft, so it would drop the queued message's
     // existing attachments; a message the stash can hold whole moves there instead.
     if (input.isEditingQueuedMessage && editingQueuedMessage?.canMoveToStash !== true) {
@@ -781,6 +796,9 @@ export function useComposerStash(input: {
         id: entryId,
         createdAt: new Date().toISOString(),
         prompt,
+        ...(pastedSecretReferenceFiles(prompt).length
+          ? { secretEnvironmentId: environmentId }
+          : {}),
         attachments: [],
         ...(stashedFiles.length > 0 ? { files: stashedFiles } : {}),
         droppedImageNames: [],

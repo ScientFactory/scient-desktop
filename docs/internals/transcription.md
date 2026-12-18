@@ -153,7 +153,11 @@ configured transcription model and requests zero data retention.
 
 Both decode passes start at the beginning. The first counts planned windows.
 The second streams PCM again and recognizes only unfinished speech windows.
-The decoder uses the host's `ffmpeg` or the server's `SERVE_EMU_FFMPEG` override.
+The decoder uses the server's `SERVE_EMU_FFMPEG` override, then `ffmpeg` on the
+host's PATH, then Scient's own audio-only build, downloaded on first use. See
+[Media tools](../operations/media-tools.md). Listing and capture never download it.
+Jobs and resumes record the path they ran, but resume compares only the decoder
+version, so a reinstalled copy still resumes.
 Silero gates all window rules. Local jobs default to `meetily` unless the model
 name identifies Cohere, which defaults to `fixed` at 28 seconds. Text-only
 providers can explicitly request `short` for finer window-level timestamps.
@@ -392,8 +396,8 @@ The jobs endpoint accepts `discover-subtitles` for a media path. It lists text a
 unsupported embedded subtitle streams and neighboring subtitle files. Embedded
 stream selections use the absolute FFmpeg stream index. File selections use an
 absolute path and can specify `language`, `zoom-vtt` or `teams-docx` when needed.
-Discovery looks for `ffprobe` beside the configured absolute `SERVE_EMU_FFMPEG`
-path, then on the server's PATH. Detection of captions inside
+Discovery looks for `ffprobe` beside an absolute FFmpeg path (configured or
+Scient's own), then on the server's PATH. Detection of captions inside
 video streams depends on FFprobe reporting their presence.
 
 Start a local job with `subtitleMode: "assess-subtitles"` and a `subtitles` selection to

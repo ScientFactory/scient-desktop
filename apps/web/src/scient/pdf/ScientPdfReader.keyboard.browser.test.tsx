@@ -197,3 +197,16 @@ it("pages the focused PDF with Space and Shift+Space instead of typing into the 
 
   expect(typedToComposer).toEqual([false, false, false, false]);
 });
+
+it("goes to the previous match with Shift+Enter and the next with Enter", async () => {
+  using resources = new DisposableStack();
+  await using screen = await mountReader(resources);
+
+  const search = screen.getByRole("textbox", { name: /^Search / });
+  await search.fill("budget");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(reader.findAgain).toHaveBeenLastCalledWith(true);
+  await userEvent.keyboard("{Enter}");
+  expect(reader.findAgain).toHaveBeenLastCalledWith(false);
+  expect(reader.findAgain).toHaveBeenCalledTimes(2);
+});

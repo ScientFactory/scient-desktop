@@ -35,7 +35,7 @@ it.effect.each(["remove", "replace"] as const)(
           ),
         ),
       );
-      expect((yield* service.configured).openrouter).toBe(true);
+      expect((yield* service.configured()).openrouter).toBe(true);
       expect(resolveSpeechKey).not.toHaveBeenCalled();
       expect((yield* accounts.snapshot).accounts).toHaveLength(0);
       const catalogStarted = Promise.withResolvers<void>();
@@ -63,7 +63,7 @@ it.effect.each(["remove", "replace"] as const)(
       const before = (yield* accounts.snapshot).accounts;
       expect(before).toHaveLength(1);
       resolveSpeechKey.mockClear();
-      expect((yield* service.configured).openrouter).toBe(true);
+      expect((yield* service.configured()).openrouter).toBe(true);
       expect(resolveSpeechKey).not.toHaveBeenCalled();
       yield* service.setKey(
         "openrouter",
@@ -83,7 +83,7 @@ it.effect.each(["remove", "replace"] as const)(
           "Bearer synthetic-new-key",
         );
       } else {
-        expect((yield* service.configured).openrouter).toBe(false);
+        expect((yield* service.configured()).openrouter).toBe(false);
         expect(yield* Effect.flip(transcribe)).toMatchObject({ reason: "missing-key" });
       }
     }),

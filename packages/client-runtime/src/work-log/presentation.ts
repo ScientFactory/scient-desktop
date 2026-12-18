@@ -17,9 +17,10 @@ import {
   type T3McpToolSummaryAction,
 } from "@t3tools/shared/t3McpToolPresentation";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { viewedImageMarkdownSource, viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
@@ -575,32 +576,52 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   );
 }
 
-/** Distinct images the agent opened across a tool group, in viewing order. */
-export function workEntriesViewedImagePaths(
-  entries: ReadonlyArray<WorkLogPresentationEntry>,
-): string[] {
-  return workEntriesViewedImages(entries).flatMap(({ path, pending }) => (pending ? [] : path));
-}
-
+// SCIENT-FORK: workEntriesViewedImagePaths is gone; a path alone cannot name a kept copy.
 export interface ViewedImage {
   readonly path: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
+  // SCIENT-FORK:START — the server's copy, so two looks at a file that changed are two images.
+  readonly chatImageId?: string | undefined;
+  // SCIENT-FORK:END
 }
 
-/** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
+// SCIENT-FORK:START — a viewed image is its kept copy, or its path when there is none.
+export const viewedImageKey = (image: Pick<ViewedImage, "path" | "chatImageId">): string =>
+  image.chatImageId === undefined ? image.path : `${image.path}\0${image.chatImageId}`;
+
+export function workEntryChatImageId(entry: WorkLogPresentationEntry): string | undefined {
+  const item = entry.structuredPayload;
+  return item?.type === "dynamic_tool" ? item.chatImageId : undefined;
+}
+// SCIENT-FORK:END
+
+/** Distinct images the agent opened across a tool group, in viewing order. */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
-  const pendingByPath = new Map<string, boolean>();
+  // SCIENT-FORK:START — keyed by the kept copy; a look without one adds no second image of a path.
+  const images = new Map<string, ViewedImage>();
   for (const entry of entries) {
     if (entry.toolLifecycleStatus === "failed") continue;
     const path = viewedImagePathOf(entry);
     if (path === null) continue;
-    const pending = entry.toolLifecycleStatus === "inProgress";
-    pendingByPath.set(path, (pendingByPath.get(path) ?? true) && pending);
+    const chatImageId = workEntryChatImageId(entry);
+    const image = {
+      path,
+      pending: entry.toolLifecycleStatus === "inProgress",
+      ...(chatImageId === undefined ? {} : { chatImageId }),
+    };
+    const key = viewedImageKey(image);
+    images.set(key, { ...image, pending: (images.get(key)?.pending ?? true) && image.pending });
   }
-  return [...pendingByPath].map(([path, pending]) => ({ path, pending }));
+  const kept = new Set(
+    [...images.values()].flatMap((image) => (image.chatImageId === undefined ? [] : image.path)),
+  );
+  return [...images.values()].filter(
+    (image) => image.chatImageId !== undefined || !kept.has(image.path),
+  );
+  // SCIENT-FORK:END
 }
 
 export interface ViewedImageAsset {
@@ -609,19 +630,15 @@ export interface ViewedImageAsset {
   readonly srcFragment: string;
 }
 
-/**
- * A tool reports the literal path it read, not a markdown destination. Escape what markdown
- * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
- */
-export function viewedImageMarkdownSource(path: string): string {
-  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
-}
+// SCIENT-FORK: the server resolves viewed images the same way, so this lives in shared.
+export { viewedImageMarkdownSource };
 
 export function resolveViewedImageAsset(
   path: string,
   input: {
     readonly threadId: ThreadId;
     readonly workspaceRoot?: string | null | undefined;
+    readonly chatImageId?: string | undefined; // SCIENT-FORK
   },
 ): ViewedImageAsset | null {
   const source = viewedImageMarkdownSource(path);
@@ -638,7 +655,13 @@ export function resolveViewedImageAsset(
     resolvedFilePath,
   });
   if (media === null || media.access !== "environment") return null;
-  return { resource: media.resource, alt: media.name, srcFragment: media.srcFragment };
+  // SCIENT-FORK:START — the server shows the copy it kept, and the file only without one.
+  const resource =
+    input.chatImageId === undefined
+      ? media.resource
+      : { ...media.resource, chatImageId: input.chatImageId };
+  return { resource, alt: media.name, srcFragment: media.srcFragment };
+  // SCIENT-FORK:END
 }
 
 function toolGroupEntryFiles(
@@ -827,12 +850,11 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
   }
 }
 
-function joinClauses(items: ReadonlyArray<string>, resolve: M): string {
-  if (items.length < 2) return items[0] ?? "";
+function joinClauses(items: ReadonlyArray<string>, resolve: M, locale = "en"): string {
   if (items.length === 2) {
     return resolve(msg`${{ first: items[0]! }} and ${{ second: items[1]! }}`);
   }
-  return resolve(msg`${{ items: items.slice(0, -1).join(", ") }}, and ${{ last: items.at(-1)! }}`);
+  return formatConjunctionList(items, locale, resolve);
 }
 
 function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
@@ -975,7 +997,7 @@ export function summarizeToolGroup(
   if (sources.size > 0) {
     const sourceValues = [...sources.values()];
     const sourceNames = [...new Set(sourceValues.map((source) => source.name))];
-    const names = joinClauses(sourceNames, resolve);
+    const names = joinClauses(sourceNames, resolve, locale);
     const allIntegrations = sourceValues.every((source) => source.kind === "integration");
     labels.unshift(
       allIntegrations
@@ -1021,7 +1043,7 @@ export function summarizeToolGroup(
       ? label
       : label.charAt(0).toLowerCase() + label.slice(1),
   );
-  const summary = joinClauses(sentenceLabels, resolve);
+  const summary = joinClauses(sentenceLabels, resolve, locale);
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
 }
 

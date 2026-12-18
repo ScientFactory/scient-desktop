@@ -108,6 +108,11 @@ file from the relay directory. Runtime secrets include Clerk, APNs, and optional
 the configured API and tunnel DNS zones as retained Cloudflare resources. Personal stages reference
 the production-owned zones.
 
+Secrets in the stack's Alchemy state are sealed with the KMS key from
+[`infra/state-key`](../state-key/README.md), so deploying or reading them needs AWS credentials
+allowed to use it: your AWS SSO session locally, and in CI the role named by each GitHub
+environment's `ALCHEMY_STATE_ROLE_ARN` variable.
+
 The `prod` Alchemy stage owns the retained PlanetScale database and is the shared hosted relay for
 stable and nightly clients. Every other stage references that database and provisions an isolated
 PlanetScale branch and runtime role for local development, so deploy `prod` before creating
@@ -159,6 +164,8 @@ The repository must define these Actions secrets shared by relay deployments:
 
 The `production` GitHub environment must define these Actions variables:
 
+- `ALCHEMY_STATE_ROLE_ARN`, the `production` role from `infra/state-key` (also set on
+  `relay-staging`, `relay-preview` and `relay-preview-cleanup` with their own roles)
 - `RELAY_API_ZONE_NAME`
 - `RELAY_TUNNEL_ZONE_NAME`
 - `RELAY_DOMAIN` if overriding the derived production relay domain
@@ -194,3 +201,10 @@ See:
 - [T3 Connect setup](../../docs/operations/02_connect-setup.md) for Clerk keys, JWT templates, and sign-up restrictions.
 - [Relay Observability](../../docs/operations/05_relay-observability.md) for deployment tracing and diagnostics.
 - [T3 Connect architecture](../../docs/internals/06_t3-connect.md) for environment linking and trust boundaries.
+
+## Scient
+
+Scient Connect runs this relay with its own settings; see
+[Scient Connect operations](../../docs/operations/scient-connect.md). Scient's relay keeps its
+Alchemy state unsealed in Cloudflare, so the AWS KMS credentials and `ALCHEMY_STATE_ROLE_ARN`
+described above are not used yet ([why](../../docs/operations/scient-connect.md#not-yet-on)).

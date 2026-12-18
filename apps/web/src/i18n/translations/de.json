@@ -3098,7 +3098,6 @@
   "fa8574804caba656": ["Schläft bei ", ["step"]],
   "2f83677044ff3a39": ["Wartet auf ", ["pool"]],
   "9857884318f5d36c": ["Führt ", ["run"], " aus"],
-  "b587ba15d20394a8": [["count"], " Ausführungen laufen"],
   "6826ad7049c1da32": "Wartet",
   "3f4c4394275ba960": ["Wartet auf ", ["step"]],
   "96e261ec462ae465": "Abgeschlossen",
@@ -4532,7 +4531,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " und ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " und ", ["last"]],
   "645318050ff9cf71": "Gedanke",
   "fa44b4c161a9e427": ["Gedanke (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -10391,7 +10389,6 @@
   "d3287679a6193a80": "Läuft",
   "2188eee8f81b0f51": "Subagent öffnen",
   "b90e87f4b7125237": "Details",
-  "16dc67f5429d8bae": "Hintergrundarbeit",
   "cd4d7b3556bc9fdf": "Das eingefügte Bild ist noch nicht vollständig kopiert. Füge es gleich noch einmal ein.",
   "3a630343c380cc91": "Terminal-Ausgabe kann nicht zu einer Antwort auf eine Frage hinzugefügt werden.",
   "f18898795b277134": "Beantworte oder verwirf zuerst die Frage und füge sie dann zum Chat hinzu.",
@@ -11694,7 +11691,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "Die Arbeit wartet auf eine freie CPU oder auf die Festplatte, daher laufen Agents langsam.",
   "74e11fa4858279e7": "Arbeitsspeicher",
   "1c528b5b00db717f": [["available"], " verfügbar"],
   "2a38ecc77815d9a8": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
@@ -23281,8 +23277,6 @@
     ["free"],
     " frei, wo Scient seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
   ],
-  "79c1175191d93fb9": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
-  "a6932d527b6e3772": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -38620,5 +38614,117 @@
   "812f23673557afe5": "Nachrichten ist verfügbar. Mail ist nicht verfügbar.",
   "f70123dc4b82b992": "Nachrichten und Mail sind verfügbar.",
   "7ccf080abfc30b6e": "Dieses Konto wurde geändert. Prüfe die Angaben und beginne erneut.",
-  "df00198d80f83e72": "Nachrichten und Mail"
+  "df00198d80f83e72": "Nachrichten und Mail",
+  "4c15793178058d30": "Ansicht beenden",
+  "6a4c8edee7d78217": "Anmeldung abschließen",
+  "d2fa2f0c9ab1c50a": "Öffne den neuesten Link auf einem mit Scient verbundenen Gerät oder schließe die Anmeldung auf deinem Computer ab.",
+  "483cc5de4d44cc20": "Ansicht beendet",
+  "f7e23bc0879f96e3": "Prüfe in Scient, ob die Anmeldung abgeschlossen ist.",
+  "ede0f827b6cc61df": "Anmeldung prüfen",
+  "847915ca5e0fb1cd": "Diese Anmeldung ist auf einem anderen Gerät geöffnet.",
+  "f52bb46e02addf2f": "Öffne die Seite nur, wenn dir diese Anfrage bekannt ist.",
+  "bae9800e7c001b03": "Website",
+  "45c4f7021deb9af4": "Computer",
+  "32ef652de613dbd4": "Browserprofil",
+  "1008240682a35e1a": "Anmeldung nicht verfügbar",
+  "5c759a3be3dd77e7": "Wähle den Computer aus, auf dem deine Aufgabe läuft, um die Anmeldung zu prüfen.",
+  "e39a57514be028e9": "Prüfen",
+  "c388d952a3779de7": "Sitzung beendet",
+  "c38f1721f6418ae4": "Auf einem anderen Gerät anmelden…",
+  "f6108edf33ab9122": "Fertigstellen",
+  "7d69b969d91f1b36": "Diesen Browser genehmigen",
+  "928372b3cc382cc4": "Antworte in WhatsApp im Chat mit dir selbst direkt auf die ursprüngliche Einladung mit diesem Befehl. Du kannst den Code auch auf dem Computer bestätigen, der die Anmeldung angefordert hat.",
+  "68cd87242be1f694": "Gib diesen Code in Scient auf dem Computer ein, der die Anmeldung angefordert hat.",
+  "ad147bfeb488d5ae": "Fahre nur fort, wenn du die Website kennst und diesem Computer vertraust.",
+  "a5c2ab36ac8eff7c": [
+    "Ein separates Browser-Profil wird geöffnet. Wähle nach der Anmeldung „Fertigstellen“, damit Scient die Anmeldung auf ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " für später speichert. Wähle „Abbrechen“, um sie zu verwerfen."
+  ],
+  "ab0f86e52fd069b2": [
+    "Du steuerst eine Anmeldeseite auf ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Nach der Anmeldung kann dieser Computer das Konto weiterhin verwenden."
+  ],
+  "0f27a4d9030ed030": "Zustimmen und Anmeldeseite öffnen",
+  "3492cd61a30a33b8": "Bereits verbundenen Browser verwenden",
+  "d6478c7d90e612f5": "Anmeldung wird gespeichert…",
+  "85461c663bca90ac": "Anmeldung gespeichert",
+  "e9ee62b00579ccb3": "Du kannst diese Seite schließen.",
+  "841ee07a95f8093e": "Prüfe auf dem Computer, der die Anmeldung angefordert hat, ob sie gespeichert wurde.",
+  "72f35100c448e539": "Kehre zu Scient zurück, um die Anmeldung zu prüfen oder einen neuen Link anzufordern.",
+  "c25008707a4c6648": "Der Link konnte nicht kopiert werden. Versuche es erneut.",
+  "628059e1af8f0249": "Links benötigen Scient Connect. Aktiviere es unter Einstellungen > Freigabe & Zugriff.",
+  "b3c2cae74bdc264a": "Diese Anmeldung kann nicht geteilt werden. Du kannst dich weiterhin hier anmelden.",
+  "050e12fa468d957a": "Dieses Gerät konnte nicht genehmigt werden. Prüfe den Code und versuche es erneut.",
+  "b2d835b9676e397b": "Der Link konnte nicht widerrufen werden. Versuche es erneut.",
+  "6bc16c2986fda4d3": "Link kopiert",
+  "e6c7505319e32ebe": "8-stelliger Code",
+  "93726cd06509b60e": "Diese Einladung ist nicht mehr gültig.",
+  "bec689afb0f49655": "Für diese Website kann kein Link erstellt werden. Prüfe die Adresse und versuche es erneut.",
+  "f05f14a794706c73": "Anmeldung gespeichert. Das Profil konnte dieser Liste nicht hinzugefügt werden.",
+  "44974ecbe3b56e6f": "Warten auf die Anmeldung auf einem anderen Gerät",
+  "b01076ecee918e51": "Link erstellen und kopieren",
+  "7d638334c27799c2": "Auf einem anderen Gerät anmelden",
+  "56d4f1ca78b1e193": "Teile diesen Link nur mit einer Person, der du vertraust. Sie kann diesen Anmeldetab sehen und steuern. Die Sitzung bleibt auf diesem Computer.",
+  "7fdfe741d4e02868": "Gerät genehmigt. Widerrufe den Link, um den Zugriff zu beenden.",
+  "e1033c7b9d5b4d29": "Genehmige nur Geräte, die du kennst. Gib den Code ein, der auf dem Gerät angezeigt wird.",
+  "1e749700a79cbdcb": "Link widerrufen",
+  "8698b6b4274fd606": "Gerät genehmigen",
+  "3ec6caeb4ff5b83c": "Teile den Link privat. Wenn die andere Person „Fertigstellen“ wählt, kannst du ihre Anmeldung in einem neuen Browser-Profil auf diesem Computer verwenden. Der Agentenzugriff ist standardmäßig deaktiviert.",
+  "df5832874b1f91e7": "Das gespeicherte Profil konnte nicht hinzugefügt werden. Prüfe, ob in deiner Profilliste noch Platz ist.",
+  "7ecc91290d904871": "Du kannst diesen Dialog schließen. Gehe zurück zu „Browser-Profile“, um den Link zu widerrufen.",
+  "c92529ee81315ae8": "Öffentliche HTTPS-Anmeldeseite",
+  "9ad99fb3e9e872d7": "Profil erneut hinzufügen",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ausführung läuft"],
+        "other": [["count"], " Ausführungen laufen"]
+      }
+    ]
+  ],
+  "a3a757da09429992": "Hintergrundarbeit",
+  "f375755981ab2e2b": "Behebe vor dem Senden doppelte Schlüsselnamen.",
+  "32137d14e14a2f21": "Schütze oder entferne die ausstehenden Schlüssel vor dem Senden.",
+  "107939c6a1f8b95e": "Diese Antwort erfordert eine Auswahl. Prüfe die eingefügten Schlüssel nach dem Antworten in deinem Entwurf.",
+  "ceb38970ff933095": "Nicht alle Schlüssel konnten geschützt werden. Versuche es erneut.",
+  "6f4555929091e289": "Schlüssel schützen",
+  "c26bcadea290b1d5": ["Alle schützen (", ["count"], ")"],
+  "e899a947a2091ee6": "Schlüsselname",
+  "0754bbb9be3c7dbc": "Unverändert einfügen",
+  "8cbef9d49220e19b": "Doppelter Schlüsselname",
+  "8322e484448eb9c1": "Vorhandenen ersetzen",
+  "fe7cbb7c366db384": "Der vollständige Schlüssel erscheint im Entwurf und nach dem Senden im Chatverlauf.",
+  "fca93266dde179b4": "Schütze oder entferne die ausstehenden Schlüssel vor dem Zurücklegen.",
+  "21143872c444ccc5": "Artefakte konnten nicht geladen werden",
+  "8a1f9bbe21d7c3c8": "Zurück",
+  "5eb8c8980296dbfb": "Weiter",
+  "c317fa79a76d4963": "Quelltext",
+  "552a619e54d5a384": "Keine Artefakte für diese Version",
+  "fbbc0fcfaa7c13a2": "Artefakte",
+  "5941295d99a5750d": ["Wartezeiten bei Datenträgerzugriffen auf ", ["count"], " Rechnern"],
+  "761dcc4ab9495a43": "Wartezeiten bei Datenträgerzugriffen",
+  "7a223883fd320bba": ["Wartezeiten bei Datenträgerzugriffen auf ", ["name"]],
+  "a2ef71d438eccb33": "Einige Aufgaben warten auf eine freie CPU.",
+  "17fa2f20e4ca5c3f": "Einige Aufgaben warten auf Lese- oder Schreibvorgänge.",
+  "1e8399e4f616e26d": "Datenträger-I/O",
+  "e8b1eff0331c7115": "Hohe Wartezeit",
+  "4c87b38125336ea7": "Erhöhte Wartezeit"
 }

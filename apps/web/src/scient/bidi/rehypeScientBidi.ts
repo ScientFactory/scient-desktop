@@ -37,7 +37,8 @@ const DIRECTIONAL_BLOCK_TAGS = new Set([
   "section",
 ]);
 const HEADING_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
-const LIST_TAGS = new Set(["ul", "ol"]);
+// Definition lists come only from raw HTML; their terms and definitions follow the list, like items.
+const LIST_TAGS = new Set(["ul", "ol", "dl"]);
 const LOCAL_DIRECTION_TAGS = new Set(DIRECTIONAL_BLOCK_TAGS);
 const TABLE_CELL_TAGS = new Set(["th", "td"]);
 const PROSE_EXCLUDED_TAGS = new Set(["code", "math", "pre", "script", "style"]);

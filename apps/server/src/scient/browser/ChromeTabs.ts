@@ -9,6 +9,7 @@ import type { Dialog, FileChooser } from "playwright-core";
 import type { PreviewAutomationInvokeInput as Request } from "../../mcp/PreviewAutomationBroker.ts";
 import { SessionControl } from "../../preview/SessionControl.ts";
 import * as Page from "../../preview/ServerBrowserPage.ts";
+import { HumanControl, keepInterruption } from "./HumanControl.ts";
 import {
   connectChrome,
   type ChromeTarget,
@@ -53,6 +54,8 @@ type Loan = Awaited<ReturnType<typeof connectChrome>> & {
   created: boolean;
   profile: ProfileChoice["profile"];
   control: SessionControl;
+  human: HumanControl;
+  input: { check?: () => void };
   lifetime: AbortController;
   downloads: Download[];
   dialog?: Dialog;
@@ -68,9 +71,11 @@ const ownerOf = ({ scope }: Request) =>
     scope.threadId,
   ]);
 
-function status(tabId: string, loan: Loan): Status {
+function status(tabId: string, loan: Loan, shown = false): Status {
   const { page, profile, dialog, chooser, downloads } = loan;
-  const url = page.url();
+  const withheld = loan.human.paused && !shown;
+  const url = withheld ? null : page.url();
+  const owner = loan.human.paused ? "human" : "agent";
   return {
     available: true,
     visible: false,
@@ -79,17 +84,30 @@ function status(tabId: string, loan: Loan): Status {
     url,
     title: null,
     loading: false,
-    accountsNote: loan.created
-      ? "This task created the tab. scient_preview_close closes it."
-      : "Borrowed tab. scient_preview_close releases it and keeps it open.",
+    accountsNote: loan.human.paused
+      ? loan.human.guidance + " Closing now only releases the tab."
+      : loan.created && !loan.human.usedByPerson
+        ? "This task created the tab. scient_preview_close closes it."
+        : "scient_preview_close releases this tab and keeps it open.",
     profiles: [profile],
-    tabs: [{ tabId, url, profileId: profile.id, owner: "agent", ownedByCaller: true }],
-    control: { owner: "agent", ownedByCaller: true, generation: loan.control.generation },
+    tabs: [{ tabId, url, profileId: profile.id, owner, ownedByCaller: true }],
+    control: {
+      owner,
+      ownedByCaller: !loan.human.paused,
+      generation: loan.control.generation,
+      ...(loan.human.paused && !dialog && !chooser
+        ? { intervention: loan.human.ready ? "ready" : "waiting" }
+        : {}),
+    },
     dialog: dialog
-      ? { type: dialog.type(), message: dialog.message(), defaultValue: dialog.defaultValue() }
+      ? {
+          type: dialog.type(),
+          message: withheld ? "" : dialog.message(),
+          defaultValue: withheld ? "" : dialog.defaultValue(),
+        }
       : null,
     fileChooser: chooser ? { multiple: chooser.isMultiple(), accept: "" } : null,
-    downloads: [...downloads],
+    downloads: withheld ? [] : [...downloads],
   };
 }
 
@@ -125,9 +143,22 @@ function requireNoDialog(loan: Loan) {
   if (loan.dialog) throw new Error("Answer the pending Chrome dialog with preview_dialog first.");
 }
 
-async function act(loan: Loan, request: Request, deadline: number) {
+/** Capture the current generation before queueing. Even if a fresh observation later
+ * returns control, it must never authorize a stale submission already in flight. */
+function writeGuard(loan: Loan, request: Request, stop: AbortSignal) {
+  if (request.operation === "snapshot" || request.operation === "waitFor") return undefined;
+  const guard = loan.human.assertWritable();
+  return () => {
+    stop.throwIfAborted();
+    loan.lifetime.signal.throwIfAborted();
+    guard();
+  };
+}
+
+async function act(loan: Loan, request: Request, deadline: number, check?: () => void) {
   const { page, cdp } = loan;
   const input = request.input;
+  check?.();
   if (request.operation !== "dialog") requireNoDialog(loan);
   if (
     (["click", "hover", "drag", "type", "select", "press", "scroll"].includes(request.operation) ||
@@ -139,6 +170,7 @@ async function act(loan: Loan, request: Request, deadline: number) {
       "Use preview_open with this tabId to show the tab in Chrome. For a text snapshot, omit includeImage and save.",
     );
   const timeout = remaining(deadline);
+  check?.();
   switch (request.operation) {
     case "snapshot": {
       const options = input as { pixelsRequired?: boolean; fullScreenshot?: boolean };
@@ -181,35 +213,58 @@ async function act(loan: Loan, request: Request, deadline: number) {
       return status(request.tabId!, loan);
     }
     case "evaluate":
-      return Page.evaluate(cdp, input as Preview.PreviewAutomationEvaluateInput, timeout);
+      return Page.evaluate(cdp, input as Preview.PreviewAutomationEvaluateInput, timeout, check);
     case "click":
-      await Page.click(page, {
-        ...(input as Preview.PreviewAutomationClickInput),
-        timeoutMs: timeout,
-      });
+      await Page.click(
+        page,
+        {
+          ...(input as Preview.PreviewAutomationClickInput),
+          timeoutMs: timeout,
+        },
+        undefined,
+        check,
+      );
       break;
     case "type":
-      await Page.type(page, {
-        ...(input as Preview.PreviewAutomationTypeInput),
-        timeoutMs: timeout,
-      });
+      await Page.type(
+        page,
+        {
+          ...(input as Preview.PreviewAutomationTypeInput),
+          timeoutMs: timeout,
+        },
+        check,
+      );
       break;
     case "select":
-      return Page.select(page, {
-        ...(input as Preview.PreviewAutomationSelectInput),
-        timeoutMs: timeout,
-      });
+      return Page.select(
+        page,
+        {
+          ...(input as Preview.PreviewAutomationSelectInput),
+          timeoutMs: timeout,
+        },
+        check,
+      );
     case "hover":
-      await Page.hover(page, {
-        ...(input as Preview.PreviewAutomationHoverInput),
-        timeoutMs: timeout,
-      });
+      await Page.hover(
+        page,
+        {
+          ...(input as Preview.PreviewAutomationHoverInput),
+          timeoutMs: timeout,
+        },
+        undefined,
+        check,
+      );
       break;
     case "drag":
-      await Page.drag(page, {
-        ...(input as Preview.PreviewAutomationDragInput),
-        timeoutMs: timeout,
-      });
+      await Page.drag(
+        page,
+        {
+          ...(input as Preview.PreviewAutomationDragInput),
+          timeoutMs: timeout,
+        },
+        undefined,
+        check,
+      );
       break;
     case "press":
       await Page.press(page, input as Preview.PreviewAutomationPressInput);
@@ -241,6 +296,7 @@ async function act(loan: Loan, request: Request, deadline: number) {
       );
       const locator = Page.targetLocator(page, upload);
       const options = { timeout: remaining(deadline) };
+      check?.();
       if (locator) await locator.setInputFiles(files, options);
       else if (loan.chooser) {
         await loan.chooser.setFiles(files, options);
@@ -254,8 +310,9 @@ async function act(loan: Loan, request: Request, deadline: number) {
   return {};
 }
 
-async function runWithPicker(loan: Loan, request: Request, deadline: number) {
-  if (!["click", "press", "type"].includes(request.operation)) return act(loan, request, deadline);
+async function runWithPicker(loan: Loan, request: Request, deadline: number, check?: () => void) {
+  if (!["click", "press", "type"].includes(request.operation))
+    return act(loan, request, deadline, check);
   // Chrome announces the picker before Playwright has resolved its file input.
   // Wait for that lookup only when a picker actually opened.
   let opening = false;
@@ -271,7 +328,7 @@ async function runWithPicker(loan: Loan, request: Request, deadline: number) {
   loan.page.on("filechooser", capture);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const result = await act(loan, request, deadline);
+    const result = await act(loan, request, deadline, check);
     if (opening) {
       timer = setTimeout(ready.resolve, Math.max(0, deadline - performance.now()));
       await ready.promise;
@@ -312,13 +369,14 @@ export class ChromeTabs {
     let needsUpdate = false;
     const active = new Set<string>();
     for (const [id, loan] of this.loans) {
-      if (loan.owner !== owner) continue;
+      // A second session must not see a private borrowed tab as an ordinary new choice.
       active.add(loan.profile.id + ":" + loan.targetId);
+      if (loan.owner !== owner) continue;
       tabs.push({
         tabId: id,
         profileId: loan.profile.id,
-        url: loan.page.url(),
-        owner: "agent",
+        url: loan.human.paused ? null : loan.page.url(),
+        owner: loan.human.paused ? "human" : "agent",
         ownedByCaller: true,
       });
       if (!profiles.some((p) => p.id === loan.profile.id)) profiles.push(loan.profile);
@@ -430,6 +488,12 @@ export class ChromeTabs {
     try {
       const started = Date.now();
       const downloads: Download[] = [];
+      let observed: Loan["page"] | undefined;
+      const control = new SessionControl(owner, () => {
+        if (observed) Page.invalidateRefs(observed);
+      });
+      const human = new HumanControl(control);
+      const input: Loan["input"] = {};
       const lease = await this.connect(
         port,
         profile.id,
@@ -441,10 +505,16 @@ export class ChromeTabs {
           void recordDownload(item, started, downloads);
         },
         stop,
+        (page, cdp, activity) => {
+          observed = page;
+          return activity.watch(page, cdp, human, lifetime.signal, {
+            assertWritable: () => (input.check ? input.check() : human.assertWritable()),
+          });
+        },
       );
       lifetime.signal.throwIfAborted();
       // The connect listener has handed off control, but the caller has no handle yet.
-      if (stop.aborted && "url" in target) void lease.release(true).catch(() => {});
+      if (stop.aborted && "url" in target) void lease.release(!human.paused).catch(() => {});
       stop.throwIfAborted();
       const id = "chrome:tab:" + NodeCrypto.randomBytes(24).toString("base64url");
       const loan: Loan = {
@@ -453,7 +523,9 @@ export class ChromeTabs {
         profile,
         owner,
         downloads,
-        control: new SessionControl(owner),
+        control,
+        human,
+        input,
         lifetime,
         idle: setTimeout(cancel, 600000),
       };
@@ -481,10 +553,14 @@ export class ChromeTabs {
         }
       });
       this.loans.set(id, loan);
+      // Discard selections issued before this page was loaned, including in other sessions.
+      for (const [key, choice] of this.choices)
+        if (choice.profile.id === profile.id && choice.tab.targetId === loan.targetId)
+          this.choices.delete(key);
       const opened = status(id, loan);
       return {
         ...opened,
-        title: lease.title,
+        title: human.paused ? null : lease.title,
         accountsNote:
           "Use this tabId for every Chrome action. Idle access ends after ten minutes. " +
           opened.accountsNote,
@@ -593,14 +669,27 @@ export class ChromeTabs {
     const loan = this.loans.get(tabId);
     if (!loan || loan.owner !== owner)
       throw new Error("Chrome tab unavailable. List shared tabs again.");
-    if (operation === "status") return status(tabId, loan);
+    if (operation === "status") {
+      if ((request.input as { waitForQuiet?: boolean })?.waitForQuiet) {
+        await loan.human.waitForQuiet(
+          () => !stop.aborted && !loan.dialog && !loan.chooser && !loan.human.ready,
+          deadline - 1000,
+        );
+        stop.throwIfAborted();
+        // This internal preflight needs the current origin for the Accounts
+        // decision. Keep public status masked until the snapshot succeeds.
+        return status(tabId, loan, loan.human.ready);
+      }
+      return status(tabId, loan);
+    }
     if (operation === "close") {
+      const closes = loan.created && !loan.human.usedByPerson;
       this.loans.delete(tabId);
       void loan.control.close();
       const cancel = () => loan.lifetime.abort();
       stop.addEventListener("abort", cancel, { once: true });
       try {
-        await loan.release(loan.created);
+        await loan.release(closes);
       } finally {
         stop.removeEventListener("abort", cancel);
         cancel();
@@ -613,10 +702,14 @@ export class ChromeTabs {
       const input = request.input as Preview.PreviewAutomationOpenInput;
       if (input.url || (input.profileId !== undefined && input.profileId !== loan.profile.id))
         throw new Error("Show an existing Chrome tab with tabId alone.");
-      if (input.open !== false) await loan.cdp.send("Page.bringToFront");
+      if (input.open !== false) {
+        writeGuard(loan, request, stop);
+        await loan.cdp.send("Page.bringToFront");
+      }
       return status(tabId, loan);
     }
-    if (operation === "dialog") return act(loan, request, deadline);
+    const check = writeGuard(loan, request, stop);
+    if (operation === "dialog") return act(loan, request, deadline, check);
     requireNoDialog(loan);
     loan.idle.refresh();
 
@@ -638,6 +731,7 @@ export class ChromeTabs {
         queued = false;
         clearTimeout(expire);
         signal.throwIfAborted();
+        check?.();
         const cancel = () => loan.lifetime.abort();
         let wedged = setTimeout(cancel, remaining(deadline) + 5000);
         const resume = () => {
@@ -652,8 +746,17 @@ export class ChromeTabs {
         };
         if (Object.hasOwn(PreviewAutomationActInputs, operation)) loan.page.on("dialog", onDialog);
         try {
-          return await runWithPicker(loan, request, deadline);
+          const input = check && keepInterruption(check);
+          if (input) loan.input.check = input.check;
+          const act = () => runWithPicker(loan, request, deadline, check);
+          const run = () => (input ? input.run(act) : act());
+          if (operation === "snapshot")
+            return await ((request.input as { resumeAfterGesture?: boolean })?.resumeAfterGesture
+              ? loan.human.resume(run)
+              : loan.human.observe(run));
+          return await run();
         } finally {
+          delete loan.input.check;
           loan.page.off("dialog", onDialog);
           loan.cdp.off("Page.javascriptDialogClosed", resume);
           clearTimeout(wedged);

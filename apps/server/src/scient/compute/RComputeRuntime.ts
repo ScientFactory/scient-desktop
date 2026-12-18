@@ -109,6 +109,7 @@ export const R_KERNEL_LANGUAGE: KernelLanguage = {
   inEnvironment: (platform) =>
     platform === "win32" ? [NodePath.join("Lib", "R", "bin", "R.exe")] : ["bin/R"],
   setup: { version: ARK_VERSION, add: installArk },
+  privatePayload: (privateDirectory, platform) => [arkProgram(privateDirectory, platform)],
   // IRkernel answers no interrupt on Windows, so Ark runs there even for people who have IRkernel.
   ownKernelUsable: (platform) => platform !== "win32",
   launch: ({ executable, privateDirectory, environment, platform, home }) =>

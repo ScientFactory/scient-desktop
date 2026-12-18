@@ -54,6 +54,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { moveToTrash, type TrashHost } from "../scient/workspace/WorkspaceTrash.ts";
+import { MediaTools } from "../scient/media/MediaTools.ts";
 import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
 import {
   atomicWrite,
@@ -125,7 +126,6 @@ import {
 } from "./subtitleJob.ts";
 
 const revision = /^[0-9]{4}-[0-9]{2}-[0-9]{2}-[\p{L}\p{N}\p{M}-]+-[a-f0-9]{8}$/u;
-const ffmpegPath = () => process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
 const path = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096));
 const subtitleSelection = Schema.Union([
   Schema.Struct({ stream: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
@@ -642,6 +642,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStoreV2;
   const speech = yield* Speech.SpeechService;
   const generation = yield* TextGeneration;
+  const mediaTools = yield* MediaTools;
   const pendingReviews = new Map<string, Promise<unknown>>();
   let pendingWords: Promise<unknown> = Promise.resolve();
   const serializeWords = <A>(operation: () => Promise<A>): Promise<A> => {
@@ -682,6 +683,20 @@ const make = Effect.gen(function* () {
   const holdContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof acquireTranscriptionHold>>>();
   const run = Effect.runPromiseWith(holdContext);
+  /** The FFmpeg that runs now, if any; nothing is downloaded. */
+  const currentFfmpeg = () =>
+    run(mediaTools.current).then((tools) =>
+      Option.isSome(tools) ? tools.value.ffmpeg : undefined,
+    );
+  /** The FFmpeg to run, downloading Scient's copy on first use; a failure is tool-unavailable. */
+  const ensureFfmpeg = (signal: AbortSignal) =>
+    run(
+      mediaTools.ensure.pipe(
+        Effect.map((tools) => tools.ffmpeg),
+        Effect.mapError((error) => new MediaToolUnavailable({ message: error.message })),
+      ),
+      { signal },
+    );
   const captureGate = Semaphore.makeUnsafe(1);
   const sessionGate = Semaphore.makeUnsafe(1);
   const recordingSessions = makeRecordingSessions();
@@ -700,7 +715,8 @@ const make = Effect.gen(function* () {
       const fingerprint = `${stat.size}:${stat.mtimeMs}`;
       const cached = durationCache.get(file);
       if (cached?.fingerprint === fingerprint) return await cached.result;
-      const ffmpeg = ffmpegPath();
+      const ffmpeg = await currentFfmpeg();
+      if (ffmpeg === undefined) return undefined;
       const result = run(
         durationGate.withPermit(
           Effect.promise(() => probeRecordingDuration(ffmpeg, file, AbortSignal.timeout(5000))),
@@ -870,15 +886,9 @@ const make = Effect.gen(function* () {
     project: string,
     input: typeof InventoryInput.Type,
   ) {
-    const ffmpeg = ffmpegPath();
-    const mediaAvailable = yield* Effect.promise((signal) =>
-      runMediaTool(ffmpeg, ["-version"], {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
-      }).then(
-        () => true,
-        () => false,
-      ),
-    );
+    // Scient downloads its own FFmpeg when the computer has none, so only a platform without a
+    // pinned build reports the media tools missing.
+    const mediaAvailable = mediaTools.installable || Option.isSome(yield* mediaTools.current);
     const supported = (yield* speech.status).supported;
     const settings = yield* serverSettings.getSettings;
     const installed = new Set(
@@ -1099,7 +1109,7 @@ const make = Effect.gen(function* () {
             const settings = await run(serverSettings.getSettings, { signal });
             const vad = await openVad(speech, signal);
             try {
-              const ffmpeg = ffmpegPath();
+              const ffmpeg = await ensureFfmpeg(signal);
               return await sampleSpeechLanguage(
                 scoreSpeech(decodePcm(ffmpeg, source, signal, 0, 30, true), vad.score),
                 () =>
@@ -1138,11 +1148,13 @@ const make = Effect.gen(function* () {
           if (!inside(project, source)) throw invalid("The recording must live in the project.");
           const stat = await NodeFSP.stat(source);
           if (!stat.isFile()) throw invalid("Expected a media file.");
-          const duration = await recordingDuration(
-            ffmpegPath(),
-            source,
-            AbortSignal.timeout(5000),
-          ).catch(() => undefined);
+          const ffmpeg = await currentFfmpeg();
+          const duration =
+            ffmpeg === undefined
+              ? undefined
+              : await recordingDuration(ffmpeg, source, AbortSignal.timeout(5000)).catch(
+                  () => undefined,
+                );
           const media = {
             source,
             size: stat.size,
@@ -1891,7 +1903,11 @@ const make = Effect.gen(function* () {
             words,
             [source, await fingerprint(source)],
             undefined,
-            await recordingDuration(ffmpegPath(), source, AbortSignal.timeout(120_000)),
+            await recordingDuration(
+              await ensureFfmpeg(AbortSignal.any([waitSignal, AbortSignal.timeout(120_000)])),
+              source,
+              AbortSignal.timeout(120_000),
+            ),
           );
         }
         if (input.action === "suggestions-list")
@@ -2018,7 +2034,8 @@ const make = Effect.gen(function* () {
           const pass =
             correction.relisten && (correction.estimate?.relistenSeconds ?? 0) > 0
               ? relistenPass(
-                  job,
+                  // The recorded path may be an FFmpeg Scient has since replaced.
+                  { ...job, settings: { ...job.settings, ffmpeg: await ensureFfmpeg(signal) } },
                   { ...correction.relisten, audioSeconds: correction.estimate!.relistenSeconds },
                   signal,
                   async (deadline) => {
@@ -2173,7 +2190,6 @@ const make = Effect.gen(function* () {
           (input.action === "use-subtitles" || input.action === "discover-subtitles")
         )
           throw invalid("Subtitle actions require the server API.");
-        const ffmpeg = ffmpegPath();
         if (input.action === "discover-subtitles") {
           if (!NodePath.isAbsolute(input.source)) throw invalid("Expected an absolute media path.");
           const source = await NodeFSP.realpath(input.source);
@@ -2182,7 +2198,7 @@ const make = Effect.gen(function* () {
           return probeSubtitles(
             source,
             AbortSignal.any([waitSignal, AbortSignal.timeout(30_000)]),
-            ffmpeg,
+            await ensureFfmpeg(waitSignal),
           );
         }
         if (input.action === "use-subtitles" || input.action === "import-transcript") {
@@ -2218,6 +2234,8 @@ const make = Effect.gen(function* () {
             const previous = imported?.previousId ? await status(imported.previousId) : undefined;
             if (previous && previous.job.source !== source)
               throw invalid("The previous transcript belongs to a different recording.");
+            // A transcript file on its own is parsed without FFmpeg, so nothing is downloaded.
+            const ffmpeg = standalone ? "" : await ensureFfmpeg(signal);
             const decoder = standalone
               ? ""
               : (await runMediaTool(ffmpeg, ["-version"], { signal })).stdout.trim();
@@ -2497,6 +2515,7 @@ const make = Effect.gen(function* () {
           if (!(await NodeFSP.stat(source)).isFile())
             throw invalid("Expected a regular audio file.");
           const inputFingerprint = await fingerprint(source);
+          const ffmpeg = await ensureFfmpeg(signal);
           const { stdout } = await runMediaTool(ffmpeg, ["-version"], { signal });
           const catalog = input.engine === "local" ? getTranscriptionModel(input.model) : undefined;
           if (opts?.scoped && input.engine === "local" && !catalog)

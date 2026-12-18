@@ -18,9 +18,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { googleSignInPage } from "@t3tools/shared/scientGoogleSignIn";
-import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
+import { pageIdentityContradicts, signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
@@ -51,6 +53,9 @@ import {
   tickRememberScript,
 } from "./detection.ts";
 import { keepPrivateUntil, showsTab } from "./keepPrivate.ts";
+import type { PrivateSignIn } from "../agent/PrivateSignIns.ts";
+import type { PersistentOpen } from "../agent/persistentOpen.ts";
+import { paperHandoffShown, paperSignInWaiting } from "../../papers/paperRouteDeadline.ts";
 import { decodeTabHistory, holdTypedCodes } from "./privateHistory.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 import { hujiAccount } from "@t3tools/shared/scientLoginIdentity";
@@ -67,6 +72,17 @@ const REJECTION_SETTLE_CHECKS = 5;
 const EMPTY_PAGE_SETTLE_CHECKS = 3;
 
 export interface SignInOptions {
+  /** Server-derived, never accepted from tool arguments or page script. */
+  readonly persistentFor?: (profileId: string) => Effect.Effect<PersistentOpen, AccountsError>;
+  readonly privatePage?: (
+    tab: PreviewTabId,
+    profileId: string,
+    profileName: string,
+  ) => PrivateSignIn;
+  /** A pinned task: only a tab in the account's own profile. */
+  readonly strictProfile?: boolean;
+  /** Whether another saved login of this site and profile could be the one signed in. */
+  readonly anotherLogin?: (url: string, profileId: string) => boolean;
   /** The user's own check: their profile's agent access doesn't apply. */
   readonly userRun?: boolean;
   /** A setup check always starts in a separate tab, never a conversation's current page. */
@@ -102,7 +118,8 @@ export interface SignInOptions {
       readonly offered: ReadonlyArray<CodeCandidate>;
       readonly codeIssue?: AccountHandoff["codeIssue"];
     }>;
-    readonly used: (candidate: CodeCandidate) => Effect.Effect<void>;
+    /** No sign-in takes it again. `sent`: Scient typed and submitted it; undefined: the person's. */
+    readonly used: (candidate: CodeCandidate | undefined, sent: boolean) => Effect.Effect<void>;
     /** Whether the source a code came from is still on: one turned off stops its codes alone. */
     readonly sourceOn?: (candidate: CodeCandidate) => Effect.Effect<boolean>;
   };
@@ -111,6 +128,8 @@ export interface SignInOptions {
    * in one sign-in. The engine allows one such fallback at most, whatever it answers.
    */
   readonly fallback?: (kind: "password" | "code") => Effect.Effect<boolean>;
+  /** Gives back a fallback granted to this sign-in that ended without typing anything. */
+  readonly returnFallback?: Effect.Effect<void>;
   /**
    * Asked right before Scient types a value or submits by itself: why it stops now (the person
    * signed out, renewal was turned off, nobody is there for a code), or nothing.
@@ -220,6 +239,8 @@ const POST_SUBMIT_LOOK_MS = 500;
 const SECOND_FACTORS = new Set(["code", "push", "captcha", "passkey"]);
 const AGENT_WAIT = { waitMs: 180_000, lookGapMs: 2_000 };
 const CODE_LOOK_GAP_MS = 2_000;
+/** How long Scient looks for a code by itself before it sends the person a link to finish. */
+const CODE_ALONE_MS = 20_000;
 const SITE_LIMITED = "The site is limiting access from this network. Try again later.";
 
 /**
@@ -323,31 +344,40 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     });
   const broker = yield* PreviewAutomationBroker;
   const accounts = yield* AccountsService;
-  const invoke = previewInvoker(broker, scope, {
+  const guarded = {
+    guardedSignIn: true,
     mapError: browserFailure("The browser sign-in could not be completed."),
-  });
-  // A key's send waits up to half a minute for the site to answer the request it made.
-  const invokeSend = previewInvoker(broker, scope, {
-    mapError: browserFailure("The browser sign-in could not be completed."),
-    timeoutMs: KEY_SEND_MS,
-  });
-  const status = yield* invoke<PreviewAutomationStatus>("status", {}, tabId);
-  const current = status.tabs?.find((tab) => tab.tabId === (tabId ?? status.tabId));
+  } as const;
+  // Resolve the same concrete profile as preview_open before choosing the task store.
+  const status = yield* previewInvoker(broker, scope, guarded)<PreviewAutomationStatus>(
+    "status",
+    {},
+    tabId,
+  );
+  // The thread's last tab may belong to an earlier run with a different store key.
+  const current =
+    options.persistentFor && tabId === undefined
+      ? undefined
+      : status.tabs?.find((tab) => tab.tabId === (tabId ?? status.tabId));
   // Only the person's own tab, as it is: never another the thread has open.
   if (options.codeOnly && current === undefined)
     return yield* new AccountsError({ reason: "unavailable", message: "The tab is gone." });
   const onSite = current?.url ? anySiteMatches(details.sites, current.url) : false;
   const sameProfile = details.profileId === undefined || current?.profileId === details.profileId;
-  // The agent's own tab is used when it is on the account's site (in any profile: the password
-  // works anywhere) or in the account's profile, where it is sent to the site. A new tab opens the
-  // sign-in page, this page, or the account's first site.
+  if (options.strictProfile && tabId !== undefined && (!current || !sameProfile)) {
+    return yield* new AccountsError({
+      reason: "denied",
+      message: "Choose a tab on this site in the account’s browser profile.",
+    });
+  }
+  // Only the person's own press can choose a different internal profile on the same site.
   const reuse =
     !options.newTab &&
     (options.resume !== undefined ||
       (options.personTab === true && tabId !== undefined && onSite) ||
       (!options.person?.onInteraction &&
         current?.ownedByCaller === true &&
-        (sameProfile || (tabId !== undefined && onSite))));
+        (sameProfile || (!options.strictProfile && tabId !== undefined && onSite))));
   const firstSite = details.sites[0];
   const siteUrl =
     firstSite && (firstSite.startsWith("https://") ? firstSite : `https://${firstSite}`);
@@ -377,27 +407,43 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       reason: "denied",
       message: "The sign-in URL does not match the account's sites.",
     });
-  const open = (profileId: string | undefined) =>
-    invoke<PreviewAutomationStatus>(
-      "open",
-      { ...openInput, ...(profileId === undefined ? {} : { profileId }) },
-      reuse ? current?.tabId : undefined,
-    );
   // A reused tab keeps its profile. A new one opens in the row's: a university's lives in its own
   // profile, where its check then looks, whatever tab the person was on.
   const ownProfile = university
     ? (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
     : (details.profileId ?? current?.profileId);
+  const profileId = options.userRun
+    ? reuse
+      ? (current?.profileId ?? details.profileId)
+      : ownProfile
+    : (yield* authorizePreviewProfile(session, status, openInput)).profileId;
+  const resolved = profileId ?? status.defaultProfileId ?? DEFAULT_BROWSER_PROFILE_ID;
+  const persistent = options.persistentFor ? yield* options.persistentFor(resolved) : undefined;
+  const invoke = previewInvoker(broker, scope, { ...guarded, persistent });
+  // A key's send waits up to half a minute for the site to answer the request it made.
+  const invokeSend = previewInvoker(broker, scope, {
+    ...guarded,
+    persistent,
+    timeoutMs: KEY_SEND_MS,
+  });
+  const open = invoke<PreviewAutomationStatus>(
+    "open",
+    {
+      ...openInput,
+      ...(persistent?.scientPersistentKey
+        ? { profileId: resolved }
+        : profileId === undefined
+          ? {}
+          : { profileId }),
+    },
+    reuse ? current?.tabId : undefined,
+  );
   const opened = options.userRun
-    ? yield* open(reuse ? (current?.profileId ?? details.profileId) : ownProfile)
-    : yield* authorizePreviewProfile(session, status, openInput).pipe(
-        Effect.flatMap(({ profileId }) =>
-          accounts.admitProfileTab(
-            profileId,
-            session.threadId,
-            recordProfileUse(session, profileId, open(profileId)),
-          ),
-        ),
+    ? yield* open
+    : yield* accounts.admitProfileTab(
+        resolved,
+        session.threadId,
+        recordProfileUse(session, resolved, open),
       );
   if (!opened.tabId)
     return yield* new AccountsError({
@@ -405,8 +451,26 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       message: "No browser tab is available for sign-in.",
     });
   const target = opened.tabId;
-  if (options.onTab)
-    yield* options.onTab(target, opened.tabs?.find((tab) => tab.tabId === target)?.profileId);
+  const selected = opened.tabs?.find((tab) => tab.tabId === target)?.profileId;
+  if (
+    (persistent?.scientPersistentKey && selected !== resolved) ||
+    (options.privatePage && !selected) ||
+    (options.strictProfile && details.profileId && selected !== details.profileId)
+  ) {
+    return yield* new AccountsError({
+      reason: "denied",
+      message: "The sign-in tab or profile changed.",
+    });
+  }
+  const privatePage =
+    selected && options.privatePage
+      ? options.privatePage(
+          target,
+          selected,
+          opened.profiles?.find((p) => p.id === selected)?.name ?? selected,
+        )
+      : undefined;
+  if (options.onTab) yield* options.onTab(target, selected);
   let password =
     period || secrets.password === undefined ? undefined : Redacted.value(secrets.password);
   let totp = period || secrets.totp === undefined ? undefined : Redacted.value(secrets.totp);
@@ -493,7 +557,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     keyFitsFor(after) &&
     chosenHere(after) === chosenHere(before);
   /** Every code box read, before anything is decided on it. */
+  let lastObserved: SignInDetection | undefined;
   const observe = (page: SignInDetection) => {
+    lastObserved = page;
     if (page.codeCue === true) cueSeen = true;
     if (page.otp !== null)
       options.onCodeBox?.(codeBoxId(page, page.otp), keyFitsFor(page) ? "fits" : "seen");
@@ -518,6 +584,17 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       ...(username === undefined ? {} : { accountName: username }),
       passwordSent: submissions.some(({ fields }) => fields.includes("password")),
     });
+    if (
+      privatePage &&
+      decision.type === "fill" &&
+      googleSignInPage(page.url ?? page.origin) !== null
+    )
+      return {
+        type: "needs-user" as const,
+        kind: "other" as const,
+        message: "Google's sign-in needs you.",
+      };
+    // Hands off: nothing goes in or out, the username included, until the person acts here.
     const link = decision.type === "fill" ? signInLinkAt(page, decision) : undefined;
     // Hands off: nothing goes in or out, the username included, until the person acts here. A link
     // that only leads back to itself is on a page that asks them something, as a chooser does.
@@ -590,6 +667,19 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           Effect.ensuring(notePlace),
         )
       : Effect.sync(() => typedCodes.push(code)).pipe(Effect.andThen(typing));
+  const { mapError, ...unmapped } = guarded;
+  const direct = previewInvoker(broker, scope, { ...unmapped, persistent });
+  const inUse = (error: { readonly _tag: string; readonly reason?: unknown }) =>
+    error._tag === "PreviewAutomationControlInterruptedError" &&
+    (error.reason === "humanControl" || error.reason === "interrupted");
+  /** False when a person was using the page: their input wins and nothing was typed or pressed. */
+  const unlessInUse = (...step: Parameters<typeof direct>) =>
+    direct(...step).pipe(
+      Effect.as(true),
+      Effect.catch((error) =>
+        inUse(error) ? Effect.succeed(false) : Effect.fail(mapError(error)),
+      ),
+    );
   // Only the person can finish this way, on the return from a real prompt. A check
   // can prove a session, never what the person typed or which saved value worked.
   const manual =
@@ -602,24 +692,38 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   /** The code field of the last challenge seen: a new one makes earlier messages someone else's. */
   let lastChallenge: string | undefined;
   let agentCode = options.agentCode;
+  const { privateSignIns, tabWaits } = yield* accounts.signInAttempts;
   const attemptKey = options.attemptId ?? NodeCrypto.randomUUID();
   const switchVersion = options.codes?.version ?? Effect.succeed(0);
-  let fallbackSpent = false;
+  /** Held: granted by the login's budget. Spent: something may have been typed with it. */
+  let fallback: "unused" | "held" | "spent" = "unused";
+  const submitted = (field: "password" | "otp") =>
+    submissions.some(({ fields }) => fields.includes(field));
   /**
    * One submission of a password and one of a code per sign-in; a second of either, sent by Scient
    * rather than chosen by the person, is the sign-in's one fallback, if the login's budget allows.
    */
   const mayResubmit = Effect.fn("accounts.signIn.mayResubmit")(function* (
-    kind: "password" | "code",
+    fields: ReadonlyArray<string>,
   ) {
-    const field = kind === "password" ? "password" : "otp";
-    if (!submissions.some(({ fields }) => fields.includes(field))) return true;
-    if (university && kind === "password") return false;
-    if (kind === "code" && submissions.some(({ unanswered }) => unanswered)) return false;
-    if (fallbackSpent) return false;
-    if (options.fallback && !(yield* options.fallback(kind))) return false;
-    fallbackSpent = true;
-    return true;
+    const [again, another] = (["password", "otp"] as const).filter(
+      (field) => fields.includes(field) && submitted(field),
+    );
+    if (again === undefined) return true;
+    if (another !== undefined || fallback === "spent") return false;
+    if (university && again === "password") return false;
+    if (again === "otp" && submissions.some(({ unanswered }) => unanswered)) return false;
+    if (fallback === "held") return true;
+    const granted = options.fallback?.(again === "otp" ? "code" : "password");
+    // Once the login's budget has paid, this sign-in knows it, even if it is ended right then.
+    return yield* (granted ?? Effect.succeed(true)).pipe(
+      Effect.tap((allowed) =>
+        Effect.sync(() => {
+          if (allowed) fallback = "held";
+        }),
+      ),
+      Effect.uninterruptible,
+    );
   });
   const learned = new Set<string>();
   const patience = options.person ?? {
@@ -750,13 +854,15 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       return undefined;
     });
     /** Looked at right before a submit: a limit or a check means nothing more is sent. */
-    const lookBeforeSubmit = invoke<unknown>(
+    const lookBeforeSubmit = direct<unknown>(
       "evaluate",
       { expression: period ? hujiSignInStopScript : signInStopScript },
       target,
     ).pipe(
       Effect.flatMap(decodeStop),
-      Effect.map((seen) => seen.limited === true || seen.captcha === true),
+      Effect.map((seen): boolean | "in use" => seen.limited === true || seen.captcha === true),
+      // A person using the page is no check or limit: they have what was typed.
+      Effect.catchIf(inUse, () => Effect.succeed("in use" as const)),
     );
     /** Why `stillAllowed` stopped the last submit. */
     let stopReason: string | undefined;
@@ -773,7 +879,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             Effect.andThen(lookBeforeSubmit),
           ),
         ),
-        Effect.orElseSucceed(() => true),
+        Effect.orElseSucceed(() => true as const),
       );
     });
     let settledHujiTab = false;
@@ -979,33 +1085,47 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         // During a limit only the person's own sign-in goes on, by hand: Scient submits nothing.
         if (page.limited && !options.person)
           return { outcome: "limited" as const, message: action.message, tabId: target };
-        const nobodyHere = session.unattended || options.stopAtCode === true;
+        const nobodyHere = !privatePage && (session.unattended || options.stopAtCode === true);
         // With nobody to answer, a code is still looked for in the sources, and offered for Insert;
         // a phone approval is still watched for, so the sign-in goes on once the person taps it.
         const lookOnly = nobodyHere && action.kind === "code" && options.codes !== undefined;
         const watchPush = nobodyHere && action.kind === "push";
-        if (action.kind === undefined || (session.unattended && !lookOnly && !watchPush))
+        if (
+          action.kind === undefined ||
+          (!privatePage && session.unattended && !lookOnly && !watchPush)
+        )
           return {
             outcome: "needs-user" as const,
             message: action.message,
             tabId: target,
             ...pendingAt(action.kind, page.via),
           };
-        if (options.stopAtCode && action.kind === "code" && !lookOnly)
+        if (!privatePage && options.stopAtCode && action.kind === "code" && !lookOnly)
           return {
             outcome: "needs-user" as const,
             message: "It needs a code.",
             tabId: target,
             ...pendingAt(action.kind, page.via),
           };
-        const waitFor = lookOnly
-          ? { waitMs: options.codeWaitMs ?? AGENT_WAIT.waitMs, lookGapMs: CODE_LOOK_GAP_MS }
-          : patience;
+        if (!privatePage) yield* paperSignInWaiting;
+        const waitFor = privatePage
+          ? { ...patience, waitMs: yield* paperHandoffShown(patience.waitMs) }
+          : lookOnly
+            ? { waitMs: options.codeWaitMs ?? AGENT_WAIT.waitMs, lookGapMs: CODE_LOOK_GAP_MS }
+            : patience;
+        if (privatePage && (!privatePage.active() || waitFor.waitMs <= 0))
+          return {
+            outcome: "needs-user" as const,
+            message: "The sign-in request has ended.",
+            tabId: target,
+          };
         const handoffId = NodeCrypto.randomUUID();
         const startedAt = timestamp;
         // The code belongs to the page that asked for it, not to wherever the tab is by now.
         let codeOrigin: string | undefined;
         let codeField: string | null = null;
+        /** Someone signs in here from another device, or did: the card can be shared at any time. */
+        const shared = () => privatePage !== undefined || privateSignIns.wasShared(handoffId);
         const codeNeeded = yield* Deferred.make<void>();
         const noteCodeNeeded = Effect.suspend(() => {
           if (action.type !== "needs-user" || action.kind !== "code") return Effect.void;
@@ -1039,11 +1159,23 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             : Effect.succeed(true);
         /** This step's challenge: the attempt, the page and its code field, across resumes. */
         const challengeId = () => `${attemptKey}|${codeOrigin ?? ""}|${codeField ?? ""}`;
+        /** Whose box holds a code left for the person to send. Each time is its own object. */
+        let left: { readonly challenge: string } | undefined;
+        /** A person used the page as a code was to go in: what they typed in its box stays. */
+        let personCame = false;
+        /** What was given before this and still waits would type over it; a later choice may. */
+        const leaveForPerson = Effect.gen(function* () {
+          left = { challenge: challengeId() };
+          textedCode = undefined;
+          claimedId = undefined;
+          yield* accounts.chosenHandoffCode(handoffId);
+          yield* accounts.releaseHandoffCode(handoffId);
+        });
         /**
          * `found`: Scient's own (a source's or an agent's), one per challenge and only with the
          * hand-off's claim; otherwise the person's. `fromSources`: it obeys the switch.
          */
-        const enterCode = Effect.fn("accounts.signIn.enterCode")(function* (
+        const typeCode = Effect.fn("accounts.signIn.enterCode")(function* (
           code: string,
           found = false,
           /** A source's code: the switch as it was when the code was picked. */
@@ -1061,6 +1193,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 : options.codes.enabled;
             return (yield* on) && (yield* switchVersion) === pickedUnder;
           });
+          const used = (sent: boolean) =>
+            options.codes ? options.codes.used(candidate, sent) : Effect.void;
           const field = yield* inspect(step);
           // Only into the challenge it was found or chosen for; a limit or a check that appeared
           // meanwhile stops it before anything is sent.
@@ -1071,18 +1205,20 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             field.page.limited ||
             field.page.challenge
           ) {
+            if (candidate) yield* used(false);
             ({ page, timestamp } = field);
             return "continue" as const;
           }
-          // In the person's own tab, a box they started is theirs: Scient's own code is offered.
-          if (found && options.codeOnly && field.page.otpTouched) {
+          // In the person's own tab, or the one they use from another device, a box they started
+          // is theirs: Scient's own code is offered.
+          if (found && (options.codeOnly || shared() || personCame) && field.page.otpTouched) {
             ({ page, timestamp } = field);
             return "spent" as const;
           }
           if (
             found &&
             (submissions.some((entry) => entry.found && entry.challenge === challengeId()) ||
-              !(yield* mayResubmit("code")) ||
+              !(yield* mayResubmit(["otp"])) ||
               (options.stillAllowed !== undefined && (yield* options.stillAllowed) !== undefined) ||
               // The person's click and Scient's own code claim the hand-off; the first wins.
               !(yield* accounts.claimHandoffCode(handoffId)))
@@ -1100,26 +1236,41 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "refused" as const;
           }
-          yield* typeHeld(
-            {
-              origin: codeOrigin,
-              selector: field.page.otp,
-              expected: code,
-              ...identity(field.page),
-            },
-            invoke(
-              "accountType",
-              {
-                origin: codeOrigin,
-                selector: field.page.otp,
-                text: code,
-                clear: true,
-                secret: true,
-                ...inspected(field.page),
-              },
-              target,
-            ),
+          const before = fallback;
+          const entry: Typed = {
+            origin: codeOrigin,
+            selector: field.page.otp,
+            expected: code,
+            ...identity(field.page),
+          };
+          const typed = yield* typeHeld(
+            entry,
+            Effect.suspend(() => {
+              if (found && submitted("otp")) fallback = "spent";
+              return unlessInUse(
+                "accountType",
+                {
+                  origin: codeOrigin,
+                  selector: field.page.otp,
+                  text: code,
+                  clear: true,
+                  secret: true,
+                  ...inspected(field.page),
+                },
+                target,
+              );
+            }),
           );
+          // Not now, and not for good: the sign-in keeps waiting and the code can still go in.
+          if (!typed) {
+            fallback = before;
+            personCame = true;
+            // Never in the page, so nothing there is Scient's to clear.
+            typedCodes.splice(typedCodes.indexOf(entry), 1);
+            if (found) yield* accounts.releaseHandoffCode(handoffId);
+            ({ page, timestamp } = field);
+            return "busy" as const;
+          }
           options.onCodeBox?.(codeBoxId(field.page, field.page.otp), "other");
           submissions.push({
             origin: field.page.origin,
@@ -1128,7 +1279,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ...(found ? { found: true as const, challenge: challengeId() } : {}),
             ...(fromSources ? { sourced: true as const } : {}),
           });
-          if (yield* stopBeforeSubmit) {
+          const stop = yield* stopBeforeSubmit;
+          if (stop === true) {
+            yield* used(false);
             ({ page, timestamp } = yield* inspect(step));
             return "continue" as const;
           }
@@ -1151,20 +1304,68 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = yield* inspect(step));
             return holds ? ("refused" as const) : ("spent" as const);
           }
-          if (field.page.submit) yield* invoke("click", { selector: field.page.submit }, target);
-          else yield* invoke("press", { key: "Enter" }, target);
+          const sent =
+            stop === false &&
+            (yield* field.page.submit
+              ? unlessInUse("click", { selector: field.page.submit }, target)
+              : unlessInUse("press", { key: "Enter" }, target));
+          yield* used(sent);
+          // The code is in the box and the person is at the page: they send it.
+          if (!sent) {
+            yield* leaveForPerson;
+            ({ page, timestamp } = yield* inspect(step));
+            return "spent" as const;
+          }
           yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
           ({ page, timestamp } = yield* inspect(step));
           return "continue" as const;
         });
+        // The person's answer in the chat and Scient's own lookup race. One code goes in at a time,
+        // and none once another's answer has ended this wait.
+        const turns = yield* Semaphore.make(1);
+        let over = false;
+        /** Over a code left for the person, only what they give from then on may go in. */
+        const enterCode = (
+          code: string,
+          found = false,
+          pickedUnder?: number,
+          candidate?: CodeCandidate,
+          /** What was left when the person gave this code. */
+          since = left,
+        ) =>
+          Effect.suspend(() =>
+            over || (found ? left?.challenge === challengeId() : left !== since)
+              ? Effect.succeed("spent" as const)
+              : typeCode(code, found, pickedUnder, candidate),
+          ).pipe(
+            Effect.tap((entered) =>
+              Effect.sync(() => {
+                over ||= entered === "continue" || entered === "refused";
+              }),
+            ),
+            turns.withPermits(1),
+          );
         // A push or CAPTCHA can turn into a code partway, so the card waits until one is needed.
         const answered =
-          options.askCode && !lookOnly
+          options.askCode && !lookOnly && !privatePage
             ? Deferred.await(codeNeeded).pipe(
                 Effect.andThen(
                   Effect.suspend(() => options.askCode!(new URL(codeOrigin ?? page.origin).host)),
                 ),
-                Effect.flatMap((code) => enterCode(code)),
+                Effect.flatMap((code) => {
+                  const since = left;
+                  return enterCode(code, false, undefined, undefined, since).pipe(
+                    Effect.repeat({
+                      while: (entered) => entered === "busy",
+                      schedule: Schedule.spaced(waitFor.lookGapMs),
+                    }),
+                  );
+                }),
+                Effect.filterOrElse(
+                  (entered): entered is "continue" | "refused" =>
+                    entered === "continue" || entered === "refused",
+                  () => Effect.never,
+                ),
               )
             : Effect.never;
         /** The codes offered for Insert, by the id the person's click sends; digits stay here. */
@@ -1186,8 +1387,24 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             claimedUnder = before;
           }
         });
+        const findsCodes =
+          privatePage !== undefined &&
+          options.codes !== undefined &&
+          (yield* options.codes.enabled);
         const wait = Effect.gen(function* () {
           let published = "";
+          const share = (site: string) => {
+            if (
+              action.type === "needs-user" &&
+              action.kind === "code" &&
+              findsCodes &&
+              offered.size === 0 &&
+              codeIssue === undefined &&
+              timestamp < startedAt + CODE_ALONE_MS
+            )
+              return;
+            privatePage?.show(handoffId, site, startedAt + waitFor.waitMs);
+          };
           const update = Effect.fn("accounts.signIn.updateHandoff")(function* () {
             if (action.type !== "needs-user" || action.kind === undefined) return;
             const site = new URL(page.origin).host;
@@ -1226,7 +1443,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 : undefined;
             const savedKey = action.kind === "code" && keyOffered(page);
             const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${codeIssue ?? ""}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
-            if (signature === published) return;
+            if (signature === published) return share(site);
             yield* accounts.setHandoff(
               {
                 handoffId,
@@ -1256,10 +1473,18 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 startedAt: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
                 expiresAt: DateTime.formatIso(DateTime.makeUnsafe(startedAt + waitFor.waitMs)),
               },
-              invoke("open", { tabId: target, reuseExistingTab: true, open: true }, target).pipe(
-                Effect.asVoid,
-              ),
+              invoke(
+                "open",
+                {
+                  tabId: target,
+                  reuseExistingTab: true,
+                  open: true,
+                  ...(persistent?.scientPersistentKey && { profileId: resolved }),
+                },
+                target,
+              ).pipe(Effect.asVoid),
             );
+            share(site);
             published = signature;
           });
           // The card shows this tab live in the conversation; "Open browser" reveals it elsewhere.
@@ -1267,6 +1492,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           if (options.person?.onInteraction) yield* options.person.onInteraction(target);
           yield* noteCodeNeeded;
           for (let poll = 0; poll < waitFor.waitMs / waitFor.lookGapMs; poll++) {
+            if (
+              privatePage &&
+              (!(yield* privatePage.current) ||
+                (options.stillAllowed && (yield* options.stillAllowed)))
+            )
+              return "cancelled" as const;
             if (yield* accounts.handoffCancelled(handoffId)) return "cancelled" as const;
             // Only while the card offers it, read once, and only for the card revision on screen
             // whose box is still the one shown: a click on a replaced card or box counts for nothing.
@@ -1299,6 +1530,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               target,
             ).pipe(Effect.andThen(inspect(step)), Effect.option);
             if (yield* accounts.handoffCancelled(handoffId)) return "cancelled" as const;
+            if (privatePage && !(yield* privatePage.current)) return "cancelled" as const;
             if (looked._tag === "None") {
               if (manual) delete manual.returnPage;
               // A tab that is gone is the person's no, said or not; any other failure is waited out.
@@ -1324,6 +1556,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               (options.codeOnly && action.kind !== "code")
             )
               return "continue" as const;
+            // A push can have become a code: its box is known before anything goes in.
+            yield* noteCodeNeeded;
             // The person's click comes first, and counts until the wait's own deadline.
             yield* readClaim;
             const chosen = claimedId === undefined ? undefined : offered.get(claimedId);
@@ -1341,11 +1575,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               claimedUnder !== undefined
             ) {
               const entered = yield* enterCode(chosen.code, false, claimedUnder, chosen);
-              if (entered === "refused") return entered;
-              if (entered !== "spent") {
-                yield* options.codes.used(chosen);
-                return entered;
-              }
+              if (entered === "refused" || entered === "continue") return entered;
+              // Typed, or not wanted here: trying it again would fight the person.
+              if (entered !== "busy") claimedId = undefined;
             }
             // The person's tap on "Use a backup code": the next one goes in, taken off the list.
             if (action.kind === "code" && claimedId === BACKUP_CODE_ID && options.backupCode) {
@@ -1353,7 +1585,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               const code = yield* options.backupCode;
               if (code !== undefined) {
                 const entered = yield* enterCode(Redacted.value(code));
-                if (entered !== "spent") return entered;
+                // Off the list already, so it waits for the person like a texted code.
+                if (entered === "busy") textedCode = code;
+                else if (entered === "continue" || entered === "refused") return entered;
               }
             }
             // The person's tap on the saved key: it goes into the box on screen, and only there.
@@ -1371,14 +1605,16 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               const code = Redacted.value(textedCode);
               textedCode = undefined;
               const entered = yield* enterCode(code);
-              if (entered !== "spent") return entered;
+              if (entered === "busy") textedCode = Redacted.make(code);
+              else if (entered === "continue" || entered === "refused") return entered;
             }
             if (timestamp - startedAt >= waitFor.waitMs) break;
             if (action.kind === "code" && agentCode !== undefined) {
               const code = agentCode;
               agentCode = undefined;
               const entered = yield* enterCode(code, true);
-              if (entered !== "spent") return entered;
+              if (entered === "busy") agentCode = code;
+              else if (entered === "continue" || entered === "refused") return entered;
             }
             // Offers are always kept current; only Scient's own entry waits on the rules above.
             if (action.kind === "code" && options.codes) {
@@ -1410,26 +1646,21 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                   lookedUnder,
                   look.automatic,
                 );
-                if (entered === "refused") return entered;
-                if (entered !== "spent") {
-                  yield* sources.used(look.automatic);
-                  return entered;
-                }
+                if (entered === "refused" || entered === "continue") return entered;
               }
             }
             yield* update();
-            yield* noteCodeNeeded;
           }
           return "timeout" as const;
         });
         // The browser says the tab closed: no look still on its way to that page is waited for.
-        const { tabWaits } = yield* accounts.signInAttempts;
         const tabWait = { tabId: target, closed: yield* Deferred.make<void>() };
         tabWaits.add(tabWait);
         const closed = Deferred.await(tabWait.closed).pipe(Effect.as("cancelled" as const));
         // One race: a close that comes while the losers clean up doesn't undo what already won.
         const result = yield* Effect.raceAllFirst([wait, answered, closed]).pipe(
           Effect.ensuring(Effect.sync(() => tabWaits.delete(tabWait))),
+          Effect.ensuring(Effect.sync(() => privatePage?.hide(handoffId))),
           Effect.ensuring(accounts.removeHandoff(handoffId)),
         );
         if (manual) delete manual.returnPage;
@@ -1494,11 +1725,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       const stopped = typesSecret ? yield* stopNow : undefined;
       if (stopped !== undefined)
         return { outcome: "needs-user" as const, message: stopped, tabId: target };
-      if (
-        (action.fields.some(({ field }) => field === "password") &&
-          !(yield* mayResubmit("password"))) ||
-        (action.fields.some(({ field }) => field === "otp") && !(yield* mayResubmit("code")))
-      )
+      if (!(yield* mayResubmit(action.fields.map(({ field }) => field))))
         return submissions.some(({ unanswered }) => unanswered)
           ? leftWithSite()
           : {
@@ -1523,13 +1750,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           };
         // A field the action gained on the second look answers to the same budget: a resumed
         // attempt types a second password only through its gate.
-        const gained = again.fields.filter(
-          ({ field }) => !decided.some((before) => before.field === field),
-        );
-        if (
-          (gained.some(({ field }) => field === "password") && !(yield* mayResubmit("password"))) ||
-          (gained.some(({ field }) => field === "otp") && !(yield* mayResubmit("code")))
-        )
+        if (!(yield* mayResubmit(again.fields.map(({ field }) => field))))
           return submissions.some(({ unanswered }) => unanswered)
             ? leftWithSite()
             : {
@@ -1612,6 +1833,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           },
           target,
         );
+        if (field.field !== "username" && submitted(field.field)) fallback = "spent";
         // In the person's own tab the key's code is held private like any other.
         yield* options.codeOnly === true && field.field === "otp"
           ? typeHeld(filled.at(-1)!, typing)
@@ -1798,6 +2020,33 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     return { outcome: "failed" as const, message: SIGN_IN_TOO_LONG, tabId: target };
   });
   return yield* run.pipe(
+    // A Log out button proves that somebody signed in. Only a page naming somebody else is wrong;
+    // most sites name nobody, and that session stays signed in.
+    Effect.map((result) => {
+      if (result.outcome !== "signed-in" || !options.anotherLogin || !lastObserved) return result;
+      const { origin, identity } = lastObserved;
+      if (!anySiteMatches(details.sites, origin)) return result;
+      if (pageIdentityContradicts(details.username, identity))
+        return {
+          outcome: "needs-user" as const,
+          tabId: target,
+          message: `The page shows another account, not ${account.name}.`,
+        };
+      const sent =
+        !correcting &&
+        !options.personSubmitted?.() &&
+        submissions.some((item) => item.fields.includes("username")) &&
+        submissions.some((item) => item.fields.includes("password"));
+      return identity ||
+        sent ||
+        !options.anotherLogin(origin, selected ?? DEFAULT_BROWSER_PROFILE_ID)
+        ? result
+        : {
+            ...result,
+            message:
+              "The site was already signed in and doesn't show which account. Check it first.",
+          };
+    }),
     Effect.orElseSucceed(() => ({
       outcome: "failed" as const,
       message: "The browser sign-in could not be completed.",
@@ -1808,6 +2057,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         signedInAtEnd = result.outcome === "signed-in";
         codeTakenAtEnd = "codeTaken" in result;
       }),
+    ),
+    Effect.ensuring(
+      Effect.suspend(() =>
+        fallback === "held" && options.returnFallback ? options.returnFallback : Effect.void,
+      ),
     ),
     Effect.ensuring(
       Effect.gen(function* () {
@@ -1824,6 +2078,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             target,
             {
               invocation: scope,
+              ...(persistent?.scientPersistentKey
+                ? {
+                    persistent: {
+                      scientPersistentKey: persistent.scientPersistentKey,
+                      profileId: resolved,
+                    },
+                  }
+                : {}),
               accountId: account.accountId,
               accountName: account.name,
               entries: typedEntries,
@@ -1857,9 +2119,16 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             Effect.as(true),
             Effect.orElseSucceed(() => false),
           ),
-          show: invoke("open", { tabId: target, reuseExistingTab: true, open: true }, target).pipe(
-            Effect.ignore,
-          ),
+          show: invoke(
+            "open",
+            {
+              tabId: target,
+              reuseExistingTab: true,
+              open: true,
+              ...(persistent?.scientPersistentKey && { profileId: resolved }),
+            },
+            target,
+          ).pipe(Effect.ignore),
         }).pipe(Effect.provideService(AccountsService, accounts)));
       }).pipe(Effect.ignore),
     ),

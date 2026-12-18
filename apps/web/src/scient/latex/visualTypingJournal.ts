@@ -17,6 +17,19 @@ import { parseTypingDraft, storedTypingSnapshot, typingDraftIdentity } from "./v
 const notify = (key: string) =>
   window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
 
+/** This window's journal writes for each document, in order. */
+const queues = new Map<string, Promise<unknown>>();
+function inOrder<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const result = (queues.get(key) ?? Promise.resolve()).then(work);
+  const settled = result
+    .catch(() => undefined)
+    .then(() => {
+      if (queues.get(key) === settled) queues.delete(key);
+    });
+  queues.set(key, settled);
+  return result;
+}
+
 function installSnapshot(key: string, raw: string): boolean {
   const snapshot = storedTypingSnapshot(raw);
   const existing = typingDraftIdentity(key);
@@ -36,6 +49,9 @@ export interface JournalOffer {
  */
 export async function prepareVisualTypingRecovery(key: string): Promise<JournalOffer | undefined> {
   if (typeof indexedDB === "undefined") return;
+  // A closing editor's last write says its typing was accepted: a read before it finds saved work
+  // unsaved. Later writes do not wait for this one: a view still open keeps its newer record.
+  await queues.get(key);
   const retained = await indexedDbDocumentInputs.read(keyFor(key));
   if (!retained) return;
   const token = retained.checkpoint.token;
@@ -82,18 +98,14 @@ export function createVisualTypingJournal(key: string) {
   let owned: DocumentInputCheckpoint | undefined;
   let baseline: string | undefined;
   let document: DocumentNode | undefined;
-  let tail = Promise.resolve(true);
   let sequence = 0;
   const identity = randomUUID();
   const ids = new WeakMap<DocumentNode, string>();
-  const enqueue = (work: () => Promise<boolean>) => {
-    const result = tail.then(work).catch(() => {
+  const enqueue = (work: () => Promise<boolean>) =>
+    inOrder(key, work).catch(() => {
       notify(key);
       return false;
     });
-    tail = result;
-    return result;
-  };
   // Remove this writer's record; onlyClean leaves pending input in place.
   const retire = (onlyClean: boolean) =>
     enqueue(async () => {

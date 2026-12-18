@@ -59,7 +59,13 @@ const workflow = YAML.parse(
   NodeFS.readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
 ) as { jobs: Record<string, Job> };
 
-function simulate(files: string[], eventName = "pull_request", reused = false, baseRef = "main") {
+function simulate(
+  files: string[],
+  eventName = "pull_request",
+  reused = false,
+  baseRef = "main",
+  notesOnly = false,
+) {
   // Main pushes and the nightly run select every lane; only PR and queue gates narrow them.
   const full = eventName !== "pull_request" && eventName !== "merge_group";
   const outputs = decide(eventName === "schedule" ? null : files, readWorkspace(), full).outputs;
@@ -67,6 +73,7 @@ function simulate(files: string[], eventName = "pull_request", reused = false, b
   const gates = Object.fromEntries(
     Object.entries({
       ...outputs,
+      notes_only: notesOnly,
       compute_changed: full || compute.realKernel || compute.managedPython || compute.pythonProduct,
       real_kernel: full || compute.realKernel,
       managed_python: full || compute.managedPython,
@@ -214,6 +221,38 @@ describe("CI workflow decisions", () => {
           `${consumerJob}: failure`,
         );
       }
+    },
+  );
+
+  it.each(["pull_request", "merge_group"])(
+    "%s replaces the matrices only with positive catalog proof and passing focused tests",
+    (eventName) => {
+      const files = ["apps/web/src/scient/releaseNotes/catalog.ts"];
+      const normal = simulate(files, eventName);
+      const focused = simulate(files, eventName, false, "main", true);
+      expect(normal.failures).toEqual([]);
+      expect(focused.failures).toEqual([]);
+      expect(normal.needs.release_notes!.result).toBe("skipped");
+      for (const id of [
+        "test",
+        "test_web",
+        "test_server",
+        "windows_packaging",
+        "remote_server_packaging",
+      ]) {
+        expect(normal.needs[id]!.result, id).toBe("success");
+        expect(focused.needs[id]!.result, id).toBe("skipped");
+      }
+      for (const id of ["release_notes", "lint", "build", "qualification", "check"])
+        expect(focused.needs[id]!.result, id).toBe("success");
+      const options = { eventName, qualifyingPr: true };
+      for (const result of ["skipped", "failure", "cancelled"]) {
+        focused.gateNeeds.release_notes!.result = result;
+        expect(jobFailures(focused.gateNeeds, options).join()).toContain("release_notes:");
+      }
+      focused.gateNeeds.release_notes!.result = "success";
+      focused.gateNeeds.changes!.result = "failure";
+      expect(jobFailures(focused.gateNeeds, options)).toContain("test: skipped without a reason");
     },
   );
 
@@ -697,7 +736,7 @@ describe("CI workflow decisions", () => {
     expect(require).toBeLessThan(at("Setup Vite+"));
   });
 
-  it("installs CI-script dependencies before Node tests and always tests every workspace", () => {
+  it("installs CI-script dependencies before Node tests and includes every workspace in the full matrix", () => {
     const steps = workflow.jobs.lint!.steps!;
     const install = steps.findIndex((step) => step.uses === "./.github/actions/setup-ci-deps");
     const nodeTests = steps.findIndex((step) => step.run?.includes("node --test"));
@@ -744,7 +783,10 @@ describe("CI workflow decisions", () => {
     expect(workflow.jobs.test!.name).toBe(
       "${{ matrix.part == 1 && 'Test' || format('Test {0}', matrix.part) }}",
     );
-    for (const id of ["build", "test", "test_web", "test_server"])
-      expect(workflow.jobs[id]!.if).not.toContain("needs.changes.outputs");
+    expect(workflow.jobs.build!.if).not.toContain("needs.changes.outputs");
+    for (const id of ["test", "test_web", "test_server"])
+      expect(workflow.jobs[id]!.if!.match(/needs\.changes\.outputs\.\w+/g)).toEqual([
+        "needs.changes.outputs.notes_only",
+      ]);
   });
 });

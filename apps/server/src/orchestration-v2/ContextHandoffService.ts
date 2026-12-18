@@ -643,32 +643,49 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   return [header, ...selected].join("\n\n");
 }
 
-// SCIENT-FORK:START — Scient's deferred history reads present Reply sources too.
-export function withReplySources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+function escapeHandoffJson(value: Record<string, string>): string {
+  return JSON.stringify(value)
+    .replaceAll("&", "\\u0026")
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e");
+}
+
+// SCIENT-FORK:START — Scient's deferred history reads present Reply and Thread sources too.
+export function withContextSources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   // SCIENT-FORK:END
   if (
     item.type !== "user_message" ||
-    !item.context?.records.some((record) => record.kind === "response")
+    !item.context?.records.some((record) => record.kind === "response" || record.kind === "thread")
   )
     return item;
 
   const referenced = new Set(
     collectComposerContextReferences(item.text)
-      .filter((ref) => ref.kind === "response")
-      .map((ref) => ref.contextId),
+      .filter((ref) => ref.kind === "response" || ref.kind === "thread")
+      .map((ref) => `${ref.kind}:${ref.contextId}`),
   );
+  if (referenced.size === 0) return item;
+
+  const emitted = new Set<string>();
   let text = item.text;
   for (const record of item.context.records) {
-    if (record.kind !== "response" || !("citation" in record) || !referenced.has(record.contextId))
-      continue;
-    const { threadId, environmentId } = record.citation;
-    const source = JSON.stringify({ threadId, environmentId, itemId: record.itemId })
-      .replaceAll("&", "\\u0026")
-      .replaceAll("<", "\\u003c")
-      .replaceAll(">", "\\u003e");
-    // SCIENT-FORK:START — agents read the reply with Scient's tool name.
-    text += `\n[Reply ${record.contextId}: ${scientAgentCopy("t3_thread_read")}(${source})]`;
-    // SCIENT-FORK:END
+    const key = `${record.kind}:${record.contextId}`;
+    if (!referenced.has(key) || emitted.has(key)) continue;
+    if (record.kind === "response" && "citation" in record) {
+      const { threadId, environmentId } = record.citation;
+      const source = escapeHandoffJson({ threadId, environmentId, itemId: record.itemId });
+      // SCIENT-FORK:START — agents read the reply with Scient's tool name.
+      text += `\n[Reply ${record.contextId}: ${scientAgentCopy("t3_thread_read")}(${source})]`;
+      // SCIENT-FORK:END
+      emitted.add(key);
+    } else if (record.kind === "thread" && "threadId" in record) {
+      const { threadId, environmentId } = record;
+      const source = escapeHandoffJson({ threadId, environmentId });
+      // SCIENT-FORK:START — agents read the thread with Scient's tool name.
+      text += `\n[Thread ${record.contextId}: ${scientAgentCopy("t3_thread_read")}(${source})]`;
+      // SCIENT-FORK:END
+      emitted.add(key);
+    }
   }
   return text === item.text ? item : { ...item, text };
 }
@@ -693,7 +710,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 "sourceOnly" in item
                   ? null
                   : historicalMessage(
-                      limitCommandOutput(replySources ? withReplySources(item) : item),
+                      limitCommandOutput(replySources ? withContextSources(item) : item),
                     );
               return message === null ? [] : [message];
             }),
@@ -915,7 +932,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
                 const message =
                   "sourceOnly" in item
                     ? null
-                    : historicalMessage(limitCommandOutput(withReplySources(item)));
+                    : historicalMessage(limitCommandOutput(withContextSources(item)));
                 if (message === null) return [];
                 const run = item.runId === null ? undefined : runsById.get(item.runId);
                 if (!run) return [message];

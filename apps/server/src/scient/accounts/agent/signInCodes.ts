@@ -217,11 +217,13 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
               : undefined;
         return codeIssue ? { ...choice, codeIssue } : choice;
       }),
-      used: (candidate: CodeCandidate) =>
+      /** One the person sent themselves, or replaced, says nothing about its sender. */
+      used: (candidate: CodeCandidate | undefined, sent: boolean) =>
         Clock.currentTimeMillis.pipe(
           Effect.map((now) => {
-            inserted = candidate;
-            for (const used of usedKeys(candidate)) attempts.usedCodes.set(used, now + USED_FOR_MS);
+            inserted = sent ? candidate : undefined;
+            for (const used of candidate ? usedKeys(candidate) : [])
+              attempts.usedCodes.set(used, now + USED_FOR_MS);
           }),
         ),
       /** The sign-in worked after a found code: its sender is this site's from now on. */

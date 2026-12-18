@@ -2,6 +2,7 @@ import {
   AccountsError,
   AccountId,
   EnvironmentId,
+  RunId,
   ThreadId,
   type AccountSummary,
   type AccountTarget,
@@ -42,6 +43,8 @@ const prompt = vi.hoisted(() => ({ active: false, renewalOff: false }));
 const onOpen = vi.hoisted(() => ({ current: undefined as ((url: string) => void) | undefined }));
 /** Each fallback the attempt budget is asked for: the route that would give it up. */
 const fallbacks = vi.hoisted(() => [] as Array<string>);
+/** The scope each sign-in handoff was shown for. */
+const handoffs = vi.hoisted(() => [] as Array<{ threadId: string; runId?: string | undefined }>);
 
 vi.mock("./paperRoutes.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof PaperRoutes>();
@@ -59,12 +62,41 @@ vi.mock("./paperRoutes.ts", async (importOriginal) => {
 vi.mock("./paperFetch.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof PaperFetch>();
   const { succeed } = await import("effect/Effect");
+  const { paperHandoffShown } = await import("./paperRouteDeadline.ts");
   const fetchFromPage: typeof actual.fetchFromPage = ({
     url,
     profileId,
-    admitSignIn,
-    verifiedRetry,
+    passive,
+    caller,
+    afterSignIn,
   }) => {
+    // A sign-in that shows its person a handoff, who finishes it in two and a half minutes.
+    if (url.includes("handoff"))
+      return Effect.gen(function* () {
+        handoffs.push({ threadId: caller.scope.threadId, runId: caller.scope.runId });
+        yield* paperHandoffShown();
+        yield* Effect.sleep("150 seconds");
+        if (afterSignIn && !(yield* afterSignIn))
+          return {
+            status: "no-access" as const,
+            reason: "sign-in" as const,
+            profileId,
+            openUrl: url,
+            message: "Access changed.",
+          };
+        return { status: "saved" as const, bytes: new Uint8Array([1]) };
+      });
+    if (url.includes("shared-login")) {
+      if (passive) return succeed({ status: "saved" as const, bytes: new Uint8Array([1]) });
+      caller.onBusy?.(Effect.sleep("20 seconds"));
+      return succeed({
+        status: "needs-sign-in",
+        reason: "sign-in",
+        message: "Already signing in",
+        openUrl: url,
+        profileId,
+      });
+    }
     if (url.includes("route-down") && !url.includes("openathens"))
       return Effect.fail(
         new AccountsError({ reason: "unavailable", message: "Page unavailable." }),
@@ -84,7 +116,7 @@ vi.mock("./paperFetch.ts", async (importOriginal) => {
     if (
       url.includes("session-confirm") &&
       url.includes("openathens") &&
-      (!session.checks || (url.includes("persistent") && verifiedRetry))
+      (!session.checks || (url.includes("persistent") && passive))
     )
       return succeed({
         status: "needs-sign-in",
@@ -98,9 +130,8 @@ vi.mock("./paperFetch.ts", async (importOriginal) => {
       url.includes("registered.pdf") ||
       (url.includes("session-confirm") && url.includes("openathens"))
     ) {
-      return Effect.gen(function* () {
-        expect(admitSignIn).toBeDefined();
-        expect(yield* admitSignIn!).toBe(false);
+      return Effect.sync(() => {
+        expect(passive).toBe(true);
         if (url.includes("session-confirm-sale"))
           return {
             status: "no-access" as const,
@@ -158,9 +189,10 @@ vi.mock("./paperLookup.ts", async (importOriginal) => {
         doi: asked.doi,
         landingUrl: `https://doi.org/${asked.doi}`,
         articleUrl: asked.url ?? `https://${asked.doi?.replace("/", ".")}.example.org/article`,
-        openAccess: asked.doi?.endsWith("free-missing-handle")
-          ? [{ pdfUrl: "https://repo.example/paper.pdf", version: "accepted" }]
-          : [],
+        openAccess:
+          asked.doi?.endsWith("free-missing-handle") || asked.doi?.endsWith("shared-login-free")
+            ? [{ pdfUrl: "https://repo.example/paper.pdf", version: "accepted" }]
+            : [],
       }),
     openAccessPdf: () => succeed(new Uint8Array([1, 2, 3])),
     registeredPdf: (doi: string) =>
@@ -246,6 +278,10 @@ const fetchAs = (
     ).pipe(
       Effect.provideService(AccountsService, {
         ...fake.service,
+        authorizeUse: (scope, target) =>
+          refused(target, scope)
+            ? Effect.fail(new AccountsError({ reason: "denied", message: "Permission changed" }))
+            : Effect.void,
         authorize: (scope, target) =>
           Effect.succeed(
             refused(target, scope)
@@ -276,6 +312,27 @@ it.effect("asks for a pinned scheduled task's run, so its pin decides the univer
     // regression: a paper fetched for a pinned run went through another sign-in.
     expect(outcome).toMatchObject({ state: "needs-you", needed: { kind: "access" } });
   }),
+);
+
+it.effect.each(["account", "profile"])(
+  "rechecks the scheduled task's %s pin after waiting for its turn at the publisher",
+  (kind) =>
+    Effect.gen(function* () {
+      const doi = "10.1/repinned-" + kind;
+      let repinned = false;
+      // Access settings and task id stay unchanged. Only the task's selected target changes.
+      onOpen.current = () => {
+        repinned = true;
+      };
+      const result = yield* fetchAs(
+        doi,
+        (target, scope) => repinned && target.type === kind && scope.scheduledTaskId === "task:pin",
+        { ...agent(doi), scheduledTaskId: "task:pin" },
+      ).pipe(Effect.ensuring(Effect.sync(() => void (onOpen.current = undefined))));
+      expect(result.opened).toHaveLength(1);
+      expect(result.opened[0]!.url).not.toContain("openathens");
+      expect(result.outcome).toMatchObject({ state: "needs-you", needed: { kind: "access" } });
+    }),
 );
 
 it.effect("skips a university the conversation may not use, and says so", () =>
@@ -822,4 +879,122 @@ it.effect("uses the profile that delivered after verification while it is still 
     const denied = yield* run("denied", true);
     expect(denied.opened.map((step) => step.profileId)).not.toContain("work");
   }),
+);
+
+it.effect.each([true, false])(
+  "a sign-in handed to the asking run's person outlasts the route deadline (run known: %s)",
+  (runKnown) =>
+    Effect.gen(function* () {
+      handoffs.length = 0;
+      const requester: PaperRequester = {
+        ...agent("10.77/handoff"),
+        ...(runKnown ? { runId: RunId.make("run-handoff") } : {}),
+      };
+      const fake = fakeAccounts({ accounts: [], agentAccess: true });
+      const fiber = yield* fetchOnePaper(
+        { doi: "10.77/handoff" },
+        requester,
+        () => Effect.undefined,
+      ).pipe(
+        Effect.provideService(AccountsService, {
+          ...fake.service,
+          authorize: () => Effect.succeed({ decision: "allowed" } as const),
+        }),
+        Effect.provideService(AgentInvocationContext, {} as never),
+        Effect.provideService(PreviewAutomationBroker, {} as never),
+        Effect.provideService(HttpClient.HttpClient, {} as never),
+        Effect.provideService(FileSystem.FileSystem, {} as never),
+        Effect.forkChild,
+      );
+      for (let turn = 0; turn < 12; turn += 1) yield* TestClock.adjust("30 seconds");
+      const outcome = yield* Fiber.join(fiber);
+      // The original thread and run reach the sign-in, so it can find that run's person.
+      expect(handoffs).toEqual([
+        {
+          threadId: requester.threadId,
+          runId: runKnown ? RunId.make("run-handoff") : undefined,
+        },
+      ]);
+      // regression: the 90-second route deadline cut the person's sign-in short.
+      expect(outcome).toMatchObject(
+        runKnown
+          ? { state: "saved", route: "publisher" }
+          : { state: "no-access", message: expect.stringContaining("took too long") },
+      );
+    }),
+);
+
+it.effect(
+  "three handoffs free the workers and the same publisher, then recheck permission before resuming",
+  () =>
+    Effect.gen(function* () {
+      handoffs.length = 0;
+      yield* TestClock.adjust("2 hours");
+      let withdrawn = false;
+      const fetch = (site: string, paper: string) => {
+        const requester = { ...agent(site + paper), runId: RunId.make("run-" + site + paper) };
+        return fetchOnePaper(
+          { url: "https://" + site + ".example.org/" + paper },
+          requester,
+          () => Effect.undefined,
+        ).pipe(
+          Effect.provideService(AccountsService, {
+            ...fakeAccounts({ accounts: [], agentAccess: true }).service,
+            authorize: () => Effect.succeed({ decision: "allowed" } as const),
+            authorizeUse: () =>
+              withdrawn && site === "a"
+                ? Effect.fail(
+                    new AccountsError({ reason: "denied", message: "Permission changed" }),
+                  )
+                : Effect.void,
+          }),
+          Effect.provideService(AgentInvocationContext, {} as never),
+          Effect.provideService(PreviewAutomationBroker, {} as never),
+          Effect.provideService(HttpClient.HttpClient, {} as never),
+          Effect.provideService(FileSystem.FileSystem, {} as never),
+          Effect.forkChild,
+        );
+      };
+      const pending = yield* Effect.forEach(["a", "b", "c"], (site) => fetch(site, "handoff"));
+      yield* TestClock.adjust("1 second");
+      expect(handoffs).toHaveLength(3);
+      const second = yield* fetch("a", "second-article");
+      yield* TestClock.adjust("8 seconds");
+      expect(second.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("12 seconds");
+      expect(second.pollUnsafe()).toBeDefined();
+      expect(yield* Fiber.join(second)).toMatchObject({ state: "saved" });
+      expect(pending.every((fiber) => fiber.pollUnsafe() === undefined)).toBe(true);
+      withdrawn = true;
+      yield* TestClock.adjust("150 seconds");
+      const results = yield* Effect.forEach(pending, (fiber) => Fiber.join(fiber));
+      expect(results.map((result) => result.state)).toEqual(["needs-you", "saved", "saved"]);
+    }),
+);
+
+it.effect(
+  "tries a free copy before waiting on a shared login and only retries passively afterward",
+  () =>
+    Effect.gen(function* () {
+      const read = (doi: string) =>
+        fetchAs(
+          doi,
+          () => false,
+          agent(doi),
+          [],
+          true,
+          true,
+          undefined,
+          "https://shared-login.example.org/article",
+        );
+      expect((yield* read("10.1/shared-login-free")).outcome).toMatchObject({
+        state: "saved",
+        route: "open-access",
+        version: "accepted",
+      });
+      expect((yield* read("10.1/shared-login")).outcome).toMatchObject({
+        state: "saved",
+        route: "publisher",
+      });
+    }),
 );

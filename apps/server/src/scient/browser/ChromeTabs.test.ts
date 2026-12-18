@@ -16,8 +16,11 @@ import {
   ProviderInstanceId,
   type PreviewAutomationStatus,
 } from "@t3tools/contracts";
-import type { Page, CDPSession } from "playwright-core";
+import { chromium, type Page, type CDPSession } from "playwright-core";
 import type { PreviewAutomationInvokeInput } from "../../mcp/PreviewAutomationBroker.ts";
+import { SessionControl } from "../../preview/SessionControl.ts";
+import { BrowserActivity } from "./BrowserActivity.ts";
+import { HumanControl } from "./HumanControl.ts";
 import { ChromeTabs, newChromeLifetime, targetsChrome } from "./ChromeTabs.ts";
 
 const scope = {
@@ -459,6 +462,185 @@ it("restarts the stalled-action timer after a human answers a blocking dialog", 
   }
 });
 
+/** A real disposable page. All navigation is fulfilled in-process and the loan
+ * receives the same CDP activity observer as the installed-Chrome relay. */
+async function localChromeLoan() {
+  const browser = await chromium.launch({ headless: true });
+  const lifetime = new AbortController();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<input id="name"><p>Next</p>',
+      }),
+    );
+    const url = "https://example.test/entry";
+    await page.goto(url);
+    const cdp = await page.context().newCDPSession(page);
+    const activity = new BrowserActivity();
+    const released: boolean[] = [];
+    const tabs = new ChromeTabs(
+      async () => [
+        {
+          port: 123,
+          profile: { name: "Lab", id: chromeId, grant: "grant", canCreate: true, tabs: [] },
+        },
+      ],
+      async (_port, _profile, _target, _grant, _foreground, lease, _download, _stop, watch) => {
+        await watch!(page, cdp, activity);
+        return {
+          page,
+          cdp,
+          title: "Example",
+          targetId: "synthetic",
+          release: async (close) => {
+            released.push(close);
+            lease.abort();
+          },
+        };
+      },
+    );
+    const call = (
+      request: Omit<PreviewAutomationInvokeInput, "scope">,
+      caller = scope,
+      signal = new AbortController().signal,
+    ) => tabs.invoke({ ...request, scope: caller }, signal) as Promise<PreviewAutomationStatus>;
+    const list = () => call({ operation: "status", input: { browser: "chrome" } });
+    await list();
+    const listing = (await call({
+      operation: "status",
+      input: { browser: "chrome", profileId: chromeId },
+    })) as PreviewAutomationStatus & { chromeListing: string };
+    const tabId = (
+      await call({
+        operation: "open",
+        chromeLifetime: lifetime,
+        input: { url, profileId: chromeId, chromeListing: listing.chromeListing },
+      })
+    ).tabId!;
+    const invoke = (operation: PreviewAutomationInvokeInput["operation"], input = {}) =>
+      call({ operation, input, tabId });
+    return {
+      invoke,
+      list,
+      call,
+      page,
+      cdp,
+      released,
+      tabId,
+      lifetime,
+      [Symbol.asyncDispose]: async () => {
+        lifetime.abort();
+        await browser.close();
+      },
+    };
+  } catch (error) {
+    lifetime.abort();
+    await browser.close();
+    throw error;
+  }
+}
+
+it("drops queued Chrome writes and masks a human's edit until a fresh owner snapshot", async () => {
+  await using loan = await localChromeLoan();
+  const { page, invoke, list, call, tabId, released } = loan;
+  const checked = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const press = vi.spyOn(page.keyboard, "press");
+  const hidden = vi.spyOn(page, "evaluate").mockImplementationOnce(async () => {
+    checked.resolve();
+    await resume.promise;
+    return false;
+  });
+  const running = invoke("press", { key: "Enter" });
+  await checked.promise;
+  const queued = invoke("press", { key: "Enter" });
+  await page.locator("#name").click();
+  await page.keyboard.type("a");
+  resume.resolve();
+  await Promise.all([
+    expect(running).rejects.toThrow("person"),
+    expect(queued).rejects.toThrow("control"),
+  ]);
+  hidden.mockRestore();
+  expect(press).not.toHaveBeenCalled();
+  const status = await invoke("status");
+  expect(status.control).toMatchObject({ owner: "human", ownedByCaller: false });
+  expect(status.url).toBeNull();
+  expect((await list()).tabs).toMatchObject([{ tabId, owner: "human", url: null }]);
+  await expect(invoke("open")).rejects.toThrow("person");
+  await expect(invoke("dialog", { accept: true })).rejects.toThrow("person");
+  await invoke("snapshot", { pixelsRequired: false });
+  const act = () => invoke("evaluate", { expression: "1 + 1" });
+  await expect(act()).rejects.toThrow("person");
+  using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  await page.goto("https://example.test/next");
+  await expect(act()).rejects.toThrow("person");
+  await expect(
+    call({ operation: "snapshot", tabId, input: {} }, { ...scope, providerSessionId: "other" }),
+  ).rejects.toThrow("unavailable");
+  expect((await invoke("status")).control?.owner).toBe("human");
+  clock.mockReturnValue(4_999);
+  await invoke("snapshot", { pixelsRequired: false });
+  await expect(act()).rejects.toThrow("person");
+  clock.mockReturnValue(5_000);
+  await invoke("snapshot", { pixelsRequired: false });
+  expect((await invoke("status")).control?.owner).toBe("agent");
+  await expect(act()).resolves.toBe(2);
+  await page.locator("#name").click();
+  await invoke("close");
+  expect(released).toEqual([false]);
+});
+
+it("waits outside Chrome's queue and returns a fresh snapshot with the person's focused draft intact", async () => {
+  await using loan = await localChromeLoan();
+  const { page, invoke, released } = loan;
+  using clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  await page.locator("#name").click();
+  await page.keyboard.type("draft");
+  const waiting = invoke("status", { waitForQuiet: true });
+  await page.mouse.move(150, 120);
+  clock.mockReturnValue(14_999);
+  expect((await invoke("status")).control?.intervention).toBe("waiting");
+  await expect(
+    invoke("snapshot", { pixelsRequired: false, resumeAfterGesture: true }),
+  ).rejects.toThrow("control");
+  clock.mockReturnValue(15_000);
+  expect((await waiting).control?.intervention).toBe("ready");
+  const fresh = await invoke("snapshot", { pixelsRequired: false, resumeAfterGesture: true });
+  expect(fresh).toMatchObject({ accessibilityTree: expect.stringContaining("draft") });
+  expect(await page.locator("#name").inputValue()).toBe("draft");
+  expect(await page.evaluate("document.activeElement.id")).toBe("name");
+  expect((await invoke("status")).control?.owner).toBe("agent");
+  await invoke("close");
+  expect(released).toEqual([false]);
+});
+
+it("Stop ends a running loan without pressing a key or closing its page", async () => {
+  await using loan = await localChromeLoan();
+  const { page, invoke, call, tabId, lifetime, released } = loan;
+  const stop = new AbortController();
+  const checked = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const press = vi.spyOn(page.keyboard, "press");
+  vi.spyOn(page, "evaluate").mockImplementationOnce(async () => {
+    checked.resolve();
+    await resume.promise;
+    return false;
+  });
+  const running = call({ operation: "press", tabId, input: { key: "Enter" } }, scope, stop.signal);
+  await checked.promise;
+  stop.abort();
+  resume.resolve();
+  await expect(running).rejects.toThrow();
+  expect(press).not.toHaveBeenCalled();
+  expect(lifetime.signal.aborted).toBe(true);
+  expect(page.isClosed()).toBe(false);
+  expect(released).toEqual([]);
+  await expect(invoke("status")).rejects.toThrow("unavailable");
+});
+
 it("resolves configured standalone and managed Agent registries on the server only", async () => {
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "chrome-registry-"));
   try {
@@ -531,6 +713,102 @@ function relayFixture() {
   };
   return { server, commands, url, behavior, listening, close };
 }
+
+it("stamps each injected Chrome press and interrupts later writes on the first independent gesture", async () => {
+  const { server, commands, listening, close } = relayFixture();
+  const lifetime = new AbortController();
+  try {
+    await listening;
+    const address = server.address();
+    if (!address || typeof address !== "object") throw new Error("No relay address.");
+    const human = new HumanControl(new SessionControl("owner"));
+    const lease = await connectChrome(
+      address.port,
+      chromeId,
+      { targetId: "PAGEtest.2" },
+      "grant",
+      false,
+      lifetime,
+      () => {},
+      undefined,
+      (page, cdp, activity) => activity.watch(page, cdp, human, lifetime.signal),
+    );
+    const send = (stamp: number) => {
+      for (const client of server.clients)
+        client.send(
+          JSON.stringify({
+            method: "Scient.event",
+            params: {
+              method: "Runtime.bindingCalled",
+              params: {
+                name: "__scientBrowserActivity",
+                payload: JSON.stringify(["keydown", stamp, false, false]),
+              },
+            },
+          }),
+        );
+    };
+    const key = { key: "a", type: "rawKeyDown" } as const;
+    await lease.cdp.send("Input.dispatchKeyEvent", key);
+    const sent = commands[0]!.findLast((entry) => entry.params.method === "Input.dispatchKeyEvent");
+    if (!sent) throw new Error("The relay did not receive the key.");
+    const stamp = (sent.params.params as { timestamp: number }).timestamp;
+    expect(stamp).toBeGreaterThan(0);
+    send(stamp * 1000);
+    await lease.cdp.send("Page.getFrameTree");
+    expect(human.paused).toBe(false);
+    send(stamp * 1000 + 1);
+    await lease.cdp.send("Page.getFrameTree");
+    expect(human.paused).toBe(true);
+    await expect(lease.cdp.send("Input.dispatchKeyEvent", key)).rejects.toThrow("person");
+    await lease.cdp.send("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
+    expect(
+      commands[0]!.filter((entry) => entry.params.method === "Input.dispatchKeyEvent"),
+    ).toHaveLength(2);
+    await lease.release(false);
+    expect(lifetime.signal.aborted).toBe(true);
+  } finally {
+    lifetime.abort();
+    await close();
+  }
+});
+
+it("cancellation during activity setup preserves a page the person has begun editing", async () => {
+  const { server, commands, url, listening, close } = relayFixture();
+  try {
+    await listening;
+    const address = server.address();
+    if (!address || typeof address !== "object") throw new Error("No relay address.");
+    for (const editing of [false, true]) {
+      const lifetime = new AbortController();
+      const stop = new AbortController();
+      const human = new HumanControl(new SessionControl("owner"));
+      await expect(
+        connectChrome(
+          address.port,
+          chromeId,
+          { url },
+          "grant",
+          false,
+          lifetime,
+          () => {},
+          stop.signal,
+          async (page, cdp, activity) => {
+            await activity.watch(page, cdp, human, lifetime.signal);
+            if (editing) human.input({ editable: true });
+            stop.abort();
+          },
+        ),
+      ).rejects.toThrow();
+      expect(lifetime.signal.aborted).toBe(true);
+      expect(commands.at(-1)?.filter((call) => call.method === "Scient.release")).toEqual(
+        editing ? [] : [{ method: "Scient.release", params: { close: true } }],
+      );
+    }
+  } finally {
+    await close();
+  }
+});
 
 it("uses one dedicated relay connection per Chrome loan and only closes its created target", async () => {
   const { server, commands, url, behavior, listening, close } = relayFixture();

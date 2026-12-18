@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type AccountSummary,
   type PreviewAutomationStatus,
@@ -94,9 +95,10 @@ const openThrough = (
   fake: ReturnType<typeof browser>,
   url: string,
   unattended = false,
+  scheduledTaskId?: string,
 ) => {
   fake.urls.set("tab-work", url);
-  return previewProfileFallback({ ...scope, unattended }, fake.status(), {
+  return previewProfileFallback({ ...scope, unattended, scheduledTaskId }, fake.status(), {
     operation: "open",
     requestedUrl: url,
     targetsExistingTab: false,
@@ -152,6 +154,27 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+// regression: autofill typing the saved login while the page was checked stopped the sign-in.
+it.effect("a login autofill puts into the page is neither a change nor a choice of profile", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const { accountId } = yield* saveWebsite(service, "Lab", "example.org", "work");
+    const filled = { accountId, url: "https://accounts.google.com/signin" };
+    for (const before of [1, 0]) {
+      let looks = 0;
+      const accounts = {
+        ...service,
+        filledTab: () => Effect.sync(() => (looks++ < before ? undefined : filled)),
+      };
+      const fake = browser((_, tabId) => tabId === "tab-home");
+      const result = yield* openThrough(accounts, fake, "https://example.org/data");
+      expect(looks).toBeGreaterThan(1);
+      expect(result.accountsNote).not.toContain("changed");
+      expect(result.tabId).toBe("tab-home");
+    }
+  }).pipe(Effect.scoped),
+);
+
 it.effect("checks the site's identities first, oldest first, before other profiles", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
@@ -199,6 +222,223 @@ it.effect("a page showing a sign-out control signs in that profile's rows, and m
     expect(row(work)?.signIn).toMatchObject({ state: "signed-in", by: "look" });
     expect(row(work)?.details).toMatchObject({ username: "octo" });
     expect(row(home)?.signIn).toBeUndefined();
+  }).pipe(Effect.scoped),
+);
+
+it.effect("attributes a page only to its named login in the profile", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const save = (username: string, loginUrl?: string) =>
+      service.save({
+        name: username,
+        details: {
+          kind: "website",
+          sites: ["example.com"],
+          username,
+          profileId: BrowserProfileId.make("work"),
+          ...(loginUrl ? { loginUrl } : {}),
+        },
+        secrets: {},
+      });
+    const other = yield* save("other");
+    const tenantA = yield* save("same", "https://example.com/tenant-a/login");
+    const tenantB = yield* save("same", "https://example.com/tenant-b/login");
+    const target = yield* save("Work@example.com");
+    const see = (identity?: string) =>
+      openThrough(
+        service,
+        browser(() => true, { signOutLink: true, identity }),
+        "https://example.com/report",
+      );
+    const marked = signedInOnce(service, (row) => row.accountId === target.accountId);
+    yield* see();
+    yield* see("Other");
+    yield* see("same");
+    yield* see("work@example.com");
+    yield* Fiber.join(yield* marked);
+    const rows = (yield* service.snapshot).accounts;
+    for (const { accountId } of [other, tenantA, tenantB])
+      expect(rows.find((row) => row.accountId === accountId)?.signIn).toBeUndefined();
+  }).pipe(Effect.scoped),
+);
+
+it.effect("marks a profile's only login for a site that names nobody", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const { accountId } = yield* service.save({
+      name: "Only",
+      details: {
+        kind: "website",
+        sites: ["example.com"],
+        username: "ada@example.com",
+        profileId: BrowserProfileId.make("work"),
+      },
+      secrets: {},
+    });
+    const see = (identity?: string) =>
+      openThrough(
+        service,
+        browser(() => true, { signOutLink: true, identity }),
+        "https://example.com/report",
+      );
+    const marked = signedInOnce(service, (row) => row.accountId === accountId);
+    yield* see("bob@example.com");
+    yield* see();
+    yield* Fiber.join(yield* marked);
+    const row = (yield* service.snapshot).accounts.find((item) => item.accountId === accountId);
+    expect(row?.details).toMatchObject({ username: "ada@example.com" });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("the person's own job stays in the profile it opened", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const { privateSignIns } = yield* service.signInAttempts;
+    const runId = RunId.make("run-self");
+    privateSignIns.jobs([
+      { threadId: scope.threadId, runId, self: "own-chat", storeId: "linked-owner" },
+    ]);
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("work"),
+      sessions: [{ email: "other@example.com", valid: true }],
+    });
+    const fake = browser((url, tab) => url.includes("authuser=") || tab === "tab-home");
+    const url = "https://docs.google.com/report";
+    fake.urls.set("tab-work", url);
+    const result = yield* previewProfileFallback({ ...scope, runId }, fake.status(), {
+      operation: "open",
+      requestedUrl: url,
+      targetsExistingTab: false,
+      profileId: BrowserProfileId.make("work"),
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service)),
+      ),
+    );
+    expect(fake.calls.map(({ operation }) => operation)).toEqual([
+      "accountWaitForLoad",
+      "evaluate",
+    ]);
+    for (const { input } of fake.calls) expect(input.scientPersistentKey).toContain('["self"');
+    expect(result.accountsNote).toContain("Work");
+    expect(result.accountsNote).not.toContain("scient_account_find_profile");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("stops before reading a page when the opening job and the current job differ", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const fake = browser(() => true);
+    const result = yield* previewProfileFallback(
+      { ...scope, unattended: true, scheduledTaskId: "daily" },
+      fake.status(),
+      {
+        operation: "open",
+        requestedUrl: "https://example.com/report",
+        targetsExistingTab: true,
+        profileId: "work",
+        persistent: { scientPersistentKey: "another job" },
+      },
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service)),
+      ),
+    );
+    expect(fake.calls).toEqual([]);
+    expect(result.accountsNote).toContain("couldn't verify");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a pinned task never tries another Google identity in the same profile", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const profileId = BrowserProfileId.make("work");
+    yield* service.googleSessionsSeen({
+      profileId,
+      sessions: [
+        { email: "first@example.com", valid: true },
+        { email: "second@example.com", valid: true },
+      ],
+    });
+    const first = (yield* service.snapshot).accounts.find(
+      ({ details }) => details.kind === "website" && details.username === "first@example.com",
+    )!;
+    yield* service.updateTaskPin("task", () => ({
+      accountId: first.accountId,
+      profileId,
+      scheduledTaskId: "task",
+      username: "first@example.com",
+      environmentId: "fallback-environment",
+      projectId: scope.projectId,
+    }));
+    const fake = browser((url) => url.includes("authuser=second%40example.com"));
+    const url = "https://docs.google.com/document/d/synthetic";
+    const result = yield* openThrough(service, fake, url, true, "task");
+    expect(result.accountsNote).toContain("pinned");
+    expect(fake.calls.some(({ input }) => String(input.url).includes("second%40"))).toBe(false);
+    expect(fake.calls.some(({ operation }) => operation === "open")).toBe(false);
+    const different = browser(() => true, { signOutLink: true, identity: "second@example.com" });
+    const observed = yield* openThrough(service, different, url, true, "task");
+    expect(observed.accountsNote).toContain("couldn't verify the pinned sign-in");
+    expect(observed.accountsNote).not.toContain("second@example.com");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not switch accounts after a person has taken and returned control", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const fake = browser((_url, tabId) => tabId === "tab-home");
+    const url = "https://example.com/report";
+    const control = { owner: "agent" as const, ownedByCaller: true, generation: 1 };
+    const changed = Layer.mock(PreviewAutomationBroker)({
+      invoke: <A>(request: Parameters<typeof fake.invoke>[0]) =>
+        request.operation === "status"
+          ? Effect.succeed({ ...fake.status(), control: { ...control, generation: 3 } } as A)
+          : fake.invoke<A>(request),
+    });
+    const result = yield* previewProfileFallback(
+      scope,
+      { ...fake.status(), control },
+      {
+        operation: "open",
+        requestedUrl: url,
+        targetsExistingTab: false,
+      },
+    ).pipe(
+      Effect.provide(Layer.mergeAll(changed, invocation, Layer.succeed(AccountsService, service))),
+    );
+    expect(result.tabId).toBe("tab-work");
+    expect(
+      fake.calls.some(({ operation }) => ["open", "navigate", "close"].includes(operation)),
+    ).toBe(false);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("never looks at or signs in on a page in the person's Chrome", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const fake = browser(() => false);
+    const tabId = "chrome:tab:synthetic";
+    const url = "https://docs.google.com/document/d/synthetic";
+    const status = {
+      ...fake.status(tabId),
+      url,
+      tabs: [{ tabId, profileId: "work", url, ownedByCaller: true }],
+      accountsNote: "Borrowed tab.",
+    };
+    for (const operation of ["open", "navigate"] as const) {
+      const result = yield* previewProfileFallback(scope, status, {
+        operation,
+        requestedUrl: url,
+        targetsExistingTab: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service)),
+        ),
+      );
+      expect(result).toEqual(status);
+    }
+    expect(fake.calls).toEqual([]);
   }).pipe(Effect.scoped),
 );
 

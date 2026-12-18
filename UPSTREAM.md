@@ -6,6 +6,24 @@ so Electron and the installed Chrome adapter keep one implementation. Run both
 Desktop's CdpRelay tests and the server's ChromeTabs tests. Keep external tab
 selection explicit and outside the broker's default thread assignment.
 
+Keep Scient's account checks at the preview boundary. The broker sends a
+keyed request only to ServerBrowser. Manager creates those tabs headless,
+and ServerBrowserContexts checks the profile generation and store identity
+on the host. Preserve the private sign-in and human control checks in
+ServerBrowser, ServerBrowserPage and SessionControl when updating T3's
+input, recording or capture paths. Run the persistent context, Chrome sign-in,
+human control and ServerBrowser tests with the relay tests above.
+
+For private sign-in, keep `/finish` outside the normal app shell and read
+its fragment before routing or telemetry. ServerBrowserStream and the
+client keep the viewer proof in the opening message. Preserve revocation
+on the live stream and the HTTP file routes. Run the FinishSignIn browser,
+private viewer, client permissions and stream tests after upstream changes.
+On managed hosts the same route must stay outside authenticated startup.
+Keep guest approval separate from the locator. A new-profile invitation
+uses a separate, temporary Chromium process and the public-only proxy.
+Preserve both the network boundary and the explicit Finish step.
+
 Scient owns subscription-model policy in `packages/shared/src/scientModel.ts` and quota
 fallback in `packages/shared/src/scientAgentModelFallback.ts` and `packages/shared/src/usageLimits.ts`,
 mounted in `ChatView.tsx`.
@@ -759,6 +777,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`379b2c99e457084c4ebec8c16f6019bd4f523009` is recorded in
+[the 2026-12-18 379b2c99e45 receipt](docs/internals/t3-upstream-sync-20261218-379b2c99e45.md), Scient PR #1483.
+Literal merge `088d75f195a0fd8515e3bd50df26087693a11a5a` retains the 492 official commits after
+`51c6141ec4c` from owned base `3e26d29849949df68912fd7e3e16f8a951f7a5b9`.
+T3's migrations 151–161 are 160–170 here. Scient's relay keeps unsealed Alchemy state until an AWS
+account exists for T3's KMS state key.
+
+The previous committed alignment through
 `51c6141ec4cea07d399ae36befd7e3f4fb0b8e1d` is recorded in
 [the 2026-12-17 51c6141ec4c receipt](docs/internals/t3-upstream-sync-20261217-51c6141ec4c.md), Scient PR #1467.
 Literal merge `5bba8b21cad590cb58f9b39d7f6cf8f693f6f692` retains the 419 official commits after
@@ -2405,6 +2431,25 @@ other ProseMirror views too. When upgrading, check both JS entry points,
 backwards lookups, mixed inline and block decorations, table navigation,
 and the Visual typing benchmark. Remove the patch when upstream handles
 both scans within the same interaction budget.
+
+The same patch keeps a caret that a key moved when an update lands before the
+browser's `selectionchange` for it. Upstream only covers a mouse drag in this
+case, so a paging or preview pass that kept the document and the selection put
+back the caret the key replaced. The next character then went to the old
+place. For a visible text selection, the patched update reads that unread
+selection in document positions before redrawing, writes it back after, and
+has the observer read it in a microtask once the update is done: the event may
+have fired while the observer was stopped, and waiting longer lets the next
+redraw or the focus timer put the old selection back. An update that changes
+the document or the selection still writes its own.
+
+Page Up, Page Down, Home, End and arrow keys handled by the browser end
+ProseMirror's focus repair. Otherwise its delayed callback can put the old
+caret back even before the update, or its observer can mistake a move to the
+start of the document for a focus reset. A new focus starts repair again.
+`latexUnreadCaret.browser.test.ts` covers a caret, an extended selection, text
+typed right after, a key right after focusing, and text redrawn around them.
+Drop this part when upstream keeps unread keyboard selection changes.
 
 Browser HTML-to-PDF export prints the selected live tab through its physical owner:
 `apps/desktop/src/scient/documentExport` for native desktop tabs, or the environment's

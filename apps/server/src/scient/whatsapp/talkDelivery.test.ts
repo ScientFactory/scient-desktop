@@ -24,7 +24,10 @@ it.effect("only sends fresh regular outbox exports in the current workspace", ()
     yield* fs.makeDirectory(path.join(root, "outbox"));
     const file = path.join(root, "outbox", "report.pdf");
     yield* fs.writeFileString(file, "test");
-    expect(yield* outbox(root, "outbox/report.pdf", 0)).toBe(yield* fs.realPath(file));
+    expect(yield* outbox(root, "outbox/report.pdf", 0)).toEqual({
+      path: yield* fs.realPath(file),
+      sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    });
     expect(yield* outbox(root, "outbox/report.pdf", 4102444800000)).toBeUndefined();
     yield* fs.writeFileString(path.join(root, "secret.txt"), "test");
     expect(yield* outbox(root, "outbox/../secret.txt", 0)).toBeUndefined();

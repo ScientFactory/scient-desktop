@@ -448,6 +448,142 @@ describe("managed provider runtime policy", () => {
   );
 
   it.effect(
+    "never launches another release in place of a selected one missing its executable",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = yield* Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-damaged-managed-release-")),
+        );
+        temporaryRoots.push(baseDir);
+        const policy = resolveScientAgentArtifactPolicy({ platform: "darwin", arch: "arm64" })!;
+        let downloads = 0;
+        const runtime = new ManagedProviderRuntime(
+          baseDir,
+          { providerDirectory: "scient", displayName: "Scient Agent" },
+          {
+            download: async ({ destination }) => {
+              downloads++;
+              await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true });
+              await NodeFSP.writeFile(destination, "synthetic download", { flag: "wx" });
+            },
+            verify: async () => undefined,
+            materialize: async ({ destination, executablePath }) => {
+              await NodeFSP.mkdir(destination, { recursive: true });
+              const executable = NodePath.join(destination, executablePath);
+              await NodeFSP.writeFile(executable, "synthetic runtime", { mode: 0o755 });
+              return executable;
+            },
+            smoke: async () => undefined,
+          },
+        );
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const catalogWith = (version: string) => ({
+          ...BUNDLED_MANAGED_RUNTIME_CATALOG,
+          providers: {
+            ...BUNDLED_MANAGED_RUNTIME_CATALOG.providers,
+            scient: {
+              contractRevision: 1,
+              channel: "stable" as const,
+              version,
+              artifacts: {
+                "darwin-arm64": {
+                  artifactName: "scient-agent-darwin-arm64",
+                  url: `https://github.com/ScientFactory/scient-agent/releases/download/v${version}/scient-agent-darwin-arm64`,
+                  checksum: { algorithm: "sha256" as const, digest: "a".repeat(64) },
+                  size: 100,
+                },
+              },
+            },
+          },
+        });
+        let catalog = catalogWith("0.1.0");
+        const catalogService = ManagedRuntimeCatalog.of({
+          current: Effect.sync(() => catalog),
+          refresh: Effect.sync(() => catalog),
+          refreshNow: Effect.sync(() => catalog),
+          freshness: Effect.succeed(UNCHECKED_CATALOG_FRESHNESS),
+          subscribeChanges: Effect.succeed(Stream.empty),
+        });
+        const resolve = () =>
+          makeManagedProviderRuntimeResolution({
+            configuredBinaryPath: "scient-agent",
+            defaultBinary: "scient-agent",
+            providerName: "Scient Agent",
+            providerSlug: "scient",
+            runtime,
+            bundledArtifact: undefined,
+            artifactPolicy: policy,
+            contractRevision: 1,
+            targetLabel: "darwin-arm64",
+            environment: {},
+            spawner,
+            probeConfiguredRuntime: () => Effect.succeedNone,
+            managedInstallationAllowed: true,
+            sourceLabel: "ScientFactory Scient Agent release",
+            managedInstallationLimitation: "Managed installation is unavailable here.",
+            diagnosticsHomePath: null,
+            diagnosticsBackend: "macOS native",
+          }).pipe(Effect.provideService(ManagedRuntimeCatalog, catalogService));
+
+        const first = yield* resolve();
+        const install = yield* first.actions.plan("install");
+        yield* first.actions.run("install", install.catalogRevision, () => Effect.void);
+        const olderPath = (yield* resolve()).effectiveBinaryPath;
+
+        catalog = catalogWith("0.2.0");
+        const older = yield* resolve();
+        const update = yield* older.actions.plan("update");
+        yield* older.actions.run("update", update.catalogRevision, () => Effect.void);
+        expect(downloads).toBe(2);
+
+        // The catalog falls back to the release that is still on disk as the previous one.
+        catalog = catalogWith("0.1.0");
+        const healthy = yield* resolve();
+        const selectedPath = healthy.effectiveBinaryPath;
+        expect(selectedPath).not.toBe(olderPath);
+        expect(healthy.summary).toMatchObject({
+          source: "scient_managed",
+          managedVersion: "0.2.0",
+          previousManagedVersion: "0.1.0",
+          message: "Scient is using an app-private, verified Scient Agent runtime.",
+        });
+        expect(healthy.summary.healthy).toBeUndefined();
+        yield* Effect.promise(() => NodeFSP.access(selectedPath));
+        yield* Effect.promise(() => NodeFSP.access(olderPath));
+        expect(downloads).toBe(2);
+
+        yield* Effect.promise(() => NodeFSP.rm(selectedPath));
+        const damaged = yield* resolve();
+        expect(damaged.usesManagedPath).toBe(true);
+        expect(damaged.effectiveBinaryPath).toBe(selectedPath);
+        expect(damaged.summary).toMatchObject({
+          source: "scient_managed",
+          managedVersion: "0.2.0",
+          actions: ["repair", "remove"],
+          message: "Scient-managed Scient Agent 0.2.0 needs repair: its executable is missing.",
+          healthy: false,
+          diagnostics: { executable: selectedPath, version: "0.2.0" },
+        });
+        expect(yield* damaged.actions.getSummary).toMatchObject({
+          diagnostics: { executable: selectedPath },
+        });
+
+        const repair = yield* damaged.actions.plan("repair");
+        expect(repair.version).toBe("0.2.0");
+        yield* damaged.actions.run("repair", repair.catalogRevision, () => Effect.void);
+        expect(downloads).toBe(3);
+        const repaired = yield* resolve();
+        expect(repaired.effectiveBinaryPath).toBe(selectedPath);
+        expect(repaired.summary.healthy).toBeUndefined();
+        expect(repaired.summary).toMatchObject({
+          managedVersion: "0.2.0",
+          actions: ["repair", "remove"],
+        });
+        yield* Effect.promise(() => NodeFSP.access(selectedPath));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "install and repair refresh the catalog, preserve failed activation, and remove without refresh",
     () =>
       Effect.gen(function* () {

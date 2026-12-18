@@ -897,13 +897,16 @@ export const click = async (
   page: Page,
   input: PreviewAutomationClickInput,
   pointer: PointerReporter = noPointer,
+  // SCIENT-FORK: Check ownership after locating the target and drawing the pointer.
+  assertCurrent: () => void = constVoid,
 ): Promise<{ readonly x: number; readonly y: number }> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
   try {
-    return await clickTarget(page, locator, input, remaining, pointer);
+    // SCIENT-FORK: Pass through the action's original generation.
+    return await clickTarget(page, locator, input, remaining, pointer, assertCurrent);
   } catch (cause) {
     throw locator === null ? cause : await namedTargetTimeout(locator, input, cause);
   }
@@ -956,9 +959,14 @@ const clickTarget = async (
   input: PreviewAutomationClickInput,
   timeout: () => number,
   pointer: PointerReporter,
+  // SCIENT-FORK:START
+  assertCurrent: () => void,
+  // SCIENT-FORK:END
 ) => {
   const point = await targetPoint(page, locator, input, timeout);
   await pointer(point, "click");
+  // SCIENT-FORK: Stop before dispatch when control changed during the pointer move.
+  assertCurrent();
   const options = { button: input.button ?? "left", clickCount: input.clickCount ?? 1 } as const;
   const clicked =
     locator === null
@@ -1106,7 +1114,13 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
   };
 };
 
-export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
+// SCIENT-FORK:START — Recheck after every asynchronous step that precedes another edit.
+export const type = async (
+  page: Page,
+  input: PreviewAutomationTypeInput,
+  assertCurrent: () => void = constVoid,
+) => {
+  // SCIENT-FORK:END
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
@@ -1141,6 +1155,8 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
       remaining(),
     );
     if (valueOnly) {
+      // SCIENT-FORK
+      assertCurrent();
       await element.fill(input.text, { timeout: remaining() });
       return;
     }
@@ -1180,11 +1196,15 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
       remaining(),
     );
     if (!ready) throw lostFocus();
+    // SCIENT-FORK
+    assertCurrent();
   };
 
   const stop = () => guard.evaluate((g) => g.stop());
   try {
     if (input.clear && locator !== null) {
+      // SCIENT-FORK
+      assertCurrent();
       await element.fill("", { timeout: remaining() });
     } else if (input.clear) {
       await requireFocus();
@@ -1199,6 +1219,8 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
       if (sent === 0 || page.frames().length > 1) await requireFocus();
       else checkDeadline();
       if (interrupted) throw lostFocus();
+      // SCIENT-FORK: Stop before the next key when a person intervenes while typing.
+      assertCurrent();
       if (key[0] === "\r" || key[0] === "\n") await page.keyboard.insertText(key);
       else await page.keyboard.type(key);
       sent += key.length;
@@ -1215,11 +1237,15 @@ export const hover = async (
   page: Page,
   input: PreviewAutomationHoverInput,
   pointer: PointerReporter = noPointer,
+  // SCIENT-FORK
+  assertCurrent: () => void = constVoid,
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
   await pointer(await targetPoint(page, locator, input, remaining), "move");
+  // SCIENT-FORK
+  assertCurrent();
   if (locator === null) {
     await page.mouse.move(input.x ?? 0, input.y ?? 0);
     return;
@@ -1230,6 +1256,8 @@ export const hover = async (
 export const select = async (
   page: Page,
   input: PreviewAutomationSelectInput,
+  // SCIENT-FORK
+  assertCurrent: () => void = constVoid,
 ): Promise<PreviewAutomationSelectResult> => {
   const locator = targetLocator(page, input)!;
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -1260,6 +1288,8 @@ export const select = async (
     return option && { value: option.value, label: option.label };
   });
   const resolved = choices.filter((choice) => choice !== undefined);
+  // SCIENT-FORK: Do not select if the person acted during option lookup.
+  assertCurrent();
   // Playwright takes all strings or all objects, so an option not loaded yet sends resolved ones as values.
   return {
     selected: await locator.selectOption(
@@ -1275,12 +1305,16 @@ export const drag = async (
   page: Page,
   input: PreviewAutomationDragInput,
   pointer: PointerReporter = noPointer,
+  // SCIENT-FORK
+  assertCurrent: () => void = constVoid,
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
   await pointer(await targetPoint(page, source, {}, remaining), "move");
+  // SCIENT-FORK
+  assertCurrent();
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
   // Chromium delivers a single move before dragstart; steps give the page mousemoves during the drag.
   const dragFailure = source.dragTo(target, { timeout: remaining(), steps: 5 }).then(
@@ -1347,6 +1381,8 @@ export const evaluate = async (
   cdp: CDPSession,
   input: PreviewAutomationEvaluateInput,
   timeoutMs: number,
+  // SCIENT-FORK: Recheck the original owner before retrying in console mode.
+  assertCurrent: () => void = constVoid,
 ) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
@@ -1377,9 +1413,11 @@ export const evaluate = async (
       failure?.exception?.className === "SyntaxError" &&
       failure.scriptId !== undefined &&
       failure.stackTrace === undefined;
-    return unparsed && !timedOut && input.expression.includes("await")
-      ? cdp.send("Runtime.evaluate", { ...params, replMode: true })
-      : classic;
+    // SCIENT-FORK:START
+    if (!unparsed || timedOut || !input.expression.includes("await")) return classic;
+    assertCurrent();
+    return cdp.send("Runtime.evaluate", { ...params, replMode: true });
+    // SCIENT-FORK:END
   });
   void evaluation.catch(constVoid);
   const result = await Promise.race([evaluation, expired]).finally(() => clearTimeout(timer));

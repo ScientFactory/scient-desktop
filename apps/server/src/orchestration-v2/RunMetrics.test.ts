@@ -72,6 +72,26 @@ const runSnapshots = (provider: string) =>
   );
 
 describe("makeRunOutcomeRecorder", () => {
+  it.effect("counts completed runs without recording negative latency", () =>
+    Effect.gen(function* () {
+      const record = commitWith(makeRunOutcomeRecorder(() => Effect.succeed(false)));
+      // SCIENT-FORK:START — Scient labels only known providers, so this run uses a known one.
+      yield* record([
+        runUpdated(1, "droid", {
+          id: RunId.make("run:metrics:skew"),
+          status: "completed",
+          startedAt: at("2026-10-19T11:59:55.000Z"),
+          completedAt: at("2026-10-19T11:59:50.000Z"),
+        }),
+      ]);
+      const snapshots = yield* runSnapshots("droid");
+      // SCIENT-FORK:END
+      const counter = snapshots.find((snapshot) => snapshot.id === "t3_runs_total");
+      assert.strictEqual(counter?.type === "Counter" ? counter.state.count : undefined, 1);
+      assert.isFalse(snapshots.some((snapshot) => snapshot.type === "Histogram"));
+    }),
+  );
+
   it.effect("records a finished run once, labelled, with its queue wait and duration", () =>
     Effect.gen(function* () {
       // A subagent thread's first run carries no delegatedTaskId; only its lineage says delegated.

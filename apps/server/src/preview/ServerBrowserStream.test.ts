@@ -32,7 +32,14 @@ import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { routeLayer } from "./ServerBrowserStream.ts";
 
-const platformLayer = NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeServices.layer));
+// SCIENT-FORK:START — The stream checks Accounts for a private claim.
+import { AccountsService } from "../scient/accounts/AccountsService.ts";
+import { makeSignInAttempts } from "../scient/accounts/agent/signInAttempts.ts";
+const platformLayer = Layer.merge(
+  NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeServices.layer)),
+  Layer.mock(AccountsService, { signInAttempts: Effect.sync(makeSignInAttempts) }),
+);
+// SCIENT-FORK:END
 
 const makeRealAuthLayer = () => {
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -198,6 +205,9 @@ it.effect.each([
         maxWidth: 1280,
         maxHeight: 800,
         quality: 70,
+        // SCIENT-FORK:START — A private sign-in can revoke an ordinary viewer.
+        signal: expect.any(AbortSignal),
+        // SCIENT-FORK:END
         canOperate,
       },
     ]);
@@ -651,6 +661,9 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
         maxWidth: 1280,
         maxHeight: 800,
         quality: 70,
+        // SCIENT-FORK:START — A private sign-in can revoke an ordinary viewer.
+        signal: expect.any(AbortSignal),
+        // SCIENT-FORK:END
         canOperate: false,
         paused: true,
       },

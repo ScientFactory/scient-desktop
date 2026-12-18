@@ -401,6 +401,7 @@ export const replayServer = (
             ),
       forget: Effect.void,
       closeIdle: Effect.void,
+      isRunning: Effect.succeed(true),
       connections: Stream.never,
     });
   });

@@ -500,6 +500,34 @@ export const migrationEntries = [
   ],
   // T3's migration 150 follows Scient's immutable migration sequence.
   [159, "ActiveThreadGroupIndex", () => import("./Migrations/159_ActiveThreadGroupIndex.ts")],
+  // T3's migrations 151-161 follow Scient's immutable migration sequence.
+  [160, "WebhookTaskDueIndex", () => import("./Migrations/160_WebhookTaskDueIndex.ts")],
+  [161, "GuestShareLookupIndex", () => import("./Migrations/161_GuestShareLookupIndex.ts")],
+  [162, "RunUpdatedEventIndex", () => import("./Migrations/162_RunUpdatedEventIndex.ts")],
+  [
+    163,
+    "WorkflowRunsByWorkflowIndex",
+    () => import("./Migrations/163_WorkflowRunsByWorkflowIndex.ts"),
+  ],
+  [164, "WorkflowExpiryIndexes", () => import("./Migrations/164_WorkflowExpiryIndexes.ts")],
+  [165, "WorkflowRunningStepIndex", () => import("./Migrations/165_WorkflowRunningStepIndex.ts")],
+  [166, "FreshContextRunIndex", () => import("./Migrations/166_FreshContextRunIndex.ts")],
+  [
+    167,
+    "WorkflowRunsParentWaitIndex",
+    () => import("./Migrations/167_WorkflowRunsParentWaitIndex.ts"),
+  ],
+  [168, "LiveRunForkIndex", () => import("./Migrations/168_LiveRunForkIndex.ts")],
+  [
+    169,
+    "ProjectSettledThreadsIndex",
+    () => import("./Migrations/169_ProjectSettledThreadsIndex.ts"),
+  ],
+  [
+    170,
+    "TimelineHistoryReadIndexes",
+    () => import("./Migrations/170_TimelineHistoryReadIndexes.ts"),
+  ],
   // SCIENT-FORK:END
 ] as const;
 
@@ -507,10 +535,9 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 
 // Each of these scans or rewrites every turn item, event, or message: 145 took 38s on a 10 GB
 // database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
-// SCIENT-FORK:START — T3's long migrations at their ids in Scient's immutable ledger
-// (T3 60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 134, 139).
+// SCIENT-FORK:START — T3's long migrations at their ids in Scient's immutable ledger.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
-  64, 66, 68, 70, 72, 73, 76, 77, 85, 86, 89, 90, 92, 96, 98, 99, 103, 135, 138, 139, 145, 158,
+  64, 66, 68, 70, 72, 73, 76, 77, 85, 86, 89, 90, 92, 96, 98, 99, 103, 135, 138, 139, 145, 158, 170,
 ]);
 // SCIENT-FORK:END
 

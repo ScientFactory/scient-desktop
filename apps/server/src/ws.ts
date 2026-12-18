@@ -65,6 +65,8 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
+  AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
@@ -289,7 +291,9 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
-import { issueAssetUrl } from "./assets/AssetAccess.ts";
+// SCIENT-FORK: layerWsRpc wraps it, so an image a chat showed outlives its file.
+import { issueAssetUrl as issueLiveAssetUrl } from "./assets/AssetAccess.ts";
+import { withChatImageFallback } from "./assets/ChatImageFallback.ts";
 import { isScientAssetResource, issueScientAssetUrl } from "./scient/ScientAssetUrls.ts";
 import { persistChatAttachments } from "./AttachmentPersistence.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
@@ -465,6 +469,7 @@ import {
   accountsUserRunsForRpc,
   makeAccountsRpcHandlers,
 } from "./scient/accounts/AccountsRpcHandlers.ts";
+import { trustedSignInDevice } from "./scient/accounts/agent/signInDevice.ts";
 import { vouchedClientKind } from "./scient/accounts/clientLeases.ts";
 import { linkKeyForRpc } from "./scient/accounts/keyLinks.ts";
 import { restoreKeptKeysForRpc } from "./scient/accounts/keptAgentKeys.ts";
@@ -2420,18 +2425,10 @@ export const runGitStackedActionStream = (
         beforeCheckout: deps.beforeCheckout,
       })
       .pipe(
-        Effect.matchCauseEffect({
-          // Earlier steps (branch, commit) may have landed before the failing one.
-          onFailure: (cause) =>
-            deps.refreshStatus(input.cwd).pipe(Effect.andThen(Queue.failCause(queue, cause))),
-          onSuccess: (result) =>
-            deps
-              .onSuccess(result)
-              .pipe(
-                Effect.andThen(deps.refreshStatus(input.cwd)),
-                Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
-              ),
-        }),
+        Effect.tap(deps.onSuccess),
+        // A branch or commit can land before a later step fails or the client stops the stream.
+        Effect.ensuring(deps.refreshStatus(input.cwd)),
+        Effect.andThen(Queue.end(queue)),
       ),
   );
 
@@ -2635,6 +2632,7 @@ export const layerServerConfigWsRpc = (options: {
           mcpServersExpected: true, // SCIENT-FORK
           secretReferences: true,
           secretRequestReferences: true,
+          pastedSecretFiles: true,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
           },
@@ -3688,6 +3686,17 @@ export const layerWsRpc = (
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+        // SCIENT-FORK:START — a moved or deleted image shows the copy its chat kept.
+        const issueAssetUrl = (input: Parameters<typeof issueLiveAssetUrl>[0]) =>
+          withChatImageFallback(issueLiveAssetUrl(input), input.resource, {
+            get: (threadId) =>
+              threadManagement.getThreadRecords(threadId, []).pipe(Effect.map((it) => it.thread)),
+            workspaceRoot: (projectId) =>
+              projectService
+                .getById(projectId)
+                .pipe(Effect.map(Option.map((project) => project.workspaceRoot))),
+          });
+        // SCIENT-FORK:END
         const repositoryIdentityResolver =
           yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
@@ -3704,6 +3713,7 @@ export const layerWsRpc = (
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         // SCIENT-FORK:START — Scient Accounts: share the server-lifetime account owner.
         const accounts = yield* accountsForRpc;
+        const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
         const accountUserRuns = yield* accountsUserRunsForRpc;
         const accountPlainKeys = yield* makePlainKeys(
           accounts,
@@ -4615,6 +4625,19 @@ export const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(secretRequests.answer(input)),
             ),
+          [WS_METHODS.secretsStorePasted]: (input) =>
+            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.andThen(random.uuidV4().pipe(Effect.orDie)),
+              Effect.flatMap((requestKey) =>
+                secretRequests.savePasted({
+                  threadId: input.threadId,
+                  requestNamespace: "composer",
+                  requestKey,
+                  value: input.value,
+                }),
+              ),
+              Effect.map((file) => ({ file })),
+            ),
           [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
           [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -5132,6 +5155,32 @@ export const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.checks(input)),
           [WS_METHODS.pullRequestsActivity]: (input) =>
             withPullRequestViewer(input, openedPullRequestRead(pullRequests.activity(input))),
+          [WS_METHODS.pullRequestsArtifacts]: (input) =>
+            withPullRequestViewer(input, pullRequests.artifacts(input)).pipe(
+              Effect.map(({ items, hasNextPage }) => {
+                const requested = input.html;
+                if (requested) {
+                  const report = items.find(
+                    (item) =>
+                      item.number === requested.number && item.updatedAt === requested.updatedAt,
+                  );
+                  return { items: [], hasNextPage, html: report?.html };
+                }
+                return {
+                  items: items.map(
+                    ({ number, name, author, commitSha, markdown, html, updatedAt }) => ({
+                      number,
+                      name,
+                      author,
+                      commitSha,
+                      markdown,
+                      htmlUpdatedAt: html === undefined ? undefined : updatedAt,
+                    }),
+                  ),
+                  hasNextPage,
+                };
+              }),
+            ),
           [WS_METHODS.pullRequestsReviewGuide]: (input) =>
             withPullRequestViewer(input, reviewGuides.get(input)),
           [WS_METHODS.pullRequestsGenerateReviewGuide]: (input) =>
@@ -5926,6 +5975,11 @@ export const layerWsRpc = (
           WsAccountsRpcGroup.toLayer(
             makeAccountsRpcHandlers({
               accounts,
+              signInDevice: trustedSignInDevice(currentSession, bootstrapCredentials),
+              ...(currentSession.scopes.includes(AuthPreviewOperateScope) &&
+              currentSession.scopes.includes(AuthOrchestrationReadScope)
+                ? { linkBrowser: serverBrowser }
+                : {}),
               analytics,
               ...(typeof clientAnalyticsProps.surface === "string"
                 ? { surface: clientAnalyticsProps.surface }

@@ -9,6 +9,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import {
+  isCompactionCommandMessage,
   ProviderThreadId,
   RunId,
   ThreadId,
@@ -169,6 +170,23 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   return { ...item, output: `[truncated]\n${tail}` };
 }
 
+// SCIENT-FORK:START — deferred readers order metadata rows that may not carry the text yet.
+interface HistorySelectionMessage {
+  readonly kind: string;
+  readonly usageLimitResume?: boolean | undefined;
+  readonly compactionCommand?: boolean | undefined;
+  readonly role?: OrchestrationV2HistoricalMessage["role"] | undefined;
+  readonly text?: string | undefined;
+}
+
+/** A bare /compact only asks the old provider to compact; it carries no user instruction. */
+const isCompactionCommand = (message: HistorySelectionMessage): boolean =>
+  message.compactionCommand ??
+  (message.role !== undefined &&
+    message.text !== undefined &&
+    isCompactionCommandMessage({ role: message.role, text: message.text }));
+// SCIENT-FORK:END
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -211,6 +229,11 @@ export function historicalMessage(
     providerThreadId: item.providerThreadId,
     status: item.status,
     kind: item.type,
+    // History drops attachments, so classify now; a /compact with files is an ordinary prompt.
+    ...(item.type === "user_message" &&
+    isCompactionCommandMessage({ role: "user", text: item.text })
+      ? { compactionCommand: item.attachments.length === 0 }
+      : {}),
   };
 }
 
@@ -309,11 +332,7 @@ export function selectHistory(input: HistorySelectionInput<OrchestrationV2Histor
 }
 
 export function createHistorySelection<ItemId extends string>(
-  input: HistorySelectionInput<{
-    readonly kind: string;
-    readonly itemId: ItemId;
-    readonly usageLimitResume?: boolean | undefined;
-  }>,
+  input: HistorySelectionInput<HistorySelectionMessage & { readonly itemId: ItemId }>,
 ) {
   const messages = input.messages;
   const selected = new Map<number, OrchestrationV2HistoricalMessage>();
@@ -398,18 +417,13 @@ export function createHistorySelection<ItemId extends string>(
 }
 // SCIENT-FORK:END
 
-function historySelectionOrder(
-  messages: ReadonlyArray<{
-    readonly kind: string;
-    readonly usageLimitResume?: boolean | undefined;
-  }>,
-): Array<number> {
+function historySelectionOrder(messages: ReadonlyArray<HistorySelectionMessage>): Array<number> {
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: { readonly kind: string }) => CONVERSATION_KINDS.has(message.kind);
-  // A usage-limit resume is still history, but it carries no new user instruction.
-  const isInstruction = (message: (typeof messages)[number]) =>
-    message.kind === "user_message" && !message.usageLimitResume;
+  // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
+  const isInstruction = (message: HistorySelectionMessage) =>
+    message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   const newestFirst = Array.from(
     { length: messages.length },
     (_, index) => messages.length - index - 1,

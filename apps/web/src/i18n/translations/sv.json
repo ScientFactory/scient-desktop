@@ -3084,7 +3084,6 @@
   "fa8574804caba656": ["Sover vid ", ["step"]],
   "2f83677044ff3a39": ["Köar för ", ["pool"]],
   "9857884318f5d36c": ["Kör ", ["run"]],
-  "b587ba15d20394a8": [["count"], " körningar pågår"],
   "6826ad7049c1da32": "Väntar",
   "3f4c4394275ba960": ["Väntar på ", ["step"]],
   "96e261ec462ae465": "Klar",
@@ -4469,7 +4468,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " och ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " och ", ["last"]],
   "645318050ff9cf71": "Tanke",
   "fa44b4c161a9e427": ["Tanke (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -10263,7 +10261,6 @@
   "d3287679a6193a80": "Körs",
   "2188eee8f81b0f51": "Öppna subagent",
   "b90e87f4b7125237": "Detaljer",
-  "16dc67f5429d8bae": "Bakgrundsarbete",
   "cd4d7b3556bc9fdf": "Den inklistrade bilden har inte kopierats klart. Klistra in igen om en stund.",
   "3a630343c380cc91": "Terminalutdata kan inte läggas till i ett svar på en fråga.",
   "f18898795b277134": "Svara på eller stäng frågan först och lägg sedan till det i chatten.",
@@ -11554,7 +11551,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt.",
   "74e11fa4858279e7": "Minne",
   "1c528b5b00db717f": [["available"], " tillgängligt"],
   "2a38ecc77815d9a8": "Agenterna väntar hela tiden medan systemet frigör minne.",
@@ -23096,8 +23092,6 @@
     ["free"],
     " kvar där Scient sparar sina data och worktrees. Agenterna misslyckas när det är fullt. Ta bort worktrees du inte längre behöver."
   ],
-  "79c1175191d93fb9": "Arbetet väntar på en ledig processor större delen av tiden, så agenter och byggen går långsamt.",
-  "a6932d527b6e3772": "Arbetet väntar på läsningar och skrivningar till disken större delen av tiden, så agenterna går långsamt.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -28328,7 +28322,7 @@
   "7198b46e64ff60e9": "Visar dess registrerade rad. Den exakta platsen kunde inte verifieras.",
   "560d61cf59cb2c9a": "Markeringen har ändrats",
   "7899d4f4a7fbad93": "Markera källan igen för att citera dess aktuella version.",
-  "8ee720af9d54a762": "Förhandsvisningen är inte tillgänglig",
+  "8ee720af9d54a762": "Förhandsvisning saknas",
   "d36f4918c830db90": "På datorn där filen finns kontrollerar du Egenskaper → Säkerhet för filen och dess mappar. Kontakta administratören om din organisation hanterar åtkomsten.",
   "8bc18f1c07e33f75": "Operativsystemet nekade åtkomst till den här filen. Kontrollera behörigheterna för filen och dess mappar på datorn där den finns.",
   "773416c27bf76ff0": "macOS på datorn där den här filen finns tillät inte Scient att läsa den. Om den ligger i en skyddad mapp, tillåt åtkomst under Systeminställningar → Integritet och säkerhet där.",
@@ -38238,5 +38232,117 @@
   "812f23673557afe5": "Meddelanden är tillgängligt. Mail är inte tillgängligt.",
   "f70123dc4b82b992": "Meddelanden och Mail är tillgängliga.",
   "7ccf080abfc30b6e": "Kontot har ändrats. Kontrollera uppgifterna och börja om.",
-  "df00198d80f83e72": "Meddelanden och Mail"
+  "df00198d80f83e72": "Meddelanden och Mail",
+  "4c15793178058d30": "Sluta visa",
+  "6a4c8edee7d78217": "Slutför inloggningen",
+  "d2fa2f0c9ab1c50a": "Öppna den senaste länken på en enhet som är ansluten till Scient eller slutför inloggningen på datorn.",
+  "483cc5de4d44cc20": "Visningen har avslutats",
+  "f7e23bc0879f96e3": "Gå tillbaka till Scient för att kontrollera om inloggningen slutfördes.",
+  "ede0f827b6cc61df": "Granska inloggningen",
+  "847915ca5e0fb1cd": "Den här inloggningen är öppen på en annan enhet.",
+  "f52bb46e02addf2f": "Öppna bara sidan om du känner igen begäran.",
+  "bae9800e7c001b03": "Webbplats",
+  "45c4f7021deb9af4": "Dator",
+  "32ef652de613dbd4": "Webbläsarprofil",
+  "1008240682a35e1a": "Inloggningen är inte tillgänglig",
+  "5c759a3be3dd77e7": "Välj datorn som kör din uppgift för att granska inloggningen.",
+  "e39a57514be028e9": "Granska",
+  "c388d952a3779de7": "Sessionen avslutades",
+  "c38f1721f6418ae4": "Logga in på en annan enhet…",
+  "f6108edf33ab9122": "Slutför",
+  "7d69b969d91f1b36": "Godkänn den här webbläsaren",
+  "928372b3cc382cc4": "Öppna chatten med dig själv i WhatsApp och svara direkt på den ursprungliga inbjudan med det här kommandot. Du kan också godkänna koden på datorn som skickade begäran.",
+  "68cd87242be1f694": "Ange koden i Scient på den dator som begärde inloggningen.",
+  "ad147bfeb488d5ae": "Fortsätt bara om du känner igen webbplatsen och litar på den här datorn.",
+  "a5c2ab36ac8eff7c": [
+    "En separat webbläsarprofil öppnas. Välj Slutför när du har loggat in för att låta Scient spara inloggningen på ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " för senare bruk. Välj Avbryt om du inte vill spara den."
+  ],
+  "ab0f86e52fd069b2": [
+    "Du kommer att styra en inloggningssida på ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Den datorn kan fortsätta använda kontot efter att du har loggat in."
+  ],
+  "0f27a4d9030ed030": "Godkänn och öppna inloggningssidan",
+  "3492cd61a30a33b8": "Använd en redan ansluten webbläsare",
+  "d6478c7d90e612f5": "Sparar inloggning…",
+  "85461c663bca90ac": "Inloggningen har sparats",
+  "e9ee62b00579ccb3": "Du kan stänga den här sidan.",
+  "841ee07a95f8093e": "Kontrollera på datorn som begärde inloggningen om den sparades.",
+  "72f35100c448e539": "Gå tillbaka till Scient för att kontrollera inloggningen eller begära en ny länk.",
+  "c25008707a4c6648": "Det gick inte att kopiera länken. Försök igen.",
+  "628059e1af8f0249": "Länkar kräver Scient Connect. Slå på det i Inställningar > Delning och åtkomst.",
+  "b3c2cae74bdc264a": "Det går inte att dela den här inloggningen. Du kan fortfarande logga in här.",
+  "050e12fa468d957a": "Det gick inte att godkänna enheten. Kontrollera koden och försök igen.",
+  "b2d835b9676e397b": "Det gick inte att återkalla länken. Försök igen.",
+  "6bc16c2986fda4d3": "Länken har kopierats",
+  "e6c7505319e32ebe": "Åttasiffrig kod",
+  "93726cd06509b60e": "Inbjudan gäller inte längre.",
+  "bec689afb0f49655": "Det går inte att skapa en länk för den här webbplatsen. Kontrollera adressen och försök igen.",
+  "f05f14a794706c73": "Inloggningen har sparats. Det gick inte att lägga till profilen i listan.",
+  "44974ecbe3b56e6f": "Väntar på inloggning på en annan enhet",
+  "b01076ecee918e51": "Skapa och kopiera länk",
+  "7d638334c27799c2": "Logga in på en annan enhet",
+  "56d4f1ca78b1e193": "Dela bara länken med någon du litar på. Personen kan se och styra den här inloggningsfliken. Sessionen finns kvar på den här datorn.",
+  "7fdfe741d4e02868": "Enheten har godkänts. Återkalla länken för att stoppa åtkomsten.",
+  "e1033c7b9d5b4d29": "Godkänn bara om du känner igen enheten. Ange koden som visas på enheten.",
+  "1e749700a79cbdcb": "Återkalla länken",
+  "8698b6b4274fd606": "Godkänn enheten",
+  "3ec6caeb4ff5b83c": "Dela länken privat. Om mottagaren väljer Slutför kan du använda mottagarens inloggning i en ny webbläsarprofil på den här datorn. Åtkomst för agenter är avstängd som standard.",
+  "df5832874b1f91e7": "Det gick inte att lägga till den sparade profilen. Kontrollera att det finns plats i profillistan.",
+  "7ecc91290d904871": "Du kan stänga den här dialogrutan. Gå tillbaka till Webbläsarprofiler för att återkalla länken.",
+  "c92529ee81315ae8": "Offentlig inloggningssida via HTTPS",
+  "9ad99fb3e9e872d7": "Försök lägga till profilen igen",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körning pågår"],
+        "other": [["count"], " körningar pågår"]
+      }
+    ]
+  ],
+  "a3a757da09429992": "Bakgrundsarbete",
+  "f375755981ab2e2b": "Åtgärda dubbla nyckelnamn innan du skickar.",
+  "32137d14e14a2f21": "Skydda eller ta bort väntande nycklar innan du skickar.",
+  "107939c6a1f8b95e": "Du måste göra ett val. Granska de inklistrade nycklarna i utkastet när du har svarat.",
+  "ceb38970ff933095": "Det gick inte att skydda alla nycklar. Försök igen.",
+  "6f4555929091e289": "Skydda nyckel",
+  "c26bcadea290b1d5": ["Skydda alla (", ["count"], ")"],
+  "e899a947a2091ee6": "Nyckelnamn",
+  "0754bbb9be3c7dbc": "Klistra in som den är",
+  "8cbef9d49220e19b": "Dubblett av nyckelnamn",
+  "8322e484448eb9c1": "Ersätt befintlig",
+  "fe7cbb7c366db384": "Hela nyckeln visas i utkastet och i chatthistoriken om du skickar det.",
+  "fca93266dde179b4": "Skydda eller ta bort väntande nycklar innan du lägger undan utkastet.",
+  "21143872c444ccc5": "Det gick inte att läsa in artefakterna",
+  "8a1f9bbe21d7c3c8": "Föregående",
+  "5eb8c8980296dbfb": "Nästa",
+  "c317fa79a76d4963": "Källkod",
+  "552a619e54d5a384": "Inga artefakter för den här versionen",
+  "fbbc0fcfaa7c13a2": "Artefakter",
+  "5941295d99a5750d": ["Väntan på disk-I/O på ", ["count"], " datorer"],
+  "761dcc4ab9495a43": "Väntan på disk-I/O",
+  "7a223883fd320bba": ["Väntan på disk-I/O på ", ["name"]],
+  "a2ef71d438eccb33": "Vissa uppgifter väntar på en ledig processor.",
+  "17fa2f20e4ca5c3f": "Vissa uppgifter väntar på att läsning eller skrivning till disken ska bli klar.",
+  "1e8399e4f616e26d": "Disk-I/O",
+  "e8b1eff0331c7115": "Lång väntetid",
+  "4c87b38125336ea7": "Förhöjd väntetid"
 }

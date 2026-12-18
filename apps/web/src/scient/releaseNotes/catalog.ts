@@ -9,6 +9,70 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.42",
+    publishedAt: "2026-12-17",
+    format: "paragraphs",
+    headline: "A Better LaTeX Editor",
+    highlights: [
+      {
+        id: "latex-visual-0642",
+        title: "Edit more of your LaTeX paper in Visual",
+        description:
+          "Edit author names and affiliations, tables, equations and nested lists directly on the page. If your paper spans several files, Scient saves each edit in the file it belongs to.\n\nYou can also work on Beamer slides and exam questions in Visual. In a narrow window, the text wraps to stay readable without changing the layout of your PDF.",
+      },
+      {
+        id: "windows-0642",
+        title: "Work across multiple windows",
+        description:
+          "Drag a tab out to open it in a new window, or move it between existing windows. Read a paper on one screen while writing on another.\n\nEach window remembers its own layout. Browser tabs keep their live content as you move them, and you can reopen accidentally closed tabs with ⌘⇧T or Ctrl+Shift+T.",
+      },
+      {
+        id: "browser-quotes-0642",
+        title: "Ask about anything you’re reading",
+        description:
+          "Select text on a website or in an HTML document and choose Ask in chat or Ask in side chat. Scient keeps the original passage, page title and source with your message.\n\nYou can also draw on a page, annotate individual elements and attach a screenshot to your question.",
+      },
+      {
+        id: "pdf-search-0642",
+        title: "Better PDF search and document previews",
+        description:
+          "Find scientific terms even when they break across lines. Search for p-value or pvalue and find both when the hyphen falls at the end of a line.\n\nImproved Japanese and Chinese search, more accurate document zooming, and better previews of scientific files, Word documents, presentations and ebooks.",
+      },
+      {
+        id: "notebook-output-0642",
+        title: "Your agent understands notebook results better",
+        description:
+          "Agents can now read equations, formatted text, tables and error messages from your notebooks and Compute sessions more accurately. Scient also prevents results from an earlier run from being mistaken for new ones.",
+      },
+      {
+        id: "move-conversation-0642",
+        title: "Continue a conversation on another computer",
+        description:
+          "Choose Move conversation only to continue working on another connected computer while leaving your files and unfinished changes exactly where they are.",
+      },
+      {
+        id: "university-sign-in-0642",
+        title: "Easier university sign-in",
+        description:
+          "Manage your university credentials, share a password across selected academic websites and access your saved verification codes from one place. Hebrew University users also get guided authenticator setup.\n\nOpen Accounts & secrets directly from the sidebar. When you connect a website or university account, you can finish signing in without leaving your conversation or replacing the document you’re reading.",
+      },
+      {
+        id: "conversations-0642",
+        title: "Faster and smoother conversations",
+        description:
+          "Scient starts faster and does less work while you type or receive a reply. Side chats retain their context more reliably when you switch models or turn them into independent conversations.\n\nChanging unrelated settings no longer interrupts an agent while it’s working.",
+      },
+      {
+        id: "grok-build-0642",
+        title: "Cursor is now Grok Build",
+        description:
+          "The legacy Grok CLI provider has been retired. Your previous conversations remain available and can be continued with another model.",
+      },
+    ],
+    alsoIncluded:
+      "Simpler onboarding, guided system permissions, easier panel resizing, improved Hebrew support, more reliable dictation and scheduled tasks, safer recovery of unsaved edits, improved storage efficiency, and the ability to hide the terminal without ending its session.",
+  },
+  {
     version: "0.6.41",
     publishedAt: "2026-12-15",
     format: "paragraphs",

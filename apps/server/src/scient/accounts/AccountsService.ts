@@ -198,6 +198,7 @@ import type {
   PasswordImportInput,
   PasswordImportResult,
   ProjectId,
+  RunId,
   ThreadId,
   VaultSecretRef,
   ConnectorId,
@@ -253,6 +254,10 @@ export type AccountKeyConsumer =
 /** Server-derived identity of the agent session using an account; never request-supplied. */
 export interface AccountSessionScope {
   readonly threadId: ThreadId;
+  /** Only a single, unambiguous live run can receive a link to a waiting sign-in. */
+  readonly runId?: RunId;
+  /** The host's fingerprint of the Message Yourself job that started a queued request. */
+  readonly selfJob?: string;
   readonly projectId: ProjectId | undefined;
   /** Scheduled runs and other unattended work cannot wait for an approval card. */
   readonly unattended: boolean;
@@ -468,6 +473,8 @@ export interface AccountsServiceShape {
    * first. The first claim, Scient's or the person's, is the only one.
    */
   readonly claimHandoffCode: (handoffId: string) => Effect.Effect<boolean>;
+  /** Scient's claimed code never went in, so the person's Insert counts again. */
+  readonly releaseHandoffCode: (handoffId: string) => Effect.Effect<void>;
   /** The code the person chose for a hand-off, taken once. */
   readonly chosenHandoffCode: (handoffId: string) => Effect.Effect<HandoffCodeChoice | undefined>;
   /** The person asks a waiting sign-in to type the saved password, through its own guarded path. */
@@ -851,6 +858,8 @@ export interface AccountsServiceShape {
    * a caller that saw a lockout, rate-limit or CAPTCHA page doesn't.
    */
   readonly takeFallback: (key: string) => Effect.Effect<boolean>;
+  /** Undoes `takeFallback` for the sign-in that took it, when it ended without typing anything. */
+  readonly returnFallback: (key: string) => Effect.Effect<void>;
   /**
    * The hour a login's site shares across every sign-in by itself (`automaticSignInBlocks`'
    * `siteBudget`): a failed or limited one on its registrable domains, or a submit by itself

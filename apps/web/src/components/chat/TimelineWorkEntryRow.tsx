@@ -32,6 +32,9 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   workEntryViewedImagePath,
+  // SCIENT-FORK: a viewed image is the server's kept copy.
+  viewedImageKey,
+  workEntryChatImageId,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
@@ -50,6 +53,7 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
+import { findRevealRef } from "./markdownFindContext";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
@@ -411,14 +415,16 @@ export function ViewedImagesTimelineRow({
   if (!threadRef) return null;
   return (
     <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
-      {row.images.map(({ path, pending }) => {
+      {/* SCIENT-FORK:START — one tile per kept copy, so an overwritten file keeps both looks. */}
+      {row.images.map(({ path, pending, chatImageId }) => {
         const image = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          chatImageId,
         });
         return image ? (
           <ChatMarkdownAssetImage
-            key={path}
+            key={viewedImageKey({ path, chatImageId })}
             environmentId={threadRef.environmentId}
             resource={image.resource}
             pending={pending}
@@ -430,6 +436,7 @@ export function ViewedImagesTimelineRow({
           />
         ) : null;
       })}
+      {/* SCIENT-FORK:END */}
     </div>
   );
 }
@@ -668,6 +675,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ).preview
     : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
+  const chatImageId = workEntryChatImageId(workEntry); // SCIENT-FORK
   const payload = workEntry.structuredPayload;
   // SCIENT-FORK: a connector lookup or check offers that connector's own recovery.
   const connectorTarget =
@@ -730,6 +738,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? resolveViewedImageAsset(viewedImagePath, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          chatImageId, // SCIENT-FORK
         })
       : null;
   const groupViewedImages = groupView?.viewedImages;
@@ -737,8 +746,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const expandImage =
     viewedImage && groupViewedImages
       ? (preview: ExpandedImagePreview) =>
-          onImageExpand(workGroupImageGallery(groupViewedImages, viewedImagePath, preview))
-      : onImageExpand;
+          // SCIENT-FORK:START — the group's images are named by kept copy.
+          onImageExpand(
+            workGroupImageGallery(
+              groupViewedImages,
+              viewedImagePath === null
+                ? null
+                : viewedImageKey({ path: viewedImagePath, chatImageId }),
+              preview,
+            ),
+          )
+      : // SCIENT-FORK:END
+        onImageExpand;
   const canExpand =
     previewText.trim().length > 0 ||
     (workEntry.itemType === "dynamic_tool" && workEntry.toolData !== undefined) ||
@@ -1035,10 +1054,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           />
         </WorkLogDetails>
       ) : null}
-      {expanded && workEntry.questionAnswer ? (
+      {(expanded || ctx.findActive) && workEntry.questionAnswer ? (
         <QuestionAnswerHistory
           answer={workEntry.questionAnswer}
           questions={userInputRequestQuestions(workEntry.structuredPayload)}
+          hidden={!expanded}
+          revealRef={findRevealRef(() => {
+            if (!expanded) toggleExpanded();
+          })}
         />
       ) : null}
       {/* SCIENT-FORK:START — a row with a web address opens it in the browser. */}
@@ -1109,9 +1132,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
 function QuestionAnswerHistory({
   answer,
   questions,
+  hidden,
+  revealRef,
 }: {
   answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
+  hidden: boolean;
+  revealRef: ReturnType<typeof findRevealRef>;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
@@ -1122,7 +1149,14 @@ function QuestionAnswerHistory({
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
-    <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
+    // Mounted while find is open so a collapsed card's matches exist; `beforematch` does not bubble.
+    <div
+      ref={revealRef}
+      hidden={hidden}
+      className="ms-7.5 mt-2 space-y-2"
+      onClick={stopRowToggle}
+      data-thread-find-text="true"
+    >
       {entries.map((entry) => {
         return (
           <div key={entry.id} className="space-y-1">

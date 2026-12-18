@@ -6,7 +6,7 @@ import {
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { cloneElement, StrictMode, useState, useSyncExternalStore, type ReactNode } from "react"; // SCIENT-FORK: useDraft
+import { cloneElement, StrictMode, useState, useSyncExternalStore, type ReactNode } from "react"; // SCIENT-FORK: cloneElement, useState
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as TestReadFile | null,
+  optimisticListeners: new Set<() => void>(),
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as TestAssetUrl,
   assetUrlForRevision: null as ((revision: string | null | undefined) => TestAssetUrl) | null,
@@ -187,21 +188,31 @@ vi.mock(import("../DiffWorkerPoolProvider"), () => ({
 }));
 vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
-  useProjectFileQuery: () => ({
-    data: (useDraft() ?? state.file) as ProjectReadFileResult | null, // SCIENT-FORK: shows the draft
-    error: null,
-    isPending: false,
-    readError: state.readError,
-    isNotFile: false,
-    isFile: true,
-    // SCIENT-FORK:START — Scient's query also reports the last read and failure details.
-    authoritativeData: state.file as ProjectReadFileResult | null,
-    failure: null,
-    failureReason: null,
-    failureOsErrorCode: null,
-    // SCIENT-FORK:END
-    refresh: state.fileRefresh,
-  }),
+  useProjectFileQuery: () => {
+    // Like the real query, an unsaved edit re-renders the panel and wins over the read.
+    const optimistic = useSyncExternalStore(
+      (listener) => {
+        state.optimisticListeners.add(listener);
+        return () => state.optimisticListeners.delete(listener);
+      },
+      () => state.optimistic,
+    );
+    return {
+      data: (optimistic ?? state.file) as ProjectReadFileResult | null, // SCIENT-FORK: see TestReadFile
+      error: null,
+      isPending: false,
+      readError: state.readError,
+      isNotFile: false,
+      isFile: true,
+      // SCIENT-FORK:START — Scient's query also reports the last read and failure details.
+      authoritativeData: state.file as ProjectReadFileResult | null,
+      failure: null,
+      failureReason: null,
+      failureOsErrorCode: null,
+      // SCIENT-FORK:END
+      refresh: state.fileRefresh,
+    };
+  },
   getOptimisticProjectFileQueryData: () => state.optimistic as ProjectReadFileResult | null, // SCIENT-FORK
   getUnsavedProjectFileQueryData: () => null,
   setProjectFileQueryData: (
@@ -211,7 +222,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     contents: string,
   ) => {
     state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
-    for (const listener of draftListeners) listener(); // SCIENT-FORK: see useDraft
+    for (const listener of state.optimisticListeners) listener();
   },
   confirmProjectFileQueryData: () => true,
 }));
@@ -220,20 +231,6 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
-
-// SCIENT-FORK:START — Scient's editor takes the query's data as the file's latest version, so the
-// query re-renders with each draft, as the real one does.
-const draftListeners = new Set<() => void>();
-function useDraft() {
-  return useSyncExternalStore(
-    (listener) => {
-      draftListeners.add(listener);
-      return () => draftListeners.delete(listener);
-    },
-    () => state.optimistic,
-  );
-}
-// SCIENT-FORK:END
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -442,6 +439,18 @@ describe("source file focus", () => {
     await screen.rerender(file("const server = 2;\r\nconst port = 3;\n"));
     await vi.waitFor(() => expect(editor()?.textContent).toContain("port = 3"));
     expect(state.optimistic).toBeNull();
+
+    await vi.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
+    await userEvent.click(editor()!);
+    await userEvent.keyboard("{Control>}{Home}{/Control}x");
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("xconst server"));
+    expect(state.optimistic?.contents).toContain("xconst server");
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
+    );
+    await vi.waitFor(() =>
+      expect(state.optimistic?.contents).toBe("const server = 2;\r\nconst port = 3;\n"),
+    );
   });
 
   it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {

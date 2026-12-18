@@ -127,10 +127,11 @@ Use **Add → From your projects…** to find audio and video already in a proje
 
 ## Recordings defaults
 
-To transcribe a recording, [install FFmpeg](https://ffmpeg.org/download.html)
-on the computer running the Scient server, including for cloud transcription.
-Put `ffmpeg` and `ffprobe` on that computer's PATH and restart Scient. For a
-remote environment, install them on the remote host and restart its server.
+Transcription, podcasts and WhatsApp voice notes read audio with FFmpeg. Scient
+uses the FFmpeg on the computer running its server when there is one. Otherwise
+it downloads its own audio-only copy (about 5 MB) the first time it needs one.
+On Windows on Arm, [install FFmpeg](https://ffmpeg.org/download.html), put
+`ffmpeg` and `ffprobe` on that computer's PATH and restart Scient.
 
 Under **Settings → Voice & Transcription → Recordings**, **Recording engine** sets
 the recording engine for each language. The Recordings dialog preselects that

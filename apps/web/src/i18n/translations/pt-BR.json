@@ -3077,7 +3077,6 @@
   "fa8574804caba656": ["Dormindo em ", ["step"]],
   "2f83677044ff3a39": ["Na fila de ", ["pool"]],
   "9857884318f5d36c": ["Executa ", ["run"]],
-  "b587ba15d20394a8": [["count"], " execuções em andamento"],
   "6826ad7049c1da32": "Aguardando",
   "3f4c4394275ba960": ["Aguardando ", ["step"]],
   "96e261ec462ae465": "Concluída",
@@ -4508,7 +4507,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " e ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " e ", ["last"]],
   "645318050ff9cf71": "Raciocínio",
   "fa44b4c161a9e427": ["Raciocínio (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -10355,7 +10353,6 @@
   "d3287679a6193a80": "Executando",
   "2188eee8f81b0f51": "Abrir subagente",
   "b90e87f4b7125237": "Detalhes",
-  "16dc67f5429d8bae": "Trabalho em segundo plano",
   "cd4d7b3556bc9fdf": "A imagem colada ainda não terminou de ser copiada. Cole novamente em instantes.",
   "3a630343c380cc91": "A saída do terminal não pode ser adicionada à resposta de uma pergunta.",
   "f18898795b277134": "Responda ou dispense a pergunta primeiro e depois adicione ao chat.",
@@ -11637,7 +11634,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "O trabalho espera por uma CPU livre ou pelo disco, então os agentes ficam lentos.",
   "74e11fa4858279e7": "Memória",
   "1c528b5b00db717f": [["available"], " disponíveis"],
   "2a38ecc77815d9a8": "Os agentes ficam esperando enquanto o sistema libera memória.",
@@ -23241,8 +23237,6 @@
     ["free"],
     " onde o Scient guarda seus dados e worktrees. Os agentes falham quando ele enche. Remova os worktrees de que você não precisa mais."
   ],
-  "79c1175191d93fb9": "O trabalho espera por uma CPU livre a maior parte do tempo, então agentes e builds ficam lentos.",
-  "a6932d527b6e3772": "O trabalho espera por leituras e gravações no disco a maior parte do tempo, então os agentes ficam lentos.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -28507,7 +28501,7 @@
   "7198b46e64ff60e9": "Mostrando a linha registrada. Não foi possível verificar a localização exata.",
   "560d61cf59cb2c9a": "A seleção mudou",
   "7899d4f4a7fbad93": "Selecione a fonte novamente para citar a versão atual.",
-  "8ee720af9d54a762": "Pré-visualização indisponível",
+  "8ee720af9d54a762": "Prévia indisponível",
   "d36f4918c830db90": "No PC onde está o arquivo, verifique Propriedades → Segurança do arquivo e das pastas. Se a organização gerencia o acesso, fale com o administrador.",
   "8bc18f1c07e33f75": "O sistema operacional negou acesso a este arquivo. Verifique as permissões do arquivo e das pastas dele no computador que o contém.",
   "773416c27bf76ff0": "O macOS no computador que contém este arquivo não permitiu que o Scient o lesse. Se ele estiver em uma pasta protegida, permita o acesso em Ajustes do Sistema → Privacidade e Segurança nesse computador.",
@@ -38468,5 +38462,117 @@
   "812f23673557afe5": "Mensagens disponível. Mail indisponível.",
   "f70123dc4b82b992": "Mensagens e Mail disponíveis.",
   "7ccf080abfc30b6e": "Esta conta mudou. Confira os dados e recomece.",
-  "df00198d80f83e72": "Mensagens e Mail"
+  "df00198d80f83e72": "Mensagens e Mail",
+  "4c15793178058d30": "Parar de visualizar",
+  "6a4c8edee7d78217": "Concluir o login",
+  "d2fa2f0c9ab1c50a": "Abra o link mais recente em um dispositivo conectado ao Scient ou conclua o login no computador.",
+  "483cc5de4d44cc20": "Visualização encerrada",
+  "f7e23bc0879f96e3": "Volte ao Scient para verificar se o login foi concluído.",
+  "ede0f827b6cc61df": "Verificar login",
+  "847915ca5e0fb1cd": "Este login está aberto em outro dispositivo.",
+  "f52bb46e02addf2f": "Abra a página somente se reconhecer esta solicitação.",
+  "bae9800e7c001b03": "Site",
+  "45c4f7021deb9af4": "Computador",
+  "32ef652de613dbd4": "Perfil do navegador",
+  "1008240682a35e1a": "Login indisponível",
+  "5c759a3be3dd77e7": "Para verificar o login, escolha o computador que está executando sua tarefa.",
+  "e39a57514be028e9": "Verificar",
+  "c388d952a3779de7": "Sessão encerrada",
+  "c38f1721f6418ae4": "Entrar em outro dispositivo…",
+  "f6108edf33ab9122": "Concluir",
+  "7d69b969d91f1b36": "Aprovar este navegador",
+  "928372b3cc382cc4": "No WhatsApp, abra a conversa com você mesmo e responda diretamente ao convite original com este comando. Você também pode aprovar o código no computador que fez a solicitação.",
+  "68cd87242be1f694": "Digite este código no Scient no computador que solicitou o login.",
+  "ad147bfeb488d5ae": "Continue apenas se reconhecer o site e confiar neste computador.",
+  "a5c2ab36ac8eff7c": [
+    "Um perfil de navegador separado será aberto. Depois de entrar, selecione “Concluir” para permitir que o Scient salve o login em ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " para uso posterior. Selecione “Cancelar” para descartá-lo."
+  ],
+  "ab0f86e52fd069b2": [
+    "Você controlará uma página de login em ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". Esse computador poderá continuar usando a conta depois que você entrar."
+  ],
+  "0f27a4d9030ed030": "Concordar e abrir a página de login",
+  "3492cd61a30a33b8": "Usar um navegador já conectado",
+  "d6478c7d90e612f5": "Salvando login…",
+  "85461c663bca90ac": "Login salvo",
+  "e9ee62b00579ccb3": "Você pode fechar esta página.",
+  "841ee07a95f8093e": "Verifique no computador que solicitou o login se ele foi salvo.",
+  "72f35100c448e539": "Volte ao Scient para verificar o login ou solicitar um novo link.",
+  "c25008707a4c6648": "Não foi possível copiar o link. Tente novamente.",
+  "628059e1af8f0249": "Os links precisam do Scient Connect. Ative-o em Configurações > Compartilhamento e acesso.",
+  "b3c2cae74bdc264a": "Não é possível compartilhar este login. Você ainda pode entrar aqui.",
+  "050e12fa468d957a": "Não foi possível aprovar este dispositivo. Confira o código e tente novamente.",
+  "b2d835b9676e397b": "Não foi possível revogar o link. Tente novamente.",
+  "6bc16c2986fda4d3": "Link copiado",
+  "e6c7505319e32ebe": "Código de 8 dígitos",
+  "93726cd06509b60e": "Este convite foi encerrado.",
+  "bec689afb0f49655": "Não é possível criar um link para este site. Confira o endereço e tente novamente.",
+  "f05f14a794706c73": "Login salvo. Não foi possível adicionar o perfil a esta lista.",
+  "44974ecbe3b56e6f": "Aguardando login em outro dispositivo",
+  "b01076ecee918e51": "Criar e copiar link",
+  "7d638334c27799c2": "Entrar em outro dispositivo",
+  "56d4f1ca78b1e193": "Compartilhe este link apenas com alguém de confiança. Essa pessoa poderá ver e controlar esta aba de login. A sessão ficará neste computador.",
+  "7fdfe741d4e02868": "Dispositivo aprovado. Revogue o link para interromper o acesso.",
+  "e1033c7b9d5b4d29": "Aprove apenas se reconhecer o dispositivo. Digite o código exibido nele.",
+  "1e749700a79cbdcb": "Revogar link",
+  "8698b6b4274fd606": "Aprovar dispositivo",
+  "3ec6caeb4ff5b83c": "Compartilhe o link em particular. Se a pessoa que o receber selecionar “Concluir”, você poderá usar o login dela em um novo perfil de navegador neste computador. O acesso dos agentes é desativado por padrão.",
+  "df5832874b1f91e7": "Não foi possível adicionar o perfil salvo. Verifique se há espaço na sua lista de perfis.",
+  "7ecc91290d904871": "Você pode fechar esta caixa de diálogo. Volte a “Perfis do navegador” para revogar o link.",
+  "c92529ee81315ae8": "Página pública de login via HTTPS",
+  "9ad99fb3e9e872d7": "Tentar adicionar o perfil novamente",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução em andamento"],
+        "other": [["count"], " execuções em andamento"]
+      }
+    ]
+  ],
+  "a3a757da09429992": "Trabalho em segundo plano",
+  "f375755981ab2e2b": "Resolva os nomes de chave duplicados antes de enviar.",
+  "32137d14e14a2f21": "Proteja ou remova as chaves pendentes antes de enviar.",
+  "107939c6a1f8b95e": "Esta resposta exige uma seleção. Confira as chaves coladas no rascunho depois de responder.",
+  "ceb38970ff933095": "Não foi possível proteger todas as chaves. Tente novamente.",
+  "6f4555929091e289": "Proteger chave",
+  "c26bcadea290b1d5": ["Proteger todas (", ["count"], ")"],
+  "e899a947a2091ee6": "Nome da chave",
+  "0754bbb9be3c7dbc": "Colar como está",
+  "8cbef9d49220e19b": "Nome de chave duplicado",
+  "8322e484448eb9c1": "Substituir a existente",
+  "fe7cbb7c366db384": "A chave completa aparecerá no rascunho e, se você o enviar, no histórico do chat.",
+  "fca93266dde179b4": "Proteja ou remova as chaves pendentes antes de guardar o rascunho.",
+  "21143872c444ccc5": "Não foi possível carregar os artefatos",
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "5eb8c8980296dbfb": "Próximo",
+  "c317fa79a76d4963": "Código-fonte",
+  "552a619e54d5a384": "Nenhum artefato para esta revisão",
+  "fbbc0fcfaa7c13a2": "Artefatos",
+  "5941295d99a5750d": ["Espera por E/S de disco em ", ["count"], " máquinas"],
+  "761dcc4ab9495a43": "Espera por E/S de disco",
+  "7a223883fd320bba": ["Espera por E/S de disco em ", ["name"]],
+  "a2ef71d438eccb33": "Algumas tarefas aguardam uma CPU livre.",
+  "17fa2f20e4ca5c3f": "Algumas tarefas aguardam a conclusão de leituras ou gravações em disco.",
+  "1e8399e4f616e26d": "E/S de disco",
+  "e8b1eff0331c7115": "Espera alta",
+  "4c87b38125336ea7": "Espera moderada"
 }

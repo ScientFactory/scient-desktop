@@ -302,7 +302,11 @@ describe("connector sessions", () => {
           });
           expect(captured.kept).toBe(true);
         }
-        yield* lookAtAccount(row);
+        yield* lookAtAccount(row, {
+          threadId: ThreadId.make("manual"),
+          projectId: undefined,
+          unattended: false,
+        });
         expect(fake.checks.at(-1)?.state).toBe("signed-in");
         expect([...fake.attempts.values()].map((item) => item.state)).toEqual(["person"]);
         expect((yield* sessions.prepare(target).pipe(Effect.flip)).reason).toBe("signing-in");

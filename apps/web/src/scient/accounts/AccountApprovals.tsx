@@ -17,6 +17,7 @@ import { useAccountCommand, useAccounts } from "./useAccounts";
 
 import { HandoffBrowser } from "./HandoffBrowser";
 import { HandoffCodeButtons } from "./HandoffCodes";
+import { HandoffSignInLink } from "./SignInLink";
 import { ThreadPaperRequests } from "./PaperRequests";
 
 const revealed = new Set<string>();
@@ -133,25 +134,34 @@ export function AccountHandoffs({
             </div>
           ) : null}
           {handoff.tabId ? (
-            <HandoffBrowser
-              environmentId={environmentId}
-              threadId={handoff.threadId}
-              tabId={handoff.tabId}
-              shownInPanel={handoff.tabId === panelTabId}
-              className="aspect-[16/10] max-h-[45dvh] border-t"
-              fallback={
-                <div className="border-t px-3 py-1.5">
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    disabled={!canWrite}
-                    onClick={() => void show({ handoffId: handoff.handoffId })}
-                  >
-                    <T>Open browser</T>
-                  </Button>
-                </div>
-              }
-            />
+            <div className="flex flex-wrap items-center border-t [&>p]:w-full">
+              <HandoffBrowser
+                environmentId={environmentId}
+                threadId={handoff.threadId}
+                tabId={handoff.tabId}
+                shownInPanel={handoff.tabId === panelTabId}
+                className="aspect-[16/10] max-h-[45dvh] w-full"
+                fallback={
+                  <div className="py-1.5 ps-3">
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      disabled={!canWrite}
+                      onClick={() => void show({ handoffId: handoff.handoffId })}
+                    >
+                      <T>Open browser</T>
+                    </Button>
+                  </div>
+                }
+              />
+              <div className="px-3 py-1.5">
+                <HandoffSignInLink
+                  environmentId={environmentId}
+                  handoff={handoff}
+                  canWrite={canWrite}
+                />
+              </div>
+            </div>
           ) : null}
         </div>
       ))}

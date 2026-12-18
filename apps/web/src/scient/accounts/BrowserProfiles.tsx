@@ -80,6 +80,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { accountsState } from "./accountsState";
+import { NewProfileSignIn } from "./SignInLink";
 import { addBrowserProfile } from "./addBrowserProfile";
 import { forgetGoogleCopy } from "./googleCopyObservation";
 import { useSiteSignOut } from "./siteSignOut";
@@ -1112,6 +1113,7 @@ export function BrowserProfiles({
     environmentId === primaryEnvironmentId
       ? window.desktopBridge?.accounts?.importBrowserPasswords
       : undefined;
+  const [inviting, setInviting] = useState<EnvironmentId | null>(null);
   const importPreference = "scient.browser-refresh-passwords." + environmentId;
   const [includePasswords, setIncludePasswords] = useState(
     () => window.localStorage.getItem(importPreference) !== "off",
@@ -1459,6 +1461,9 @@ export function BrowserProfiles({
               >
                 <T>New profile</T>
               </MenuItem>
+              <MenuItem onClick={() => setInviting(environmentId)}>
+                <T>Sign in on another device…</T>
+              </MenuItem>
               {previewBridge ? (
                 <MenuItem onClick={onImport}>
                   <T>Import from a browser…</T>
@@ -1491,6 +1496,17 @@ export function BrowserProfiles({
         </span>
       }
     >
+      <NewProfileSignIn
+        key={environmentId}
+        environmentId={environmentId}
+        canWrite={!disabled}
+        open={inviting === environmentId}
+        onOpenChange={(open) =>
+          setInviting((current) =>
+            open ? environmentId : current === environmentId ? null : current,
+          )
+        }
+      />
       {!folded && readPasswords && linkedProfiles.length > 0 && (
         <SettingsRow
           title={gt`Include passwords on refresh`}

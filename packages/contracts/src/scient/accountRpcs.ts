@@ -12,6 +12,10 @@ import {
   AccountActivityInput,
   AccountApprovalRespondInput,
   AccountHandoffCancelInput,
+  AccountHandoffAccess,
+  AccountHandoffAccessInput,
+  AccountSignInLinkInput,
+  AccountSignInLinkResult,
   AccountHandoffUseSavedInput,
   AccountHandoffInsertCodeInput,
   AccountNeedsYouDismissInput,
@@ -190,6 +194,8 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsSenderKey: "accounts.computers.senderKey",
   accountsKeepSenderKey: "accounts.computers.keepSenderKey",
   accountsHandoffShow: "accounts.handoffs.show",
+  accountsSignInLink: "accounts.signIn.link",
+  accountsHandoffAccess: "accounts.handoffs.access",
   accountsHandoffCancel: "accounts.handoffs.cancel",
   accountsHandoffInsertCode: "accounts.handoffs.insertCode",
   accountsNeedsYouDismiss: "accounts.needsYou.dismiss",
@@ -633,6 +639,21 @@ export const WsAccountsHandoffShowRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accou
   success: Empty,
   error: AccountsRpcError,
 });
+
+export const WsAccountsSignInLinkRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSignInLink, {
+  payload: AccountSignInLinkInput,
+  success: AccountSignInLinkResult,
+  error: AccountsRpcError,
+});
+
+export const WsAccountsHandoffAccessRpc = Rpc.make(
+  SCIENT_ACCOUNT_WS_METHODS.accountsHandoffAccess,
+  {
+    payload: AccountHandoffAccessInput,
+    success: AccountHandoffAccess,
+    error: AccountsRpcError,
+  },
+);
 
 export const WsAccountsMainFilledRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsMainFilled, {
   payload: AccountMainFilledInput,

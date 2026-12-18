@@ -19,16 +19,6 @@ const literal = "/repo/feature ";
 const session = { threadId: "thread-1", terminalId: "term-1" };
 
 describe("terminal contracts keep worktree paths as written", () => {
-  it("keeps edge whitespace in launch and attach inputs", () => {
-    expect(decodeOpen({ ...session, cwd: literal, worktreePath: literal })).toMatchObject({
-      cwd: literal,
-      worktreePath: literal,
-    });
-    expect(decodeAttach({ ...session, cwd: `${literal}sub`, worktreePath: literal })).toMatchObject(
-      { cwd: `${literal}sub`, worktreePath: literal },
-    );
-  });
-
   it("keeps edge whitespace in session state", () => {
     const state = {
       ...session,

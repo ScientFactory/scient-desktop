@@ -3049,7 +3049,6 @@
   "fa8574804caba656": ["Sleeping at ", ["step"]],
   "2f83677044ff3a39": ["Queued for ", ["pool"]],
   "9857884318f5d36c": ["Runs ", ["run"]],
-  "b587ba15d20394a8": [["count"], " runs under way"],
   "6826ad7049c1da32": "Waiting",
   "3f4c4394275ba960": ["Waiting for ", ["step"]],
   "96e261ec462ae465": "Finished",
@@ -4407,7 +4406,6 @@
     ]
   ],
   "55be5bf2ac6ed38e": [["first"], " and ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], ", and ", ["last"]],
   "645318050ff9cf71": "Thought",
   "fa44b4c161a9e427": ["Thought (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -10176,7 +10174,6 @@
   "d3287679a6193a80": "Running",
   "2188eee8f81b0f51": "Open subagent",
   "b90e87f4b7125237": "Details",
-  "16dc67f5429d8bae": "Background work",
   "cd4d7b3556bc9fdf": "The pasted image has not finished copying. Paste again in a moment.",
   "3a630343c380cc91": "Terminal output can't be added to a question answer.",
   "f18898795b277134": "Answer or dismiss the question first, then add it to chat.",
@@ -11432,7 +11429,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "Work waits for a free CPU or for the disk, so agents run slowly.",
   "74e11fa4858279e7": "Memory",
   "1c528b5b00db717f": [["available"], " available"],
   "2a38ecc77815d9a8": "Agents keep waiting while the system frees up memory.",
@@ -22942,8 +22938,6 @@
     ["free"],
     " left where Scient keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
-  "79c1175191d93fb9": "Work waits for a free CPU most of the time, so agents and builds run slowly.",
-  "a6932d527b6e3772": "Work waits on disk reads and writes most of the time, so agents run slowly.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -37924,5 +37918,120 @@
   "812f23673557afe5": "Messages is available. Mail is unavailable.",
   "f70123dc4b82b992": "Messages and Mail are available.",
   "7ccf080abfc30b6e": "This account changed. Check the details and start again.",
-  "df00198d80f83e72": "Messages and Mail"
+  "df00198d80f83e72": "Messages and Mail",
+  "4c15793178058d30": "Stop viewing",
+  "6a4c8edee7d78217": "Finish signing in",
+  "d2fa2f0c9ab1c50a": "Open the latest link on a device connected to Scient, or finish signing in on your computer.",
+  "483cc5de4d44cc20": "You stopped viewing",
+  "f7e23bc0879f96e3": "Return to Scient to check whether the sign-in finished.",
+  "ede0f827b6cc61df": "Review sign-in",
+  "847915ca5e0fb1cd": "This sign-in is open on another device.",
+  "f52bb46e02addf2f": "Open the page only if you recognize this request.",
+  "bae9800e7c001b03": "Site",
+  "45c4f7021deb9af4": "Computer",
+  "32ef652de613dbd4": "Browser profile",
+  "1008240682a35e1a": "Sign-in unavailable",
+  "5c759a3be3dd77e7": "Choose the computer running your task to review the sign-in.",
+  "e39a57514be028e9": "Review",
+  "c388d952a3779de7": "Session ended",
+  "c38f1721f6418ae4": "Sign in on another device…",
+  "f6108edf33ab9122": "Finish",
+  "7d69b969d91f1b36": "Approve this browser",
+  "928372b3cc382cc4": "In WhatsApp, reply directly to the original invitation in Message Yourself with this command. You can also approve the code on the requesting computer.",
+  "68cd87242be1f694": "Enter this code in Scient on the computer that requested the sign-in.",
+  "ad147bfeb488d5ae": "Continue only if you recognize the site and trust this computer.",
+  "a5c2ab36ac8eff7c": [
+    "This opens a separate browser profile. After signing in, choose Finish to let Scient keep this sign-in on",
+    " ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "for later use. Choose Cancel to discard it."
+  ],
+  "ab0f86e52fd069b2": [
+    "You’ll control a sign-in page on",
+    " ",
+    {
+      "t": "bdi",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". That computer can keep using the account after you sign in."
+  ],
+  "0f27a4d9030ed030": "Agree and open sign-in page",
+  "3492cd61a30a33b8": "Use an already connected browser",
+  "d6478c7d90e612f5": "Saving sign-in…",
+  "85461c663bca90ac": "Sign-in saved",
+  "e9ee62b00579ccb3": "You can close this page.",
+  "841ee07a95f8093e": "Check the requesting computer to see whether the sign-in was saved.",
+  "72f35100c448e539": "Return to Scient to check the sign-in or request a new link.",
+  "c25008707a4c6648": "Couldn't copy the link. Try again.",
+  "628059e1af8f0249": "Links need Scient Connect. Turn it on in Settings > Sharing & access.",
+  "b3c2cae74bdc264a": "Can't share this sign-in. You can still sign in here.",
+  "050e12fa468d957a": "Couldn't approve this device. Check the code and try again.",
+  "b2d835b9676e397b": "Couldn't revoke the link. Try again.",
+  "6bc16c2986fda4d3": "Link copied",
+  "e6c7505319e32ebe": "8-digit code",
+  "93726cd06509b60e": "This invitation ended.",
+  "bec689afb0f49655": "Can't create a link for this site. Check the address and try again.",
+  "f05f14a794706c73": "Sign-in saved. Couldn't add the profile to this list.",
+  "44974ecbe3b56e6f": "Waiting for sign-in on another device",
+  "b01076ecee918e51": "Create and copy link",
+  "7d638334c27799c2": "Sign in on another device",
+  "56d4f1ca78b1e193": "Only share this link with someone you trust. They can see and control this sign-in tab. The session stays on this computer.",
+  "7fdfe741d4e02868": "Device approved. Revoke the link to stop access.",
+  "e1033c7b9d5b4d29": "Approve only if you recognize the device. Enter the code it shows.",
+  "1e749700a79cbdcb": "Revoke link",
+  "8698b6b4274fd606": "Approve device",
+  "3ec6caeb4ff5b83c": "Share the link privately. If the recipient chooses Finish, you can use their sign-in in a new browser profile on this computer. Agent access is off by default.",
+  "df5832874b1f91e7": "Couldn't add the saved profile. Check that there's room in your profile list.",
+  "7ecc91290d904871": "You can close this dialog. Return to Browser profiles to revoke the link.",
+  "c92529ee81315ae8": "Public HTTPS sign-in page",
+  "9ad99fb3e9e872d7": "Retry adding profile",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " run under way"],
+        "other": [["count"], " runs under way"]
+      }
+    ]
+  ],
+  "a3a757da09429992": "Background work",
+  "f375755981ab2e2b": "Resolve duplicate key names before sending.",
+  "32137d14e14a2f21": "Secure or remove pending keys before sending.",
+  "107939c6a1f8b95e": "This answer requires a selection. Review the pasted keys in your draft after answering.",
+  "ceb38970ff933095": "Could not secure all keys. Try again.",
+  "6f4555929091e289": "Secure key",
+  "c26bcadea290b1d5": ["Secure all (", ["count"], ")"],
+  "e899a947a2091ee6": "Key name",
+  "0754bbb9be3c7dbc": "Paste as is",
+  "8cbef9d49220e19b": "Duplicate key name",
+  "8322e484448eb9c1": "Replace existing",
+  "fe7cbb7c366db384": "The full key will appear in your draft and chat history if you send it.",
+  "fca93266dde179b4": "Secure or remove pending keys before stashing.",
+  "21143872c444ccc5": "Could not load artifacts",
+  "8a1f9bbe21d7c3c8": "Previous",
+  "5eb8c8980296dbfb": "Next",
+  "c317fa79a76d4963": "Source",
+  "552a619e54d5a384": "No artifacts for this revision",
+  "fbbc0fcfaa7c13a2": "Artifacts",
+  "5941295d99a5750d": [["count"], " machines have disk I/O waits"],
+  "761dcc4ab9495a43": "Disk I/O waits",
+  "7a223883fd320bba": ["Disk I/O waits on ", ["name"]],
+  "a2ef71d438eccb33": "Some tasks are waiting for a free CPU.",
+  "17fa2f20e4ca5c3f": "Some tasks are waiting for disk reads or writes.",
+  "1e8399e4f616e26d": "Disk I/O",
+  "e8b1eff0331c7115": "High wait time",
+  "4c87b38125336ea7": "Elevated wait time"
 }

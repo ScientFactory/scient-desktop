@@ -1,6 +1,6 @@
 /**
  * Signed-claim shapes for Scient's asset kinds: generated documents, analysis
- * artifacts, compute outputs and environment files. AssetAccess decodes them
+ * artifacts, compute outputs, environment files and kept chat images. AssetAccess decodes them
  * as part of its claims union, in this order.
  */
 import {
@@ -52,6 +52,14 @@ export const ScientAssetClaimsSchemas = [
     kind: Schema.Literal("environment-html-document"),
     baseDirectory: Schema.String,
     entryFileName: Schema.String,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("chat-image"),
+    chatImageId: Schema.String,
+    fileName: Schema.String,
+    download: Schema.optionalKey(Schema.Boolean),
     expiresAt: Schema.Number,
   }),
 ] as const;

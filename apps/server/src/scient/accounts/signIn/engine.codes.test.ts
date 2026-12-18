@@ -12,11 +12,13 @@ import {
   defaultBrowserProfileRecord,
   type AccountHandoff,
   type AccountSummary,
+  PreviewAutomationControlInterruptedError,
   PreviewAutomationTimeoutError,
   type PreviewAutomationStatus,
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -82,6 +84,7 @@ const run = (
     readonly otpContext?: boolean;
     readonly otpSent?: "text" | "email";
     readonly otpTouched?: boolean;
+    readonly challenge?: "push";
     readonly origin?: string;
     readonly document?: number;
     readonly otpBox?: string;
@@ -107,6 +110,10 @@ const run = (
     removed?: boolean;
     /** The browser shows the tab gone: the person closed it. */
     tabGone?: boolean;
+    /** A person is using the page, so it refuses this step. */
+    inUse?: (operation: string, input: unknown) => boolean;
+    /** How long the page takes to load after a send. */
+    loads?: "2 seconds";
   } = {},
   /** The row's saved values, its authenticator key included. */
   values: Parameters<typeof signIn>[2] = {},
@@ -128,7 +135,11 @@ const run = (
     focusHost: () => Effect.void,
     respond: () => Effect.void,
     invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
-      Effect.suspend(() => {
+      Effect.suspend<
+        A,
+        PreviewAutomationControlInterruptedError | PreviewAutomationTimeoutError,
+        never
+      >(() => {
         if (request.operation === "close") closed.push(String(request.tabId));
         const landed =
           request.operation === "accountType" &&
@@ -149,6 +160,22 @@ const run = (
           ((request.operation === "click" || request.operation === "press") &&
             trouble.sendRefused === true &&
             (request.input as { world?: string }).world === "accounts");
+        if (trouble.inUse?.(request.operation, request.input))
+          return Effect.fail(
+            new PreviewAutomationControlInterruptedError({
+              operation: request.operation,
+              environmentId: EnvironmentId.make("env-fixture"),
+              threadId: scope.threadId,
+              clientId: "server-browser",
+              connectionId: "fixture-connection",
+              requestId: "fixture-request",
+              timeoutMs: 1_000,
+              remoteTag: "BrowserControlInterrupted",
+              remoteMessageLength: 0,
+              cause: "in use",
+              reason: "humanControl",
+            }),
+          );
         if (request.operation === "accountType" && refused)
           trouble.clearFails = (trouble.clearFails ?? 0) - 1;
         if (refused) {
@@ -165,7 +192,11 @@ const run = (
             }),
           );
         }
-        return Effect.sync(() => {
+        const loading =
+          request.operation === "accountWaitForLoad" && trouble.loads
+            ? Effect.sleep(trouble.loads)
+            : Effect.void;
+        const answer = Effect.sync(() => {
           if (request.operation === "accountType") {
             typed.push((request.input as { text: string }).text);
             typedInputs.push(request.input as Record<string, unknown>);
@@ -203,6 +234,7 @@ const run = (
                 : status
           ) as A;
         });
+        return loading.pipe(Effect.andThen(answer));
       }),
   });
   const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
@@ -245,6 +277,522 @@ it.effect("a code from the private card goes into the page and finishes the sign
   }),
 );
 
+it.effect("a code waits while a person uses the page, whoever gave it, and then goes in", () =>
+  Effect.gen(function* () {
+    const busy = (times: number) => {
+      let left = times;
+      return (operation: string) => operation === "accountType" && left-- > 0;
+    };
+    const found = finding(sure("111222"));
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    for (const options of [
+      { codes: found.codes },
+      {
+        // Between real looks the page settles for a while; this fixture's page answers at once.
+        codes: { ...nothingFound, look: () => Effect.delay(nothingFound.look(), "2 seconds") },
+        askCode: () => Effect.succeed("111222"),
+      },
+      { codes: nothingFound, agentCode: "111222" },
+      {
+        codes: {
+          ...nothingFound,
+          look: () =>
+            Effect.sync(() => {
+              const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+              const codeId = card.codes?.[0]?.codeId;
+              if (codeId && !kit!.chosen.has(handoffId)) kit!.chosen.set(handoffId, codeId);
+              return unsure("111222");
+            }),
+        },
+      },
+    ]) {
+      const fiber = yield* run(
+        options,
+        "111222",
+        undefined,
+        scope,
+        (made) => (kit = made),
+        undefined,
+        { inUse: busy(2) },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("30 seconds");
+      const { result, typed } = yield* Fiber.join(fiber);
+      // regression: the refused keystroke ended the whole sign-in.
+      expect(result.outcome).toBe("signed-in");
+      expect(typed).toEqual(["111222"]);
+    }
+    expect(found.used).toEqual(["messages:111222"]);
+  }),
+);
+
+it.effect("the same code from the person and from Scient goes in once, on a slow site", () =>
+  Effect.gen(function* () {
+    let asked = 0;
+    let busy = 4;
+    let reads = 0;
+    const fiber = yield* run(
+      {
+        codes: finding(sure("111222")).codes,
+        askCode: () =>
+          Effect.suspend(() => (asked++ === 0 ? Effect.succeed("111222") : Effect.never)),
+      },
+      "never",
+      undefined,
+      scope,
+      undefined,
+      // The site takes a while to answer: its code box stays for the next looks.
+      (_typed, detecting, submits) => {
+        if (detecting && submits > 0) reads += 1;
+        return reads > 3 ? { otp: null, signedIn: true } : {};
+      },
+      { inUse: (operation) => operation === "accountType" && busy-- > 0, loads: "2 seconds" },
+    ).pipe(Effect.forkChild);
+    yield* TestClock.adjust("60 seconds");
+    const { result, typed, pressed } = yield* Fiber.join(fiber);
+    // regression: both waited out the person's touch, then each typed and sent it.
+    expect({ typed, pressed }).toEqual({ typed: ["111222"], pressed: ["click"] });
+    expect(result.outcome).toBe("signed-in");
+  }),
+);
+
+it.effect("over a code left for the person, only what they give afterwards goes in", () =>
+  Effect.gen(function* () {
+    // Refused once or more first, so both wait and either one is the first to get in.
+    for (const { busy, answer, tapped, sends } of [
+      { busy: 2, answer: "0 seconds", tapped: false, sends: 1 },
+      { busy: 3, answer: "0 seconds", tapped: false, sends: 1 },
+      { busy: 4, answer: "0 seconds", tapped: true, sends: 1 },
+      { busy: 3, answer: "0 seconds", tapped: true, sends: 1 },
+      { busy: 0, answer: "20 seconds", tapped: false, sends: 2 },
+    ] as const) {
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      let taps = 0;
+      let fills = 0;
+      let clicks = 0;
+      let asked = 0;
+      let budget = 0;
+      const fiber = yield* run(
+        {
+          codes: {
+            ...nothingFound,
+            look: () =>
+              Effect.sync(() => {
+                if (!tapped) return sure("111222");
+                const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+                const codeId = card.codes?.[0]?.codeId;
+                if (codeId && taps++ === 0) kit!.chosen.set(handoffId, codeId);
+                return unsure("111222");
+              }).pipe(Effect.delay("1 second")),
+          },
+          askCode: () =>
+            Effect.suspend(() =>
+              asked++ === 0 ? Effect.succeed("111222").pipe(Effect.delay(answer)) : Effect.never,
+            ),
+          fallback: () => Effect.sync(() => (budget += 1) > 0),
+        },
+        "never",
+        undefined,
+        scope,
+        (made) => (kit = made),
+        undefined,
+        {
+          inUse: (operation) =>
+            operation === "accountType"
+              ? ++fills <= busy
+              : operation === "click"
+                ? ++clicks === 1
+                : false,
+        },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("15 minutes");
+      const { typed, pressed } = yield* Fiber.join(fiber);
+      // regression: the other answer typed over it and sent it, on the person's page.
+      const went = { typed: typed.filter(Boolean).length, pressed: pressed.length };
+      expect({ busy, tapped, taps: taps > 0, ...went }).toEqual({
+        busy,
+        tapped,
+        taps: tapped,
+        typed: sends,
+        pressed: sends - 1,
+      });
+      if (sends === 1) expect(budget).toBe(0);
+    }
+  }),
+);
+
+it.effect(
+  "a choice made before a code was left for the person is dropped, a later one counts",
+  () =>
+    Effect.gen(function* () {
+      for (const { early, typedCodes } of [
+        { early: true, typedCodes: ["111111"] },
+        { early: false, typedCodes: ["111111", "222222"] },
+      ]) {
+        let kit: ReturnType<typeof fakeAccounts> | undefined;
+        let clicks = 0;
+        let looks = 0;
+        const tap = Effect.suspend(() => {
+          const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+          // As the service does: refused while another code holds the card.
+          return kit!.service.claimHandoffCode(handoffId).pipe(
+            Effect.map((free) => {
+              expect(free).toBe(true);
+              kit!.chosen.set(handoffId, card.codes![0]!.codeId);
+            }),
+          );
+        });
+        const fiber = yield* run(
+          {
+            codes: {
+              ...nothingFound,
+              look: () =>
+                Effect.gen(function* () {
+                  looks += 1;
+                  // Early: tapped during a slow look, before the chat's answer is left in the box.
+                  if (early && looks === 2) {
+                    yield* tap;
+                    yield* Effect.sleep("10 seconds");
+                  }
+                  if (!early && looks === 1) return sure("111111");
+                  if (!early && looks === 4) yield* tap;
+                  return unsure("222222");
+                }),
+            },
+            ...(early
+              ? { askCode: () => Effect.succeed("111111").pipe(Effect.delay("5 seconds")) }
+              : {}),
+          },
+          "never",
+          undefined,
+          scope,
+          (made) => (kit = made),
+          undefined,
+          { inUse: (operation) => operation === "click" && ++clicks === 1, loads: "2 seconds" },
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("15 minutes");
+        const { typed, pressed } = yield* Fiber.join(fiber);
+        expect({ early, typed: typed.filter(Boolean), pressed: pressed.length }).toEqual({
+          early,
+          typed: typedCodes,
+          pressed: typedCodes.length - 1,
+        });
+      }
+    }),
+);
+
+it.effect("an answer waiting since the first code left never types over the second", () =>
+  Effect.gen(function* () {
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    let clicks = 0;
+    let looks = 0;
+    let waits = 0;
+    let tapped = false;
+    const fiber = yield* run(
+      {
+        codes: {
+          ...nothingFound,
+          look: () =>
+            Effect.gen(function* () {
+              if (looks++ === 0) return sure("111111");
+              const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+              const codeId = card.codes?.[0]?.codeId;
+              if (codeId && waits > 0 && !tapped) {
+                tapped = true;
+                expect(yield* kit!.service.claimHandoffCode(handoffId)).toBe(true);
+                kit!.chosen.set(handoffId, codeId);
+              }
+              return unsure("222222");
+            }),
+        },
+        askCode: () => Effect.succeed("333333").pipe(Effect.delay("5 seconds")),
+      },
+      "never",
+      undefined,
+      scope,
+      (made) => (kit = made),
+      undefined,
+      {
+        inUse: (operation, input) =>
+          operation === "click"
+            ? ++clicks <= 2
+            : operation === "accountType" &&
+              (input as { text: string }).text === "333333" &&
+              clicks < 2 &&
+              ++waits > 0,
+        loads: "2 seconds",
+      },
+    ).pipe(Effect.forkChild);
+    yield* TestClock.adjust("15 minutes");
+    const { typed, pressed } = yield* Fiber.join(fiber);
+    expect({ tapped, waited: waits > 0, typed: typed.filter(Boolean), pressed }).toEqual({
+      tapped: true,
+      waited: true,
+      typed: ["111111", "222222"],
+      pressed: [],
+    });
+  }),
+);
+
+it.effect("after a person interrupts, their own digits are neither replaced nor cleared", () =>
+  Effect.gen(function* () {
+    let fills = 0;
+    const { result, typedInputs, pressed } = yield* run(
+      { codes: finding(sure("111222")).codes },
+      "never",
+      undefined,
+      scope,
+      undefined,
+      () => (fills > 0 ? { otpTouched: true } : {}),
+      { inUse: (operation) => operation === "accountType" && ++fills <= 1 },
+    );
+    expect({ typedInputs, pressed }).toEqual({ typedInputs: [], pressed: [] });
+    expect(result.outcome).toBe("needs-user");
+  }),
+);
+
+it.effect("a person arriving before the last look has the code, as at the send itself", () =>
+  Effect.gen(function* () {
+    let typedOnce = false;
+    let looks = 0;
+    const found = finding(sure("111222"));
+    const { typed, pressed } = yield* run(
+      { codes: found.codes },
+      "never",
+      undefined,
+      scope,
+      undefined,
+      (typed) => {
+        typedOnce = typed.length > 0;
+        return {};
+      },
+      {
+        inUse: (operation, input) =>
+          operation === "evaluate" &&
+          (input as { world?: string }).world !== "accounts" &&
+          ++looks > 0,
+      },
+    );
+    expect({ typedOnce, looks }).toEqual({ typedOnce: true, looks: 1 });
+    // regression: it read as a check on the page, and the code as sent and refused.
+    expect({ typed: typed.filter(Boolean), pressed }).toEqual({ typed: ["111222"], pressed: [] });
+    expect(found).toMatchObject({ used: ["messages:111222"], sent: [] });
+  }),
+);
+
+it.effect("a push that becomes a code takes the first code found", () =>
+  Effect.gen(function* () {
+    for (const options of [
+      { codes: finding(sure("111222")).codes },
+      { codes: nothingFound, agentCode: "111222" },
+    ]) {
+      let reads = 0;
+      const { result, typed } = yield* run(
+        options,
+        "111222",
+        undefined,
+        scope,
+        undefined,
+        (typed, detecting) => {
+          if (detecting) reads += 1;
+          return typed.length === 0 && reads < 3 ? { otp: null, challenge: "push" } : {};
+        },
+      );
+      // regression: the code was used up before its box was known.
+      expect({ outcome: result.outcome, typed }).toEqual({
+        outcome: "signed-in",
+        typed: ["111222"],
+      });
+    }
+  }),
+);
+
+it.effect("a code typed as the person reaches the page is left for them to send", () =>
+  Effect.gen(function* () {
+    const found = finding(sure("111222"));
+    const { result, typed, pressed } = yield* run(
+      { codes: found.codes },
+      "never",
+      undefined,
+      scope,
+      undefined,
+      undefined,
+      { inUse: (operation) => operation === "click" },
+    );
+    expect(typed.filter(Boolean)).toEqual(["111222"]);
+    expect(pressed).toEqual([]);
+    expect(result.outcome).toBe("needs-user");
+    // The person sends it, so no other sign-in may take the same message again.
+    expect(found).toMatchObject({ used: ["messages:111222"], sent: [] });
+  }),
+);
+
+it.effect.each([
+  { fate: "spends it once it goes in", busyFills: 1, typed: ["999999", "111222"], returned: 0 },
+  { fate: "gives it back if it never does", busyFills: 999, typed: ["999999"], returned: 1 },
+])("a fallback code the person's touch holds up $fate", ({ busyFills, typed, returned }) =>
+  Effect.gen(function* () {
+    let fills = 0;
+    let budget = 1;
+    let back = 0;
+    const ran = yield* run(
+      {
+        codes: finding(sure("999999"), sure("111222")).codes,
+        fallback: () => Effect.sync(() => budget-- > 0),
+        returnFallback: Effect.sync(() => void back++),
+      },
+      "111222",
+      undefined,
+      scope,
+      undefined,
+      (sent) => (sent.includes("999999") ? { otp: "#otp-again" } : {}),
+      {
+        inUse: (operation) => operation === "accountType" && ++fills > 1 && fills <= 1 + busyFills,
+      },
+    );
+    expect(ran.typed).toEqual(typed);
+    expect(ran.result.outcome).toBe(returned ? "needs-user" : "signed-in");
+    // Asked of the login's daily budget once, however often it is tried again.
+    expect({ budget, back }).toEqual({ budget: 0, back: returned });
+  }),
+);
+
+it.effect("a tab closed before a fallback code goes in gives the login's fallback back", () =>
+  Effect.gen(function* () {
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    let asked = 0;
+    let back = 0;
+    const checking = yield* Deferred.make<void>();
+    const fiber = yield* run(
+      {
+        codes: finding(sure("999999"), sure("111222")).codes,
+        fallback: () => Effect.sync(() => (asked += 1) > 0),
+        returnFallback: Effect.sync(() => void back++),
+        beforeType: () =>
+          Effect.suspend(() =>
+            asked === 0
+              ? Effect.void
+              : Deferred.succeed(checking, undefined).pipe(Effect.andThen(Effect.never)),
+          ),
+      },
+      "111222",
+      undefined,
+      scope,
+      (made) => (kit = made),
+      (sent) => (sent.includes("999999") ? { otp: "#otp-again" } : {}),
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("30 seconds");
+    yield* Deferred.await(checking);
+    for (const wait of (yield* kit!.service.signInAttempts).tabWaits)
+      yield* Deferred.succeed(wait.closed, undefined);
+    const { typed } = yield* Fiber.join(fiber);
+    expect(typed.filter((text) => text !== "")).toEqual(["999999"]);
+    expect({ asked, back }).toEqual({ asked: 1, back: 1 });
+  }),
+);
+
+it.effect("only a code Scient typed and sent vouches for its sender", () =>
+  Effect.gen(function* () {
+    const sent = finding(sure("111222"));
+    yield* run({ codes: sent.codes }, "111222");
+    expect(sent).toMatchObject({ used: ["messages:111222"], sent: ["messages:111222"] });
+    // The person finished by themselves just before the code they had chosen could go in.
+    const chosen = finding(unsure("111222"));
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    let finished = false;
+    const { result, typed } = yield* run(
+      {
+        codes: {
+          ...chosen.codes,
+          look: () =>
+            Effect.sync(() => {
+              const [handoffId, card] = [...kit!.handoffs.entries()][0]!;
+              const codeId = card.codes?.[0]?.codeId;
+              if (codeId && !kit!.chosen.has(handoffId)) kit!.chosen.set(handoffId, codeId);
+              return unsure("111222");
+            }),
+          sourceOn: () => Effect.sync(() => (finished = true)),
+        },
+      },
+      "never",
+      undefined,
+      scope,
+      (made) => (kit = made),
+      () => (finished ? { otp: null, signedIn: true } : {}),
+    );
+    expect(result.outcome).toBe("signed-in");
+    expect({ typed, finished, sent: chosen.sent }).toEqual({ typed: [], finished: true, sent: [] });
+  }),
+);
+
+it.effect("a card shared while it waits keeps the visitor's half-typed code", () =>
+  Effect.gen(function* () {
+    let kit: ReturnType<typeof fakeAccounts> | undefined;
+    let looks = 0;
+    let touched = false;
+    const { typed } = yield* run(
+      {
+        codes: {
+          ...nothingFound,
+          look: () =>
+            Effect.gen(function* () {
+              looks += 1;
+              if (looks === 2) {
+                // Shared, used and stopped within one look: what they typed is still theirs.
+                const { privateSignIns } = yield* kit!.service.signInAttempts;
+                const card = [...kit!.handoffs.values()][0]!;
+                yield* privateSignIns.shareCard(card, card.tabId!, "Work", Effect.succeed(true));
+                touched = true;
+                privateSignIns.endCard(card.handoffId);
+              }
+              return looks < 2 ? unsure() : sure("111222");
+            }),
+        },
+      },
+      "111222",
+      undefined,
+      scope,
+      (made) => (kit = made),
+      () => (touched ? { otpTouched: true } : {}),
+    );
+    expect(looks).toBeGreaterThan(2);
+    expect(typed).toEqual([]);
+  }),
+);
+
+it.effect("a code box started on another device is never overwritten, only offered a code", () =>
+  Effect.gen(function* () {
+    let offers: AccountHandoff["codes"];
+    let handoffs: Map<string, AccountHandoff> | undefined;
+    const found = finding(unsure(), sure("111222"));
+    const { typed } = yield* run(
+      {
+        codes: {
+          ...found.codes,
+          look: () =>
+            Effect.suspend(() => {
+              offers ??= [...handoffs!.values()].find(({ codes }) => codes?.length)?.codes;
+              return found.codes.look();
+            }),
+        },
+        privatePage: () => ({
+          active: () => true,
+          current: Effect.succeed(true),
+          show: () => undefined,
+          hide: () => undefined,
+          finish: () => undefined,
+        }),
+      },
+      "111222",
+      undefined,
+      scope,
+      (kit) => (handoffs = kit.handoffs),
+      () => ({ otpTouched: true }),
+    );
+    expect(typed).toEqual([]);
+    expect(offers).toHaveLength(1);
+  }),
+);
+
 const candidate = (code: string): CodeCandidate => ({
   key: `messages:${code}`,
   code,
@@ -272,16 +820,86 @@ const finding = (
   }>
 ) => {
   const used: string[] = [];
+  const sent: string[] = [];
   let at = 0;
   return {
     used,
+    sent,
     codes: {
       enabled: Effect.succeed(true),
       look: () => Effect.sync(() => looks[Math.min(at++, looks.length - 1)]!),
-      used: (found: CodeCandidate) => Effect.sync(() => void used.push(found.key)),
+      used: (found: CodeCandidate | undefined, submitted: boolean) =>
+        Effect.sync(() => {
+          if (!found) return;
+          used.push(found.key);
+          if (submitted) sent.push(found.key);
+        }),
     },
   };
 };
+
+/** A sign-in asked for over WhatsApp: when the person's link is ready, in ms from the start. */
+const sharedAt = Effect.fnUntraced(function* (
+  codes: NonNullable<NonNullable<Parameters<typeof signIn>[4]>["codes"]>,
+  adjust: ReadonlyArray<number>,
+) {
+  const shown = new Set<string>();
+  const fiber = yield* run(
+    {
+      // Between real looks the page settles for two seconds; this fixture's page answers at once.
+      codes: {
+        ...codes,
+        look: (input) => Effect.sleep("2 seconds").pipe(Effect.andThen(codes.look(input))),
+      },
+      privatePage: () => ({
+        active: () => true,
+        current: Effect.succeed(true),
+        show: (handoffId) => void shown.add(handoffId),
+        hide: () => undefined,
+        finish: () => undefined,
+      }),
+    },
+    "111222",
+  ).pipe(Effect.forkChild);
+  const ready: boolean[] = [];
+  for (const ms of adjust) {
+    yield* TestClock.adjust(ms);
+    ready.push(shown.size > 0);
+  }
+  return { fiber, shown, ready };
+});
+
+it.effect("a code Scient finds by itself sends the person no link", () =>
+  Effect.gen(function* () {
+    const none = unsure();
+    const { fiber, shown } = yield* sharedAt(finding(none, none, sure("111222")).codes, [30_000]);
+    const { result, typed } = yield* Fiber.join(fiber);
+    expect(result.outcome).toBe("signed-in");
+    expect(typed).toEqual(["111222"]);
+    expect(shown.size).toBe(0);
+  }),
+);
+
+it.effect("the link goes out when no code turned up, and at once when the person is needed", () =>
+  Effect.gen(function* () {
+    const waited = yield* sharedAt(nothingFound, [10_000, 8_000, 10_000]);
+    expect(waited.ready).toEqual([false, false, true]);
+    yield* Fiber.interrupt(waited.fiber);
+    for (const codes of [
+      { ...nothingFound, enabled: Effect.succeed(false) },
+      finding(unsure("111222", "333444")).codes,
+      {
+        ...nothingFound,
+        look: () =>
+          Effect.succeed({ automatic: undefined, offered: [], codeIssue: "unavailable" as const }),
+      },
+    ]) {
+      const asked = yield* sharedAt(codes, [5_000]);
+      expect(asked.ready).toEqual([true]);
+      yield* Fiber.interrupt(asked.fiber);
+    }
+  }),
+);
 
 it.effect("a certain code found in Messages or Mail goes in with nobody, even unattended", () =>
   Effect.gen(function* () {

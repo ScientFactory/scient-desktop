@@ -4,11 +4,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { removeChatImages } from "../../assets/ChatImages.ts";
 import { removeAttachmentFiles, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
 import { AttachmentFileArbitration, attachmentHasReservations } from "../AttachmentFileUse.ts";
 import { AttachmentReservationReconciliation } from "../AttachmentReservationReconciliation.ts";
 import { ProjectionStoreV2 } from "../ProjectionStore.ts";
+import { readUnshownDeletedThreads } from "./ForkHistory.ts";
 
 export class ThreadFileReleaseDeferred extends Schema.TaggedError<ThreadFileReleaseDeferred>()(
   "ThreadFileReleaseDeferred",
@@ -38,7 +41,16 @@ export const layer = Layer.effect(
     const config = yield* ServerConfig;
     const arbitration = yield* AttachmentFileArbitration;
     const reconciliation = yield* AttachmentReservationReconciliation;
+    const sql = yield* SqlClient.SqlClient;
+    const releaseChatImages = Effect.fn("ThreadFileRelease.releaseChatImages")(function* (
+      threadId: ThreadId,
+    ) {
+      yield* removeChatImages(yield* readUnshownDeletedThreads(sql, threadId)).pipe(
+        Effect.provideService(ServerConfig, config),
+      );
+    });
     const release = Effect.fn("ThreadFileRelease.release")(function* (threadId: ThreadId) {
+      yield* releaseChatImages(threadId);
       const candidates = yield* projections.getReleasableFiles(threadId);
       if (candidates.length === 0) return;
       yield* reconciliation.reconcile(candidates);
