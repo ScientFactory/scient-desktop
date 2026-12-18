@@ -349,7 +349,8 @@ describe("chunked attachment upload", () => {
         return null;
       },
     });
-    await upload(blob).done;
+    const { done, progress } = upload(blob);
+    await done;
     expect(server.assembled()).toEqual(bytes);
     expect(server.requests.slice(-6)).toEqual([
       "complete",
@@ -359,6 +360,8 @@ describe("chunked attachment upload", () => {
       "chunks/3",
       "complete",
     ]);
+    // Bytes sent again do not count twice: sending stays under the share the server's check ends.
+    expect(progress.filter((value) => value > 0.95)).toEqual([1]);
   });
 
   it("fails without retrying a refusal a resend cannot fix, and frees the server's chunks", async () => {

@@ -154,8 +154,13 @@ export async function uploadFileInChunks(input: ChunkedUploadInput): Promise<voi
     reported = progress;
     input.onProgress(progress);
   };
+  // Chunks sent again count no further than the whole file, so sending never passes its share.
   const reportSent = (bytes: number) =>
-    report(sizeBytes === 0 ? SENT_PROGRESS_SHARE : (bytes / sizeBytes) * SENT_PROGRESS_SHARE);
+    report(
+      sizeBytes === 0
+        ? SENT_PROGRESS_SHARE
+        : (Math.min(bytes, sizeBytes) / sizeBytes) * SENT_PROGRESS_SHARE,
+    );
 
   const readChunk = async (index: number) => {
     const start = index * input.chunkBytes;
