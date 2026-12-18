@@ -2,6 +2,11 @@ export const ANALYTICS_SCHEMA_VERSION = 1 as const;
 export const ANALYTICS_SOURCE = "desktop" as const;
 import { parse as parseDomain } from "tldts";
 
+import {
+  analyticsPackageName,
+  analyticsRuntimeVersion,
+  COMPUTE_RUNTIME_ORIGINS,
+} from "./computeFacts.ts";
 import { analyticsAuthFailure, analyticsFailureCode } from "./failureCodes.ts";
 import {
   ANALYTICS_CONTRACT_REVISION,
@@ -95,6 +100,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "scient.operation.failed",
   "scient.operation.cancelled",
   "scient.operation.skipped",
+  "compute.session.ended",
   "provider.commands.observed",
   "browser.page.loaded",
   "browser.tab.closed",
@@ -176,6 +182,31 @@ const FAILURE_CATEGORIES = [
   "missing-capability",
   "admission-timeout",
   "source-conflict",
+  // Compute sessions: a start Scient refused or could not make
+  "runtime-unusable",
+  "capacity-reached",
+  "workspace-changed",
+  // Packages added to a session
+  "invalid-package-name",
+  "session-not-running",
+  "unsupported-runtime",
+  "runtime-changed",
+  "installer-unavailable",
+  "package-resolution",
+  "package-conflict",
+  "package-download",
+  // Fresh notebook runs and sweeps
+  "not-a-notebook",
+  "notebook-busy",
+  "setup-failed",
+  "parameters-too-large",
+  "empty-notebook",
+  "cells-incomplete",
+  "output-copy-failed",
+  // Worktree provisioning for a new thread or delegated task
+  "git-failed",
+  "base-ref",
+  "setup-script",
   // Run file
   "nonzero-exit",
   "not-started",
@@ -252,7 +283,115 @@ const COMPUTE_RUNTIME_SOURCES = new Set([
   "project",
   "path",
   "conventional",
+  // A run or session that ended before its runtime was chosen.
+  "unresolved",
 ]);
+/** Whether a session lives until closed or only for one fresh run (Run with fresh state). */
+const COMPUTE_LIFETIMES = ["session", "fresh"];
+/** What a compute session was opened for: who holds it, or the one run it exists for. */
+const COMPUTE_SESSION_KINDS = ["console", "file", "notebook", "agent", "run-once", "notebook-run"];
+const COMPUTE_ARCHITECTURES = ["arm64", "x64", "x86", "other"];
+/** Why a session that was ready ended. Losses use the run loss reasons. */
+const COMPUTE_SESSION_END_REASONS = [
+  "stopped",
+  "idle-timeout",
+  "reclaimed",
+  "server-restart",
+  "transport-failed",
+  "admission-timeout",
+  "persistence-failed",
+  "kernel-exited",
+  "kernel-connection",
+  "protocol-error",
+  "missing-capability",
+  "exited",
+] as const;
+const PACKAGE_INSTALLERS = ["uv", "pip", "conda"];
+const PACKAGE_INSTALL_STEPS = ["validate", "identify", "inspect", "resolve", "download", "publish"];
+const NOTEBOOK_RUN_MODES = ["fresh", "sweep"];
+/** The step of a thread's workspace preparation that failed (ThreadLaunchError operations). */
+const WORKSPACE_PREPARATION_STEPS = [
+  "resolve-project",
+  "read-receipt",
+  "generate-metadata",
+  "provision-worktree",
+  "run-setup-script",
+  "create-thread",
+  "update-thread",
+  "dispatch-message",
+  "release-run",
+  "fail-run",
+];
+/** The file system call a provisioning failure came from, never its path. */
+const PLATFORM_METHODS = [
+  "symlink",
+  "link",
+  "copy",
+  "copyFile",
+  "makeDirectory",
+  "rename",
+  "remove",
+  "readDirectory",
+  "readFile",
+  "writeFile",
+  "stat",
+  "realPath",
+  "chmod",
+  "access",
+  "other",
+];
+const PLATFORM_REASONS = [
+  "PermissionDenied",
+  "NotFound",
+  "AlreadyExists",
+  "Busy",
+  "BadResource",
+  "DirectoryNotEmpty",
+  "InvalidData",
+  "TimedOut",
+  "UnexpectedEof",
+  "WouldBlock",
+  "WriteZero",
+  "Unknown",
+];
+
+/**
+ * Compute session, notebook, package and provisioning facts. Every value is strictly closed: a
+ * value outside its list is dropped, not kept as an identifier, since these sit beside paths.
+ */
+function computeOperationProperties(input: Readonly<Record<string, unknown>>) {
+  const listedPackage = (key: string, listedKey: string) =>
+    whenPresent(input, key, (value) => {
+      const name = analyticsPackageName(value);
+      return name === undefined ? { [listedKey]: false } : { [key]: name, [listedKey]: true };
+    });
+  return {
+    ...optionalProperties(input, {
+      privateKernel: "boolean",
+      parameterised: "boolean",
+      sweepSize: "count",
+      sweepFailed: "count",
+      recovered: "boolean",
+    }),
+    ...optionalClosed(input, "lifetime", COMPUTE_LIFETIMES),
+    ...optionalClosed(input, "sessionKind", COMPUTE_SESSION_KINDS),
+    ...optionalClosed(input, "runtimeArchitecture", COMPUTE_ARCHITECTURES),
+    ...optionalClosed(input, "installer", PACKAGE_INSTALLERS),
+    ...optionalClosed(input, "installStep", PACKAGE_INSTALL_STEPS),
+    ...optionalClosed(input, "notebookMode", NOTEBOOK_RUN_MODES),
+    ...optionalClosed(input, "runtimeOrigin", COMPUTE_RUNTIME_ORIGINS),
+    ...optionalClosed(input, "failureStep", WORKSPACE_PREPARATION_STEPS),
+    ...optionalClosed(input, "platformMethod", PLATFORM_METHODS),
+    ...optionalClosed(input, "platformReason", PLATFORM_REASONS),
+    ...whenPresent(input, "runtimeVersion", (value) => {
+      const version = analyticsRuntimeVersion(value);
+      return version === undefined ? {} : { runtimeVersion: version };
+    }),
+    ...whenPresent(input, "cellCount", (value) => ({ cellCountBucket: countBucket(value) })),
+    ...listedPackage("packageName", "packageListed"),
+    ...listedPackage("missingPackage", "missingPackageListed"),
+  };
+}
 
 function attributionProperties(input: Readonly<Record<string, unknown>>) {
   return {
@@ -503,6 +642,8 @@ const OPERATION_KINDS = new Set([
   "compute-session",
   "compute-run",
   "compute-artifact",
+  "compute-package-install",
+  "notebook-run",
   "latex-build",
   "latex-visual-edit",
   "document-export",
@@ -2312,8 +2453,24 @@ function normalizeEvent(
             entry: COMPUTE_ENTRIES,
             runtimeSource: COMPUTE_RUNTIME_SOURCES,
           }),
+          ...computeOperationProperties(input),
         },
       );
+    case "compute.session.ended":
+      // A session that was ready and ended: stopped, reclaimed, idle, or lost and why.
+      closedEvent(input);
+      return event(name, "product", "core", {
+        endReason: closedCategory(property(input, "endReason"), [...COMPUTE_SESSION_END_REASONS]),
+        durationBucket: durationBucket(property(input, "durationMs")),
+        ...optionalProperties(input, {
+          language: "identifier",
+          actor: COMPUTE_ACTORS,
+          runtimeSource: COMPUTE_RUNTIME_SOURCES,
+          executionCount: "count",
+        }),
+        ...attributionProperties(input),
+        ...computeOperationProperties(input),
+      });
     case "provider.commands.observed":
       return event(name, "product", "summary", {
         provider,

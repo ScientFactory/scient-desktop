@@ -52,6 +52,15 @@ import type { NotebookStore } from "./NotebookStore.ts";
 import type { WorkspacePaths } from "../../workspace/WorkspacePaths.ts";
 import { executedNotebookCells, notebookExecutionDigest } from "./notebookRevisionSource.ts";
 import { planNotebookRun } from "./notebookRunPlan.ts";
+import { computeRunAttribution } from "../../telemetry/FailureAttribution.ts";
+import {
+  failedNotebookRun,
+  markNotebookRunError,
+  observeNotebookRun,
+  refuseNotebookRun,
+  type NotebookRunDimensions,
+} from "../../telemetry/NotebookRunAnalytics.ts";
+import type { OperationObservation } from "../../telemetry/OperationAnalytics.ts";
 
 const isComputeResultsError = Schema.is(ComputeResultsError);
 
@@ -154,8 +163,11 @@ export function makeNotebookRuns(deps: {
     "reserveFreshRun" | "freshSnapshot" | "saveFreshRun"
   >;
   readonly notebookOutputs: ReturnType<typeof makeComputeNotebookOutputs>;
+  /** Reports each fresh run's outcome; absent in hosts without analytics. */
+  readonly observe?: (input: OperationObservation) => Effect.Effect<void>;
 }) {
   const { gateway, notebooks } = deps;
+  const observe = deps.observe ?? (() => Effect.void);
   const layout = { computeDir: deps.computeDir };
 
   type Request = NotebookFreshRunInput & { readonly threadId?: string };
@@ -219,11 +231,14 @@ export function makeNotebookRuns(deps: {
           inputs: request.inputs,
         }),
       catch: (cause) =>
-        new ComputeResultsError({
-          message:
-            cause instanceof Error ? cause.message : "The notebook inputs could not be read.",
-          cause,
-        }),
+        markNotebookRunError(
+          new ComputeResultsError({
+            message:
+              cause instanceof Error ? cause.message : "The notebook inputs could not be read.",
+            cause,
+          }),
+          "setup-failed",
+        ),
     });
     const overrides = Object.fromEntries(setup.parameters.map(({ name, value }) => [name, value]));
     const injectionId =
@@ -232,19 +247,22 @@ export function makeNotebookRuns(deps: {
     const plan = yield* Effect.try({
       try: () => planNotebookRun(receipt, overrides, injectionId),
       catch: (cause) =>
-        new ComputeResultsError({
-          message:
-            cause instanceof Error ? cause.message : "The notebook parameters could not be read.",
-          cause,
-        }),
+        markNotebookRunError(
+          new ComputeResultsError({
+            message:
+              cause instanceof Error ? cause.message : "The notebook parameters could not be read.",
+            cause,
+          }),
+          "setup-failed",
+        ),
     });
     const { parameterEnvironment, notebookSource } = plan;
     if (attempt !== undefined) attempt.parameters = plan.parameters;
     if (Buffer.byteLength(parameterEnvironment) > 30_000) {
-      return {
-        _tag: "failed" as const,
-        message: "The parameters are too large to pass to the runtime.",
-      };
+      return failedNotebookRun(
+        "parameters-too-large",
+        "The parameters are too large to pass to the runtime.",
+      );
     }
     const cells = plan.cells
       .filter((cell) => cell.source.trim() !== "")
@@ -259,7 +277,7 @@ export function makeNotebookRuns(deps: {
     const firstCell = cells[0];
     const lastCell = cells.at(-1);
     if (firstCell === undefined || lastCell === undefined) {
-      return { _tag: "failed" as const, message: "This notebook has no code to run." };
+      return failedNotebookRun("empty-notebook", "This notebook has no code to run.");
     }
     const plannedParameters = Object.fromEntries(
       plan.parameters.map(({ name, value }) => [name, value]),
@@ -278,7 +296,7 @@ export function makeNotebookRuns(deps: {
       executionId,
     );
     if (stagingFolder === null)
-      return { _tag: "failed" as const, message: "This run could not name a results folder." };
+      return failedNotebookRun("publication-failed", "This run could not name a results folder.");
 
     const operation = Effect.gen(function* () {
       yield* project.admission?.assertCurrent ?? Effect.void;
@@ -394,25 +412,31 @@ export function makeNotebookRuns(deps: {
             if (cancelled !== undefined) attempt.cancelledCell = cancelled;
           }
         }
-        return {
-          _tag: "failed" as const,
-          message:
-            failure === undefined
-              ? "The notebook stopped before all cells finished."
-              : "A notebook cell failed. Open Compute history for its error.",
-        };
+        // A cell's own error says whose failure it was, as its compute run reports it.
+        return failure === undefined
+          ? failedNotebookRun("cells-incomplete", "The notebook stopped before all cells finished.")
+          : failedNotebookRun(
+              computeRunAttribution(
+                {
+                  kind: "runtime-reported",
+                  errorName: failure.result?.diagnostics[0]?.errorName,
+                },
+                session.runtime?.source === "managed",
+              ),
+              "A notebook cell failed. Open Compute history for its error.",
+            );
       }
 
       // Copy each cell's transcript while later cells run. Once copied, storage can reclaim it.
       const results = yield* Fiber.join(captured).pipe(Effect.orElseSucceed(() => null));
       if (results === null) {
-        return {
-          _tag: "failed" as const,
-          message: "A cell's output could not be copied. The notebook was left as it was.",
-        };
+        return failedNotebookRun(
+          "output-copy-failed",
+          "A cell's output could not be copied. The notebook was left as it was.",
+        );
       }
       if (!report({ progress: { phase: "saving", cell: cells.length, total: cells.length } })) {
-        return { _tag: "failed" as const, message: "The notebook run was stopped." };
+        return failedNotebookRun("stopped", "The notebook run was stopped.");
       }
       const finish = ran.at(-1)?.result?.finishedAt ?? ran[0]!.request.submittedAt;
       const environment = mergeResultEnvironment(setup.environment, packages);
@@ -421,10 +445,10 @@ export function makeNotebookRuns(deps: {
           yield* project.admission?.assertCurrent ?? Effect.void;
           const currentProject = yield* gateway.projectWithAdmission({ cwd: request.cwd });
           if (jobKey(currentProject, request.scriptPath) !== jobKey(project, request.scriptPath)) {
-            return {
-              _tag: "failed" as const,
-              message: "The project changed during the notebook run.",
-            };
+            return failedNotebookRun(
+              "project-changed",
+              "The project changed during the notebook run.",
+            );
           }
           const revision = yield* Effect.tryPromise({
             try: async () =>
@@ -462,7 +486,7 @@ export function makeNotebookRuns(deps: {
             Effect.catch((error) =>
               Effect.logWarning("Notebook results could not be published", {
                 cause: error.cause,
-              }).pipe(Effect.as({ _tag: "failed" as const, message: error.message })),
+              }).pipe(Effect.as(failedNotebookRun("publication-failed", error.message))),
             ),
           );
           if (alternative && revision._tag === "failed") return revision;
@@ -654,14 +678,26 @@ export function makeNotebookRuns(deps: {
     const project = yield* projectForRun(input.cwd);
     const scriptPath = yield* notebookPath(project, input.scriptPath);
     const request = { ...input, scriptPath };
+    // An agent's call names its thread; a person's Run does not.
+    const dimensions: NotebookRunDimensions = {
+      trigger: request.threadId === undefined ? "user" : "agent",
+      mode: request.sweep === undefined ? "fresh" : "sweep",
+      parameterised:
+        request.sweep !== undefined ||
+        (request.parameters !== undefined && Object.keys(request.parameters).length > 0),
+      ...(request.sweep === undefined ? {} : { sweepSize: request.sweep.length }),
+    };
     if (!scriptPath.toLowerCase().endsWith(".ipynb")) {
+      yield* refuseNotebookRun(observe, dimensions, "not-a-notebook");
       return yield* new ComputeResultsError({ message: "Choose a saved .ipynb notebook." });
     }
     if (request.sweep !== undefined && request.parameters !== undefined) {
+      yield* refuseNotebookRun(observe, dimensions, "setup-failed");
       return yield* new ComputeResultsError({
         message: "Choose one parameter setting or a sweep.",
       });
     }
+    let sweepFailed: number | undefined;
     const job = Effect.fn("NotebookRuns.job")(
       function* (report: ReportNotebookJob) {
         if (request.sweep === undefined) return yield* runFresh(request, project, report);
@@ -696,6 +732,7 @@ export function makeNotebookRuns(deps: {
             });
             if (saved === 0) last = result;
           }
+          sweepFailed = failures.length;
           report({ sweepSummary: { total: request.sweep.length, saved, failures: [...failures] } });
         }
         return last;
@@ -708,10 +745,16 @@ export function makeNotebookRuns(deps: {
       ),
     );
     const parameters = request.parameters ?? request.sweep?.[0];
-    return yield* deps.jobs.start(jobKey(project, request.scriptPath), job, {
-      ...(parameters === undefined ? {} : { parameters }),
-      progress: { phase: "starting", cell: 0, total: 0 },
-    });
+    return yield* deps.jobs
+      .start(
+        jobKey(project, request.scriptPath),
+        (report) => observeNotebookRun(observe, dimensions, job(report), () => sweepFailed),
+        {
+          ...(parameters === undefined ? {} : { parameters }),
+          progress: { phase: "starting", cell: 0, total: 0 },
+        },
+      )
+      .pipe(Effect.tapError(() => refuseNotebookRun(observe, dimensions, "notebook-busy")));
   });
   const status = Effect.fn("NotebookRuns.status")(function* (request: NotebookFreshRunStatusInput) {
     const project = yield* projectForRun(request.cwd);

@@ -10,6 +10,7 @@ import type { ServerProvider } from "@t3tools/contracts";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
 
 import { rememberBounded } from "./BoundedMap.ts";
+import { COMPUTE_TOOL_CLASS_OWNERS } from "./ComputeToolFailures.ts";
 import { toolFailureAttribution } from "./FailureAttribution.ts";
 import { catalogModelLabel, toolOutcome } from "./ProviderDimensions.ts";
 
@@ -176,6 +177,8 @@ const CLASS_OWNERS: Readonly<Record<string, FailureOwner>> = {
   delegate_model_ambiguous: "input",
   // The model needs a newer provider CLI than the one installed on this computer.
   delegate_model_needs_update: "environment",
+  // Compute's own typed reasons (ComputeToolFailures.ts).
+  ...COMPUTE_TOOL_CLASS_OWNERS,
 };
 
 const notedClasses = new WeakMap<object, string>();
