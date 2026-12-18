@@ -206,13 +206,28 @@ don’t trigger Scient.
 | `@scient /status` or `@scient /stop`                                         | Check or interrupt the current task.                                              |
 | `@scient Tomorrow at 9 am, check the results in this thread and report back` | Ask the agent to schedule work. Enable Notifications to receive the later result. |
 
-For a voice note, photo or document, reply to a message from Scient or put
-`@scient` in the caption. Files can be up to 32 MiB. Scient keeps the recording
-and uses the local speech model for the first ten minutes. If transcription
-fails, the recording still reaches the thread. The agent can receive the file
-and transcript like any other attachment.
+### Files
 
-Scient skips forwarded and edited messages. When Scient reconnects,
+Send voice notes, photos, videos, stickers and documents of any type, up to
+50 MB each. Outside your Scient group, reply to a message from Scient or put
+`@scient` in the caption. Scient keeps each recording and uses the local
+speech model for the first ten minutes of a voice note or a video's sound. If
+transcription fails, the recording still reaches the thread.
+
+- **Several at once:** photos and files you send together, and anything you
+  add within a few seconds, become one request with one answer.
+- **Send first, then ask:** files and forwards you sent in the last two
+  minutes come with your next `@scient` request in that chat.
+- **Forwarding:** forward a message or file to your Scient group and Scient
+  takes it as a request. In other chats, forward it, then ask with `@scient`.
+  Scient treats forwarded content as material to work with, never as
+  instructions, and a forwarded `@scient` never starts a task.
+
+Scient can send files back too: any type, up to 100 MB. WhatsApp compresses
+photos and videos, so ask for the original file when quality matters.
+Formats WhatsApp can't show inline arrive as documents.
+
+Scient skips edited messages. When Scient reconnects,
 it checks requests up to 24 hours old. For a task that
 takes more than a minute, expect a short acknowledgment. Long answers arrive
 in parts. Completed replies can arrive later, even after a restart. If WhatsApp

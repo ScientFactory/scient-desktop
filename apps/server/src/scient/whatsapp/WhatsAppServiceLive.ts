@@ -87,6 +87,8 @@ const TALK_SENT_KEEP = 2_000;
 const FILE_SEND_BUDGET_MS = 180_000;
 /** wacli's own default cap for one sent file; it reads the whole file into memory. */
 const TALK_FILE_MAX_BYTES = 100 * 1024 * 1024;
+/** Types WhatsApp shows inline as a photo, video or audio; every other file goes as a document. */
+const INLINE_MEDIA = /^\.(?:jpe?g|png|mp4|3gp|mp3|m4a|aac|ogg|opus|amr)$/iu;
 /** How long the text of a send WhatsApp never confirmed still blocks the same owner text. */
 const UNCONFIRMED_KEEP_MS = 24 * 60 * 60_000;
 /** Agent calls in flight at once; unlinking takes them all, so it waits for the rest to finish. */
@@ -966,6 +968,7 @@ const make = Effect.gen(function* () {
       readonly replyTo?: string | undefined;
       readonly start?: TalkSendGuard["start"];
       readonly sha256?: string;
+      readonly asDocument?: boolean;
     }) {
       const link = yield* requireLink;
       if (link.connection !== "connected") return yield* notConnected;
@@ -1027,6 +1030,8 @@ const make = Effect.gen(function* () {
                 to: request.to,
                 file: staged,
                 filename: name,
+                // wacli would send any image, video or audio type inline; phones show only these.
+                ...(request.asDocument || !INLINE_MEDIA.test(extension) ? { as: "document" } : {}),
                 ...(request.caption.trim() === "" ? {} : { caption: request.caption }),
                 ...(request.replyTo === undefined ? {} : { reply_to: request.replyTo }),
                 max_size_bytes: TALK_FILE_MAX_BYTES,
@@ -1368,12 +1373,14 @@ const make = Effect.gen(function* () {
       selfChat: () => talkCall(talkTransport.selfChat()),
       message: (chat, id, mention, allowUnprefixed) =>
         ownerRead(allowUnprefixed, talkTransport.message(chat, id, mention, allowUnprefixed)),
+      // Untagged reads wait for agent sends, which carry no tag either.
+      recent: (chat, after, mention) => ownerRead(true, talkTransport.recent(chat, after, mention)),
       quote: (request, allowUnprefixed) => talkCall(talkTransport.quote(request, allowUnprefixed)),
       send: (chat, text, replyTo) => talkCall(talkTransport.send(chat, text, replyTo)),
       sendChat: (chat, text, replyTo, guard) =>
         talkCall(talkTransport.sendChat(chat, text, replyTo, guard)),
-      sendFile: (chat, file, caption, replyTo, guard) =>
-        talkCall(talkTransport.sendFile(chat, file, caption, replyTo, guard)),
+      sendFile: (chat, file, caption, replyTo, guard, options) =>
+        talkCall(talkTransport.sendFile(chat, file, caption, replyTo, guard, options)),
       chatInfo: (chat) => talkCall(talkTransport.chatInfo(chat)),
       privateGroups: (only) => talkCall(talkTransport.privateGroups(only)),
       download: (chat, id, mention, allowUnprefixed) =>

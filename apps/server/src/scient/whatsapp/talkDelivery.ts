@@ -34,14 +34,20 @@ export function formatReply(text: string) {
   return parts;
 }
 
+/** One file an answer attaches: `[[file:…]]` as WhatsApp shows that type, `[[document:…]]` as is. */
+export interface DeliveryFile {
+  readonly path: string;
+  readonly document: boolean;
+}
+
 export function deliveryParts(text: string) {
   const ask = /^\[\[ask-owner\]\](?:\s|$)/u.test(text.trim());
-  const files: string[] = [];
+  const files: DeliveryFile[] = [];
   const body = text
     .trim()
     .replace(/^\[\[ask-owner\]\]\s*/u, "")
-    .replace(/^\[\[file:([^\r\n\]]+)\]\]\s*$/gmu, (_, file: string) => {
-      files.push(file.trim());
+    .replace(/^\[\[(file|document):([^\r\n\]]+)\]\]\s*$/gmu, (_, kind: string, file: string) => {
+      files.push({ path: file.trim(), document: kind === "document" });
       return "";
     })
     .trim();
@@ -64,14 +70,11 @@ export const makeOutbox = Effect.gen(function* () {
   const path = yield* Path.Path;
   return Effect.fn("WhatsApp.outbox")(
     function* (root: string, relative: string, since: number) {
-      // Only deliver new exports from this job's workspace. Never follow a link out
-      // of the outbox or publish arbitrary paths quoted in an agent response.
+      // Only deliver new exports from this job's workspace, of any type. Never follow a link
+      // out of the outbox or publish arbitrary paths quoted in an agent response.
       if (
         !relative.startsWith("outbox/") ||
-        relative.split(/[\\/]/u).some((p) => !p || p.startsWith(".")) ||
-        !/\.(pdf|docx?|xlsx?|pptx?|odt|ods|png|jpe?g|webp|gif|txt|md|csv|tsv|json|zip|mp[34]|wav|ogg)$/iu.test(
-          relative,
-        )
+        relative.split(/[\\/]/u).some((p) => !p || p.startsWith("."))
       )
         return;
       const file = path.resolve(yield* fs.realPath(root), relative);
