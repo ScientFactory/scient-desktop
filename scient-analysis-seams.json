@@ -392,6 +392,11 @@
       "path": "apps/web/src/routes/__root.tsx",
       "anchor": "<ComputeQuitGuardReport",
       "purpose": "Mount the report of running Compute work that the desktop quit guard shows, once for the whole app."
+    },
+    {
+      "path": "apps/server/src/policy/fixtures/current.json",
+      "anchor": "\"scientificComputing\":",
+      "purpose": "Freeze Scient's scientific computing setting in the current managed-policy baseline, so a release cannot drop it without a compatible policy."
     }
   ],
   "scientMounts": [

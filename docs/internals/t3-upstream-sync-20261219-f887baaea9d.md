@@ -5,10 +5,11 @@
 - Owned base: `54e6ed7f43212693189c6808289c0f0df2725ba4`.
 - Previous official boundary: `379b2c99e457084c4ebec8c16f6019bd4f523009`.
 - Frozen official target: `f887baaea9d1d1b05dafc788e8058f692e05e3b6`, no tag at the target (nearest reachable: `v0.1.17-nightly.20261218.6418`).
-- Range: 339 official commits, 919 incoming paths, 439 same-path overlaps with Scient, 137 initially unmerged paths.
-- Literal integration merge: `MERGE_SHA`, tree `MERGE_TREE`; parents are the owned base and the frozen official target.
+- Range: 339 official commits, 952 incoming paths, 446 same-path overlaps with Scient, 137 initially unmerged paths.
+- Literal integration merge: `b461a8ad3836dcc8ed2ab095243dcc90d1124811`, tree `b6f02ac1e8fee78c67c54516b7ccefcf66e4cf55`; parents are the owned base and the frozen official target.
+- Owned-main catch-up: merge `46b1bafda1e6c190b7bb3355e247f4a8be23e58c` of owned main `a99832eba75f22003c61bee0c3aab06be0d92d04` (#1536, tests and the CI flakes page only).
 
-[Scient PR #PR_NUMBER](https://github.com/ScientFactory/scient-desktop/pull/PR_NUMBER) uses
+[Scient PR #1541](https://github.com/ScientFactory/scient-desktop/pull/1541) uses
 `codex/t3-sync-f887baaea9d-20261219`. Only origin receives pushes. The official
 upstream push URL is `DISABLED`.
 

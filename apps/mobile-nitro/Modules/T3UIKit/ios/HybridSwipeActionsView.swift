@@ -697,4 +697,3 @@ private final class SwipeGapClose: NSObject {
     return bezier((lo + hi) / 2, y1, y2)
   }
 }
-
