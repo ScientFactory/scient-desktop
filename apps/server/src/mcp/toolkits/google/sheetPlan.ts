@@ -571,19 +571,26 @@ export interface PageBlock {
   readonly html: string;
   readonly text: string;
   readonly scratch?: string;
+  /** What must still read as planned just before this block pastes. */
+  readonly checks: ReadonlyArray<KeyGuard>;
 }
 
-const pageBlock = (block: Block, scratch?: RangeAddress): PageBlock => {
+const pageBlock = (
+  block: Block,
+  scratch?: RangeAddress,
+  checks: ReadonlyArray<KeyGuard> = [],
+): PageBlock => {
   const clip = sheetClipboard(block);
   return {
     target: rangeRef(block),
     html: clip.html,
     text: clip.text,
     ...(scratch ? { scratch: rangeRef(scratch) } : {}),
+    checks,
   };
 };
 
-/** Each block's page arguments as sent, so splits can be judged by their real size. */
+/** Each block's page arguments as sent, checks aside, so splits can be judged by real size. */
 const sentSize = (block: Block) => JSON.stringify(pageBlock(block, block)).length;
 
 /** Splits a rectangle by rows, then by columns, until each part fits one call. */
@@ -632,14 +639,12 @@ export function splitBlock(
 
 export interface PageCall {
   readonly blocks: ReadonlyArray<PageBlock>;
-  /** What must still read as planned just before this call pastes. */
-  readonly checks: ReadonlyArray<KeyGuard>;
 }
 
 export interface PageWrite {
   /** Calls to make in order; each fits one page script, checks included. */
   readonly calls: ReadonlyArray<PageCall>;
-  /** The scratch area to clear afterwards. */
+  /** Where values are staged; the page clears only what it pasted there and still finds. */
   readonly scratch?: RangeAddress;
   /** Every column the write pastes into. */
   readonly columns: ReadonlyArray<number>;
@@ -656,11 +661,13 @@ export function pageWrites(
   limit: number,
   maxBlocksPerCall = 30,
 ): PageWrite {
-  const guards = (blocks: ReadonlyArray<{ readonly target: string }>) =>
-    keyGuards(sheet, plan, plan.keyColumn, blocks);
-  // A block's share of its call: its paste and the key and header checks for its rows.
+  const newRows = new Set(plan.added.map((row) => row.row));
+  // A block's share of its call: its paste and the key and header checks for its rows, sized
+  // as if every new key were written already (the longer expectation).
   const cost = (block: Block) =>
-    sentSize(block) + JSON.stringify(guards([{ target: rangeRef(block) }])).length;
+    sentSize(block) +
+    JSON.stringify(keyGuards(sheet, plan, plan.keyColumn, [{ target: rangeRef(block) }], newRows))
+      .length;
   const split = (blocks: ReadonlyArray<Block>) =>
     blocks.flatMap((block) => splitBlock(block, limit, cost));
   const changes = (formulas: boolean) =>
@@ -673,11 +680,19 @@ export function pageWrites(
   const formulaBlocks = split(groupBlocks(changes(true)));
   const newBlocks = split(groupBlocks(appended.flatMap((row) => row.cells)));
   const { areas, bounds } = scratchAreas(sheet, valueBlocks);
+  // A new row's key reads empty until the block that writes it has pasted, then reads the key:
+  // a row split across blocks or calls checks its own key, never an empty cell it filled.
+  const keyed = new Set<number>();
   const blocks = [
-    ...valueBlocks.map((block, index) => ({ block, sent: pageBlock(block, areas[index]) })),
-    ...formulaBlocks.map((block) => ({ block, sent: pageBlock(block) })),
-    ...newBlocks.map((block) => ({ block, sent: pageBlock(block) })),
-  ];
+    ...valueBlocks.map((block, index) => ({ block, scratch: areas[index] })),
+    ...formulaBlocks.map((block) => ({ block, scratch: undefined })),
+    ...newBlocks.map((block) => ({ block, scratch: undefined })),
+  ].map(({ block, scratch }) => {
+    const checks = keyGuards(sheet, plan, plan.keyColumn, [{ target: rangeRef(block) }], keyed);
+    if (block.left <= plan.keyColumn && plan.keyColumn <= block.right)
+      for (let row = block.top; row <= block.bottom; row++) if (newRows.has(row)) keyed.add(row);
+    return { block, sent: pageBlock(block, scratch, checks) };
+  });
   const groups: PageBlock[][] = [];
   let current: PageBlock[] = [];
   let used = 0;
@@ -692,7 +707,7 @@ export function pageWrites(
     used += share;
   }
   if (current.length > 0) groups.push(current);
-  const calls = groups.map((group) => ({ blocks: group, checks: guards(group) }));
+  const calls = groups.map((group) => ({ blocks: group }));
   const columns = new Set<number>();
   for (const block of [...valueBlocks, ...formulaBlocks, ...newBlocks])
     for (let col = block.left; col <= block.right; col++) columns.add(col);
@@ -719,18 +734,20 @@ export interface KeyGuard {
 }
 
 /**
- * What one call must find just before it pastes: the header row over the call's columns, and the
- * key of every row it writes (empty for a row it adds), so a sort or insert in between stops it.
+ * What a paste must find just before it happens: the header row over its columns, and the key
+ * of every row it writes, so a sort or insert in between stops it. A row it adds reads empty
+ * until its key is written (`keyed`), then reads that key.
  */
 export function keyGuards(
   sheet: Worksheet,
   plan: SheetPlan,
   keyColumn: number,
   blocks: ReadonlyArray<{ readonly target: string }>,
+  keyed: ReadonlySet<number> = new Set(),
 ): KeyGuard[] {
   const keyAt = new Map<number, string>();
   for (const change of plan.changes) keyAt.set(change.row, change.key);
-  for (const row of plan.added) keyAt.set(row.row, "");
+  for (const row of plan.added) keyAt.set(row.row, keyed.has(row.row) ? row.key : "");
   const rows = new Set<number>();
   let left = Infinity;
   let right = -Infinity;

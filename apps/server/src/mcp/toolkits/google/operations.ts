@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 
@@ -293,13 +294,16 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
 
   // What the write has changed so far, so cleanup undoes exactly that, however the write ends.
   // Each flag is set before the step that may change the sheet: a step that fails halfway still
-  // gets undone, and undoing a step that didn't happen is harmless.
+  // gets undone, and undoing a step that didn't happen is harmless. The scratch area is the
+  // page's to clear: it records what it pasted there and clears only cells still holding that.
   const state = {
     shownColumns: [] as number[],
     filterRemoved: false,
-    scratchUsed: false,
+    scratchSent: false,
     criteria: [] as ReadonlyArray<FilterColumn>,
   };
+  // Names this write's scratch record in the page; unique per write, not secret.
+  const scratchId = `${started}-${yield* Random.nextInt}`;
   const unrestored: string[] = [];
   const columnLetters = Array.from(
     { length: filter ? filter.right - filter.left + 1 : 0 },
@@ -332,13 +336,18 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
     }
   });
   const clearScratch = Effect.gen(function* () {
-    if (!state.scratchUsed || !writes.scratch) return;
-    yield* page.call("sheetWrite", {
-      sheet: sheetName,
-      blocks: [],
-      clear: rangeRef(writes.scratch),
-    });
-    state.scratchUsed = false;
+    if (!state.scratchSent || !writes.scratch) return;
+    const cleared = yield* page.call<{ known: boolean; left: ReadonlyArray<string> }>(
+      "scratchClear",
+      { scratchId },
+      60_000,
+    );
+    state.scratchSent = false;
+    if (!cleared.known)
+      notRestored.push(
+        `Clearing the scratch area: the page no longer knows what it pasted (it may have reloaded); check ${rangeRef(writes.scratch)} by hand.`,
+      );
+    for (const line of cleared.left) notRestored.push(`Clearing the scratch area: left ${line}`);
   });
   const rehide = Effect.gen(function* () {
     if (state.shownColumns.length === 0) return;
@@ -358,15 +367,23 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
         }),
       ),
     );
+  // The person's selection and open tab hold no data: failing to put them back is reported,
+  // but doesn't undo `written`, which would invite retrying a write that landed and checked out.
+  let viewNotRestored: string | undefined;
+  const view = file.sheet;
   const cleanup = Effect.all(
     [
       attemptStep("Clearing the scratch area", clearScratch),
       attemptStep("Restoring the filter", timed("filterCreate", restoreFilter)),
       attemptStep("Hiding the columns again", timed("hideColumns", rehide)),
-      file.sheet
-        ? page
-            .call("sheetRestoreView", { sheet: file.sheet.active, selection: file.sheet.selection })
-            .pipe(Effect.ignore)
+      view
+        ? page.call("sheetRestoreView", { sheet: view.active, selection: view.selection }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.sync(() => {
+                viewNotRestored = `Could not select ${view.selection} on tab ${view.active} again: ${Cause.prettyErrors(cause)[0]?.message ?? "failed"}`;
+              }),
+            ),
+          )
         : Effect.void,
     ],
     { discard: true },
@@ -435,25 +452,17 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
           "Nothing was written: the sheet changed while the write was being prepared (rows moved, or the tab or a header changed). Read it again and retry.",
         );
     }
-    for (const [index, { blocks, checks }] of writes.calls.entries()) {
-      if (blocks.some((block) => block.scratch !== undefined)) state.scratchUsed = true;
+    for (const { blocks } of writes.calls) {
+      if (blocks.some((block) => block.scratch !== undefined)) state.scratchSent = true;
       yield* timed(
         "paste",
         page.call(
           "sheetWrite",
-          {
-            sheet: sheetName,
-            blocks,
-            checks,
-            ...(index === writes.calls.length - 1 && writes.scratch
-              ? { clear: rangeRef(writes.scratch) }
-              : {}),
-          },
+          { sheet: sheetName, blocks, ...(writes.scratch ? { scratchId } : {}) },
           60_000,
         ),
       );
     }
-    state.scratchUsed = false;
     if (plan.templateRow && plan.added.length > 0)
       yield* timed(
         "formatNewRows",
@@ -486,10 +495,19 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
   ]);
   let comparison: ReadComparison | undefined;
   let verified: KeyCheck | undefined;
+  // A read that fails still returns what the write and its cleanup did.
+  let readBackError: string | undefined;
   const readStarted = yield* Clock.currentTimeMillis;
   for (let tries = 0; tries < READ_BACK_TRIES; tries++) {
     yield* Effect.sleep(page.readBackPauseMs ?? READ_BACK_PAUSE_MS);
-    const after = yield* readWorkbook(page, file);
+    const read = yield* Effect.exit(readWorkbook(page, file));
+    if (Exit.isFailure(read)) {
+      readBackError = `Reading the sheet back failed: ${Cause.prettyErrors(read.cause)[0]?.message ?? "no answer"}`;
+      if (failedWith !== undefined) break;
+      continue;
+    }
+    readBackError = undefined;
+    const after = read.value;
     comparison = compareReads(before, after, {
       sheet: sheetName,
       cells: targetCells,
@@ -504,12 +522,14 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
       break;
   }
   timing.readBack = (yield* Clock.currentTimeMillis) - readStarted;
-  const { outside, structure } = comparison!;
-  const { mismatches, problems } = verified!;
+  const { outside, structure } = comparison ?? { outside: [], structure: [] };
+  const { mismatches, problems } = verified ?? { mismatches: [], problems: [] };
   return {
     ...summary,
     written:
       failedWith === undefined &&
+      readBackError === undefined &&
+      verified !== undefined &&
       mismatches.length === 0 &&
       problems.length === 0 &&
       notRestored.length === 0 &&
@@ -525,6 +545,8 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
         }
       : {}),
     ...(failedWith ? { error: failedWith } : {}),
+    ...(readBackError ? { readBackError } : {}),
+    ...(viewNotRestored ? { viewNotRestored } : {}),
     ...(problems.length > 0 && !nothingWritten ? { problems } : {}),
     ...(mismatches.length > 0 && !nothingWritten
       ? { mismatches: mismatches.slice(0, 50), mismatchCount: mismatches.length }

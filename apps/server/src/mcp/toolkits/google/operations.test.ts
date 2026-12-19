@@ -12,7 +12,7 @@ import {
   writeSheet,
   type GooglePage,
 } from "./operations.ts";
-import { PAGE_ARGUMENT_BUDGET, type PageOperation } from "./pageScripts.ts";
+import { PAGE_ARGUMENT_BUDGET, pageCall, type PageOperation } from "./pageScripts.ts";
 
 const zip = async (files: Record<string, string>) => {
   const file = new Yazl.ZipFile();
@@ -104,6 +104,7 @@ const sheetPage = (
     if (op === "download") return { bytes: 1, data: downloads(calls) };
     if (op === "filterRead") return [{ column: "B", condition: "", hidden: ["open"] }];
     if (op === "filterCreate") return { unrestored: [] };
+    if (op === "scratchClear") return { known: true, left: [] };
     return true;
   });
 
@@ -179,6 +180,7 @@ describe("writeSheet", () => {
         "filterRead",
         "filterRemove",
         "sheetWrite",
+        "scratchClear",
         "filterCreate",
         "filterRead",
         "sheetRestoreView",
@@ -186,7 +188,6 @@ describe("writeSheet", () => {
       expect(log.find((entry) => entry.op === "sheetWrite")!.args).toMatchObject({
         sheet: "Data",
         blocks: [{ target: "B2", scratch: "D1" }],
-        clear: "D1",
       });
       expect(log.find((entry) => entry.op === "filterCreate")!.args).toMatchObject({
         range: "A1:B3",
@@ -298,22 +299,21 @@ describe("writeSheet", () => {
       );
       const { page, log, ops } = sheetPage(
         () => workbook,
-        (op, args) =>
-          op === "sheetWrite" && (args.blocks as unknown[]).length > 0 ? DIE : undefined,
+        (op) => (op === "sheetWrite" ? DIE : undefined),
       );
       const result = yield* writeSheet(page, write({ Status: "done" }));
       expect(result).toMatchObject({ written: false, error: "page crashed" });
       const rest = ops().slice(ops().indexOf("sheetWrite"));
       expect(rest).toEqual([
         "sheetWrite",
-        "sheetWrite",
+        "scratchClear",
         "filterCreate",
         "filterRead",
         "sheetRestoreView",
       ]);
-      expect(log.filter((entry) => entry.op === "sheetWrite")[1]!.args).toMatchObject({
-        blocks: [],
-        clear: "D1",
+      const sent = log.find((entry) => entry.op === "sheetWrite")!.args as { scratchId: string };
+      expect(log.find((entry) => entry.op === "scratchClear")!.args).toEqual({
+        scratchId: sent.scratchId,
       });
     }),
   );
@@ -414,6 +414,128 @@ describe("writeSheet", () => {
         problems: ["Tab Data is not in the sheet any more."],
       });
       expect(yield* writeSheet(page, write({ Status: "done" }))).toMatchObject({ written: true });
+    }),
+  );
+});
+
+describe("third review", () => {
+  const plain = () =>
+    Effect.promise(() =>
+      xlsx([
+        ["Key", "Status"],
+        ["R1", "open"],
+      ]),
+    );
+  const done = () =>
+    Effect.promise(() =>
+      xlsx([
+        ["Key", "Status"],
+        ["R1", "done"],
+      ]),
+    );
+
+  it("the page script parses", () => {
+    expect(
+      () => new Function(`return ${pageCall("scratchClear", { scratchId: "x" })};`),
+    ).not.toThrow();
+  });
+
+  it.effect("a paste the page refused clears nothing it did not write", () =>
+    Effect.gen(function* () {
+      const before = yield* plain();
+      const { page, log, ops } = sheetPage(
+        () => before,
+        (op) =>
+          op === "sheetWrite"
+            ? new GoogleToolError({ message: 'Changed before pasting: A1:B1 reads ["", "Key"]' })
+            : undefined,
+      );
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result).toMatchObject({
+        written: false,
+        error: expect.stringMatching(/^Changed before pasting/),
+      });
+      expect(result).not.toHaveProperty("notRestored");
+      // Clearing is the page's: only areas it pasted and that still hold what it pasted.
+      for (const entry of log.filter((call) => call.op === "sheetWrite"))
+        expect(entry.args).not.toHaveProperty("clear");
+      expect(ops().filter((op) => op === "sheetWrite")).toHaveLength(1);
+      expect(ops()).toContain("scratchClear");
+    }),
+  );
+
+  it.effect("reports scratch cells it left because they changed or could not be checked", () =>
+    Effect.gen(function* () {
+      const before = yield* plain();
+      const after = yield* done();
+      const changed = sheetPage(
+        (call) => (call === 1 ? before : after),
+        (op) =>
+          op === "scratchClear"
+            ? { known: true, left: ["D1 (its contents changed after the paste)"] }
+            : undefined,
+      );
+      expect(yield* writeSheet(changed.page, write({ Status: "done" }))).toMatchObject({
+        written: false,
+        notRestored: ["Clearing the scratch area: left D1 (its contents changed after the paste)"],
+      });
+      const lost = sheetPage(
+        (call) => (call === 1 ? before : after),
+        (op) => (op === "scratchClear" ? { known: false, left: [] } : undefined),
+      );
+      expect(yield* writeSheet(lost.page, write({ Status: "done" }))).toMatchObject({
+        written: false,
+        notRestored: [expect.stringMatching(/^Clearing the scratch area: .*D1/)],
+      });
+    }),
+  );
+
+  it.effect("reports a selection it could not put back without failing a verified write", () =>
+    Effect.gen(function* () {
+      const before = yield* plain();
+      const after = yield* done();
+      const { page } = sheetPage(
+        (call) => (call === 1 ? before : after),
+        (op) =>
+          op === "sheetRestoreView" ? new GoogleToolError({ message: "tab closed" }) : undefined,
+      );
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result).toMatchObject({
+        written: true,
+        viewNotRestored: expect.stringMatching(/A1 on tab Data.*tab closed/),
+      });
+      expect(result).not.toHaveProperty("notRestored");
+    }),
+  );
+
+  it.effect("keeps cleanup failures when the read-back fails", () =>
+    Effect.gen(function* () {
+      const before = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "open"],
+            ["R2", "x"],
+          ],
+          filter,
+          [2],
+        ),
+      );
+      const { page } = sheetPage(
+        () => before,
+        (op, _args, calls) =>
+          op === "download" && calls > 2
+            ? new GoogleToolError({ message: "export answered 500" })
+            : op === "filterCreate"
+              ? new GoogleToolError({ message: "menu missing" })
+              : undefined,
+      );
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result).toMatchObject({
+        written: false,
+        notRestored: ["Restoring the filter: menu missing"],
+        readBackError: expect.stringMatching(/export answered 500/),
+      });
     }),
   );
 });
@@ -551,10 +673,17 @@ describe("second review", () => {
       });
       const checks = log
         .filter((entry) => entry.op === "sheetWrite")
-        .flatMap((entry) => (entry.args as { checks: unknown[] }).checks);
+        .flatMap((entry) => (entry.args as { blocks: Array<{ checks: unknown[] }> }).blocks)
+        .map((block) => block.checks);
       expect(checks).toEqual([
-        { range: "A1:B1", expect: ["Key", "Status"], across: true },
-        { range: "A2:A3", expect: ["R1", ""] },
+        [
+          { range: "B1", expect: ["Status"], across: true },
+          { range: "A2", expect: ["R1"] },
+        ],
+        [
+          { range: "A1:B1", expect: ["Key", "Status"], across: true },
+          { range: "A3", expect: [""] },
+        ],
       ]);
     }),
   );

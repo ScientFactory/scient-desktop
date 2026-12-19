@@ -356,6 +356,56 @@ const zip = async (files: Record<string, string>) => {
   return new Uint8Array(Buffer.concat(chunks));
 };
 
+describe("third review", () => {
+  it("expects a new row's key in later blocks once an earlier block has written it", () => {
+    const table = sheet([
+      ["Key", "A", "B", "C"],
+      ["R0", "x", "y", "z"],
+    ]);
+    const long = "v".repeat(7_500);
+    const plan = planWrite(table, {
+      keyColumn: "Key",
+      addMissing: true,
+      rows: [{ key: "R1", values: { A: long, B: long, C: long } }],
+    });
+    const writes = pageWrites(table, plan, appendedRows(table, plan), 40_000);
+    expect(writes.calls.length).toBeGreaterThan(1);
+    const blocks = writes.calls.flatMap((call) => call.blocks);
+    expect(blocks.map((block) => block.target)).toEqual(["A3:B3", "C3", "D3"]);
+    expect(
+      blocks.map((block) => block.checks.find((check) => check.range === "A3")?.expect),
+    ).toEqual([[""], ["R1"], ["R1"]]);
+  });
+
+  it("gives every block its own header and key checks, checked right before its paste", () => {
+    const table = sheet([
+      ["Key", "Status"],
+      ["R1", "open"],
+      ["R2", "x"],
+      ["R3", "open"],
+    ]);
+    const plan = planWrite(table, {
+      keyColumn: "Key",
+      rows: [
+        { key: "R1", values: { Status: "done" } },
+        { key: "R3", values: { Status: "done" } },
+      ],
+    });
+    const writes = pageWrites(table, plan, [], 40_000);
+    expect(writes.calls).toHaveLength(1);
+    expect(writes.calls[0]!.blocks.map((block) => block.checks)).toEqual([
+      [
+        { range: "B1", expect: ["Status"], across: true },
+        { range: "A2", expect: ["R1"] },
+      ],
+      [
+        { range: "B1", expect: ["Status"], across: true },
+        { range: "A4", expect: ["R3"] },
+      ],
+    ]);
+  });
+});
+
 describe("readXlsx", () => {
   it("reads every tab with shared formulas, hidden rows and columns, filters and dates", async () => {
     const bytes = await zip({

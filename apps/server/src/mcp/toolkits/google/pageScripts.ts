@@ -87,6 +87,14 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
     return data;
   };
   const sheetsCopy = () => transfer("copy");
+  const copiedText = async (sheet, ref) => {
+    await select(sheet, ref);
+    return sheetsCopy().getData("text/plain") || "";
+  };
+  // What each write pasted into its scratch area, as copied back right after the paste. Only
+  // cells that still read exactly that are ever cleared, so data moved there is never deleted.
+  const scratchRecords = () =>
+    window[Symbol.for("scient.google.scratch")] || (window[Symbol.for("scient.google.scratch")] = new Map());
 
   // Docs
   const docTarget = () => {
@@ -193,26 +201,31 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
       if (range) await select(sheet, range);
       return menu(name);
     },
-    sheetWrite: async ({ sheet, blocks, clear, checks }) => {
+    sheetWrite: async ({ sheet, blocks, scratchId }) => {
       grid();
       const started = performance.now();
-      // Right before pasting, the keys and headers this call relies on must still read as planned.
-      for (const check of checks || []) {
-        await select(sheet, check.range);
-        const text = (sheetsCopy().getData("text/plain") || "").split(check.across ? "\t" : "\n").map((part) => part.trim());
-        const wanted = check.expect.map((part) => part.trim());
-        while (text.length < wanted.length) text.push("");
-        if (text.slice(0, wanted.length).join("\u0000") !== wanted.join("\u0000"))
-          fail("Changed before pasting: " + check.range + " reads " + JSON.stringify(text.slice(0, wanted.length)) + ", expected " + JSON.stringify(wanted) + ".");
-      }
+      const records = scratchRecords();
+      if (scratchId && !records.has(scratchId)) records.set(scratchId, []);
+      const pasted = scratchId ? records.get(scratchId) : undefined;
       let done = 0;
       for (const block of blocks) {
+        // Right before each paste, the keys and headers it relies on must still read as planned.
+        for (const check of block.checks || []) {
+          const text = (await copiedText(sheet, check.range)).split(check.across ? "\t" : "\n").map((part) => part.trim());
+          const wanted = check.expect.map((part) => part.trim());
+          while (text.length < wanted.length) text.push("");
+          if (text.slice(0, wanted.length).join("\u0000") !== wanted.join("\u0000"))
+            fail("Changed before pasting: " + check.range + " reads " + JSON.stringify(text.slice(0, wanted.length)) + ", expected " + JSON.stringify(wanted) + ".");
+        }
         if (block.scratch) {
-          await select(sheet, block.scratch);
+          if (!pasted) fail("A scratch paste needs a scratchId.");
+          if ((await copiedText(sheet, block.scratch)).replace(/\s+/g, "") !== "")
+            fail("Changed before pasting: the scratch area " + block.scratch + " is not empty any more.");
+          const record = { sheet, range: block.scratch, text: null };
+          pasted.push(record);
           transfer("paste", block.html, block.text);
           await wait(40);
-          await select(sheet, block.scratch);
-          sheetsCopy();
+          record.text = await copiedText(sheet, block.scratch);
           await select(sheet, block.target);
           await runMenu("Paste values only");
         } else {
@@ -227,13 +240,32 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
         }
         done++;
       }
-      if (clear) {
-        await select(sheet, clear);
-        keys(grid(), { key: "Delete", code: "Delete", keyCode: 46 });
-        await wait(40);
-        await runMenu("Clear formatting");
-      }
       return { done, ms: Math.round(performance.now() - started) };
+    },
+    scratchClear: async ({ scratchId }) => {
+      const records = scratchRecords();
+      const pasted = records.get(scratchId);
+      if (!pasted) return { known: false, left: [] };
+      const left = [];
+      for (const record of pasted) {
+        try {
+          if (record.text === null) {
+            left.push(record.range + " (what was pasted there could not be read)");
+            continue;
+          }
+          if ((await copiedText(record.sheet, record.range)) !== record.text) {
+            left.push(record.range + " (its contents changed after the paste)");
+            continue;
+          }
+          keys(grid(), { key: "Delete", code: "Delete", keyCode: 46 });
+          await wait(40);
+          await runMenu("Clear formatting");
+        } catch (error) {
+          left.push(record.range + " (" + String((error && error.message) || error) + ")");
+        }
+      }
+      records.delete(scratchId);
+      return { known: true, left };
     },
     sheetCopyFormat: async ({ sheet, source, target }) => {
       await select(sheet, source);
@@ -419,6 +451,7 @@ export type PageOperation =
   | "downloadChunk"
   | "menu"
   | "sheetWrite"
+  | "scratchClear"
   | "sheetCopyFormat"
   | "sheetRestoreView"
   | "columnsShow"
