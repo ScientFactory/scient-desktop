@@ -506,17 +506,19 @@ export function getTextGenerationModelOptionsByInstance(
 // SCIENT-FORK:START
 /**
  * A dedicated model's first value: the default text-generation selection when `usable` accepts
- * it, else the first accepted provider default, then other listed generation model, catalog by
- * catalog (the shown environment's first).
+ * it, else the first accepted provider default, then other listed generation model, environment
+ * by environment with its own settings (the shown environment's first).
  */
 export function dedicatedModelSeed(
-  settings: UnifiedSettings,
-  catalogs: ReadonlyArray<ReadonlyArray<ServerProvider>>,
+  catalogs: ReadonlyArray<{
+    readonly settings: UnifiedSettings;
+    readonly providers: ReadonlyArray<ServerProvider>;
+  }>,
   defaultSelection: ModelSelection,
   usable: (selection: ModelSelection) => boolean,
 ): ModelSelection {
   if (defaultSelection.model !== "" && usable(defaultSelection)) return defaultSelection;
-  for (const providers of catalogs) {
+  for (const { settings, providers } of catalogs) {
     const providerDefaults = providers.map((provider) =>
       resolveAppModelSelectionState(settings, [provider]),
     );

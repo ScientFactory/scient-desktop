@@ -265,15 +265,15 @@ describe("saved choices under curated defaults", () => {
     const providers = [published, muse];
     const defaultSelection = resolveAppModelSelectionState(settings, providers);
     expect(defaultSelection.model).toBe("");
-    expect(dedicatedModelSeed(settings, [providers], defaultSelection, () => true)).toMatchObject({
+    const catalogs = [{ settings, providers }];
+    expect(dedicatedModelSeed(catalogs, defaultSelection, () => true)).toMatchObject({
       instanceId: muse.instanceId,
       model: "muse-wonder-full-1.0",
     });
     // Another environment lacks the provider's default; a model every one offers is the seed.
     expect(
       dedicatedModelSeed(
-        settings,
-        [providers],
+        catalogs,
         defaultSelection,
         (candidate) => candidate.model === "muse-wonder-1.0",
       ),
@@ -282,8 +282,8 @@ describe("saved choices under curated defaults", () => {
     const wonder = createModelSelection(muse.instanceId, "muse-wonder-1.0");
     const full = createModelSelection(muse.instanceId, "muse-wonder-full-1.0");
     const everywhere = (candidate: { model: string }) => candidate.model === "muse-wonder-1.0";
-    expect(dedicatedModelSeed(settings, [providers], wonder, everywhere)).toBe(wonder);
-    expect(dedicatedModelSeed(settings, [providers], full, everywhere)).toMatchObject(wonder);
+    expect(dedicatedModelSeed(catalogs, wonder, everywhere)).toBe(wonder);
+    expect(dedicatedModelSeed(catalogs, full, everywhere)).toMatchObject(wonder);
   });
 
   it("seeds a dedicated model from another environment's catalog when the shown one lacks it", () => {
@@ -315,14 +315,38 @@ describe("saved choices under curated defaults", () => {
     const defaultSelection = resolveAppModelSelectionState(settings, [shownPublished]);
     expect(defaultSelection.model).toBe(astra63);
     for (const catalogs of [
-      [[shownPublished], [other]],
-      [[other], [shownPublished]],
+      [
+        { settings, providers: [shownPublished] },
+        { settings, providers: [other] },
+      ],
+      [
+        { settings, providers: [other] },
+        { settings, providers: [shownPublished] },
+      ],
     ]) {
-      expect(dedicatedModelSeed(settings, catalogs, defaultSelection, inBoth)).toMatchObject({
+      expect(dedicatedModelSeed(catalogs, defaultSelection, inBoth)).toMatchObject({
         instanceId: shown.instanceId,
         model: astra62,
       });
     }
+    // Each environment's own visibility applies to its catalog: the other one stars 6.2.
+    const starred: UnifiedSettings = {
+      ...settings,
+      favorites: [{ provider: shown.instanceId, model: astra62 }],
+      providerModelPreferences: {
+        [shown.instanceId]: { hiddenModels: [astra63], modelOrder: [], shownModels: [] },
+      },
+    };
+    expect(
+      dedicatedModelSeed(
+        [
+          { settings, providers: [shownPublished] },
+          { settings: starred, providers: [shownPublished] },
+        ],
+        defaultSelection,
+        inBoth,
+      ),
+    ).toMatchObject({ instanceId: shown.instanceId, model: astra62 });
   });
 
   it("keeps a picked model hidden only by a curated default, not one the person hid", () => {

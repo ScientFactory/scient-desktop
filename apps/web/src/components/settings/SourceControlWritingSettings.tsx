@@ -20,6 +20,7 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { mergeEnvironmentSettings } from "../../hooks/useSettings"; // SCIENT-FORK
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
@@ -642,18 +643,19 @@ export function SourceControlWritingSettingsSection() {
                     // SCIENT-FORK:START — a native agent whose shown models the person hid
                     // resolves to no model; seed the writer with another provider's instead.
                     const seed = dedicatedModelSeed(
-                      settings,
                       [
-                        projectEffectiveTextGenerationProviders,
-                        ...[...new Set(targets.map((entry) => entry.environmentId))].flatMap(
-                          (other) =>
-                            other === environment?.environmentId
-                              ? []
-                              : [
-                                  (providersByEnvironment.get(other) ?? []).filter(
-                                    (provider) => provider.supportsTextGeneration !== false,
-                                  ),
-                                ],
+                        { settings, providers: projectEffectiveTextGenerationProviders },
+                        ...targets.flatMap((candidate) =>
+                          candidate.environmentId === environment?.environmentId
+                            ? []
+                            : [
+                                {
+                                  settings: mergeEnvironmentSettings(candidate.settings, settings),
+                                  providers: (
+                                    providersByEnvironment.get(candidate.environmentId) ?? []
+                                  ).filter((provider) => provider.supportsTextGeneration !== false),
+                                },
+                              ],
                         ),
                       ],
                       defaultModelSelection,
