@@ -106,43 +106,58 @@ function defaultKeybinding(command: KeybindingRule["command"], key: string): Key
 
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
-  readonly alongside: KeybindingRule;
-  readonly rule: KeybindingRule;
-  readonly replaceAlongsideWith?: KeybindingRule;
+  readonly match: KeybindingRule;
+  readonly add?: KeybindingRule;
+  readonly replaceWith?: KeybindingRule;
 }> = [
   {
+    id: "thread.next:ctrl+tab",
+    match: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
+    // SCIENT-FORK:START — Ctrl+Tab is a right-panel default in Scient, so thread.next has no
+    // Ctrl+Tab default to look up; a saved recent-thread rule still moves to sidebar order.
+    replaceWith: { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
+    // SCIENT-FORK:END
+  },
+  {
+    id: "thread.previous:ctrl+shift+tab",
+    match: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
+    // SCIENT-FORK:START
+    replaceWith: { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+    // SCIENT-FORK:END
+  },
+  {
     id: "composer.sendBackground:mod+enter",
-    alongside: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
-    rule: defaultKeybinding("composer.sendBackground", "mod+enter"),
+    match: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    add: defaultKeybinding("composer.sendBackground", "mod+enter"),
   },
   {
     id: "thread.steerQueuedMessage:ctrl+enter",
-    alongside: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
-    rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
+    match: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
+    add: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },
   // Saved configs keep the old Cmd+Shift+3/4 defaults, which macOS takes for screenshots; they
   // would also outrank the new Mac rule as the shortcut the Usage page shows.
   {
     id: "usage.period.month:mod+alt+3",
-    alongside: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
-    rule: defaultKeybinding("usage.period.month", "mod+alt+3"),
-    replaceAlongsideWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
+    match: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
+    add: defaultKeybinding("usage.period.month", "mod+alt+3"),
+    replaceWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
   },
   {
     id: "usage.period.quarter:mod+alt+4",
-    alongside: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
-    rule: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
-    replaceAlongsideWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
+    match: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
+    add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
+    replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
   // SCIENT-FORK:START — existing configs also gain the closed-panel new-tab rule
   {
     id: "rightPanel.new:mod+t-closed-panel",
-    alongside: {
+    match: {
       key: "mod+t",
       command: "rightPanel.new",
       when: "rightPanelOpen && !terminalFocus",
     },
-    rule: { key: "mod+t", command: "rightPanel.new", when: "!rightPanelOpen && !terminalFocus" },
+    add: { key: "mod+t", command: "rightPanel.new", when: "!rightPanelOpen && !terminalFocus" },
   },
   // SCIENT-FORK:END
 ];
@@ -658,16 +673,19 @@ const make = Effect.gen(function* () {
         }
         missingDefaults.push(defaultRule);
       }
-      for (const { alongside, rule } of pendingLateDefaults) {
+      const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
+        customConfig.some((entry) => isSameKeybindingRule(entry, match)),
+      );
+      for (const { add } of matchedDefaults) {
         if (
-          customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
+          add &&
           !customConfig.some(
             (entry) =>
-              hasSameShortcutContext(entry, rule) ||
-              isSameKeybindingRule(entry, { ...rule, when: "false" }),
+              hasSameShortcutContext(entry, add) ||
+              isSameKeybindingRule(entry, { ...add, when: "false" }),
           )
         ) {
-          missingDefaults.push(rule);
+          missingDefaults.push(add);
         }
       }
       for (const conflict of shortcutConflictWarnings) {
@@ -705,11 +723,15 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
+      const replacements = matchedDefaults.filter(
+        ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
+      );
       // SCIENT-FORK: moved defaults are written back even when nothing is appended.
-      if (defaultsToAppend.length > 0 || customConfig !== runtimeConfig.keybindings) {
-        const appendedReplacements = pendingLateDefaults.filter(
-          (late) => late.replaceAlongsideWith && defaultsToAppend.includes(late.rule),
-        );
+      if (
+        defaultsToAppend.length > 0 ||
+        replacements.length > 0 ||
+        customConfig !== runtimeConfig.keybindings
+      ) {
         // With no issues every entry decoded, so the written-back raw entries line up by index.
         // SCIENT-FORK:START — a moved default writes its new key over its raw entry's extra fields.
         const rawEntries = customConfig.map((entry, index) =>
@@ -720,14 +742,14 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK:END
         const updatedConfig = customConfig.map(
           (entry, index) =>
-            appendedReplacements.find((late) => isSameKeybindingRule(entry, late.alongside))
-              // SCIENT-FORK: raw entries with moved defaults applied.
-              ?.replaceAlongsideWith ?? rawEntries[index],
+            replacements.find((late) => isSameKeybindingRule(entry, late.match))?.replaceWith ??
+            // SCIENT-FORK: raw entries with moved defaults applied.
+            rawEntries[index],
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       }
       const settledLateDefaults = pendingLateDefaults.filter(
-        (late) => !skippedDefaults.includes(late.rule),
+        (late) => !late.add || !skippedDefaults.includes(late.add),
       );
       // SCIENT-FORK: a move is recorded once it ran or had nothing to move.
       const settledMoves = pendingMovedDefaults.filter((moved) => !declinedMoves.includes(moved));

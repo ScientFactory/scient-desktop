@@ -77,6 +77,11 @@ Scient.
 - To hand off work, start a thread with `scient_thread_launch`, then follow it with
   `scient_thread_wait` or `scient_thread_inspect`, instead of `create_threads` or
   `delegate_task`.
+- If the reply to a launch never arrives, call `scient_thread_list` from the same
+  session with the launch's `clientRequestId`, project and environment (use
+  `allProjects: true` for a thread without a project). An empty list can mean the
+  launch is still on its way. Launching again with the same `clientRequestId`
+  starts the work only if the first request never arrived.
 - Tools that default to the caller's own project or thread need an explicit
   `projectId` or `threadId`.
 - To list threads across projects, call `scient_thread_list` with

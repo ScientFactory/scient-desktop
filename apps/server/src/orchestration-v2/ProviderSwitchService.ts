@@ -161,7 +161,14 @@ export const layer: Layer.Layer<
           let targetWorkspace = keepsWorkspace
             ? currentWorkspace
             : (targetPolicy.cwd ?? currentSession?.cwd ?? "<unresolved-workspace>");
-          if (currentWorkspace !== targetWorkspace) {
+          // Spellings matter only against a session or thread to keep, and the placeholder names
+          // no folder. Skipping those lookups keeps a plain start free of filesystem waits.
+          if (
+            currentWorkspace !== targetWorkspace &&
+            (currentSession !== undefined || currentProviderThread !== undefined) &&
+            currentWorkspace !== "<unresolved-workspace>" &&
+            targetWorkspace !== "<unresolved-workspace>"
+          ) {
             const sameWorkspace = yield* Effect.all([
               fileSystem.realPath(currentWorkspace),
               fileSystem.realPath(targetWorkspace),

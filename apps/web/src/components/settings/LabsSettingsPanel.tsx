@@ -128,6 +128,7 @@ function LabsSettings() {
         {/* SCIENT-FORK:END */}
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
+        <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* SCIENT-FORK:START — guests arrive through Scient Connect; builds without it offer no guest links. */}
         {/* Clerk is only mounted when this build has T3 Connect. */}
@@ -236,6 +237,27 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt`Two-line folder rows`}
+        />
+      }
+    />
+  );
+}
+
+function BroadcastModeRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("broadcast-mode")}
+      devicePreference
+      description={gt`Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.`}
+      control={
+        <Switch
+          checked={settings.broadcastMode}
+          onCheckedChange={(broadcastMode) => updateSettings({ broadcastMode })}
+          aria-label={searchableSetting("broadcast-mode").title}
         />
       }
     />

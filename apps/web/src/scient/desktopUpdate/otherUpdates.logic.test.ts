@@ -146,7 +146,7 @@ function row(item: OtherUpdateItem, state: OtherUpdateRow["state"]): OtherUpdate
 
 function passRun(
   patch: Partial<UpdateEverythingRun["machines"][number]> = {},
-  phase: UpdateEverythingRun["phase"] = "servers",
+  phase: UpdateEverythingRun["phase"] = "updating",
 ): UpdateEverythingRun {
   return {
     localVersion: null,
@@ -527,7 +527,7 @@ describe("rows", () => {
         qualifiedServers: [serverTarget],
         environments: new Set([lab]),
       }).map(({ state }) => state);
-    expect(states(passRun({ updatesProviders: true }, "providers"))).toEqual([
+    expect(states(passRun({ updatesProviders: true }))).toEqual([
       { status: "updating", progress: { phase: "queued" } },
       { status: "updating", progress: { phase: "queued" } },
     ]);
@@ -543,7 +543,7 @@ describe("isUpdateRunActive", () => {
   it("treats a finished pass that kept its failures as idle", () => {
     expect(isUpdateRunActive(null)).toBe(false);
     expect(isUpdateRunActive(settled)).toBe(false);
-    expect(isUpdateRunActive({ ...settled, phase: "providers" })).toBe(true);
+    expect(isUpdateRunActive({ ...settled, phase: "installing" })).toBe(true);
     expect(isUpdateRunActive({ ...settled, localVersion: "0.6.21" })).toBe(true);
   });
 });

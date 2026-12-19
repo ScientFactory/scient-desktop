@@ -384,9 +384,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}): {
             }),
           ),
     readFileString: (path) => {
-      // SCIENT-FORK:START
-      if (isReadyRecord(path) && readyRecord !== undefined) return Effect.succeed(readyRecord);
+      // SCIENT-FORK:START — the launch install reads its ready record like a marker.
+      const marker =
+        isReadyRecord(path) && readyRecord !== undefined
+          ? readyRecord
+          : updateMarkerContents.get(path);
       // SCIENT-FORK:END
+      if (marker !== undefined) return Effect.succeed(marker);
       const installRecord = isInstallRecord(path)
         ? (installRecords.get(path) ?? previousInstallRecord)
         : undefined;

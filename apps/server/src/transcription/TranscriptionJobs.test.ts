@@ -1,6 +1,8 @@
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import { ServerSettings as ServerSettingsSchema } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 // oxlint-disable effecttsgo/node-builtin-import -- The test verifies real project directory side effects.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -31,6 +33,7 @@ import * as ChatGpt from "./chatgpt.ts";
 import { TextGeneration } from "../textGeneration/TextGeneration.ts";
 import * as Jobs from "./TranscriptionJobs.ts";
 import { MediaTools, MediaToolsError, type MediaToolPaths } from "../scient/media/MediaTools.ts";
+import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { runMediaTool } from "./subtitleMedia.ts";
 
 vi.mock("./media.ts", async (load) => ({
@@ -1288,5 +1291,157 @@ it.effect("downloads FFmpeg only when a job needs it and reports a failed downlo
     });
     expect(ensured).toEqual(["ensure"]);
     expect((yield* run(false)).inventory.mediaAvailable).toBe(false);
+  }),
+);
+
+/**
+ * Runs one request against `tools` in a fresh project holding `private-lecture.wav` (and, as a
+ * directory, `private-folder`), returning its failure and the analytics as they leave the machine.
+ */
+const startOutcome = (
+  tools: MediaTools["Service"],
+  request: (project: string) => typeof Jobs.Request.Type,
+) =>
+  Effect.gen(function* () {
+    const project = yield* Effect.acquireRelease(
+      Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "media-tools-"))),
+      (directory) => Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
+    );
+    yield* Effect.promise(() =>
+      NodeFSP.writeFile(NodePath.join(project, "private-lecture.wav"), "RIFF"),
+    );
+    yield* Effect.promise(() => NodeFSP.mkdir(NodePath.join(project, "private-folder")));
+    const sent: Array<unknown> = [];
+    const analytics = Layer.succeed(
+      AnalyticsService,
+      AnalyticsService.of({
+        record: (name, properties) =>
+          Effect.sync(() => {
+            sent.push(
+              normalizeInheritedEvent(name, properties, {
+                appVersion: "1.0.0",
+                buildChannel: "stable",
+              }),
+            );
+            return true;
+          }),
+        flush: Effect.void,
+        recordOwners: () => Effect.void,
+      }),
+    );
+    const failure = yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.TranscriptionJobs;
+      return yield* jobs.execute(request(project)).pipe(Effect.flip);
+    }).pipe(
+      Effect.provide(
+        layerFor(undefined, false, {}, [], undefined, undefined, undefined, undefined, tools).pipe(
+          Layer.provide(analytics),
+        ),
+      ),
+    );
+    return { failure, sent };
+  });
+const offlineMediaTools = MediaTools.of({
+  installable: true,
+  current: Effect.succeedNone,
+  ensure: Effect.fail(
+    new MediaToolsError({ reason: "install-failed", message: "No audio tools." }),
+  ),
+});
+const localStart = (project: string, file = "private-lecture.wav") =>
+  ({
+    action: "start",
+    project,
+    source: NodePath.join(project, file),
+    model: "private-model",
+    engine: "local",
+    language: "en",
+  }) as const;
+
+it.effect("reports a start that failed before its job existed, as it leaves the machine", () =>
+  Effect.gen(function* () {
+    const { failure, sent } = yield* startOutcome(offlineMediaTools, localStart);
+    expect(failure).toMatchObject({ code: "tool-unavailable" });
+    expect(sent).toEqual([
+      expect.objectContaining({
+        name: "transcription.job.finished",
+        properties: expect.objectContaining({
+          stage: "failed",
+          engine: "local",
+          failureCode: "tool-unavailable",
+          beforeJob: true,
+          byAgent: false,
+        }),
+      }),
+    ]);
+    expect(JSON.stringify(sent)).not.toContain("private");
+  }),
+);
+
+it.effect("reports an FFmpeg that would not run as a decoder that is unavailable", () =>
+  Effect.gen(function* () {
+    // A program that runs but refuses FFmpeg's `-version`: Node exits with "bad option".
+    const broken: MediaToolPaths = {
+      ffmpeg: process.execPath,
+      ffprobe: "ffprobe",
+      source: "system",
+    };
+    const { sent } = yield* startOutcome(
+      MediaTools.of({
+        installable: false,
+        current: Effect.succeedSome(broken),
+        ensure: Effect.succeed(broken),
+      }),
+      localStart,
+    );
+    expect(sent).toEqual([
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          stage: "failed",
+          failureCode: "tool-unavailable",
+          beforeJob: true,
+        }),
+      }),
+    ]);
+  }),
+);
+
+it.effect("reports a subtitle job that could not get FFmpeg, and nothing for refused input", () =>
+  Effect.gen(function* () {
+    const subtitles = yield* startOutcome(offlineMediaTools, (project) => ({
+      action: "use-subtitles",
+      project,
+      source: NodePath.join(project, "private-lecture.wav"),
+      subtitles: { stream: 0 },
+    }));
+    expect(subtitles.sent).toEqual([
+      expect.objectContaining({
+        name: "transcription.job.finished",
+        properties: expect.objectContaining({
+          stage: "failed",
+          engine: "subtitles",
+          failureCode: "tool-unavailable",
+          beforeJob: true,
+        }),
+      }),
+    ]);
+    expect(JSON.stringify(subtitles.sent)).not.toContain("private");
+    // A folder where a recording should be is the request's own mistake, not an outcome.
+    const refused = yield* startOutcome(offlineMediaTools, (project) =>
+      localStart(project, "private-folder"),
+    );
+    expect(refused.failure).toMatchObject({ code: "invalid-input" });
+    expect(refused.sent).toEqual([]);
+    // A transcript with no usable cues is the file's own problem too, not a recognition failure.
+    const empty = yield* startOutcome(offlineMediaTools, (project) => {
+      const file = NodePath.join(project, "private-notes.vtt");
+      NodeFS.writeFileSync(file, "WEBVTT\n\n");
+      return { action: "import-transcript", project, file };
+    });
+    expect(empty.failure).toMatchObject({
+      code: "invalid-input",
+      detail: "The transcript contains no usable cues.",
+    });
+    expect(empty.sent).toEqual([]);
   }),
 );

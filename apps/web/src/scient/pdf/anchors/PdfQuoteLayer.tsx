@@ -24,6 +24,7 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  type SelectionPoint,
 } from "~/lib/selectionActions";
 
 import type { ScientPdfRuntime } from "../pdfRuntime";
@@ -287,7 +288,7 @@ function PdfAskInChat(props: {
   useEffect(() => {
     if (!container || !citable) return;
     const clear = () => setShown(null);
-    const update = (releaseX: number | null) => {
+    const update = (release: SelectionPoint | null) => {
       const captured = captureRef.current();
       if (!captured) {
         clear();
@@ -315,7 +316,8 @@ function PdfAskInChat(props: {
           },
           // Where the mouse let go; a keyboard selection uses the page's own edge.
           anchorLeft:
-            releaseX ?? (startElement?.closest(".page") ?? container).getBoundingClientRect().left,
+            release?.x ??
+            (startElement?.closest(".page") ?? container).getBoundingClientRect().left,
         },
       });
     };

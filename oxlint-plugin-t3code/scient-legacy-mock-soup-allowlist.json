@@ -294,6 +294,7 @@
   "apps/server/src/telemetry/DesktopUpdateFactsRoute.test.ts",
   "apps/server/src/telemetry/ProviderUsageAnalytics.scient.test.ts",
   "apps/server/src/telemetry/SourceImportAnalytics.test.ts",
+  "apps/server/src/telemetry/TranscriptionAnalytics.test.ts",
   "apps/server/src/terminal/Manager.scient.test.ts",
   "apps/server/src/textGeneration/TextGeneration.podcast.test.ts",
   "apps/server/src/textGeneration/TextGeneration.scient.test.ts",

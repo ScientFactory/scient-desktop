@@ -273,7 +273,8 @@ function shutDownForQuit(
       const state = yield* DesktopState.DesktopState;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       yield* startWaitingForShutdown(quit);
-      yield* Ref.set(state.quitting, true);
+      const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
+      if (!wasQuitting) yield* Ref.set(state.quitClosedWindows, true);
       yield* logLifecycleInfo("before-quit received");
       yield* requestDesktopShutdownAndWait(
         electronWindow.destroyAll.pipe(

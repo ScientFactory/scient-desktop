@@ -37,6 +37,7 @@ import * as ProjectStore from "../ProjectStore.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../../sourceControl/AgentSourceControlEnvironment.ts";
 import * as ProviderInstances from "../../provider/ProviderInstanceRegistry.ts";
 import { OrchestratorProviderWorkDeferredError, OrchestratorV2 } from "../Orchestrator.ts";
 import type {
@@ -244,6 +245,7 @@ export default function(pi) {
           }),
         ),
         Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+        Layer.provide(AgentSourceControlEnvironment.layerNone),
         Layer.provide(
           Layer.mergeAll(
             projectsLayer,

@@ -222,6 +222,11 @@
       "path": "packages/provider-acp-registry/src/server/ompAcp.ts",
       "anchor": "export const extractOmpElicitationForm",
       "purpose": "Upstream's Oh My Pi ACP question-form reader, used when Oh My Pi runs through the ACP registry rather than Scient's native provider."
+    },
+    {
+      "path": "apps/server/src/policy/fixtures/current.json",
+      "anchor": "\"omp\"",
+      "purpose": "List Oh My Pi among the drivers the current managed-policy baseline allows, so a release cannot drop it without a compatible policy."
     }
   ],
   "ompDiffSignals": ["Oh My Pi", "effect-omp-rpc", "provider/omp", "Omp", "\"omp\""],

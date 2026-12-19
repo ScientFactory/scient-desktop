@@ -10,6 +10,7 @@ import * as NodeStreamPromises from "node:stream/promises";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import {
   type AccountSummary,
   AccountsError,
@@ -23,6 +24,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -40,6 +42,7 @@ import { type McpThreadInvocationScope } from "../../../mcp/McpInvocationContext
 import * as McpSessionRegistry from "../../../mcp/McpSessionRegistry.ts";
 import { type ProjectRow, ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import { AnalyticsService } from "../../../telemetry/AnalyticsService.ts";
 import { AccountsService } from "../../accounts/AccountsService.ts";
 import { accountTokenRef } from "../../accounts/AccountBoundRef.ts";
 import {
@@ -99,7 +102,7 @@ interface FakeVendor {
   base: string;
   validTokens: Set<string>;
   accessTokenTtlSeconds: number;
-  refreshMode: "ok" | "invalid_grant";
+  refreshMode: "ok" | "invalid_grant" | "unavailable";
   refresh: Gate;
   exchange: Gate;
   /** Tokens answered with HTTP 403: naming an auth error in JSON, or with a `WWW-Authenticate` challenge. */
@@ -342,6 +345,14 @@ const handleMcp = async (
           return;
         case "deny-echo":
           return json(response, 403, { error: `debug ${authorization}` });
+        case "fail-500":
+          return json(response, 500, { error: "upstream down" });
+        case "accept-202":
+          response.writeHead(202);
+          return void response.end();
+        case "accept-202-json":
+          response.writeHead(202, { "content-type": "application/json" });
+          return void response.end();
         case "echo-sse-split": {
           response.writeHead(200, { "content-type": "text/event-stream" });
           const text = sse(result({ content: [{ type: "text", text: authorization }] }));
@@ -437,6 +448,9 @@ const handleVendor = async (
         await passGate(vendor.refresh);
         if (vendor.refreshMode === "invalid_grant" || form.resource === undefined) {
           return json(response, 400, { error: "invalid_grant" });
+        }
+        if (vendor.refreshMode === "unavailable") {
+          return json(response, 503, { error: "temporarily_unavailable" });
         }
         return issueTokens(response, 3600, "refresh_token");
       }
@@ -616,6 +630,8 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly onConnectorLock?: (connectorId: string) => void;
     /** Stands in for reading the calling thread's records (its runs and messages). */
     readonly threadRecords?: () => Effect.Effect<unknown, string>;
+    /** Receives the analytics events the runtime records. */
+    readonly analytics?: AnalyticsService["Service"];
   } = {},
 ) {
   const config = yield* ServerConfig.ServerConfig;
@@ -644,6 +660,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     options.github === undefined
       ? (effect) => effect
       : Effect.provideService(GitHubSourceControlCredential, options.github),
+    options.analytics === undefined
+      ? (effect) => effect
+      : Effect.provideService(AnalyticsService, options.analytics),
   );
 
   const delivered = new Set<string>();
@@ -781,6 +800,36 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     },
   };
 });
+
+/** Collects recorded analytics events by name; `restored` resolves on the first restore. */
+const outageRecorder = () => {
+  const names: string[] = [];
+  /** Each event as it leaves the machine, through the analytics contract. */
+  const sent: Array<{ name: string; properties: Readonly<Record<string, unknown>> | undefined }> =
+    [];
+  const restored = Deferred.makeUnsafe<void>();
+  const service = AnalyticsService.of({
+    record: (name, properties) =>
+      Effect.sync(() => {
+        names.push(name);
+        sent.push({
+          name,
+          properties: normalizeInheritedEvent(name, properties ?? {}, {
+            appVersion: "1.0.0",
+            buildChannel: "stable",
+          })?.properties,
+        });
+        return true;
+      }).pipe(
+        Effect.tap(() =>
+          name === "extension.restored" ? Deferred.succeed(restored, undefined) : Effect.void,
+        ),
+      ),
+    flush: Effect.void,
+    recordOwners: () => Effect.void,
+  });
+  return { names, sent, restored, service };
+};
 
 const toolCall = (id: number, name = "search") => ({
   jsonrpc: "2.0",
@@ -1542,6 +1591,36 @@ describe("connector token lifecycle", () => {
       expect((yield* restarted.runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual(
         [],
       );
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("counts a call that finds the sign-in missing as a lost sign-in, not an outage", () =>
+    Effect.gen(function* () {
+      const { connectorId } = yield* signedInOnDisk();
+      const recorder = outageRecorder();
+      const restarted = yield* makeHarness({
+        wrapCredentials: (store) => ({ ...store, readOwned: () => Effect.succeedNone }),
+        analytics: recorder.service,
+      });
+      restarted.delivered.add(connectorId);
+      yield* readText(yield* restarted.proxy(connectorId, toolCall(1)));
+      expect(recorder.names).toContain("extension.tool.called");
+      expect(recorder.names).not.toContain("extension.broke");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("opens no outage for a sign-in that could not be refreshed right now", () =>
+    Effect.gen(function* () {
+      const recorder = outageRecorder();
+      const harness = yield* makeHarness({ analytics: recorder.service });
+      const connectorId = yield* harness.connectSecure();
+      // The service refuses the access token, and its authorization server can't renew it yet.
+      vendor.validTokens.delete("vendor-access-token-1");
+      vendor.refreshMode = "unavailable";
+      yield* readText(yield* harness.proxy(connectorId, toolCall(1)));
+      expect(vendor.refreshCount).toBe(1);
+      expect(recorder.names).toContain("extension.tool.called");
+      expect(recorder.names).not.toContain("extension.broke");
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -3922,6 +4001,113 @@ describe("hosted exchange clocks", () => {
         error: { message: expect.stringContaining("sent nothing for 5 minutes") },
       });
       expect(yield* events.next()).toBe("end");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "ends a connector's outage at an answer, not at headers that are followed by silence",
+    () =>
+      Effect.gen(function* () {
+        const clock = controlledTimers();
+        const recorder = outageRecorder();
+        const harness = yield* makeHarness({
+          exchangeTimers: clock.timers,
+          analytics: recorder.service,
+        });
+        const connectorId = yield* harness.connectSecure();
+        yield* readText(yield* harness.proxy(connectorId, toolCall(1, "fail-500")));
+        expect(recorder.names).toContain("extension.broke");
+
+        const arrived = held();
+        const events = eventsOf(yield* harness.proxy(connectorId, toolCall(2, "drip")));
+        const upstream = yield* arrived;
+        upstream.write(progress(1));
+        expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+        // Headers and progress, but no answer yet: the connector is not known to work.
+        expect(recorder.names).not.toContain("extension.restored");
+        upstream.end(sse({ jsonrpc: "2.0", id: 2, result: { content: [] } }));
+        expect(yield* events.next()).toMatchObject({ id: 2 });
+        expect(yield* events.next()).toBe("end");
+        yield* Deferred.await(recorder.restored);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("times a recovery by its answer, while the answered stream stays open", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const recorder = outageRecorder();
+      const harness = yield* makeHarness({
+        exchangeTimers: clock.timers,
+        analytics: recorder.service,
+      });
+      const connectorId = yield* harness.connectSecure();
+      yield* readText(yield* harness.proxy(connectorId, toolCall(1, "fail-500")));
+      const arrived = held();
+      const events = eventsOf(yield* harness.proxy(connectorId, toolCall(2, "drip")));
+      const upstream = yield* arrived;
+      // Headers alone are not a successful call.
+      const calls = () => recorder.sent.filter(({ name }) => name === "extension.tool.called");
+      expect(calls()).toHaveLength(1);
+      upstream.write(sse({ jsonrpc: "2.0", id: 2, result: { content: [] } }));
+      expect(yield* events.next()).toMatchObject({ id: 2 });
+      // The stream is still open; the answer alone ends the outage and settles the call.
+      yield* Deferred.await(recorder.restored);
+      expect(calls().at(-1)?.properties).toMatchObject({ outcome: "ok" });
+      expect(
+        recorder.sent.find(({ name }) => name === "extension.restored")?.properties,
+      ).toMatchObject({ owner: "scient", extensionKind: "connector" });
+      upstream.end();
+      expect(yield* events.next()).toBe("end");
+      expect(calls()).toHaveLength(2);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("counts a call whose stream ends without its answer as failed", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const recorder = outageRecorder();
+      const harness = yield* makeHarness({
+        exchangeTimers: clock.timers,
+        analytics: recorder.service,
+      });
+      const connectorId = yield* harness.connectSecure();
+      const arrived = held();
+      const events = eventsOf(yield* harness.proxy(connectorId, toolCall(1, "drip")));
+      const upstream = yield* arrived;
+      upstream.write(progress(1));
+      expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+      upstream.end();
+      expect(yield* events.next()).toBe("end");
+      yield* Effect.yieldNow;
+      const calls = recorder.sent.filter(({ name }) => name === "extension.tool.called");
+      expect(calls.map(({ properties }) => properties)).toEqual([
+        expect.objectContaining({ outcome: "error", failureClass: "unanswered" }),
+      ]);
+      expect(recorder.names).not.toContain("extension.restored");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("counts a call accepted with 202 and never answered as unanswered, not an outage", () =>
+    Effect.gen(function* () {
+      const recorder = outageRecorder();
+      const harness = yield* makeHarness({ analytics: recorder.service });
+      const connectorId = yield* harness.connectSecure();
+      for (const [id, tool] of [
+        [1, "accept-202"],
+        [2, "accept-202-json"],
+      ] as const) {
+        const response = yield* harness.proxy(connectorId, toolCall(id, tool));
+        // The agent still gets the service's 202, as before.
+        expect(response.status).toBe(202);
+        expect(yield* readText(response)).toBe("");
+      }
+      yield* Effect.yieldNow;
+      const calls = recorder.sent.filter(({ name }) => name === "extension.tool.called");
+      expect(calls.map(({ properties }) => properties)).toEqual([
+        expect.objectContaining({ outcome: "error", failureClass: "unanswered" }),
+        expect.objectContaining({ outcome: "error", failureClass: "unanswered" }),
+      ]);
+      expect(recorder.names).not.toContain("extension.broke");
     }).pipe(Effect.provide(testLayer)),
   );
 

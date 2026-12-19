@@ -85,6 +85,8 @@ const CHANNEL_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
+const DOWNLOAD_RETRY_DELAY_MS = 24 * 60 * 60_000;
+const DOWNLOAD_HISTORY_LIMIT = 8;
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
 // SCIENT-FORK:START — offered updates download in the background; failures of one release retry
 // on this schedule, and the last delay repeats.
@@ -214,6 +216,13 @@ type DesktopUpdateReadyRecord = typeof DesktopUpdateReadyRecord.Type;
 const decodeReadyRecord = Schema.decodeUnknownEffect(DesktopUpdateReadyRecord);
 const encodeReadyRecord = Schema.encodeEffect(DesktopUpdateReadyRecord);
 // SCIENT-FORK:END
+
+// A null retry time means both attempts were used. Only an explicit retry can try again.
+const DownloadAttempts = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ version: Schema.String, retryAt: Schema.NullOr(Schema.Number) })),
+);
+const decodeDownloadAttempts = Schema.decodeUnknownOption(DownloadAttempts);
+const encodeDownloadAttempts = Schema.encodeEffect(DownloadAttempts);
 
 const decodeAppUpdateYmlConfig = Schema.decodeUnknownEffect(AppUpdateYmlConfig);
 const decodeUpdateInfo = Schema.decodeUnknownEffect(UpdateInfo);
@@ -1131,9 +1140,55 @@ export const make = Effect.gen(function* () {
     yield* logUpdaterWarning(message);
   });
 
+  const updateRestartMarkerDir = environment.path.join(environment.baseDir, "runtime");
+
+  const updateDownloadAttempts = Effect.fn("desktop.updates.updateDownloadAttempts")(
+    function* (path: string, version: string, action: "background" | "explicit" | "complete") {
+      const attempts = yield* fileSystem.readFileString(path).pipe(
+        Effect.map(decodeDownloadAttempts),
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeedNone,
+        ),
+        Effect.map(Option.getOrElse(() => [])),
+      );
+      const previous = attempts.find((attempt) => attempt.version === version);
+      const remaining = attempts.filter((attempt) => attempt.version !== version);
+      if (action !== "complete") {
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        if (
+          action === "background" &&
+          previous &&
+          (previous.retryAt === null || now < previous.retryAt)
+        ) {
+          return false;
+        }
+        // A lagging mirror can alternate between failed offers. Keep each one's retry budget.
+        remaining.unshift({ version, retryAt: previous ? null : now + DOWNLOAD_RETRY_DELAY_MS });
+      }
+      if (remaining.length === 0) {
+        yield* fileSystem.remove(path, { force: true });
+        return true;
+      }
+      yield* fileSystem.makeDirectory(updateRestartMarkerDir, { recursive: true });
+      const contents = yield* encodeDownloadAttempts(remaining.slice(0, DOWNLOAD_HISTORY_LIMIT));
+      yield* fileSystem.writeFileString(`${path}.tmp`, contents);
+      yield* fileSystem.rename(`${path}.tmp`, path);
+      return true;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catch((error) =>
+          logUpdaterWarning("Could not track the update download.", { errorTag: error._tag }).pipe(
+            Effect.as(false),
+          ),
+        ),
+      ),
+  );
+
   // A poll already checked the feed. Only explicit downloads and missing-file recovery refresh it.
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
-    refresh: boolean,
+    source: "background" | "explicit",
     minimumVersion?: string,
   ) {
     const admission = yield* Effect.scoped(
@@ -1167,9 +1222,9 @@ export const make = Effect.gen(function* () {
     let state = offered;
     // SCIENT-FORK: electron-updater downloads from the feed its last answered check used, so a
     // retry after a failed mirror download first finds the update on GitHub, until GitHub answers.
-    const refreshFromGitHub = !refresh && (yield* gitHubCheckOwed);
+    const refreshFromGitHub = source !== "explicit" && (yield* gitHubCheckOwed);
     return yield* Effect.gen(function* () {
-      if (refresh || refreshFromGitHub) {
+      if (source === "explicit" || refreshFromGitHub) {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
         // SCIENT-FORK: Scient's channels (with Beta) come from its own version parser.
@@ -1200,9 +1255,19 @@ export const make = Effect.gen(function* () {
         yield* failDownload(`The update feed no longer offers ${minimumVersion}.`);
         return { accepted: true, completed: false };
       }
-      if (state.status !== "available") {
+      if (state.status !== "available" || state.availableVersion === null) {
         return { accepted: true, completed: false };
       }
+      const attemptPath = environment.path.join(
+        updateRestartMarkerDir,
+        `desktop-update-download-${state.channel}`,
+      );
+      // Record before transferring bytes. A quit or crash can skip every failure handler.
+      // SCIENT-FORK:START — the only background caller is the auto-download loop, which keeps its
+      // own per-release retry schedule; a decline here would make it spin, so attempts are only
+      // recorded.
+      yield* updateDownloadAttempts(attemptPath, state.availableVersion, source);
+      // SCIENT-FORK:END
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
       // SCIENT-FORK: a download that never ends still counts as started.
       yield* outcomes.downloadStarted(state.availableVersion);
@@ -1211,6 +1276,8 @@ export const make = Effect.gen(function* () {
       );
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;
+      // A later launch can let electron-updater validate and reuse its completed cache entry.
+      yield* updateDownloadAttempts(attemptPath, state.availableVersion, "complete");
       // SCIENT-FORK: one outcome per download.
       yield* outcomes.downloadCompleted;
       return { accepted: true, completed: true };
@@ -1303,9 +1370,9 @@ export const make = Effect.gen(function* () {
           continue;
         }
         // A retry refreshes the feed before trusting a cached archive again.
-        const result = yield* downloadAvailableUpdate(Option.isSome(backoff)).pipe(
-          Effect.provideService(DesktopUpdateOutcomes.CurrentUpdateTrigger, "background"),
-        );
+        const result = yield* downloadAvailableUpdate(
+          Option.isSome(backoff) ? "explicit" : "background",
+        ).pipe(Effect.provideService(DesktopUpdateOutcomes.CurrentUpdateTrigger, "background"));
         if (result.completed) {
           yield* Ref.set(autoDownloadBackoffRef, Option.none());
           return;
@@ -1356,7 +1423,6 @@ export const make = Effect.gen(function* () {
   ).pipe(Effect.ignore);
   // SCIENT-FORK:END
 
-  const updateRestartMarkerDir = environment.path.join(environment.baseDir, "runtime");
   const updateRestartMarkerPath = environment.path.join(
     updateRestartMarkerDir,
     DESKTOP_UPDATE_RESTART_MARKER_FILE,
@@ -2029,7 +2095,7 @@ export const make = Effect.gen(function* () {
         version: retainedVersion,
       });
       yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
-      const download = yield* downloadAvailableUpdate(true, retainedVersion);
+      const download = yield* downloadAvailableUpdate("explicit", retainedVersion);
       if (!download.completed) {
         return {
           accepted: download.accepted,
@@ -2835,7 +2901,7 @@ export const make = Effect.gen(function* () {
       };
     }),
     download: Effect.gen(function* () {
-      const result = yield* downloadAvailableUpdate(true);
+      const result = yield* downloadAvailableUpdate("explicit");
       return {
         accepted: result.accepted,
         completed: result.completed,

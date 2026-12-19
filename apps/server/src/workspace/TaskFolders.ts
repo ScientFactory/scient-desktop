@@ -251,7 +251,8 @@ export class TaskFolders extends Context.Service<
     }) => Effect.Effect<TaskFolderRemoval, TaskFolderError>;
     /**
      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
-     * or project folder. Refuses while a registered project's folder lies inside what would go.
+     * or project folder. Protects registered projects and any task folder or standalone
+     * worktree still in use by a thread.
      */
     readonly removeWorktree: (input: {
       readonly cwd: string;
@@ -1064,7 +1065,9 @@ const make = Effect.gen(function* () {
 
   const removeLocked = Effect.fn("TaskFolders.remove")(function* (
     taskFolder: TaskFolder,
-    input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root">,
+    input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root"> & {
+      readonly checkUnused?: Effect.Effect<void, TaskFolderError>;
+    },
     /** Repositories whose `deleteBranch` is not this folder's to delete. */
     keepBranchIn: ReadonlySet<string> = new Set(),
     /** False when the folder's layout command never started: nothing to tear down. */
@@ -1111,6 +1114,7 @@ const make = Effect.gen(function* () {
           : []),
       ];
       const allGo = Effect.gen(function* () {
+        if (input.checkUnused) yield* input.checkUnused;
         for (const checkout of checkouts) {
           if (!(yield* exists(checkout.worktreePath))) continue;
           if ((yield* inspect(checkout, "teardown")).keep !== null) return false;
@@ -1131,6 +1135,8 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.ignoreCause({ log: true }));
       }
     }
+    // Teardown can take minutes. A thread may have joined before Git gets its turn.
+    if (input.checkUnused) yield* input.checkUnused;
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (!(yield* exists(checkout.worktreePath))) {
         // Before layout, a missing checkout is one Git never made. A prune then could delete a
@@ -1917,7 +1923,19 @@ const make = Effect.gen(function* () {
         });
       }
     }
+    // A client can attach a thread after the orphan check or before a forced retry.
+    const checkUnused = Effect.gen(function* () {
+      // A thread at the task folder root can use any checkout underneath it.
+      const threadIds = yield* worktreeThreadIds(found?.root ?? target);
+      if (threadIds.length > 0) {
+        return yield* new TaskFolderError({
+          operation: "remove",
+          detail: "The worktree is still used by a thread.",
+        });
+      }
+    });
     if (taskFolder === null) {
+      yield* checkUnused;
       return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
     }
     // SCIENT-FORK:START task-folder-removal-lease — the lease addRepository holds; read again
@@ -1929,6 +1947,7 @@ const make = Effect.gen(function* () {
         if (current === null || current.root !== taskFolder.root)
           return { removed: [], kept: [] } satisfies TaskFolderRemoval;
         return yield* removeLocked(current, {
+          checkUnused,
           force: input.force,
           forget: true,
           projectCommands: input.projectCommands,

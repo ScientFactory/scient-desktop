@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  latexErrorClass,
   latexmkErrorSummary,
   parseLatexLog,
   summarizeLatexFailure,
@@ -332,5 +333,43 @@ describe("summarizeLatexFailure", () => {
         },
       ]),
     ).toBe("==> Fatal error occurred, no output PDF file produced!");
+  });
+});
+
+describe("latexErrorClass", () => {
+  const error = (message: string) => ({ severity: "error" as const, file: null, line: 3, message });
+  it("names what TeX stopped on from its own wording", () => {
+    expect(latexErrorClass(parseLatexLog("! Undefined control sequence.\nl.120 \\badcmd\n"))).toBe(
+      "undefined_control_sequence",
+    );
+    expect(latexErrorClass([error("LaTeX Error: File `private-lab.sty' not found.")])).toBe(
+      "missing_package",
+    );
+    expect(latexErrorClass([error("LaTeX Error: File `figures/private.pdf' not found.")])).toBe(
+      "missing_file",
+    );
+    expect(latexErrorClass([error("Missing $ inserted.")])).toBe("missing_dollar");
+    expect(latexErrorClass([error("LaTeX Error: Environment privatebox undefined.")])).toBe(
+      "undefined_environment",
+    );
+    expect(latexErrorClass([error("Package inputenc Error: Unicode character é")])).toBe(
+      "unicode_character",
+    );
+    expect(latexErrorClass([error("Package natbib Error: something private")])).toBe(
+      "package_error",
+    );
+  });
+
+  it("says the cause, not the stop that follows it", () => {
+    expect(
+      latexErrorClass([
+        error("Emergency stop."),
+        error("==> Fatal error occurred, no output PDF file produced!"),
+        error("Runaway argument?"),
+      ]),
+    ).toBe("runaway_argument");
+    expect(latexErrorClass([error("Emergency stop.")])).toBe("emergency_stop");
+    expect(latexErrorClass([error("Something TeX never says")])).toBe("other");
+    expect(latexErrorClass([{ ...error("Overfull \\hbox"), severity: "warning" }])).toBe("none");
   });
 });

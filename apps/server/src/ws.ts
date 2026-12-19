@@ -4991,7 +4991,7 @@ export const layerWsRpc = (
           [WS_METHODS.threadHandoffOptions]: ({ threadId, conversationOnly }) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
               Effect.andThen(threadHandoff.options(threadId, { conversationOnly })),
-              Effect.map((options) => ({ options, conversationOnly: conversationOnly === true })),
+              Effect.map((result) => ({ ...result, conversationOnly: conversationOnly === true })),
             ),
           // SCIENT-FORK:END
           [WS_METHODS.threadHandoffStart]: (input) =>

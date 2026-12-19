@@ -35,7 +35,7 @@ import {
 } from "../../assets/assetUrls";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
-import { DRIVE_COLON } from "../../markdown-clipboard";
+import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
 import { useRightPanelStore } from "../../rightPanelStore";
 // SCIENT-FORK:START — rooted file resources retain literal path identity.
 import { isAbsolutePath } from "@t3tools/shared/path";

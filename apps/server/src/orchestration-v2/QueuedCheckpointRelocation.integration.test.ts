@@ -32,6 +32,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 
 // Pause native execution to relocate before delivery; exercise the exact persisted
 // scope through the production Git baseline, capture, diff, and restore services.
@@ -48,6 +49,7 @@ const policyLayer = RuntimePolicy.layerFromProjectStore.pipe(
     }),
   ),
   Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+  Layer.provide(AgentSourceControlEnvironment.layerNone),
   Layer.provide(
     Layer.mergeAll(
       projectsLayer,

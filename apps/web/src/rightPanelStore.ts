@@ -309,6 +309,9 @@ interface RightPanelStoreState {
     tabModeOrOptions?: FileTabMode | OpenFileOptions,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
+  /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
+  settleFileReveal: (ref: ScopedThreadRef, relativePath: string, revealRequestId: number) => void;
+  // SCIENT-FORK:START — Scient's LaTeX and HTML presentation requests.
   consumeLatexPresentationRequest: (
     ref: ScopedThreadRef,
     relativePath: string,
@@ -319,6 +322,7 @@ interface RightPanelStoreState {
     relativePath: string,
     requestId: number,
   ) => void;
+  // SCIENT-FORK:END
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -1614,6 +1618,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ...current,
             surfaces: current.surfaces.map((surface) =>
               surface.id === existing.id ? kept : surface,
+            ),
+          }));
+        }),
+      settleFileReveal: (ref, requestedPath, revealRequestId) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(rightPanelHostRef(ref));
+          const surfaceId = `file:${normalizeWorkspaceFilePath(requestedPath)}` as const;
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface): surface is FileSurface =>
+              surface.id === surfaceId && surface.kind === "file",
+          );
+          if (
+            !existing ||
+            existing.revealLine === null ||
+            existing.revealRequestId !== revealRequestId
+          ) {
+            return state;
+          }
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === existing.id ? { ...existing, revealLine: null } : surface,
             ),
           }));
         }),

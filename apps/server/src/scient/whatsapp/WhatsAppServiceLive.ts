@@ -223,7 +223,8 @@ const make = Effect.gen(function* () {
   const linkedAccount = yield* Ref.make("");
   /** When the running connection last came up; undefined while it is down. */
   const connectedAt = yield* Ref.make<number | undefined>(undefined);
-  const outageReported = yield* Ref.make(false);
+  /** When the connection outage reported as `connection_failed` began; undefined while up. */
+  const outageSince = yield* Ref.make<number | undefined>(undefined);
   /** Talk's sent ids, read from `talkSentPath` on first use. */
   const talkSent = yield* Ref.make<ReadonlyArray<string> | undefined>(undefined);
 
@@ -312,6 +313,8 @@ const make = Effect.gen(function* () {
     if (deleted) {
       yield* clearUnlinkPending;
       yield* forgetTalkSent;
+      // An unlinked connection's outage ends unreported; a later link starts afresh.
+      yield* Ref.set(outageSince, undefined);
       return true;
     }
     yield* markUnlinkPending.pipe(Effect.ignore);
@@ -386,6 +389,7 @@ const make = Effect.gen(function* () {
   const forgetPairing = Effect.gen(function* () {
     if (!(yield* storeExists)) {
       yield* clearUnlinkPending;
+      yield* Ref.set(outageSince, undefined);
       return { loggedOut: true, deleted: true };
     }
     // Remembered first, so a restart in the middle does not resume the pairing.
@@ -399,27 +403,35 @@ const make = Effect.gen(function* () {
 
   // ── Connection ────────────────────────────────────────────────────────────
 
-  /** One `sync --follow` run, until it exits or stays disconnected too long: what ended it. */
-  const syncOnce = Effect.gen(function* () {
+  /**
+   * One `sync --follow` run, until it exits or stays disconnected too long: what ended it.
+   * `link.disconnectedSince` (since when the run has had no connection; a ban can leave it
+   * waiting, never exiting) outlives a run that fails, so its outage is still timed from it.
+   */
+  const syncOnce = Effect.fn("WhatsApp.syncOnce")(function* (link: {
+    disconnectedSince: number | undefined;
+  }) {
     let removed = false;
     let restrictedUntil: number | undefined;
     let restricted = false;
-    /** Since when the run has had no connection; a ban can leave it waiting, never exiting. */
-    let disconnectedSince: number | undefined = yield* Clock.currentTimeMillis;
     const onEvent = Effect.fn("WhatsApp.syncEvent")(function* (event: WacliEvent) {
       const now = event.ts ?? (yield* Clock.currentTimeMillis);
       switch (event.event) {
-        case "connected":
-          yield* Ref.set(outageReported, false);
-          disconnectedSince = undefined;
+        case "connected": {
+          // The end of a reported outage, and how long it lasted.
+          const since = yield* Ref.getAndSet(outageSince, undefined);
+          if (since !== undefined)
+            yield* usage("reconnected", undefined, undefined, Math.max(0, now - since));
+          link.disconnectedSince = undefined;
           yield* Ref.set(connectedAt, now);
           yield* setConnection("connected", now);
           return;
+        }
         case "reconnecting":
         case "disconnected":
         case "stream_replaced":
         case "stale":
-          disconnectedSince ??= yield* Clock.currentTimeMillis;
+          link.disconnectedSince ??= yield* Clock.currentTimeMillis;
           yield* Ref.set(connectedAt, undefined);
           yield* setConnection("connecting");
           return;
@@ -447,14 +459,17 @@ const make = Effect.gen(function* () {
       while (true) {
         yield* Effect.sleep(Duration.minutes(1));
         const now = yield* Clock.currentTimeMillis;
-        if (disconnectedSince !== undefined && now - disconnectedSince >= STALL_MS) return;
+        if (link.disconnectedSince !== undefined && now - link.disconnectedSince >= STALL_MS)
+          return;
       }
     });
     const exitCode = yield* Effect.raceFirst(
       runWacliWithEvents({ ...(yield* command(SYNC_ARGS, "sync")), onEvent }),
       stalled.pipe(Effect.as(undefined)),
     ).pipe(Effect.ensuring(Ref.set(connectedAt, undefined)));
-    return { exitCode, removed, restricted, restrictedUntil };
+    // A run that ends while connected went down when it ended, not when it started.
+    const downSince = link.disconnectedSince ?? (yield* Clock.currentTimeMillis);
+    return { exitCode, removed, restricted, restrictedUntil, downSince };
   });
 
   /** Show the restriction and wait it out; nothing connects before it ends. */
@@ -483,7 +498,8 @@ const make = Effect.gen(function* () {
     let backoff = BACKOFF_FIRST_MS;
     while (true) {
       const startedAt = yield* Clock.currentTimeMillis;
-      const result = yield* syncOnce.pipe(
+      const link: { disconnectedSince: number | undefined } = { disconnectedSince: startedAt };
+      const result = yield* syncOnce(link).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("whatsapp: connection could not run", { cause }).pipe(
             Effect.as(undefined),
@@ -503,6 +519,8 @@ const make = Effect.gen(function* () {
           removed = true;
         }
       }
+      // Phone removal and restrictions end an outage with their own state, not a reconnect.
+      if (removed || restricted) yield* Ref.set(outageSince, undefined);
       if (removed) {
         yield* clearRestriction;
         yield* setState({ _tag: "RemovedByPhone" });
@@ -519,7 +537,11 @@ const make = Effect.gen(function* () {
       }
       // Reconnect retries belong to one outage until a connection succeeds.
       // Phone removal and account restrictions have their own state above.
-      if (!(yield* Ref.getAndSet(outageReported, true))) yield* usage("connection_failed");
+      if ((yield* Ref.get(outageSince)) === undefined) {
+        // A run that failed while connected went down when it failed.
+        yield* Ref.set(outageSince, result?.downSince ?? link.disconnectedSince ?? now);
+        yield* usage("connection_failed");
+      }
       yield* setConnection("connecting");
       backoff = now - startedAt >= HEALTHY_RUN_MS ? BACKOFF_FIRST_MS : backoff;
       yield* Effect.logInfo("whatsapp: connection stopped; restarting", {

@@ -158,10 +158,12 @@ describe("Scient's one desktop installer", () => {
         calls.push("download");
         return downloadedState.downloadedVersion;
       },
+      providerMachineIds: [EnvironmentId.make("remote")],
       updateProviders: async () => {
         calls.push("providers");
       },
-      updateServers: async () => {
+      servers: [{ environmentId: EnvironmentId.make("remote") }],
+      updateServer: async () => {
         calls.push("servers");
       },
     });
@@ -175,7 +177,7 @@ describe("Scient's one desktop installer", () => {
     expect(explicitRestart).toBe(bulkInstall);
     finishInstall();
     expect(await Promise.all([bulkInstall, explicitRestart])).toEqual([true, true]);
-    expect(calls).toEqual(["download", "providers", "servers", "install"]);
+    expect(calls).toEqual(["providers", "download", "servers", "install"]);
     expect(reported).toEqual([]);
   });
 

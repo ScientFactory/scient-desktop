@@ -157,7 +157,7 @@ import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
-import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
+import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 // SCIENT-FORK:START — file links use the canonical workspace-file lookup key.
 import {
   markdownLinkLookupKey,
@@ -1367,9 +1367,9 @@ function useChatMarkdownState(
   } = useChatFileLinkOpening({
     threadRef,
     cwd,
-    // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
-    // checkout of its repository, which can be another folder.
-    readPanelRoot: () => (threadRef ? threadPanelRoot(threadRef) : undefined),
+    // The panel reads relative paths from its host thread's folder. A pull request body's `cwd` is
+    // the checkout of its repository, and a side chat's can be its own folder.
+    readPanelRoot: () => (threadRef ? threadPanelRoot(rightPanelHostRef(threadRef)) : undefined),
     environmentId,
     changedFiles,
     resolveEnvironmentFileLink,

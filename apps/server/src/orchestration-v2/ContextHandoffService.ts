@@ -191,6 +191,10 @@ export function visibleConversationItems<Item extends ContextHandoffItem>(
   // SCIENT-FORK:END
 }
 
+type ForkHistoryStore = Pick<
+  ProjectionStoreV2Shape,
+  "getThreadRecords" | "getForkSourceRunIds" | "getHandoffItems"
+>;
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
 // SCIENT-FORK:START — imported rows and a fork's copied frozen rows belong to no run.
@@ -264,10 +268,7 @@ const forkInheritedThroughRuns = Effect.fn(
     );
 });
 
-type HistoryStore = Pick<
-  ProjectionStoreV2Shape,
-  "getThreadRecords" | "getForkHistoryItems" | "getForkSourceRunIds"
->;
+type HistoryStore = ForkHistoryStore & Pick<ProjectionStoreV2Shape, "getForkHistoryItems">;
 type ReferenceStore = HistoryStore & Pick<ProjectionStoreV2Shape, "getContextHistoryCandidates">;
 
 // SCIENT-FORK:END
@@ -281,9 +282,10 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     fork: OrchestrationV2AppThread,
   ) {
     const throughRuns = yield* forkInheritedThroughRuns(projectionStore, source, throughRun, fork);
-    const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
-      turnItemRunIds: forkHistoryRunIds(source, throughRuns),
-    });
+    const turnItems = yield* projectionStore.getHandoffItems(
+      source.thread.id,
+      forkHistoryRunIds(source, throughRuns),
+    );
     const bounded = turnItemsSinceContextBoundary({ runs: throughRuns, turnItems });
     const items = visibleConversationItems(
       { runs: throughRuns, attempts: source.attempts },

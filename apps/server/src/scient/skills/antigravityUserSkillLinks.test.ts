@@ -44,7 +44,8 @@ const setup = Effect.gen(function* () {
     cliTarget: path.join(userHome, ".gemini", "antigravity-cli", "skills"),
     configLink: path.join(profileDirectory, "config", "skills"),
     cliLink: path.join(profileDirectory, "antigravity-cli", "skills"),
-    prepare: prepareAntigravityProfile({ profileDirectory, userHome }),
+    // The paired managed harness keeps skill links; the agy CLI reads the generated skills.json.
+    prepare: prepareAntigravityProfile({ profileDirectory, userHome, nativePlugins: false }),
   };
 });
 
@@ -108,7 +109,7 @@ it.layer(NodeServices.layer)("Antigravity user skill links", (it) => {
       yield* t.fs.makeDirectory(t.configTarget, { recursive: true });
 
       yield* t.prepare;
-      // The stale link is replaced by upstream's linker; what it pointed at stays.
+      // A custom link stays; what it pointed at stays too.
       expect((yield* t.fs.stat(elsewhere)).type).toBe("Directory");
       expect(yield* isLink(t.configLink)).toBe(true);
     }),

@@ -1,7 +1,9 @@
 export {
+  ANALYTICS_TEXT_INPUT_LIMIT,
   BROWSER_ERROR_CODES,
   credentialAgeBucket,
   modelKey,
+  normalizeInheritedEvent,
   type CommandCategory,
   type FailureCategory,
   type FailureOwner,

@@ -36,6 +36,7 @@ import * as ImporterLive from "./ConversationImporterLive.ts";
 import type { PortableConversationImportPlan } from "./conversationImportPlan.ts";
 import { OTHER_PROJECT_ID, PROJECT_ID, PROVIDER_ID } from "./conversationImport.test-fixtures.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../../sourceControl/AgentSourceControlEnvironment.ts";
 
 export interface NativeImportTestControls {
   readonly persistence?: "memory" | "file";
@@ -189,6 +190,7 @@ export function nativeImportRuntimeTestLayer(
       }),
     ),
     Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+    Layer.provide(AgentSourceControlEnvironment.layerNone),
     Layer.provide(ProjectStore.layer.pipe(Layer.provide(database))),
     Layer.provide(Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined })),
     Layer.orDie,

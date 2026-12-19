@@ -136,7 +136,7 @@ describe("retryFailedUpdateRunServers after a relaunch", () => {
     );
     setUpdateEverythingRun(() => ({
       localVersion: null,
-      phase: "servers",
+      phase: "updating",
       restartAt: null,
       machines: [
         {

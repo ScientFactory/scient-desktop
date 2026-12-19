@@ -91,11 +91,15 @@ import {
   refusedDelegateTarget,
   scientMcpAnalyticsInput,
   scientToolOutcome,
+  skillToolFacts,
   ToolFailureNote,
   type ToolFailureFacts,
   unresultedToolFailure,
 } from "../telemetry/ScientMcpAnalytics.ts";
 import { SCIENT_ACTION_TOOLS } from "../telemetry/ScientFeatureUsage.ts";
+import { toolAnswer } from "../telemetry/ToolAnswers.ts";
+import { ScientAnalyticsAvailability } from "../telemetry/ScientAnalytics.ts";
+import { toolCallOutcome, ToolCalls } from "../telemetry/ToolTurnAnalytics.ts";
 // SCIENT-FORK:END
 import {
   type AgentThread,
@@ -1542,6 +1546,10 @@ const withToolAnalytics =
     const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
     // SCIENT-FORK: browser calls are counted per turn instead of recorded one by one.
     const browserCalls = yield* BrowserToolCalls;
+    // SCIENT-FORK: so are other tools' calls, so a success rate has a denominator. A host that
+    // collects nothing keeps no per-turn counts: nothing would ever take them.
+    const toolCalls = yield* ToolCalls;
+    const collecting = yield* ScientAnalyticsAvailability;
     const failures = yield* ToolFailures.ToolFailures;
     const shellOf = (threadId: string) =>
       Option.isNone(threads)
@@ -1617,8 +1625,18 @@ const withToolAnalytics =
           }
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
-          // SCIENT-FORK:START — Scient's tools that do work count every call
-          if (!handoff && outcome.outcome === "ok" && !SCIENT_ACTION_TOOLS.has(tool)) return;
+          // SCIENT-FORK:START — Scient's tools that do work, or wait on a person, count every call
+          const answer =
+            outcome.outcome === "ok"
+              ? toolAnswer(tool, args, result?.structuredContent)
+              : undefined;
+          if (
+            !handoff &&
+            outcome.outcome === "ok" &&
+            !SCIENT_ACTION_TOOLS.has(tool) &&
+            answer === undefined
+          )
+            return;
           // SCIENT-FORK:END
           const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
           // Only handoff tools pay for thread lookups; the rest report the
@@ -1650,7 +1668,8 @@ const withToolAnalytics =
                   ),
                 }),
             targets: targets.filter((thread) => thread !== null),
-            outcome,
+            // SCIENT-FORK: what the person answered, for tools that wait on one.
+            outcome: answer === undefined ? outcome : { ...outcome, ...answer },
             ...(handoff
               ? {
                   settings: {
@@ -1663,7 +1682,11 @@ const withToolAnalytics =
               : {}),
             durationMs,
           })) {
-            yield* analytics.value.record("mcp.tool.invoked", properties);
+            // SCIENT-FORK: a skill tool names the skill it loaded or saved.
+            yield* analytics.value.record("mcp.tool.invoked", {
+              ...properties,
+              ...skillToolFacts(tool, args, result?.structuredContent),
+            });
           }
         },
         (effect, _tool, _args, _result, _durationMs, _failure) => effect.pipe(Effect.ignoreCause),
@@ -1677,6 +1700,12 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
+              // SCIENT-FORK:START — the calling thread's run generation as the call starts.
+              const callingThread = Option.getOrUndefined(
+                yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+              )?.thread?.threadId;
+              const startedIn = callingThread === undefined ? 0 : toolCalls.stamp(callingThread);
+              // SCIENT-FORK:END
               // SCIENT-FORK: the handler notes its typed failure here.
               const failure: ToolFailureFacts = {};
               const declared: { code?: string } = {};
@@ -1704,16 +1733,35 @@ const withToolAnalytics =
                     const invocation = Option.getOrUndefined(
                       yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
                     )?.thread;
-                    // SCIENT-FORK: each browser call's tool, time, outcome and site, per turn.
-                    if (isBrowserTool(tool) && invocation !== undefined)
-                      recordBrowserCall(browserCalls, invocation.threadId, {
-                        tool,
-                        args: payload,
-                        result: analyticsResult,
-                        failure,
-                        startedAt,
-                        endedAt,
-                      });
+                    // SCIENT-FORK:START — each call's outcome and time, counted per turn: the
+                    // browser's with its site, every other tool's for its success rate.
+                    // A call whose run ended or was replaced while it ran counts in no run.
+                    if (
+                      collecting.available &&
+                      invocation !== undefined &&
+                      toolCalls.current(invocation.threadId, startedIn)
+                    ) {
+                      if (isBrowserTool(tool))
+                        recordBrowserCall(browserCalls, invocation.threadId, {
+                          tool,
+                          args: payload,
+                          result: analyticsResult,
+                          failure,
+                          startedAt,
+                          endedAt,
+                        });
+                      else
+                        toolCalls.record(
+                          invocation.threadId,
+                          {
+                            tool,
+                            outcome: toolCallOutcome(scientToolOutcome(analyticsResult, failure)),
+                            durationMs: endedAt - startedAt,
+                          },
+                          startedIn,
+                        );
+                    }
+                    // SCIENT-FORK:END
                     yield* record(
                       options.tool.name,
                       payload,

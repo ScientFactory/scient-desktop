@@ -3,6 +3,7 @@
  * requests and routes, and agents through tools. Never a read, refresh or subscription; only the
  * feature name and closed variants, never a path, id or text.
  */
+import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
 import { WS_METHODS } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -50,7 +51,8 @@ const connectorTarget = (payload: Payload) => {
   const type = literal(target, "type");
   return {
     connectorSource: type,
-    connector: type === "registry" ? text(target, "name")?.slice(0, 128) : undefined,
+    connector:
+      type === "registry" ? text(target, "name")?.slice(0, ANALYTICS_TEXT_INPUT_LIMIT) : undefined,
     connectorHost: type === "local-bundle" ? undefined : extensionHost(text(target, "url")),
   };
 };
@@ -65,12 +67,45 @@ const providerPluginTarget = (payload: Payload) => {
   return {
     providerInstance: literal(payload, "instanceId"),
     ...pluginFacts(text(action, "pluginId") ?? text(action, "entryId")),
-    ...(server === undefined ? {} : { mcpServer: server.slice(0, 128) }),
+    ...(server === undefined ? {} : { mcpServer: server.slice(0, ANALYTICS_TEXT_INPUT_LIMIT) }),
   };
 };
 
+/** A podcast request: making or publishing an episode, or stopping it. Status and upload chunks are not. */
+const podcastJob = (payload: Payload): FeatureUsage | undefined => {
+  const narrator =
+    typeof payload.narrator === "object" && payload.narrator !== null
+      ? literal(payload.narrator as Payload, "provider")
+      : undefined;
+  switch (payload.action) {
+    case "start":
+      return use("podcast.generate", narrator ?? "staged");
+    case "publish-local":
+    case "publish-upload":
+      return use("podcast.publish", "desktop");
+    case "cancel":
+      return use("podcast.cancel");
+    default:
+      return undefined;
+  }
+};
+
+/** A change to the words transcription should know. Listing them is a read. */
+const transcriptionWords = (payload: Payload): FeatureUsage | undefined => {
+  switch (payload.action) {
+    case "words-add":
+      return use("transcription.words", "add");
+    case "words-remove":
+      return use("transcription.words", "remove");
+    case "words-accept":
+      return use("transcription.words", "accept");
+    default:
+      return undefined;
+  }
+};
+
 /** WebSocket requests that start a Scient feature. */
-const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsage>> = {
+const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsage | undefined>> = {
   // Compute and data
   [WS_METHODS.computeStartSession]: (payload) =>
     use("compute.session.start", literal(payload, "languageId")),
@@ -134,6 +169,9 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
   [WS_METHODS.serverTestCustomModel]: () => use("custom_model.test"),
   [WS_METHODS.documentsPrepareMarkdownPdf]: () => use("pdf.export", "markdown"),
   [WS_METHODS.documentsPrepareConversationPdf]: () => use("pdf.export", "conversation"),
+  // Podcasts and transcription
+  [WS_METHODS.projectsPodcastJob]: podcastJob,
+  [WS_METHODS.voiceManageWords]: transcriptionWords,
 };
 
 /** The Scient feature a WebSocket request uses, or undefined when it is not one. */
@@ -270,6 +308,12 @@ export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "scient_account_sign_in",
   "scient_account_fill",
   "scient_account_request",
+  "scient_podcast_create",
+  "scient_podcast_edit",
+  "scient_podcast_start",
+  "scient_podcast_cancel",
+  "scient_transcription_start",
+  "scient_transcription_cancel",
   "scient_project_create",
   "scient_project_clone",
   "scient_skill_load",
