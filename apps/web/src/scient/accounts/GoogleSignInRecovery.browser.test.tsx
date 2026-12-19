@@ -7,9 +7,12 @@ import { page } from "vite-plus/test/browser";
 import { render, stubGlobal } from "../../../test/render";
 import { GoogleSignInBlockedNotice } from "./GoogleSignInRecovery";
 
+const recorded = vi.hoisted((): Array<readonly [string, unknown]> => []);
 vi.mock("../analytics/accountBrowserAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../analytics/accountBrowserAnalytics")>()),
   beginAccountBrowserObservation: () => ({ context: undefined, record: () => undefined }),
+  recordCredentialRepair: (_environment: unknown, prompt: { site?: string }, action: string) =>
+    recorded.push([action, prompt]),
 }));
 vi.mock("./importedSessions", () => ({ recordImportedSessions: async () => undefined }));
 
@@ -73,4 +76,33 @@ it("offers Incognito only the person's own browser, since its sign-ins aren't ke
   await expect
     .element(page.getByRole("button", { name: "Sign in in a Chrome window" }))
     .not.toBeInTheDocument();
+});
+
+it("records the person's answer to Google's refusal", async () => {
+  using f = setup();
+  recorded.length = 0;
+  const dismissed = vi.fn();
+  await using _screen = await render(
+    <GoogleSignInBlockedNotice
+      environmentId={environmentId}
+      profile={work}
+      restartUrl="https://www.overleaf.com/"
+      onOpenExternal={f.openExternal}
+      onSignedIn={() => undefined}
+      onDismiss={dismissed}
+    />,
+  );
+  await page.getByRole("button", { name: "Open in my browser" }).click();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  expect(dismissed).toHaveBeenCalled();
+  const prompt = {
+    surface: "browser",
+    credentialKind: "website",
+    site: "https://www.overleaf.com/",
+  };
+  // `credentialRepairEvent` sends only the site's host.
+  expect(recorded).toEqual([
+    ["opened", prompt],
+    ["dismissed", prompt],
+  ]);
 });

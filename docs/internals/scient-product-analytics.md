@@ -343,6 +343,13 @@ to fixed sections; nested project/provider identifiers and search text never
 leave the client. Global Settings/Usage observations belong to the primary
 environment; panel observations belong to the panel's environment.
 
+`sidebar.entry.opened` is the one click event: a press on a sidebar destination, by a stable key
+(`home`, `library`, `podcasts`, `sessions`, `scheduled_tasks`, `extensions`, `accounts`,
+`code_review`, `cloud`, `settings`, `usage`, `feedback`, `import`), with `sidebar` `expanded` or
+`collapsed`. Labels never leave, so renaming or translating one keeps its key. Several entries
+land on settings pages, so `settings.viewed` alone could not say whether the rail or the Settings
+list led there; actions such as Import and Send feedback had no signal at all.
+
 The view observer reads current visibility after coalesced consent discovery;
 leaving before discovery does not replay the abandoned view. At most 16 view
 observers are retained per connection. These events carry the existing ephemeral
@@ -429,6 +436,14 @@ A failed sign-in (`action: sign-in`) carries `failureReason`, set where the fail
 provider's own account check is authoritative (Claude) finishes as soon as a fresh check, every
 15 seconds while it waits, finds the account connected, even when the provider's process has not
 ended; builds up to 0.6.30 reported such a sign-in as failed after 10 minutes.
+A failed Antigravity sign-in also sends `provider.sign_in.diagnostic`: `failedStep`
+(`stop_sessions`, `code_login`, `runtime_start`, `initialize`, `start`, `verify`), the same
+`failureReason`, `failureType` (`setup_error`, `spawn`, `process_exited`, `input_stream_ended`,
+`protocol_parse`, `transport`, `request`), `beforeSignInPage`, and when known the process
+`exitCode`, an allowlisted `systemErrorCode` (`ENOENT`, `EACCES` …), `setupOperation`, the ACP
+`acpMethod` and JSON-RPC `acpCode`, and `runtimeSource` (`path`, `managed`, `override`) with
+`runtimeVersionKnown`. Before this, every Antigravity failure before its sign-in page was
+`provider_failed`; one that exited or never started is now `provider_exited` or `start_failed`.
 No URL, host, path or error text is sent. Builds up to 0.6.29 sent `compressed` instead of
 `downloadVariant`, and `failureClass: unknown` on the other lifecycle events.
 `provider.runtime.first_pick` is sent once per installation when the user first
@@ -718,15 +733,54 @@ upstream adds later, are sent as recorded.
 features the way T3's `FeatureUsage` records T3's:
 
 - **People:** Scient WebSocket requests (Compute, data tables, Run File, Accounts and papers,
-  extensions, skills, custom models, PDF export) join T3's `feature.used` table, credited to the
+  extensions, skills, custom models, PDF export, podcasts, transcription words) join T3's
+  `feature.used` table, credited to the
   connecting surface. Scient's HTTP actions (Overleaf, Sources, LaTeX SyncTeX and toolchain,
   images, thread queue, conversation import/export, Word export) record `feature.used` with
   `outcome` (`ok` or `error`) and `durationMs` through one router middleware keyed on the path.
 - **Agents:** Scient's working tools (`SCIENT_ACTION_TOOLS`: compute, notebooks, LaTeX, PDF,
-  export, Overleaf, papers, sources, accounts, projects, skills) record `mcp.tool.invoked` on
+  export, Overleaf, papers, sources, accounts, podcasts, transcription, projects, skills) record
+  `mcp.tool.invoked` on
   success too. Read, list and status tools stay failure-only, as in T3, except
   explicit WhatsApp reads, which count successful calls to measure adoption. Background
   WhatsApp sync and successful status polls are excluded.
+- **Every tool's success rate:** agents call read and status tools in loops, so instead of an
+  event per call, [`ToolTurnAnalytics.ts`](../../apps/server/src/telemetry/ToolTurnAnalytics.ts)
+  counts every call of Scient's MCP server except the browser's (`preview_*`, which has
+  `browser.turn.summary`) per calling thread in memory, and the turn's terminal observation sends
+  one `mcp.turn.summary`: `calls`, `failures`, `cancelled` (a call with no result because it was
+  stopped), `recoveredFailures` (a failure a later call of the same tool got past),
+  `endedOnFailure`, `toolCount`, `msBuckets` (all calls under 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s
+  and slower) and, for the 32 most called tools, `tools` with `toolCalls`, `toolFailures`,
+  `toolCancelled`, `toolMs` (total) and `toolMaxMs` item by item; the rest are summed in
+  `otherToolCalls`, `otherToolFailures` and `otherToolCancelled`. A tool's success rate is
+  (`toolCalls` − `toolFailures` − `toolCancelled`) / `toolCalls`; its failures' codes stay on
+  the failed calls' `mcp.tool.invoked`. A call that asks for input and is retried counts once,
+  calls from outside clients (no calling thread) are not counted, and a turn that ends after a
+  server restart loses the calls before it. Tool names are Scient's own registered tools. Each
+  thread keeps running totals, never a list of calls, so a long turn costs no more memory than a
+  short one, and only a host that collects analytics keeps them. An MCP call names its thread
+  but not its run, so each call reads its thread's run generation when it starts: the generation
+  moves when a working run ends or another replaces it, not when a run starts after an idle spell.
+  A call counts, browser calls too, only if its generation still holds when it returns, for the run
+  then working; only that run's end takes it. A call that starts before the observer sees its run
+  begin counts in that run; cancelling a message queued behind a working run leaves that run's
+  calls in place; and a call that returns after its run ended, even once the next run has started,
+  counts in neither.
+- **What a person answered:** tools that show a person a card or a sign-in succeed whatever they
+  did, so `outcome: ok` alone cannot tell a saved key from a declined card.
+  [`ToolAnswers.ts`](../../apps/server/src/telemetry/ToolAnswers.ts) adds `answer` from the
+  result's closed status: `scient_account_add` and `request_secret` (`saved`, `declined`,
+  `cancelled`, `timed_out`, and for Accounts `exists`, `signed-in`, `turned_off`, `linked`,
+  `choose`, `unavailable`) and `scient_account_sign_in` (`signed-in`, `needs-user`,
+  `password-rejected`, `code-rejected`, `limited`, `failed`). `cardShown` says whether the person
+  saw a card (an agent passing a value it already had, or an account Accounts already holds, shows
+  none) and `accountKind` (`api_key`, `website`, `university`) which kind of account was asked
+  for. `request_secret` successes are now recorded for this. Other prompts a person answers
+  already carry their answer: Needs-you entries (`credential.needs_you` `outcome`), connector
+  sign-ins (`extension.sign_in.finished`), agent sign-ins (`provider.lifecycle.*` with
+  `action: sign-in`), approvals and questions (`provider.request.responded` `decision`) and
+  sign-in windows (`accounts.browser_window`).
 - **Compute language:** `compute-run` operations from interactive Compute carry `language`.
 
 - **Messages people send:** `client.turn.requested` carries the message's length (`messageChars`,
@@ -744,24 +798,71 @@ route or tool name no longer exists.
 ### Extensions
 
 [`ExtensionAnalytics.ts`](../../apps/server/src/telemetry/ExtensionAnalytics.ts) says which
-extensions people have, sign in to and use. An extension is named by its public identity: a
-registry or plugin name, its display name, and a hosted service's host, never its address.
+extensions and skills people have, sign in to and use, by their names, because the names show
+which connectors and skills people need. That includes ones a person built or added themselves:
+a connector's catalog or registry name, or else its hosted service's host or its server's name
+(`connector`), its server and display names (`connectorServer`, `extensionName`), an agent's own
+MCP server (`mcpServer`), a plugin and its marketplace (`plugin`, `marketplace`, from private and
+local marketplaces too), the tools agents call on any connector (`tool`), and each skill's name and
+description (`skillName`, `skillDescription`). Never an address, path, key or account.
 
-- `extension.observed`: each Scient connector when Scient starts (`owner: "scient"`), and each
-  agent's own plugin and MCP server from its provider snapshot (`owner` = the agent), once per run
-  for each state, so a server that becomes signed in reports again.
+A plugin is named by its own id: the `name@marketplace` in the id the agent gives (Claude prefixes
+it, as `claude:user:x@shop:0`), else the id itself with no marketplace. A marketplace's display
+name (Codex reports one) never replaces the id's, and a scoped npm id (`npm:@lab/x`) is never split
+at its scope.
+
+Every name and description is free text someone wrote, so one sanitizer in the contract
+(`guardedText` in `contract.ts`) cleans each one; producers do not clean or cut them, except at its
+4096-character input limit (`ANALYTICS_TEXT_INPUT_LIMIT`), where the sanitizer drops the token such
+a cut may have left unfinished. It strips control characters and, before any cut, replaces an
+email, a link (`scheme://`, `www.`, a host with a path), a file path (also inside backticks, quotes
+or brackets, and a Windows path with spaces) or a run of seven or more digits (a phone number or an
+ID) with `[email]`, `[url]`, `[path]` or `[number]`. It then cuts a name to 80 characters and a
+description to 256 (the wire's longest string) without ever cutting a marker, and drops a value
+with nothing left but markers. A registry-shaped name gets no pass around it. An email-shaped
+plugin id is never split into a plugin and a marketplace. These events are `product` level, so
+turning product analytics off stops them, names included.
+
+Every extension event is otherwise closed: the contract keeps only the fields below, each a closed
+value, count or guarded name, and drops anything else. A plugin's `version` is never sent.
+`pluginSource` is `local`, `remote` or `unknown`, and `scope` is from a closed list. The agent
+instance (`providerInstance`, and `callerProviderInstance` on tool calls) is sent as before.
+
+- `extension.observed`: each Scient connector when Scient starts and then once a day
+  (`owner: "scient"`), and each agent's own plugin and MCP server from its provider snapshot
+  (`owner` = the agent), when Scient starts, at each provider change and once a day from the
+  snapshot already held, each state once a day, so a server that becomes signed in reports again.
+  Each agent's skills come the same way (`extensionKind: "skill"`, with `skillName`,
+  `skillDescription`, `scope` and `enabled`), once a day however many projects list one. Each
+  agent's plugins, MCP servers and skills, and Scient's connectors, have their own daily room of
+  500, so many skills never crowd out plugins or servers. A look sends at most 200 rows; the rest,
+  and any row the analytics queue turns away, wait for the next look, a minute later.
+- `extension.inventory_truncated`: an inventory cut short, once a day per owner and kind, with
+  `owner`, `extensionKind` and how many distinct extensions it left out (`omitted`). It is
+  `critical`, so a queue the inventory filled still takes it.
 - `extension.changed`: every saved connector change, from any path: `added`, `removed`,
   `connected` (signed in), `credential_replaced`, `needs_sign_in`, `needs_key`, `enabled`,
   `disabled`.
 - `extension.sign_in.started` and `extension.sign_in.finished`: each connector sign-in, with
   `outcome` and, when it fails, why (`failureClass`, or `reason`: `denied`, `expired_link`,
   `exchange_failed`, `service_<OAuth error code>`, `service_error`, …).
+- `extension.broke` and `extension.restored`: see Breaks and recoveries.
 - `extension.tool.called`: every tool call an agent makes through Scient's connector proxy, with
-  `tool`, the calling provider instance and what the agent got: `ok`, `denied` (off, not signed
-  in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`, `rejected`, `not_mcp`,
-  `http` with `httpStatus`). An MCP result that reports a tool error still counts as `ok`.
-- Extensions page actions (`extensions.connector.add`, plugin remove and on/off,
-  `providers.plugin.action`) carry the connector or plugin they name.
+  `tool`, `callerProviderInstance` and what the agent got: `ok`,
+  `denied` (off, not signed in) or `error` with `failureClass` (`busy`, `session_gone`, `lost`,
+  `rejected`, `not_mcp`, `http` with `httpStatus`, `unanswered`: MCP headers whose answer never
+  came, a 202 or 204 with no answer, or the error Scient writes for a local program that stopped or
+  restarted before answering). A call is `ok` only once the service's or program's own answer
+  arrives; an MCP result that reports a tool error still counts as `ok`. An unanswered call neither
+  opens nor ends an outage.
+- Extensions page actions carry the connector they add, and `providers.plugin.action` the
+  instance, plugin and MCP server it acts on; removing or switching a Scient plugin names it. These
+  `feature.used` actions (`extensions.*`, `providers.plugin.*`, `providers.store.*`,
+  `providers.skills.*`) are closed like the extension events: feature, surface, variant, outcome,
+  duration, the names and the instance, cleaned.
+- `mcp.tool.invoked` for `scient_skill_load` and `scient_skill_save` names the skill
+  (`skillName`) and its description (`skillDescription`: a load's from its result, a save's from its
+  `SKILL.md`), cleaned the same way.
 
 Calls to an agent's own MCP servers do not pass through Scient, so their use is not counted.
 
@@ -809,8 +910,12 @@ failure streak, whether the turn ended on a failure, total/p50/p95/max call time
 group, `<group>Calls`/`<group>Failures`/`<group>Ms` and `<group>MsBuckets`: call counts under
 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s and slower. `sites` (most frequent first, at most 16) has
 `siteCalls` and `siteFailures` item by item, and `actActions` (the `preview_act` actions, at most 16) has `actActionCalls` and `actActionFailures`, so successes per site and per action are calls
-minus failures. It also lists failed sites, error codes, page load errors and how often a page
-needed another account. With every tool group and the longest host names it stays within the
+minus failures. It also lists failed sites, error codes, the failures' own classes
+(`failureClasses`: `page_not_ready`, `host_overrun`, `control_agent_mismatch` and the other
+`control_<reason>` values, `stale_ref`, `script_exception`, `navigation_network`,
+`accounts_denied` …, from a closed list), page load errors and how often a page needed another
+account. Error codes alone said `timeout` for both a page that was not ready and a host that
+overran, and `control_interrupted` for every way control was lost. With every tool group and the longest host names it stays within the
 wire limits of 64 fields and 16 KiB.
 
 From the desktop renderer, `browser.site.viewed`
@@ -824,10 +929,19 @@ status cache still arrives, and time from before consent is never sent. `Analyti
 rejects a stretch whose context is missing or from before a server restart, as it does for voice
 and operation outcomes. Only the desktop app's hosted tabs report it.
 
-Successful tool calls are still not recorded one by one. A failed `preview_*` call's
+Successful tool calls are still not recorded one by one; `mcp.turn.summary` counts other tools' calls. A failed `preview_*` call's
 `mcp.tool.invoked` also carries its `site`, its `preview_act` `action`, a snapshot timeout's
 first `pendingStage`, and failure classes for lost control (`control_<reason>`) and refused
 elements (`stale_ref`, `bad_locator`, `bad_selector`).
+
+### Accounts saves and fills
+
+The server's `feature.used` for `accounts.save` says what was saved: `variant` `create`, `update`
+or `repair` (a phone replacing a rejected key) and `accountKind` (`website`, `university`,
+`api_key`, `database`). `accounts.fill` names the filled row's `accountKind` and `signInState`
+(`working`, `broken`, `signed_out`, `unknown`), read from Accounts as the fill starts, so fills of
+broken sign-ins can be counted. Saves an agent asks for are `mcp.tool.invoked` with `answer` and
+`accountKind`. Builds before this sent neither field.
 
 ### Sign-in and browser-import observations
 
@@ -840,6 +954,10 @@ app's own platform (`getClientPlatform`), not the server's, which can be another
 - `accounts.google_signin.blocked`: Scient's browser stopped a Google sign-in page (`variant`:
   credentials, transit or rejected; `context`: tab, popup or frame), recorded once by the window hosting
   the tab. It is not the person's screen: what Google would have shown is unknown.
+  The notice over it records the person's answer as `credential.repair` with `surface: "browser"`,
+  `credentialKind: "website"` and the site it restarts at (Google's own for Google's sign-in):
+  `opened` (Open in my browser), `reconnect` (the sign-in window, whose outcome is
+  `accounts.browser_window`) or `dismissed`.
 - `accounts.huji_setup` records the choice of guided setup or import (`started`), opening HUJI,
   a handoff, a local image problem or an early close. `closedAt` groups the last observed step.
   A `no_result` may mean a window could not open or an older desktop reported a close.
@@ -934,6 +1052,13 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
   background renewal's `blocked_by_policy` is sent once per signed-out spell. Neither sent
   anything, so `attemptsBucket` does not count them. A code from WhatsApp is `twoFactor:
   "whatsapp"`.
+- A renewal that ends `failed` says where it stopped in `stopReason`: `captcha`, `needs_person`,
+  `managed_device`, `network_limited`, `off_site`, `choose_account` (an account list without the
+  saved one, common on Google), `unconfirmed`, `missing_details`, `password_returned`,
+  `password_sent_once`, `too_many_steps`, `wrong_account`, `cancelled`, `could_not_notify`,
+  `signed_out_here`, `browser_error` or `other`. It is read on the computer from the attempt's
+  fixed messages or the factor it met; the message never leaves. Builds before this sent a bare
+  `failed`.
 - `provider.lifecycle.*` sign-ins say `signInKind`: `reconnect` when this computer saw the
   instance signed in before (this run, or the ledger from an earlier one), else `first`. A failed
   turn's `authFailure` comes from the adapter, or from a code that names the account; a bare HTTP
@@ -942,6 +1067,37 @@ the same rule again (DNS shape, then the public-suffix list), to credential even
 - An agent's Reconnect on Accounts opens its sign-in card in place and records
   `credential.repair` `reconnect` with no `outcome`: whether it worked is that credential's
   `credential.restored`, sent once the provider shows the sign-in working again.
+
+## Breaks and recoveries
+
+Whatever drops and comes back reports both ends the same way: one break event per spell (repeated
+failures of the same spell add nothing), and one recovery event when it works again, with
+`sinceBrokeBucket` (the credential buckets: `under-5m` to `over-90d`) for how long it was broken.
+Spells are kept in memory, except credentials' (their ledger, above): a restart forgets an open
+spell, so its recovery is never reported.
+
+| What                               | Break                                                               | Recovery                                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Sign-ins, keys, connector sign-ins | `credential.broke`                                                  | `credential.restored` (`sinceBrokeBucket`)                                                                      |
+| WhatsApp's background connection   | `feature.used` `whatsapp.connection_failed`                         | `feature.used` `whatsapp.reconnected` (`sinceBrokeBucket`, from when the connection went down)                  |
+| An agent provider's readiness      | `provider.readiness.changed` to `warning` or `error`                | `provider.readiness.changed` to `ready`, with `sinceBrokeBucket` from the first warning or error                |
+| A connector answering agents       | `extension.broke` (`failureClass`: `failed`, `not_mcp`, `http` 5xx) | `extension.restored` (`sinceBrokeBucket`, `failedCallsBucket`) once an answer to a call arrives                 |
+| A LaTeX document building          | `scient.operation.failed` (`latex-build`)                           | the next `scient.operation.completed` of that document: `recovered`, `sinceBrokeBucket`, `failedAttemptsBucket` |
+
+WhatsApp phone removal and restrictions end an outage with their own state, not a reconnect. A
+provider that is disabled or leaves the snapshot drops its spell. A connector's refused key or
+sign-in, or one found missing, is a credential break. Only a request that failed on the network
+(a refused, reset or unresolved connection, a TLS or certificate failure, or a timeout), or an
+answer that is not MCP or is a 5xx, opens a connector break: a request Scient could not build, an
+unrecognized local error, a saved sign-in Scient could not read, a key it could not borrow, a
+sign-in it could not renew right now, Scient's own address policy, a busy connector, an expired
+session or a tool's own 4xx does not. A spell
+ends when the first answer to a call arrives, a tool's own error included, timed by that answer even
+if the stream stays open: headers followed by silence do not end it, and a call still waiting
+changes nothing. Connector outage events name the connector as the other extension events do, with
+its hosted service's host as `site`. A
+LaTeX document is told apart by its local build key, which never leaves the computer; a cancelled
+build neither opens nor ends a spell.
 
 ## Whose failure, and what agents run outside Scient
 
@@ -981,6 +1137,17 @@ preview that gave up while Scient's browser was still downloading (`preview_brow
 unpacking (`preview_browser_unpacking`) is `scient`. A delegation naming a model its provider does
 not list (`delegate_model_not_offered`) or a name matching several (`delegate_model_ambiguous`) is
 `input`; a model that needs a newer provider CLI (`delegate_model_needs_update`) is `environment`.
+A LaTeX build that failed as `compile_error` also carries `texErrorClass`, what TeX stopped on,
+read from TeX's own fixed wording of the build's first error
+([`latexLog.ts`](../../apps/server/src/scient/latex/latexLog.ts) `latexErrorClass`):
+`undefined_control_sequence`, `missing_package`, `missing_file`, `undefined_environment`,
+`mismatched_environment`, `missing_begin_document`, `already_defined`, `option_clash`,
+`preamble_only`, `no_line_to_end`, `float_error`, `unicode_character`, `missing_dollar`,
+`unbalanced_braces`, `misplaced_alignment`, `runaway_argument`, `missing_number`, `double_script`,
+`missing_control_sequence`, `capacity_exceeded`, `font_error`, `write_failed`, `bibliography`,
+`graphics`, `package_error`, `class_error`, `latex_error`, `emergency_stop` (only when nothing
+before the stop was reported), `other` or `none`. The message, command, file and package names
+never leave the computer.
 Older builds keep their earlier owners, so compare owners by `appVersion`.
 Compute runs also carry `actor` (`user` or `agent`), `entry` (`console`, `file`, `selection`,
 `cell`, `run-file`) and `runtimeSource`.
@@ -1373,13 +1540,41 @@ observations stay outside PostHog. Deletion covers these observations as well as
 the event ledger. Permanent daily totals contain no account/installation IDs;
 shared-IP/time download candidates never change canonical identity automatically.
 
+### Transcription
+
+Each transcription job that ends sends `transcription.job.finished`
+([`TranscriptionAnalytics.ts`](../../apps/server/src/telemetry/TranscriptionAnalytics.ts)) with
+its `stage` (`completed`, `failed`, `canceled`, `interrupted`), `engine` (`local`, `openai`,
+`xai`, `openrouter`, `cloud`, `chatgpt`, and `subtitles` or `import` for a recording's own
+subtitles or an imported transcript), a failed job's `failureCode` (its closed `error.code`:
+`tool-unavailable`, `decode-failed`, `recognition-failed`, `provider-key-rejected` …),
+`durationBucket` (wall time), and whether it `resumed`, was started `byAgent` or is a `lesson`,
+with its `subtitleMode`. A start that passed its input checks but failed before its job existed
+(FFmpeg could not be downloaded or would not run, no model, no engine) sends the same event with
+`beforeJob: true`, so every accepted start ends in exactly one event and the share FFmpeg stopped
+counts those too; any failure while FFmpeg is being prepared is `tool-unavailable`. Starts refused
+for their input (a missing or wrong file, a transcript with no usable cues, a refused setting)
+send nothing. Before this, file transcription had no
+signal but agents' tool calls,
+so the share of jobs FFmpeg stopped could not be seen. Since Scient downloads its own FFmpeg
+(#1484), each download sends `feature.used` `media_tools.install` with its `outcome`,
+`durationMs` and, when it fails, the step (`failureClass`: `download`, `verify`, `setup`,
+`timeout`). No file, path, language, word or transcript text is sent.
+
+Podcasts had no signal at all. A person's podcast request now records `feature.used`
+`podcast.generate` (variant: the narrator's provider, or `staged` when publishing audio already
+made), `podcast.publish` (`desktop`, a recording made on this computer) or `podcast.cancel`;
+status checks and upload chunks are not features. Changes to transcription words record
+`transcription.words` (`add`, `remove`, `accept`), never the word. The agent's podcast and
+transcription start and cancel tools count every call.
+
 ### WhatsApp
 
 With product analytics enabled, opening WhatsApp settings records a
 `feature.viewed` event for `whatsapp.setup`. The server records `feature.used`
 with the prefix `whatsapp.` for link_started, linked, link_failed, connection_failed
 (once per connection outage, reset after reconnecting; phone removal and account
-restrictions are excluded), enabled (verified messaging setup), request (a new job
+restrictions are excluded), reconnected (the end of that outage, with `sinceBrokeBucket`), enabled (verified messaging setup), request (a new job
 accepted from a chat, including owner follow-ups), reply, reply_unconfirmed
 (delivery uncertain) and reply_failed (definite send failure or answer retrieval
 exhausted). Chat activity uses direct or group only. Reply duration runs from

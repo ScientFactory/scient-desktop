@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import {
   EventId,
   MessageId,
@@ -19,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { AnalyticsService } from "./AnalyticsService.ts";
 import * as ScientAnalytics from "./ScientAnalytics.ts";
 import {
@@ -27,6 +29,8 @@ import {
   makeV2AnalyticsObservers,
 } from "./AnalyticsEventObserversV2.ts";
 import { BrowserToolCallLedger } from "./ScientMcpAnalytics.ts";
+import { ToolCallLedger } from "./ToolTurnAnalytics.ts";
+import { INVENTORY_INTERVAL_MS } from "./ExtensionAnalytics.ts";
 import { CredentialAnalytics, createCredentialLedger } from "./CredentialAnalytics.ts";
 import { ProviderSignOuts, recordProviderSignOut } from "./ProviderCredentialAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
@@ -784,6 +788,164 @@ describe("native V2 analytics", () => {
       expect(ledger.take(threadId, completedAt + 1)).toMatchObject({ calls: 1, failures: 0 });
     },
   );
+  it("summarizes every Scient tool call of the turn, successes included", () => {
+    const ledger = new ToolCallLedger();
+    const call = (tool: string, outcome: "ok" | "error") =>
+      ledger.record(threadId, { tool, outcome, durationMs: 200 }, ledger.stamp(threadId));
+    call("scient_theme_set", "error");
+    call("scient_theme_set", "ok");
+    call("scient_sources_list", "ok");
+    const mapper = createV2AnalyticsEventMapper(undefined, ledger);
+    mapper.event(runEvent("running"));
+    const output = mapper.event(runEvent("completed"));
+    expect(output.find((entry) => entry.name === "mcp.turn.summary")?.properties).toMatchObject({
+      provider: "codex",
+      turnOutcome: "completed",
+      calls: 3,
+      failures: 1,
+      recoveredFailures: 1,
+      tools: ["scient_theme_set", "scient_sources_list"],
+      toolCalls: [2, 1],
+      toolFailures: [1, 0],
+    });
+    // The next turn starts from nothing.
+    expect(ledger.take(threadId, String(run.id))).toBeUndefined();
+    expect(JSON.stringify(output)).not.toContain("private");
+  });
+  it("leaves the working run's calls when a queued run in its thread is cancelled", () => {
+    const tools = new ToolCallLedger();
+    const browser = new BrowserToolCallLedger();
+    const endedAt = DateTime.toEpochMillis(runEvent("completed").occurredAt);
+    const mapper = createV2AnalyticsEventMapper(browser, tools);
+    mapper.event(runEvent("running"));
+    tools.record(
+      threadId,
+      { tool: "scient_compute_run", outcome: "ok", durationMs: 10 },
+      tools.stamp(threadId),
+    );
+    browser.record(threadId, {
+      at: endedAt - 1,
+      tool: "preview_act",
+      durationMs: 10,
+      failed: false,
+    });
+    // A message queued behind the working run, then cancelled before it ever started.
+    const queued = { ...run, id: RunId.make("private-queued"), status: "queued" as const };
+    mapper.event({
+      ...runEvent("running"),
+      type: "run.created",
+      payload: { ...queued, startedAt: null },
+    });
+    expect(
+      mapper.event({
+        ...runEvent("cancelled"),
+        payload: { ...queued, status: "cancelled", startedAt: null },
+      }),
+    ).toEqual([]);
+    const output = mapper.event(runEvent("completed"));
+    expect(output.find((entry) => entry.name === "mcp.turn.summary")?.properties).toMatchObject({
+      calls: 1,
+      tools: ["scient_compute_run"],
+    });
+    expect(output.find((entry) => entry.name === "browser.turn.summary")?.properties).toMatchObject(
+      { calls: 1 },
+    );
+  });
+  it("counts a call that finished after its run ended in neither that run nor the next", () => {
+    const tools = new ToolCallLedger();
+    const mapper = createV2AnalyticsEventMapper(undefined, tools);
+    mapper.event(runEvent("running"));
+    tools.record(
+      threadId,
+      { tool: "scient_compute_run", outcome: "ok", durationMs: 10 },
+      tools.stamp(threadId),
+    );
+    const late = tools.stamp(threadId);
+    expect(
+      mapper.event(runEvent("cancelled")).find((entry) => entry.name === "mcp.turn.summary")
+        ?.properties,
+    ).toMatchObject({ calls: 1 });
+    // The cancelled run's call returns late, then the next message's run starts in the thread.
+    tools.record(
+      threadId,
+      { tool: "scient_compute_run", outcome: "cancelled", durationMs: 9_000 },
+      late,
+    );
+    const next = { ...run, id: RunId.make("run-next") };
+    mapper.event({ ...runEvent("running"), payload: { ...next, status: "running" } });
+    tools.record(
+      threadId,
+      { tool: "scient_sources_list", outcome: "ok", durationMs: 10 },
+      tools.stamp(threadId),
+    );
+    const output = mapper.event({
+      ...runEvent("completed"),
+      payload: { ...next, status: "completed" },
+    });
+    expect(output.find((entry) => entry.name === "mcp.turn.summary")?.properties).toMatchObject({
+      calls: 1,
+      cancelled: 0,
+      tools: ["scient_sources_list"],
+    });
+  });
+  it("counts a call that started in a cancelled run and returned in the next run in neither", () => {
+    const tools = new ToolCallLedger();
+    const mapper = createV2AnalyticsEventMapper(undefined, tools);
+    mapper.event(runEvent("running"));
+    // A long call starts in the first run, which is cancelled while it runs.
+    const startedIn = tools.stamp(threadId);
+    mapper.event(runEvent("cancelled"));
+    // The next message's run starts, and only then does the first run's call return.
+    const next = { ...run, id: RunId.make("run-next") };
+    mapper.event({ ...runEvent("running"), payload: { ...next, status: "running" } });
+    tools.record(
+      threadId,
+      { tool: "scient_compute_run", outcome: "cancelled", durationMs: 60_000 },
+      startedIn,
+    );
+    tools.record(
+      threadId,
+      { tool: "scient_sources_list", outcome: "ok", durationMs: 10 },
+      tools.stamp(threadId),
+    );
+    const summary = mapper
+      .event({ ...runEvent("completed"), payload: { ...next, status: "completed" } })
+      .find((entry) => entry.name === "mcp.turn.summary");
+    expect(
+      normalizeInheritedEvent("mcp.turn.summary", summary?.properties ?? {}, {
+        appVersion: "1.0.0",
+        buildChannel: "stable",
+      })?.properties,
+    ).toMatchObject({ calls: 1, cancelled: 0, tools: ["scient_sources_list"] });
+  });
+  it("counts a call that started before its run was seen in that run, and never in the next", () => {
+    const tools = new ToolCallLedger();
+    const mapper = createV2AnalyticsEventMapper(undefined, tools);
+    // Two calls start before the observer has seen the run begin.
+    const early = tools.stamp(threadId);
+    const stale = tools.stamp(threadId);
+    mapper.event(runEvent("running"));
+    tools.record(threadId, { tool: "scient_compute_run", outcome: "ok", durationMs: 10 }, early);
+    expect(
+      mapper.event(runEvent("cancelled")).find((entry) => entry.name === "mcp.turn.summary")
+        ?.properties,
+    ).toMatchObject({ calls: 1, tools: ["scient_compute_run"] });
+    // The second returns only once the next run is working: it counts in neither run.
+    const next = { ...run, id: RunId.make("run-next") };
+    mapper.event({ ...runEvent("running"), payload: { ...next, status: "running" } });
+    expect(tools.current(threadId, stale)).toBe(false);
+    tools.record(threadId, { tool: "scient_theme_set", outcome: "ok", durationMs: 60_000 }, stale);
+    tools.record(
+      threadId,
+      { tool: "scient_sources_list", outcome: "ok", durationMs: 10 },
+      tools.stamp(threadId),
+    );
+    expect(
+      mapper
+        .event({ ...runEvent("completed"), payload: { ...next, status: "completed" } })
+        .find((entry) => entry.name === "mcp.turn.summary")?.properties,
+    ).toMatchObject({ calls: 1, tools: ["scient_sources_list"] });
+  });
   it("ignores restored terminals and workspace-preparation failures", () => {
     const mapper = createV2AnalyticsEventMapper();
     expect(mapper.event(runEvent("completed"))).toEqual([]);
@@ -820,6 +982,104 @@ describe("native V2 analytics", () => {
       Effect.provideService(ScientAnalytics.ScientAnalyticsAvailability, fixture.availability),
     );
   });
+  it.effect("looks at an unchanged snapshot's extensions again each day", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = analyticsFixture();
+        const withPlugin: ServerProvider = {
+          ...claudeProvider("authenticated"),
+          plugins: [
+            {
+              id: "notion@claude-plugins-official",
+              name: "notion",
+              marketplace: "claude-plugins-official",
+              source: "remote",
+              enabled: true,
+            },
+          ],
+        } as ServerProvider;
+        yield* launchV2AnalyticsEventObservers.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ScientAnalytics.ScientAnalyticsAvailability, fixture.availability),
+              Layer.succeed(AnalyticsService, fixture.service),
+              Layer.mock(EventSinkV2)({
+                latestSequence: () => Effect.succeed(0),
+                stream: () => Stream.never,
+              }),
+              Layer.mock(ProviderRegistry)({
+                getProviders: Effect.succeed([withPlugin]),
+                streamChanges: Stream.never,
+              }),
+              Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+              Layer.mock(ProjectionStoreV2)({}),
+            ),
+          ),
+        );
+        const inventory = () =>
+          fixture.events.filter((event) => event.name === "extension.observed").length;
+        expect(inventory()).toBe(1);
+        yield* TestClock.adjust(INVENTORY_INTERVAL_MS - 1);
+        expect(inventory()).toBe(1);
+        yield* TestClock.adjust(1);
+        expect(inventory()).toBe(2);
+        yield* TestClock.adjust(INVENTORY_INTERVAL_MS);
+        expect(inventory()).toBe(3);
+      }),
+    ),
+  );
+  it.effect("sends again within a minute the inventory rows the queue turned away", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = analyticsFixture();
+        let full = true;
+        const withPlugin: ServerProvider = {
+          ...claudeProvider("authenticated"),
+          plugins: [
+            {
+              id: "notion@claude-plugins-official",
+              name: "notion",
+              source: "remote",
+              enabled: true,
+            },
+          ],
+        } as ServerProvider;
+        yield* launchV2AnalyticsEventObservers.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ScientAnalytics.ScientAnalyticsAvailability, fixture.availability),
+              Layer.succeed(AnalyticsService, {
+                ...fixture.service,
+                // The queue is full for extension rows until it drains.
+                record: (name, properties) =>
+                  name === "extension.observed" && full
+                    ? Effect.succeed(false)
+                    : fixture.service.record(name, properties),
+              }),
+              Layer.mock(EventSinkV2)({
+                latestSequence: () => Effect.succeed(0),
+                stream: () => Stream.never,
+              }),
+              Layer.mock(ProviderRegistry)({
+                getProviders: Effect.succeed([withPlugin]),
+                streamChanges: Stream.never,
+              }),
+              Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+              Layer.mock(ProjectionStoreV2)({}),
+            ),
+          ),
+        );
+        const inventory = () =>
+          fixture.events.filter((event) => event.name === "extension.observed").length;
+        expect(inventory()).toBe(0);
+        full = false;
+        yield* TestClock.adjust(60_000);
+        expect(inventory()).toBe(1);
+        yield* TestClock.adjust(60_000);
+        expect(inventory()).toBe(1);
+      }),
+    ),
+  );
   it.effect("does not acquire provider or orchestration observers when unavailable", () =>
     launchV2AnalyticsEventObservers.pipe(
       Effect.provide(

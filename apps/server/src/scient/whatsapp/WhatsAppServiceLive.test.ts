@@ -24,8 +24,12 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
+
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
+import { disabledAnalyticsService } from "../../telemetry/ScientAnalytics.ts";
 import { WacliInstall } from "./WacliInstall.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
 import * as WhatsAppServiceLive from "./WhatsAppServiceLive.ts";
@@ -55,7 +59,8 @@ interface FakeWacli {
 
 /**
  * A stand-in wacli. Each subcommand prints `<key>.stderr` and `<key>.stdout` from the scenario
- * directory, stays running while `<key>.hold` exists, and exits with `<key>.exit` (default 0).
+ * directory, stays running while `<key>.hold` exists, and exits with `<key>.exit` (default 0), or
+ * is killed by a signal when `<key>.killed` exists.
  * Every call is logged with the device label it was given.
  */
 function makeFakeWacli(files: Record<string, string>): FakeWacli {
@@ -101,6 +106,8 @@ if [ "$K" = media ]; then
   esac; done
 fi
 while [ -f "$D/$K.hold" ]; do sleep 0.1; done
+# A process killed by a signal has no exit code, so its run fails instead of ending.
+[ -f "$D/$K.killed" ] && kill -9 $$
 exit "$(cat "$D/$K.exit" 2>/dev/null || echo 0)"
 `,
     { mode: 0o755 },
@@ -164,6 +171,8 @@ const withService = <A, E>(
     /** A previous unlink could not delete the store. */
     readonly unlinkPending?: boolean;
     readonly onSpawn?: (command: ChildProcess.Command) => Effect.Effect<unknown>;
+    /** Receives what the service records. */
+    readonly analytics?: (properties: Readonly<Record<string, unknown>>) => Effect.Effect<void>;
   },
   body: (input: {
     readonly fake: FakeWacli;
@@ -213,9 +222,24 @@ const withService = <A, E>(
     if (options.unlinkPending === true) {
       NodeFS.writeFileSync(NodePath.join(stateDir, "whatsapp", "unlink-pending"), "");
     }
-    const serviceLayer = options.onSpawn
+    const spawningLayer = options.onSpawn
       ? WhatsAppServiceLive.layer.pipe(Layer.provide(spawnerReporting(options.onSpawn)))
       : WhatsAppServiceLive.layer;
+    const recorded = options.analytics;
+    const serviceLayer =
+      recorded === undefined
+        ? spawningLayer
+        : spawningLayer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                AnalyticsService,
+                AnalyticsService.of({
+                  ...disabledAnalyticsService,
+                  record: (_event, properties) => Effect.as(recorded(properties ?? {}), true),
+                }),
+              ),
+            ),
+          );
     const layer = serviceLayer.pipe(
       Layer.provide(
         Layer.succeed(WacliInstall, { supported: true, executable: Effect.succeed(fake.script) }),
@@ -396,6 +420,137 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
         }),
     ),
   );
+
+  /** Collects what WhatsApp records as it would leave the machine, and signals each failure. */
+  const sentAnalytics = () => {
+    const sent: Array<Readonly<Record<string, unknown>> | undefined> = [];
+    const failed = Deferred.makeUnsafe<void>();
+    const record = (properties: Readonly<Record<string, unknown>>) =>
+      Effect.sync(() =>
+        sent.push(
+          normalizeInheritedEvent("feature.used", properties, {
+            appVersion: "1.0.0",
+            buildChannel: "stable",
+          })?.properties,
+        ),
+      ).pipe(
+        Effect.andThen(
+          properties.feature === "whatsapp.connection_failed"
+            ? Deferred.succeed(failed, undefined)
+            : Effect.void,
+        ),
+      );
+    return { sent, failed, record };
+  };
+
+  it.effect("reports the end of a connection outage with how long it lasted", () => {
+    const { sent, failed, record } = sentAnalytics();
+    return withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        // The first connection drops out; the next one comes back an hour later.
+        "sync.stderr": event("connected"),
+        "sync.exit": "1",
+        "sync2.stderr": event("connected", {}, 3_700_000),
+        "sync2.hold": "",
+      },
+      { linkedStore: true, analytics: record },
+      () =>
+        Effect.gen(function* () {
+          // The dropped connection is reported once its process ends; then the retry waits out
+          // its backoff, which only the test clock moves.
+          yield* Deferred.await(failed);
+          yield* TestClock.adjust(Duration.seconds(2));
+          yield* statusWhere(
+            (state) =>
+              state._tag === "Linked" &&
+              state.connection === "connected" &&
+              state.lastActivityAt === 3_700_000,
+          );
+          expect(sent).toEqual([
+            expect.objectContaining({ feature: "whatsapp.connection_failed" }),
+            expect.objectContaining({
+              feature: "whatsapp.reconnected",
+              sinceBrokeBucket: "30m-2h",
+            }),
+          ]);
+        }),
+    );
+  });
+
+  it.effect("times an outage from when a healthy connection ended, not when it began", () => {
+    const { sent, failed, record } = sentAnalytics();
+    const twelveHours = 12 * 3_600_000;
+    return withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected", {}, 0),
+        "sync.hold": "",
+        "sync.exit": "1",
+        "sync2.stderr": event("connected", {}, twelveHours + 5_000),
+        "sync2.hold": "",
+      },
+      { linkedStore: true, analytics: record },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          yield* statusWhere(
+            (state) => state._tag === "Linked" && state.connection === "connected",
+          );
+          // Connected for twelve hours, then the process ends without a disconnect event.
+          yield* TestClock.adjust(Duration.millis(twelveHours));
+          fake.release("sync");
+          yield* Deferred.await(failed);
+          yield* TestClock.adjust(Duration.seconds(2));
+          yield* statusWhere(
+            (state) =>
+              state._tag === "Linked" &&
+              state.connection === "connected" &&
+              state.lastActivityAt === twelveHours + 5_000,
+          );
+          expect(sent.at(-1)).toMatchObject({
+            feature: "whatsapp.reconnected",
+            sinceBrokeBucket: "under-5m",
+          });
+        }),
+    );
+  });
+
+  it.effect("times an outage from when a connected run failed, not when it began", () => {
+    const { sent, failed, record } = sentAnalytics();
+    const twelveHours = 12 * 3_600_000;
+    return withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected", {}, 0),
+        "sync.hold": "",
+        "sync.killed": "",
+        "sync2.stderr": event("connected", {}, twelveHours + 5_000),
+        "sync2.hold": "",
+      },
+      { linkedStore: true, analytics: record },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          yield* statusWhere(
+            (state) => state._tag === "Linked" && state.connection === "connected",
+          );
+          // Connected for twelve hours, then the process dies and its run fails.
+          yield* TestClock.adjust(Duration.millis(twelveHours));
+          fake.release("sync");
+          yield* Deferred.await(failed);
+          yield* TestClock.adjust(Duration.seconds(2));
+          yield* statusWhere(
+            (state) =>
+              state._tag === "Linked" &&
+              state.connection === "connected" &&
+              state.lastActivityAt === twelveHours + 5_000,
+          );
+          expect(sent.at(-1)).toMatchObject({
+            feature: "whatsapp.reconnected",
+            sinceBrokeBucket: "under-5m",
+          });
+        }),
+    );
+  });
 
   it.effect("an unlink that couldn't delete the store isn't resumed after a restart", () =>
     withService(

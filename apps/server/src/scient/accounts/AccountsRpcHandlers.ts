@@ -2,6 +2,7 @@ import {
   AccountsError,
   WS_METHODS,
   WsAccountsRpcGroup,
+  type AccountId,
   type AccountLinkKeyInput,
   type AccountSaveInput,
   type ProfileSharedWith,
@@ -59,7 +60,12 @@ import { prepareHuji, reportHujiFailure, type PreparedSignIn } from "./hujiSetup
 import { keepFromPage } from "./twoFactorSetup.ts";
 import { RemoteSessions, type AccountsCallerSession } from "./remoteSessions.ts";
 import type { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
-import { withNeedEnded } from "../../telemetry/AccountCredentialAnalytics.ts";
+import {
+  accountKind,
+  accountSaveFacts,
+  signInHealth,
+  withNeedEnded,
+} from "../../telemetry/AccountCredentialAnalytics.ts";
 import { withCredentialAnalytics } from "../../telemetry/CredentialAnalytics.ts";
 import { observeFeature } from "../extensions/connectors/observedFeature.ts";
 import {
@@ -271,6 +277,21 @@ export const makeAccountsRpcHandlers = ({
       ...(variant === undefined ? {} : { variant }),
       ...(surface === undefined ? {} : { surface }),
     });
+  /**
+   * A filled row's kind and sign-in health, read from the row as held: never a snapshot, which
+   * would make every fill wait on Accounts' lock and checks.
+   */
+  const fillFacts = (accountId: AccountId) =>
+    (analytics === undefined || accounts.summaryOf === undefined
+      ? Effect.undefined
+      : accounts.summaryOf(accountId)
+    ).pipe(
+      Effect.map((row) =>
+        row === undefined
+          ? {}
+          : { accountKind: accountKind(row.details), signInState: signInHealth(row.signIn) },
+      ),
+    );
   /** Right after start, key consumers wait for Accounts' first read of them, for at most 10 s. */
   const consumersKnown = accounts.snapshot.pipe(
     Effect.filterOrElse(
@@ -401,7 +422,10 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsSave]: (input) =>
       observe(
         WS_METHODS.accountsSave,
-        feature("accounts.save")(accounts.save(input)).pipe(Effect.tap(() => keyReplaced(input))),
+        observed("accounts.save", {
+          ...accountSaveFacts(input),
+          ...(surface === undefined ? {} : { surface }),
+        })(accounts.save(input)).pipe(Effect.tap(() => keyReplaced(input))),
       ),
     [WS_METHODS.accountsRemove]: (input) =>
       observe(
@@ -793,20 +817,28 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsFillValues]: (input) =>
       observe(
         WS_METHODS.accountsFillValues,
-        feature("accounts.fill")(
-          (input.tab && tabShows
-            ? tabShows(input.tab, input.origin)
-            : Effect.succeed<TabShows>("unknown")
-          ).pipe(
-            Effect.flatMap((shows) => fillDecision(caller, shows)),
-            Effect.flatMap(({ recordAs }) =>
-              accounts.fillValues(
-                input.accountId,
-                input.origin,
-                input.tab,
-                recordAs,
-                input.autoSubmit === true,
-                input.hujiTab === true,
+        // Whether the row's sign-in last worked: are broken sign-ins still used?
+        fillFacts(input.accountId).pipe(
+          Effect.flatMap((facts) =>
+            observed("accounts.fill", {
+              ...facts,
+              ...(surface === undefined ? {} : { surface }),
+            })(
+              (input.tab && tabShows
+                ? tabShows(input.tab, input.origin)
+                : Effect.succeed<TabShows>("unknown")
+              ).pipe(
+                Effect.flatMap((shows) => fillDecision(caller, shows)),
+                Effect.flatMap(({ recordAs }) =>
+                  accounts.fillValues(
+                    input.accountId,
+                    input.origin,
+                    input.tab,
+                    recordAs,
+                    input.autoSubmit === true,
+                    input.hujiTab === true,
+                  ),
+                ),
               ),
             ),
           ),

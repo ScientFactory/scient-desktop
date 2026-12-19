@@ -62,6 +62,11 @@ vi.mock("../../state/session", async (original) => ({
   ...(await original<typeof import("../../state/session")>()),
   readPreparedConnection: () => ({}),
 }));
+const recorded = vi.hoisted((): unknown[] => []);
+vi.mock("../analytics/client", async (original) => ({
+  ...(await original<typeof import("../analytics/client")>()),
+  useRecordScientAnalytics: () => (event: unknown) => recorded.push(event),
+}));
 vi.mock("../../hooks/useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => ({ threadId: "collection-thread" }),
 }));
@@ -136,4 +141,20 @@ it("keeps Sessions accessible without a scratch folder", async () => {
   await userEvent.click(page.getByRole("button", { name: "Collections" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Sessions" }));
   expect(navigate).toHaveBeenCalledWith({ to: "/recordings" });
+});
+
+it("records each destination pressed by its stable key, never its label", async () => {
+  accounts.available = true;
+  recorded.length = 0;
+  await using _rail = await renderRail([]);
+  await userEvent.click(page.getByRole("button", { name: "Home" }));
+  await userEvent.click(page.getByRole("button", { name: "Accounts & secrets" }));
+  await userEvent.click(page.getByRole("button", { name: "Import conversation" }));
+  expect(recorded).toEqual(
+    ["home", "accounts", "import"].map((entry) => ({
+      name: "sidebar.entry.opened",
+      properties: { entry, sidebar: "expanded" },
+    })),
+  );
+  expect(navigate).toHaveBeenCalledWith({ to: "/" });
 });
