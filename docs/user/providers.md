@@ -205,11 +205,10 @@ the picker shows the newest Astra it has, and Gemini 4 Hydrogen in Helium's plac
 
 Scient saves only the models you turn on or off yourself, so later changes to these lists
 still reach you while your own choices stay. Settings saved before December 2026 listed every
-hidden model; Scient converts them once. It keeps the models you hid yourself and the
-defaults you had turned on, and keeps your favorites shown. Where the old settings can't show
-that you chose a model, for example one added after you first changed them, it follows the new
-list; turn it on again in **Settings > Providers > Models**. Existing conversations, explicit
-model choices and your global default don't change.
+hidden model; Scient converts them once. It keeps the models you hid yourself and keeps your
+favorites shown. Older settings can't show whether you turned on any other model, so those
+follow the new lists; turn one on again in **Settings > Providers > Models**. Existing
+conversations, explicit model choices and your global default don't change.
 
 These are preferences, not a promise of account access. An implicit selection uses a model
 the picker shows, preferring the one in the table, only when the provider offers it.

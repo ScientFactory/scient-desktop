@@ -1870,7 +1870,7 @@ it.effect("migrates a saved complete hidden list once and persists the person's 
       [scient]: {
         hiddenModels: ["openrouter/qwen/qwen4-max"],
         modelOrder: ["openai-codex/gpt-5.6-sol", "openai-codex/gpt-6-sol"],
-        shownModels: ["openai-codex/gpt-6-sol"],
+        shownModels: [],
       },
       [codex]: { hiddenModels: ["gpt-6-luna"], modelOrder: [] },
     };

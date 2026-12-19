@@ -177,7 +177,7 @@ describe("change-only model preferences for curated drivers", () => {
     expect(imported.providerModelPreferences?.[provider]).toEqual({
       hiddenModels: ["openrouter/x-ai/grok-4.7", "anthropic/claude-haiku-5-5"],
       modelOrder: ["openai-codex/gpt-6-sol", "openai-codex/gpt-5.6-sol"],
-      shownModels: ["openai-codex/gpt-5.6-sol"],
+      shownModels: [],
     });
   });
 });
@@ -220,9 +220,9 @@ describe("one-time migration of complete hidden lists", () => {
     expect(migrated.providerModelPreferences?.[scient]).toEqual({
       hiddenModels: ["anthropic/claude-opus-5-5", "openrouter/qwen/qwen4-max"],
       modelOrder: scientOrder,
-      // Listed and not hidden, so turned on; a favorite stays on. Models the record never
-      // listed (Claude Sonnet 4.6, connected later) take the new defaults.
-      shownModels: ["openai-codex/gpt-6-sol", "anthropic/claude-opus-4-8"],
+      // A favorite stays on. Other visible defaults (GPT-6 Sol) can't be told apart from models
+      // that appeared after the list was saved, so they take the new defaults.
+      shownModels: ["anthropic/claude-opus-4-8"],
     });
     // Unchanged defaults reproduce exactly what the person saw.
     const antigravityRecord = migrated.providerModelPreferences?.[antigravity];

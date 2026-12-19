@@ -236,9 +236,9 @@ export function resolveHiddenModels(
 }
 
 /**
- * Drops hidden entries that may have been defaults. Keeps on a default the person turned on: a
- * favorite, an agent model the record orders (present when first saved) but does not hide, and
- * for unchanged drivers every default it does not hide, reproducing what the person saw.
+ * Drops hidden entries that may have been defaults and keeps favorites on. An agent record can't
+ * show that a visible default was turned on (models added after it was saved, or reordered into
+ * it, show too), so new defaults apply; unchanged drivers keep every default it does not hide.
  */
 function migrateLegacyModelPreference(
   driver: string,
@@ -254,12 +254,8 @@ function migrateLegacyModelPreference(
     (agent &&
       ALLOWLIST_ERA_ACCOUNTS.has(accountOf(slug)) &&
       !ALWAYS_VISIBLE_AGENT_MODELS.has(slug));
-  const listed = new Set(record.modelOrder);
   const shown = new Set<string>();
-  for (const slug of legacy) {
-    if (savedHidden.has(slug)) continue;
-    if (!agent || listed.size === 0 || listed.has(slug)) shown.add(slug);
-  }
+  if (!agent) for (const slug of legacy) if (!savedHidden.has(slug)) shown.add(slug);
   for (const slug of favoriteSlugs) if (!savedHidden.has(slug)) shown.add(slug);
   return {
     ...record,

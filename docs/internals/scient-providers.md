@@ -1126,7 +1126,9 @@ Records of curated drivers store only the person's changes: `hiddenModels` turne
 and for orchestration's model list. A curated record without `shownModels` predates this and lists
 every hidden model; the server converts it once on load or import (`migrateLegacyModelPreferences`),
 dropping entries that may have been defaults, including the October 2026 allowlist era, and keeping
-defaults the record's order shows the person had turned on, plus favorites. Other drivers keep
+favorites on. Agent records can't show which visible defaults the person turned on (frozen lists
+also show later and reordered models), so those take the new defaults; the standalone drivers,
+whose defaults did not change, keep every default the record does not hide. Other drivers keep
 T3's record shape.
 
 ## Attachment access
