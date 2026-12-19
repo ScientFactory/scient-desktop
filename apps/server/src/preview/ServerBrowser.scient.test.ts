@@ -1143,36 +1143,48 @@ it.live("prints and publishes the current live browser page without opening anot
     }),
   ).pipe(Effect.provide(layer)),
 );
-it.live("the agent that owns a tab still reads it while a person drives", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { browser, broker, tabId } = yield* ready;
-      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
-      yield* viewer.input({ type: "takeControl" });
-      const status = yield* broker.invoke<PreviewAutomationStatus>({
-        scope,
-        tabId,
-        operation: "status",
-        input: {},
-      });
-      expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
-      expect(status.control?.intervention).toBe("waiting");
-      const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
-        scope,
-        tabId,
-        operation: "snapshot",
-        input: {},
-      });
-      expect(snapshot.accessibilityTree).toBeDefined();
-      const acted = yield* broker
-        .invoke<void>({ scope, tabId, operation: "evaluate", input: { expression: "act()" } })
-        .pipe(Effect.flip);
-      expect(acted).toMatchObject({ reason: "humanControl" });
-    }),
-  ).pipe(Effect.provide(layer)),
+it.live(
+  "the agent that owns a tab still reads it while a person drives, and acts once they pause",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        let now = 0;
+        using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
+        expect(status.control?.intervention).toBe("waiting");
+        const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        expect(snapshot.accessibilityTree).toBeDefined();
+        const acted = yield* waitsForPerson(
+          broker.invoke<unknown>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "act()" },
+          }),
+          () => {
+            now += 3_000;
+          },
+        );
+        expect(acted).toBe("evaluated");
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 it.live(
-  "reserves an agent tab for the first streamed press and resumes only on an idle owner snapshot",
+  "reserves an agent tab for the first streamed press and hands it back at the owner's next step",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1223,16 +1235,23 @@ it.live(
           .send.mock.calls.filter(([method]) => method === "Input.dispatchMouseEvent")
           .map(([, params]) => (params as { type: string }).type);
         expect(delivered).toEqual(["mousePressed", "mouseReleased"]);
-        expect(yield* write.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+        // The owner's write waits for the person's pause, then takes the tab back itself.
+        yield* waitsForPerson(write, () => clock.mockReturnValue(1_000));
+        expect((yield* status).control?.owner).toBe("agent");
+        yield* viewer.input({
+          type: "takeControl",
+          temporary: true,
+          generation: (yield* status).control!.generation,
+        });
         yield* viewer.input({ type: "composition", active: true });
         clock.mockReturnValue(6_000);
         yield* snapshot();
         expect((yield* status).control?.owner).toBe("human");
         yield* viewer.input({ type: "composition", active: false });
-        clock.mockReturnValue(10_999);
+        clock.mockReturnValue(6_999);
         yield* snapshot();
         expect((yield* status).control?.owner).toBe("human");
-        clock.mockReturnValue(11_000);
+        clock.mockReturnValue(7_000);
         yield* snapshot({ ...scope, providerSessionId: "other" });
         expect((yield* status).control?.owner).toBe("human");
         yield* snapshot();
@@ -1243,9 +1262,8 @@ it.live(
           temporary: true,
           generation: (yield* status).control!.generation,
         });
+        // A person who takes the tab and leaves without a long use asks no look of the agent.
         yield* viewer.setPaused(true);
-        expect(yield* write.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
-        yield* snapshot();
         yield* write;
       }),
     ).pipe(Effect.provide(layer)),
@@ -1271,6 +1289,12 @@ it.live(
           operation: "snapshot",
           input: { resumeAfterGesture: true },
         });
+        const look = broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
         const take = Effect.gen(function* () {
           yield* viewer.input({
             type: "takeControl",
@@ -1283,30 +1307,28 @@ it.live(
         expect((yield* status()).control?.intervention).toBe("waiting");
         const waiting = yield* status(true).pipe(Effect.forkChild);
         yield* viewer.setPaused(true);
-        expect((yield* Fiber.join(waiting)).control?.intervention).toBe("ready");
-        yield* resume;
-        expect((yield* status()).control?.owner).toBe("agent");
+        // A short use the person left asks no look: the owner goes on at once.
+        expect((yield* Fiber.join(waiting)).control).toMatchObject({ owner: "agent" });
         yield* viewer.setPaused(false);
         yield* take;
         // regression: the Take over button kept the agent out until someone chose Hand back.
         yield* viewer.input({ type: "takeControl" });
         yield* viewer.setPaused(true);
-        expect((yield* status(true)).control?.intervention).toBe("ready");
-        yield* resume;
-        expect((yield* status()).control?.owner).toBe("agent");
+        expect((yield* status(true)).control).toMatchObject({ owner: "agent" });
         yield* viewer.setPaused(false);
         using clock = vi.spyOn(performance, "now").mockReturnValue(0);
         yield* viewer.input({ type: "takeControl" });
-        clock.mockReturnValue(14_999);
+        clock.mockReturnValue(2_999);
         yield* resume.pipe(Effect.flip);
         expect((yield* status()).control?.owner).toBe("human");
-        clock.mockReturnValue(15_000);
-        yield* resume;
+        clock.mockReturnValue(3_000);
+        // A short use needs no fresh look, so the owner's plain snapshot hands the tab back.
+        yield* look;
         expect((yield* status()).control?.owner).toBe("agent");
         // Hand back only skips the wait.
         yield* viewer.input({ type: "takeControl" });
         yield* viewer.input({ type: "releaseControl" });
-        yield* resume;
+        yield* look;
         expect((yield* status()).control?.owner).toBe("agent");
       }),
     ).pipe(Effect.provide(layer)),
@@ -1356,44 +1378,58 @@ it.live(
     ).pipe(Effect.provide(layer)),
 );
 
-it.live("a person whose press stops the agent's click in the window is told apart", () =>
+it.live("a person whose press meets the agent's key in the window holds it until they pause", () =>
   Effect.scoped(
     Effect.gen(function* () {
       desktopRendersNext = true;
       const { broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
       const context = desktopConnections[0]!.context;
+      const frames: string[] = [];
       const press = vi.fn(async () => {
         context.sessions[0]!.emit("Runtime.bindingCalled", {
           name: "__scientBrowserActivity",
           payload: JSON.stringify(["pointerdown", 1, true, false]),
         });
-        // As the desktop's transport answers Playwright: with the message alone.
-        const sent = desktopActivity!.forward(
-          JSON.stringify({
-            id: 1,
-            method: "Input.dispatchKeyEvent",
-            params: { type: "keyDown", key: "Enter" },
-          }),
-        );
-        if ("rejected" in sent) throw new Error("Protocol error (Input.dispatchKeyEvent)");
+        // As the desktop's transport forwards Playwright's frames, in order.
+        const forwarded = desktopActivity!
+          .forward(
+            JSON.stringify({
+              id: 1,
+              method: "Input.dispatchKeyEvent",
+              params: { type: "keyDown", key: "Enter" },
+            }),
+          )
+          .then((sent) => {
+            frames.push("rejected" in sent ? "rejected" : "sent");
+            return sent;
+          });
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- a short window that shows the step still waits for the person; nothing marks waiting
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(frames).toEqual([]);
+        context.sessions[0]!.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["released", 2, true, false]),
+        });
+        now += 3_000;
+        if ("rejected" in (await forwarded))
+          throw new Error("Protocol error (Input.dispatchKeyEvent)");
       });
       Object.assign(context.page, { keyboard: { press } });
-      const refused = yield* broker
-        .invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } })
-        .pipe(Effect.flip);
+      yield* broker.invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } });
       expect(press).toHaveBeenCalledTimes(1);
-      expect(refused).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "humanControl",
-      });
+      expect(frames).toEqual(["sent"]);
     }),
   ).pipe(Effect.provide(layer)),
 );
 
-it.live("a user-initiated paper or account check cannot type over the person's edits", () =>
+it.live("a user-initiated paper or account check waits for the person's edits to pause", () =>
   Effect.scoped(
     Effect.gen(function* () {
       desktopRendersNext = true;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
       const broker = yield* Broker.PreviewAutomationBroker;
       yield* browserHostReady;
       const owner = { ...scope, providerSessionId: personRunSession(scope.threadId) };
@@ -1416,7 +1452,11 @@ it.live("a user-initiated paper or account check cannot type over the person's e
         input: { text: "synthetic" },
         guardedSignIn: true,
       });
-      expect(yield* fill.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+      const filled = yield* waitsForPerson(fill.pipe(Effect.flip), () => {
+        now += 3_000;
+      });
+      // It reached the page, which this fake cannot type into, instead of being refused.
+      expect(filled).toMatchObject({ _tag: "PreviewAutomationExecutionError" });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1425,6 +1465,8 @@ it.live("helps the person in their own tab at once, while an agent there waits f
   Effect.scoped(
     Effect.gen(function* () {
       desktopRendersNext = true;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
       const broker = yield* Broker.PreviewAutomationBroker;
       const manager = yield* Manager.PreviewManager;
       yield* browserHostReady;
@@ -1460,7 +1502,11 @@ it.live("helps the person in their own tab at once, while an agent there waits f
       expect((yield* browsing("navigate", { url: "https://example.test/through" })).url).toBe(
         "https://example.test/through",
       );
-      expect(yield* Effect.flip(agent("evaluate", act))).toMatchObject({ reason: "humanControl" });
+      expect(
+        yield* waitsForPerson(agent("evaluate", act), () => {
+          now += 3_000;
+        }),
+      ).toBe("evaluated");
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1485,9 +1531,7 @@ it.live("a sign-in joins an agent's tab a person is using, and types only once t
           input,
         });
       const join = step("open", { reuseExistingTab: true, open: false });
-      const look = step("evaluate", { world: "accounts", expression: signInDetectionScript });
       const type = step("evaluate", { expression: "act()" });
-      const inUse = { reason: "humanControl" };
       const using = yield* Scope.make();
       const viewer = yield* browser
         .attachViewer(viewerInput(tabId, true))
@@ -1498,15 +1542,21 @@ it.live("a sign-in joins an agent's tab a person is using, and types only once t
         generation: (yield* step("status")).control!.generation,
       });
       yield* viewer.input({ type: "text", text: "synthetic-human-input" });
-      yield* Scope.close(using, Exit.void);
       // regression: joining was refused as if it typed, so the sign-in ended before its first look.
       expect((yield* join).tabId).toBe(tabId);
+      yield* waitsForPerson(type, () => {
+        now += 3_000;
+      });
+      // A person who left after a short use asks nothing of the sign-in.
+      yield* viewer.input({
+        type: "takeControl",
+        temporary: true,
+        generation: (yield* step("status")).control!.generation,
+      });
+      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+      yield* Scope.close(using, Exit.void);
       const elsewhere = step("open", { reuseExistingTab: true, url: "https://example.test/" });
-      expect(yield* Effect.flip(elsewhere)).toMatchObject(inUse);
-      expect(yield* Effect.flip(type)).toMatchObject(inUse);
-      now += 15_000;
-      expect(yield* Effect.flip(type)).toMatchObject(inUse);
-      yield* look;
+      expect((yield* elsewhere).url).toBe("https://example.test/");
       yield* type;
     }),
   ).pipe(Effect.provide(layer)),
@@ -1533,7 +1583,6 @@ it.live("a sign-in joins a tab whose person is still at its view, and types once
       const join = step("open", { reuseExistingTab: true, open: false });
       const look = step("evaluate", { world: "accounts", expression: signInDetectionScript });
       const type = step("evaluate", { expression: "act()" });
-      const inUse = { reason: "humanControl" };
       const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
       yield* viewer.input({
         type: "takeControl",
@@ -1544,20 +1593,19 @@ it.live("a sign-in joins a tab whose person is still at its view, and types once
       // regression: with their view still open, joining queued as the agent's own work and was
       // refused, so the sign-in ended before it could look.
       expect((yield* join).tabId).toBe(tabId);
-      expect(yield* Effect.flip(type)).toMatchObject(inUse);
-      now += 15_000;
-      expect((yield* join).tabId).toBe(tabId);
-      // Their pause hands the page back at the sign-in's first look.
-      yield* look;
-      yield* type;
-      // Taking over with the button ends by itself too: the sign-in joins and waits longer.
+      // Their pause hands the page back at the sign-in's next step.
+      yield* waitsForPerson(type, () => {
+        now += 3_000;
+      });
+      // Taking over with the button ends by itself too: the sign-in joins and waits for them.
       yield* viewer.input({
         type: "takeControl",
         generation: (yield* step("status")).control!.generation,
       });
       expect((yield* join).tabId).toBe(tabId);
-      now += 5_000;
-      expect(yield* Effect.flip(look.pipe(Effect.andThen(type)))).toMatchObject(inUse);
+      yield* waitsForPerson(look.pipe(Effect.andThen(type)), () => {
+        now += 3_000;
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1588,13 +1636,18 @@ it.live("a page dialog the person left open is the agent's to answer, once it ha
       const answer = call("dialog", { accept: true });
       const act = call("evaluate", { expression: "act()" });
       const inUse = { reason: "humanControl" };
-      expect(yield* Effect.flip(answer)).toMatchObject(inUse);
+      const waiting = yield* refusalOf(answer).pipe(Effect.forkChild);
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a short window that shows the step still waits for the person; nothing marks waiting
+      yield* Effect.sleep("300 millis");
+      expect(waiting.pollUnsafe()).toBeUndefined();
       // regression: typing the answer in the viewer showed the page nothing, so it counted as quiet.
-      now += 10_000;
-      yield* viewer.input({ type: "dialogEdit" });
-      now += 10_000;
-      expect(yield* Effect.flip(answer)).toMatchObject(inUse);
-      now += 15_000;
+      for (let edited = 0; edited < 12_000; edited += 2_000) {
+        now += 2_000;
+        yield* viewer.input({ type: "dialogEdit" });
+      }
+      // Ten seconds of their use hands the call back rather than keep it waiting.
+      expect(yield* Fiber.join(waiting)).toContain("A human controls");
+      now += 3_000;
       // regression: the answer waited for a look, and the look for the answer, for good.
       expect(yield* refusalOf(answer)).toContain("Leave this page?");
       expect(accept).not.toHaveBeenCalled();
@@ -1972,8 +2025,8 @@ it.live("a private viewer permits only the engine's look; agents never see what 
         guardedSignIn: true,
       });
       expect((yield* inspect(true)).origin).toBe("https://example.test");
-      expect(yield* write(true).pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
-      clock.mockReturnValue(5_000);
+      // The sign-in's typing waits for the person's pause.
+      yield* waitsForPerson(write(true), () => clock.mockReturnValue(5_000));
       expect(yield* snapshot.pipe(Effect.flip)).toBeDefined();
       yield* inspect(true);
       yield* write(true);
@@ -2003,11 +2056,10 @@ it.live("a private viewer permits only the engine's look; agents never see what 
   ).pipe(Effect.provide(layer)),
 );
 
-it.live("Scient's own work goes on once the person is done, and an agent still looks first", () =>
+it.live("Scient's own work waits while the person uses a tab and goes on once they are done", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { browser, broker } = yield* ready;
-      const inUse = { reason: "humanControl" };
       let now = 0;
       using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
       const own = { ...scope, providerSessionId: personRunSession(scope.threadId) };
@@ -2048,18 +2100,18 @@ it.live("Scient's own work goes on once the person is done, and an agent still l
             generation: opened.control!.generation,
           });
           yield* viewer.input({ type: "text", text: "synthetic-human-input" });
-          // While they use it, the tab is theirs, from Scient's own work too.
-          expect(yield* Effect.flip(work)).toMatchObject(inUse);
-          expect(yield* Effect.flip(step("close"))).toMatchObject(inUse);
+          // While they use it, the tab is theirs: Scient's own work waits for them too.
+          const working = yield* work.pipe(Effect.forkChild);
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a short window that shows the step still waits for the person; nothing marks waiting
+          yield* Effect.sleep("300 millis");
+          expect(working.pollUnsafe()).toBeUndefined();
           // They leave, or stop and keep watching.
           if (leaves) yield* Scope.close(using, Exit.void);
-          else now += 60_000;
+          else now += 3_000;
+          // regression: only an agent's look ended the pause, so this was refused for good.
+          yield* Fiber.join(working);
           if (run === "late sign-out, inspected")
             yield* step("evaluate", { world: "accounts", expression: signInDetectionScript });
-          if (run !== "paper")
-            expect(yield* Effect.flip(step("close", {}, false))).toMatchObject(inUse);
-          // regression: only an agent's look ended the pause, so this was refused for good.
-          yield* work;
           yield* step("close");
           expect(page.isClosed()).toBe(true);
           if (!leaves) yield* Scope.close(using, Exit.void);
@@ -2465,6 +2517,15 @@ const keyed = (input: Record<string, unknown>, key = WORK_KEY) => ({
   ...input,
   scientPersistentKey: key,
 });
+/** Runs `work`, checks that it still waits for the person, then lets them pause. */
+const waitsForPerson = <A, E>(work: Effect.Effect<A, E>, pause: () => void) =>
+  Effect.gen(function* () {
+    const fiber = yield* work.pipe(Effect.forkChild);
+    yield* Effect.sleep("300 millis");
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    pause();
+    return yield* Fiber.join(fiber);
+  });
 const refusalOf = <A, E>(effect: Effect.Effect<A, E>) =>
   effect.pipe(
     Effect.match({

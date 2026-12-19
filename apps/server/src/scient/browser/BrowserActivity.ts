@@ -102,6 +102,12 @@ const PRELOAD = `(() => {
 
 type Dispatch = { kind: "keydown" | "pointerdown"; stamp: number; id?: number };
 
+/** Key/button releases finish an already dispatched press. Never strand the modifiers. */
+const writes = (method: string, type: unknown) =>
+  (method.startsWith("Input.") && type !== "keyUp" && type !== "mouseReleased") ||
+  method === "DOM.setFileInputFiles" ||
+  method === "Page.navigate";
+
 /** How long a dispatched press can wait for its event, so a busy computer isn't a person. */
 const ECHO_MS = 3_000;
 
@@ -113,6 +119,7 @@ export class BrowserActivity {
   private readonly sent: Dispatch[] = [];
   private assertWritable: () => void = () => this.human?.assertWritable();
   private acceptsInput: () => boolean = () => true;
+  private action: () => unknown = () => undefined;
 
   get paused() {
     return this.human?.paused === true;
@@ -122,9 +129,25 @@ export class BrowserActivity {
     if (this.acceptsInput()) this.human?.leave();
   }
 
+  /**
+   * Holds the agent's input while the person uses the tab; it goes on once they pause. Input
+   * from an action that ended meanwhile is never sent late.
+   */
+  async hold(method: string, params: Record<string, unknown>) {
+    const human = this.human;
+    if (!human?.busy || !writes(method, params.type)) return;
+    const action = this.action();
+    await human.waitForPerson();
+    if (this.action() !== action)
+      throw new Error(
+        "The action ended while the person used the tab, so this input was not sent.",
+      );
+  }
+
   /** Electron's Playwright transport forwards raw CDP. A rejected dispatch gets its own
-   * protocol reply so the viewer can keep using this connection. */
-  forward(raw: string): { message: string } | { rejected: string } {
+   * protocol reply so the viewer can keep using this connection. Frames go in order, so one
+   * held for the person holds those after it. */
+  async forward(raw: string): Promise<{ message: string } | { rejected: string }> {
     if (
       !this.human ||
       !/"method"\s*:\s*"(?:Input\.|Page\.navigate"|DOM\.setFileInputFiles")/.test(raw)
@@ -137,6 +160,7 @@ export class BrowserActivity {
       params?: Record<string, unknown>;
     };
     try {
+      await this.hold(command.method, command.params ?? {});
       const params = this.command(command.method, command.params ?? {}, command.id);
       return { message: params === command.params ? raw : JSON.stringify({ ...command, params }) };
     } catch (error) {
@@ -162,16 +186,10 @@ export class BrowserActivity {
     if (index >= 0) this.sent.splice(index, 1);
   }
 
-  /** Key/button releases finish an already dispatched press. Never strand the modifiers. */
   command(method: string, params: Record<string, unknown>, id?: number) {
     if (!this.human) return params;
     const type = params.type;
-    if (
-      (method.startsWith("Input.") && type !== "keyUp" && type !== "mouseReleased") ||
-      method === "DOM.setFileInputFiles" ||
-      method === "Page.navigate"
-    )
-      this.assertWritable();
+    if (writes(method, type)) this.assertWritable();
     const kind =
       method === "Input.dispatchKeyEvent" && (type === "rawKeyDown" || type === "keyDown")
         ? "keydown"
@@ -209,12 +227,15 @@ export class BrowserActivity {
       assertWritable?: () => void;
       acceptsInput?: () => boolean;
       onInterrupt?: () => void;
+      /** Changes from one agent action to the next, so held input outliving its action is dropped. */
+      action?: () => unknown;
     } = {},
   ) {
     signal.throwIfAborted();
     this.human = human;
     if (options.assertWritable) this.assertWritable = options.assertWritable;
     if (options.acceptsInput) this.acceptsInput = options.acceptsInput;
+    if (options.action) this.action = options.action;
     const received = ({ name, payload }: { name: string; payload: string }) => {
       if (name !== BINDING || signal.aborted) return;
       let detail: unknown;
@@ -253,12 +274,12 @@ export class BrowserActivity {
           human.focus({ editable, composing });
           return;
         }
-        const interrupted = human.input({
+        const began = human.input({
           editable,
           composing,
           ...(kind === "pointerdown" ? { pressed: true } : {}),
         });
-        if (interrupted) options.onInterrupt?.();
+        if (began) options.onInterrupt?.();
       }
     };
     const sessions = new Map<CDPSession, () => void>();

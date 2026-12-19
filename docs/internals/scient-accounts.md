@@ -848,16 +848,21 @@ tab. Both require current sharing, account authorization and exclusive ownership
 a borrowed tab in place. Once a person has used the tab, Desktop leaves it
 open even if it created it.
 
-A click or edit pauses only that tab. Leaving ends the pause. Otherwise
-allow five quiet seconds, or 15 with an editor focused. Keep waiting during
-composition or a held press. Navigation starts a fresh quiet period.
+A click or edit makes only that tab the person's while they use it, and the
+agent waits instead of being refused (owner decision, December 18, superseding
+the December 17 refuse-then-snapshot behavior). The use ends when they leave,
+or after one quiet second, three with an editor focused. Composition, a held
+press and a page load keep it going. The agent's next step, and any of its input
+already on the way, is held where it starts and where the transport dispatches it,
+and goes on once the person pauses. A short use asks nothing more of the agent.
 
-An interrupted preview action, navigation or evaluation can wait up to
-25 seconds outside the input queue, as can a snapshot. After checking the
-profile and sign-in again, return a fresh page snapshot to the active
-caller. If editing continues, the caller can take another snapshot to wait.
-Never queue the old action for replay or start a new turn. Stop and revoked
-access still win.
+A use of ten seconds or more, or one that changed the page, hands the agent's
+step back instead of sending it: the held input is dropped, never sent late, and
+the agent must take a fresh snapshot before it acts. Input from an action that
+ended meanwhile is dropped too. Such a step can wait up to 25 seconds outside
+the input queue, as can a snapshot, then returns a fresh page snapshot to the
+active caller. Never queue the old action for replay or start a new turn. Stop
+and revoked access still win.
 
 Only an agent has to look again. Scient's own work (`scientOwnWork`: papers,
 checks, connectors, and clearing or closing after a sign-in) goes on as soon
@@ -866,14 +871,15 @@ In a tab the person opened, what Scient runs for them (a code fill, opening an
 article through their university) never pauses: it answers what they just did.
 A sign-in still joins an agent's tab while the person's streamed view holds it
 (its join only observes), and types once they pause. A page dialog the person
-left open is the agent's to answer once they pause: the first answer is refused
-with the dialog's kind and text, the next goes through, and anything else still
-needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
+left open after a long use is the agent's to answer once they pause: the first
+answer is refused with the dialog's kind and text, the next goes through, and
+anything else still needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
 page, so the viewer sends a content-free `dialogEdit` that keeps them busy. An
 HTTP sign-in dialog stays the person's.
 
-**Take over** on an agent's tab is the same pause started by a button: it ends by
-the same quiet period, when the person leaves, or with **Hand back**. A streamed
+**Take over** on an agent's tab is the same use started by a button: the owner's
+next step takes the tab back after the same quiet period, when the person leaves,
+or with **Hand back**. A streamed
 tab with no agent owner stays the person's until they release it. Hiding the
 stream leaves the tab once the input already sent has landed. The server marks
 its control messages with `gestures`; on an older server a click takes nothing,

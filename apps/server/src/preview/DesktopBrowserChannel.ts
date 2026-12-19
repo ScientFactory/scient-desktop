@@ -204,13 +204,19 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
             Effect.flatMap((frames) =>
               Effect.forEach(
                 frames,
-                // SCIENT-FORK:START — Refuse later keys from a revoked action at dispatch.
+                // SCIENT-FORK:START — Refuse later keys from a revoked action at dispatch, and
+                // hold the agent's input, in order, while the person uses the tab.
                 (frame) => {
                   const message = typeof frame === "string" ? frame : decoder.decode(frame);
-                  const next = activity?.forward(message) ?? { message };
-                  return "rejected" in next
-                    ? Queue.offer(queue, next.rejected).pipe(Effect.asVoid)
-                    : command({ type: "cdp", ...key, message: next.message });
+                  return Effect.promise(async () =>
+                    activity ? activity.forward(message) : { message },
+                  ).pipe(
+                    Effect.flatMap((next) =>
+                      "rejected" in next
+                        ? Queue.offer(queue, next.rejected).pipe(Effect.asVoid)
+                        : command({ type: "cdp", ...key, message: next.message }),
+                    ),
+                  );
                 },
                 // SCIENT-FORK:END
                 { discard: true },
