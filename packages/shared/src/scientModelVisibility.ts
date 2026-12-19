@@ -114,8 +114,9 @@ export function preferenceInstanceDriver(
 
 /**
  * From 2026-10-02 to 2026-11-16 the agent hid every model of three accounts except a short
- * allowlist. These are those accounts' models in the agent's catalog of 2026-11-16 that the
- * allowlist never showed: a saved hide of any other model was the person's own choice.
+ * allowlist. These are those accounts' models in the agent's catalog of 2026-11-16, plus GPT-6.1
+ * Terra (discovered from 2026-11-02, allowed from 2026-11-09), that the allowlist hid. Older
+ * models since dropped stay hidden either way; a hide of any later model was the person's.
  */
 const ALLOWLIST_ERA_HIDDEN_AGENT_MODELS: ReadonlySet<string> = new Set([
   ...[
@@ -123,6 +124,7 @@ const ALLOWLIST_ERA_HIDDEN_AGENT_MODELS: ReadonlySet<string> = new Set([
     "gpt-5.6-sol",
     "gpt-5.6-terra",
     "gpt-6-sol",
+    "gpt-6.1-terra",
     "gpt-daybreak-blue-latest",
     "gpt-image-2",
   ].map((id) => `openai-codex/${id}`),
@@ -204,9 +206,9 @@ interface VisibilityModelWithReason extends VisibilityModel {
 }
 
 /**
- * The featured IDs a group offers, first available alternative per entry, or `null` to curate
- * nothing: no list, or a list naming none of the group's usable models, so a renamed catalog
- * never empties a group. A model the provider reports unavailable doesn't count as offered.
+ * The featured IDs a group offers, first available alternative per entry, or `null` when it has
+ * no list or its list names none of the group's usable models. A model the provider reports
+ * unavailable doesn't count as offered.
  */
 function chooseFeatured(
   entries: FeaturedAgentModels[string] | undefined,
@@ -224,66 +226,71 @@ function chooseFeatured(
 
 /**
  * Marks every model of a curated driver with its default. Custom models never hide by default,
- * and drivers without curated defaults are returned unchanged.
+ * and drivers without curated defaults are returned unchanged. A group (agent account, or the
+ * standalone driver) without a usable featured match keeps the bundled lists, and a group never
+ * hides every usable model by default, so a renamed catalog can't empty it.
  */
 export function markDefaultHiddenModels<T extends VisibilityModelWithReason>(
   driver: string,
   models: ReadonlyArray<T>,
   featured: FeaturedModels,
 ): ReadonlyArray<T> {
-  if (!isAgentModelDriver(driver)) {
-    const legacy = legacyHiddenModels(driver);
-    if (legacy === undefined) return models;
-    const entries = Object.hasOwn(featured.drivers, driver) ? featured.drivers[driver] : undefined;
-    const offered = new Set(
-      models.flatMap((model) =>
-        model.isCustom || model.unavailableReason ? [] : [antigravityFamily(model.slug)],
-      ),
-    );
-    const shown = driver === "antigravity" ? chooseFeatured(entries, offered) : null;
-    return models.map((model) => ({
-      ...model,
-      hiddenByDefault:
-        !model.isCustom &&
-        (shown === null ? legacy.has(model.slug) : !shown.has(antigravityFamily(model.slug))),
-    }));
-  }
-  const idsOf = (model: T) =>
-    [model.slug, ...(model.aliases ?? [])]
-      .filter((slug) => accountOf(slug) === accountOf(model.slug))
-      .map(agentModelId);
-  const shownByAccount = new Map<string, ReadonlySet<string> | null>();
-  const shownIn = (account: string): ReadonlySet<string> | null => {
-    const cached = shownByAccount.get(account);
+  const legacy = legacyHiddenModels(driver);
+  if (legacy === undefined) return models;
+  const agent = isAgentModelDriver(driver);
+  const groupOf = (model: T) => (agent ? accountOf(model.slug) : driver);
+  const idsOf = (model: T): ReadonlyArray<string> =>
+    agent
+      ? [model.slug, ...(model.aliases ?? [])]
+          .filter((slug) => accountOf(slug) === accountOf(model.slug))
+          .map(agentModelId)
+      : [antigravityFamily(model.slug)];
+  const usable = (model: T) => !model.isCustom && !model.unavailableReason;
+  const hiddenInGroup = new Map<string, (model: T) => boolean>();
+  const hiderFor = (group: string): ((model: T) => boolean) => {
+    const cached = hiddenInGroup.get(group);
     if (cached !== undefined) return cached;
-    const offered = new Set(
-      models.flatMap((model) =>
-        model.isCustom || model.unavailableReason || accountOf(model.slug) !== account
-          ? []
-          : idsOf(model),
-      ),
-    );
+    const members = models.filter((model) => !model.isCustom && groupOf(model) === group);
+    const lists = agent ? featured.accounts : driver === "antigravity" ? featured.drivers : {};
     const shown = chooseFeatured(
-      Object.hasOwn(featured.accounts, account) ? featured.accounts[account] : undefined,
-      offered,
+      Object.hasOwn(lists, group) ? lists[group] : undefined,
+      new Set(members.filter(usable).flatMap(idsOf)),
     );
-    shownByAccount.set(account, shown);
-    return shown;
+    const curated =
+      shown === null
+        ? (model: T) => legacy.has(model.slug)
+        : (model: T) => !idsOf(model).some((id) => shown.has(id));
+    const hider = members.some((model) => usable(model) && !curated(model)) ? curated : () => false;
+    hiddenInGroup.set(group, hider);
+    return hider;
   };
-  return models.map((model) => {
-    if (model.isCustom) return { ...model, hiddenByDefault: false };
-    const shown = shownIn(accountOf(model.slug));
-    return {
-      ...model,
-      hiddenByDefault: shown !== null && !idsOf(model).some((id) => shown.has(id)),
-    };
-  });
+  return models.map((model) => ({
+    ...model,
+    hiddenByDefault: !model.isCustom && hiderFor(groupOf(model))(model),
+  }));
 }
 
 type PreferenceInput = {
   readonly hiddenModels: ReadonlyArray<string>;
   readonly shownModels?: ReadonlyArray<string> | undefined;
 };
+
+/**
+ * The rows saved favorites sit on. Older mobile builds saved a favorite under an alias, such as
+ * Antigravity's default; an exact slug wins over an alias (as `resolveModelFavoriteSlug`).
+ */
+function favoriteRowSlugs(
+  models: ReadonlyArray<VisibilityModel>,
+  favoriteSlugs: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  if (favoriteSlugs.length === 0) return favoriteSlugs;
+  const rows = new Map<string, string>();
+  for (const model of models) {
+    for (const alias of model.aliases ?? []) if (!rows.has(alias)) rows.set(alias, model.slug);
+  }
+  for (const model of models) rows.set(model.slug, model.slug);
+  return favoriteSlugs.map((slug) => rows.get(slug) ?? slug);
+}
 
 /**
  * Every model the picker hides: the person's own choices over the curated defaults. A favorite
@@ -299,7 +306,10 @@ export function resolveHiddenModels(
   if (preferences !== undefined && preferences.shownModels === undefined) {
     return preferences.hiddenModels;
   }
-  const shown = new Set([...(preferences?.shownModels ?? []), ...favoriteSlugs]);
+  const shown = new Set([
+    ...(preferences?.shownModels ?? []),
+    ...favoriteRowSlugs(models, favoriteSlugs),
+  ]);
   const explicit = preferences?.hiddenModels ?? [];
   const seen = new Set(explicit);
   // An older server publishes no `hiddenByDefault`; it implied the bundled lists.

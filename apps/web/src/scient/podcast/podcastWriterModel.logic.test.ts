@@ -46,6 +46,36 @@ const settings = {
   textGenerationModelSelection: { instanceId: droid.instanceId, model: "droid/writer" },
 };
 
+it("keeps saved and chat writers that only Scient's curated default hides", () => {
+  const curatedMuse: ServerProvider = {
+    ...muse,
+    models: [
+      { slug: "muse/writer", name: "Writer", isCustom: false, capabilities: {} },
+      {
+        slug: "muse/curated",
+        name: "Curated",
+        isCustom: false,
+        capabilities: {},
+        hiddenByDefault: true,
+      },
+    ],
+  };
+  const curatedProviders = [droid, legacyAntigravity, openCode, curatedMuse];
+  const curated = { instanceId: muse.instanceId, model: "muse/curated" };
+  expect(resolvePodcastWriter(settings, curatedProviders, projectId, curated, null).model).toEqual(
+    curated,
+  );
+  expect(
+    resolvePodcastWriter(settings, curatedProviders, projectId, undefined, curated).model,
+  ).toEqual(curated);
+  // Not offered as a writer without a choice that names it.
+  expect(
+    resolvePodcastWriter(settings, curatedProviders, projectId, undefined, null)
+      .writerOptions.get(muse.instanceId)
+      ?.map(({ slug }) => slug),
+  ).toEqual(["muse/writer"]);
+});
+
 it("skips unsupported saved, chat and default writers and omits their models from the picker", () => {
   const result = resolvePodcastWriter(
     settings,

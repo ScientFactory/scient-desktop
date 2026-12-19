@@ -94,21 +94,24 @@ export function readyProviderModelSelection(
   entry: ProviderInstanceEntry | undefined,
   saved?: ModelSelection | null,
   hiddenModels?: ReadonlyArray<string>,
+  // The models the person hid; a saved model hidden only by a curated default stays.
+  savedHiddenModels?: ReadonlyArray<string>,
 ): ModelSelection | null {
   const hidden =
     hiddenModels ?? (entry ? resolveHiddenModels(entry.driverKind, entry.models, undefined) : []);
+  const savedHidden = savedHiddenModels ?? hidden;
   const defaultModel = readyProviderDefaultModel(entry, hidden);
   if (!entry || !defaultModel) return null;
   if (saved?.instanceId === entry.instanceId && entry.driverKind !== "antigravity") {
     const model = resolveSelectableModel(entry.driverKind, saved.model, entry.models);
-    if (model && !hidden.includes(model)) return saved;
+    if (model && !savedHidden.includes(model)) return saved;
   }
   if (entry.driverKind === "antigravity" && saved?.instanceId === entry.instanceId) {
-    const selection = resolveAntigravityDraftSelection(saved, entry.snapshot, hidden) ?? saved;
+    const selection = resolveAntigravityDraftSelection(saved, entry.snapshot, savedHidden) ?? saved;
     const model = resolveSelectableModel(entry.driverKind, selection.model, entry.models);
     // Missing/ambiguous variants require a choice, not a silent reasoning change.
     if (saved.model !== ANTIGRAVITY_DEFAULT_MODEL) {
-      return model && !hidden.includes(model)
+      return model && !savedHidden.includes(model)
         ? createModelSelection(entry.instanceId, model, selection.options)
         : null;
     }
@@ -132,6 +135,7 @@ export function ProviderOnboardingPicker(props: {
   ) => void;
   readonly preferredSelections?: Partial<Record<ProviderInstanceId, ModelSelection>>;
   readonly modelPreferences?: UnifiedSettings["providerModelPreferences"];
+  readonly favorites?: UnifiedSettings["favorites"];
   readonly fallbackSelection?: ModelSelection | null | undefined;
   readonly onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   readonly autoSelectReadyProvider?: boolean;
@@ -218,8 +222,12 @@ export function ProviderOnboardingPicker(props: {
           selectedEntry.driverKind,
           selectedEntry.models,
           props.modelPreferences?.[selectedEntry.instanceId],
+          (props.favorites ?? []).flatMap((favorite) =>
+            favorite.provider === selectedEntry.instanceId ? [favorite.model] : [],
+          ),
         )
       : undefined,
+    selectedEntry ? (props.modelPreferences?.[selectedEntry.instanceId]?.hiddenModels ?? []) : [],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the ready provider selection to the host selection path and closes the picker
   useEffect(() => {

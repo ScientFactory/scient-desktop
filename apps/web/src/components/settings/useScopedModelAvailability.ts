@@ -70,6 +70,9 @@ export function useScopedModelDisabledReason(
       const options = optionsForInstance(
         mergeEnvironmentSettings(candidate.settings, settings),
         eligibleProviders,
+        // SCIENT-FORK: a saved model hidden only by a curated default is still available.
+        instanceId,
+        model,
       ).get(instanceId);
       if (
         !entry?.enabled ||

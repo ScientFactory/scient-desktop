@@ -258,8 +258,8 @@ export function getAppModelOptionsForInstance(
   // A started thread keeps a model the user hid after picking it; hiding only affects new choices.
   listOptions?: {
     readonly keepHiddenSelection?: boolean;
-    // SCIENT-FORK: a saved choice keeps a model hidden only by Scient's curated default.
-    readonly keepCuratedSelection?: boolean;
+    // SCIENT-FORK: a saved choice keeps its model listed when only Scient's curated default hides it.
+    readonly curatedSelection?: string | null | undefined;
   },
 ): AppModelOption[] {
   const options: AppModelOption[] = entry.models
@@ -302,9 +302,7 @@ export function getAppModelOptionsForInstance(
       preferences,
       listOptions?.keepHiddenSelection
         ? selectedModel
-        : listOptions?.keepCuratedSelection // SCIENT-FORK
-          ? curatedOnlyHiddenSelection(settings, entry.instanceId, selectedModel)
-          : null,
+        : curatedOnlyHiddenSelection(settings, entry.instanceId, listOptions?.curatedSelection), // SCIENT-FORK
     ),
     entry.models,
     entry.driverKind,
@@ -354,14 +352,13 @@ export function resolveAppModelSelectionForInstance(
   const options = getAppModelOptionsForInstance(
     settings,
     entry,
-    resolutionOptions?.preserveUnavailableSelection ||
-      resolutionOptions?.preserveHiddenSelection ||
-      resolutionOptions?.preserveCuratedSelection // SCIENT-FORK
+    resolutionOptions?.preserveUnavailableSelection || resolutionOptions?.preserveHiddenSelection
       ? selectedModel
       : null,
     {
       keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true,
-      keepCuratedSelection: resolutionOptions?.preserveCuratedSelection === true, // SCIENT-FORK
+      // SCIENT-FORK
+      curatedSelection: resolutionOptions?.preserveCuratedSelection ? selectedModel : null,
     },
   );
   const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
@@ -459,6 +456,8 @@ export function getCustomModelOptionsByInstance(
         settings,
         entry,
         entry.instanceId === selectedInstanceId ? selectedModel : null,
+        // SCIENT-FORK: a saved choice stays listed when only a curated default hides it.
+        { curatedSelection: entry.instanceId === selectedInstanceId ? selectedModel : null },
       ),
     );
   }
@@ -469,6 +468,7 @@ function getTextGenerationModelOptionsForInstance(
   settings: UnifiedSettings,
   entry: ProviderInstanceEntry,
   selectedModel?: string | null,
+  curatedSelection?: string | null, // SCIENT-FORK
 ): AppModelOption[] {
   const unsupported = new Set(
     entry.models
@@ -476,9 +476,9 @@ function getTextGenerationModelOptionsForInstance(
       .map((model) => model.slug),
   );
   // Filter after custom entries are rebuilt so a display-name override cannot restore a model.
-  return getAppModelOptionsForInstance(settings, entry, selectedModel).filter(
-    (option) => !unsupported.has(option.slug),
-  );
+  return getAppModelOptionsForInstance(settings, entry, selectedModel, {
+    curatedSelection, // SCIENT-FORK
+  }).filter((option) => !unsupported.has(option.slug));
 }
 
 export function getTextGenerationModelOptionsByInstance(
@@ -496,6 +496,7 @@ export function getTextGenerationModelOptionsByInstance(
         settings,
         entry,
         entry.instanceId === selectedInstanceId ? selectedModel : null,
+        entry.instanceId === selectedInstanceId ? selectedModel : null, // SCIENT-FORK
       ),
     ]),
   );
@@ -531,7 +532,8 @@ export function resolveAppModelSelectionState(
   if (entry) {
     const selectedModel = selectedEntry ? selection.model : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
-    const options = getTextGenerationModelOptionsForInstance(settings, entry);
+    // SCIENT-FORK: a saved model hidden only by a curated default stays selected.
+    const options = getTextGenerationModelOptionsForInstance(settings, entry, null, selectedModel);
     const model =
       resolveSelectableModel(entry.driverKind, selectedModel, options) ??
       resolveSelectableModel(

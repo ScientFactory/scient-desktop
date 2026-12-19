@@ -31,23 +31,32 @@ export function resolvePodcastWriter(
     settings,
     projectId,
   ).filter((entry) => entry.enabled && entry.isAvailable && entry.installed);
-  const options = getTextGenerationModelOptionsByInstance(settings, capable);
-  const writerOptions = new Map(
-    available.flatMap(({ instanceId }) => {
-      const models = options.get(instanceId)?.filter((option) => !option.isUnavailable);
-      return models?.length ? [[instanceId, models] as const] : [];
-    }),
-  );
+  // A selection's own model stays listed when only Scient's curated default hides it.
+  const usableOptions = (selection: ModelSelection | null | undefined) => {
+    const options = getTextGenerationModelOptionsByInstance(
+      settings,
+      capable,
+      selection?.instanceId,
+      selection?.model,
+    );
+    return new Map(
+      available.flatMap(({ instanceId }) => {
+        const models = options.get(instanceId)?.filter((option) => !option.isUnavailable);
+        return models?.length ? [[instanceId, models] as const] : [];
+      }),
+    );
+  };
+  const writerOptions = usableOptions(writer);
   const writerEntries = available.filter((entry) => writerOptions.has(entry.instanceId));
-  const applicable = (selection: ModelSelection | null | undefined) =>
-    selection &&
-    writerOptions.get(selection.instanceId)?.some(({ slug }) => slug === selection.model)
+  const applicable = (selection: ModelSelection | null | undefined, within = writerOptions) =>
+    selection && within.get(selection.instanceId)?.some(({ slug }) => slug === selection.model)
       ? selection
       : undefined;
+  const generationModel = resolveAppModelSelectionState(settings, capable, writerEntries);
   const model =
     applicable(writer) ??
-    applicable(chatModel) ??
-    applicable(resolveAppModelSelectionState(settings, capable, writerEntries)) ??
+    (chatModel ? applicable(chatModel, usableOptions(chatModel)) : undefined) ??
+    applicable(generationModel, usableOptions(generationModel)) ??
     NO_PROVIDER_MODEL_SELECTION;
   return { model, writerEntries, writerOptions };
 }

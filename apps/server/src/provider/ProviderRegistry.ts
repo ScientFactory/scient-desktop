@@ -654,13 +654,11 @@ const retainsReadyCatalog = (
     (previousProvider.modelsRetained === true &&
       previousProvider.checkedAt === nextProvider.checkedAt));
 
-// SCIENT-FORK
-const withoutCuratedDefaults = (models: ServerProvider["models"]) =>
-  models.map(({ hiddenByDefault: _derived, ...model }) => model);
-
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
+  // SCIENT-FORK: how the registry publishes a snapshot; the previous one was published so.
+  publish?: (provider: ServerProvider) => ServerProvider,
 ): ServerProvider => {
   if (!previousProvider) {
     return nextProvider;
@@ -677,16 +675,17 @@ export const mergeProviderSnapshot = (
   );
   // SCIENT-FORK:END
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
-  // SCIENT-FORK: the published curated default is derived, not part of the machine catalog.
-  const previousWorkspaceSnapshots = Equal.equals(
-    withoutCuratedDefaults(models),
-    withoutCuratedDefaults(previousProvider.models),
-  )
-    ? previousProvider.workspaceSnapshots
-    : previousProvider.workspaceSnapshots?.map((snapshot) => ({
-        ...snapshot,
-        modelsPending: true,
-      }));
+  // SCIENT-FORK: compare as published too; curated defaults and the default model it marks
+  // are derived from the catalog, not part of it.
+  const previousWorkspaceSnapshots =
+    Equal.equals(models, previousProvider.models) ||
+    (publish !== undefined &&
+      Equal.equals(publish({ ...nextProvider, models }).models, previousProvider.models))
+      ? previousProvider.workspaceSnapshots
+      : previousProvider.workspaceSnapshots?.map((snapshot) => ({
+          ...snapshot,
+          modelsPending: true,
+        }));
   const nextWorkspaceSnapshots = nextProvider.workspaceSnapshots;
   // A provider reports only folders its own sessions saw, so registry scans of other folders stay.
   const workspaceSnapshots =
@@ -1043,7 +1042,11 @@ export const layer = Layer.effect(
               key,
               options?.replace === true
                 ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+                : mergeProviderSnapshot(
+                    mergedProviders.get(key),
+                    provider,
+                    (merged) => classifyCompatibility(merged, manifest), // SCIENT-FORK
+                  ),
             );
           }
 

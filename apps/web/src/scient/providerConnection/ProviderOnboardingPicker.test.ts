@@ -49,6 +49,23 @@ describe("readyProviderDefaultModel", () => {
     };
     expect(readyProviderModelSelection(scient, saved)).toEqual(saved);
   });
+  it("keeps a saved model hidden only by a curated default, not one the person hid", () => {
+    const provider = entry({
+      status: "ready",
+      models: [
+        { slug: "openai-codex/gpt-6.2-astra", name: "Astra", isCustom: false, capabilities: null },
+        { slug: "openai-codex/gpt-6.1-sol", name: "Sol", isCustom: false, capabilities: null },
+      ],
+    });
+    const scient = { ...provider!, driverKind: ProviderDriverKind.make("scient") };
+    const saved = { instanceId: scient.instanceId, model: "openai-codex/gpt-6.2-astra" };
+    const curatedHidden = ["openai-codex/gpt-6.2-astra"];
+    expect(readyProviderModelSelection(scient, saved, curatedHidden, [])).toEqual(saved);
+    expect(
+      readyProviderModelSelection(scient, saved, curatedHidden, ["openai-codex/gpt-6.2-astra"])
+        ?.model,
+    ).toBe("openai-codex/gpt-6.1-sol");
+  });
   it("prefers the provider's declared non-custom default", () => {
     expect(
       readyProviderDefaultModel(

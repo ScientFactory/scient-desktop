@@ -15,6 +15,8 @@ import {
 } from "./providerInstances";
 import {
   getAppModelOptionsForInstance,
+  getCustomModelOptionsByInstance,
+  getTextGenerationModelOptionsByInstance,
   resolveAppModelSelection,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
@@ -94,6 +96,62 @@ describe("saved choices under curated defaults", () => {
     expect(resolveEffectiveDefaultModelSelection(hidden, providers, astra).model).toBe(
       "openai-codex/gpt-6.1-sol",
     );
+  });
+
+  it("keeps a saved text-generation model and lists it where it is chosen", () => {
+    const providers = [curated(["openai-codex/gpt-6.2-astra"])];
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      textGenerationModelSelection: astra,
+    };
+    expect(resolveAppModelSelectionState(settings, providers).model).toBe(
+      "openai-codex/gpt-6.2-astra",
+    );
+    const listed = (byInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<{ slug: string }>>) =>
+      byInstance.get(astra.instanceId)?.map((option) => option.slug);
+    expect(
+      listed(
+        getTextGenerationModelOptionsByInstance(settings, providers, astra.instanceId, astra.model),
+      ),
+    ).toContain("openai-codex/gpt-6.2-astra");
+    expect(
+      listed(getCustomModelOptionsByInstance(settings, providers, astra.instanceId, astra.model)),
+    ).toContain("openai-codex/gpt-6.2-astra");
+    // Without a saved choice, the curated default still hides it.
+    expect(listed(getCustomModelOptionsByInstance(settings, providers))).toEqual([
+      "openai-codex/gpt-6.1-sol",
+    ]);
+  });
+
+  it("keeps a picked model hidden only by a curated default, not one the person hid", () => {
+    const providers = [curated(["openai-codex/gpt-6.2-astra"])];
+    expect(
+      resolveAppModelSelectionForInstance(
+        astra.instanceId,
+        DEFAULT_UNIFIED_SETTINGS,
+        providers,
+        astra.model,
+        { preserveCuratedSelection: true },
+      ),
+    ).toBe("openai-codex/gpt-6.2-astra");
+    expect(
+      resolveAppModelSelectionForInstance(
+        astra.instanceId,
+        {
+          ...DEFAULT_UNIFIED_SETTINGS,
+          providerModelPreferences: {
+            [astra.instanceId]: {
+              hiddenModels: ["openai-codex/gpt-6.2-astra"],
+              modelOrder: [],
+              shownModels: [],
+            },
+          },
+        },
+        providers,
+        astra.model,
+        { preserveCuratedSelection: true },
+      ),
+    ).toBe("openai-codex/gpt-6.1-sol");
   });
 });
 

@@ -80,6 +80,38 @@ describe("curated agent defaults", () => {
     expect(hiddenSlugs(marked)).toEqual([]);
   });
 
+  it("keeps the bundled lists for an account without a usable featured match", () => {
+    const marked = markDefaultHiddenModels(
+      "omp",
+      [
+        // Oh My Pi's Antigravity account has no featured list.
+        model("google-antigravity/gemini-3-flash"),
+        model("google-antigravity/claude-opus-5-5-high"),
+        // A featured list that names none of the account's models.
+        model("openai-codex/gpt-7-sol"),
+        model("openai-codex/gpt-6-sol"),
+      ],
+      featured,
+    );
+    expect(hiddenSlugs(marked)).toEqual([
+      "google-antigravity/gemini-3-flash",
+      "openai-codex/gpt-6-sol",
+    ]);
+  });
+
+  it("never hides every usable model of a standalone driver", () => {
+    const marked = markDefaultHiddenModels(
+      "antigravity",
+      [
+        model("gemini-4-carbon"),
+        model("gemini-3.8-flash"),
+        model("gemini-helium", { unavailableReason: "Not offered on this plan." }),
+      ],
+      featured,
+    );
+    expect(hiddenSlugs(marked)).toEqual([]);
+  });
+
   it("matches a featured model through an alias on the same account", () => {
     const marked = markDefaultHiddenModels(
       "scient",
@@ -135,6 +167,27 @@ describe("hidden models the picker applies", () => {
         favorites,
       ),
     ).toEqual(["openai-codex/gpt-6-sol"]);
+  });
+
+  it("keeps a favorite saved under an alias on its model's row", () => {
+    const models = [
+      { ...model("gemini-4-argon", { aliases: ["antigravity-default"] }), hiddenByDefault: true },
+      { ...model("antigravity-default"), hiddenByDefault: true },
+      { ...model("gemini-4-neon", { aliases: ["antigravity-default"] }), hiddenByDefault: true },
+    ];
+    // The first row with the alias is the favorite's row; an exact slug would win over it.
+    expect(
+      resolveHiddenModels("antigravity", models.slice(0, 1), undefined, ["antigravity-default"]),
+    ).toEqual([]);
+    expect(resolveHiddenModels("antigravity", models, undefined, ["antigravity-default"])).toEqual([
+      "gemini-4-argon",
+      "gemini-4-neon",
+    ]);
+    expect(
+      resolveHiddenModels("antigravity", [models[0]!, models[2]!], undefined, [
+        "antigravity-default",
+      ]),
+    ).toEqual(["gemini-4-neon"]);
   });
 
   it("uses the bundled defaults when an older server publishes none", () => {

@@ -189,8 +189,10 @@ For each subscription Scient Agent connects, and for the standalone Antigravity 
 model picker starts with a short list of current models. Every other model starts hidden,
 including models the provider adds later, until Scient adds them to the list. Scient updates
 these lists without an app release. Hidden models stay in **Settings > Providers > Models**,
-where you can turn any of them on, and a model you star always shows. Other Scient Agent
-accounts, API keys and custom models show all their models.
+where you can turn any of them on, and a model you star always shows. If a provider renames its
+models so that none on the list remain, the picker falls back to the earlier hidden list and
+never hides every model. Other Scient Agent accounts, API keys and custom models show all their
+models; the Antigravity account of Pi and Oh My Pi keeps its earlier hidden list.
 
 | Subscription    | Shown by default                                                   | Preferred implicit default |
 | --------------- | ------------------------------------------------------------------ | -------------------------- |
@@ -206,10 +208,13 @@ the picker shows the newest Astra it has, and Gemini 4 Hydrogen in Helium's plac
 
 Scient saves only the models you turn on or off yourself, so later changes to these lists
 still reach you while your own choices stay. Settings saved before December 2026 listed every
-hidden model; Scient converts them once and keeps the models you hid yourself. Older settings
-can't show whether you turned on any other model, so those follow the new lists; star the model
-or turn it on again in **Settings > Providers > Models**. Existing conversations, your saved
-default model and a model chosen in a draft stay as they are, even when the new list hides them.
+hidden model; Scient converts them once. It keeps every model you hid that Scient never hid
+itself; a model both hid follows the new lists. Older settings can't show whether you turned on
+any other model, so those follow the new lists too; star the model or turn it on again in
+**Settings > Providers > Models**. Existing conversations and the models you saved for new chats,
+drafts, text generation and podcasts stay as they are, even when the new list hides them.
+Returning to a Scient version from before December 2026 forgets the models you turned on, and
+updating again converts your settings once more.
 
 These are preferences, not a promise of account access. An implicit selection uses a model
 the picker shows, preferring the one in the table, only when the provider offers it. Scient

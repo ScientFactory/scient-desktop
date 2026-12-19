@@ -25,7 +25,11 @@ import {
 } from "@t3tools/contracts";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import {
+  applyAutomaticModelDefaults,
+  createModelCapabilities,
+  markDefaultHiddenModels,
+} from "@t3tools/shared/model";
 import { checkClaudeProviderStatus } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -249,38 +253,63 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
         );
       });
 
-      it("keeps folder catalogs when an unchanged refresh lacks only the curated defaults", () => {
-        const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+      it("keeps folder catalogs when an unchanged refresh differs only by what publishing derives", () => {
+        const model = (slug: string, isDefault?: boolean) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+          ...(isDefault ? { isDefault } : {}),
+        });
+        // Antigravity reports Argon as its default; the curated list hides it, so publishing
+        // marks it hidden and moves the default to a shown model.
         const refreshed: ServerProvider = {
-          driver: ProviderDriverKind.make("scient"),
-          instanceId: ProviderInstanceId.make("scient"),
+          driver: ProviderDriverKind.make("antigravity"),
+          instanceId: ProviderInstanceId.make("antigravity"),
           enabled: true,
           installed: true,
           status: "ready",
-          auth: { status: "unknown" },
-          version: "0.1.0",
+          auth: { status: "authenticated" },
+          version: "1.6.1",
           checkedAt: "2026-12-19T00:00:00.000Z",
-          models: [model("openai-codex/gpt-6.1-sol"), model("openai-codex/gpt-6-sol")],
+          models: [model("gemini-4-argon", true), model("gemini-4-neon")],
           slashCommands: [],
           skills: [],
         };
-        // The registry published the same catalog with Scient's curated defaults marked.
+        const publish = (provider: ServerProvider): ServerProvider => ({
+          ...provider,
+          models: applyAutomaticModelDefaults(
+            provider.driver,
+            markDefaultHiddenModels(
+              provider.driver,
+              provider.models,
+              ModelManifest.featuredModels(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            ),
+          ),
+        });
         const published = upsertProviderWorkspaceSnapshot(
-          {
-            ...refreshed,
-            models: refreshed.models.map((entry, index) => ({
-              ...entry,
-              hiddenByDefault: index === 1,
-            })),
-          },
+          publish(refreshed),
           "/project",
           refreshed,
         );
+        assert.strictEqual(published.models[0]?.hiddenByDefault, true);
+        assert.strictEqual(published.models[0]?.isDefault, undefined);
+        const pending = (provider: ServerProvider) =>
+          provider.workspaceSnapshots?.map(({ cwd, modelsPending }) => ({ cwd, modelsPending }));
         assert.deepStrictEqual(
-          mergeProviderSnapshot(published, refreshed).workspaceSnapshots?.map(
-            ({ cwd, modelsPending }) => ({ cwd, modelsPending }),
+          pending(mergeProviderSnapshot(published, refreshed, publish)),
+          pending(published),
+        );
+        // A real catalog change still rescans the folder.
+        assert.deepStrictEqual(
+          pending(
+            mergeProviderSnapshot(
+              published,
+              { ...refreshed, models: [...refreshed.models, model("gemini-helium")] },
+              publish,
+            ),
           ),
-          published.workspaceSnapshots?.map(({ cwd, modelsPending }) => ({ cwd, modelsPending })),
+          [{ cwd: "/project", modelsPending: true }],
         );
       });
 
