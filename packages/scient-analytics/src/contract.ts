@@ -457,7 +457,7 @@ const HEALTH_OUTCOMES = new Set(["started", "completed", "failed", "abnormal"]);
 const UPDATE_STEP_OUTCOMES: Readonly<Record<string, ReadonlyArray<string>>> = {
   check: ["started", "completed", "failed"],
   download: ["started", "completed", "failed"],
-  install: ["handoff-attempted", "failed"],
+  install: ["handoff-attempted", "failed", "skipped"],
   apply: ["completed", "not-applied", "superseded"],
 };
 const UPDATE_FAILURE_CLASSES = [
@@ -1832,6 +1832,22 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
 }
 
 const DOWNLOAD_MODES = ["differential", "full", "unknown"];
+/** How an install began: a click, or Scient's own install at Quit, after inactivity or at launch. */
+const UPDATE_INSTALL_MODES = ["click", "quit", "idle", "launch"];
+/** Why a Quit or a launch with a downloaded update left it. */
+const UPDATE_SKIP_REASONS = [
+  "automatic-off",
+  "work-running",
+  "quit-confirmed",
+  "update-busy",
+  "not-installable",
+  "unsaved",
+  "check-failed",
+  "launch-tried",
+  "not-ready",
+  "newer-offer",
+  "pending-open",
+];
 
 function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
   closedEvent(input);
@@ -1856,6 +1872,12 @@ function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
       ? { attemptRef }
       : {}),
     ...(durationMs === undefined ? {} : { durationBucket: updateAgeBucket(durationMs) }),
+    ...(step === "install" || step === "apply"
+      ? optionalClosed(input, "installMode", UPDATE_INSTALL_MODES)
+      : {}),
+    ...(step === "install" && outcome === "skipped"
+      ? { skipReason: closedCategory(property(input, "skipReason"), UPDATE_SKIP_REASONS) }
+      : {}),
     // What a download transferred and how: only a download's own outcome carries them.
     ...(step !== "download"
       ? {}

@@ -3066,6 +3066,114 @@
       }
     },
     {
+      "case": "app.update.outcome:install-automatic",
+      "name": "app.update.outcome",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "step": "install",
+        "outcome": "handoff-attempted",
+        "trigger": "background",
+        "targetVersion": "0.6.43",
+        "sourceKind": "scient_mirror",
+        "packageKind": "nsis",
+        "attemptRef": "3f9a0c1d2e4b5a67",
+        "installMode": "launch",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "app.update.outcome:install-skipped",
+      "name": "app.update.outcome",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "step": "install",
+        "outcome": "skipped",
+        "trigger": "background",
+        "targetVersion": "0.6.43",
+        "packageKind": "zip",
+        "attemptRef": "3f9a0c1d2e4b5a67",
+        "installMode": "quit",
+        "skipReason": "work-running",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "app.update.outcome:install-skipped-hostile",
+      "name": "app.update.outcome",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "step": "install",
+        "outcome": "skipped",
+        "skipReason": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "app.update.outcome:apply-automatic",
+      "name": "app.update.outcome",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "step": "apply",
+        "outcome": "completed",
+        "targetVersion": "0.6.43",
+        "packageKind": "appimage",
+        "attemptRef": "3f9a0c1d2e4b5a67",
+        "durationBucket": "under-1m",
+        "installMode": "idle",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "app.update.outcome:install-skipped-launch",
+      "name": "app.update.outcome",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "step": "install",
+        "outcome": "skipped",
+        "trigger": "background",
+        "targetVersion": "0.6.43",
+        "packageKind": "nsis",
+        "attemptRef": "3f9a0c1d2e4b5a67",
+        "installMode": "launch",
+        "skipReason": "launch-tried",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "app.update.outcome:install-skipped-pending-open",
+      "name": "app.update.outcome",
+      "privacyLevel": "essential",
+      "consentLevel": "essential",
+      "properties": {
+        "step": "install",
+        "outcome": "skipped",
+        "trigger": "background",
+        "targetVersion": "0.6.43",
+        "packageKind": "zip",
+        "attemptRef": "4a0b1d2e3f5c6b78",
+        "installMode": "launch",
+        "skipReason": "pending-open",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "app.update.outcome:outcome-hostile",
       "name": "app.update.outcome",
       "privacyLevel": "essential",

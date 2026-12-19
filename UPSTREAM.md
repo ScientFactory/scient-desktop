@@ -270,7 +270,37 @@ update source on every channel. Keep electron-updater's own install-on-quit off.
 Scient owns automatic installs in `apps/desktop/src/scient/automaticUpdates`. The per-machine
 preference defaults on. After the quit guard or a 30-minute idle period and cancellable
 notice, require a fresh backend preflight and use the same version-bound save barriers.
-Quit must stay closed. Only idle and requested restarts ask the installer to reopen. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
+Quit must stay closed. Only idle, launch and requested restarts ask the installer to reopen.
+At launch, before the backend starts (a `DesktopApp.ts` seam calling
+`DesktopUpdates.installReadyUpdateAtLaunch`), an update an earlier run finished downloading
+(`runtime/desktop-update-ready.json`) installs when the preference is on, without either save
+barrier: no window has loaded the app and nothing runs. It never retries a version whose install
+did not apply, and starts at most once per version: once the install holds the updater, the
+record keeps `launchAttempted` for that version (within 5 seconds), or the install does not
+begin. A launch install never waits behind another check; it leaves the update for later. It
+also leaves it (`pending-open`) when this run was opened with a file or link that waits in
+memory for the app (`scient/automaticUpdates/launchActivation.ts`, noted by the opened-file
+queue, `DesktopWebLinks.receive` and the provider sign-in handoff), checked before it starts and
+at each save barrier, the last just before the handoff. Its skip facts are forked, so startup
+never waits on the facts journal.
+Its check, the cached archive's verification and macOS native preparation wait at most 10, 15
+and 45 seconds; past any of them the app starts as usual. The check is forked into the
+updater's scope, so one that outlasts the wait keeps its reservation and records its own
+outcome. The lifecycle owns shutdown, unchanged: the launch install has no Quit or signal
+handler of its own. `DesktopApp` (through `scient/automaticUpdates/installAtLaunch.ts`) passes it
+the `DesktopShutdown` request, and that request (from a Quit, a signal or a relaunch) is the only
+thing that stops it. The request ends the waits and native preparation. One that arrives later
+makes the installer leave Scient closed, decided with nothing left to await before the installer
+starts. Once shutdown is requested, `quitting` is the lifecycle's: no postponed, failed or
+interrupted install clears it, and startup returns right after the launch install
+(`DesktopShutdown.isRequested`), so no backend or window starts during that shutdown. Scient is
+therefore left closed only while the lifecycle's ordinary shutdown is under way, which macOS
+relies on when it leaves the exit to the lifecycle. Separately, `NodeRuntime.runMain` interrupts
+the main fiber on SIGINT and SIGTERM: a launch install that has not called the installer yet is
+interrupted with startup, gives the updater back, and the app exits without installing (a
+Squirrel.Mac update already armed still installs at that exit). The ready record is written after the downloaded state is
+published, one write at a time, through a temporary file renamed over it (retried twice on
+failure; a leftover temporary file is removed). Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
 whose `downloadAndPrepareUpdate` arms installation after ordinary termination. Electron's
 public API has no prepare-without-arming or cancellation operation; changing
 `electron-updater.autoInstallOnAppQuit` cannot change that native guarantee.

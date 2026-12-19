@@ -38,6 +38,8 @@ import { clerkSignInReturnPort, createClerkBridgeWithSignInReturn } from "./Cler
 // SCIENT-FORK:START — a window opened while running in the background is shown once ready.
 import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK: an activation this run must keep holds off an install at launch.
+import { noteExternalActivation } from "../scient/automaticUpdates/launchActivation.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
@@ -304,6 +306,8 @@ export const make = Effect.gen(function* () {
         if (!value) return false;
         const request = readCodexAuthHandoff(value, environment.isDevelopment);
         if (!request) return false;
+        // SCIENT-FORK: this process receives the sign-in; an install at launch must not restart it.
+        noteExternalActivation();
         void runPromise(
           Effect.gen(function* () {
             yield* electronApp.whenReady;

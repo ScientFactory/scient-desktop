@@ -1244,8 +1244,26 @@ URLs, hosts, paths, raw errors and the updater's `message` never enter them.
 
 `app.update.outcome` records a start and one terminal outcome per check/download attempt:
 `check` and `download` (`started`, `completed`, `failed`), `install` (`handoff-attempted`,
-`failed`) and `apply` (`completed`, `not-applied`, `superseded`). `trigger`
-is `user` or `background` (startup and four-hourly checks, the background download).
+`failed`, `skipped`) and `apply` (`completed`, `not-applied`, `superseded`). `trigger`
+is `user` or `background` (startup and four-hourly checks, the background download, and
+Scient's own installs); `apply` carries no `trigger`.
+`installMode` on `install` and `apply` says how the install began: `click` (Restart now, Settings,
+the menu, startup recovery or another device), or Scient's own at `quit`, after inactivity
+(`idle`) or at `launch`. The install record carries it to the next launch's `apply`, so
+automatic and clicked installs that reached their target can be counted apart. `skipped` records
+a Quit or a launch that found a downloaded update and left it, once per opportunity and never
+for the idle check, with `installMode` `quit` or `launch` and `skipReason`: `automatic-off`,
+`work-running` (work, terminals or recordings, or readiness that could not be read),
+`quit-confirmed` (the person confirmed stopping work; an update never starts over it),
+`update-busy`, `not-installable` (this version's install did not apply before, its archive is
+gone, or the launch could not record its attempt), `unsaved`, `check-failed` (failed, or no
+answer within 10 seconds; the check itself still records its own outcome when it ends),
+`launch-tried` (a launch install of this version already began once), `not-ready` (the cached
+archive or macOS preparation was not ready in time, or the feed stopped offering it),
+`newer-offer` or `pending-open` (Scient was opened with a file or link that waits for the app,
+which the restart would lose). A Quit or signal during a launch install records nothing for it.
+A launch skip is written to the facts journal in the background, so startup never waits on it.
+A skipped outcome is not an install attempt and has no later `apply`.
 `failureClass` (failed only) comes from electron-updater's codes, HTTP statuses and Node/Chromium
 network errors: `network`, `timeout`, `certificate`, `http_4xx`, `http_5xx`, `feed` (the feed lacks
 a channel file, release or asset), `checksum`, `signature`, `disk_full`, `permission`,
@@ -1293,7 +1311,15 @@ successful check that found none, and `unknown` after a failed check even if an 
 offer remains retained), `stageAgeBucket`, `lastCheckAgeBucket` (last successful check, or `never`),
 `errorContext` on errors, `progressBucket` and `sinceProgressBucket` while downloading,
 `readyAgeBucket` when downloaded, `disabledClass` when off and `droppedFactsBucket`. A ready
-update waiting for days is not a failed install.
+update waiting for days is not a failed install. `readyAgeBucket` counts from the first time
+this version finished downloading, in this run or an earlier one
+(`runtime/desktop-update-ready.json`, kept until a launch runs that version or a newer one), so
+it shows how long an installation has sat on a downloaded update across restarts.
+
+Releases from 0.6.37 until the fix (`server.ts` gives the telemetry receiver the runtime's
+analytics layer) delivered none of these facts, nor `app.health` terminations: the receiver was
+first built outside the runtime's analytics and acknowledged every fact as never to be sent, so
+the desktop dropped them. Absence of these events from those builds is not evidence of anything.
 
 Installs run with every backend stopped and an apply outcome is known before any backend starts,
 so both events wait in a persisted journal in the desktop process

@@ -26,6 +26,33 @@ import {
 import { classifyUpdateFailure, type UpdateFailureClass } from "./updateFailureClass.ts";
 
 export type UpdateTrigger = "user" | "background";
+/** How an install began: a person's click, or Scient at a Quit, after inactivity or at launch. */
+export type AutomaticInstallMode = "quit" | "idle" | "launch";
+export type InstallMode = "click" | AutomaticInstallMode;
+/** Why a Quit or a launch with a downloaded update did not install it. */
+export type InstallSkipReason =
+  /** Automatic installs are turned off on this computer. */
+  | "automatic-off"
+  /** Running or queued work, terminals, recordings, or readiness that could not be read. */
+  | "work-running"
+  /** The person confirmed a Quit that stops work; an update never starts over it. */
+  | "quit-confirmed"
+  /** Another update action (a check, a download, an install) holds the updater. */
+  | "update-busy"
+  /** This version's earlier install did not apply, or its archive is gone. */
+  | "not-installable"
+  /** A workspace could not confirm its save. */
+  | "unsaved"
+  /** The launch's update check failed or timed out. */
+  | "check-failed"
+  /** A launch install of this version already began once; it is never repeated at launch. */
+  | "launch-tried"
+  /** The downloaded archive was not ready in time, or the feed no longer offers it. */
+  | "not-ready"
+  /** The feed now offers a newer release, which downloads first. */
+  | "newer-offer"
+  /** Scient was opened with a file or link that waits for the app; a restart would lose it. */
+  | "pending-open";
 export type UpdatePackageKind = "zip" | "nsis" | "appimage" | "deb";
 export type UpdateSourceKind = "github" | "scient_mirror" | "administrator";
 
@@ -35,7 +62,13 @@ export const CurrentUpdateTrigger = Context.Reference<UpdateTrigger>(
   { defaultValue: () => "user" },
 );
 
-const BACKGROUND_CHECK_REASONS = new Set(["startup", "poll", "resume", "startup-recovery"]);
+const BACKGROUND_CHECK_REASONS = new Set([
+  "startup",
+  "poll",
+  "resume",
+  "startup-recovery",
+  "launch-install",
+]);
 const SUMMARY_INTERVAL = "24 hours";
 
 function checkTrigger(reason: string): UpdateTrigger {
@@ -68,6 +101,7 @@ export interface UpdateInstallRecord {
   readonly targetVersion: string;
   readonly startedAt?: number | undefined;
   readonly attemptRef?: string | undefined;
+  readonly installMode?: InstallMode | undefined;
 }
 
 /** What a launch observes about the install a previous run handed to the installer. */
@@ -106,6 +140,7 @@ interface Attempt {
   readonly trigger: UpdateTrigger;
   readonly targetVersion: string | null;
   readonly finished: boolean;
+  readonly installMode?: InstallMode;
 }
 
 type AttemptStep = "check" | "download" | "install";
@@ -115,6 +150,8 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
   readonly packageKind: UpdatePackageKind | undefined;
   readonly sourceKind: Effect.Effect<UpdateSourceKind | undefined>;
   readonly policyOff: boolean;
+  /** When `version` first finished downloading, in this run or an earlier one. */
+  readonly readySince?: (version: string) => Effect.Effect<number | undefined>;
 }) {
   const random = yield* SecureRandom.SecureRandom;
   const attempts = yield* Ref.make<Partial<Record<AttemptStep, Attempt>>>({});
@@ -148,13 +185,19 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
   const begin = Effect.fn("DesktopUpdateOutcomes.begin")(function* (
     step: AttemptStep,
     targetVersion: string | null,
+    installMode?: InstallMode,
   ) {
     const attempt: Attempt = {
       ref: yield* newRef,
       startedAt: yield* Clock.currentTimeMillis,
-      trigger: yield* CurrentUpdateTrigger,
+      // Scient's own installs run in the background, whoever's action started the app's work.
+      trigger:
+        installMode === undefined || installMode === "click"
+          ? yield* CurrentUpdateTrigger
+          : "background",
       targetVersion,
       finished: false,
+      ...(installMode === undefined ? {} : { installMode }),
     };
     yield* Ref.update(attempts, (current) => ({ ...current, [step]: attempt }));
     return attempt;
@@ -169,6 +212,7 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       readonly failureClass?: UpdateFailureClass;
       readonly durationMs?: number;
       readonly transfer?: DownloadTransferProperties;
+      readonly skipReason?: InstallSkipReason;
     } = {},
   ) {
     const targetVersion = details.targetVersion ?? attempt.targetVersion;
@@ -179,6 +223,8 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       attemptRef: attempt.ref,
       ...(yield* context),
       ...(targetVersion === null ? {} : { targetVersion }),
+      ...(attempt.installMode === undefined ? {} : { installMode: attempt.installMode }),
+      ...(details.skipReason === undefined ? {} : { skipReason: details.skipReason }),
       ...(details.failureClass === undefined ? {} : { failureClass: details.failureClass }),
       ...(details.durationMs === undefined ? {} : { durationMs: details.durationMs }),
       ...details.transfer,
@@ -234,6 +280,11 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
     const lastCheck = yield* Ref.get(lastCheckRef);
     const lastSuccessfulCheckAt = yield* Ref.get(lastSuccessfulCheckAtRef);
     const targetVersion = state.downloadedVersion ?? state.availableVersion;
+    // A ready update waits across launches; the earliest download of this version counts.
+    const readySince =
+      state.downloadedVersion === null || options.readySince === undefined
+        ? undefined
+        : yield* options.readySince(state.downloadedVersion);
     yield* record("app.update.summary", {
       reason,
       status: state.status,
@@ -263,7 +314,7 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
           }
         : {}),
       ...(state.status === "downloaded"
-        ? { readyAgeMs: Math.max(0, now - times.downloadedAt) }
+        ? { readyAgeMs: Math.max(0, now - Math.min(times.downloadedAt, readySince ?? Infinity)) }
         : {}),
       ...(state.status === "disabled"
         ? { disabledClass: disabledClass(state, options.policyOff) }
@@ -307,10 +358,27 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
     downloadCompleted: finish("download", "completed"),
     downloadFailed: (cause: unknown) => finish("download", "failed", { cause }),
     /** Starts an install attempt; its reference goes in the install record for the next launch. */
-    installStarted: (targetVersion: string) =>
+    installStarted: (targetVersion: string, installMode: InstallMode = "click") =>
       Option.isNone(options.facts)
         ? Effect.undefined
-        : begin("install", targetVersion).pipe(Effect.map((attempt) => attempt.ref)),
+        : begin("install", targetVersion, installMode).pipe(Effect.map((attempt) => attempt.ref)),
+    /** A Quit or launch that found a downloaded update and left it; never an install attempt. */
+    installSkipped: Effect.fn("DesktopUpdateOutcomes.installSkipped")(function* (
+      installMode: "quit" | "launch",
+      skipReason: InstallSkipReason,
+      targetVersion: string,
+    ) {
+      if (Option.isNone(options.facts)) return;
+      const attempt: Attempt = {
+        ref: yield* newRef,
+        startedAt: yield* Clock.currentTimeMillis,
+        trigger: "background",
+        targetVersion,
+        finished: true,
+        installMode,
+      };
+      yield* outcome("install", attempt, "skipped", { skipReason });
+    }),
     // A postponed action is neither an install failure nor a handoff. Discard its local
     // correlation id so a later native error cannot be attributed to an abandoned attempt.
     installDeferred: Ref.update(attempts, ({ install: _install, ...rest }) => rest),
@@ -337,6 +405,7 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
         // The prior process's download source is not stored in the install record.
         ...(options.packageKind === undefined ? {} : { packageKind: options.packageKind }),
         ...(install.attemptRef === undefined ? {} : { attemptRef: install.attemptRef }),
+        ...(install.installMode === undefined ? {} : { installMode: install.installMode }),
         ...(install.startedAt === undefined
           ? {}
           : { durationMs: Math.max(0, now - install.startedAt) }),
