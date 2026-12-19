@@ -67,3 +67,12 @@ export const DesktopBrowserCommand = Schema.Union([
   // SCIENT-FORK:END
 ]);
 export type DesktopBrowserCommand = typeof DesktopBrowserCommand.Type;
+
+// SCIENT-FORK:START — Scient Browser: the agent's input carries its action's deadline.
+/**
+ * A param the server adds to the agent's relayed `Input.*` commands: when, in epoch
+ * milliseconds, the action that sent it gives up. The desktop removes it before Chromium sees
+ * it, and never sends input it held for the person past it.
+ */
+export const DESKTOP_INPUT_DEADLINE_PARAM = "scientDeadline";
+// SCIENT-FORK:END

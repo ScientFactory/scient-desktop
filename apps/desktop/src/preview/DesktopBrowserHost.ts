@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Names download files on the shared disk.
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
+  // SCIENT-FORK
+  DESKTOP_INPUT_DEADLINE_PARAM,
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
@@ -64,6 +66,10 @@ const PERSON_LONG_USE_MS = 10_000;
 const GUEST_CAPTURE_TIMEOUT = "2 seconds";
 const PERSON_USED_TAB_MESSAGE =
   "The person used this tab for 10 seconds while this input waited, so it was not sent. Read the page with preview_snapshot before acting again, and keep their edits.";
+const ACTION_EXPIRED_MESSAGE =
+  "This action ran out of time while the person used the tab, so its input was not sent. Read the page with preview_snapshot before acting again.";
+const TURN_ENDED_MESSAGE =
+  "The agent's turn ended while the person used the tab, so this input was not sent.";
 /** These finish what an earlier event started, so they are never held apart from it. */
 const INPUT_COMPLETIONS = new Set<unknown>(["mouseReleased", "keyUp", "touchEnd", "touchCancel"]);
 // SCIENT-FORK:END
@@ -247,6 +253,8 @@ interface AttachedTab {
   agentInputSettledAt: number;
   /** The agent's input in order; each starts once the one before it was let through. */
   agentInputGate: Promise<void>;
+  /** Advances when the agent's turn ends or Stop, so input it left held is never sent. */
+  agentInputEpoch: number;
   // SCIENT-FORK:END
 }
 
@@ -465,8 +473,9 @@ export const make = Effect.gen(function* () {
         // SCIENT-FORK:START — Drawn from the agent's first command to its turn's end, so a
         // screenshot or click never waits for the tab to wake.
         (tab.agentUsed && agentTurns.has(tab.key.threadId)) ||
-        // SCIENT-FORK:END
-        tab.waitingScreenshots.some((waiting) => waiting.live()));
+        // A screenshot the turn's end let go of is still sent in turn, but draws nothing.
+        tab.waitingScreenshots.some((waiting) => waiting.held && waiting.live()));
+    // SCIENT-FORK:END
     if (tab.painting === active) return;
     tab.painting = active;
     runFork(PubSub.publish(painting, { key: tab.key, active }));
@@ -635,19 +644,27 @@ export const make = Effect.gen(function* () {
 
   /**
    * Holds the agent's input while the person uses the tab and lets it through once they stop.
-   * Held past PERSON_LONG_USE_MS it is dropped, never sent late into a page the person changed.
+   * Held past PERSON_LONG_USE_MS, past its action's deadline or across the turn's end, it is
+   * dropped, never sent late into a page the person changed.
    */
-  const waitForPerson = async (tab: AttachedTab, live: () => boolean) => {
+  const waitForPerson = async (
+    tab: AttachedTab,
+    live: () => boolean,
+    epoch: number,
+    deadline: number,
+  ) => {
     const refusal = await runPromise(
       Effect.gen(function* () {
         const start = yield* Clock.currentTimeMillis;
         for (;;) {
+          if (tab.agentInputEpoch !== epoch) return TURN_ENDED_MESSAGE;
           const at = yield* Clock.currentTimeMillis;
           const left = tab.personUntil - at;
           if (left <= 0) return null;
+          if (at >= deadline) return ACTION_EXPIRED_MESSAGE;
           const waited = at - start;
           if (waited >= PERSON_LONG_USE_MS) return PERSON_USED_TAB_MESSAGE;
-          yield* Effect.sleep(Math.min(left, PERSON_LONG_USE_MS - waited));
+          yield* Effect.sleep(Math.min(left, PERSON_LONG_USE_MS - waited, deadline - at));
           if (!live())
             return "The preview changed before it took this input. Check the page before retrying.";
         }
@@ -661,9 +678,11 @@ export const make = Effect.gen(function* () {
     tab: AttachedTab,
     params: Record<string, unknown>,
     live: () => boolean,
+    deadline: number,
   ) => {
+    const epoch = tab.agentInputEpoch;
     const admitted = tab.agentInputGate.then(() =>
-      INPUT_COMPLETIONS.has(params["type"]) ? undefined : waitForPerson(tab, live),
+      INPUT_COMPLETIONS.has(params["type"]) ? undefined : waitForPerson(tab, live, epoch, deadline),
     );
     tab.agentInputGate = admitted.catch(() => {});
     return admitted;
@@ -735,6 +754,11 @@ export const make = Effect.gen(function* () {
       tab.agentUsed = false;
       // Still sent in turn, so the queue keeps moving, but no longer kept focused.
       for (const waiting of tab.waitingScreenshots) waiting.held = false;
+      // SCIENT-FORK:START — Nobody waits on a capture Chromium never answered: stop drawing
+      // and prodding for it. Its screenshot turn still serializes the next capture.
+      tab.capturing.clear();
+      tab.agentInputEpoch += 1;
+      // SCIENT-FORK:END
       dropFocusHolds(tab);
     }
   };
@@ -771,7 +795,10 @@ export const make = Effect.gen(function* () {
     ) => {
       // A press can wait for host composition while the document or the requesting session
       // changes. Its release still belongs to the delivered press, so only presses check the page.
-      const press = params["type"] === "mousePressed" || params["type"] === "touchStart";
+      // SCIENT-FORK:START — Any input that starts something can wait for the person, so it
+      // checks the page too; a release or key-up still finishes what was delivered.
+      const press = !INPUT_COMPLETIONS.has(params["type"]);
+      // SCIENT-FORK:END
       const checkInput = () => {
         if (annotated(method)) throw new Error(ANNOTATING_MESSAGE);
         if (
@@ -847,6 +874,9 @@ export const make = Effect.gen(function* () {
           // SCIENT-FORK:START
           const navigation = tab.navigation;
           const agentSession = owner === undefined || !streamingOwners.has(owner);
+          // The server's deadline for the action; Chromium never sees it.
+          const inputDeadline = params[DESKTOP_INPUT_DEADLINE_PARAM];
+          delete params[DESKTOP_INPUT_DEADLINE_PARAM];
           // SCIENT-FORK:END
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
           if (AGENT_INPUT_METHOD.test(method)) {
@@ -875,6 +905,7 @@ export const make = Effect.gen(function* () {
                   tab,
                   params,
                   () => tab.relay === relay && (owner === undefined || !detachedOwners.has(owner)),
+                  typeof inputDeadline === "number" ? inputDeadline : Number.POSITIVE_INFINITY,
                 )
               : null;
           // SCIENT-FORK:END
@@ -1173,6 +1204,7 @@ export const make = Effect.gen(function* () {
       agentInputs: 0,
       agentInputSettledAt: Number.NEGATIVE_INFINITY,
       agentInputGate: Promise.resolve(),
+      agentInputEpoch: 0,
       // SCIENT-FORK:END
     };
     tabs.set(id, tab);

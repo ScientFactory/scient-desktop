@@ -19,6 +19,8 @@ interface Surface {
   visible: boolean;
   /** The guest's last real page size in DIPs, which a parked view keeps. */
   page: { width: number; height: number };
+  /** Drawn for capture with one pixel inside the window, which never takes the person's input. */
+  parked: boolean;
   ready: Promise<Electron.WebContents>;
   guest?: Electron.WebContents;
   expiry?: ReturnType<typeof setTimeout> | undefined;
@@ -119,6 +121,7 @@ function createSurface(
     lease,
     visible: false,
     page,
+    parked: false,
     ready: promise,
     closed,
   };
@@ -128,6 +131,11 @@ function createSurface(
   previewOwners.set(frame, owner);
   frame.setWindowOpenHandler(() => ({ action: "deny" }));
   frame.on("will-navigate", (event) => event.preventDefault());
+  // A click on a parked view's one pixel reaches no page (its host ignores pointers), and
+  // the keyboard focus the click moved goes back to the app.
+  frame.on("focus", () => {
+    if (current.parked && !current.owner.isDestroyed()) current.owner.webContents.focus();
+  });
   frame.once("destroyed", () => reject(new Error("Browser container closed")));
   frame.on("will-attach-webview", (event, preferences, params) => {
     if (current.guest || current.owner.isDestroyed() || params.partition !== partition) {
@@ -243,6 +251,7 @@ export async function updatePreviewSurface(
     // captures are sharp, and nearly transparent so translucent themes never show it.
     const parked = !layout.visible && layout.drawing;
     current.visible = layout.visible;
+    current.parked = parked;
     if (!layout.visible && guest) returnPreviewFocus(guest, owner.webContents);
     // A slot that is not displayed measures 0. Its page keeps the last real size.
     const measured = layout.pageWidth > 0 && layout.pageHeight > 0;
@@ -273,6 +282,7 @@ export async function updatePreviewSurface(
           Object.assign(page.style,${JSON.stringify(style)});
           page.getBoundingClientRect(); // A hidden host resizes its guest only when laid out.
           document.body.style.opacity = ${parked ? '"0.01"' : '""'};
+          document.body.style.pointerEvents = ${parked ? '"none"' : '""'};
           const overlay = document.getElementById("overlay");
           overlay.style.transform = "scale(" + ${zoom} + ")";
           const label = overlay.querySelector("span");

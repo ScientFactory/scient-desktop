@@ -17,7 +17,8 @@ interface LayoutMetrics {
     readonly pageY: number;
     readonly clientWidth: number;
     readonly clientHeight: number;
-    readonly zoom?: number;
+    /** Pinch zoom. CDP's `zoom` is the layout zoom, browser zoom times device scale. */
+    readonly scale?: number;
   };
 }
 
@@ -59,7 +60,7 @@ export const captureGuestScreenshot = async (
       y + clip.height > view.clientHeight + edge
     )
       return null;
-    const dip = webContents.getZoomFactor() * (view.zoom ?? 1);
+    const dip = webContents.getZoomFactor() * (view.scale ?? 1);
     rect = {
       x: Math.max(0, Math.round(x * dip)),
       y: Math.max(0, Math.round(y * dip)),

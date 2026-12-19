@@ -1,6 +1,13 @@
 // oxlint-disable effecttsgo/global-date -- CDP input uses Unix seconds. DOM events use the document's monotonic time origin.
+import { DESKTOP_INPUT_DEADLINE_PARAM } from "@t3tools/contracts";
 import type { CDPSession, Frame, Page } from "playwright-core";
 import type { HumanControl } from "./HumanControl.ts";
+
+/**
+ * Sent on a person's streamed view's own CDP session through the desktop relay, which answers it
+ * itself: that session's input is the person's and never waits for them.
+ */
+export const PERSON_SESSION_METHOD = "Scient.personSession";
 
 const WORLD = "scient-browser-activity";
 const BINDING = "__scientBrowserActivity";
@@ -120,6 +127,10 @@ export class BrowserActivity {
   private assertWritable: () => void = () => this.human?.assertWritable();
   private acceptsInput: () => boolean = () => true;
   private action: () => unknown = () => undefined;
+  /** When, in epoch milliseconds, the running agent action gives up. */
+  private deadline: () => number | undefined = () => undefined;
+  /** CDP sessions of a person's streamed views. */
+  private readonly personSessions = new Set<string>();
 
   get paused() {
     return this.human?.paused === true;
@@ -146,11 +157,15 @@ export class BrowserActivity {
 
   /** Electron's Playwright transport forwards raw CDP. A rejected dispatch gets its own
    * protocol reply so the viewer can keep using this connection. Frames go in order, so one
-   * held for the person holds those after it. */
-  async forward(raw: string): Promise<{ message: string } | { rejected: string }> {
+   * held for the person holds those after it. The agent's input carries its action's
+   * deadline, so the desktop never sends what it held for the person after that. */
+  async forward(
+    raw: string,
+  ): Promise<{ message: string } | { rejected: string } | { reply: string }> {
     if (
-      !this.human ||
-      !/"method"\s*:\s*"(?:Input\.|Page\.navigate"|DOM\.setFileInputFiles")/.test(raw)
+      !/"method"\s*:\s*"(?:Input\.|Page\.navigate"|DOM\.setFileInputFiles"|Scient\.personSession")/.test(
+        raw,
+      )
     )
       return { message: raw };
     const command = JSON.parse(raw) as {
@@ -159,9 +174,23 @@ export class BrowserActivity {
       method: string;
       params?: Record<string, unknown>;
     };
+    if (command.method === PERSON_SESSION_METHOD) {
+      if (command.sessionId !== undefined) this.personSessions.add(command.sessionId);
+      return {
+        reply: JSON.stringify({ id: command.id, sessionId: command.sessionId, result: {} }),
+      };
+    }
+    if (
+      !this.human ||
+      (command.sessionId !== undefined && this.personSessions.has(command.sessionId))
+    )
+      return { message: raw };
     try {
       await this.hold(command.method, command.params ?? {});
-      const params = this.command(command.method, command.params ?? {}, command.id);
+      const stamped = this.command(command.method, command.params ?? {}, command.id);
+      const deadline = command.method.startsWith("Input.") ? this.deadline() : undefined;
+      const params =
+        deadline === undefined ? stamped : { ...stamped, [DESKTOP_INPUT_DEADLINE_PARAM]: deadline };
       return { message: params === command.params ? raw : JSON.stringify({ ...command, params }) };
     } catch (error) {
       return {
@@ -229,6 +258,8 @@ export class BrowserActivity {
       onInterrupt?: () => void;
       /** Changes from one agent action to the next, so held input outliving its action is dropped. */
       action?: () => unknown;
+      /** When, in epoch milliseconds, the running agent action gives up. */
+      deadline?: () => number | undefined;
     } = {},
   ) {
     signal.throwIfAborted();
@@ -236,6 +267,7 @@ export class BrowserActivity {
     if (options.assertWritable) this.assertWritable = options.assertWritable;
     if (options.acceptsInput) this.acceptsInput = options.acceptsInput;
     if (options.action) this.action = options.action;
+    if (options.deadline) this.deadline = options.deadline;
     const received = ({ name, payload }: { name: string; payload: string }) => {
       if (name !== BINDING || signal.aborted) return;
       let detail: unknown;

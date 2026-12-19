@@ -246,6 +246,10 @@ it("parks a drawing page inside the window at its full size, unscaled and nearly
     expect(parked.script).toContain('"transform":"none"');
     expect(parked.script).toContain('"left":"0px","top":"0px"');
     expect(parked.script).toContain('opacity = "0.01"');
+    // The one pixel inside the window takes no click to the page, and gives the keyboard back.
+    expect(parked.script).toContain('pointerEvents = "none"');
+    view.webContents.emit("focus");
+    expect(owner.webContents.focus).toHaveBeenCalledOnce();
     // An undisplayed slot measures 0; the page keeps the size it last had.
     expect((await park(0, 0)).bounds).toEqual(parked.bounds);
     await updatePreviewSurface(owner, {
@@ -255,6 +259,9 @@ it("parks a drawing page inside the window at its full size, unscaled and nearly
     });
     expect(view.setBounds).toHaveBeenLastCalledWith({ x: 60, y: 90, width: 600, height: 450 });
     expect(String(view.webContents.executeJavaScript.mock.lastCall?.[0])).toContain('opacity = ""');
+    // A shown page keeps the focus the person gives it.
+    view.webContents.emit("focus");
+    expect(owner.webContents.focus).toHaveBeenCalledOnce();
   } finally {
     disposePreviewSurface("parked");
   }

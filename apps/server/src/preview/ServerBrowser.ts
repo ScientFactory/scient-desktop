@@ -149,7 +149,7 @@ import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 // SCIENT-FORK:START — Temporary human intervention on built-in tabs.
-import { BrowserActivity } from "../scient/browser/BrowserActivity.ts";
+import { BrowserActivity, PERSON_SESSION_METHOD } from "../scient/browser/BrowserActivity.ts";
 import { publicProxy } from "../htmlRender/publicProxy.ts";
 import {
   saveSiteCookies,
@@ -698,6 +698,8 @@ interface ServerTab {
   guestHistory: boolean;
   temporaryViewer: ViewerState | null;
   guardInput: () => void;
+  /** When, in epoch milliseconds, the running agent action gives up; its relayed input with it. */
+  inputDeadline: number | undefined;
   // SCIENT-FORK:END
   agentOperating: boolean;
   fileChooserIntercepted: boolean;
@@ -1964,6 +1966,7 @@ const make = Effect.gen(function* () {
       activityLifetime: new AbortController(),
       temporaryViewer: null,
       guardInput: constVoid,
+      inputDeadline: undefined,
       // SCIENT-FORK:END
       agentOperating: false,
       fileChooserIntercepted: false,
@@ -2051,6 +2054,7 @@ const make = Effect.gen(function* () {
         acceptsInput: () => desktop !== null && tab.control.controller === null,
         onInterrupt: () => broadcastControl(tab),
         action: () => tab.guardInput,
+        deadline: () => tab.inputDeadline,
       },
     );
     // SCIENT-FORK:END
@@ -4353,6 +4357,7 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK:START
         const input = keepInterruption(assertCurrent);
         tab.guardInput = input.check;
+        tab.inputDeadline = Date.now() + (deadlineMs - performance.now());
         // SCIENT-FORK:END
         updateFileChooserInterception(tab);
         try {
@@ -4373,6 +4378,7 @@ const make = Effect.gen(function* () {
           tab.agentOperating = false;
           // SCIENT-FORK:START
           tab.guardInput = constVoid;
+          tab.inputDeadline = undefined;
           // SCIENT-FORK:END
           updateFileChooserInterception(tab);
           if (generation !== tab.control.generation) ServerBrowserPage.invalidateRefs(tab.page);
@@ -5160,6 +5166,13 @@ const make = Effect.gen(function* () {
             .catch(constVoid),
         ),
     );
+    // SCIENT-FORK:START — The desktop relay never holds this person's own input for them.
+    if (tab.desktop) {
+      // Playwright types only Chromium's own methods; the desktop relay answers this one itself.
+      const relayed = session as unknown as { send: (method: string) => Promise<unknown> };
+      yield* Effect.promise(() => relayed.send(PERSON_SESSION_METHOD).catch(constVoid));
+    }
+    // SCIENT-FORK:END
     const quality = Math.min(100, Math.max(1, Math.round(input.quality)));
     // Chromium may drop the final frame during a burst; send a still when it settles.
     let framesInFlight = 0;

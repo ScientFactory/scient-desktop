@@ -239,9 +239,11 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
                     activity ? activity.forward(message) : { message },
                   ).pipe(
                     Effect.flatMap((next) =>
-                      "rejected" in next
-                        ? Queue.offer(queue, next.rejected).pipe(Effect.asVoid)
-                        : command({ type: "cdp", ...key, message: next.message }),
+                      "message" in next
+                        ? command({ type: "cdp", ...key, message: next.message })
+                        : Queue.offer(queue, "reply" in next ? next.reply : next.rejected).pipe(
+                            Effect.asVoid,
+                          ),
                     ),
                   );
                 },

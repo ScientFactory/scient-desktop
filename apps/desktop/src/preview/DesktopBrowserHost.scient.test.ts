@@ -148,6 +148,7 @@ type Capture = NonNullable<DesktopBrowserHost.DesktopBrowserTabDebugger["capture
 const makeGuest = (capture?: Capture) => {
   const received: Array<{ readonly method: string; readonly params: unknown }> = [];
   const screenshots: Array<() => void> = [];
+  let electronCaptures = 0;
   const debuggee = Object.assign(new NodeEvents.EventEmitter(), {
     sendCommand: (method: string, params?: Record<string, unknown>) => {
       const { promise, resolve } = Promise.withResolvers<unknown>();
@@ -162,7 +163,10 @@ const makeGuest = (capture?: Capture) => {
     },
   });
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
-    capturePage: () => Promise.resolve({}),
+    capturePage: () => {
+      electronCaptures += 1;
+      return Promise.resolve({});
+    },
     getURL: () => "http://localhost/",
     getTitle: () => "Page",
     getUserAgent: () => "Electron",
@@ -179,6 +183,8 @@ const makeGuest = (capture?: Capture) => {
     methods: () => received.map((entry) => entry.method),
     received,
     answerScreenshots: () => screenshots.splice(0).forEach((answer) => answer()),
+    /** Electron captures of the guest, prods included. */
+    electronCaptures: () => electronCaptures,
   };
 };
 
@@ -357,6 +363,79 @@ describe("DesktopBrowserHost in Scient", () => {
       // Never sent late into a page the person may have changed.
       yield* TestClock.adjust("10 seconds");
       expect(guest.methods()).not.toContain("Input.dispatchMouseEvent");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "never sends held input after its action's deadline, the turn's end or a new page",
+    () =>
+      Effect.gen(function* () {
+        const guest = makeGuest();
+        const host = yield* makeHost;
+        host.attach(key, guest.tab);
+        const replies = yield* watchReplies(host);
+        const drag = { type: "dragEnter", x: 1, y: 1, data: { items: [], dragOperationsMask: 1 } };
+        const dragged = () =>
+          guest.received.filter((entry) => entry.method === "Input.dispatchDragEvent");
+
+        // The server's deadline: the action gives up at 2 s, while the person still types.
+        yield* turn(host, true);
+        host.personInput(guest.webContents);
+        yield* send(host, 1, "Input.dispatchDragEvent", { ...drag, scientDeadline: 2_000 });
+        yield* settle;
+        for (let typed = 0; typed < 4; typed++) {
+          yield* TestClock.adjust("500 millis");
+          host.personInput(guest.webContents);
+        }
+        expect((yield* Queue.take(replies)).error?.message).toContain("ran out of time");
+
+        // Stop, or the turn's end, drops what was held for the person.
+        yield* send(host, 2, "Input.dispatchDragEvent", drag);
+        yield* settle;
+        yield* turn(host, false);
+        yield* TestClock.adjust("1 second");
+        expect((yield* Queue.take(replies)).error?.message).toContain("turn ended");
+
+        // Input aimed at a page the person navigated away from never reaches the new one.
+        yield* turn(host, true);
+        host.personInput(guest.webContents);
+        yield* send(host, 3, "Input.dispatchDragEvent", drag);
+        yield* settle;
+        (guest.webContents as unknown as NodeEvents.EventEmitter).emit("did-navigate");
+        yield* TestClock.adjust("1 second");
+        expect((yield* Queue.take(replies)).error?.message).toContain("preview changed");
+        yield* TestClock.adjust("10 seconds");
+        expect(dragged()).toEqual([]);
+
+        // Delivered input never carries the deadline to Chromium.
+        yield* send(host, 4, "Input.dispatchDragEvent", { ...drag, scientDeadline: 1e15 });
+        expect(yield* Queue.take(replies)).toMatchObject({ id: 4 });
+        expect(dragged()).toEqual([{ method: "Input.dispatchDragEvent", params: drag }]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops drawing and prodding a tab whose turn ended on an unanswered capture", () =>
+    Effect.gen(function* () {
+      // Electron has no frame, so CDP takes over, and Chromium never answers it.
+      const guest = makeGuest(async () => null);
+      const host = yield* makeHost;
+      host.attach(key, guest.tab);
+      yield* watchReplies(host);
+      const painting = yield* watchPainting(host);
+      yield* turn(host, true);
+      yield* send(host, 1, "Page.captureScreenshot");
+      yield* settle;
+      // A second one queues behind it.
+      yield* send(host, 2, "Page.captureScreenshot");
+      yield* settle;
+      expect(painting).toEqual([true]);
+
+      yield* turn(host, false);
+      expect(painting).toEqual([true, false]);
+      const prods = guest.electronCaptures();
+      yield* TestClock.adjust("1 minute");
+      expect(guest.electronCaptures()).toBe(prods);
+      expect(painting).toEqual([true, false]);
     }).pipe(Effect.scoped),
   );
 });

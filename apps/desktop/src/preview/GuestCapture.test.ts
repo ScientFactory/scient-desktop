@@ -15,9 +15,20 @@ const image = (width: number, height: number, empty = false) => {
 
 const guest = (shot = image(2400, 1800)) => {
   const capturePage = vi.fn(async (_rect?: Electron.Rectangle) => shot);
+  // As Chromium reports a page at 150% on a 2x display: `zoom` is the layout zoom (page
+  // zoom times device scale), `scale` the pinch zoom.
   const sendCommand = vi.fn(async (method: string) =>
     method === "Page.getLayoutMetrics"
-      ? { cssVisualViewport: { pageX: 0, pageY: 300, clientWidth: 800, clientHeight: 600 } }
+      ? {
+          cssVisualViewport: {
+            pageX: 0,
+            pageY: 300,
+            clientWidth: 800,
+            clientHeight: 600,
+            zoom: 3,
+            scale: 1,
+          },
+        }
       : {},
   );
   return {

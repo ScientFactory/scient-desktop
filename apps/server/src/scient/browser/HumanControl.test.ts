@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { chromium, type CDPSession, type Page } from "playwright-core";
 import { BrowserControlInterrupted, SessionControl } from "../../preview/SessionControl.ts";
 import { type as typeText } from "../../preview/ServerBrowserPage.ts";
-import { BrowserActivity } from "./BrowserActivity.ts";
+import { BrowserActivity, PERSON_SESSION_METHOD } from "./BrowserActivity.ts";
 import { HumanControl } from "./HumanControl.ts";
 
 function tab() {
@@ -280,6 +280,43 @@ it("holds the agent's input while the person acts and sends it in order once the
     expect(await page.key(3, "keyUp")).toMatchObject({ message: expect.any(String) });
   } finally {
     page.stop();
+  }
+});
+
+it("tells the desktop the agent action's deadline, and never holds the person's own view", async () => {
+  const { human } = tab();
+  const activity = new BrowserActivity();
+  const stop = new AbortController();
+  const cdp = {
+    on: () => ({ off: () => {} }),
+    send: async () => undefined,
+  } as unknown as CDPSession;
+  const page = { frames: () => [], on: () => {}, off: () => {} } as unknown as Page;
+  await activity.watch(page, cdp, human, stop.signal, { deadline: () => 1_234 });
+  try {
+    const frame = (id: number, sessionId: string, method: string, params = {}) =>
+      activity.forward(JSON.stringify({ id, sessionId, method, params }));
+    const agent = await frame(1, "page", "Input.dispatchKeyEvent", { type: "keyDown" });
+    if (!("message" in agent)) throw new Error("The agent's key was not sent.");
+    expect(JSON.parse(agent.message).params).toMatchObject({ scientDeadline: 1_234 });
+    const navigation = await frame(2, "page", "Page.navigate", { url: "https://example.test/" });
+    if (!("message" in navigation)) throw new Error("The agent's navigation was not sent.");
+    expect(JSON.parse(navigation.message).params).not.toHaveProperty("scientDeadline");
+
+    expect(await frame(3, "viewer", PERSON_SESSION_METHOD)).toEqual({
+      reply: JSON.stringify({ id: 3, sessionId: "viewer", result: {} }),
+    });
+    // The person's press marks them busy before it reaches the relay; it is not held for them.
+    human.input({ pressed: true });
+    const press = JSON.stringify({
+      id: 4,
+      sessionId: "viewer",
+      method: "Input.dispatchMouseEvent",
+      params: { type: "mousePressed", x: 1, y: 1 },
+    });
+    expect(await activity.forward(press)).toEqual({ message: press });
+  } finally {
+    stop.abort();
   }
 });
 
