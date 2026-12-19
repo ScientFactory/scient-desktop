@@ -59,6 +59,10 @@ import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+// SCIENT-FORK:START — a snapshot without its picture still counts the picture's failure.
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { disabledAnalyticsService } from "../telemetry/ScientAnalytics.ts";
+// SCIENT-FORK:END
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { layerNoWorkspaceBindings } from "../scient/projectScope/WorkspaceBindingTestUtils.ts"; // SCIENT-FORK
@@ -507,6 +511,76 @@ it.effect("keeps screenshot results only for provider instances that recover the
     }),
   ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
 );
+
+// SCIENT-FORK:START — A failed picture leaves the page's text; a picture brings its scale.
+it.effect("answers with the page's text and why when the requested picture failed", () => {
+  // Recording runs detached from the tool response, so the event is awaited.
+  const recorded = Deferred.makeUnsafe<Readonly<Record<string, unknown>>>();
+  const analytics = Layer.succeed(
+    AnalyticsService.AnalyticsService,
+    AnalyticsService.AnalyticsService.of({
+      ...disabledAnalyticsService,
+      record: (event, properties) =>
+        event === "mcp.tool.invoked"
+          ? Deferred.succeed(recorded, properties ?? {}).pipe(Effect.as(true))
+          : Effect.succeed(true),
+    }),
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const reason =
+        "The browser is not producing screenshot frames. For a desktop tab, show or restore the Scient window and try again.";
+      yield* serveSnapshots("mcp-no-picture-client", {
+        ...snapshotResult,
+        screenshot: { width: 10, height: 5 },
+        imageUnavailable: { reason, failureClass: "screenshot_no_frames" },
+      });
+
+      const snapshot = yield* callSnapshot({
+        tabId: alternateTabId,
+        includeImage: true,
+        save: true,
+      });
+
+      expect(snapshot.isError).toBe(false);
+      expect(snapshot.structuredContent).toMatchObject({
+        visibleText: "Example",
+        screenshot: { width: 10, height: 5 },
+        imageUnavailable: { reason, failureClass: "screenshot_no_frames" },
+      });
+      expect(snapshot.structuredContent).not.toHaveProperty("screenshotPath");
+      expect(snapshot.content.map((block) => block.type)).not.toContain("image");
+      expect(snapshot.content.at(-1)).toEqual({
+        type: "text",
+        text: `Image unavailable: ${reason}`,
+      });
+      // Counted as the picture's failure was when it failed the whole call.
+      expect(yield* Deferred.await(recorded)).toMatchObject({
+        tool: "preview_snapshot",
+        outcome: "ok",
+        failureClass: "screenshot_no_frames",
+      });
+    }),
+  ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(analytics))));
+});
+
+it.effect("tells the agent how many CSS pixels each picture pixel spans", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* serveSnapshots("mcp-scale-client", {
+        ...snapshotResult,
+        screenshot: { ...snapshotResult.screenshot, cssPerPixel: 1.25 },
+      });
+
+      const snapshot = yield* callSnapshot({ tabId: alternateTabId, includeImage: true });
+
+      expect(snapshot.structuredContent).toMatchObject({
+        screenshot: { mimeType: "image/png", width: 10, height: 5, cssPerPixel: 1.25 },
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+// SCIENT-FORK:END
 
 it.effect("refuses preview tools to a client outside a thread before they run", () =>
   Effect.gen(function* () {

@@ -18,6 +18,8 @@ import type {
   PreviewAutomationExecutionError,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import {
   isChromeProfileId,
   newChromeLifetime,
@@ -31,6 +33,8 @@ import * as Schema from "effect/Schema";
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
+  // SCIENT-FORK
+  PREVIEW_EVALUATE_INLINE_MAX_BYTES,
   PreviewAutomationRecordingTransferError,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
@@ -278,6 +282,45 @@ const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
         }),
     ),
   );
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — A result too large to return inline is written where screenshots go.
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/**
+ * Returns a value as is up to the inline limit; a larger one is written to a file, text as
+ * text and anything else as JSON, and its path returned, so no result is lost to its size.
+ */
+const evaluationValue = Effect.fn("PreviewToolkit.evaluationValue")(function* (value: unknown) {
+  // The browser returned this value as JSON, so it encodes.
+  const json = yield* encodeJson(value).pipe(Effect.orDie);
+  const bytes = Buffer.byteLength(json, "utf8");
+  if (bytes <= PREVIEW_EVALUATE_INLINE_MAX_BYTES) return { value };
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const millis = yield* Clock.currentTimeMillis;
+  const unique = (yield* Random.nextIntBetween(0, 0xffffff)).toString(16).padStart(6, "0");
+  const text = typeof value === "string";
+  const valuePath = path.join(
+    config.browserArtifactsDir,
+    `browser-evaluate-${millis.toString(36)}-${unique}.${text ? "txt" : "json"}`,
+  );
+  yield* fileSystem.makeDirectory(config.browserArtifactsDir, { recursive: true }).pipe(
+    // Page results can hold the person's data, so only their account may read the file.
+    Effect.andThen(
+      fileSystem.writeFileString(valuePath, text ? value : json, { mode: 0o600, flag: "wx" }),
+    ),
+    Effect.mapError(
+      (cause) =>
+        new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: `The script finished, but its ${bytes}-byte result could not be saved to ${valuePath}: ${cause.message}`,
+        }),
+    ),
+  );
+  return { valuePath, valueBytes: bytes };
+});
 // SCIENT-FORK:END
 
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
@@ -541,17 +584,20 @@ const handlers = {
       ),
     ),
   ),
-  preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
-    // SCIENT-FORK
+  // SCIENT-FORK:START — The agent's limit is the browser's, and a large result comes as a file.
+  preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, timeoutMs, ...input }) =>
     resumeAfterGesture(
-      invoke<unknown>("evaluate", input, undefined, tabId).pipe(
-        Effect.map(({ result, toolIcon }) => ({
-          value: result ?? null,
-          ...(toolIcon ? { toolIcon } : {}),
-        })),
+      invoke<unknown>("evaluate", input, timeoutMs, tabId).pipe(
+        Effect.flatMap(({ result, toolIcon }) =>
+          Effect.map(evaluationValue(result ?? null), (value) => ({
+            ...value,
+            ...(toolIcon ? { toolIcon } : {}),
+          })),
+        ),
       ),
     ),
   ),
+  // SCIENT-FORK:END
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>
     invokeTargeted<object>("waitFor", input, input.timeoutMs),
   ),

@@ -219,6 +219,14 @@ const SavedProfilesJson = Schema.fromJsonString(
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
 const RENDER_SCALE = 2;
+// SCIENT-FORK:START — What a snapshot image of a tab is taken at, to read points in it.
+const screenshotRendering = (tab: ServerTab) =>
+  ({
+    page: tab.page,
+    cdp: tab.cdp,
+    renderScale: tab.desktop ? "display" : RENDER_SCALE,
+  }) as const;
+// SCIENT-FORK:END
 // Chromium sends its next frame once one is acked, so the spacing of acks caps viewers near
 // 30 fps however many unacked frames the host allows (headless Chromium three, desktop one).
 const SCREENCAST_ACK_INTERVAL_MS = 33;
@@ -4399,7 +4407,11 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK:END
         // Time spent queued behind other work on this tab counts against the broker's deadline.
         const clickInput = {
-          ...(input as PreviewAutomationClickInput),
+          // SCIENT-FORK: a point in the snapshot image becomes a page point.
+          ...(await ServerBrowserPage.fromScreenshotPixels(
+            screenshotRendering(tab),
+            input as PreviewAutomationClickInput,
+          )),
           timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
         };
         await recordAction(tab, "click", () =>
@@ -4409,11 +4421,14 @@ const make = Effect.gen(function* () {
         return undefined;
       }
       case "hover":
-        return recordAction(tab, "hover", () =>
+        return recordAction(tab, "hover", async () =>
           // SCIENT-FORK
           ServerBrowserPage.hover(
             tab.page,
-            input as PreviewAutomationHoverInput,
+            await ServerBrowserPage.fromScreenshotPixels(
+              screenshotRendering(tab),
+              input as PreviewAutomationHoverInput,
+            ),
             pointerFor(tab),
             assertCurrent,
           ),

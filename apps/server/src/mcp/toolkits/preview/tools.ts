@@ -32,6 +32,9 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
+// SCIENT-FORK:START
+import * as Path from "effect/Path";
+// SCIENT-FORK:END
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -232,21 +235,29 @@ const PreviewActTool = browserTool(
 /** Wrap non-objects: MCP requires object structuredContent, and Claude Code rejects invalid results entirely. */
 export const PreviewEvaluateResult = Schema.Struct({
   ...presentationFields,
-  value: Schema.Unknown.annotate({
-    description: "The JSON-serializable value the expression produced, or null.",
-  }),
+  // SCIENT-FORK:START — A result over 64 KB comes as a file.
+  value: Schema.optional(
+    Schema.Unknown.annotate({
+      description: "The JSON-serializable value the expression produced, or null.",
+    }),
+  ),
+  valuePath: Schema.optional(Schema.String),
+  valueBytes: Schema.optional(Schema.Int),
+  // SCIENT-FORK:END
 });
 
 const PreviewEvaluateTool = browserTool(
   Tool.make("preview_evaluate", {
     // SCIENT-FORK: agents act in any of the thread's tabs.
     description:
-      "Run JavaScript in the page. It can change page state. Returns `{value}`, up to 64 KB. To read a tab the user drives, use `preview_snapshot`. Page tools write only on user request. Show results with `html_render`, never page tools.",
+      // SCIENT-FORK: long scripts return a job to wait on; large results a file.
+      "Run JavaScript in the page. It can change page state. Returns `{value}`, or over 64 KB `{valuePath}`, a file. A script still running at `timeoutMs` keeps going; wait with the `jobId` the error names. To read a tab the user drives, use `preview_snapshot`. Page tools write only on user request. Show results with `html_render`, never page tools.",
     parameters: PreviewAutomationEvaluateInput,
     // SCIENT-FORK
     success: Schema.Union([InterruptedAction, PreviewEvaluateResult]),
     failure: PreviewToolFailure,
-    dependencies,
+    // SCIENT-FORK
+    dependencies: [...dependencies, FileSystem.FileSystem, Path.Path, ServerConfig.ServerConfig],
   }).annotate(Tool.Title, "Evaluate JavaScript in preview"),
 );
 
