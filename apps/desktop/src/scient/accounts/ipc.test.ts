@@ -90,6 +90,8 @@ function fixture() {
   const session = {} as Electron.Session;
   rememberAccountsSession(session, JSON.stringify(["remote", "work"]), true, "profile");
   let url = "https://example.test/login";
+  const destroyed: Array<() => void> = [];
+  const navigated: Array<(event: unknown, url: string) => void> = [];
   const guest = {
     id: 2,
     session,
@@ -100,8 +102,13 @@ function fixture() {
     getURL: () => url,
     executeJavaScriptInIsolatedWorld: async (worldId: number) => worldId === 999,
     // A filled password listens for the page's "Stay signed in?" step.
-    on: () => undefined,
+    on: (event: string, listener: (event: unknown, url: string) => void) => {
+      if (event === "did-navigate") navigated.push(listener);
+    },
     removeListener: () => undefined,
+    once: (event: string, listener: () => void) => {
+      if (event === "destroyed") destroyed.push(listener);
+    },
   } as unknown as Electron.WebContents;
   let failCookies = false;
   let registered = true;
@@ -154,8 +161,16 @@ function fixture() {
     unregister: () => {
       registered = false;
     },
-    navigate: () => {
-      url = "https://other.test/login";
+    navigate: (to = "https://other.test/login") => {
+      url = to;
+    },
+    /** The tab's main frame committed `to`, as Electron reports it. */
+    commit: (to: string) => {
+      url = to;
+      for (const listener of navigated) listener({}, to);
+    },
+    destroy: () => {
+      for (const listener of destroyed.splice(0)) listener();
     },
     run: <A, E>(effect: Effect.Effect<A, E, PreviewManager | ElectronWindow>) =>
       effect.pipe(Effect.provide(layer)),
@@ -193,6 +208,69 @@ it.effect(
       rememberAccountsSession(f.guest.session, "remote");
       f.unregister();
       yield* f.run(forwardCapturedSignIn(f.guestEvent, { ...capture, url: "https://other.test" }));
+      expect(f.sent).toHaveLength(1);
+    }),
+);
+
+it.effect(
+  "keeps a typed HUJI ID only when HUJI's very next page in that tab asks for its code",
+  () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const origin = "https://idp.cc.huji.ac.il";
+      f.navigate(`${origin}/simplesaml/module.php/hujicc/login`);
+      const hujiId = String(NodeCrypto.randomInt(100_000_000, 1_000_000_000));
+      const email = `${NodeCrypto.randomBytes(6).toString("hex")}@mail.huji.ac.il`;
+      const step = (patch: object) =>
+        f.run(
+          forwardCapturedSignIn(f.guestEvent, {
+            url: origin,
+            path: "/simplesaml/module.php/hujicc/login",
+            username: "",
+            password: "",
+            ...patch,
+          }),
+        );
+      const login = "submitting-document";
+      const typed = () => step({ step: "huji-id", username: email, hujiId, page: login });
+      const confirmed = () => step({ step: "huji-confirmed", page: "next-document" });
+      // HUJI turned the ID down: its next page isn't the code step. A later code step, after
+      // Scient's own fill was sent, confirms nothing.
+      yield* typed();
+      yield* step({ step: "huji-page" });
+      yield* confirmed();
+      // A later submission with nothing to keep replaces the typed one.
+      yield* typed();
+      yield* step({ step: "huji-id" });
+      yield* confirmed();
+      // A page back from history answers nothing; nor does leaving HUJI and coming back.
+      yield* typed();
+      yield* step({ step: "huji-page" });
+      yield* confirmed();
+      yield* typed();
+      f.commit("https://moodle.example.test/");
+      f.commit(`${origin}/simplesaml/module.php/hujicc/login`);
+      yield* confirmed();
+      // Too late, or the tab closed: nothing.
+      yield* typed();
+      yield* TestClock.adjust("3 minutes");
+      yield* confirmed();
+      yield* typed();
+      f.destroy();
+      yield* confirmed();
+      expect(f.sent).toEqual([]);
+      // HUJI asks for its code: the ID goes once, with the profile the tab belongs to. The sending
+      // document's own late load decides nothing, and moves within HUJI keep it.
+      yield* typed();
+      yield* step({ step: "huji-page", page: login });
+      f.commit(`${origin}/simplesaml/module.php/hujicc/login`);
+      yield* confirmed();
+      yield* confirmed();
+      expect(f.sent).toEqual([{ tabId: "tab", profileId: "work", url: origin, hujiId, email }]);
+      // Never from another site.
+      f.navigate("https://example.test/login");
+      yield* step({ url: "https://example.test", step: "huji-id", username: email, hujiId });
+      yield* step({ url: "https://example.test", step: "huji-confirmed" });
       expect(f.sent).toHaveLength(1);
     }),
 );

@@ -22,6 +22,7 @@ export const FILL = "scient:accounts:fill";
 export const CAPTURE_ALLOWED = "scient:accounts:capture-allowed";
 export const CAPTURE = "scient:accounts:capture";
 export const CAPTURED = "scient:accounts:captured";
+export const HUJI_ID_TYPED = "scient:accounts:huji-id-typed";
 
 export const LOGIN_FORM = "scient:accounts:login-form";
 export const SIGN_IN_PAGE = "scient:accounts:sign-in-page";

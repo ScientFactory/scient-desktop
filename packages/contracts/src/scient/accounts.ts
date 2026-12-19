@@ -2030,7 +2030,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 11;
+export const ACCOUNTS_PROTOCOL = 12;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -2066,6 +2066,11 @@ export const ACCOUNTS_PROTOCOL_9 = 9;
 export const ACCOUNTS_PROTOCOL_10 = 10;
 /** Continue a successful HUJI trial in the selected profile with a fresh code. */
 export const ACCOUNTS_PROTOCOL_11 = 11;
+/**
+ * 12: HUJI's code tabs in the person's own tab: `fillValues` with `hujiTab` gives the saved
+ * national ID (`hujiId`), and with proven codes the PIN and current code (`hujiCode`, `hujiPeriod`).
+ */
+export const ACCOUNTS_PROTOCOL_12 = 12;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2702,12 +2707,30 @@ export const AccountFillValuesInput = Schema.Struct({
    * it (`AccountFillValues.submit`), and counts it if so.
    */
   autoSubmit: Schema.optional(Schema.Literal(true)),
+  /** HUJI's code tabs on its sign-in: the login's ID and proven codes alone, never a password. */
+  hujiTab: Schema.optional(Schema.Literal(true)),
 });
+
+/** An ID the person typed beside an email on HUJI's texted-code tab, once HUJI matched the two. */
+export const AccountRememberHujiIdInput = Schema.Struct({
+  origin: AccountFillValuesInput.fields.origin,
+  id: Schema.String.check(Schema.isPattern(/^\d{9}$/)),
+  email: TrimmedNonEmptyString.check(Schema.isMaxLength(320)),
+});
+export type AccountRememberHujiIdInput = typeof AccountRememberHujiIdInput.Type;
 
 export const AccountFillValues = Schema.Struct({
   username: Schema.optional(Schema.String),
   password: Schema.optional(Schema.String),
   otp: Schema.optional(Schema.String),
+  /** On HUJI's sign-in, a HUJI login's saved national ID, for its ID box. */
+  hujiId: Schema.optional(Schema.String),
+  /**
+   * There too, with the login's codes proven and never refused: the PIN and the authenticator's
+   * current code, for the "With OTP" box, and the code's period in seconds.
+   */
+  hujiCode: Schema.optional(Schema.String),
+  hujiPeriod: Schema.optional(Schema.Int),
   /** This fill's one-time name for its sign-in's result (`AccountSignInSeenInput`). */
   attempt: Schema.optional(Schema.String),
   /** The form may be submitted by itself, counted against the site's budget. */
