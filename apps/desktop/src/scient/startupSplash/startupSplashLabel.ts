@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import type * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import type * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 
-export const STARTING_SCIENT_SPLASH_LABEL = "Starting Scient…";
+const STARTING_SCIENT_SPLASH_LABEL = "Starting Scient…";
 
 // Scient also shows T3's WSL splash for an early Dock click or a cancelled Quit. Decide as the
 // backend configuration picks the primary, on each read, so a Windows fallback relabels it.
