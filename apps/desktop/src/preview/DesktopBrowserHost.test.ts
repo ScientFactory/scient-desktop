@@ -36,6 +36,10 @@ const decodeCdpMessage = Schema.decodeUnknownSync(
   ),
 );
 const key = { threadId: "thread-1", tabId: "tab-1" };
+// SCIENT-FORK:START — Scient Browser: an agent's download is never the person's.
+/** A file a link in the page downloads, no navigation of the agent's. */
+const linkDownload = { getURLChain: () => ["https://example.test/report.csv"] };
+// SCIENT-FORK:END
 
 /** A host whose client already draws `key` at full detail, so its screenshots go out at once. */
 const makeDrawnHost = Effect.tap(DesktopBrowserHost.make, (host) =>
@@ -67,8 +71,17 @@ const makeDebuggee = (
     readonly refuse?: (method: string, sessionId: string | undefined) => boolean;
     /** Answers a command at once with this value, unless it returns undefined. */
     readonly answer?: (method: string, sessionId: string | undefined) => unknown;
+    // SCIENT-FORK:START — Scient Browser: a guest that committed no document.
+    /** The guest's committed URL; empty before its first document commits. */
+    readonly url?: string;
+    // SCIENT-FORK:END
   } = {},
 ) => {
+  // SCIENT-FORK:START — Scient Browser: a guest that committed no document.
+  let url = options.url ?? "http://localhost/";
+  let loading = options.loading === true;
+  const loads: Array<string> = [];
+  // SCIENT-FORK:END
   const emitter = new NodeEvents.EventEmitter();
   const pending: Array<() => void> = [];
   const focusChanges: Array<() => void> = [];
@@ -125,11 +138,17 @@ const makeDebuggee = (
       if (options.drawsOnlyWhenCaptured?.()) pending.splice(0).forEach((resolve) => resolve());
       return Promise.resolve({});
     },
-    getURL: () => "http://localhost/",
+    // SCIENT-FORK:START — Scient Browser: a guest that committed no document.
+    getURL: () => url,
     getTitle: () => "Page",
     getUserAgent: () => "Electron",
-    isLoadingMainFrame: () => options.loading === true,
+    isLoadingMainFrame: () => loading,
     isDestroyed: () => destroyed,
+    loadURL: async (next: string) => {
+      loads.push(next);
+      loading = true;
+    },
+    // SCIENT-FORK:END
   });
   return {
     tab: {
@@ -153,6 +172,16 @@ const makeDebuggee = (
       return prevented;
     },
     domReady: () => webContents.emit("dom-ready"),
+    // SCIENT-FORK:START — Scient Browser: a guest that committed no document.
+    /** The guest stops loading, having committed `committed` if given. */
+    stopLoading: (committed?: string) => {
+      if (committed !== undefined) url = committed;
+      loading = false;
+      webContents.emit("did-stop-loading");
+    },
+    /** URLs the host loaded into the guest itself. */
+    loads,
+    // SCIENT-FORK:END
     destroy: () => {
       destroyed = true;
     },
@@ -481,24 +510,24 @@ describe("DesktopBrowserHost", () => {
       expect(yield* Queue.take(replies)).toBe(1);
       expect(debuggee.nativeCaptures()).toBe(1);
 
-      // A wait that settles within a frame is never prodded.
+      // SCIENT-FORK:START — A screenshot is prodded at once, which answers it.
       yield* command(host, 3, "Page.captureScreenshot");
       yield* settle;
-      debuggee.releaseFirst();
       expect(yield* Queue.take(replies)).toBe(3);
       yield* TestClock.adjust("1 second");
-      expect(debuggee.nativeCaptures()).toBe(1);
+      expect(debuggee.nativeCaptures()).toBe(2);
 
       // A long wait is prodded less often as it goes on, once per tick though it holds focus too.
       drawsWhenCaptured = false;
       yield* command(host, 4, "Page.captureScreenshot");
       yield* settle;
+      expect(debuggee.nativeCaptures()).toBe(3);
       for (const [wait, prods] of [
-        ["250 millis", 2],
-        ["500 millis", 3],
-        ["1 second", 4],
-        ["2 seconds", 5],
-        ["2 seconds", 6],
+        ["250 millis", 4],
+        ["500 millis", 5],
+        ["1 second", 6],
+        ["2 seconds", 7],
+        ["2 seconds", 8],
       ] as const) {
         yield* TestClock.adjust(wait);
         expect(debuggee.nativeCaptures()).toBe(prods);
@@ -506,7 +535,7 @@ describe("DesktopBrowserHost", () => {
       debuggee.releaseFirst();
       expect(yield* Queue.take(replies)).toBe(4);
       yield* TestClock.adjust("10 seconds");
-      expect(debuggee.nativeCaptures()).toBe(6);
+      expect(debuggee.nativeCaptures()).toBe(8);
 
       // A command that outlasts its first prod is painted like a capture, which also unthrottles it.
       // A wait the agent's turn gave up on is no longer prodded.
@@ -514,13 +543,13 @@ describe("DesktopBrowserHost", () => {
       yield* settle;
       painting.length = 0;
       yield* TestClock.adjust("250 millis");
-      expect(debuggee.nativeCaptures()).toBe(7);
+      expect(debuggee.nativeCaptures()).toBe(9);
       expect(painting).toEqual([true]);
       yield* host.handleCommandLine(
         encodeJson({ type: "turn", threadId: key.threadId, active: false }),
       );
       yield* TestClock.adjust("10 seconds");
-      expect(debuggee.nativeCaptures()).toBe(7);
+      expect(debuggee.nativeCaptures()).toBe(9);
       expect(painting).toEqual([true, false]);
       debuggee.releaseFirst();
       expect(yield* Queue.take(replies)).toBe(5);
@@ -530,7 +559,7 @@ describe("DesktopBrowserHost", () => {
       yield* command(host, 6, "Runtime.evaluate");
       yield* settle;
       yield* TestClock.adjust("10 seconds");
-      expect(debuggee.nativeCaptures()).toBe(9);
+      expect(debuggee.nativeCaptures()).toBe(11);
       debuggee.releaseFirst();
       expect(yield* Queue.take(replies)).toBe(6);
       // Even across a reattach of the same guest, as when DevTools closes.
@@ -540,9 +569,10 @@ describe("DesktopBrowserHost", () => {
       yield* command(host, 7, "Runtime.evaluate");
       yield* settle;
       yield* TestClock.adjust("10 seconds");
-      expect(debuggee.nativeCaptures()).toBe(9);
+      expect(debuggee.nativeCaptures()).toBe(11);
       debuggee.releaseFirst();
       expect(yield* Queue.take(reattached)).toBe(7);
+      // SCIENT-FORK:END
     }).pipe(Effect.scoped),
   );
 
@@ -1006,7 +1036,8 @@ describe("DesktopBrowserHost", () => {
           message: encodeJson({ id: 1, method: "DOM.getDocument", params: {} }),
         }),
       );
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+      // SCIENT-FORK
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
       yield* host.handleCommandLine(
         encodeJson({
           type: "cdp",
@@ -1015,12 +1046,165 @@ describe("DesktopBrowserHost", () => {
             id: 2,
             method: "Input.dispatchMouseEvent",
             params: { type: "mousePressed", x: 1, y: 1 },
+            // SCIENT-FORK: Sent to the page, as Playwright sends it.
+            sessionId: "t3-preview-page",
           }),
         }),
       );
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      // SCIENT-FORK:START — The press counts once it reaches the page.
+      yield* settle;
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
+      // SCIENT-FORK:END
     }),
   );
+
+  // SCIENT-FORK:START — Scient Browser: an agent's download is never the person's.
+  /** Sends a page command as the agent's Playwright connection does. */
+  const agentCommand = (
+    host: DesktopBrowserHost.DesktopBrowserHost["Service"],
+    id: number,
+    method: string,
+    params: Record<string, unknown> = {},
+  ) =>
+    host.handleCommandLine(
+      encodeJson({
+        type: "cdp",
+        ...key,
+        message: encodeJson({ id, method, params, sessionId: "t3-preview-page" }),
+      }),
+    );
+
+  it.effect(
+    "keeps a file the agent's action started the agent's until the person acts on the page",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const exportUrl = "https://docs.example.test/export?format=xlsx";
+        const exportDownload = { getURLChain: () => [exportUrl] };
+        yield* agentCommand(host, 1, "Page.navigate", { url: exportUrl });
+        debuggee.tab.webContents.emit("did-start-navigation", {
+          isMainFrame: true,
+          isSameDocument: false,
+          url: exportUrl,
+        });
+        yield* settle;
+        // The export is generated for a while before its file starts downloading.
+        yield* TestClock.adjust("1 minute");
+        expect(host.humanStartedDownload(debuggee.tab.webContents, exportDownload)).toBe(false);
+        // regression: a file the page made late, after the agent's press, went to Downloads.
+        expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
+
+        // The person presses in the page: what follows is theirs, even the agent's export.
+        host.personInput(debuggee.tab.webContents);
+        expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
+        // regression: the agent's navigation still claimed the person's later export.
+        expect(host.humanStartedDownload(debuggee.tab.webContents, exportDownload)).toBe(true);
+      }),
+  );
+
+  it.effect("never makes the person's click the agent's because the agent read the page", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ answer: () => ({}) });
+      host.attach(key, debuggee.tab);
+      host.personInput(debuggee.tab.webContents);
+      // The person's export takes a while; meanwhile Playwright reads the page.
+      yield* TestClock.adjust("1 minute");
+      yield* agentCommand(host, 1, "Runtime.evaluate", { expression: "document.title" });
+      yield* settle;
+      // regression: a read after the person had been idle 5 s made their slow export the agent's.
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
+
+      // A script an acting action of the agent's runs makes the download the agent's, however
+      // recently the person used the page.
+      yield* agentCommand(host, 2, "Runtime.callFunctionOn", {
+        functionDeclaration: "() => document.querySelector('a').click()",
+        scientActs: true,
+      });
+      yield* settle;
+      // regression: right after the person's input, the agent's script download was copied to theirs.
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
+
+      host.personInput(debuggee.tab.webContents);
+      // Playwright reads the page again just after the person's click.
+      yield* agentCommand(host, 3, "Runtime.callFunctionOn", { functionDeclaration: "() => 1" });
+      yield* settle;
+      // regression: any recent script made the person's export the agent's.
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
+      // A navigation the person's click started is no navigation of the agent's either.
+      debuggee.tab.webContents.emit("did-start-navigation", {
+        isMainFrame: true,
+        isSameDocument: false,
+        url: linkDownload.getURLChain()[0],
+      });
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "gives a guest whose first page became a download an empty page before announcing it",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee({ loading: true, url: "" });
+        const events: Array<string> = [];
+        yield* host.events.pipe(
+          Stream.runForEach((line) =>
+            Effect.sync(() => events.push(decodeEvent(new TextDecoder().decode(line)).type)),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        host.attach(key, debuggee.tab);
+
+        // The download ends the first navigation without a document.
+        debuggee.stopLoading();
+        yield* settle;
+        // regression: announced here, Playwright waited for a document and the open hung.
+        expect(events).toEqual([]);
+        expect(debuggee.loads).toEqual(["about:blank"]);
+        debuggee.stopLoading("about:blank");
+        yield* settle;
+        expect(events).toEqual(["attached"]);
+        expect(debuggee.loads).toEqual(["about:blank"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "waits for a guest attached before any page to load one, or gives it an empty one",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const events: Array<string> = [];
+        yield* host.events.pipe(
+          Stream.runForEach((line) =>
+            Effect.sync(() => events.push(decodeEvent(new TextDecoder().decode(line)).type)),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        const loads = makeDebuggee({ url: "" });
+        host.attach(key, loads.tab);
+        yield* settle;
+        expect(events).toEqual([]);
+        loads.stopLoading("https://example.test/");
+        yield* settle;
+        expect(events).toEqual(["attached"]);
+        expect(loads.loads).toEqual([]);
+
+        const empty = makeDebuggee({ url: "" });
+        host.attach({ ...key, tabId: "tab-2" }, empty.tab);
+        yield* TestClock.adjust("5 seconds");
+        expect(empty.loads).toEqual(["about:blank"]);
+        expect(events).toEqual(["attached"]);
+        empty.stopLoading("about:blank");
+        yield* settle;
+        expect(events).toEqual(["attached", "attached"]);
+      }).pipe(Effect.scoped),
+  );
+  // SCIENT-FORK:END
 
   const startNavigation =
     (isSameDocument: boolean) => (debuggee: ReturnType<typeof makeDebuggee>) =>

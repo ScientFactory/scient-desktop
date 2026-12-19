@@ -1,6 +1,25 @@
 import { expect, it } from "@effect/vitest";
 import { Tool } from "effect/ai";
+import * as Schema from "effect/Schema";
 import { PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
+
+it("returns every field of each page action's result", () => {
+  // Encoded as the toolkit encodes a handler's result before the agent sees it.
+  const encode = Schema.encodeUnknownSync(
+    Schema.toCodecJson(PreviewToolkit.tools.preview_act.successSchema),
+  );
+  for (const result of [
+    { formats: { "text/plain": "a", "application/x-app": "{}" } },
+    { formats: { "text/plain": "a" }, omitted: { "text/html": 300_000 } },
+    { paste: "handled" },
+    { paste: "inserted", as: "nodes" },
+    { scrolled: { x: 0, y: 120 } },
+    { dialog: { type: "alert", message: "Done", defaultValue: "" } },
+    { selected: ["one"] },
+  ]) {
+    expect(encode(result)).toEqual(result);
+  }
+});
 
 it("explains when to use an already shared Chrome tab at the point of browser selection", () => {
   for (const toolkit of [PreviewStandardToolkit, PreviewToolkit]) {

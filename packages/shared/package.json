@@ -866,6 +866,10 @@
       "types": "./src/markdownHast.ts",
       "import": "./src/markdownHast.ts"
     },
+    "./pastedHtml": {
+      "types": "./src/pastedHtml.ts",
+      "import": "./src/pastedHtml.ts"
+    },
     "./markdownFrontmatter": {
       "types": "./src/markdownFrontmatter.ts",
       "import": "./src/markdownFrontmatter.ts"

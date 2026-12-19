@@ -25,6 +25,15 @@ export const DesktopBrowserEvent = Schema.Union([
   }),
   /** Its `<webview>` started or stopped being on screen in a desktop window. */
   Schema.Struct({ type: Schema.Literal("shown"), ...TabKey, shown: Schema.Boolean }),
+  // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+  /** The tab's page opened a pop-up window, which waits for `adoptPopup` to name its tab. */
+  Schema.Struct({
+    type: Schema.Literal("popup"),
+    ...TabKey,
+    popupId: TrimmedNonEmptyString,
+    url: Schema.String,
+  }),
+  // SCIENT-FORK:END
 ]);
 export type DesktopBrowserEvent = typeof DesktopBrowserEvent.Type;
 
@@ -50,5 +59,26 @@ export const DesktopBrowserCommand = Schema.Union([
     threadId: TrimmedNonEmptyString,
     active: Schema.Boolean,
   }),
+  // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+  /** Attaches the pop-up `popupId` as this tab, which then reports `attached` like any other. */
+  Schema.Struct({ type: Schema.Literal("adoptPopup"), ...TabKey, popupId: TrimmedNonEmptyString }),
+  /** Closes the tab's own window. Only a pop-up has one; the panel closes its other tabs. */
+  Schema.Struct({ type: Schema.Literal("close"), ...TabKey }),
+  // SCIENT-FORK:END
 ]);
 export type DesktopBrowserCommand = typeof DesktopBrowserCommand.Type;
+
+// SCIENT-FORK:START — Scient Browser: the agent's input carries its action's deadline.
+/**
+ * A param the server adds to the agent's relayed `Input.*` commands: when, in epoch
+ * milliseconds, the action that sent it gives up. The desktop removes it before Chromium sees
+ * it, and never sends input it held for the person past it.
+ */
+export const DESKTOP_INPUT_DEADLINE_PARAM = "scientDeadline";
+/**
+ * A param the server adds to the agent's relayed page scripts while an action that can change
+ * the page runs, so a download they start is the agent's. Reads never carry it. The desktop
+ * removes it before Chromium sees it.
+ */
+export const DESKTOP_AGENT_ACTS_PARAM = "scientActs";
+// SCIENT-FORK:END

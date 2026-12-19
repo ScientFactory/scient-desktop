@@ -467,16 +467,35 @@ classification as `scient_account_find_profile`. A new tab without an explicit p
 switch to the first other Allowed profile that opens the URL, checking at most eight profiles.
 The final open preserves the caller's show flags, rechecks the grant without prompting, and
 closes the failed tab. Explicit profiles and existing tabs, including `preview_navigate`, receive
-an `accountsNote` directing the agent to profile discovery instead. No matching profile yields
-sign-in/settings guidance. Detection and discovery errors leave the normal preview status intact;
+an `accountsNote` directing the agent to profile discovery instead. A document load answering 403
+counts as access denied in any language, so Google's localized "Access required" page never
+counts as opening. Only a profile seen to open the page is switched to; when none does, the tab
+stays in its profile and the note lists which profiles were denied, need a sign-in or weren't
+tried. Detection and discovery errors leave the normal preview status intact;
 page text is never included in the note.
+
+Google pages are tried as accounts, not account numbers. A `/u/N` path counts only one browser's
+order of its accounts, so each try drops it and names the account with `authuser=<email>`: first
+the tab's own profile's other Google accounts, then each other profile's (its signed-in Google rows
+from `ListAccounts`, oldest first, at most three). The note names only an account the page's own
+account button shows. Google can show another of the profile's accounts than the one `authuser`
+asked for; the account shown is the one reported and reopened. A page that shows no account is
+reported as unverified (`unverifiedAccount` in discovery), never as the account asked for.
+
+When no profile or saved sign-in can pass a sign-in or "Verify it's you" page, an attended agent's
+`preview_open` or `preview_navigate` shows the tab in the panel and waits up to 25 seconds, the
+same as for a person editing the tab, for the person to finish. The tab stays marked
+(`SignInAttempts.personSignIns`) and each later `preview_snapshot` of it waits again before reading
+it. Unattended runs, job stores and pages the agent asked to be a sign-in page don't wait.
 
 Without a selection, discovery checks the site's identities first, then the remaining profiles
 in browser order. With `profileIds`, it checks only those IDs, once each in the order supplied.
 Get IDs and access from `scient_accounts_list`. If Desktop misses a temporary tab, the result
 marks that profile with `desktopMissed` and returns `profileWarning` once for the search.
 The check can still succeed in the separate server browser. A result of `opens` describes page access only. Verify the signed-in identity.
-To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false.
+To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false,
+at the result's `openUrl` when it names a Google account. With `urls` (up to ten) instead of `url`,
+one call returns `pages`, each with its own `best`, `account` and `openUrl`.
 
 ### Browser password import
 
@@ -848,16 +867,21 @@ tab. Both require current sharing, account authorization and exclusive ownership
 a borrowed tab in place. Once a person has used the tab, Desktop leaves it
 open even if it created it.
 
-A click or edit pauses only that tab. Leaving ends the pause. Otherwise
-allow five quiet seconds, or 15 with an editor focused. Keep waiting during
-composition or a held press. Navigation starts a fresh quiet period.
+A click or edit makes only that tab the person's while they use it, and the
+agent waits instead of being refused (owner decision, December 18, superseding
+the December 17 refuse-then-snapshot behavior). The use ends when they leave,
+or after one quiet second, three with an editor focused. Composition, a held
+press and a page load keep it going. The agent's next step, and any of its input
+already on the way, is held where it starts and where the transport dispatches it,
+and goes on once the person pauses. A short use asks nothing more of the agent.
 
-An interrupted preview action, navigation or evaluation can wait up to
-25 seconds outside the input queue, as can a snapshot. After checking the
-profile and sign-in again, return a fresh page snapshot to the active
-caller. If editing continues, the caller can take another snapshot to wait.
-Never queue the old action for replay or start a new turn. Stop and revoked
-access still win.
+A use of ten seconds or more, or one that changed the page, hands the agent's
+step back instead of sending it: the held input is dropped, never sent late, and
+the agent must take a fresh snapshot before it acts. Input from an action that
+ended meanwhile is dropped too. Such a step can wait up to 25 seconds outside
+the input queue, as can a snapshot, then returns a fresh page snapshot to the
+active caller. Never queue the old action for replay or start a new turn. Stop
+and revoked access still win.
 
 Only an agent has to look again. Scient's own work (`scientOwnWork`: papers,
 checks, connectors, and clearing or closing after a sign-in) goes on as soon
@@ -866,14 +890,15 @@ In a tab the person opened, what Scient runs for them (a code fill, opening an
 article through their university) never pauses: it answers what they just did.
 A sign-in still joins an agent's tab while the person's streamed view holds it
 (its join only observes), and types once they pause. A page dialog the person
-left open is the agent's to answer once they pause: the first answer is refused
-with the dialog's kind and text, the next goes through, and anything else still
-needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
+left open after a long use is the agent's to answer once they pause: the first
+answer is refused with the dialog's kind and text, the next goes through, and
+anything else still needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
 page, so the viewer sends a content-free `dialogEdit` that keeps them busy. An
 HTTP sign-in dialog stays the person's.
 
-**Take over** on an agent's tab is the same pause started by a button: it ends by
-the same quiet period, when the person leaves, or with **Hand back**. A streamed
+**Take over** on an agent's tab is the same use started by a button: the owner's
+next step takes the tab back after the same quiet period, when the person leaves,
+or with **Hand back**. A streamed
 tab with no agent owner stays the person's until they release it. Hiding the
 stream leaves the tab once the input already sent has landed. The server marks
 its control messages with `gestures`; on an older server a click takes nothing,
@@ -918,7 +943,7 @@ Family `accounts`, capability `accounts`, granted to every provider session by
 | `scient_account_fill`            | Types one saved field into the agent's own tab on a page of the account's sites; the agent handles the page, in any language. One password fill per account every 15 minutes                                                                                                                           |
 | `scient_account_credentials`     | Readable accounts only: writes owner-only files for this session and returns their paths and how to use them                                                                                                                                                                                           |
 | `scient_account_request`         | Brokered HTTP with a hidden API key, only to the account's sites; read-only allows `GET`/`HEAD`                                                                                                                                                                                                        |
-| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles without prompting. Returns access labels and the first that opens. With optional `profileIds`, reports `uncheckedProfileIds` for skipped selections. Otherwise reports skipped names.                                                      |
+| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles and their Google accounts without prompting; `urls` checks several pages. Returns access labels and the first that opens. With `profileIds`, reports `uncheckedProfileIds` for skipped ones.                                               |
 | `scient_account_browser_session` | A profile's cookies for one site as a cookie-jar file, for scripts; needs `scriptSignIn`                                                                                                                                                                                                               |
 | `scient_account_add`             | The private Accounts card: `api-key` saves a key; `website`/`university` with `secret` save a password or 2FA key on that login (replace by `accountId`); without `secret`, the person signs in in the conversation's card. Returns the id and usage                                                   |
 | `scient_account_check`           | Read-only, as the agent, only what it may use now without asking (its profile included): a website in a hidden tab, never signing in, or a key against its service (`checkKey`: one read-only request where one is known, else the saved value); returns state, reason, last worked, profile, hold     |

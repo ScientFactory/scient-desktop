@@ -241,34 +241,59 @@ const check = metadata(
   "Check an account",
   { readOnly: true, openWorld: true },
 );
+const FoundProfile = Schema.Struct({
+  profileId: BrowserProfileId,
+  name: Schema.String,
+  email: Schema.optional(Schema.String),
+  result: ProfileResult,
+  desktopMissed: Schema.optional(Schema.Boolean),
+  account: Schema.optional(Schema.String),
+  unverifiedAccount: Schema.optional(Schema.String),
+  openUrl: Schema.optional(Schema.String),
+});
+const FIND_PROFILE_URLS = 10;
 const findProfile = metadata(
   Tool.make("scient_account_find_profile", {
     ...common,
-    description: `Try up to ${MAX_PROFILE_CHECKS} Allowed profiles. Optional ordered IDs in scient_accounts_list.`,
+    description: `Try up to ${MAX_PROFILE_CHECKS} Allowed profiles, and each one's Google accounts, for url, or for each of urls in one call. Optional ordered IDs in scient_accounts_list.`,
     parameters: Schema.Struct({
-      url: Schema.String.check(Schema.isMaxLength(2048)),
+      url: Schema.optional(Schema.String.check(Schema.isMaxLength(2048))),
+      urls: Schema.optional(
+        Schema.Array(Schema.String.check(Schema.isMaxLength(2048))).check(
+          Schema.isMinLength(1),
+          Schema.isMaxLength(FIND_PROFILE_URLS),
+        ),
+      ),
       profileIds: Schema.optional(
         Schema.Array(BrowserProfileId).check(
           Schema.isMinLength(1),
           Schema.isMaxLength(MAX_PROFILE_CHECKS),
         ),
       ),
-    }),
-    success: Schema.Struct({
-      profiles: Schema.Array(
-        Schema.Struct({
-          profileId: BrowserProfileId,
-          name: Schema.String,
-          email: Schema.optional(Schema.String),
-          result: ProfileResult,
-          desktopMissed: Schema.optional(Schema.Boolean),
-        }),
+    }).check(
+      Schema.makeFilter(
+        (input) => (input.url === undefined) !== (input.urls === undefined) || "Pass url or urls.",
       ),
+    ),
+    success: Schema.Struct({
+      profiles: Schema.Array(FoundProfile),
       best: Schema.optional(BrowserProfileId),
       next: Schema.optional(Schema.String),
       skipped: Schema.optional(Schema.Array(Schema.String)),
       profileWarning: Schema.optional(Schema.String),
       uncheckedProfileIds: Schema.optional(Schema.Array(BrowserProfileId)),
+      pages: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            url: Schema.String,
+            best: Schema.optional(BrowserProfileId),
+            account: Schema.optional(Schema.String),
+            unverifiedAccount: Schema.optional(Schema.String),
+            openUrl: Schema.optional(Schema.String),
+            profiles: Schema.Array(FoundProfile),
+          }),
+        ),
+      ),
     }),
   }),
   "find-profile",
