@@ -11502,6 +11502,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Effect.andThen(client.request("config/mcpServer/reload", undefined)),
                 Effect.mapError(
                   () =>
+                    // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
                     new ProviderMcpSignInError({
                       server,
                       detail: `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,

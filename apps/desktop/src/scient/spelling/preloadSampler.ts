@@ -153,7 +153,7 @@ export function installSpellingSampler(
     const field = spellcheckedField(event.target);
     if (field === null) return;
     clearTimeout(typingTimer);
-    // @effect-diagnostics-next-line globalTimers:off - The preload runs plain DOM code, outside any Effect runtime.
+    // oxlint-disable-next-line effecttsgo/global-timers -- The preload runs plain DOM code, outside any Effect runtime.
     typingTimer = setTimeout(() => dispatch(field, typingSample(field)), TYPING_PAUSE_MS);
   };
   // Listens after the editor's own handlers, so an edit it cancels is seen as cancelled.

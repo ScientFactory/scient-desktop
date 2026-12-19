@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests run real local HTTP origins.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests run real local HTTP origins.
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";

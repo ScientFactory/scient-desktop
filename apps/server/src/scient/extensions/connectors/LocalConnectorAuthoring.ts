@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Connector folders are plain folders on this computer.
+// oxlint-disable effecttsgo/node-builtin-import -- Connector folders are plain folders on this computer.
 /**
  * Agents make and fix local connectors: a copy of a connector (or the template) in the chat's
  * folder, Scient's check of a folder (start it, list its tools, call some), and saving it as the

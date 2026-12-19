@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A measurement fixture that writes real library and project folders.
-// @effect-diagnostics globalDate:off globalConsole:off -- Fixed timestamps for the seeded files, and a printed summary.
+// oxlint-disable effecttsgo/node-builtin-import -- A measurement fixture that writes real library and project folders.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-console -- Fixed timestamps for the seeded files, and a printed summary.
 /**
  * The scale gate's test Library from a seed: record, PDF, text, highlight and collection bytes
  * are the same on every platform; IDs and times the store assigns itself are not.

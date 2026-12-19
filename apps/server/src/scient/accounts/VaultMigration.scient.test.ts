@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test interrupted disk transactions in temporary directories.
+// oxlint-disable effecttsgo/node-builtin-import -- Test interrupted disk transactions in temporary directories.
 import { describe, expect, it } from "@effect/vitest";
 import { ServerConfig } from "../../config.ts";
 import * as NodeCrypto from "node:crypto";

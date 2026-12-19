@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Card request ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Card request ids use the operating system CSPRNG.
 import {
   isLogin,
   loginCandidates,

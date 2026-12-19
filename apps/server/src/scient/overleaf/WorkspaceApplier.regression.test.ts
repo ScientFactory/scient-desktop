@@ -1,6 +1,6 @@
 import { nativePublicationHost } from "../workspace/fileExchange.testkit.ts";
 const canPublish = await nativePublicationHost();
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import { fixture } from "./WorkspaceApplier.testkit.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

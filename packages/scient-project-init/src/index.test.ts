@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- These tests exercise the real filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- These tests exercise the real filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

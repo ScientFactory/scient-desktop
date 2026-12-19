@@ -1,4 +1,4 @@
-// @effect-diagnostics cryptoRandomUUID:off -- Plain async browser work.
+// oxlint-disable effecttsgo/crypto-random-uuid -- Plain async browser work.
 import type { DesktopQualifyCase } from "@t3tools/contracts";
 import {
   COPY_CASES,

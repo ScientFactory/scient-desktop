@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixture loader reads JSON from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- fixture loader reads JSON from disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

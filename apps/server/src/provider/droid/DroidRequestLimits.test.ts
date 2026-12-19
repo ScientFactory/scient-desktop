@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalFetch:off -- The stand-in Droid calls its broker over plain HTTP, as Droid does.
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-fetch -- The stand-in Droid calls its broker over plain HTTP, as Droid does.
 import * as NodeFS from "node:fs";
 import * as NodeDiagnosticsChannel from "node:diagnostics_channel";
 import * as NodeHttp from "node:http";

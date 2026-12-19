@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Use physical ancestor identity so symlink/case/detour spellings find the same folder. Place
  * nonexistent files by their nearest existing ancestor.

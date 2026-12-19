@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a verified source and explicit executable use host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- a verified source and explicit executable use host paths.
 import * as NodeCrypto from "node:crypto";
 
 import { ExecutionRunId } from "@scientfactory/execution";

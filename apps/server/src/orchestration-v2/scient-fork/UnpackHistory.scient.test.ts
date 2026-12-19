@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- generate an exact shared summary digest.
+// oxlint-disable effecttsgo/node-builtin-import -- generate an exact shared summary digest.
 import * as NodeCrypto from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

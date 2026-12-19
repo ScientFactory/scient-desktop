@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Repository verification reads tracked source files and invokes Git before an Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Repository verification reads tracked source files and invokes Git before an Effect runtime exists.
 
 // Brand verification is a repository maintenance boundary, not product runtime code.
 import * as NodeChildProcess from "node:child_process";

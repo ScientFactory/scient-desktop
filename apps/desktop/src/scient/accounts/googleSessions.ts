@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Electron's session fetch runs outside Effect.
+// oxlint-disable effecttsgo/global-timers -- Electron's session fetch runs outside Effect.
 import type { DesktopGoogleSession } from "@t3tools/contracts";
 import type { Session } from "electron";
 

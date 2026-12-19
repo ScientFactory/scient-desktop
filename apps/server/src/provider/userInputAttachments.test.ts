@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- writes fixture attachment files synchronously in temp directories
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

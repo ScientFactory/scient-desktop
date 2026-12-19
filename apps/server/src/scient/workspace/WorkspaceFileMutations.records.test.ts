@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real helper on real folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Real helper on real folders.
 /**
  * A retained record belongs to one file. One that went bad must not take every
  * project's file reads down with it: a kept copy's folder can be gone for good

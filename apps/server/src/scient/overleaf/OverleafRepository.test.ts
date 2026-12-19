@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds throwaway repositories on disk with real Git.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds throwaway repositories on disk with real Git.
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

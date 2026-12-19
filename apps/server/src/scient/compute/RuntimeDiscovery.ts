@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- discovery reads host filesystem metadata only.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- discovery reads host filesystem metadata only.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

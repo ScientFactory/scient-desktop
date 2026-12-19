@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- formats decoded file values outside any Effect.
+// oxlint-disable effecttsgo/global-date -- formats decoded file values outside any Effect.
 import {
   DATA_TABLE_MAX_COLUMNS,
   dataTableCellText,

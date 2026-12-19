@@ -1,11 +1,18 @@
-import type {
-  AccountSignIn,
-  AccountSignInState,
-  AccountsSnapshot,
-  AccountSummary,
-  AutomaticSignInBlock,
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  type AccountSignIn,
+  type AccountSignInState,
+  type AccountsSnapshot,
+  type AccountSummary,
+  type AutomaticSignInBlock,
 } from "@t3tools/contracts";
-import { hujiAccount, loginGroups, loginTenant, loginUserKey } from "./scientLoginIdentity.ts";
+import {
+  hujiAccount,
+  hujiEmail,
+  loginGroups,
+  loginTenant,
+  loginUserKey,
+} from "./scientLoginIdentity.ts";
 import { anySiteMatches, siteMatchesUrl } from "./scientSiteMatch.ts";
 import { membershipKeys } from "./scientUniversityGroups.ts";
 import { parseUrl } from "./url.ts";
@@ -24,7 +31,10 @@ type SignInFields = Pick<AccountSummary, "signIn"> & Partial<Pick<AccountSummary
 const activePassword = ({ secrets }: SignInFields) =>
   secrets?.hujiKey ? undefined : secrets?.password;
 
-export function hasSavedSignIn(row: AccountSummary) {
+/** Where every HUJI service signs in. Its own services may offer only codes, never a password. */
+const HUJI_SIGN_IN_ORIGIN = "https://idp.cc.huji.ac.il";
+
+export function hasSavedSignIn(row: Pick<AccountSummary, "details" | "secrets">) {
   const { details, secrets } = row;
   if (details.kind !== "website" || !details.hujiOtp) return secrets.password !== undefined;
   return (
@@ -32,6 +42,18 @@ export function hasSavedSignIn(row: AccountSummary) {
     !!secrets.hujiPin &&
     !!secrets.hujiKey &&
     (!!secrets.hujiId || /^\d+$/.test(details.username ?? ""))
+  );
+}
+
+/** A HUJI login Scient signs in with by itself: its code setup saved and proven, and never refused. */
+function hujiCodesReady(row: Pick<AccountSummary, "details" | "secrets">) {
+  const key = row.secrets.hujiKey;
+  return (
+    row.details.kind === "website" &&
+    row.details.hujiOtp !== undefined &&
+    hasSavedSignIn(row) &&
+    key?.verifiedAt !== undefined &&
+    key.refusedAt === undefined
   );
 }
 
@@ -438,6 +460,49 @@ export function signInsForTab<A extends SignInRow>(
     ),
     profileId,
   );
+}
+
+/**
+ * The HUJI login whose ID fills the person's tab on HUJI's code tabs, any profile, and whether
+ * its codes go in too (`codes`). The tab profile's own login, else the only one saved, unless this
+ * profile keeps a sign-in there under another username; two people's never mix. Another copy's
+ * proven codes only under the same saved username.
+ */
+export function hujiTabLogin(rows: ReadonlyArray<AccountSummary>, profileId: string) {
+  const here = matchingSignIns(rows, HUJI_SIGN_IN_ORIGIN, profileId);
+  const huji = here.filter(({ details }) => hujiAccount(details));
+  const userOf = ({ details }: AccountSummary) =>
+    details.kind === "website" && details.username ? loginUserKey(details.username) : undefined;
+  const inProfile = ({ details }: AccountSummary) =>
+    details.kind === "website" && (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId;
+  /** The one person `list` saves, by a username all its rows share, or its single row. */
+  const one = (list: ReadonlyArray<AccountSummary>) => {
+    if (list.length <= 1) return list[0];
+    const user = userOf(list[0]!);
+    return user !== undefined && list.every((row) => userOf(row) === user)
+      ? (list.find(hujiCodesReady) ?? list[0])
+      : undefined;
+  };
+  const own = huji.filter(inProfile);
+  const chosen = one(own.length > 0 ? own : huji);
+  if (chosen === undefined || chosen.details.kind !== "website") return undefined;
+  const user = userOf(chosen);
+  // Another profile's login, where this one signs in to HUJI as somebody else: that person's.
+  if (
+    own.length === 0 &&
+    here.some((row) => inProfile(row) && userOf(row) !== undefined && userOf(row) !== user)
+  )
+    return undefined;
+  const account = hujiCodesReady(chosen)
+    ? chosen
+    : (huji.find((row) => user !== undefined && userOf(row) === user && hujiCodesReady(row)) ??
+      chosen);
+  const { username } = chosen.details;
+  return {
+    account,
+    codes: hujiCodesReady(account),
+    email: hujiEmail(username) ? username : undefined,
+  };
 }
 
 /** Each choice's label: its username, with where it signs in when two choices share one. */

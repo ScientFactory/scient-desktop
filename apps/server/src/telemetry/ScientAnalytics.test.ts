@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This test proves disabled mode creates no local state.
+// oxlint-disable effecttsgo/node-builtin-import -- This test proves disabled mode creates no local state.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";

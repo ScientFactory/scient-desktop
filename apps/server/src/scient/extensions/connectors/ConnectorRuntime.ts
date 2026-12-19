@@ -3,7 +3,7 @@
  * refresh/sign-in/disconnect under one lifecycle lock so in-flight work cannot send, persist, or
  * retain grants afterward; revoke grants obtained across the fence.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Hash-only credential fingerprints never expose secrets.
+// oxlint-disable effecttsgo/node-builtin-import -- Hash-only credential fingerprints never expose secrets.
 import * as NodeCrypto from "node:crypto";
 import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -4023,7 +4023,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           "connector_busy",
         );
       }
-      // @effect-diagnostics-next-line abortControllerInEffect:off - The returned body owns this exchange beyond the request fiber; release aborts it on body completion or cancellation.
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The returned body owns this exchange beyond the request fiber; release aborts it on body completion or cancellation.
       const exchange = new AbortController();
       // Hosted exchanges run on their own clocks; a local program keeps its own lifetime.
       const deadline =

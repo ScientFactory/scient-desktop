@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import { assert, it } from "@effect/vitest";
 import { CommandId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";

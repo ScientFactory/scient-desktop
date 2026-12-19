@@ -1,7 +1,7 @@
 import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import { ServerSettings as ServerSettingsSchema } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-// @effect-diagnostics nodeBuiltinImport:off - The test verifies real project directory side effects.
+// oxlint-disable effecttsgo/node-builtin-import -- The test verifies real project directory side effects.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

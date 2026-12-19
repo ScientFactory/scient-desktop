@@ -1,4 +1,4 @@
-// @effect-diagnostics globalJsonInEffect:off - stored JSON is this object's own, written from decoded input.
+// oxlint-disable effecttsgo/global-json-in-effect -- stored JSON is this object's own, written from decoded input.
 import type {
   CloudLimits,
   ComputerRecord,

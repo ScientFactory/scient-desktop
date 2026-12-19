@@ -1,5 +1,5 @@
 import { makeCliPasswordStores } from "./CliPasswordStores.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Tests generate synthetic material and keep it in memory.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests generate synthetic material and keep it in memory.
 import * as NodeCrypto from "node:crypto";
 import {
   AccountId,
@@ -543,6 +543,7 @@ export function fakeAccounts(
     disconnectOnePassword: unsupported,
     importPasswords: () => unsupported,
     fillValues: () => unsupported,
+    rememberHujiId: () => unsupported,
     reveal: () => unsupported,
     usePassword: () => unsupported,
     removePasswordVersion: () => unsupported,

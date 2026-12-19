@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test key generation (Ed25519/P-256/RSA) needs Node crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- Test key generation (Ed25519/P-256/RSA) needs Node crypto.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type {

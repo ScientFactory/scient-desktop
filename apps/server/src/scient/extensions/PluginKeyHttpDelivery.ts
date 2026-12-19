@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Non-secret registration identities bind source configuration and session scope.
+// oxlint-disable effecttsgo/node-builtin-import -- Non-secret registration identities bind source configuration and session scope.
 import * as NodeCrypto from "node:crypto";
 import {
   ConnectorId,

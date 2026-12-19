@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Windows needs a junction to plant a link without elevation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Windows needs a junction to plant a link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

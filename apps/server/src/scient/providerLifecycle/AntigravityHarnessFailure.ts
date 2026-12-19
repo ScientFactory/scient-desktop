@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads Antigravity's own small config file once per failure.
+// oxlint-disable effecttsgo/node-builtin-import -- reads Antigravity's own small config file once per failure.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

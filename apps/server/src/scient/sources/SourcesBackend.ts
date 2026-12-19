@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The library location is a folder beside the Promise-based Sources store.
+// oxlint-disable effecttsgo/node-builtin-import -- The library location is a folder beside the Promise-based Sources store.
 import { nestedLocation, scientProjectRootFor } from "@scientfactory/scient-sources/project-files";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

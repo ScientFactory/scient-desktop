@@ -1,5 +1,5 @@
 // SCIENT-FORK:START — Scient's Effect diagnostics, not oxlint, check node built-in imports.
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Exercise HTTP authentication with the real SDK.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Exercise HTTP authentication with the real SDK.
 import * as NodeHttp from "node:http";
 // SCIENT-FORK:END
 import * as NodeServices from "@effect/platform-node/NodeServices";

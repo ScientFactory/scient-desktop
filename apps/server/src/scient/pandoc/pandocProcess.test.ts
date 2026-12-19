@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Probes the fake Pandoc's pid and scratch directories on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Probes the fake Pandoc's pid and scratch directories on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

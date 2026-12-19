@@ -226,7 +226,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     ServerSecretStore.layer,
     // SCIENT-FORK:START — Scient's harness passes stageRoot's ServerConfig through; the
     // secret store reads that same config from the provideMerge below.
-    // @effect-diagnostics-next-line layerMergeAllWithDependencies:off
+    // oxlint-disable-next-line effecttsgo/layer-merge-all-with-dependencies
     ProviderReplayHarness.layerWithRegistry(
       { name: `wire-benchmark-${input.mode}` },
       ProviderAdapterRegistry.layerFromAdapters([]),

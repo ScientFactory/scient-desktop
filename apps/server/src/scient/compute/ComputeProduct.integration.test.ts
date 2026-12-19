@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated integration test uses an explicit host Python.
 import * as NodeProcess from "node:process";
 
 import { initializeScientProject } from "@scientfactory/project-init";

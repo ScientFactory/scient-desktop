@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Test fixtures hash files with Node crypto and write small JSON manifests.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Test fixtures hash files with Node crypto and write small JSON manifests.
 import * as NodeCrypto from "node:crypto";
 
 import { assert } from "@effect/vitest";

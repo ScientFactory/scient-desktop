@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise real staging files and scope teardown.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise real staging files and scope teardown.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Promise-based OAuth flow state for the MCP SDK.
+// oxlint-disable effecttsgo/node-builtin-import -- Promise-based OAuth flow state for the MCP SDK.
 /**
  * Keep sign-in state/verifiers server-only, single-claim, bounded, and expiring. Register clients
  * per issuer/redirect URI and use PKCE S256 plus the resource indicator.

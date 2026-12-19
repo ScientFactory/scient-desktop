@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Capture identity and content hashing stay server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- Capture identity and content hashing stay server-owned.
 import { LogicalDocumentKey } from "@scientfactory/document-artifacts";
 import {
   DocumentWarning,

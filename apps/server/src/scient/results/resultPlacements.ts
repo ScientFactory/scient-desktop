@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the placement record and Undo copies are files under Scient's compute state.
+// oxlint-disable effecttsgo/node-builtin-import -- the placement record and Undo copies are files under Scient's compute state.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

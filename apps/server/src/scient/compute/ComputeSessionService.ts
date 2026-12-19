@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- submitted code is hashed with host SHA-256.
+// oxlint-disable effecttsgo/node-builtin-import -- submitted code is hashed with host SHA-256.
 import * as NodeCrypto from "node:crypto";
 
 import {

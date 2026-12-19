@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opt-in qualification of an explicitly selected native runtime.
 import * as NodeProcess from "node:process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";

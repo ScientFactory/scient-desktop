@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- drives the real merge driver through Git in temporary repositories.
+// oxlint-disable effecttsgo/node-builtin-import -- drives the real merge driver through Git in temporary repositories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

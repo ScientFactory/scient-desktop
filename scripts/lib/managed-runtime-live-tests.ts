@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Release qualification supervises the native test runner.
+// oxlint-disable effecttsgo/node-builtin-import -- Release qualification supervises the native test runner.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The streaming pipeline shares the Promise filesystem boundary with the ledger.
+// oxlint-disable effecttsgo/node-builtin-import -- The streaming pipeline shares the Promise filesystem boundary with the ledger.
 import * as Schema from "effect/Schema";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

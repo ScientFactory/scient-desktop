@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque hand-off ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque hand-off ids use the operating system CSPRNG.
 import { universityEntry } from "../universityNames.ts";
 import {
   AccountsError,

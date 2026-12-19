@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Budgets apply to server-host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- Budgets apply to server-host paths.
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {

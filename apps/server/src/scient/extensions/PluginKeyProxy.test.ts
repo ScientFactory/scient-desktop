@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic app-private runtime state, no live endpoint or credentials.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic app-private runtime state, no live endpoint or credentials.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";

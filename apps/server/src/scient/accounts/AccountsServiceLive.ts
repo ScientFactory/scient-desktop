@@ -1,5 +1,5 @@
 import type { SignInFactor } from "./signInCodes.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque record ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import * as Equal from "effect/Equal";
 import {
@@ -2738,13 +2738,40 @@ export const layer = Layer.effect(
           catch: () => fail("invalid-input", "Check the HUJI authenticator key and code interval."),
         });
       }
+      // A HUJI login keeps the person's ID without codes too: HUJI's ID tabs take it. Removing
+      // the codes setup removes its ID with it.
+      const idOnly =
+        period === undefined && oldWebsite?.hujiOtp === undefined && hujiAccount(input.details);
+
+      const id = input.secrets.hujiId;
+      // Kept in Scient alone, like the codes setup's ID.
+      if (
+        idOnly &&
+        id &&
+        id.type !== "clear" &&
+        (id.type !== "scient" || !/^\d{9}$/.test(id.value) || id.saveTo !== undefined)
+      )
+        return yield* fail("invalid-input", "Use your 9-digit HUJI ID.");
+      // Another username is another person: their ID never stays beside it.
+      if (
+        idOnly &&
+        !id &&
+        existing?.summary.secrets.hujiId &&
+        (oldWebsite?.username ? loginUserKey(oldWebsite.username) : undefined) !==
+          (input.details.kind === "website" && input.details.username
+            ? loginUserKey(input.details.username)
+            : undefined)
+      )
+        input = { ...input, secrets: { ...input.secrets, hujiId: { type: "clear" } } };
       const permitted = period
         ? [...ACCOUNT_SECRET_FIELDS.website, ...HUJI_SIGN_IN_FIELDS]
-        : input.details.kind === "cli-login"
-          ? input.details.variables
-              .filter((variable) => variable.secret)
-              .map((variable) => variable.name)
-          : ACCOUNT_SECRET_FIELDS[input.details.kind];
+        : idOnly
+          ? [...ACCOUNT_SECRET_FIELDS.website, "hujiId"]
+          : input.details.kind === "cli-login"
+            ? input.details.variables
+                .filter((variable) => variable.secret)
+                .map((variable) => variable.name)
+            : ACCOUNT_SECRET_FIELDS[input.details.kind];
       if (Object.keys(input.secrets).some((field) => !permitted.includes(field)))
         return yield* fail("invalid-input", "This secret field is not valid for the account kind.");
       const timestamp = yield* now;
@@ -9432,7 +9459,7 @@ export const layer = Layer.effect(
         },
       ),
       fillValues: Effect.fn("AccountsService.fillValues")(
-        function* (accountId, origin, tab, recordAs, autoSubmit) {
+        function* (accountId, origin, tab, recordAs, autoSubmit, hujiTab) {
           const matching = Effect.suspend(() => {
             const account = findAccount(accountId);
             if (!account) return missing();
@@ -9441,13 +9468,23 @@ export const layer = Layer.effect(
               ? Effect.succeed({ account, details })
               : fail("denied", "The page does not match this account's sites.");
           });
-          yield* locked(matching);
-          const { values, version } = yield* readOutside(accountId, ["password", "totp"]);
+          const found = yield* locked(matching);
+          // HUJI's code tabs take the saved national ID, never a password, and with proven codes
+          // the PIN and the authenticator's current code. Read alone: a password store that is
+          // locked, or a broken site code, never blocks them.
+          const hujiPage =
+            hujiTab === true &&
+            hujiAccount(found.details) &&
+            URL.parse(origin)?.origin === "https://idp.cc.huji.ac.il";
+          if (hujiTab === true && !hujiPage)
+            return yield* fail("denied", "Only HUJI's sign-in takes a HUJI login's ID.");
+          const fields = hujiPage ? ["hujiId", "hujiPin", "hujiKey"] : ["password", "totp"];
+          const { values, version } = yield* readOutside(accountId, fields);
           return yield* locked(
             Effect.gen(function* () {
               const { account, details } = yield* matching;
               // The username and the values filled must be of one version of the row.
-              if (valuesVersion(account, ["password", "totp"]) !== version)
+              if (valuesVersion(account, fields) !== version)
                 return yield* fail("conflict", "The account changed meanwhile. Try again.");
               let otp: string | undefined;
               if (values.totp) {
@@ -9467,8 +9504,8 @@ export const layer = Layer.effect(
                   catch: () => fail("unavailable", "A one-time password could not be generated."),
                 });
               }
-              // Typed now: in use, for the history's bound.
-              const ref = account.values["password"];
+              // Typed now: in use, for the history's bound. HUJI's code tabs type no password.
+              const ref = hujiPage ? undefined : account.values["password"];
               const stamp = yield* now;
               const typed = historyOf(accountId).some((entry) => entry.ref === ref);
               yield* commit({
@@ -9519,16 +9556,90 @@ export const layer = Layer.effect(
                 attempt !== undefined &&
                 ref !== undefined &&
                 (yield* grantSubmit(account, ref, new URL(origin).origin, attempt));
+              // As Scient's own HUJI sign-in reads it: the saved ID, else a username that is one.
+              const hujiId = !hujiPage
+                ? undefined
+                : values.hujiId
+                  ? Redacted.value(values.hujiId)
+                  : account.summary.secrets.hujiId === undefined &&
+                      /^\d{9}$/.test(details.username ?? "")
+                    ? details.username
+                    : undefined;
+              // Only codes HUJI accepted, never ones it refused since: the person submits them.
+              const key = account.summary.secrets.hujiKey;
+              const period = details.hujiOtp;
+              const codeAt = yield* Clock.currentTimeMillis;
+              const hujiCode =
+                hujiId &&
+                period !== undefined &&
+                key?.verifiedAt !== undefined &&
+                key.refusedAt === undefined &&
+                values.hujiPin &&
+                values.hujiKey
+                  ? yield* Effect.try({
+                      try: () =>
+                        Redacted.value(values.hujiPin!) +
+                        hujiAuthenticator(Redacted.value(values.hujiKey!), period).generate({
+                          timestamp: codeAt,
+                        }),
+                      catch: () => fail("unavailable", "HUJI's code could not be generated."),
+                    })
+                  : undefined;
               return {
                 ...(details.username === undefined ? {} : { username: details.username }),
                 ...(values.password ? { password: Redacted.value(values.password) } : {}),
                 ...(otp ? { otp } : {}),
+                ...(hujiId ? { hujiId } : {}),
+                ...(hujiCode ? { hujiCode, hujiPeriod: period } : {}),
                 ...(attempt === undefined ? {} : { attempt }),
                 ...(submit ? { submit: true as const } : {}),
               };
             }),
           );
         },
+      ),
+      rememberHujiId: Effect.fn("AccountsService.rememberHujiId")((origin, id, email) =>
+        locked(
+          Effect.gen(function* () {
+            if (URL.parse(origin)?.origin !== "https://idp.cc.huji.ac.il" || !/^\d{9}$/.test(id))
+              return false;
+            const person = loginUserKey(email);
+            // HUJI texted a code for this ID and email: the logins saved under that email, in any
+            // profile. One with codes keeps the ID it was set up with.
+            const theirs = state.accounts
+              .map((row) => row.summary)
+              .filter(
+                ({ details }) =>
+                  details.kind === "website" &&
+                  hujiAccount(details) &&
+                  details.hujiOtp === undefined &&
+                  siteMatches(details.sites, origin) &&
+                  !!details.username &&
+                  loginUserKey(details.username) === person,
+              );
+            let saved = false;
+            for (const row of theirs) {
+              if (row.details.kind !== "website" || /^\d{9}$/.test(row.details.username ?? ""))
+                continue;
+              const current = findAccount(row.accountId)?.values.hujiId;
+              if (current && Redacted.value(yield* readValue(current)) === id) continue;
+              yield* save({
+                accountId: row.accountId,
+                name: row.name,
+                details: row.details,
+                secrets: { hujiId: { type: "scient", value: id } },
+              });
+              yield* appendActivity({
+                target: { type: "account", accountId: row.accountId },
+                action: "credentials",
+                decision: "allowed",
+                detail: "HUJI ID kept from HUJI's sign-in",
+              });
+              saved = true;
+            }
+            return saved;
+          }),
+        ),
       ),
       forSession: Effect.fn("AccountsService.forSession")((scope, profileIds) =>
         locked(

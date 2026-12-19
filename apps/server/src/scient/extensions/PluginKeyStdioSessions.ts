@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Private launcher files use the Accounts no-follow writer and exact-path cleanup.
+// oxlint-disable effecttsgo/node-builtin-import -- Private launcher files use the Accounts no-follow writer and exact-path cleanup.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";

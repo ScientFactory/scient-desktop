@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A random desktop secret for the test's seal key.
+// oxlint-disable effecttsgo/node-builtin-import -- A random desktop secret for the test's seal key.
 import * as NodeCrypto from "node:crypto";
 import { AccountSetupPage, BrowserProfileId } from "@t3tools/contracts";
 import { QrCode } from "@t3tools/shared/qrCode";

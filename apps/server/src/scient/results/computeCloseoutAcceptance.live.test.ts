@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opts in to a provided fixture and native Python.
+// oxlint-disable effecttsgo/node-builtin-import -- opts in to a provided fixture and native Python.
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeServices from "@effect/platform-node/NodeServices";

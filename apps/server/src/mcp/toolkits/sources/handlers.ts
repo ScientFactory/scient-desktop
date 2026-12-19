@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Idempotent Scient source operation IDs use the existing synchronous content fingerprint.
+// oxlint-disable effecttsgo/node-builtin-import -- Idempotent Scient source operation IDs use the existing synchronous content fingerprint.
 import {
   nestedStorage,
   readNestedLibraries,

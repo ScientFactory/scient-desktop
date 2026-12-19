@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off preferSchemaOverJson:off -- Builds a synthetic project and serializes its known test fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a synthetic project and serializes its known test fixture.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";

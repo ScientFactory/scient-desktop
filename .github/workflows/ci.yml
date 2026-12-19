@@ -247,8 +247,22 @@ jobs:
       - name: Check i18n catalogs
         run: vp run i18n:check
 
+      # SCIENT-FORK:START — format and lint, with the Effect rules, in one pass; the Build and
+      # Typecheck job checks types, as Scient keeps `typeCheck: false` in its lint options.
+      # Type-aware lint holds every TypeScript program at once (about 14 GB for this repo), more
+      # than the hosted runner's 16 GB leave free; T3 runs it on a larger paid runner. Swap on the
+      # runner's temporary disk carries the peak.
+      - name: Add swap for type-aware lint
+        run: |
+          sudo swapoff -a
+          sudo fallocate -l 16G /mnt/lint.swap
+          sudo chmod 600 /mnt/lint.swap
+          sudo mkswap /mnt/lint.swap
+          sudo swapon /mnt/lint.swap
+          free -h
       - name: Check
-        run: vp check
+        run: vpr check
+      # SCIENT-FORK:END
 
       # SCIENT-FORK:START — product identity stays part of lint qualification.
       - name: Verify Scient product identity

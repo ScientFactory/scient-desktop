@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The install is exercised against a local HTTP server serving a fixture archive.
+// oxlint-disable effecttsgo/node-builtin-import -- The install is exercised against a local HTTP server serving a fixture archive.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

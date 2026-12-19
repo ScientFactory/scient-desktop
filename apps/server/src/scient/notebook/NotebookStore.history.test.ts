@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real files and File versions in a temporary project.
+// oxlint-disable effecttsgo/node-builtin-import -- Real files and File versions in a temporary project.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";

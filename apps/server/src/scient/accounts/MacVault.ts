@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resolve the signed native bridge beside Electron.
+// oxlint-disable effecttsgo/node-builtin-import -- Resolve the signed native bridge beside Electron.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Synchronous before-input-event handler; key events must be timed and the watchdog scheduled outside any Effect runtime.
 
 import type { QuitConfirmationMode, QuitShortcutHintEvent } from "@t3tools/contracts";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";

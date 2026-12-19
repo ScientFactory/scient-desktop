@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- isolated synthetic files exercise staging input.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated synthetic files exercise staging input.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

@@ -1,4 +1,3 @@
-// @effect-diagnostics console:off -- Qualification output records local performance evidence.
 import { mSource } from "gt-react";
 import type { EditorView } from "prosemirror-view";
 import { expect, it } from "vite-plus/test";

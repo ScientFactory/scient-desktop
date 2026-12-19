@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Release preparation owns these explicit git, clock and filesystem boundaries.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Release preparation owns these explicit git, clock and filesystem boundaries.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

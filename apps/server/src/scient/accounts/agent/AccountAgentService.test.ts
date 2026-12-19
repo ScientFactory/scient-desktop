@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Verify credential delivery against temporary real files.
+// oxlint-disable effecttsgo/node-builtin-import -- Verify credential delivery against temporary real files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

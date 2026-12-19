@@ -285,6 +285,84 @@ files to avoid repeat calls. Publish only to the three shared files through
 revision-checked workspace writes. Preserve owner entries and refuse changed
 generated sections. The review has no messaging or action tools.
 
+### Chat context and per-chat notes
+
+A tag in a direct chat or group carries the 25 stored messages before it, as
+`[UTC time, sender, text]` rows with Scient's own answers named, within an
+8,000-character budget. The whole block is reference material, the owner's
+earlier messages included; only the request asks for anything.
+`transport.conversation` reads it with `messages list --chat --before`. wacli
+compares whole seconds and excludes the bound, so the read asks up to the next
+second and drops later rows; a message sent in the same second as the request
+stays. `readMessages` leaves out messages deleted for everyone or for the owner
+and sets `forwarded` on forwards, for this block and for `whatsapp_messages` and
+`whatsapp_search` alike. The block marks them `[forwarded]`, so a forward the
+owner sent on never reads as their own words. The agent pages further back with
+`whatsapp_messages`.
+
+Per-chat notes live in the bound WhatsApp project at `chats/<chat JID>.md`
+(`talkChatNotes.ts`). Requests from that chat carry the file, up to 8,000
+characters. Requests in the home group and Message Yourself carry a one-line
+pointer, so the assistant can brief a chat ahead of a tag. Files are read only
+when they are regular files under 64 KB in a real `chats` folder; links, for
+the file or the folder, are never followed.
+
+With Chat memory on, the first request Scient takes in a direct chat or group
+queues a one-time read of that chat. Each read is one record in `reads` (in
+`talk.json`), from the request that queues it until the read is over, with the
+account and home project it belongs to. Every save marks the reads its
+settings rule out (@scient anywhere or Chat memory off, another account or home
+project) as `stopping`, in that same save, so undoing the change can never
+bring one back. After every poll, whatever it found, `advanceReads` moves each
+record one step. Starting needs a poll that got through to WhatsApp; stopping,
+collecting and looking for runs don't.
+
+- **Not wanted** (`stopping`, messaging paused, or more than six hours since
+  its first start attempt): find its run, by the stored run ID or by the read's
+  keys (`threads.sentRun`), and ask it to stop; the record is marked
+  `stopping` if it wasn't already. `threads.cancel` follows restart continuations and confirms only a
+  run that has ended. The record stays until the run has ended, no run turns
+  out to exist, or a day has passed; a lookup that can't be answered yet keeps
+  it.
+- **Started:** collect the answer. A finished answer is added as the marked
+  "About this chat" section of the notes, keeping everything else, and never
+  replaces a section already there: Scient's marked one or a `#`-style
+  heading line "About this chat", any level or case (`hasAboutSection`, shared
+  by the check before the read and the write). Underlined and indented headings
+  aren't recognized, and a matching line inside a code block counts. The write is refused if the file changed
+  meanwhile. The bridge asks whether the read is still wanted before comparing
+  and again right before the rename; without a lock every editor honours, a
+  change in that instant is the one edit it can miss. The temporary file sits next to the notes file; it is created
+  exclusively, written through that handle and removed whatever happens after.
+- **Waiting:** start it, one start per tick: a new thread in the same project,
+  titled "About …", with the peer's settings. For a direct chat,
+  `transport.groupsOf` lists the groups the person wrote in (`messages list
+  --sender`). The brief asks for a short dated note from what the messages show
+  and no actions. The attempt is saved first, with its first start time. The
+  thread and its message are keyed, so a failed start, or notes that can't be
+  read (anything but a missing file), repeats as the same read on later ticks.
+  After three failures the bridge only looks for a run that started anyway;
+  that lookup doesn't take the tick's one start. If a retry finds the section
+  already written, an earlier attempt may have started a run after all, so the
+  record is marked `stopping` instead of dropped.
+
+A record that was tried adds its chat to `aboutChats` when it ends, so each
+chat gets one read per home project. Settings changes never drop records. Turning messaging off clears
+`talk.json`, so each running read gets a single stop request, not a guarantee,
+and is marked `stopping` in memory first, so a clear that fails to save never
+lets one be collected;
+its thread stays visible in the project. A new home project starts a new
+`aboutChats`. A chat whose notes already have the section is skipped.
+
+The earlier conversation sits after the request text, and `originalText` strips
+it with the quote and routing blocks, so the memory reviewer and follow-up
+classifier only see the owner's words.
+
+A reply carries what it quotes in every chat, including Message Yourself when
+it is the home chat. When Message Yourself shares the home group's thread, the
+quote stays out. A file sent as a reply carries the quote too. When the quote
+can't be resolved, the file still goes.
+
 The speed picker applies only to new dedicated threads. Resolve model capabilities
 again during verification. Child conversations copy the actual model selection.
 To qualify, verify the provider receives the selected speed and that a background

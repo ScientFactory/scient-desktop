@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests construct host-native OS file-open arguments before the Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- tests construct host-native OS file-open arguments before the Effect runtime exists.
 import * as NodeOS from "node:os";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

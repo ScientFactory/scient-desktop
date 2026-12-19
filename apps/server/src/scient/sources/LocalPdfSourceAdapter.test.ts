@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- One case reads a synthetic PDF from a temporary folder.
+// oxlint-disable effecttsgo/node-builtin-import -- One case reads a synthetic PDF from a temporary folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

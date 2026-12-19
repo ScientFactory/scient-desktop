@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Redaction ids are keyed hashes; Node's crypto computes them synchronously.
+// oxlint-disable effecttsgo/node-builtin-import -- Redaction ids are keyed hashes; Node's crypto computes them synchronously.
 import * as NodeCrypto from "node:crypto";
 
 import type {

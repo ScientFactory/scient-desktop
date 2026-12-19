@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads the stylesheet the rules under test live in.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the stylesheet the rules under test live in.
 import * as NodeFS from "node:fs";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";

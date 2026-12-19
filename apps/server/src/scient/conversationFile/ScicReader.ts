@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the reader streams ZIP members through Node streams and hashes.
+// oxlint-disable effecttsgo/node-builtin-import -- the reader streams ZIP members through Node streams and hashes.
 /**
  * Validate archive structure and manifest before any staging write; never write outside staging.
  * Read raw names for precise unsafe-path rejection, then verify size/digests, snapshot canonical

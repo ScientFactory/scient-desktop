@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads other apps' MCP settings files on this computer.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads other apps' MCP settings files on this computer.
 /**
  * Stdio MCP servers other apps already run here, and those in a chosen folder's `.mcp.json` or
  * Antigravity plugin `mcp_config.json`. Relative paths are read against the settings file's

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Citation style tests exercise real project files and recorded responses.
+// oxlint-disable effecttsgo/node-builtin-import -- Citation style tests exercise real project files and recorded responses.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

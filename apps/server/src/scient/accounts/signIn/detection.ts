@@ -190,7 +190,7 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
   const referenced = (ids) => norm((ids ?? "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? "").join(" "));
   const path = ${elementPathSource};
   // Sign-up and change-password pages ask for a password too; a saved one must not go there.
-  const fields = login.collect(Array.from(document.querySelectorAll("input")), { refuseNewPasswordPage: true });
+  const fields = login.collect(Array.from(document.querySelectorAll("input")), { refuseNewPasswordPage: true, skipHujiIdBoxes: true });
   const hujiMode = ${JSON.stringify(huji ?? null)};
   const hujiPage = hujiMode && location.origin==="https://idp.cc.huji.ac.il" && location.pathname.startsWith("/simplesaml/module.php/hujicc/");
   const hujiUser=hujiPage && document.getElementById("hujicc-otp-username");

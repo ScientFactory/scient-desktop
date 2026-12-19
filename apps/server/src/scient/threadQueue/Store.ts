@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Read-only compatibility reader for v1 JSON queue files.
+// oxlint-disable effecttsgo/node-builtin-import -- Read-only compatibility reader for v1 JSON queue files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

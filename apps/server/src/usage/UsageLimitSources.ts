@@ -342,6 +342,7 @@ export const make = Effect.gen(function* () {
     attempt?: ResetAttempt, // SCIENT-FORK
   ) {
     const settings = yield* settingsService.getSettings.pipe(
+      // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
       Effect.mapError(() => new UsageLimitSourceError({ detail: "Could not read hub settings." })),
     );
     const config = settings.usageLimitSources[input.sourceId];
@@ -412,7 +413,7 @@ export const make = Effect.gen(function* () {
     interval.pipe(
       Effect.tap((wait) => Ref.set(lastInterval, Duration.toMillis(wait))),
       Effect.flatMap((wait) =>
-        // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off -- races the interval against a settings-change signal, not a timeout
+        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
         Effect.raceFirst(
           Effect.sleep(Duration.isPositive(wait) ? wait : "60 seconds").pipe(Effect.as(true)),
           Queue.take(intervalChanges).pipe(Effect.as(false)),

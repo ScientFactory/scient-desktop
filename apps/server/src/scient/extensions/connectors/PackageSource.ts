@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- npm and uv write a package's files into a folder.
+// oxlint-disable effecttsgo/node-builtin-import -- npm and uv write a package's files into a folder.
 /**
  * A package connector (`npx -y pkg@1.2.3`, `uvx pkg==1.2.3`) brought into a folder an agent can
  * edit: the package's own files in `package/`, its dependencies installed beside them by the same

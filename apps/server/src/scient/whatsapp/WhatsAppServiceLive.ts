@@ -1441,6 +1441,9 @@ const make = Effect.gen(function* () {
         ownerRead(allowUnprefixed, talkTransport.message(chat, id, mention, allowUnprefixed)),
       // Untagged reads wait for agent sends, which carry no tag either.
       recent: (chat, after, mention) => ownerRead(true, talkTransport.recent(chat, after, mention)),
+      conversation: (chat, before, limit) =>
+        talkCall(talkTransport.conversation(chat, before, limit)),
+      groupsOf: (person) => talkCall(talkTransport.groupsOf(person)),
       quote: (request, allowUnprefixed) => talkCall(talkTransport.quote(request, allowUnprefixed)),
       send: (chat, text, replyTo) => talkCall(talkTransport.send(chat, text, replyTo)),
       sendChat: (chat, text, replyTo, guard) =>

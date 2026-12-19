@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- hash the verified job without storing its phone or sender id.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- hash the verified job without storing its phone or sender id.
 import * as NodeCrypto from "node:crypto";
 import {
   type AccountHandoff,

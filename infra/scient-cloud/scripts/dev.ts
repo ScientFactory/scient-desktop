@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a local Node server for end-to-end runs.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a local Node server for end-to-end runs.
 /**
  * The Worker's request handler on one local port with local Durable Object and R2 stand-ins.
  * Test sign-in (`dev:<userId>[:<email>]`) lives only here and in `src/Local.ts`, which the

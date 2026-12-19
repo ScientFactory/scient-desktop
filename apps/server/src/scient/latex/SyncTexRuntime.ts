@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native runtime receipts are verified at the server boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Native runtime receipts are verified at the server boundary.
 import * as NodeCrypto from "node:crypto";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";

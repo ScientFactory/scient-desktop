@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off -- synthetic profile with a real analytics outbox and a captured upload.
+// oxlint-disable effecttsgo/node-builtin-import -- synthetic profile with a real analytics outbox and a captured upload.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

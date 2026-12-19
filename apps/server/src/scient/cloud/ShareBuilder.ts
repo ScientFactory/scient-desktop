@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Share builds draw the redaction id key with Node's crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- Share builds draw the redaction id key with Node's crypto.
 import * as NodeCrypto from "node:crypto";
 
 import { snapshotAttachments } from "@scientfactory/conversation";

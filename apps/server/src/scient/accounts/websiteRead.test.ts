@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A synthetic site on this computer, for the real transport.
+// oxlint-disable effecttsgo/node-builtin-import -- A synthetic site on this computer, for the real transport.
 import * as NodeHttp from "node:http";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";

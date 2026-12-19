@@ -1,4 +1,4 @@
-// @effect-diagnostics globalJsonInEffect:off -- Preserve settings fields owned by other releases.
+// oxlint-disable effecttsgo/global-json-in-effect -- Preserve settings fields owned by other releases.
 import { Effect, Console, FileSystem, Layer, Option, Schema } from "effect";
 import { Command, GlobalFlag } from "effect/cli";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - build-time package resolution only.
 import * as NodeModule from "node:module";
 
 const serverRequire = NodeModule.createRequire(

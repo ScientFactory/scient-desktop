@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- one read-only lookup in the local analytics worker's SQLite outbox.
+// oxlint-disable effecttsgo/node-builtin-import -- one read-only lookup in the local analytics worker's SQLite outbox.
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 

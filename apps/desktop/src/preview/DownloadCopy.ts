@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node exposes the exclusive-copy flag that FileSystem.copyFile lacks.
+// oxlint-disable effecttsgo/node-builtin-import -- Node exposes the exclusive-copy flag that FileSystem.copyFile lacks.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as Effect from "effect/Effect";

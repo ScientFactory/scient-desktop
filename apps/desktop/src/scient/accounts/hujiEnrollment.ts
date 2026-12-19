@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Each enrollment has a unique in-memory browser partition.
+// oxlint-disable effecttsgo/node-builtin-import -- Each enrollment has a unique in-memory browser partition.
 import * as NodeCrypto from "node:crypto";
 import {
   AccountId,
@@ -485,7 +485,7 @@ export async function enrollHuji(
         else void message(stop ?? "failed").catch(() => undefined);
       };
       // A slow save may still succeed. Keep the owner callback until a result or window close.
-      // @effect-diagnostics-next-line globalTimers:off -- Offer recovery if the renderer disconnects during a trial.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Offer recovery if the renderer disconnects during a trial.
       const timeout = setTimeout(() => void message("delayed").catch(() => undefined), 75_000);
       host.once("closed", () => clearTimeout(timeout));
       trials.set(trialId, { owner: parent.webContents.id, finish });
@@ -510,7 +510,7 @@ export async function enrollHuji(
       checkingSince = undefined;
     }
   };
-  // @effect-diagnostics-next-line globalTimers:off -- The native window owns the timer until it closes, outside Effect.
+  // oxlint-disable-next-line effecttsgo/global-timers -- The native window owns the timer until it closes, outside Effect.
   const timer = setInterval(() => void updateGuide().catch(() => record("guide-error")), 450);
   host.once("closed", () => {
     trials.delete(trialId);

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- The reviewed download boundary for Scient's pinned media tools, as for wacli and Pandoc: a streamed body under a host allowlist over compile-time-constant URLs, hashed by the host.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- The reviewed download boundary for Scient's pinned media tools, as for wacli and Pandoc: a streamed body under a host allowlist over compile-time-constant URLs, hashed by the host.
 /**
  * The order is the configured FFmpeg (SERVE_EMU_FFMPEG), then FFmpeg on PATH, then Scient's own
  * copy, downloaded on first use. Size and SHA-256 are checked before unpacking, and both

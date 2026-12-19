@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Connector egress controls DNS resolution and sockets.
 /**
  * Public https, plus the exact typed origin within the class pinned when it was added; every socket
  * lookup rechecks it (no rebinding) and special-use ranges are never reached. A typed loopback host

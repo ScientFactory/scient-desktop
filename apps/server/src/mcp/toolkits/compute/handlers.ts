@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- execution ids are random UUIDs, and agents name files by host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- execution ids are random UUIDs, and agents name files by host paths.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 

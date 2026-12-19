@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native stream backpressure is handled at the Node boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Native stream backpressure is handled at the Node boundary.
 import type * as NodeStream from "node:stream";
 
 /** Resolve on backpressure release, or fail promptly if the writable dies. */

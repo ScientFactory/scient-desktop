@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fixture paths verify source and packaged layout.
+// oxlint-disable effecttsgo/node-builtin-import -- fixture paths verify source and packaged layout.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";

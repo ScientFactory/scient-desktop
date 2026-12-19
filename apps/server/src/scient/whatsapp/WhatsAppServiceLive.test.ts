@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A shell-script stand-in for wacli plays scripted output for the real service.
+// oxlint-disable effecttsgo/node-builtin-import -- A shell-script stand-in for wacli plays scripted output for the real service.
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -706,6 +706,24 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
                 Text: "",
                 MediaCaption: "photo caption",
                 MediaType: "image",
+                IsForwarded: true,
+              },
+              // Deleted for everyone, or by the owner: not shown, as in WhatsApp.
+              {
+                ChatJID: "972500000002@s.whatsapp.net",
+                MsgID: "GONE",
+                FromMe: false,
+                Timestamp: "2026-11-28T17:45:40Z",
+                Text: "deleted",
+                Revoked: true,
+              },
+              {
+                ChatJID: "972500000002@s.whatsapp.net",
+                MsgID: "HIDDEN",
+                FromMe: true,
+                Timestamp: "2026-11-28T17:45:39Z",
+                Text: "deleted for me",
+                DeletedForMe: true,
               },
             ],
             page: { has_more: false },
@@ -731,8 +749,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
               pinned: true,
             },
           ]);
-          const [message] = yield* service.listMessages({ chat: "Dana", limit: 5 });
-          expect(message).toMatchObject({ id: "ABC", text: "photo caption", mediaType: "image" });
+          const messages = yield* service.listMessages({ chat: "Dana", limit: 5 });
+          expect(messages).toHaveLength(1);
+          expect(messages[0]).toMatchObject({
+            id: "ABC",
+            text: "photo caption",
+            mediaType: "image",
+            forwarded: true,
+          });
           // Nothing answers yet: the message was not sent.
           expect(yield* toolError(service.sendText({ to: "+972500000002", text: "hello" }))).toBe(
             "not-connected",

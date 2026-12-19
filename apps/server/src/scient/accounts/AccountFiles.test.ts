@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Verify synthetic owner-only on-disk storage.
+// oxlint-disable effecttsgo/node-builtin-import -- Verify synthetic owner-only on-disk storage.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";

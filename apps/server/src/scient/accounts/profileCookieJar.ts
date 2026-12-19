@@ -67,7 +67,7 @@ const isCookieOperationStalled = Schema.is(CookieOperationStalled);
 const withinDeadline = <A>(operation: Promise<A>, ms: number) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    // @effect-diagnostics-next-line globalTimers:off -- Playwright calls live outside Effect.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Playwright calls live outside Effect.
     timer = setTimeout(() => reject(new CookieOperationStalled()), ms);
   });
   return Promise.race([operation, deadline]).finally(() => clearTimeout(timer));

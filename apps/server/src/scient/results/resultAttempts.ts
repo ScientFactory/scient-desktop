@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the attempt journal shares the on-disk result store.
+// oxlint-disable effecttsgo/node-builtin-import -- the attempt journal shares the on-disk result store.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

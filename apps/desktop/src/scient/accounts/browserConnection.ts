@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off globalDate:off -- It waits on another app's browser and on its person.
-// @effect-diagnostics nodeBuiltinImport:off -- It reads that browser's files, starts it and talks to it.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- It waits on another app's browser and on its person.
+// oxlint-disable effecttsgo/node-builtin-import -- It reads that browser's files, starts it and talks to it.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

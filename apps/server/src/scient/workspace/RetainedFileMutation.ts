@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /** Durable intent, exact-object retention and bounded compensation under native ownership. */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -250,7 +250,7 @@ export interface RetainedMutationHooks {
 }
 /** Why a request was refused before anything changed, where a caller can say more. */
 export type RetainedRefusal = "kept-folder-not-empty" | ScientOverleafFilesystemRefusalReason;
-// @effect-diagnostics-next-line extendsNativeError:off - thrown from plain async filesystem code; apps/server/src/workspace/WorkspaceFileSystem.ts and 120+ throw sites build it positionally.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- thrown from plain async filesystem code; apps/server/src/workspace/WorkspaceFileSystem.ts and 120+ throw sites build it positionally.
 export class RetainedMutationError extends Error {
   readonly reason: "intent" | "unavailable" | "target" | "recovery";
   readonly recoveryId: string;

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real paths of thread checkouts.
+// oxlint-disable effecttsgo/node-builtin-import -- Real paths of thread checkouts.
 /** The Overleaf service for routes/agent tools: coordinator behind workspace
  * authority and the stored token. Only a conflict stops a sync; editors are saved
  * in every window before any folder write, holding the connection throughout.
