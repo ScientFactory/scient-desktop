@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test support: a child process that runs Library steps and can be killed mid-write.
+// oxlint-disable effecttsgo/node-builtin-import -- Test support: a child process that runs Library steps and can be killed mid-write.
 /**
  * Runs the actions of a request file against a scenario folder and prints one JSON line:
  *   node libraryWorker.ts <request.json>

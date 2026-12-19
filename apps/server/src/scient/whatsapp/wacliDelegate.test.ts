@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The expected pipe name is computed the way wacli does, with SHA-256.
+// oxlint-disable effecttsgo/node-builtin-import -- The expected pipe name is computed the way wacli does, with SHA-256.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 

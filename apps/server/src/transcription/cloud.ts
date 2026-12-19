@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalTimers:off - The recognizer uses the streaming pipeline’s Promise and AbortSignal boundary.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- The recognizer uses the streaming pipeline’s Promise and AbortSignal boundary.
 import * as Schema from "effect/Schema";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { RateLimited, type Engine } from "./job.ts";

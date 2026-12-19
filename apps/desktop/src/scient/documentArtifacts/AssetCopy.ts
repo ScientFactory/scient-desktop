@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native save uses file handles for streamed, flushed, atomic publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Native save uses file handles for streamed, flushed, atomic publication.
 import type {
   DesktopAssetCopyRequest,
   DesktopAssetCopyResult,

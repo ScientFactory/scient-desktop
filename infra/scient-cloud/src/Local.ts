@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the local stand-in reads the share build from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- the local stand-in reads the share build from disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

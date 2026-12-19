@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- entry digests are computed synchronously while the package is assembled.
+// oxlint-disable effecttsgo/node-builtin-import -- entry digests are computed synchronously while the package is assembled.
 /**
  * The readable copy and content digest must derive from the same portable snapshot. Redact Scient
  * storage paths in every string; mark disallowed or type-mismatched attachments unavailable rather

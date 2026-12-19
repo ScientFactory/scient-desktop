@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Local HTTP fixtures test the native fetch redirect behavior.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Local HTTP fixtures test the native fetch redirect behavior.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 

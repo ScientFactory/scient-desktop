@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the machine key is a hash of host identity.
+// oxlint-disable effecttsgo/node-builtin-import -- the machine key is a hash of host identity.
 import * as NodeCrypto from "node:crypto";
 
 import {

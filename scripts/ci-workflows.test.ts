@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- execute the workflow's own conditions against synthetic events.
+// oxlint-disable effecttsgo/node-builtin-import -- execute the workflow's own conditions against synthetic events.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";

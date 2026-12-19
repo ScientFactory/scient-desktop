@@ -569,4 +569,27 @@ describe("attachmentUploadQueue", () => {
       environmentId: firstEnvironment,
     });
   });
+
+  // SCIENT-FORK:START — a direct upload a busy server refused is sent again.
+  it("sends a direct upload again after a busy server's 503", async () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const file = makeFile("file-busy");
+      startAttachmentUpload({ environmentId: firstEnvironment, image: file });
+      await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(1));
+      const settled = awaitAttachmentUploads([file.id]);
+      TestXmlHttpRequest.requests[0]!.complete(503);
+      await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(2));
+      expect(TestXmlHttpRequest.requests[1]!.url).toBe(TestXmlHttpRequest.requests[0]!.url);
+      TestXmlHttpRequest.requests[1]!.complete();
+      await settled;
+      expect(readAttachmentUpload(file.id)).toMatchObject({
+        status: "ready",
+        environmentId: firstEnvironment,
+      });
+    } finally {
+      random.mockRestore();
+    }
+  });
+  // SCIENT-FORK:END
 });

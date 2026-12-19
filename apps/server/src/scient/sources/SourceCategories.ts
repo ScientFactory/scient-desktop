@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Stored categories carry an interoperable ISO lookup time.
+// oxlint-disable effecttsgo/global-date -- Stored categories carry an interoperable ISO lookup time.
 import {
   canonicalConnectorIdentifier,
   isStudyDesignHeading,

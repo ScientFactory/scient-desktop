@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real Node workers and finite lifecycle deadlines.
 import type * as NodeWorkerThreads from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Starts the short-lived Messages and Mail reader.
+// oxlint-disable effecttsgo/node-builtin-import -- Starts the short-lived Messages and Mail reader.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";

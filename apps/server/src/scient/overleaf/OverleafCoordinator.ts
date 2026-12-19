@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Folder identities and private scratch folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Folder identities and private scratch folders.
 /** A manual Overleaf sync: prepare a review, apply it, adopt the result, then send
  * once (verified, recorded first, never resent). Recovery settles by positive
  * evidence only and never sends. Lock order: operation reservation, checkout

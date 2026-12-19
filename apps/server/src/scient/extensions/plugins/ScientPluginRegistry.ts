@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Plugin bundle storage is a Node filesystem boundary, like skill releases.
+// oxlint-disable effecttsgo/node-builtin-import -- Plugin bundle storage is a Node filesystem boundary, like skill releases.
 /**
  * Never execute bundle content. Publish enabled/verified ownership for grant-time checks, and
  * reconcile declared URLs at startup/before changes so crashes or failed writes cannot retain

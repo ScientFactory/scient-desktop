@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeProcess from "node:process";
 import * as NodeZlib from "node:zlib";

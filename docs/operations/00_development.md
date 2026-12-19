@@ -152,4 +152,11 @@ Where Scient differs from the T3 text above:
   Electron's lazy installer.
 - **Checks.** What to run locally is in [AGENTS.md](../../AGENTS.md#verification); hosted CI
   lanes, shards and selectors are in [CI gates](../internals/ci.md). Release signing
-  and WSL payloads follow the [Scient release runbook](./scient-release.md).
+  and WSL payloads follow the [Scient release runbook](./scient-release.md). `vp run check`
+  formats and lints with the Effect rules but leaves type errors to `vp run typecheck`, because
+  Scient keeps `typeCheck: false` in its lint options. `vp run check:changed` lints the changed
+  files and type-checks the affected packages. Suppress an Effect rule as T3 does, with
+  `// oxlint-disable-next-line effecttsgo/<rule-in-kebab-case> -- reason`;
+  `t3code/require-suppression-reason` rejects the old `@effect-diagnostics` comments;
+  `node scripts/migrate-effect-diagnostics-comments.ts` converts any left in a branch
+  (`--check` reports without writing).

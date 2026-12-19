@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Project files are resolved with native filesystem realpath checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Project files are resolved with native filesystem realpath checks.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

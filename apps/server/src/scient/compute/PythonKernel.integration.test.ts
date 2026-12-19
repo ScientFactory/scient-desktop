@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated integration test uses an explicitly selected Python.
+// oxlint-disable effecttsgo/node-builtin-import -- gated integration test uses an explicitly selected Python.
 import * as NodeProcess from "node:process";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

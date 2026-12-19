@@ -1,8 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Owner-only dev identity files beside an app's state.
+// oxlint-disable effecttsgo/node-builtin-import -- Owner-only dev identity files beside an app's state.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics nodeBuiltinImport:off -- Owner-only dev identity files beside an app's state.
+// oxlint-disable effecttsgo/node-builtin-import -- Owner-only dev identity files beside an app's state.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics nodeBuiltinImport:off -- Owner-only dev identity files beside an app's state.
+// oxlint-disable effecttsgo/node-builtin-import -- Owner-only dev identity files beside an app's state.
 import * as NodePath from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Digests of synthetic saved PDFs.
+// oxlint-disable effecttsgo/node-builtin-import -- Digests of synthetic saved PDFs.
 import * as NodeCrypto from "node:crypto";
 import { nestedStorage } from "@scientfactory/scient-sources/project-files";
 import * as NodeServices from "@effect/platform-node/NodeServices";

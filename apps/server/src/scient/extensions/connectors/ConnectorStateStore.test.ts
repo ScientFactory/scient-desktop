@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- These tests seed and inspect the real state file.
+// oxlint-disable effecttsgo/node-builtin-import -- These tests seed and inspect the real state file.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

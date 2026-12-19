@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This test exercises the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- This test exercises the real project filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -56,6 +56,7 @@ vi.mock("./metadataHttp.ts", async (importOriginal) => {
 const roots: string[] = [];
 
 // Ordinary refresh fixtures represent a signed-in local library, not an unbound library "0".
+// oxlint-disable-next-line typescript/no-useless-default-assignment -- the type is rawZoteroItem's, but these defaults differ from its own: a signed-in library
 const zoteroItem: typeof rawZoteroItem = (key, data = {}, libraryId = 475425) =>
   rawZoteroItem(key, data, libraryId);
 

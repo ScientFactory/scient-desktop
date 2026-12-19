@@ -1,6 +1,6 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NodeFSP from "node:fs/promises";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- A restore's failure is reported with an interoperable ISO timestamp.
+// oxlint-disable effecttsgo/global-date -- A restore's failure is reported with an interoperable ISO timestamp.
 import {
   cancelScientLibraryRestore,
   finishScientLibraryRestore,

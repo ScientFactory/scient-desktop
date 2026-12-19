@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the Markdown reader reads the exported file from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- the Markdown reader reads the exported file from disk.
 /**
  * Property-style round trip: generated histories exported as Scient
  * conversation Markdown v1 and read back by the Markdown import reader lose

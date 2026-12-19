@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Stata and SAS leave their results in host files.
+// oxlint-disable effecttsgo/node-builtin-import -- Stata and SAS leave their results in host files.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

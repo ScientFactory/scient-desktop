@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Cloud snapshots are gzip bodies; Node's zlib owns that format here.
 import * as NodeZlib from "node:zlib";
 
 import {

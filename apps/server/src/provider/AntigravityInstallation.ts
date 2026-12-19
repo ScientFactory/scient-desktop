@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
  * and verified process teardown before publication or deletion. Catalog service
  * composition lives in scient/providerLifecycle/ScientAntigravityInstallation.ts.
  */
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or free-space query.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest or free-space query.
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";

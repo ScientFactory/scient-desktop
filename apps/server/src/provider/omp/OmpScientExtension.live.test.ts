@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalFetch:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Opt-in qualification against a real `omp` (set OMP_QUALIFY_BINARY). Runs in
  * a temporary HOME and PI_CODING_AGENT_DIR with synthetic credentials, a local

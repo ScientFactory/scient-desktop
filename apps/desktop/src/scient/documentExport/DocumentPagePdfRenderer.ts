@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The document page is served from the packaged client files.
+// oxlint-disable effecttsgo/node-builtin-import -- The document page is served from the packaged client files.
 import {
   SCIENT_DOCUMENT_CAPTURE_INPUT_FILE,
   SCIENT_DOCUMENT_PAGE_INPUT_PARAMETER,

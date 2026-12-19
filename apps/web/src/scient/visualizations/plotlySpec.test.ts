@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Static audit of the manual Plotly fixture corpus.
+// oxlint-disable effecttsgo/node-builtin-import -- Static audit of the manual Plotly fixture corpus.
 import * as NodeFS from "node:fs";
 
 import { describe, expect, it } from "vite-plus/test";

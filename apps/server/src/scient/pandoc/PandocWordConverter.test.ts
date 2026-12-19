@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Checks the output and scratch directories on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Checks the output and scratch directories on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

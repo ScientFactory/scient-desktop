@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- digests of the project path and exact queue bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- digests of the project path and exact queue bytes.
 import * as NodeCrypto from "node:crypto";
 import { Effect, FileSystem, Option, Path } from "effect";
 import { ServerConfig } from "../../config.ts";

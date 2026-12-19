@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Local Playwright tab and WebSocket lifetimes.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Local Playwright tab and WebSocket lifetimes.
 import type * as Preview from "@t3tools/contracts";
 import { PreviewAutomationActInputs } from "@t3tools/contracts";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
@@ -63,11 +63,13 @@ type Loan = Awaited<ReturnType<typeof connectChrome>> & {
   idle: ReturnType<typeof setTimeout>;
 };
 
+// A thread's agent keeps its loans across reissued credentials and provider switches.
 const ownerOf = ({ scope }: Request) =>
   JSON.stringify([
     scope.environmentId,
-    scope.providerInstanceId,
-    scope.providerSessionId,
+    ...(scope.browserOwner === undefined
+      ? [scope.providerInstanceId, scope.providerSessionId]
+      : [scope.browserOwner]),
     scope.threadId,
   ]);
 

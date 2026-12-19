@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off cryptoRandomUUID:off cryptoRandomUUIDInEffect:off -- Cookie transactions run as plain async Electron work.
+// oxlint-disable effecttsgo/global-date, effecttsgo/crypto-random-uuid-in-effect -- Cookie transactions run as plain async Electron work.
 import {
   BrowserImportSourceId,
   BrowserProfileId,

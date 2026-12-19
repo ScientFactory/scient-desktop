@@ -184,9 +184,10 @@ const selectorDiagnosticsFromInput = (
 };
 
 /** Codex/OpenCode share sessions across threads; include thread id to isolate tabs and ownership. */
-// SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope.
+// SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope. A thread's
+// agent owns its tabs across reissued credentials.
 const hostAssignmentKey = (scope: AgentInvocationContext.AgentInvocationScope): string =>
-  `${scope.environmentId}\u0000${scope.providerSessionId}\u0000${scope.threadId}`;
+  `${scope.environmentId}\u0000${scope.browserOwner ?? scope.providerSessionId}\u0000${scope.threadId}`;
 // SCIENT-FORK:END
 
 const isPreviewTabId = Schema.is(PreviewTabId);

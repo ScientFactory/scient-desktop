@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A short-lived worker contains native decoder faults.
 import * as NodeModule from "node:module";
 import type * as NativeCanvas from "@napi-rs/canvas";
 

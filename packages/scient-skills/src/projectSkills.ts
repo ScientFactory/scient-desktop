@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Project skill discovery is a bounded filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Project skill discovery is a bounded filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

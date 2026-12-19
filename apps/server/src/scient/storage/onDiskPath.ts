@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - only the OS realpath returns the on-disk spelling.
+// oxlint-disable effecttsgo/node-builtin-import -- only the OS realpath returns the on-disk spelling.
 /**
  * Paths as the filesystem spells them. macOS and Windows match names case-insensitively, and
  * Node's JS realpath (which Effect's `FileSystem.realPath` uses) keeps the spelling it was given,

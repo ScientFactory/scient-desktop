@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real directories, a real second process, real fsync.
+// oxlint-disable effecttsgo/node-builtin-import -- Real directories, a real second process, real fsync.
 // Coordinator contract step 1: the store-level parts of acceptance cases A04
 // (second process, lease), A17 (corrupt/unsupported state), A20 (retention
 // location: remount, unplug, no volume UUID, exFAT, read-only, disk root), and A19 only for failures injected at the store's

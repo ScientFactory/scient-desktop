@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opened files are inspected and streamed from disk in the main process.
-// @effect-diagnostics globalTimers:off -- a taken file's expiry is an unref'd main-process timer outside any Effect fiber.
+// oxlint-disable effecttsgo/node-builtin-import -- opened files are inspected and streamed from disk in the main process.
+// oxlint-disable effecttsgo/global-timers -- a taken file's expiry is an unref'd main-process timer outside any Effect fiber.
 /**
  * Register early for macOS pre-startup opens. Keep paths main-only; expose tokens and upload only
  * to the signed import route. Hold/recheck one descriptor across approval and stream registered

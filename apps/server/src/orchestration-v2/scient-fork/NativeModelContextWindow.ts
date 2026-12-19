@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The pure native-context evidence fingerprint retains its persisted identity.
+// oxlint-disable effecttsgo/node-builtin-import -- The pure native-context evidence fingerprint retains its persisted identity.
 /** Destination capacity, scoped to the selected provider instance and model. */
 import {
   ModelSelection,

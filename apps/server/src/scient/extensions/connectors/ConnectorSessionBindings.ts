@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synchronous random ids for proxy-owned session handles.
+// oxlint-disable effecttsgo/node-builtin-import -- Synchronous random ids for proxy-owned session handles.
 /**
  * Proxy-owned MCP session ids. An agent never sees a vendor `mcp-session-id`;
  * it receives an opaque id bound to the connector and to the Scient provider

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- A backup's end is reported with an interoperable ISO timestamp.
+// oxlint-disable effecttsgo/global-date -- A backup's end is reported with an interoperable ISO timestamp.
 import { backUpScientLibrary } from "@scientfactory/scient-sources/library-backup";
 import type { ScientLibraryLocation } from "@scientfactory/scient-sources/library-root";
 import type { ScientSourcesBackupStatus } from "@t3tools/contracts";

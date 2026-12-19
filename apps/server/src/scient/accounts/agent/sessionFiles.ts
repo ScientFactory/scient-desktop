@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Owner-only credential files need no-follow opens and atomic replacement.
+// oxlint-disable effecttsgo/node-builtin-import -- Owner-only credential files need no-follow opens and atomic replacement.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";

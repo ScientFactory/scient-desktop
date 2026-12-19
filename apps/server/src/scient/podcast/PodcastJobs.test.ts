@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - status reads are observed through a spy on native open.
+// oxlint-disable effecttsgo/node-builtin-import -- status reads are observed through a spy on native open.
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

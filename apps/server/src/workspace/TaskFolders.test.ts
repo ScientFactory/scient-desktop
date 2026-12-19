@@ -1,10 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a clone needs a remote that never answers.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a clone needs a remote that never answers.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the hook signals through a FIFO.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hook signals through a FIFO.
 import * as NodeChildProcess from "node:child_process";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the hook signals through a FIFO.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hook signals through a FIFO.
 import * as NodeFSP from "node:fs/promises";
 import type * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";

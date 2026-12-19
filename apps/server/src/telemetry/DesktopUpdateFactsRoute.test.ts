@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a synthetic WSL analytics database.
+// oxlint-disable effecttsgo/node-builtin-import -- a synthetic WSL analytics database.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

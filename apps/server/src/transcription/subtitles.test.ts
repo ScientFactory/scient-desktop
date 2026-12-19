@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixture reads are synchronous in pure parser tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixture reads are synchronous in pure parser tests.
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Opt in with SCIENT_AGENT_QUALIFY_BINARY; coexistence also needs OMP_QUALIFY_BINARY. Full model
  * turns require SCIENT_AGENT_QUALIFY_FULL_TURN=1. Unconfigured cases must report skipped rather

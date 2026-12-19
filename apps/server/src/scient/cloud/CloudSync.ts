@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Snapshot gzip uses Node's zlib.
 import * as NodeZlib from "node:zlib";
 
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - synchronous SQL/replay identity guards require host-platform absolute-path semantics without filesystem canonicalization.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous SQL/replay identity guards require host-platform absolute-path semantics without filesystem canonicalization.
 import {
   CheckpointId,
   CheckpointRef,

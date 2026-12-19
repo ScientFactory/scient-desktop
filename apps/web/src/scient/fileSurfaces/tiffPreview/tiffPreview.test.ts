@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node's Zstandard encoder builds the test blocks.
 import * as NodeZlib from "node:zlib";
 
 import { fromArrayBuffer } from "geotiff";

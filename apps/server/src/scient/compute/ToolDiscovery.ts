@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off globalDateInEffect:off -- owns the scan worker and its deadline.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/global-date-in-effect -- owns the scan worker and its deadline.
 import * as NodeFS from "node:fs";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";

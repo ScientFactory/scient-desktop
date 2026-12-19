@@ -1,6 +1,6 @@
-// @effect-diagnostics globalTimers:off -- Framework-neutral persistence lane with an injected transport and deterministic timer tests.
-// @effect-diagnostics globalDate:off -- Elapsed debounce deadlines share the timer clock, virtualized in deterministic tests.
-// @effect-diagnostics globalConsole:off -- Observer defects must not interrupt publication bookkeeping.
+// oxlint-disable effecttsgo/global-timers -- Framework-neutral persistence lane with an injected transport and deterministic timer tests.
+// oxlint-disable effecttsgo/global-date -- Elapsed debounce deadlines share the timer clock, virtualized in deterministic tests.
+// oxlint-disable effecttsgo/global-console -- Observer defects must not interrupt publication bookkeeping.
 import {
   beginDocumentSave,
   type DocumentExternalConflict,

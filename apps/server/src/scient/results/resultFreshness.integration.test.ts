@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opts in to a provided fixture and native Python.
 import * as NodeProcess from "node:process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { initializeScientProject } from "@scientfactory/project-init";

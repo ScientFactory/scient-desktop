@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Live E2E generates real Ed25519/P-256 keys for end-to-end verification.
-// @effect-diagnostics anyUnknownInErrorContext:off -- Alchemy Test.make deploy/destroy use framework-typed any error channels.
-// @effect-diagnostics layerMergeAllWithDependencies:off -- Alchemy provider helpers expose framework-owned any requirements.
+// oxlint-disable effecttsgo/node-builtin-import -- Live E2E generates real Ed25519/P-256 keys for end-to-end verification.
+// oxlint-disable effecttsgo/any-unknown-in-error-context -- Alchemy Test.make deploy/destroy use framework-typed any error channels.
+// oxlint-disable effecttsgo/layer-merge-all-with-dependencies -- Alchemy provider helpers expose framework-owned any requirements.
 import * as NodeCrypto from "node:crypto";
 import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";

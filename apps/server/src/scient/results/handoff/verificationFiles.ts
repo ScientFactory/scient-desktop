@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- verify file digests and work on scratch copies.
+// oxlint-disable effecttsgo/node-builtin-import -- verify file digests and work on scratch copies.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

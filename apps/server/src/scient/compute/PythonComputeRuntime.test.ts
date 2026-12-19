@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the layouts under test are paths.
+// oxlint-disable effecttsgo/node-builtin-import -- the layouts under test are paths.
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

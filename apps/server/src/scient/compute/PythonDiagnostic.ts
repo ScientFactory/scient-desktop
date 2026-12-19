@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- diagnostic normalization is a synchronous adapter contract.
+// oxlint-disable effecttsgo/node-builtin-import -- diagnostic normalization is a synchronous adapter contract.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

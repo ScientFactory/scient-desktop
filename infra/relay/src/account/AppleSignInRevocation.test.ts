@@ -1,5 +1,5 @@
 // SCIENT-FORK:START account-deletion — whole file.
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the test generates and verifies a P-256 key.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the test generates and verifies a P-256 key.
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";

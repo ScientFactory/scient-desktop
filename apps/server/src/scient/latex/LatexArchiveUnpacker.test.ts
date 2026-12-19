@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Detecting the OS unpacker has to
+// oxlint-disable effecttsgo/node-builtin-import -- Detecting the OS unpacker has to
 // happen at collection time, before any Effect runtime exists, so the real-archive
 // suite can skip itself; the fixture archive is written by that same unpacker.
 import * as NodeChildProcess from "node:child_process";

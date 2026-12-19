@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Static audit of the app's style sources.
+// oxlint-disable effecttsgo/node-builtin-import -- Static audit of the app's style sources.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

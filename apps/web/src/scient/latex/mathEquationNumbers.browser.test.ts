@@ -150,6 +150,17 @@ it("moves a long row's number under it only where the next row leaves room", asy
     expect(adjacent.root.hasAttribute("data-equation-clip")).toBe(true);
   });
 
+  // The last number adds bottom padding. Let the positioner handle that size before
+  // checking the final geometry and watching for writes across six idle frames.
+  await new Promise<void>((resolve) => {
+    const resized = new ResizeObserver(() => {
+      resized.disconnect();
+      // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- the earlier resize observer schedules row placement in this frame.
+      requestAnimationFrame(() => resolve());
+    });
+    resized.observe(single.root, { box: "border-box" });
+  });
+
   expect(unnumberedEnd.root.hasAttribute("data-equation-last-below")).toBe(false);
   expect(single.root.getAttribute("data-equation-fit")).toBe("below");
   expect(single.root.hasAttribute("data-equation-clip")).toBe(false);

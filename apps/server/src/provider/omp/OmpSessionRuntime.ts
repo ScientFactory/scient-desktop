@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";

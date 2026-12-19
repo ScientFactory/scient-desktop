@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Digests of a followed value, never the value itself.
+// oxlint-disable effecttsgo/node-builtin-import -- Digests of a followed value, never the value itself.
 import * as NodeCrypto from "node:crypto";
 import {
   AccountsError,

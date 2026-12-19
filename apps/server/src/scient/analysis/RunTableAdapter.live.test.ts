@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated test runs real tools on real files.
+// oxlint-disable effecttsgo/node-builtin-import -- gated test runs real tools on real files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

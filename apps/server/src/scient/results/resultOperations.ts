@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ids are random UUIDs, an existing figure copy is compared on disk, and paths are POSIX.
+// oxlint-disable effecttsgo/node-builtin-import -- ids are random UUIDs, an existing figure copy is compared on disk, and paths are POSIX.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off -- CI publication owns these explicit filesystem boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- CI publication owns these explicit filesystem boundaries.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

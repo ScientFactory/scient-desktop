@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- revisions are files under Scient's compute state, hashed and moved with Node; the input hash cache compares file times with the wall clock.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- revisions are files under Scient's compute state, hashed and moved with Node; the input hash cache compares file times with the wall clock.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

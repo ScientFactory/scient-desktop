@@ -7459,6 +7459,181 @@ it.effect(
 );
 
 it.effect(
+  "fills HUJI's own boxes with the saved ID, and proven codes alone, on no other page",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const base = website();
+      const details = {
+        ...base.details,
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        institution: {
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/e",
+          name: "HUJI",
+        },
+        username: "reader@example.org",
+        hujiOtp: 60 as const,
+      };
+      const input = {
+        ...base,
+        details,
+        secrets: {
+          password: { type: "scient" as const, value: "test-password" },
+          hujiId: { type: "scient" as const, value: "123456789" },
+          hujiPin: { type: "scient" as const, value: "test-pin" },
+          hujiKey: { type: "scient" as const, value: new TOTP({ period: 60 }).toString() },
+        },
+      };
+      const { accountId } = yield* service.save(input);
+      const hujiTab = (id: typeof accountId, origin = "https://idp.cc.huji.ac.il") =>
+        service.fillValues(id, origin, undefined, undefined, false, true);
+      const onHuji = yield* hujiTab(accountId);
+      // Codes HUJI hasn't accepted yet stay out: the ID alone, and never the password.
+      expect([
+        onHuji.username,
+        onHuji.hujiId,
+        onHuji.password,
+        onHuji.otp,
+        onHuji.hujiCode,
+      ]).toEqual(["reader@example.org", "123456789", undefined, undefined, undefined]);
+      // Once HUJI accepted them, the PIN and the authenticator's current code, with its period.
+      const version = (yield* service.snapshot).accounts.find(
+        (row) => row.accountId === accountId,
+      )!.updatedAt;
+      yield* service.save({ ...input, accountId }, version);
+      const proven = yield* hujiTab(accountId);
+      expect(proven.hujiCode).toMatch(/^test-pin\d{6}$/);
+      expect(proven.hujiPeriod).toBe(60);
+      expect(proven.password).toBe(undefined);
+      // An ordinary fill, there or anywhere, gives the password and none of HUJI's own values.
+      for (const origin of ["https://idp.cc.huji.ac.il", "https://moodle.huji.ac.il"]) {
+        const plain = yield* service.fillValues(accountId, origin);
+        expect([plain.password, plain.hujiId, plain.hujiCode]).toEqual([
+          "test-password",
+          undefined,
+          undefined,
+        ]);
+      }
+      // HUJI's values on any other page: refused.
+      expect((yield* Effect.flip(hujiTab(accountId, "https://moodle.huji.ac.il"))).reason).toBe(
+        "denied",
+      );
+      // An older login whose username is the ID gives that.
+      const { accountId: older } = yield* service.save({
+        ...base,
+        details: { ...details, username: "987654321", hujiOtp: undefined },
+      });
+      expect((yield* hujiTab(older)).hujiId).toBe("987654321");
+    }),
+);
+
+it.effect(
+  "keeps the ID HUJI matched to a login's email, in Scient alone, and drops it with that email",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const base = website();
+      const huji = {
+        ...base.details,
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        institution: {
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/e",
+          name: "HUJI",
+        },
+        username: "reader@mail.huji.ac.il",
+      };
+      // The university connected in Main with its email and password alone.
+      const { accountId } = yield* service.save({
+        ...base,
+        details: huji,
+        secrets: { password: { type: "scient" as const, value: "test-password" } },
+      });
+      const origin = "https://idp.cc.huji.ac.il";
+      const idOf = (id: typeof accountId) =>
+        Effect.map(
+          service.fillValues(id, origin, undefined, undefined, false, true),
+          (values) => values.hujiId,
+        );
+      expect(yield* idOf(accountId)).toBe(undefined);
+      // Not HUJI's page, not an ID, or another person's email: nothing kept.
+      const remember = (id: string, email = "reader@mail.huji.ac.il", at = origin) =>
+        service.rememberHujiId(at, id, email);
+      expect(yield* remember("123456782", undefined, "https://moodle.huji.ac.il")).toBe(false);
+      expect(yield* remember("12345")).toBe(false);
+      expect(yield* remember("123456782", "other@mail.huji.ac.il")).toBe(false);
+      expect(yield* idOf(accountId)).toBe(undefined);
+      // The login's own email, however written: kept, the password with it.
+      expect(yield* remember("123456782", "Reader@mail.huji.ac.il")).toBe(true);
+      expect(yield* idOf(accountId)).toBe("123456782");
+      expect((yield* service.fillValues(accountId, origin)).password).toBe("test-password");
+      // HUJI matched a newer ID to the same email: it replaces the old one; the same changes nothing.
+      expect(yield* remember("987654321")).toBe(true);
+      expect(yield* remember("987654321")).toBe(false);
+      expect(yield* idOf(accountId)).toBe("987654321");
+      // An ID saved by hand is nine digits, kept in Scient alone.
+      const edit = (secrets: Record<string, unknown>, username = "reader@mail.huji.ac.il") =>
+        Effect.flip(
+          service.save({
+            ...base,
+            accountId,
+            details: { ...huji, username },
+            secrets: secrets as never,
+          }),
+        );
+      expect((yield* edit({ hujiId: { type: "scient", value: "12ab" } })).reason).toBe(
+        "invalid-input",
+      );
+      expect(
+        (yield* edit({
+          hujiId: { type: "scient", value: "123456782", saveTo: [{ type: "keychain" }] },
+        })).message,
+      ).toBe("Use your 9-digit HUJI ID.");
+      // Another email is another person: the ID goes with the old one.
+      yield* service.save({
+        ...base,
+        accountId,
+        details: { ...huji, username: "other@mail.huji.ac.il" },
+        secrets: {},
+      });
+      expect(yield* idOf(accountId)).toBe(undefined);
+      expect((yield* service.fillValues(accountId, origin)).password).toBe("test-password");
+      // A login with codes keeps the ID it was set up with.
+      const { accountId: coded } = yield* service.save({
+        ...base,
+        details: { ...huji, username: "coded@mail.huji.ac.il", hujiOtp: 60 as const },
+        secrets: {
+          hujiId: { type: "scient" as const, value: "111111118" },
+          hujiPin: { type: "scient" as const, value: "test-pin" },
+          hujiKey: { type: "scient" as const, value: new TOTP({ period: 60 }).toString() },
+        },
+      });
+      expect(yield* remember("222222226", "coded@mail.huji.ac.il")).toBe(false);
+      expect(yield* idOf(coded)).toBe("111111118");
+      // The same person's copy in another profile, with a password alone, still keeps its own.
+      const { accountId: lab } = yield* service.save({
+        ...base,
+        details: { ...huji, username: "coded@mail.huji.ac.il", profileId: "lab" },
+        secrets: { password: { type: "scient" as const, value: "test-password" } },
+      });
+      expect(yield* remember("222222226", "coded@mail.huji.ac.il")).toBe(true);
+      expect([yield* idOf(coded), yield* idOf(lab)]).toEqual(["111111118", "222222226"]);
+      // Removing the codes setup removes its ID; the next one HUJI matches is kept at once.
+      yield* service.save({
+        ...base,
+        accountId: coded,
+        details: { ...huji, username: "coded@mail.huji.ac.il" },
+        secrets: {},
+        removeHujiOtp: true,
+      });
+      expect(yield* idOf(coded)).toBe(undefined);
+      expect(yield* remember("333333334", "coded@mail.huji.ac.il")).toBe(true);
+      expect([yield* idOf(coded), yield* idOf(lab)]).toEqual(["333333334", "333333334"]);
+    }),
+);
+
+it.effect(
   "HUJI enrollment checks the institution and interval, keeps all three fields private, and can be removed",
   () =>
     Effect.gen(function* () {
@@ -7481,6 +7656,7 @@ it.effect(
         ...base,
         details,
         secrets: {
+          password: { type: "scient" as const, value: "test-password" },
           hujiId: { type: "scient" as const, value: "123456789" },
           hujiPin: { type: "scient" as const, value: "test-pin" },
           hujiKey: { type: "scient" as const, value: key },

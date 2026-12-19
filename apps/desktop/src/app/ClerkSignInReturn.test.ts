@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises the real loopback listener.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the real loopback listener.
 import * as NodeHttp from "node:http";
 import * as Electron from "electron";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";

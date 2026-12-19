@@ -587,7 +587,7 @@ describe("DesktopUpdates reading a check's result", () => {
     // electron-updater reads feeds as YAML 1.1, where an unquoted date becomes a Date.
     const harness = checkThatOffers({
       version: "1.2.4",
-      // @effect-diagnostics-next-line globalDate:off -- electron-updater hands over a plain Date.
+      // oxlint-disable-next-line effecttsgo/global-date -- electron-updater hands over a plain Date.
       releaseDate: new Date("2026-11-18T05:00:00Z"),
     });
     return Effect.scoped(

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads the user's shell profiles by their fixed names.
 import * as NodeOS from "node:os";
 import { AccountsError, type AccountPlainKey, type AccountPlainKeyInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- promotion is an atomic host-filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- promotion is an atomic host-filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

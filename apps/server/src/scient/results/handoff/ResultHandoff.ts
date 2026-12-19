@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- chosen destinations and runtime paths are host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- chosen destinations and runtime paths are host paths.
 import * as NodePath from "node:path";
 
 import {

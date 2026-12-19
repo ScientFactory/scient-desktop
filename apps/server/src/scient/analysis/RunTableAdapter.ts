@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a built program and its pictures are host files.
+// oxlint-disable effecttsgo/node-builtin-import -- a built program and its pictures are host files.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

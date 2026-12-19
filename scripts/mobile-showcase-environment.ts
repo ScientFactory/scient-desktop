@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - This host-side fixture creates an isolated local T3 environment.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- This host-side fixture creates an isolated local T3 environment.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -58,7 +58,7 @@ const SHOWCASE_TERMINAL_BUFFER = [
 ].join("\r\n");
 
 const BASE_ENVIRONMENT_PRESENCE = `export function environmentLabel(count: number): string {
-  return \`${"${count}"} environments\`;
+  return \`\${count} environments\`;
 }
 `;
 
@@ -66,7 +66,7 @@ const UPDATED_ENVIRONMENT_PRESENCE = `const PULSE = ["✦", "✧", "·", "✧"] 
 
 export function environmentLabel(connected: number, total: number, frame: number): string {
   const pulse = PULSE[frame % PULSE.length];
-  return \`${"${pulse} ${connected}/${total}"} ready\`;
+  return \`\${pulse} \${connected}/\${total} ready\`;
 }
 `;
 

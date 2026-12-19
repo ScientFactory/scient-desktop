@@ -1,6 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalDate:off
-// @effect-diagnostics globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-timers -- reason not recorded before the move to Oxlint
 /**
  * Open existing locations as written. Search only missing locations and redirect only to a provable
  * unique best match; ties, incomplete search, and absence must remain explicit rather than silently

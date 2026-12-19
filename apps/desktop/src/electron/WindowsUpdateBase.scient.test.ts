@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Synthetic installer files and a fake Electron transport.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic installer files and a fake Electron transport.
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Qualification entrypoint uses host paths and process identity.
+// oxlint-disable effecttsgo/node-builtin-import -- Qualification entrypoint uses host paths and process identity.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";

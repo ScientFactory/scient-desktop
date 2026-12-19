@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises native writable-stream events.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises native writable-stream events.
 import * as NodeStream from "node:stream";
 
 import { describe, expect, it } from "@effect/vitest";

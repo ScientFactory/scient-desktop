@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local relay registry and Playwright event fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Local relay registry and Playwright event fixtures.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
@@ -935,3 +935,27 @@ it.effect("queues the close before Accounts ends an interrupted Chrome open", ()
     ]);
   }),
 );
+
+it("keeps a loan with the thread's agent across a reissued credential and provider", async () => {
+  const { invoke, profiles, preflight, releases } = fixture();
+  Object.assign(profiles[1]!.profile, { id: chromeId, tabs: [], canCreate: true });
+  const agent = { ...scope, browserOwner: "thread-agent" };
+  await invoke("status", undefined, { browser: "chrome" }, agent);
+  const { tabId } = await invoke(
+    "open",
+    undefined,
+    { ...(await preflight(agent)), open: false },
+    agent,
+  );
+  profiles[1]!.profile.tabs.push({
+    ...profiles[0]!.profile.tabs[0]!,
+    targetId: "PAGEtest.created",
+  });
+  const reissued = {
+    ...agent,
+    providerSessionId: "reissued",
+    providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+  };
+  await invoke("close", tabId!, {}, reissued);
+  expect(releases).toEqual(["close:PAGEtest.created"]);
+});

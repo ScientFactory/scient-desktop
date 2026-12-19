@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * The Overleaf tools over the real step-5 service and a real local bare
  * repository standing in for Overleaf: settle a conflict and list kept copies,

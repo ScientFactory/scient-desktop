@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- digests are checked against Node's SHA-256.
+// oxlint-disable effecttsgo/node-builtin-import -- digests are checked against Node's SHA-256.
 import * as NodeCrypto from "node:crypto";
 
 import { canonicalSnapshotContent } from "@scientfactory/conversation";

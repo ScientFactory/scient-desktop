@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the generated runner in a real shell.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeNet from "node:net";
 import * as NodeSqlite from "node:sqlite";

@@ -21,6 +21,7 @@ import {
   AccountNeedsYouDismissInput,
   AccountFillValues,
   AccountFillValuesInput,
+  AccountRememberHujiIdInput,
   AccountRevealInput,
   AccountRemovePasswordVersionResult,
   AccountRestorePasswordVersionInput,
@@ -207,6 +208,7 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsOnePasswordDisconnect: "accounts.onePassword.disconnect",
   accountsImportPasswords: "accounts.importPasswords",
   accountsFillValues: "accounts.fillValues",
+  accountsRememberHujiId: "accounts.rememberHujiId",
   accountsReveal: "accounts.reveal",
   accountsUsePassword: "accounts.usePassword",
   accountsRemovePasswordVersion: "accounts.passwordVersions.remove",
@@ -566,6 +568,11 @@ export const WsAccountsFillValuesRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accoun
   success: AccountFillValues,
   error: AccountsRpcError,
 });
+
+export const WsAccountsRememberHujiIdRpc = Rpc.make(
+  SCIENT_ACCOUNT_WS_METHODS.accountsRememberHujiId,
+  { payload: AccountRememberHujiIdInput, success: Schema.Boolean, error: AccountsRpcError },
+);
 
 export const WsAccountsRevealRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsReveal, {
   payload: AccountRevealInput,

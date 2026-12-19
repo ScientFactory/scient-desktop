@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Full-text tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Full-text tests exercise the real project filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

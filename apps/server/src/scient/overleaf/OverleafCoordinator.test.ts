@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * The coordinator's local half on real folders, a real private repository, the
  * real applier and a scripted Overleaf. A throwing hook stands in for a crash

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads skills the user points at: files, folders, archives and downloads.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads skills the user points at: files, folders, archives and downloads.
 /**
  * Turns whatever the user gives into skill candidates: a skill folder, a folder or archive with
  * several skills, a `SKILL.md`, a Markdown or text file, a web address, or pasted text. A

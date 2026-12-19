@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Source keys and operation IDs use synchronous Node hashing like other Sources adds.
+// oxlint-disable effecttsgo/node-builtin-import -- Source keys and operation IDs use synchronous Node hashing like other Sources adds.
 import * as NodeCrypto from "node:crypto";
 
 import {

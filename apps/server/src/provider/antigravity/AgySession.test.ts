@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Tests observe native child-process exits.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests observe native child-process exits.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

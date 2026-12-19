@@ -125,6 +125,8 @@ export * from "./scient/extensions.ts";
 export * from "./scient/whatsapp.ts";
 export * from "./scient/nativeSubagentControl.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK: chunked file uploads (new file, no upstream edits).
+export * from "./scient/chunkedAttachmentUpload.ts";
 // SCIENT-FORK:START — Scient Accounts contracts (new files, no upstream edits).
 export * from "./scient/accounts.ts";
 export * from "./scient/accountRpcs.ts";

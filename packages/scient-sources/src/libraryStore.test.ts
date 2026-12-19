@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Library tests exercise the real library filesystem layout.
-// @effect-diagnostics globalDate:off -- The index trusts timestamps by wall-clock age.
+// oxlint-disable effecttsgo/node-builtin-import -- Library tests exercise the real library filesystem layout.
+// oxlint-disable effecttsgo/global-date -- The index trusts timestamps by wall-clock age.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

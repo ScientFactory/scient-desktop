@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads Apple Mail's index with Node's own SQLite.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads Apple Mail's index with Node's own SQLite.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

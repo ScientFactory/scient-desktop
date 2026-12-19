@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - Playwright callbacks run outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
@@ -155,6 +155,7 @@ import {
 } from "../scient/browser/IsolatedSignIn.ts";
 import * as SignInAttempts from "../scient/accounts/agent/signInAttempts.ts";
 import { HumanControl, keepInterruption } from "../scient/browser/HumanControl.ts";
+import { agentAskedToClose } from "../scient/browser/agentClose.ts";
 // SCIENT-FORK:END
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 // SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
@@ -3612,7 +3613,13 @@ const make = Effect.gen(function* () {
         message: "No server preview tab is open for this thread. Call preview_open first.",
       });
     }
-    if (!READ_OPERATIONS.has(request.operation) && !tab.control.agentMayAct(request.agentSessionId))
+    if (
+      !READ_OPERATIONS.has(request.operation) &&
+      // SCIENT-FORK:START — the thread's agent may close any of its tabs when asked, as the person can.
+      !agentAskedToClose(request) &&
+      // SCIENT-FORK:END
+      !tab.control.agentMayAct(request.agentSessionId)
+    )
       throw new BrowserControlInterrupted({
         message:
           "This tab belongs to another agent session. You can read it, but open your own tab to act.",
@@ -3670,7 +3677,11 @@ const make = Effect.gen(function* () {
     request.operation === "dialog" && tab.dialog !== null && tab.dialog.type !== "auth";
   /** Work that needs no fresh look first: Scient's own, leaving a guest page, a page dialog. */
   const needsNoLook = (tab: ServerTab, request: PreviewAutomationRequest) =>
-    scientOwnWork(request) || leavesGuestPage(tab, request) || answersPageDialog(tab, request);
+    scientOwnWork(request) ||
+    leavesGuestPage(tab, request) ||
+    answersPageDialog(tab, request) ||
+    // Closing reads nothing, so a person who has left needs no fresh look; one still at it wins.
+    agentAskedToClose(request);
   const writeGuard = (tab: ServerTab, request: PreviewAutomationRequest) => {
     if (onlyReads(request)) return constVoid;
     const own = needsNoLook(tab, request);
@@ -4008,11 +4019,13 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:END
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
-      if (tab.control.agentId === null)
+      // SCIENT-FORK:START — the agent closes the person's own tab when asked; Scient's cleanup doesn't.
+      if (tab.control.agentId === null && !agentAskedToClose(request))
         throw new BrowserControlInterrupted({
           message: "This tab has no agent owner. Ask the user to close it in the browser panel.",
           reason: "unclaimedTab",
         });
+      // SCIENT-FORK:END
       if (tab.control.controller !== null)
         throw new BrowserControlInterrupted({
           message: "A human controls this tab.",

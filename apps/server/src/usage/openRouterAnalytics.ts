@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off
 import type {
   UsageAccountingKey,
   UsageAccountingMetrics,

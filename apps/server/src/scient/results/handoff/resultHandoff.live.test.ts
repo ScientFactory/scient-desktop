@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opt-in corpus proof uses two installed Python environments and disposable files.
+// oxlint-disable effecttsgo/node-builtin-import -- opt-in corpus proof uses two installed Python environments and disposable files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

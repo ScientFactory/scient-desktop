@@ -3,7 +3,7 @@
  * retry failures next sign-in. Prove the browser helper prints its marker without opening a
  * browser. Bound timeout response separately from background teardown and forced-kill fallback.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off - A synchronous digest keys an in-memory cache.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest keys an in-memory cache.
 import * as NodeCrypto from "node:crypto";
 
 import * as Context from "effect/Context";

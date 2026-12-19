@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- streaming SHA-256 of the original export and the private copy sent by wacli.
+// oxlint-disable effecttsgo/node-builtin-import -- streaming SHA-256 of the original export and the private copy sent by wacli.
 import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

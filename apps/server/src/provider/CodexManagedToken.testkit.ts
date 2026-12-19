@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Synthetic broker tests use a real private IPC connection.
 import * as NodeNet from "node:net";
 import * as Effect from "effect/Effect";
 

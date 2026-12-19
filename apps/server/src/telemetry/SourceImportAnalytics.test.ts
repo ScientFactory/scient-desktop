@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic project filesystem fixtures only.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic project filesystem fixtures only.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

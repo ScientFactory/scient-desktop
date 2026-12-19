@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real filesystem boundaries for plugin document reads.
+// oxlint-disable effecttsgo/node-builtin-import -- Real filesystem boundaries for plugin document reads.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

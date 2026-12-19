@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- integration fixture probes its captured child PID.
 import * as NodeProcess from "node:process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Verify the managed release and launch its native installer without a shell.
+// oxlint-disable effecttsgo/node-builtin-import -- Verify the managed release and launch its native installer without a shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

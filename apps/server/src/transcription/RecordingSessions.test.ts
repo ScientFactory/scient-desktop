@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercise the production ledger against a disposable project.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the production ledger against a disposable project.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

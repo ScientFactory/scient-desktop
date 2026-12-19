@@ -1,6 +1,5 @@
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as Digest from "effect/crypto/Digest";
-// @effect-diagnostics nodeBuiltinImport:off
 /** Only external JSONL is controlled: native adapter, manager, turn start and worker are production. */
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

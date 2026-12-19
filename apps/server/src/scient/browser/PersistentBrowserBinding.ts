@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Owns a small state file beside the server browser's other files.
+// oxlint-disable effecttsgo/node-builtin-import -- Owns a small state file beside the server browser's other files.
 import {
   BrowserProfileId,
   INCOGNITO_BROWSER_PROFILE_ID,

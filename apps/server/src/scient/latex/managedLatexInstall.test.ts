@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Both path flavours are driven
+// oxlint-disable effecttsgo/node-builtin-import -- Both path flavours are driven
 // directly, so the containment rule is proven under Windows semantics whatever
 // host runs the suite.
 import * as NodePath from "node:path";
