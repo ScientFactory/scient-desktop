@@ -10,7 +10,7 @@ import type { PersistentOpen } from "./persistentOpen.ts";
 import { classifyProfilePage } from "./profileClassification.ts";
 
 /** One agent call waits for the person as long as it waits for them to stop editing a tab. */
-export const PERSON_SIGN_IN_WAIT_MS = QUIET_WAIT_MS;
+const PERSON_SIGN_IN_WAIT_MS = QUIET_WAIT_MS;
 const LOOK_GAP = "500 millis";
 
 export const personSignInKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;

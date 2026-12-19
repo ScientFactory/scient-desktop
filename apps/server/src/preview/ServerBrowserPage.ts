@@ -122,7 +122,7 @@ const withActionabilityReason = (message: string, cause: Error) => {
  * The last lines of the call log Playwright appends to a timeout, each cut short. Element
  * previews in it can quote a `data:` URL, which is reduced to its media type as elsewhere.
  */
-export const timeoutSteps = (cause: Error): ReadonlyArray<string> => {
+const timeoutSteps = (cause: Error): ReadonlyArray<string> => {
   const lines = NodeUtil.stripVTControlCharacters(cause.message).split("\n");
   const start = lines.findIndex((line) => line.trim() === "Call log:");
   if (start === -1) return [];

@@ -5,7 +5,7 @@ import { BrowserControlInterrupted, type SessionControl } from "../../preview/Se
 const IDLE_MS = 1_000;
 const EDITOR_IDLE_MS = 3_000;
 /** Past this the person has likely changed what an agent was working on, so it looks first. */
-export const LONG_USE_MS = 10_000;
+const LONG_USE_MS = 10_000;
 export const QUIET_WAIT_MS = 25_000;
 export const RESUME_GUIDANCE =
   "The person used this tab while you worked. Continue from this fresh snapshot without waiting for a message. Preserve the person's edits. Check what already happened and do not replay interrupted actions.";

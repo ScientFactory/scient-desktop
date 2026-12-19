@@ -36,7 +36,7 @@ const watchedHosts = new WeakSet<Electron.WebContents>();
  * A parked view keeps the page's full size with only its last pixel inside the window, at the
  * content area's top-left corner, where the window's rounded corner hides it.
  */
-export function parkedPreviewBounds(page: { readonly width: number; readonly height: number }) {
+function parkedPreviewBounds(page: { readonly width: number; readonly height: number }) {
   const width = Math.max(1, page.width);
   const height = Math.max(1, page.height);
   return { x: 1 - width, y: 1 - height, width, height };
