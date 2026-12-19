@@ -1,7 +1,7 @@
 import type * as Redacted from "effect/Redacted";
 import { LEGACY_WORDS_TRANSITION_ENABLED } from "@t3tools/contracts";
 import { mergeLegacySpeechWords } from "@t3tools/shared/serverSettings";
-import { migrateLegacyModelPreferences } from "@t3tools/shared/model"; // SCIENT-FORK
+import { adoptCreatedModelPreference, migrateLegacyModelPreferences } from "@t3tools/shared/model"; // SCIENT-FORK
 /** External settings edits require scoped directory watches and serialized persistence.
  * @module ServerSettings
  */
@@ -675,7 +675,13 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
               "test settings",
             );
             const patched = applyServerSettingsPatch(currentSettings, translatedPatch);
-            return applyProviderInstanceMutation(patched, mutation);
+            // SCIENT-FORK: as the live layer.
+            return adoptCreatedModelPreference(
+              currentSettings,
+              applyProviderInstanceMutation(patched, mutation),
+              mutation.instanceId,
+              translatedPatch,
+            );
           }),
         ),
       ),
@@ -2510,7 +2516,13 @@ const make = Effect.gen(function* () {
               settingsPath,
             );
             const patched = applyServerSettingsPatch(current, translatedPatch);
-            return applyProviderInstanceMutation(patched, mutation);
+            // SCIENT-FORK: a visibility change in the same write as the provider it adds.
+            return adoptCreatedModelPreference(
+              current,
+              applyProviderInstanceMutation(patched, mutation),
+              mutation.instanceId,
+              translatedPatch,
+            );
           }),
         ),
       ),

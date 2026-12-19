@@ -624,7 +624,9 @@ export function applyServerSettingsPatch(
       [...(initialFavorites ?? [])],
     ) ?? initialFavorites;
   // SCIENT-FORK:START — records of drivers with curated defaults store only the person's
-  // changes; convert an older complete list (saved, or an older client's import) first.
+  // changes; convert an older complete list (saved, or an older client's import) first. A
+  // record's driver is the one this patch leaves, so a provider it adds counts.
+  const providerInstancesAfterPatch = patch.providerInstances ?? current.providerInstances;
   const initialModelPreferences = migrateLegacyModelPreferences({
     providerModelPreferences:
       providerModelPreferences ??
@@ -632,10 +634,10 @@ export function applyServerSettingsPatch(
       migrateModelPreferences?.providerModelPreferences ??
       null,
     favorites: initialFavorites,
-    providerInstances: current.providerInstances,
+    providerInstances: providerInstancesAfterPatch,
   }).providerModelPreferences;
   const emptyModelPreference = (provider: ProviderInstanceId) =>
-    hasCuratedModelDefaults(preferenceInstanceDriver(current.providerInstances, provider))
+    hasCuratedModelDefaults(preferenceInstanceDriver(providerInstancesAfterPatch, provider))
       ? { hiddenModels: [], modelOrder: [], shownModels: [] }
       : { hiddenModels: [], modelOrder: [] };
   // SCIENT-FORK:END

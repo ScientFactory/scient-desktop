@@ -1131,7 +1131,10 @@ Records of curated drivers store only the person's changes: `hiddenModels` turne
 favorite by default (favorites saved under an alias count for their row), for every client and for
 orchestration's model list. A saved selection hidden only by a default stays selectable and listed
 in its picker: global and project defaults, drafts, picks, onboarding, text generation and podcast
-writers (`preserveCuratedSelection`, `curatedSelection`). The web client
+writers (`preserveCuratedSelection`, `curatedSelection`). A curated driver's text-generation
+fallback never picks a model the person hid. A record's driver is the one the write leaves: a
+patch that adds the provider counts, and a provider mutation applied after its patch adopts the
+record it created (`adoptCreatedModelPreference`). The web client
 still sends `initialPreferences` so a server older than this seeds an absent record with the
 complete list; newer servers ignore it. A curated record without `shownModels` predates this and
 lists every hidden model; the server converts it once on load or import

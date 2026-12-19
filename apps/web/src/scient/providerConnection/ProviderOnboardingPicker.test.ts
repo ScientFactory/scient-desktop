@@ -65,6 +65,11 @@ describe("readyProviderDefaultModel", () => {
       readyProviderModelSelection(scient, saved, curatedHidden, ["openai-codex/gpt-6.2-astra"])
         ?.model,
     ).toBe("openai-codex/gpt-6.1-sol");
+    // The person hid every other model: no automatic choice remains, the saved one still holds.
+    const everyModel = ["openai-codex/gpt-6.2-astra", "openai-codex/gpt-6.1-sol"];
+    expect(
+      readyProviderModelSelection(scient, saved, everyModel, ["openai-codex/gpt-6.1-sol"]),
+    ).toEqual(saved);
   });
   it("prefers the provider's declared non-custom default", () => {
     expect(

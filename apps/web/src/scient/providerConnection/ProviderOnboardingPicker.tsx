@@ -100,8 +100,8 @@ export function readyProviderModelSelection(
   const hidden =
     hiddenModels ?? (entry ? resolveHiddenModels(entry.driverKind, entry.models, undefined) : []);
   const savedHidden = savedHiddenModels ?? hidden;
-  const defaultModel = readyProviderDefaultModel(entry, hidden);
-  if (!entry || !defaultModel) return null;
+  // A valid saved choice needs no automatic one: the person may have hidden every other model.
+  if (!entry || !isProviderInstancePickerReady(entry) || entry.models.length === 0) return null;
   if (saved?.instanceId === entry.instanceId && entry.driverKind !== "antigravity") {
     const model = resolveSelectableModel(entry.driverKind, saved.model, entry.models);
     if (model && !savedHidden.includes(model)) return saved;
@@ -116,7 +116,8 @@ export function readyProviderModelSelection(
         : null;
     }
   }
-  return createModelSelection(entry.instanceId, defaultModel);
+  const defaultModel = readyProviderDefaultModel(entry, hidden);
+  return defaultModel ? createModelSelection(entry.instanceId, defaultModel) : null;
 }
 
 export function ProviderOnboardingPicker(props: {

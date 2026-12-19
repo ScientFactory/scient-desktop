@@ -46,17 +46,27 @@ export function resolvePodcastWriter(
       }),
     );
   };
-  const writerOptions = usableOptions(writer);
-  const writerEntries = available.filter((entry) => writerOptions.has(entry.instanceId));
-  const applicable = (selection: ModelSelection | null | undefined, within = writerOptions) =>
-    selection && within.get(selection.instanceId)?.some(({ slug }) => slug === selection.model)
+  const entriesWith = (options: ReadonlyMap<string, unknown>) =>
+    available.filter((entry) => options.has(entry.instanceId));
+  const applicable = (selection: ModelSelection | null | undefined) =>
+    selection &&
+    usableOptions(selection)
+      .get(selection.instanceId)
+      ?.some(({ slug }) => slug === selection.model)
       ? selection
       : undefined;
-  const generationModel = resolveAppModelSelectionState(settings, capable, writerEntries);
   const model =
     applicable(writer) ??
-    (chatModel ? applicable(chatModel, usableOptions(chatModel)) : undefined) ??
-    applicable(generationModel, usableOptions(generationModel)) ??
+    applicable(chatModel) ??
+    applicable(
+      resolveAppModelSelectionState(
+        settings,
+        capable,
+        entriesWith(usableOptions(settings.textGenerationModelSelection)),
+      ),
+    ) ??
     NO_PROVIDER_MODEL_SELECTION;
-  return { model, writerEntries, writerOptions };
+  // The picker lists the writer in use, even one only a curated default hides.
+  const writerOptions = usableOptions(model === NO_PROVIDER_MODEL_SELECTION ? undefined : model);
+  return { model, writerEntries: entriesWith(writerOptions), writerOptions };
 }

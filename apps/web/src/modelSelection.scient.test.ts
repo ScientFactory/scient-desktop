@@ -123,6 +123,37 @@ describe("saved choices under curated defaults", () => {
     ]);
   });
 
+  it("never falls back to a text-generation model the person hid", () => {
+    const antigravity: ServerProvider = {
+      ...provider({ provider: ProviderDriverKind.make("antigravity"), instanceId: "antigravity" }),
+      models: [
+        { slug: "gemini-4-neon", name: "Neon", isCustom: false, capabilities: {} },
+        {
+          slug: "gemini-4-argon",
+          name: "Argon",
+          isCustom: false,
+          capabilities: {},
+          hiddenByDefault: true,
+        },
+      ],
+    };
+    const hiding = (hiddenModels: string[]): UnifiedSettings => ({
+      ...DEFAULT_UNIFIED_SETTINGS,
+      textGenerationModelSelection: createModelSelection(antigravity.instanceId, "gemini-4-neon"),
+      providerModelPreferences: {
+        [antigravity.instanceId]: { hiddenModels, modelOrder: [], shownModels: [] },
+      },
+    });
+    // Neon is hidden by the person; Argon only by default, so it remains the fallback.
+    expect(resolveAppModelSelectionState(hiding(["gemini-4-neon"]), [antigravity]).model).toBe(
+      "gemini-4-argon",
+    );
+    expect(
+      resolveAppModelSelectionState(hiding(["gemini-4-neon", "gemini-4-argon"]), [antigravity])
+        .model,
+    ).toBe("");
+  });
+
   it("keeps a picked model hidden only by a curated default, not one the person hid", () => {
     const providers = [curated(["openai-codex/gpt-6.2-astra"])];
     expect(

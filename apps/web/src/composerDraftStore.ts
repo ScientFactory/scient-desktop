@@ -1387,6 +1387,10 @@ export function deriveEffectiveComposerModelState(input: {
           {
             preserveUnavailableSelection: preserveThreadModel,
             preserveHiddenSelection: preserveThreadModel && input.threadStarted,
+            // SCIENT-FORK: a saved choice for this instance survives a curated-default change.
+            preserveCuratedSelection:
+              requestedDraft !== undefined ||
+              baseSelection?.instanceId === input.selectedInstanceId,
           },
         )
       : null) ??

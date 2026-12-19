@@ -347,13 +347,63 @@ function migrateLegacyModelPreference(
   };
 }
 
-/** Migrate every record saved before change-only storage; unchanged settings keep their identity. */
-export function migrateLegacyModelPreferences<
-  S extends {
-    readonly providerModelPreferences: Readonly<Record<string, ModelPreferenceRecord>> | null;
-    readonly providerInstances: Readonly<Record<string, { readonly driver: string }>>;
+interface ModelPreferenceSettings {
+  readonly providerModelPreferences: Readonly<Record<string, ModelPreferenceRecord>> | null;
+  readonly providerInstances: Readonly<Record<string, { readonly driver: string }>>;
+}
+
+/**
+ * A write that changes a model's visibility before the same write adds its provider creates the
+ * record for a driver it can't know yet. Once that driver turns out curated, the new record is
+ * change-only: the models the write turned on become `shownModels`. Imported records stay
+ * complete lists for the migration.
+ */
+export function adoptCreatedModelPreference<S extends ModelPreferenceSettings>(
+  before: Pick<ModelPreferenceSettings, "providerModelPreferences">,
+  after: S,
+  instanceId: string,
+  write: {
+    readonly setModelsHidden?:
+      | ReadonlyArray<{
+          readonly provider: string;
+          readonly model: string;
+          readonly hidden: boolean;
+        }>
+      | undefined;
+    readonly providerModelPreferences?: Readonly<Record<string, unknown>> | undefined;
+    readonly migrateModelPreferences?:
+      | { readonly providerModelPreferences?: Readonly<Record<string, unknown>> | undefined }
+      | undefined;
   },
->(settings: S): S {
+): S {
+  const record = after.providerModelPreferences?.[instanceId];
+  if (
+    record === undefined ||
+    record.shownModels !== undefined ||
+    Object.hasOwn(before.providerModelPreferences ?? {}, instanceId) ||
+    Object.hasOwn(write.providerModelPreferences ?? {}, instanceId) ||
+    Object.hasOwn(write.migrateModelPreferences?.providerModelPreferences ?? {}, instanceId) ||
+    !hasCuratedModelDefaults(preferenceInstanceDriver(after.providerInstances, instanceId))
+  ) {
+    return after;
+  }
+  let shownModels: string[] = [];
+  for (const change of write.setModelsHidden ?? []) {
+    if (change.provider !== instanceId) continue;
+    shownModels = shownModels.filter((model) => model !== change.model);
+    if (!change.hidden) shownModels.push(change.model);
+  }
+  return {
+    ...after,
+    providerModelPreferences: {
+      ...after.providerModelPreferences,
+      [instanceId]: { ...record, shownModels },
+    },
+  };
+}
+
+/** Migrate every record saved before change-only storage; unchanged settings keep their identity. */
+export function migrateLegacyModelPreferences<S extends ModelPreferenceSettings>(settings: S): S {
   const records = settings.providerModelPreferences;
   if (records === null) return settings;
   let changed = false;
