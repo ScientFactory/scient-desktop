@@ -53,7 +53,7 @@ export interface GooglePage {
 }
 
 /** Results above this many characters go to a file instead of the reply. */
-export const INLINE_LIMIT = 40_000;
+const INLINE_LIMIT = 40_000;
 const CHUNK = 60_000;
 const READ_BACK_TRIES = 4;
 const READ_BACK_PAUSE_MS = 2_500;
@@ -85,7 +85,7 @@ const attempt = <A>(work: () => Promise<A>, what: string) =>
     catch: (cause) => failure(`${what}: ${cause instanceof Error ? cause.message : String(cause)}`),
   });
 
-export const openFile = Effect.fn("GoogleTools.openFile")(function* (page: GooglePage) {
+const openFile = Effect.fn("GoogleTools.openFile")(function* (page: GooglePage) {
   const info = yield* page.call<PageInfo>("info");
   const url = new URL(info.url);
   const shown = info.page ?? "";

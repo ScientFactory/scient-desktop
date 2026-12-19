@@ -22,7 +22,7 @@ import { ScientGoogleToolkit } from "./tools.ts";
 type PageResult = { readonly ok?: unknown; readonly error?: string } | null;
 
 /** A Google tab as the preview tools see it: every call is checked for the tab's profile access. */
-export const previewGooglePage = Effect.fn("GoogleTools.page")(function* (
+const previewGooglePage = Effect.fn("GoogleTools.page")(function* (
   tabId: PreviewTabId | undefined,
 ) {
   const context = yield* Effect.context<McpInvocationContext | PreviewAutomationBroker>();

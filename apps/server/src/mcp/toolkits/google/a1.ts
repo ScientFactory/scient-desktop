@@ -55,10 +55,6 @@ export function parseRange(ref: string): RangeAddress | undefined {
   };
 }
 
-/** How the Name box expects a sheet-qualified address. */
-export const sheetQualified = (sheet: string, ref: string) =>
-  `'${sheet.replaceAll("'", "''")}'!${ref}`;
-
 /** Compact list of row numbers, such as `2, 4-9, 12`. */
 export function numberRuns(values: Iterable<number>): string {
   const sorted = [...new Set(values)].toSorted((a, b) => a - b);

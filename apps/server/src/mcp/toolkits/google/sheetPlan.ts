@@ -72,7 +72,7 @@ const isFormula = (value: WriteValue): value is { readonly formula: string } =>
   typeof value === "object" && value !== null;
 
 /** A cell's text as a person reads it in a key column. */
-export function cellText(cell: Cell | undefined): string {
+function cellText(cell: Cell | undefined): string {
   if (!cell || cell.value === null) return "";
   if (typeof cell.value === "boolean") return cell.value ? "TRUE" : "FALSE";
   if (typeof cell.value === "number")
@@ -80,7 +80,7 @@ export function cellText(cell: Cell | undefined): string {
   return cell.value;
 }
 
-export function shownValue(cell: Cell | undefined): ShownValue {
+function shownValue(cell: Cell | undefined): ShownValue {
   if (!cell) return null;
   if (cell.formula !== undefined) return { formula: cell.formula };
   return typeof cell.value === "number" && cell.date ? serialToIso(cell.value) : cell.value;
@@ -96,7 +96,7 @@ const normalizeFormula = (formula: string) =>
         : part.replaceAll(/\s+/g, "").toUpperCase(),
     );
 
-export function holds(cell: Cell | undefined, value: WriteValue): boolean {
+function holds(cell: Cell | undefined, value: WriteValue): boolean {
   if (value === null)
     return !cell || (cell.formula === undefined && (cell.value === null || cell.value === ""));
   if (isFormula(value))
@@ -738,7 +738,7 @@ export interface KeyGuard {
  * of every row it writes, so a sort or insert in between stops it. A row it adds reads empty
  * until its key is written (`keyed`), then reads that key.
  */
-export function keyGuards(
+function keyGuards(
   sheet: Worksheet,
   plan: SheetPlan,
   keyColumn: number,
