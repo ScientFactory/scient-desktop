@@ -226,19 +226,6 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
         restartAt: null,
         machines: Array.from(machinesById.values()),
       }));
-      const providerMachineIds = providers.machines.map(({ environmentId }) => environmentId);
-      const providerMachineIdSet = new Set(providerMachineIds);
-      const stageableServers = servers.filter(
-        (server) =>
-          providerMachineIdSet.has(server.environmentId) &&
-          machines.find((machine) => machine.environmentId === server.environmentId)?.serverConfig
-            ?.environment.capabilities.serverUpdateStaging === true,
-      );
-      const providerResults = new Map<
-        UpdateRunMachine["environmentId"],
-        { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
-      >();
-      const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
       // SCIENT-FORK:START — a server on a machine with a managed runtime update starts once that
       // runtime is handed off too.
       const managedMachineIds = new Set(
@@ -247,6 +234,23 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
       const managedHandoff = Promise.withResolvers<void>();
       managedHandoff.promise.catch(() => undefined);
       // SCIENT-FORK:END
+      const providerMachineIds = providers.machines.map(({ environmentId }) => environmentId);
+      const providerMachineIdSet = new Set(providerMachineIds);
+      const stageableServers = servers.filter(
+        (server) =>
+          // SCIENT-FORK:START — a server waiting on its machine's managed runtimes downloads
+          // meanwhile, like one waiting on its providers.
+          (providerMachineIdSet.has(server.environmentId) ||
+            managedMachineIds.has(server.environmentId)) &&
+          // SCIENT-FORK:END
+          machines.find((machine) => machine.environmentId === server.environmentId)?.serverConfig
+            ?.environment.capabilities.serverUpdateStaging === true,
+      );
+      const providerResults = new Map<
+        UpdateRunMachine["environmentId"],
+        { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
+      >();
+      const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
       try {
         const outcome = await runUpdateEverything({
           prepareLocal: () =>
