@@ -123,7 +123,7 @@ describe("saved choices under curated defaults", () => {
     ]);
   });
 
-  it("never falls back to a text-generation model the person hid", () => {
+  it("falls back to a text-generation model only curated defaults hide before one the person hid", () => {
     const antigravity: ServerProvider = {
       ...provider({ provider: ProviderDriverKind.make("antigravity"), instanceId: "antigravity" }),
       models: [
@@ -148,10 +148,11 @@ describe("saved choices under curated defaults", () => {
     expect(resolveAppModelSelectionState(hiding(["gemini-4-neon"]), [antigravity]).model).toBe(
       "gemini-4-argon",
     );
+    // With both hidden by the person, the catalog's first model, as before curation.
     expect(
       resolveAppModelSelectionState(hiding(["gemini-4-neon", "gemini-4-argon"]), [antigravity])
         .model,
-    ).toBe("");
+    ).toBe("gemini-4-neon");
   });
 
   it("keeps a picked model hidden only by a curated default, not one the person hid", () => {

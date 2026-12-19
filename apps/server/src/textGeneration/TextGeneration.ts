@@ -10,7 +10,13 @@ import {
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { resolveAutomaticModel } from "@t3tools/shared/model";
+import {
+  type FeaturedModels,
+  markDefaultHiddenModels,
+  resolveAutomaticModel,
+} from "@t3tools/shared/model";
+import * as Option from "effect/Option";
+import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
@@ -63,6 +69,8 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
   operation: TextGenerationOp,
   selection: ModelSelection,
+  // SCIENT-FORK: the picker's curated defaults, so automatic generation matches what Settings shows.
+  featuredModels: Effect.Effect<FeaturedModels>,
 ): Effect.fn.Return<
   { textGeneration: ProviderInstance["textGeneration"]; modelSelection: ModelSelection },
   TextGenerationError
@@ -84,7 +92,13 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
   // Read the catalog already owned by discovery. Metadata generation must not
   // launch another probe or silently replace an explicit model selection.
   const snapshot = yield* instance.snapshot.getSnapshot;
-  const models = snapshot.models.filter((model) => {
+  // SCIENT-FORK: rank as the registry publishes the catalog, with curated defaults marked.
+  const published = markDefaultHiddenModels(
+    instance.driverKind,
+    snapshot.models,
+    yield* featuredModels,
+  );
+  const models = published.filter((model) => {
     // Extension-only models cannot run text generation.
     if (model.supportsTextGeneration === false) return false;
     const decoded = splitAgentModelSlug(model.slug);
@@ -122,6 +136,13 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  // SCIENT-FORK: the registry's manifest when the server has one, else the bundled lists.
+  const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
+  const featuredModels = Option.match(manifest, {
+    onNone: () =>
+      Effect.succeed(ModelManifest.featuredModels(ModelManifest.BUNDLED_MODEL_MANIFEST)),
+    onSome: (service) => Effect.map(service.current, ModelManifest.featuredModels),
+  });
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -226,7 +247,7 @@ export const make = Effect.gen(function* () {
     return yield* installationGate.execute(
       selection.instanceId,
       // SCIENT-FORK: resolve Pi/OMP/Scient automatic text-generation models after the fallback.
-      resolveGeneration(registry, operation, selection).pipe(
+      resolveGeneration(registry, operation, selection, featuredModels).pipe(
         Effect.flatMap(({ textGeneration, modelSelection }) =>
           invoke(textGeneration, modelSelection),
         ),

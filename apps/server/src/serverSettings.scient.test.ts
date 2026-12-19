@@ -25,6 +25,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Redacted from "effect/Redacted";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { migrateLegacyModelPreferences } from "@t3tools/shared/model";
 import { customModelRuntimeChange } from "./customModelCapabilities.ts";
 import { customModelSecretName } from "./customModels.ts";
 import { ScientServerSettings, withCommittedKeyVersions } from "./scientServerSettings.ts";
@@ -303,6 +304,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.include(
           yield* fs.readFileString(config.settingsPath),
           '"continueThreadsAfterServerUpdate": false',
+        );
+      }).pipe(Effect.provide(layerSettings)),
+    );
+  },
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "model visibility in a provider update",
+  (it) => {
+    const instanceId = ProviderInstanceId.make("scient_team");
+    const switches = [
+      { provider: instanceId, model: "openai-codex/gpt-6.1-terra", hidden: true },
+      { provider: instanceId, model: "openai-codex/gpt-6.2-astra", hidden: false },
+    ];
+    it.effect("keeps switches made while an id is reused for a curated driver", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* service.updateProviderInstance(
+          {
+            operation: "create",
+            instanceId,
+            instance: { driver: ProviderDriverKind.make("codex") },
+          },
+          { setProviderModelOrder: { provider: instanceId, modelOrder: ["gpt-6.1-sol"] } },
+        );
+        yield* service.updateProviderInstance({ operation: "remove", instanceId });
+        yield* service.updateProviderInstance(
+          {
+            operation: "create",
+            instanceId,
+            instance: { driver: ProviderDriverKind.make("scient") },
+          },
+          { setModelsHidden: switches },
+        );
+        const settings = yield* service.getSettings;
+        const expected = {
+          hiddenModels: ["openai-codex/gpt-6.1-terra"],
+          modelOrder: ["gpt-6.1-sol"],
+          shownModels: ["openai-codex/gpt-6.2-astra"],
+        };
+        assert.deepEqual(settings.providerModelPreferences?.[instanceId], expected);
+        // The next load's migration leaves it as written.
+        assert.deepEqual(
+          migrateLegacyModelPreferences(settings).providerModelPreferences?.[instanceId],
+          expected,
         );
       }).pipe(Effect.provide(layerSettings)),
     );

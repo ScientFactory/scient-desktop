@@ -520,6 +520,8 @@ export function setProjectMcpServer(
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
+  // SCIENT-FORK: the providers once the whole write lands, when a provider change follows the patch.
+  providerInstancesAfterWrite?: ServerSettings["providerInstances"],
 ): ServerSettings {
   const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
@@ -625,8 +627,9 @@ export function applyServerSettingsPatch(
     ) ?? initialFavorites;
   // SCIENT-FORK:START — records of drivers with curated defaults store only the person's
   // changes; convert an older complete list (saved, or an older client's import) first. A
-  // record's driver is the one this patch leaves, so a provider it adds counts.
-  const providerInstancesAfterPatch = patch.providerInstances ?? current.providerInstances;
+  // record's driver is the one the write leaves, so a provider it adds or changes counts.
+  const providerInstancesAfterPatch =
+    providerInstancesAfterWrite ?? patch.providerInstances ?? current.providerInstances;
   const initialModelPreferences = migrateLegacyModelPreferences({
     providerModelPreferences:
       providerModelPreferences ??

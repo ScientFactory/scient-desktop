@@ -535,7 +535,7 @@ export function resolveAppModelSelectionState(
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
     // SCIENT-FORK: a saved model hidden only by a curated default stays selected.
     const options = getTextGenerationModelOptionsForInstance(settings, entry, null, selectedModel);
-    // SCIENT-FORK:START — the catalog fallback skips models the person hid on a curated driver.
+    // SCIENT-FORK:START — the catalog fallback prefers models the person didn't hide.
     const personHidden = hasCuratedModelDefaults(entry.driverKind)
       ? (settings.providerModelPreferences?.[entry.instanceId]?.hiddenModels ?? [])
       : [];
@@ -557,19 +557,18 @@ export function resolveAppModelSelectionState(
       options[0]?.slug ??
       // SCIENT-FORK:START — an unavailable model is never picked, and a native agent picks only
       // from the models it shows, so one its curated defaults hide is never chosen. Another
-      // curated driver may fall back to a model only its defaults hide, never one the person hid.
+      // curated driver prefers a model only its defaults hide over one the person hid.
       (entry.driverKind === "pi" || entry.driverKind === "omp" || entry.driverKind === "scient"
         ? undefined
-        : rawCandidates.find((model) => !personHidden.includes(model.slug))?.slug) ??
+        : (rawCandidates.find((model) => !personHidden.includes(model.slug)) ?? rawCandidates[0])
+            ?.slug) ??
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Native agent automatic markers are resolved from a discovered
-      // catalog. Do not render one as a selectable native model before discovery succeeds, nor
-      // a curated driver's static default once the person hid every model it could use.
+      // catalog. Do not render one as a selectable native model before discovery succeeds.
       (entry.driverKind === "pi" ||
       entry.driverKind === "omp" ||
       entry.driverKind === "scient" ||
-      (entry.models.length > 0 && entry.models.every((model) => model.unavailableReason)) ||
-      rawCandidates.length > 0
+      (entry.models.length > 0 && entry.models.every((model) => model.unavailableReason))
         ? undefined
         : DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[entry.driverKind]);
     // SCIENT-FORK:END

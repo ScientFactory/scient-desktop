@@ -102,8 +102,8 @@
     },
     {
       "path": "apps/web/src/composerDraftStore.ts",
-      "anchor": "[\"antigravity\", \"pi\", \"omp\"].includes(input.selectedProvider)",
-      "purpose": "Prevent Pi and Oh My Pi draft selection from inventing a static model or falling back across provider accounts."
+      "anchor": "[\"antigravity\", \"pi\", \"omp\", \"scient\"].includes(input.selectedProvider)",
+      "purpose": "Prevent Pi, Oh My Pi and Scient Agent draft selection from inventing a static model or falling back across provider accounts."
     },
     {
       "path": "packages/shared/src/model.ts",

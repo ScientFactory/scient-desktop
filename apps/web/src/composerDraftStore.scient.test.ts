@@ -278,6 +278,48 @@ describe("composer model under curated defaults", () => {
       settings,
     }).selectedModel;
 
+  it("never selects a model from another Scient Agent instance", () => {
+    const team = ProviderInstanceId.make("scient_team");
+    const teamProvider: ServerProvider = {
+      ...providers[0]!,
+      instanceId: team,
+      models: [
+        {
+          slug: "openai-codex/gpt-6.3-astra",
+          name: "Astra 6.3",
+          isCustom: false,
+          capabilities: {},
+        },
+        { slug: astra, name: "Astra", isCustom: false, capabilities: {}, hiddenByDefault: true },
+      ],
+    };
+    const defaultProvider: ServerProvider = {
+      ...providers[0]!,
+      models: [
+        { slug: "openai-codex/gpt-6.1-sol", name: "Sol", isCustom: false, capabilities: {} },
+      ],
+    };
+    // The person hid the only model the team instance shows.
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerModelPreferences: {
+        [team]: { hiddenModels: ["openai-codex/gpt-6.3-astra"], modelOrder: [], shownModels: [] },
+      },
+    };
+    const selected = deriveEffectiveComposerModelState({
+      draft: null,
+      threadStarted: false,
+      providers: [defaultProvider, teamProvider],
+      selectedProvider: ProviderDriverKind.make("scient"),
+      selectedInstanceId: team,
+      threadModelSelection: createModelSelection(team, "openai-codex/gpt-6.3-astra"),
+      projectModelSelection: null,
+      settings,
+    }).selectedModel;
+    expect(selected).not.toBe("openai-codex/gpt-6.1-sol");
+    expect(selected).toBe("");
+  });
+
   it("keeps an unstarted thread's saved model that only a curated default hides", () => {
     expect(state(DEFAULT_UNIFIED_SETTINGS)).toBe(astra);
     expect(

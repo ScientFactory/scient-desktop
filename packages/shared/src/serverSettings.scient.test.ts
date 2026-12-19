@@ -10,7 +10,6 @@ import {
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  adoptCreatedModelPreference,
   createModelSelection,
   migrateLegacyModelPreferences,
   resolveHiddenModels,
@@ -205,38 +204,49 @@ describe("change-only model preferences for curated drivers", () => {
     expect(migrateLegacyModelPreferences(patched).providerModelPreferences?.[team]).toEqual(
       expected,
     );
-    // A provider mutation applied after the patch, as the server's provider update does.
-    const beforeMutation = applyServerSettingsPatch(settings, { setModelsHidden: switches });
-    const mutated = adoptCreatedModelPreference(
+    // A provider change applied after the patch names the drivers the write leaves.
+    const afterWrite = {
+      ...settings.providerInstances,
+      [team]: { driver: ProviderDriverKind.make("scient") },
+    };
+    expect(
+      applyServerSettingsPatch(settings, { setModelsHidden: switches }, afterWrite)
+        .providerModelPreferences?.[team],
+    ).toEqual(expected);
+    // The id once belonged to a Codex instance whose record remains: it converts, then switches.
+    const reused = {
+      ...settings,
+      providerModelPreferences: {
+        [team]: { hiddenModels: ["gpt-6-luna"], modelOrder: ["gpt-6.1-sol"] },
+      },
+    };
+    const switched = applyServerSettingsPatch(reused, { setModelsHidden: switches }, afterWrite);
+    expect(switched.providerModelPreferences?.[team]).toEqual({
+      ...expected,
+      hiddenModels: ["gpt-6-luna", ...expected.hiddenModels],
+      modelOrder: ["gpt-6.1-sol"],
+    });
+    expect(migrateLegacyModelPreferences({ ...switched, providerInstances: afterWrite })).toEqual({
+      ...switched,
+      providerInstances: afterWrite,
+    });
+    // An imported complete list converts first, then the same write's switches apply.
+    const imported = applyServerSettingsPatch(
       settings,
       {
-        ...beforeMutation,
-        providerInstances: {
-          ...beforeMutation.providerInstances,
-          [team]: { driver: ProviderDriverKind.make("scient") },
-        },
-      },
-      team,
-      { setModelsHidden: switches },
-    );
-    expect(mutated.providerModelPreferences?.[team]).toEqual(expected);
-    // An imported complete list for the new provider stays one, for the migration.
-    const imported = { [team]: { hiddenModels: ["openai-codex/gpt-6-sol"], modelOrder: [] } };
-    expect(
-      adoptCreatedModelPreference(
-        settings,
-        {
-          ...settings,
-          providerInstances: {
-            ...settings.providerInstances,
-            [team]: { driver: ProviderDriverKind.make("scient") },
+        migrateModelPreferences: {
+          providerModelPreferences: {
+            [team]: { hiddenModels: ["openai-codex/gpt-6-sol", "x/y"], modelOrder: [] },
           },
-          providerModelPreferences: imported,
         },
-        team,
-        { providerModelPreferences: imported },
-      ).providerModelPreferences?.[team],
-    ).toEqual(imported[team]);
+        setModelsHidden: switches,
+      },
+      afterWrite,
+    );
+    expect(imported.providerModelPreferences?.[team]).toEqual({
+      ...expected,
+      hiddenModels: ["x/y", ...expected.hiddenModels],
+    });
   });
 
   it("converts an older client's imported complete list before applying a change", () => {

@@ -11,7 +11,12 @@ import {
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { createModelSelection } from "@t3tools/shared/model";
+import {
+  applyAutomaticModelDefaults,
+  createModelSelection,
+  markDefaultHiddenModels,
+} from "@t3tools/shared/model";
+import * as ModelManifest from "../provider/ModelManifest.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -335,6 +340,46 @@ describe("TextGeneration.make", () => {
       ];
     }),
   )("$caseTitle", ({ run }) => run());
+  it.effect("dispatches the automatic model Settings shows under curated defaults", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("scient");
+      const models = ["openai-codex/gpt-6.2-astra", "openai-codex/gpt-6.3-astra"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      }));
+      const snapshot = nativeSnapshot(instanceId, "scient", { models });
+      // What the registry publishes, and so what Settings shows as the automatic choice.
+      const shown = applyAutomaticModelDefaults(
+        snapshot.driver,
+        markDefaultHiddenModels(
+          snapshot.driver,
+          models,
+          ModelManifest.featuredModels(ModelManifest.BUNDLED_MODEL_MANIFEST),
+        ),
+      ).find((model) => model.isDefault)?.slug;
+      expect(shown).toBe("openai-codex/gpt-6.3-astra");
+      let received: ModelSelection | undefined;
+      const instance = makeStubInstance(
+        instanceId,
+        makeStubTextGeneration({
+          generateBranchName: (input) =>
+            Effect.sync(() => {
+              received = input.modelSelection;
+              return { branch: "generated" };
+            }),
+        }),
+        { driver: "scient", snapshot: Effect.succeed(snapshot) },
+      );
+      yield* (yield* makeGeneration([instance])).generateBranchName({
+        cwd: process.cwd(),
+        message: "Feature",
+        modelSelection: createModelSelection(instanceId, "scient-default"),
+      });
+      expect(received?.model).toBe(shown);
+    }),
+  );
   // regression: 7cafe52bb8 fix(server): keep thread titles tied to user intent (#10720)
   it.effect("retains supplied subject context in the provider prompt", () =>
     Effect.gen(function* () {
