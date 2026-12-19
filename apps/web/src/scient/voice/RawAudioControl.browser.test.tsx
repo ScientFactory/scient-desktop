@@ -34,18 +34,27 @@ vi.mock("../../state/clientHostEnvironment", async () => {
 });
 vi.mock("../../state/environments", () => ({
   usePrimaryEnvironmentId: () => ENVIRONMENT,
-  useEnvironment: (environmentId: string | null) =>
-    environmentId === ENVIRONMENT
-      ? {
-          environmentId,
-          serverConfig: {
-            environment: {
-              capabilities: { voiceTranscription: true, cloudVoiceTranscription: false },
-            },
-          },
-        }
-      : null,
 }));
+vi.mock("../../state/presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentPresentations: {
+      presentationAtom: (environmentId: string) =>
+        Atom.make(
+          environmentId === ENVIRONMENT
+            ? {
+                entry: { target: { label: environmentId } },
+                serverConfig: {
+                  environment: {
+                    capabilities: { voiceTranscription: true, cloudVoiceTranscription: false },
+                  },
+                },
+              }
+            : null,
+        ),
+    },
+  };
+});
 vi.mock("../../hooks/useSettings", () => ({
   updateClientSettings: vi.fn(),
   getClientSettings: () => DEFAULT_CLIENT_SETTINGS,

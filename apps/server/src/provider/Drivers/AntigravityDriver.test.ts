@@ -669,6 +669,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ]);
           // SCIENT-FORK:START
           const log = h.launches.at(-1)!.args.at(-1)!;
+          expect(h.path.dirname(log)).toBe(
+            h.path.join(h.profileDirectory, "antigravity-acp", "log"),
+          );
           expect(h.path.basename(log)).toMatch(/^acp-server-t3-[0-9a-f-]{36}\.log$/u);
           expect(cliLogs.has(log)).toBe(false);
           cliLogs.add(log);
