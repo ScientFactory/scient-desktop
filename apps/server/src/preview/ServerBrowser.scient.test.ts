@@ -3033,6 +3033,50 @@ it.live("another agent of the thread acts in an agent's tab and in the person's 
   ).pipe(Effect.provide(layer)),
 );
 
+// The broker stops waiting at the call's own limit; a script's limit is what is left of it.
+it.live("a script started after the person's pause answers with its job inside the call", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      for (const session of contexts[0]!.sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation((method, input) =>
+          method === "Runtime.evaluate" &&
+          (input as { expression?: string }).expression === "slow()"
+            ? new Promise(() => {})
+            : send(method, input),
+        );
+      }
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+
+      const error = yield* waitsForPerson(
+        broker
+          .invoke<void>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "slow()" },
+            timeoutMs: 4_500,
+          })
+          .pipe(Effect.flip),
+        () => {
+          now += 3_000;
+        },
+      );
+
+      expect(error).toMatchObject({ _tag: "PreviewAutomationTimeoutError" });
+      // The broker reports the limit the browser used, when shorter than the call's.
+      const limit = /timed out after (\d+)ms/.exec(error.message)?.[1];
+      expect(error.message).toMatch(/jobId: "[^"]+"/);
+      // 1500 ms were left after the person's 3000; the answer leaves the broker a margin.
+      expect(Number(limit)).toBeLessThan(1_500);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 /** The first event of the tabs' events that `pick` answers. */
 const nextManagerEvent = <A>(
   events: PubSub.Subscription<PreviewEvent>,

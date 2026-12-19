@@ -225,6 +225,8 @@ const SavedProfilesJson = Schema.fromJsonString(
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
 const RENDER_SCALE = 2;
+// SCIENT-FORK: how long before the call's deadline a page script's answer is sent.
+const EVALUATE_ANSWER_MARGIN_MS = 250;
 // SCIENT-FORK:START — What a snapshot image of a tab is taken at, to read points in it.
 const screenshotRendering = (tab: ServerTab) =>
   ({
@@ -4698,7 +4700,10 @@ const make = Effect.gen(function* () {
           ServerBrowserPage.evaluate(
             tab.cdp,
             input as PreviewAutomationEvaluateInput,
-            request.timeoutMs,
+            // SCIENT-FORK:START — Time spent waiting for the person or queued counts, and the
+            // answer, which may name a job to wait on, must reach the broker before it gives up.
+            Math.max(1, Math.floor(deadlineMs - performance.now() - EVALUATE_ANSWER_MARGIN_MS)),
+            // SCIENT-FORK:END
             // SCIENT-FORK
             assertCurrent,
           )
