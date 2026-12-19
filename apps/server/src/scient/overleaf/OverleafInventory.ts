@@ -11,7 +11,11 @@ import * as Schema from "effect/Schema";
 
 import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts";
 
-import { SCIENT_AGENTS_FILE, SCIENT_PROJECT_FILE } from "@scientfactory/project-init";
+import {
+  SCIENT_AGENTS_FILE,
+  SCIENT_MEMORY_FILES,
+  SCIENT_PROJECT_FILE,
+} from "@scientfactory/project-init";
 
 import { bytesRevision, isPlainTemporaryName } from "../workspace/RetainedFileMutation.ts";
 import { assertOverleafHostPath, OverleafFilesystemError } from "./overleafHostPaths.ts";
@@ -100,12 +104,12 @@ const BUILD_OUTPUT = [
   ".bbl",
 ];
 /**
- * Files Scient writes at a project's top for itself; never part of a paper there.
+ * Files Scient and its agents write at a project's top for itself; never part of a paper there.
  * Compared by collision key: on a disk that ignores letter case, `agents.md` is
  * the file Scient reads and writes as `AGENTS.md`.
  */
 const SCIENT_PROJECT_FILES = new Set(
-  [SCIENT_AGENTS_FILE, SCIENT_PROJECT_FILE].map(manuscriptCollisionKey),
+  [SCIENT_AGENTS_FILE, SCIENT_PROJECT_FILE, ...SCIENT_MEMORY_FILES].map(manuscriptCollisionKey),
 );
 
 export type OverleafExclusionReason =

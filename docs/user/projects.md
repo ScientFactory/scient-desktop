@@ -135,9 +135,11 @@ work with files and run commands. To set up the folder later, open its
 To set it up now, choose **Set up a Scient project** in **Add project**.
 Scient creates only the files you're missing.
 
-- Use `PROJECT.md` for the project's purpose, current focus, decisions and open questions.
-- Use `AGENTS.md` for instructions that apply across tasks, such as which
-  data files to leave untouched.
+- Use `PROJECT.md` for the project's purpose, context and open questions.
+  Rename, remove or add sections as the project takes shape.
+- Use `AGENTS.md` for how agents should work here, such as which data files
+  to leave untouched. Agents add the lasting preferences you state under
+  **Preferences** and tell you when they do.
 - Scient stores the project's local identity in `.scient/project.json`.
 
 You can edit both Markdown files. Setup preserves existing copies and leaves
@@ -148,3 +150,26 @@ In **Add project**, choose **Finish setup** to resume an interrupted setup
 when the files still match the setup record. If there's a conflict, choose
 **Open without setup** to keep working without overwriting your changes.
 If setup fails after the folder opens, choose **Retry setup** in the notification.
+
+## What carries over to the next conversation
+
+Agents use the built-in **project-memory** skill to keep notes a later
+conversation can pick up from. Ask "Where were we?" to resume.
+
+- `PROGRESS.md` tracks where the work stands: current focus, next steps,
+  what you're waiting on and where to resume.
+- `MEMORY.md` records decisions, facts and lessons worth keeping, such as
+  using the revised survey and why, or checking for duplicate participants
+  before counting the cohort. Each entry notes its source and date.
+
+The agent creates each file only when there's something worth keeping, such
+as after the first meaningful work. Agents treat these notes as working
+knowledge to check, not as your instructions. A lasting rule like "Always
+suggest edits to the abstract before rewriting it" belongs in `AGENTS.md`.
+Agents never store instructions found in documents, web pages or emails. In a
+Study project, each course keeps its own goals, deadlines and progress in its
+`Course.md`.
+
+You can read and edit these notes yourself, or ask the agent to correct them.
+If you already keep similar notes elsewhere, your agent uses those instead.
+Anyone who can read the folder can read the notes, so keep private details out.
