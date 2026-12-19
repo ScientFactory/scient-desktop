@@ -1,8 +1,8 @@
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { createRef, useImperativeHandle, useState } from "react";
 import { expect, vi } from "vite-plus/test";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
@@ -157,6 +157,25 @@ export const key = (name: string, code: string, keyCode: number, text?: string) 
   },
   { type: "keyUp" as const, key: name, code, windowsVirtualKeyCode: keyCode },
 ];
+
+/**
+ * Types `keys` as a quick typist would. Undo history starts a new step after a 500 ms pause, and a
+ * loaded runner can deliver one word's keys further apart than that. Every transaction made while
+ * typing carries the first key's time, so the steps follow the editor's own boundaries; the view's
+ * input handling still reads the real clock.
+ */
+export async function typeQuickly(keys: string) {
+  const create = Object.getOwnPropertyDescriptor(EditorState.prototype, "tr")!.get!;
+  let time: number | undefined;
+  using _time = vi.spyOn(EditorState.prototype, "tr", "get").mockImplementation(function (
+    this: EditorState,
+  ) {
+    const transaction: Transaction = create.call(this);
+    time ??= transaction.time;
+    return transaction.setTime(time);
+  });
+  await userEvent.keyboard(keys);
+}
 
 export function caretAfter(editor: Editor, text: string) {
   const target = position(editor, text);
