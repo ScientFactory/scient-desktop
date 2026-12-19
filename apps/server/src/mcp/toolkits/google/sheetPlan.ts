@@ -4,6 +4,7 @@ import {
   cellRef,
   columnName,
   numberRuns,
+  parseRange,
   rangeRef,
   shiftFormula,
   toR1C1,
@@ -60,6 +61,7 @@ export interface SheetPlan {
   readonly templateRow?: number;
   /** Table columns, for copying a whole template row. */
   readonly tableColumns: { readonly left: number; readonly right: number };
+  readonly keyColumn: number;
 }
 
 export class SheetPlanError extends Schema.TaggedError<SheetPlanError>()("SheetPlanError", {
@@ -242,6 +244,7 @@ export function planWrite(sheet: Worksheet, request: WriteRequest): SheetPlan {
     // The last row with a key is a real record; a stray checkbox below it is not.
     ...(lastKeyedRow > headerRow ? { templateRow: lastKeyedRow } : {}),
     tableColumns: { left, right },
+    keyColumn: keyCol,
   };
 }
 
@@ -584,8 +587,12 @@ const pageBlock = (block: Block, scratch?: RangeAddress): PageBlock => {
 const sentSize = (block: Block) => JSON.stringify(pageBlock(block, block)).length;
 
 /** Splits a rectangle by rows, then by columns, until each part fits one call. */
-export function splitBlock(block: Block, limit: number): Block[] {
-  if (sentSize(block) <= limit) return [block];
+export function splitBlock(
+  block: Block,
+  limit: number,
+  size: (part: Block) => number = sentSize,
+): Block[] {
+  if (size(block) <= limit) return [block];
   const height = block.bottom - block.top + 1;
   const width = block.right - block.left + 1;
   if (height > 1) {
@@ -594,8 +601,13 @@ export function splitBlock(block: Block, limit: number): Block[] {
       ...splitBlock(
         { ...block, bottom: block.top + half - 1, values: block.values.slice(0, half) },
         limit,
+        size,
       ),
-      ...splitBlock({ ...block, top: block.top + half, values: block.values.slice(half) }, limit),
+      ...splitBlock(
+        { ...block, top: block.top + half, values: block.values.slice(half) },
+        limit,
+        size,
+      ),
     ];
   }
   if (width > 1) {
@@ -604,10 +616,12 @@ export function splitBlock(block: Block, limit: number): Block[] {
       ...splitBlock(
         { ...block, right: block.left + half - 1, values: [block.values[0]!.slice(0, half)] },
         limit,
+        size,
       ),
       ...splitBlock(
         { ...block, left: block.left + half, values: [block.values[0]!.slice(half)] },
         limit,
+        size,
       ),
     ];
   }
@@ -616,9 +630,15 @@ export function splitBlock(block: Block, limit: number): Block[] {
   });
 }
 
+export interface PageCall {
+  readonly blocks: ReadonlyArray<PageBlock>;
+  /** What must still read as planned just before this call pastes. */
+  readonly checks: ReadonlyArray<KeyGuard>;
+}
+
 export interface PageWrite {
-  /** Calls to make in order; each fits one page script. */
-  readonly calls: ReadonlyArray<ReadonlyArray<PageBlock>>;
+  /** Calls to make in order; each fits one page script, checks included. */
+  readonly calls: ReadonlyArray<PageCall>;
   /** The scratch area to clear afterwards. */
   readonly scratch?: RangeAddress;
   /** Every column the write pastes into. */
@@ -636,8 +656,13 @@ export function pageWrites(
   limit: number,
   maxBlocksPerCall = 30,
 ): PageWrite {
+  const guards = (blocks: ReadonlyArray<{ readonly target: string }>) =>
+    keyGuards(sheet, plan, plan.keyColumn, blocks);
+  // A block's share of its call: its paste and the key and header checks for its rows.
+  const cost = (block: Block) =>
+    sentSize(block) + JSON.stringify(guards([{ target: rangeRef(block) }])).length;
   const split = (blocks: ReadonlyArray<Block>) =>
-    blocks.flatMap((block) => splitBlock(block, limit));
+    blocks.flatMap((block) => splitBlock(block, limit, cost));
   const changes = (formulas: boolean) =>
     plan.changes
       .filter((change) => isFormula(change.after) === formulas)
@@ -649,24 +674,25 @@ export function pageWrites(
   const newBlocks = split(groupBlocks(appended.flatMap((row) => row.cells)));
   const { areas, bounds } = scratchAreas(sheet, valueBlocks);
   const blocks = [
-    ...valueBlocks.map((block, index) => pageBlock(block, areas[index])),
-    ...formulaBlocks.map((block) => pageBlock(block)),
-    ...newBlocks.map((block) => pageBlock(block)),
+    ...valueBlocks.map((block, index) => ({ block, sent: pageBlock(block, areas[index]) })),
+    ...formulaBlocks.map((block) => ({ block, sent: pageBlock(block) })),
+    ...newBlocks.map((block) => ({ block, sent: pageBlock(block) })),
   ];
-  const calls: PageBlock[][] = [];
+  const groups: PageBlock[][] = [];
   let current: PageBlock[] = [];
   let used = 0;
-  for (const block of blocks) {
-    const cost = JSON.stringify(block).length + 1;
-    if (current.length > 0 && (used + cost > limit || current.length >= maxBlocksPerCall)) {
-      calls.push(current);
+  for (const { block, sent } of blocks) {
+    const share = cost(block) + 1;
+    if (current.length > 0 && (used + share > limit || current.length >= maxBlocksPerCall)) {
+      groups.push(current);
       current = [];
       used = 0;
     }
-    current.push(block);
-    used += cost;
+    current.push(sent);
+    used += share;
   }
-  if (current.length > 0) calls.push(current);
+  if (current.length > 0) groups.push(current);
+  const calls = groups.map((group) => ({ blocks: group, checks: guards(group) }));
   const columns = new Set<number>();
   for (const block of [...valueBlocks, ...formulaBlocks, ...newBlocks])
     for (let col = block.left; col <= block.right; col++) columns.add(col);
@@ -680,9 +706,66 @@ export function pageWrites(
 /** Where each planned cell goes, to tell whether the sheet moved between two reads. */
 export const planAddresses = (plan: SheetPlan) =>
   [
+    `table ${plan.tableColumns.left}-${plan.tableColumns.right} header ${plan.headerRow}`,
     ...plan.changes.map((change) => `${change.key}@${change.cell}`),
-    ...plan.added.map((row) => `${row.key}@${row.row}+`),
+    ...plan.added.map((row) => `${row.key}@${row.cells.map((cell) => cell.cell).join("+")}`),
   ].join(",");
+
+export interface KeyGuard {
+  readonly range: string;
+  readonly expect: ReadonlyArray<string>;
+  /** Cells of a row, compared tab by tab; otherwise cells of a column, line by line. */
+  readonly across?: boolean;
+}
+
+/**
+ * What one call must find just before it pastes: the header row over the call's columns, and the
+ * key of every row it writes (empty for a row it adds), so a sort or insert in between stops it.
+ */
+export function keyGuards(
+  sheet: Worksheet,
+  plan: SheetPlan,
+  keyColumn: number,
+  blocks: ReadonlyArray<{ readonly target: string }>,
+): KeyGuard[] {
+  const keyAt = new Map<number, string>();
+  for (const change of plan.changes) keyAt.set(change.row, change.key);
+  for (const row of plan.added) keyAt.set(row.row, "");
+  const rows = new Set<number>();
+  let left = Infinity;
+  let right = -Infinity;
+  for (const block of blocks) {
+    const range = parseRange(block.target)!;
+    left = Math.min(left, range.left);
+    right = Math.max(right, range.right);
+    for (let row = range.top; row <= range.bottom; row++) if (keyAt.has(row)) rows.add(row);
+  }
+  const guards: KeyGuard[] = [];
+  if (left <= right)
+    guards.push({
+      range: rangeRef({ top: plan.headerRow, bottom: plan.headerRow, left, right }),
+      expect: Array.from({ length: right - left + 1 }, (_, index) =>
+        cellText(cellAt(sheet, plan.headerRow, left + index)),
+      ),
+      across: true,
+    });
+  const sorted = [...rows].toSorted((a, b) => a - b);
+  for (let index = 0; index < sorted.length;) {
+    let end = index;
+    while (end + 1 < sorted.length && sorted[end + 1] === sorted[end]! + 1) end++;
+    guards.push({
+      range: rangeRef({
+        top: sorted[index]!,
+        bottom: sorted[end]!,
+        left: keyColumn,
+        right: keyColumn,
+      }),
+      expect: sorted.slice(index, end + 1).map((row) => keyAt.get(row)!),
+    });
+    index = end + 1;
+  }
+  return guards;
+}
 
 export interface KeyMismatch {
   readonly key: string;

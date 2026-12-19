@@ -61,13 +61,22 @@ describe("readDocDiscussion", () => {
 });
 
 describe("finding and checking an insertion", () => {
+  it("keeps bracketed body text and drops only the trailing comment block", () => {
+    const exported = "To do[a][b]\r\n[x] buy milk\r\n[ ] call Bo\r\n[a]Who buys?\r\n[b]Reply";
+    expect(textExportLines(exported)).toEqual(["To do", "[x] buy milk", "[ ] call Bo"]);
+    expect(textExportLines("[x] done\r\n[a] not a comment")).toEqual([
+      "[x] done",
+      "[a] not a comment",
+    ]);
+  });
+
   it("strips Markdown and comment markers down to paragraph text", () => {
     expect(markdownLines("# **Title**\n\n* item \\*one\\*\n\n| a | b |\n| --- | --- |\n")).toEqual([
       "Title",
       "item *one*",
       " a | b",
     ]);
-    expect(textExportLines("Results[a]\r\nnext")).toEqual(["Results", "next"]);
+    expect(textExportLines("Results[a]\r\nnext\r\n[a]Note")).toEqual(["Results", "next"]);
   });
 
   it("picks the shortest unique tail of the anchor's paragraph", () => {

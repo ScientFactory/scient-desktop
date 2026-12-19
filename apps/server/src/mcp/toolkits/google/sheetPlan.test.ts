@@ -7,6 +7,7 @@ import {
   compareReads,
   groupBlocks,
   pageWrites,
+  planAddresses,
   planWrite,
   splitBlock,
   verifyByKey,
@@ -282,7 +283,7 @@ describe("review fixes", () => {
     expect(writes.calls.length).toBeGreaterThan(1);
     for (const call of writes.calls)
       expect(JSON.stringify(call).length).toBeLessThanOrEqual(limit + 2);
-    const targets = writes.calls.flat().map((block) => block.target);
+    const targets = writes.calls.flatMap((call) => call.blocks).map((block) => block.target);
     expect(targets[0]).toMatch(/^B2:B\d+$/);
     expect(targets.at(-1)).toMatch(/:B501$/);
     expect(() =>
@@ -308,6 +309,29 @@ describe("review fixes", () => {
     expect(verifyByKey(renamed, "Sheet1", request, 1, []).problems).toEqual([
       "Tab Sheet1 is not in the sheet any more.",
     ]);
+  });
+
+  it("notices a header moving under a new row between two reads", () => {
+    const request = {
+      keyColumn: "Key",
+      addMissing: true,
+      rows: [{ key: "R2", values: { V: "x" } }],
+    };
+    const first = planWrite(
+      sheet([
+        ["Key", "V", "W"],
+        ["R1", "a", "b"],
+      ]),
+      request,
+    );
+    const swapped = planWrite(
+      sheet([
+        ["Key", "W", "V"],
+        ["R1", "b", "a"],
+      ]),
+      request,
+    );
+    expect(planAddresses(swapped)).not.toBe(planAddresses(first));
   });
 
   it("compares formulas without merging quoted sheet names", () => {

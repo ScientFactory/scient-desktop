@@ -460,6 +460,171 @@ const docPage = (
     return true;
   });
 
+describe("second review", () => {
+  it.effect("a filter that could not be restored is never a success", () =>
+    Effect.gen(function* () {
+      const before = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "open"],
+            ["R2", "x"],
+          ],
+          filter,
+          [2],
+        ),
+      );
+      const after = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "done"],
+            ["R2", "x"],
+          ],
+          filter,
+          [2],
+        ),
+      );
+      const { page } = sheetPage(
+        (call) => (call <= 2 ? before : after),
+        (op) =>
+          op === "filterCreate" ? new GoogleToolError({ message: "menu missing" }) : undefined,
+      );
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result).toMatchObject({
+        written: false,
+        notRestored: ["Restoring the filter: menu missing"],
+      });
+    }),
+  );
+
+  it.effect("a hidden column left shown on the target tab is never a success", () =>
+    Effect.gen(function* () {
+      const cols = '<cols><col min="3" max="3" hidden="1"/></cols>';
+      const before = yield* Effect.promise(() =>
+        zip({
+          "xl/workbook.xml":
+            '<workbook xmlns:r="r"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>',
+          "xl/_rels/workbook.xml.rels":
+            '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+          "xl/worksheets/sheet1.xml": `<worksheet>${cols}<sheetData><row r="1">${cellXml("A1", "Key")}${cellXml("B1", "Status")}${cellXml("C1", "Secret")}</row><row r="2">${cellXml("A2", "R1")}${cellXml("B2", "open")}${cellXml("C2", "s")}</row></sheetData></worksheet>`,
+        }),
+      );
+      const after = yield* Effect.promise(() =>
+        xlsx([
+          ["Key", "Status", "Secret"],
+          ["R1", "open", "t"],
+        ]),
+      );
+      const { page } = sheetPage((call) => (call <= 2 ? before : after));
+      const result = yield* writeSheet(page, write({ Secret: "t" }));
+      expect(result).toMatchObject({
+        written: false,
+        structure: ["Data: hidden columns changed from [C] to []."],
+      });
+    }),
+  );
+
+  it.effect("each paste call carries checks of the headers and keys it relies on", () =>
+    Effect.gen(function* () {
+      const before = yield* Effect.promise(() =>
+        xlsx([
+          ["Key", "Status"],
+          ["R1", "open"],
+        ]),
+      );
+      const after = yield* Effect.promise(() =>
+        xlsx([
+          ["Key", "Status"],
+          ["R1", "done"],
+          ["R2", "new"],
+        ]),
+      );
+      const { page, log } = sheetPage((call) => (call === 1 ? before : after));
+      yield* writeSheet(page, {
+        keyColumn: "Key",
+        addMissing: true,
+        rows: [
+          { key: "R1", values: { Status: "done" } },
+          { key: "R2", values: { Status: "new" } },
+        ],
+      });
+      const checks = log
+        .filter((entry) => entry.op === "sheetWrite")
+        .flatMap((entry) => (entry.args as { checks: unknown[] }).checks);
+      expect(checks).toEqual([
+        { range: "A1:B1", expect: ["Key", "Status"], across: true },
+        { range: "A2:A3", expect: ["R1", ""] },
+      ]);
+    }),
+  );
+
+  it.effect("says when the tab shows Google's access-denied page", () =>
+    Effect.gen(function* () {
+      const { page, ops } = fakePage(() => ({
+        url: "https://docs.google.com/spreadsheets/d/abc/edit",
+        title: "Access Denied",
+        editor: false,
+        page: "Sheets You need access Request access You're signed in as ann@example.com",
+      }));
+      const error = yield* Effect.flip(runMenu(page, { command: "Bold" }));
+      expect(error.message).toMatch(/access-denied page for ann@example\.com/);
+      expect(ops()).toEqual(["info"]);
+      const plain = fakePage(() => ({
+        url: "https://docs.google.com/document/d/abc/edit",
+        title: "Loading",
+        editor: false,
+        page: "",
+      }));
+      expect((yield* Effect.flip(nameVersion(plain.page, "x"))).message).toMatch(
+        /not an open Google editor/,
+      );
+    }),
+  );
+
+  it.effect("types nothing when the anchor was found but not selected", () =>
+    Effect.gen(function* () {
+      const { page, log } = docPage((op) =>
+        op === "download"
+          ? { bytes: 1, data: text64("Intro\r\nAnchor line\r\nEnd") }
+          : op === "docFind"
+            ? { count: 1, current: 0 }
+            : undefined,
+      );
+      const error = yield* Effect.flip(
+        editDoc(page, { action: "insert", find: "Anchor", html: "<p>New</p>" }),
+      );
+      expect(error.message).toMatch(/could not be selected/);
+      expect(log.filter((entry) => entry.op === "press")).toEqual([]);
+    }),
+  );
+
+  it.effect("sends no Delete when the last new line was found but not selected", () =>
+    Effect.gen(function* () {
+      const texts = [
+        "Intro\r\nAnchor line\r\nEnd",
+        "Intro\r\nAnchor line\r\nNew\r\n* item\r\n\r\nEnd",
+      ];
+      const { page, log } = docPage((op, args, calls) =>
+        op === "download"
+          ? { bytes: 1, data: text64(texts[Math.min(calls - 1, 1)]!) }
+          : op === "docFind" && args.text === "item"
+            ? { count: 1, current: 0 }
+            : undefined,
+      );
+      yield* editDoc(page, {
+        action: "insert",
+        find: "Anchor",
+        html: "<p>New</p><ul><li>item</li></ul>",
+      });
+      expect(log.filter((entry) => entry.op === "press").map((entry) => entry.args)).toEqual([
+        "ArrowRight",
+        "Enter",
+      ]);
+    }),
+  );
+});
+
 describe("editDoc", () => {
   it.effect(
     "inserts after the anchor with real keys and joins a leftover paragraph at the found end",
@@ -467,7 +632,7 @@ describe("editDoc", () => {
       Effect.gen(function* () {
         const texts = [
           "Intro\r\nAnchor line\r\nEnd",
-          "Intro\r\nAnchor line\r\nNew\r\n* item\r\n\r\nEnd\r\n[a]A comment",
+          "Intro\r\nAnchor line\r\nNew\r\n* item\r\n\r\nEnd[a]\r\n[a]A comment",
           "Intro\r\nAnchor line\r\nNew\r\n* item\r\nEnd",
         ];
         const { page, log } = docPage((op, _args, calls) =>

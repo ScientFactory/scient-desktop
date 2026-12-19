@@ -157,12 +157,17 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
     info: async () => ({
       url: location.href,
       title: document.title,
+      // Whether this is an editor at all, and if not, what Google shows instead.
+      editor: !!document.querySelector(".docs-omnibox-input, #t-name-box, .docs-texteventtarget-iframe, #docs-editor"),
+      page: (document.body ? document.body.innerText : "").replace(/\s+/g, " ").trim().slice(0, 400),
       sheet: document.querySelector("#t-name-box") ? { active: activeTab(), selection: document.querySelector("#t-name-box").value } : undefined,
       docMode: document.querySelector(".docs-texteventtarget-iframe") ? mode() : undefined,
     }),
     download: async ({ path, chunk }) => {
       const response = await fetch(path);
       const type = response.headers.get("content-type") || "";
+      if (response.status === 401 || response.status === 403)
+        fail("Google refused the export (" + response.status + "): the account signed in to this tab has no access to the file, or its owner turned off downloads. Open the file in a profile or account that has access.");
       if (!response.ok || /text\/html/.test(type))
         fail("The export answered " + response.status + " " + type + "; the file may need another account or not allow downloads.");
       const bytes = new Uint8Array(await response.arrayBuffer());
@@ -188,9 +193,18 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
       if (range) await select(sheet, range);
       return menu(name);
     },
-    sheetWrite: async ({ sheet, blocks, clear }) => {
+    sheetWrite: async ({ sheet, blocks, clear, checks }) => {
       grid();
       const started = performance.now();
+      // Right before pasting, the keys and headers this call relies on must still read as planned.
+      for (const check of checks || []) {
+        await select(sheet, check.range);
+        const text = (sheetsCopy().getData("text/plain") || "").split(check.across ? "\t" : "\n").map((part) => part.trim());
+        const wanted = check.expect.map((part) => part.trim());
+        while (text.length < wanted.length) text.push("");
+        if (text.slice(0, wanted.length).join("\u0000") !== wanted.join("\u0000"))
+          fail("Changed before pasting: " + check.range + " reads " + JSON.stringify(text.slice(0, wanted.length)) + ", expected " + JSON.stringify(wanted) + ".");
+      }
       let done = 0;
       for (const block of blocks) {
         if (block.scratch) {

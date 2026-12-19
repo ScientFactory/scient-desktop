@@ -241,16 +241,46 @@ export function anchorTail(lines: ReadonlyArray<string>, anchor: string, occurre
 export const occurrences = (text: string, needle: string) =>
   needle === "" ? 0 : text.split(needle).length - 1;
 
+const markerLabel = (index: number) => {
+  let label = "";
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26))
+    label = String.fromCharCode(97 + ((n - 1) % 26)) + label;
+  return label;
+};
+
 /**
- * Body paragraphs of a plain-text export. The export ends with the comments, each line starting
- * with its `[a]` marker; those lines and the markers in the body are left out.
+ * Body paragraphs of a plain-text export. The export ends with the comments: lines starting with
+ * `[a]`, `[b]`, … in order, each marker also placed after its anchor in the body. Only that
+ * trailing block and those markers are left out, so bracketed text such as `[x]` stays.
  */
 export function textExportLines(text: string): string[] {
   const lines = text.split(/\r?\n/);
-  const comments = lines.findIndex((line) => /^\[[a-z]{1,3}\]/.test(line));
-  return (comments < 0 ? lines : lines.slice(0, comments)).map((line) =>
-    line.replaceAll(/\[[a-z]{1,3}\]/g, "").trimEnd(),
-  );
+  let cut = lines.length;
+  let markers = 0;
+  for (let start = lines.length - 1; start >= 0; start--) {
+    if (!lines[start]!.startsWith("[a]")) continue;
+    const body = lines.slice(0, start).join("\n");
+    let count = 0;
+    let valid = true;
+    for (const line of lines.slice(start)) {
+      const marker = /^\[([a-z]{1,3})\]/.exec(line);
+      if (!marker) continue;
+      if (marker[1] !== markerLabel(count) || !body.includes(`[${marker[1]}]`)) {
+        valid = false;
+        break;
+      }
+      count++;
+    }
+    if (valid) {
+      cut = start;
+      markers = count;
+      break;
+    }
+  }
+  const known = Array.from({ length: markers }, (_, index) => `[${markerLabel(index)}]`);
+  return lines
+    .slice(0, cut)
+    .map((line) => known.reduce((rest, marker) => rest.replaceAll(marker, ""), line).trimEnd());
 }
 
 /** The text of `text` with match `occurrence` (1-based) of `find`, or every match, replaced. */

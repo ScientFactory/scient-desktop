@@ -60,6 +60,9 @@ const READ_BACK_PAUSE_MS = 2_500;
 interface PageInfo {
   readonly url: string;
   readonly title: string;
+  readonly editor?: boolean;
+  /** The start of the page's visible text, to tell what Google shows instead of an editor. */
+  readonly page?: string;
   readonly sheet?: { readonly active: string; readonly selection: string };
   readonly docMode?: string;
 }
@@ -84,6 +87,19 @@ const attempt = <A>(work: () => Promise<A>, what: string) =>
 export const openFile = Effect.fn("GoogleTools.openFile")(function* (page: GooglePage) {
   const info = yield* page.call<PageInfo>("info");
   const url = new URL(info.url);
+  const shown = info.page ?? "";
+  const account = /signed in as\s+(\S+@\S+)/i.exec(shown)?.[1];
+  if (url.hostname === "accounts.google.com")
+    return yield* failure(
+      "This tab shows Google's sign-in page, not the file. Sign in (or ask the person to) in this profile, or open the file in a profile that is signed in.",
+    );
+  if (
+    /access denied|access required/i.test(info.title) ||
+    /you need access|request access|you need permission/i.test(shown.slice(0, 200))
+  )
+    return yield* failure(
+      `This tab shows Google's access-denied page${account ? ` for ${account}` : ""}, not the file. Open it in a profile or account that has access (scient_account_find_profile can find one).`,
+    );
   const match =
     /^(.*?\/(spreadsheets|document|presentation)(?:\/u\/\d+)?\/d\/([A-Za-z0-9_-]+))/.exec(
       url.pathname,
@@ -91,6 +107,10 @@ export const openFile = Effect.fn("GoogleTools.openFile")(function* (page: Googl
   if (url.hostname !== "docs.google.com" || !match)
     return yield* failure(
       `The tab shows ${info.url}, not a Google Docs, Sheets or Slides file. Open the file with preview_open first.`,
+    );
+  if (info.editor === false)
+    return yield* failure(
+      `This tab shows "${info.title}", not an open Google editor${shown ? `: ${shown.slice(0, 120)}` : ""}. Open the file with preview_open and wait for it to load.`,
     );
   const docTab = url.searchParams.get("tab");
   return {
@@ -328,11 +348,21 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
     });
     state.shownColumns = [];
   });
+  // Each cleanup step runs even if another fails; what it couldn't do is reported, never hidden.
+  const notRestored: string[] = [];
+  const attemptStep = (what: string, step: Effect.Effect<unknown, GoogleToolError>) =>
+    step.pipe(
+      Effect.catchCause((cause) =>
+        Effect.sync(() => {
+          notRestored.push(`${what}: ${Cause.prettyErrors(cause)[0]?.message ?? "failed"}`);
+        }),
+      ),
+    );
   const cleanup = Effect.all(
     [
-      clearScratch.pipe(Effect.ignore),
-      timed("filterCreate", restoreFilter).pipe(Effect.ignore),
-      timed("hideColumns", rehide).pipe(Effect.ignore),
+      attemptStep("Clearing the scratch area", clearScratch),
+      attemptStep("Restoring the filter", timed("filterCreate", restoreFilter)),
+      attemptStep("Hiding the columns again", timed("hideColumns", rehide)),
       file.sheet
         ? page
             .call("sheetRestoreView", { sheet: file.sheet.active, selection: file.sheet.selection })
@@ -343,7 +373,8 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
   );
 
   // Columns a person hid stay reachable only while shown.
-  const touched = new Set(writes.columns);
+  // The key column too: each call reads it just before pasting.
+  const touched = new Set([...writes.columns, plan.keyColumn]);
   if (resetFilter) for (let col = filter!.left; col <= filter!.right; col++) touched.add(col);
   const hiddenTouched = [...touched]
     .filter((col) => sheet.hiddenColumns.has(col))
@@ -404,7 +435,7 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
           "Nothing was written: the sheet changed while the write was being prepared (rows moved, or the tab or a header changed). Read it again and retry.",
         );
     }
-    for (const [index, blocks] of writes.calls.entries()) {
+    for (const [index, { blocks, checks }] of writes.calls.entries()) {
       if (blocks.some((block) => block.scratch !== undefined)) state.scratchUsed = true;
       yield* timed(
         "paste",
@@ -413,6 +444,7 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
           {
             sheet: sheetName,
             blocks,
+            checks,
             ...(index === writes.calls.length - 1 && writes.scratch
               ? { clear: rangeRef(writes.scratch) }
               : {}),
@@ -480,7 +512,18 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
       failedWith === undefined &&
       mismatches.length === 0 &&
       problems.length === 0 &&
-      !structure.some((line) => line.startsWith(`Tab ${sheetName} `)),
+      notRestored.length === 0 &&
+      unrestored.length === 0 &&
+      !structure.some(
+        (line) => line.startsWith(`${sheetName}: `) || line === `Tab ${sheetName} is gone.`,
+      ),
+    ...(notRestored.length > 0
+      ? {
+          notRestored,
+          restoreNote:
+            "The write could not put these back as they were. Fix them by hand or tell the person.",
+        }
+      : {}),
     ...(failedWith ? { error: failedWith } : {}),
     ...(problems.length > 0 && !nothingWritten ? { problems } : {}),
     ...(mismatches.length > 0 && !nothingWritten
@@ -624,10 +667,14 @@ export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
     const inserted = htmlTextLines(html);
     yield* inMode(
       Effect.gen(function* () {
-        const found = yield* page.call<{ count: number }>("docFind", { text: anchor.tail });
-        if (found.count !== 1)
+        const found = yield* page.call<{ count: number; current: number }>("docFind", {
+          text: anchor.tail,
+        });
+        if (found.count !== 1 || found.current !== 1)
           return yield* failure(
-            `The end of the anchor paragraph matched ${found.count} times in the editor.`,
+            found.count === 1
+              ? "The end of the anchor paragraph was found but could not be selected; nothing was typed."
+              : `The end of the anchor paragraph matched ${found.count} times in the editor.`,
           );
         // Real keys: the editor ignores script-made navigation keys.
         yield* page.press("ArrowRight");
@@ -647,9 +694,9 @@ export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
       const last = contentLines([check.added.at(-1)!]).at(-1);
       const unique = last !== undefined && occurrences(contentLines(after).join("\n"), last) === 1;
       const found = unique
-        ? yield* page.call<{ count: number }>("docFind", { text: last })
+        ? yield* page.call<{ count: number; current: number }>("docFind", { text: last })
         : undefined;
-      if (found?.count === 1) {
+      if (found?.count === 1 && found.current === 1) {
         yield* page.press("ArrowRight");
         yield* page.press("Delete");
         const length = after.length;
