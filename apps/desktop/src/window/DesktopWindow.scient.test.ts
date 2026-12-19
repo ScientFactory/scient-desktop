@@ -43,6 +43,7 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_SHORTCUT_CHANNEL } from "../ipc/channels.ts";
 import { previewOwners } from "../scient/multiWindow/previewHostWindows.ts";
@@ -161,11 +162,16 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
   };
 }
 
-const layerDesktopEnvironment = (quietPlatform?: NodeJS.Platform) =>
+// The text a startup splash data URL shows.
+function splashLabel(url: string): string | undefined {
+  return /<div class="label">(.*?)<\/div>/.exec(decodeURIComponent(url))?.[1];
+}
+
+const layerDesktopEnvironment = (quietPlatform?: NodeJS.Platform, platform?: NodeJS.Platform) =>
   DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/dist-electron",
     homeDirectory: "/Users/alice",
-    platform: quietPlatform ?? "darwin",
+    platform: quietPlatform ?? platform ?? "darwin",
     processArch: "arm64",
     appVersion: "1.2.3",
     appPath: "/repo",
@@ -188,6 +194,8 @@ const layerDesktopEnvironment = (quietPlatform?: NodeJS.Platform) =>
 const makeHarness = Effect.fnUntraced(function* (
   settings: DesktopAppSettings.DesktopSettings = DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
   quietPlatform?: NodeJS.Platform,
+  // A launch that isn't quiet, on this platform, with WSL available or not (as main.ts provides).
+  host: { readonly platform?: NodeJS.Platform; readonly wslAvailable?: boolean } = {},
 ) {
   const session = makeFakeSession();
   const fakes = [
@@ -237,7 +245,8 @@ const makeHarness = Effect.fnUntraced(function* (
           recordMetrics: () => Effect.void,
           shutdown: Effect.void,
         }),
-        layerDesktopEnvironment(quietPlatform),
+        layerDesktopEnvironment(quietPlatform, host.platform),
+        DesktopWslEnvironment.layerTest({ isAvailable: host.wslAvailable ?? false }),
         settingsLayer,
         Layer.mock(DesktopClientSettings.DesktopClientSettings)({ get: Effect.succeedNone }),
         DesktopState.layer,
@@ -341,6 +350,52 @@ describe("candidate startup", () => {
         assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
         yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
         assert.equal((yield* Ref.get(harness.createdOptions)).length, 2);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("says Starting Scient, not WSL, for a Dock click before the backend is ready", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, "darwin");
+      const [splash] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.activate;
+        assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
+        yield* TestClock.adjust(1);
+        const labels = splash.loadURL.mock.calls.map(([url]) => splashLabel(url));
+        assert.deepEqual(labels, ["Starting Scient…"]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("stops naming WSL once the primary falls back to Windows", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(
+        {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          wslBackendEnabled: true,
+          wslOnly: true,
+        },
+        undefined,
+        { platform: "win32", wslAvailable: true },
+      );
+      const [splash] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.showConnectingSplash;
+        yield* TestClock.adjust(1);
+        assert.deepEqual(
+          splash.loadURL.mock.calls.map(([url]) => splashLabel(url)),
+          ["Connecting to WSL…"],
+        );
+        // What the backend pool applies when the WSL preflight fails before the backend is ready.
+        yield* (yield* DesktopAppSettings.DesktopAppSettings).applyWslWindowsFallbackInMemory;
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(
+          splash.loadURL.mock.calls.map(([url]) => splashLabel(url)),
+          ["Connecting to WSL…", "Starting Scient…"],
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   );

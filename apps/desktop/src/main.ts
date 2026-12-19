@@ -246,6 +246,10 @@ const layerDesktopWindow = DesktopWindow.layer.pipe(
   Layer.provideMerge(DesktopInstallTiming.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   Layer.provideMerge(DesktopBackgroundFacts.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — the startup splash reads WSL availability; the backend pool shares this
+  // memoized layer, so availability is probed once.
+  Layer.provideMerge(DesktopWslEnvironment.layer),
+  // SCIENT-FORK:END
   Layer.provideMerge(layerDesktopShellEnvironment),
   Layer.provideMerge(layerDesktopServerExposure),
   Layer.provideMerge(layerDesktopPreview),

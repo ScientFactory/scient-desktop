@@ -64,6 +64,10 @@ import {
   markAwaitingFirstReveal,
 } from "../scient/backgroundRunning/firstReveal.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — the startup splash names WSL only while the primary backend uses it.
+import { startupSplashLabel } from "../scient/startupSplash/startupSplashLabel.ts";
+import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — near-full default size and one-time size updates for older profiles.
 import { applyOneTimeMainWindowSizing, nearFullMainWindowSize } from "./scientMainWindowSizing.ts";
 export { resolveOneTimeMainWindowSizeIncrease } from "./scientMainWindowSizing.ts";
@@ -351,14 +355,19 @@ export function resolveInitialMainWindowBounds(
 function buildConnectingSplashDataUrl(
   shouldUseDarkColors: boolean,
   progress: DatabaseMigrationProgress | null,
+  // SCIENT-FORK:START — Scient's label for a primary backend that isn't WSL; null keeps T3's.
+  startingLabel: string | null,
+  // SCIENT-FORK:END
 ): string {
   const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
   const label = shouldUseDarkColors ? "#9ca3af" : "#6b7280";
   const accent = shouldUseDarkColors ? "#f8fafc" : "#1f2937";
   const track = shouldUseDarkColors ? "rgba(248,250,252,0.18)" : "rgba(31,41,55,0.18)";
+  // SCIENT-FORK:START — name WSL only while the primary backend uses it.
   const message = progress
     ? `Finishing update · step ${progress.current} of ${progress.total}<br><span${progress.long ? "" : ' style="visibility:hidden"'}>This step can take a while.</span>`
-    : "Connecting to WSL…";
+    : (startingLabel ?? "Connecting to WSL…");
+  // SCIENT-FORK:END
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.spinner{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%;animation:spin .8s linear infinite}.label{font-size:13px;text-align:center;line-height:1.5}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div class="spinner"></div><div class="label">${message}</div></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
@@ -496,6 +505,9 @@ export const make = Effect.gen(function* () {
   const backgroundFacts = yield* Effect.serviceOption(
     DesktopBackgroundFacts.DesktopBackgroundFacts,
   );
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — the startup splash names WSL only while the primary backend uses it.
+  const wslEnvironment = yield* Effect.serviceOption(DesktopWslEnvironment.DesktopWslEnvironment);
   // SCIENT-FORK:END
   const backendReadyRef = yield* Ref.make(false);
   // SCIENT-FORK: only the first automatic window may open quietly. A Dock click
@@ -1590,7 +1602,13 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (splash.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
         const progress = yield* Ref.get(desktopState.databaseMigrationProgress);
-        const url = buildConnectingSplashDataUrl(shouldUseDarkColors, progress);
+        // SCIENT-FORK:START — label the splash for the primary backend as configured now.
+        const url = buildConnectingSplashDataUrl(
+          shouldUseDarkColors,
+          progress,
+          yield* startupSplashLabel(desktopSettings, wslEnvironment),
+        );
+        // SCIENT-FORK:END
         if (url === renderedUrl) return;
         const loaded = yield* Effect.promise(() =>
           splash.loadURL(url).then(
