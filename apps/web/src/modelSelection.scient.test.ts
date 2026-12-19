@@ -1,5 +1,6 @@
 import {
   DROID_DEFAULT_MODEL,
+  OMP_DEFAULT_TEXT_GENERATION_MODEL,
   PI_DEFAULT_TEXT_GENERATION_MODEL,
   SCIENT_DEFAULT_TEXT_GENERATION_MODEL,
   ProviderDriverKind,
@@ -160,26 +161,42 @@ describe("saved choices under curated defaults", () => {
   });
 
   // The server's automatic text generation expects these same picks (TextGeneration.scient.test.ts).
+  const astra62 = "openai-codex/gpt-6.2-astra";
+  const astra63 = "openai-codex/gpt-6.3-astra";
+  const luna = "openai-codex/gpt-6-luna";
   it.each([
+    { driver: "scient", slugs: [astra62, "xai-oauth/grok-4.7", astra63], expected: astra63 },
     {
-      slugs: ["openai-codex/gpt-6.2-astra", "xai-oauth/grok-4.7", "openai-codex/gpt-6.3-astra"],
-      hidden: [],
-      expected: "openai-codex/gpt-6.3-astra",
+      driver: "scient",
+      slugs: [astra62, astra63, luna],
+      record: { hiddenModels: [astra63], modelOrder: [], shownModels: [] },
+      expected: luna,
     },
     {
-      slugs: [
-        "openai-codex/gpt-6.2-astra",
-        "openai-codex/gpt-6.3-astra",
-        "openai-codex/gpt-6-luna",
-      ],
-      hidden: ["openai-codex/gpt-6.3-astra"],
-      expected: "openai-codex/gpt-6-luna",
+      driver: "scient",
+      slugs: [astra62, astra63, luna],
+      record: { hiddenModels: [astra63], modelOrder: [], shownModels: [astra62] },
+      expected: astra62,
     },
-  ])("picks $expected as the automatic text-generation model", ({ slugs, hidden, expected }) => {
+    {
+      driver: "scient",
+      slugs: [astra62, astra63, luna],
+      record: { hiddenModels: [astra63], modelOrder: [], shownModels: [] },
+      favorites: [astra62],
+      expected: astra62,
+    },
+    {
+      driver: "scient",
+      slugs: [astra63, luna],
+      record: { hiddenModels: [], modelOrder: [luna, astra63], shownModels: [] },
+      expected: astra63,
+    },
+    { driver: "omp", slugs: ["local/keyless", "openai/unknown-price"], expected: "local/keyless" },
+  ])("picks $expected as the automatic $driver text-generation model", (testCase) => {
     const base = provider({
-      provider: ProviderDriverKind.make("scient"),
-      instanceId: "scient",
-      models: slugs,
+      provider: ProviderDriverKind.make(testCase.driver),
+      instanceId: testCase.driver,
+      models: testCase.slugs,
     });
     const published: ServerProvider = {
       ...base,
@@ -195,13 +212,16 @@ describe("saved choices under curated defaults", () => {
       ...DEFAULT_UNIFIED_SETTINGS,
       textGenerationModelSelection: createModelSelection(
         base.instanceId,
-        SCIENT_DEFAULT_TEXT_GENERATION_MODEL,
+        testCase.driver === "omp"
+          ? OMP_DEFAULT_TEXT_GENERATION_MODEL
+          : SCIENT_DEFAULT_TEXT_GENERATION_MODEL,
       ),
-      providerModelPreferences: {
-        [base.instanceId]: { hiddenModels: hidden, modelOrder: [], shownModels: [] },
-      },
+      ...(testCase.record
+        ? { providerModelPreferences: { [base.instanceId]: testCase.record } }
+        : {}),
+      favorites: (testCase.favorites ?? []).map((model) => ({ provider: base.instanceId, model })),
     };
-    expect(resolveAppModelSelectionState(settings, [published]).model).toBe(expected);
+    expect(resolveAppModelSelectionState(settings, [published]).model).toBe(testCase.expected);
   });
 
   it("keeps a picked model hidden only by a curated default, not one the person hid", () => {

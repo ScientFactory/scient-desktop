@@ -32,12 +32,11 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { applyAutomaticModelDefaults, markDefaultHiddenModels } from "@t3tools/shared/model";
+import { publishProviderSnapshot } from "./publishProviderSnapshot.ts"; // SCIENT-FORK
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
-import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
@@ -891,26 +890,9 @@ export const layer = Layer.effect(
       ),
     );
     const initialManifest = yield* manifestService.current;
-    const classifyCompatibility = (
-      provider: ServerProvider,
-      manifest: ModelManifest.ModelManifestData,
-    ) =>
-      applyProviderCompatibility(
-        {
-          ...provider,
-          models: applyAutomaticModelDefaults(
-            provider.driver,
-            // SCIENT-FORK: every published model carries Scient's curated picker default.
-            markDefaultHiddenModels(
-              provider.driver,
-              provider.models,
-              ModelManifest.featuredModels(manifest),
-            ),
-          ),
-        },
-        manifest.compatibility,
-        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-      );
+    // SCIENT-FORK: every published model carries Scient's curated picker default; automatic text
+    // generation publishes the same way.
+    const classifyCompatibility = publishProviderSnapshot;
     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
       bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
     );

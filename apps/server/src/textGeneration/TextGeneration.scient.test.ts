@@ -11,12 +11,7 @@ import {
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
-import {
-  applyAutomaticModelDefaults,
-  createModelSelection,
-  markDefaultHiddenModels,
-} from "@t3tools/shared/model";
-import * as ModelManifest from "../provider/ModelManifest.ts";
+import { createModelSelection } from "@t3tools/shared/model";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -46,7 +41,7 @@ const makeStubInstance = (
   instanceId: ProviderInstanceId,
   textGeneration: TextGeneration.TextGeneration["Service"],
   options?: {
-    driver: "scient";
+    driver: "scient" | "omp";
     snapshot: Effect.Effect<ServerProvider>;
     enabled?: boolean;
   },
@@ -116,7 +111,7 @@ const makeGeneration = (
 
 const nativeSnapshot = (
   instanceId: ProviderInstanceId,
-  driver: "scient",
+  driver: "scient" | "omp",
   overrides: Partial<ServerProvider> = {},
 ): ServerProvider => ({
   instanceId,
@@ -348,54 +343,63 @@ describe("TextGeneration.make", () => {
       ];
     }),
   )("$caseTitle", ({ run }) => run());
+  // The web resolver picks the same models for the same cases (modelSelection.scient.test.ts).
+  const astra62 = "openai-codex/gpt-6.2-astra";
+  const astra63 = "openai-codex/gpt-6.3-astra";
+  const luna = "openai-codex/gpt-6-luna";
   it.effect.each([
     {
       caseTitle: "the curated list and the picker's account order",
-      slugs: ["openai-codex/gpt-6.2-astra", "xai-oauth/grok-4.7", "openai-codex/gpt-6.3-astra"],
-      settings: {},
-      expected: "openai-codex/gpt-6.3-astra",
+      driver: "scient",
+      slugs: [astra62, "xai-oauth/grok-4.7", astra63],
+      expected: astra63,
     },
     {
       caseTitle: "the person's own hides",
-      slugs: [
-        "openai-codex/gpt-6.2-astra",
-        "openai-codex/gpt-6.3-astra",
-        "openai-codex/gpt-6-luna",
-      ],
-      settings: {
-        providerModelPreferences: {
-          [ProviderInstanceId.make("scient")]: {
-            hiddenModels: ["openai-codex/gpt-6.3-astra"],
-            modelOrder: [],
-            shownModels: [],
-          },
-        },
-      },
-      expected: "openai-codex/gpt-6-luna",
+      driver: "scient",
+      slugs: [astra62, astra63, luna],
+      record: { hiddenModels: [astra63], modelOrder: [], shownModels: [] },
+      expected: luna,
     },
-  ])("dispatches the automatic model Settings shows, under $caseTitle", (testCase) =>
+    {
+      caseTitle: "a model the person turned back on",
+      driver: "scient",
+      slugs: [astra62, astra63, luna],
+      record: { hiddenModels: [astra63], modelOrder: [], shownModels: [astra62] },
+      expected: astra62,
+    },
+    {
+      caseTitle: "a starred model",
+      driver: "scient",
+      slugs: [astra62, astra63, luna],
+      record: { hiddenModels: [astra63], modelOrder: [], shownModels: [] },
+      favorites: [astra62],
+      expected: astra62,
+    },
+    {
+      caseTitle: "the published default over a saved order",
+      driver: "scient",
+      slugs: [astra63, luna],
+      record: { hiddenModels: [], modelOrder: [luna, astra63], shownModels: [] },
+      expected: astra63,
+    },
+    {
+      caseTitle: "Oh My Pi's catalog default over account order",
+      driver: "omp",
+      slugs: ["local/keyless", "openai/unknown-price"],
+      expected: "local/keyless",
+    },
+  ] as const)("dispatches the automatic model Settings shows, under $caseTitle", (testCase) =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("scient");
-      const models = testCase.slugs.map((slug) => ({
-        slug,
-        name: slug,
-        isCustom: false,
-        capabilities: null,
-      }));
-      const snapshot = nativeSnapshot(instanceId, "scient", { models });
-      // With no saved choices, the registry's published default is what Settings shows.
-      if (Object.keys(testCase.settings).length === 0) {
-        expect(
-          applyAutomaticModelDefaults(
-            snapshot.driver,
-            markDefaultHiddenModels(
-              snapshot.driver,
-              models,
-              ModelManifest.featuredModels(ModelManifest.BUNDLED_MODEL_MANIFEST),
-            ),
-          ).find((model) => model.isDefault)?.slug,
-        ).toBe(testCase.expected);
-      }
+      const instanceId = ProviderInstanceId.make(testCase.driver);
+      const snapshot = nativeSnapshot(instanceId, testCase.driver, {
+        models: testCase.slugs.map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+      });
       let received: ModelSelection | undefined;
       const instance = makeStubInstance(
         instanceId,
@@ -406,12 +410,22 @@ describe("TextGeneration.make", () => {
               return { branch: "generated" };
             }),
         }),
-        { driver: "scient", snapshot: Effect.succeed(snapshot) },
+        { driver: testCase.driver, snapshot: Effect.succeed(snapshot) },
       );
-      yield* (yield* makeGeneration([instance], testCase.settings)).generateBranchName({
+      const settings = {
+        ...("record" in testCase
+          ? { providerModelPreferences: { [instanceId]: testCase.record } }
+          : {}),
+        ...("favorites" in testCase
+          ? {
+              favorites: testCase.favorites.map((model) => ({ provider: instanceId, model })),
+            }
+          : {}),
+      };
+      yield* (yield* makeGeneration([instance], settings)).generateBranchName({
         cwd: process.cwd(),
         message: "Feature",
-        modelSelection: createModelSelection(instanceId, "scient-default"),
+        modelSelection: createModelSelection(instanceId, `${testCase.driver}-default`),
       });
       expect(received?.model).toBe(testCase.expected);
     }),
