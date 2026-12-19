@@ -412,12 +412,18 @@ type ModelPreferences =
   | undefined;
 
 /** The models the picker shows, in the user's chosen order. */
-function visibleModels(provider: ServerProvider, preferences: ModelPreferences) {
+function visibleModels(
+  provider: ServerProvider,
+  preferences: ModelPreferences,
+  favoriteSlugs: ReadonlyArray<string>, // SCIENT-FORK
+) {
   const order = preferences?.modelOrder ?? [];
   const rank = new Map(order.map((slug, index) => [slug, index]));
   const rankOf = (model: ServerProviderModel) => rank.get(model.slug) ?? order.length;
-  // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on.
-  const hidden = new Set(resolveHiddenModels(provider.driver, provider.models, preferences));
+  // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on or starred.
+  const hidden = new Set(
+    resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
+  );
   return provider.models
     .filter((model) => model.isCustom || !hidden.has(model.slug))
     .toSorted((a, b) => rankOf(a) - rankOf(b));
@@ -430,10 +436,11 @@ function visibleModels(provider: ServerProvider, preferences: ModelPreferences) 
 function listCapabilityModels(input: {
   readonly provider: ServerProvider;
   readonly preferences: ModelPreferences;
+  readonly favoriteSlugs: ReadonlyArray<string>; // SCIENT-FORK
   readonly isPinned: (model: ServerProviderModel) => boolean;
   readonly searchTerms: ReadonlyArray<string>;
 }) {
-  const visible = visibleModels(input.provider, input.preferences);
+  const visible = visibleModels(input.provider, input.preferences, input.favoriteSlugs);
   const { instanceId, driver, displayName } = input.provider;
   const providerText = `${instanceId} ${driver} ${displayName ?? ""}`
     .normalize("NFD")
@@ -2155,6 +2162,7 @@ const make = Effect.gen(function* () {
     const models = visibleModels(
       provider,
       settings.providerModelPreferences?.[provider.instanceId],
+      [...starred],
     );
     return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
       ?.slug;
@@ -3523,6 +3531,11 @@ const make = Effect.gen(function* () {
           const { listed, omitted } = listCapabilityModels({
             provider,
             preferences: settings.providerModelPreferences?.[provider.instanceId],
+            favoriteSlugs: (settings.favorites ?? []).flatMap((favorite) =>
+              favorite.provider === provider.instanceId
+                ? [resolveModelFavoriteSlug([provider], favorite)]
+                : [],
+            ),
             searchTerms,
             isPinned: (model) =>
               model.isCustom ||

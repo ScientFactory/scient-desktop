@@ -1111,25 +1111,31 @@ separate provider-specific curation policy.
 
 ### Curated picker defaults
 
-`agentFeaturedModels` lists, per Scient Agent account (`openai-codex`, `anthropic`, …), the model
-IDs the picker shows by default; a nested list names alternatives, of which the first the account
-offers is shown, so a successor can replace its predecessor before every agent has it. A fetched
-or cached manifest without the section keeps the bundled one. `ProviderRegistry` marks every model
-of a curated driver with `hiddenByDefault` (`markDefaultHiddenModels` in
-`packages/shared/src/scientModelVisibility.ts`): agent accounts without a list, and an account whose
-list matches none of its models, hide nothing. The standalone Antigravity and Muse drivers keep
-fixed hidden lists in that file. Other drivers carry no flag; clients that see none on a curated
-driver (an older server) apply the bundled lists.
+`agentFeaturedModels` lists, per Scient Agent account (`openai-codex`, `anthropic`, …), and
+`driverFeaturedModels`, per standalone driver (`antigravity`, matched by family without agy 1.3's
+`-low|-medium|-high`), the model IDs the picker shows by default. A nested list names alternatives,
+of which the first offered and available is shown, so a successor can replace its predecessor
+before every agent has it. A fetched or cached manifest without a section keeps the bundled one.
+`ProviderRegistry` marks every model of a curated driver with `hiddenByDefault`
+(`markDefaultHiddenModels` in `packages/shared/src/scientModelVisibility.ts`): groups without a
+list, and a group whose list matches none of its available models, hide nothing. Muse keeps a
+fixed hidden list. Other drivers carry no flag; clients that see none on a curated driver (an older
+server) apply the bundled lists. Scient Agent drops `antigravity-cli` models before publishing, so
+that account's list applies only to Pi and Oh My Pi.
 
 Records of curated drivers store only the person's changes: `hiddenModels` turned off and
-`shownModels` turned on. `resolveHiddenModels` combines them with the defaults for every client
-and for orchestration's model list. A curated record without `shownModels` predates this and lists
-every hidden model; the server converts it once on load or import (`migrateLegacyModelPreferences`),
-dropping entries that may have been defaults, including the October 2026 allowlist era, and keeping
-favorites on. Agent records can't show which visible defaults the person turned on (frozen lists
-also show later and reordered models), so those take the new defaults; the standalone drivers,
-whose defaults did not change, keep every default the record does not hide. Other drivers keep
-T3's record shape.
+`shownModels` turned on. `resolveHiddenModels` combines them with the defaults, and never hides a
+favorite by default, for every client and for orchestration's model list. A saved default or draft
+selection hidden only by a default stays selectable (`preserveCuratedSelection`). The web client
+still sends `initialPreferences` so a server older than this seeds an absent record with the
+complete list; newer servers ignore it. A curated record without `shownModels` predates this and
+lists every hidden model; the server converts it once on load or import
+(`migrateLegacyModelPreferences`), dropping entries that may have been defaults: the November 2026
+lists and, for agent accounts, the models the October 2026 allowlist hid in the 2026-11-16 catalog.
+A complete list can't show which visible default the person turned on, so where defaults changed
+(agent, Antigravity) the new ones apply; Muse keeps every default the record does not hide. Other
+drivers keep T3's record shape. An older server or client strips `shownModels`, so downgrading loses
+turned-on models, and an older client reading a newer server shows the explicit hides only.
 
 ## Attachment access
 

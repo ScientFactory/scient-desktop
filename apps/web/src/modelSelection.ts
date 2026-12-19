@@ -136,9 +136,29 @@ function readInstanceModelPreferences(
     driver,
     models,
     preferences?.hiddenModels ? preferences : undefined,
+    (settings.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === instanceId ? [favorite.model] : [],
+    ),
   );
   // SCIENT-FORK:END
 }
+
+// SCIENT-FORK:START
+/**
+ * A saved or selected model hidden only by Scient's curated default stays selectable, so a
+ * curation change never replaces an explicit choice; one the person hid does not.
+ */
+function curatedOnlyHiddenSelection(
+  settings: UnifiedSettings,
+  instanceId: ProviderInstanceId,
+  selectedModel: string | null | undefined,
+): string | null {
+  if (!selectedModel) return null;
+  const preferences = settings.providerModelPreferences?.[instanceId];
+  // A record without `shownModels` lists every hidden model as the person's choice.
+  return preferences?.hiddenModels.includes(selectedModel) ? null : selectedModel;
+}
+// SCIENT-FORK:END
 
 function applyInstanceModelPreferences(
   options: ReadonlyArray<AppModelOption>,
@@ -236,7 +256,11 @@ export function getAppModelOptionsForInstance(
   entry: ProviderInstanceEntry,
   selectedModel?: string | null,
   // A started thread keeps a model the user hid after picking it; hiding only affects new choices.
-  listOptions?: { readonly keepHiddenSelection?: boolean },
+  listOptions?: {
+    readonly keepHiddenSelection?: boolean;
+    // SCIENT-FORK: a saved choice keeps a model hidden only by Scient's curated default.
+    readonly keepCuratedSelection?: boolean;
+  },
 ): AppModelOption[] {
   const options: AppModelOption[] = entry.models
     .filter((model) => !model.isCustom && !model.unavailableReason)
@@ -276,7 +300,11 @@ export function getAppModelOptionsForInstance(
     applyInstanceModelPreferences(
       options,
       preferences,
-      listOptions?.keepHiddenSelection ? selectedModel : null,
+      listOptions?.keepHiddenSelection
+        ? selectedModel
+        : listOptions?.keepCuratedSelection // SCIENT-FORK
+          ? curatedOnlyHiddenSelection(settings, entry.instanceId, selectedModel)
+          : null,
     ),
     entry.models,
     entry.driverKind,
@@ -315,6 +343,8 @@ export function resolveAppModelSelectionForInstance(
   resolutionOptions?: {
     readonly preserveUnavailableSelection?: boolean;
     readonly preserveHiddenSelection?: boolean;
+    // SCIENT-FORK: keep a saved choice that Scient's curated default alone hides.
+    readonly preserveCuratedSelection?: boolean;
   },
 ): string | null {
   const entry = deriveProviderInstanceEntries(providers).find(
@@ -324,10 +354,15 @@ export function resolveAppModelSelectionForInstance(
   const options = getAppModelOptionsForInstance(
     settings,
     entry,
-    resolutionOptions?.preserveUnavailableSelection || resolutionOptions?.preserveHiddenSelection
+    resolutionOptions?.preserveUnavailableSelection ||
+      resolutionOptions?.preserveHiddenSelection ||
+      resolutionOptions?.preserveCuratedSelection // SCIENT-FORK
       ? selectedModel
       : null,
-    { keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true },
+    {
+      keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true,
+      keepCuratedSelection: resolutionOptions?.preserveCuratedSelection === true, // SCIENT-FORK
+    },
   );
   const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
   if (resolvedSelection) {
@@ -373,7 +408,7 @@ export function resolveEffectiveDefaultModelSelection(
     settings,
     providers,
     selection.model,
-    { preserveUnavailableSelection: true },
+    { preserveUnavailableSelection: true, preserveCuratedSelection: true }, // SCIENT-FORK
   );
   return model === null || model === selection.model ? selection : { ...selection, model };
 }

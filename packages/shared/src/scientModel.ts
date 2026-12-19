@@ -71,8 +71,9 @@ export function resolveProviderModelPreferences<
     readonly hiddenByDefault?: boolean | undefined;
   }>,
   preferences: P | undefined,
+  favoriteSlugs?: ReadonlyArray<string>,
 ) {
-  const hiddenModels = resolveHiddenModels(driver, models, preferences);
+  const hiddenModels = resolveHiddenModels(driver, models, preferences, favoriteSlugs);
   const sortByAccount = isAgentModelDriver(driver) && !preferences?.modelOrder.length;
   if (preferences !== undefined && !sortByAccount && hiddenModels === preferences.hiddenModels) {
     return preferences;

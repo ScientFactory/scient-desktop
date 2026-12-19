@@ -185,17 +185,18 @@ usable model. Scient keeps those states separate and reports the provider's actu
 
 ## Model visibility and subscription defaults
 
-For each subscription Scient Agent connects, the model picker starts with a short list of
-current models. Every other model of that subscription starts hidden, including models the
-provider adds later, until Scient adds them to the list. Scient updates these lists without an
-app release. Hidden models stay in **Settings > Providers > Models**, where you can turn any of
-them on. Other Scient Agent accounts, API keys and custom models show all their models.
+For each subscription Scient Agent connects, and for the standalone Antigravity provider, the
+model picker starts with a short list of current models. Every other model starts hidden,
+including models the provider adds later, until Scient adds them to the list. Scient updates
+these lists without an app release. Hidden models stay in **Settings > Providers > Models**,
+where you can turn any of them on, and a model you star always shows. Other Scient Agent
+accounts, API keys and custom models show all their models.
 
 | Subscription    | Shown by default                                                   | Preferred implicit default |
 | --------------- | ------------------------------------------------------------------ | -------------------------- |
 | ChatGPT (Codex) | GPT-6.3 Astra, GPT-6.1 Sol, GPT-6.2 Sol, GPT-6 Luna, GPT-6.1 Terra | GPT-6.1 Sol                |
 | Claude          | Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5                         | Opus 5.5                   |
-| Antigravity CLI | Claude Opus 5.5, Gemini Helium, Gemini 4 Neon                      | Gemini Helium              |
+| Antigravity     | Claude Opus 5.5, Gemini Helium, Gemini 4 Neon                      | Gemini Helium              |
 | Google AI Ultra | Gemini Helium, Gemini 4 Neon                                       | The plan's default         |
 | Grok            | Grok 4.7                                                           | The plan's default         |
 | Muse Code       | Ember 1.0, Ember 1.1, Wonder 1.0, Wonder Full 1.0                  | Wonder Full 1.0            |
@@ -205,17 +206,16 @@ the picker shows the newest Astra it has, and Gemini 4 Hydrogen in Helium's plac
 
 Scient saves only the models you turn on or off yourself, so later changes to these lists
 still reach you while your own choices stay. Settings saved before December 2026 listed every
-hidden model; Scient converts them once. It keeps the models you hid yourself and keeps your
-favorites shown. Older settings can't show whether you turned on any other model, so those
-follow the new lists; turn one on again in **Settings > Providers > Models**. Existing
-conversations, explicit model choices and your global default don't change.
+hidden model; Scient converts them once and keeps the models you hid yourself. Older settings
+can't show whether you turned on any other model, so those follow the new lists; star the model
+or turn it on again in **Settings > Providers > Models**. Existing conversations, your saved
+default model and a model chosen in a draft stay as they are, even when the new list hides them.
 
 These are preferences, not a promise of account access. An implicit selection uses a model
-the picker shows, preferring the one in the table, only when the provider offers it.
-Standalone Antigravity also prefers Gemini Helium when offered. Standalone Antigravity and
-Muse Code keep their own hidden lists: Antigravity hides Gemini 3.8 Flash, Claude Sonnet 5.5,
-GPT-OSS 120B Medium and Gemini 4 Carbon; Muse hides Spark, contributor variants and AssetGen
-models. For quota fallback and explicit recovery, see
+the picker shows, preferring the one in the table, only when the provider offers it. Scient
+Agent doesn't offer Antigravity sign-ins; use the standalone Antigravity provider. The
+standalone Muse Code provider keeps its own hidden list: Spark, contributor variants and
+AssetGen models. For quota fallback and explicit recovery, see
 [Usage and limits](./usage.md#subscription-quota-fallback).
 
 ## Disabled, remote, and unsupported providers

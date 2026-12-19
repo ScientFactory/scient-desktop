@@ -1418,7 +1418,8 @@ export function deriveEffectiveComposerModelState(input: {
         input.settings,
         input.providers,
         activeSelection.model,
-        { preserveUnavailableSelection: true },
+        // SCIENT-FORK: a saved draft choice survives a curated-default change.
+        { preserveUnavailableSelection: true, preserveCuratedSelection: true },
       ) ??
       (["antigravity", "pi", "omp"].includes(input.selectedProvider) ? "" : null) ??
       resolveAppModelSelection(

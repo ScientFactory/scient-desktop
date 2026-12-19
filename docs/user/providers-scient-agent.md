@@ -120,8 +120,7 @@ precedence and belong to this client and Scient Agent instance, independently of
 These defaults curate the display; they do not prove subscription access.
 
 For a new automatic selection, Scient prefers GPT-6.1-Sol for ChatGPT accounts,
-Opus 5.5 for Anthropic, Gemini Helium for the Antigravity CLI, and Grok 4.7 for Cursor
-when the account reports them.
+Opus 5.5 for Anthropic, and Grok 4.7 for Cursor when the account reports them.
 Reasoning starts at Medium for ChatGPT and Anthropic models and at High for Cursor's,
 when the model offers it. Saved model and reasoning choices remain in effect, and custom
 models keep their own defaults. Hidden or unavailable models are excluded from automatic

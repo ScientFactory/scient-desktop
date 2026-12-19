@@ -3,10 +3,9 @@
  * person's changes, so later defaults still reach them; one without `shownModels` predates that,
  * lists every hidden model and reads as complete until the server migrates it.
  */
-import type { ModelFavorite, ProviderModelPreference } from "@t3tools/contracts/settings";
+import type { ProviderModelPreference } from "@t3tools/contracts/settings";
 
 type ModelPreferenceRecord = typeof ProviderModelPreference.Type;
-type Favorite = typeof ModelFavorite.Type;
 
 const AGENT_DRIVERS: ReadonlySet<string> = new Set(["pi", "omp", "scient"]);
 
@@ -114,30 +113,78 @@ export function preferenceInstanceDriver(
 }
 
 /**
- * From 2026-10-02 to 2026-11-16 the agent hid every model of these accounts except a short
- * allowlist. A saved hidden entry from that era is a default unless the model was on the
- * allowlist throughout and never hidden since, which makes it the person's own choice.
+ * From 2026-10-02 to 2026-11-16 the agent hid every model of three accounts except a short
+ * allowlist. These are those accounts' models in the agent's catalog of 2026-11-16 that the
+ * allowlist never showed: a saved hide of any other model was the person's own choice.
  */
-const ALLOWLIST_ERA_ACCOUNTS: ReadonlySet<string> = new Set([
-  "anthropic",
-  "openai-codex",
-  "google-antigravity",
-]);
-const ALWAYS_VISIBLE_AGENT_MODELS: ReadonlySet<string> = new Set([
-  "anthropic/claude-sonnet-5-5",
-  "anthropic/claude-opus-5-5",
-  "anthropic/claude-fable-5-5",
-  "openai-codex/gpt-6-astra",
-  "openai-codex/gpt-6-luna",
-  "openai-codex/gpt-6.1-sol",
+const ALLOWLIST_ERA_HIDDEN_AGENT_MODELS: ReadonlySet<string> = new Set([
+  ...[
+    "gpt-5.6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-6-sol",
+    "gpt-daybreak-blue-latest",
+    "gpt-image-2",
+  ].map((id) => `openai-codex/${id}`),
+  ...[
+    "claude-fable-5",
+    "claude-fable-5-1",
+    "claude-fable-5-2",
+    "claude-haiku-4-5",
+    "claude-haiku-4-5-20251001",
+    "claude-haiku-5-5",
+    "claude-mythos-5",
+    "claude-mythos-5-1",
+    "claude-mythos-5-2",
+    "claude-opus-4-5",
+    "claude-opus-4-5-20251101",
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-sonnet-4-5",
+    "claude-sonnet-4-5-20250929",
+    "claude-sonnet-4-6",
+    "claude-sonnet-5",
+  ].map((id) => `anthropic/${id}`),
+  ...[
+    "claude-opus-4-5",
+    "claude-opus-5-5",
+    "claude-sonnet-4-5",
+    "claude-sonnet-4-6",
+    "claude-sonnet-5-5",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-pro",
+    "gemini-3-pro",
+    "gemini-3-pro-image",
+    "gemini-3.1-flash-image",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.7-flash",
+    "gemini-4-argon",
+    "gpt-oss-120b",
+    "tab_flash_lite_preview",
+    "tab_jump_flash_lite_preview",
+  ].map((id) => `google-antigravity/${id}`),
 ]);
 
 const accountOf = (slug: string) => slug.split("/", 1)[0] ?? "";
-/** The model id an agent slug names, without its account or a bracketed variant. */
+/** The model an agent slug names: decoded, without its account or a bracketed variant. */
 const agentModelId = (slug: string) => {
   const slash = slug.indexOf("/");
-  return (slash < 0 ? slug : slug.slice(slash + 1)).split("[", 1)[0] ?? "";
+  const encoded = slash < 0 ? slug : slug.slice(slash + 1);
+  let id = encoded;
+  try {
+    id = decodeURIComponent(encoded);
+  } catch {
+    // A malformed escape is matched as written.
+  }
+  return id.split("[", 1)[0] ?? "";
 };
+/** The family of a standalone Antigravity ID; agy 1.3 listed `-low|-medium|-high` variants. */
+const antigravityFamily = (slug: string) => slug.replace(/-(low|medium|high)$/, "");
 
 interface VisibilityModel {
   readonly slug: string;
@@ -146,59 +193,89 @@ interface VisibilityModel {
   readonly hiddenByDefault?: boolean | undefined;
 }
 
+/** Featured lists for agent accounts and for standalone drivers, by account or driver kind. */
+export interface FeaturedModels {
+  readonly accounts: FeaturedAgentModels;
+  readonly drivers: FeaturedAgentModels;
+}
+
+interface VisibilityModelWithReason extends VisibilityModel {
+  readonly unavailableReason?: string | undefined;
+}
+
 /**
- * Agent accounts with a featured list show only what it names, unless it names none of their
- * models: a renamed catalog never empties an account. Custom models never hide by default, and
- * drivers without curated defaults are returned unchanged.
+ * The featured IDs a group offers, first available alternative per entry, or `null` to curate
+ * nothing: no list, or a list naming none of the group's usable models, so a renamed catalog
+ * never empties a group. A model the provider reports unavailable doesn't count as offered.
  */
-export function markDefaultHiddenModels<T extends VisibilityModel>(
+function chooseFeatured(
+  entries: FeaturedAgentModels[string] | undefined,
+  offered: ReadonlySet<string>,
+): ReadonlySet<string> | null {
+  if (entries === undefined) return null;
+  const shown = new Set<string>();
+  for (const entry of entries) {
+    const alternatives: ReadonlyArray<string> = typeof entry === "string" ? [entry] : entry;
+    const chosen = alternatives.find((id) => offered.has(id));
+    if (chosen !== undefined) shown.add(chosen);
+  }
+  return shown.size === 0 ? null : shown;
+}
+
+/**
+ * Marks every model of a curated driver with its default. Custom models never hide by default,
+ * and drivers without curated defaults are returned unchanged.
+ */
+export function markDefaultHiddenModels<T extends VisibilityModelWithReason>(
   driver: string,
   models: ReadonlyArray<T>,
-  featured: FeaturedAgentModels,
+  featured: FeaturedModels,
 ): ReadonlyArray<T> {
   if (!isAgentModelDriver(driver)) {
-    const hidden = legacyHiddenModels(driver);
-    if (hidden === undefined) return models;
+    const legacy = legacyHiddenModels(driver);
+    if (legacy === undefined) return models;
+    const entries = Object.hasOwn(featured.drivers, driver) ? featured.drivers[driver] : undefined;
+    const offered = new Set(
+      models.flatMap((model) =>
+        model.isCustom || model.unavailableReason ? [] : [antigravityFamily(model.slug)],
+      ),
+    );
+    const shown = driver === "antigravity" ? chooseFeatured(entries, offered) : null;
     return models.map((model) => ({
       ...model,
-      hiddenByDefault: !model.isCustom && hidden.has(model.slug),
+      hiddenByDefault:
+        !model.isCustom &&
+        (shown === null ? legacy.has(model.slug) : !shown.has(antigravityFamily(model.slug))),
     }));
   }
+  const idsOf = (model: T) =>
+    [model.slug, ...(model.aliases ?? [])]
+      .filter((slug) => accountOf(slug) === accountOf(model.slug))
+      .map(agentModelId);
   const shownByAccount = new Map<string, ReadonlySet<string> | null>();
   const shownIn = (account: string): ReadonlySet<string> | null => {
     const cached = shownByAccount.get(account);
     if (cached !== undefined) return cached;
-    const entries = Object.hasOwn(featured, account) ? featured[account] : undefined;
-    let shown: Set<string> | null = null;
-    if (entries !== undefined) {
-      const offered = new Set<string>();
-      for (const model of models) {
-        if (model.isCustom || accountOf(model.slug) !== account) continue;
-        offered.add(agentModelId(model.slug));
-        for (const alias of model.aliases ?? []) {
-          if (accountOf(alias) === account) offered.add(agentModelId(alias));
-        }
-      }
-      shown = new Set();
-      for (const entry of entries) {
-        const alternatives: ReadonlyArray<string> = typeof entry === "string" ? [entry] : entry;
-        const chosen = alternatives.find((id) => offered.has(id));
-        if (chosen !== undefined) shown.add(chosen);
-      }
-      if (shown.size === 0) shown = null;
-    }
+    const offered = new Set(
+      models.flatMap((model) =>
+        model.isCustom || model.unavailableReason || accountOf(model.slug) !== account
+          ? []
+          : idsOf(model),
+      ),
+    );
+    const shown = chooseFeatured(
+      Object.hasOwn(featured.accounts, account) ? featured.accounts[account] : undefined,
+      offered,
+    );
     shownByAccount.set(account, shown);
     return shown;
   };
   return models.map((model) => {
     if (model.isCustom) return { ...model, hiddenByDefault: false };
     const shown = shownIn(accountOf(model.slug));
-    const ids = [model.slug, ...(model.aliases ?? [])]
-      .filter((slug) => accountOf(slug) === accountOf(model.slug))
-      .map(agentModelId);
     return {
       ...model,
-      hiddenByDefault: shown !== null && !ids.some((id) => shown.has(id)),
+      hiddenByDefault: shown !== null && !idsOf(model).some((id) => shown.has(id)),
     };
   });
 }
@@ -208,17 +285,21 @@ type PreferenceInput = {
   readonly shownModels?: ReadonlyArray<string> | undefined;
 };
 
-/** Every model the picker hides: the person's own choices over the curated defaults. */
+/**
+ * Every model the picker hides: the person's own choices over the curated defaults. A favorite
+ * is never hidden by default, only by the person.
+ */
 export function resolveHiddenModels(
   driver: string,
   models: ReadonlyArray<VisibilityModel>,
   preferences: PreferenceInput | undefined,
+  favoriteSlugs: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> {
   // A record from before change-only storage already lists every hidden model.
   if (preferences !== undefined && preferences.shownModels === undefined) {
     return preferences.hiddenModels;
   }
-  const shown = new Set(preferences?.shownModels ?? []);
+  const shown = new Set([...(preferences?.shownModels ?? []), ...favoriteSlugs]);
   const explicit = preferences?.hiddenModels ?? [];
   const seen = new Set(explicit);
   // An older server publishes no `hiddenByDefault`; it implied the bundled lists.
@@ -236,31 +317,23 @@ export function resolveHiddenModels(
 }
 
 /**
- * Drops hidden entries that may have been defaults and keeps favorites on. An agent record can't
- * show that a visible default was turned on (models added after it was saved, or reordered into
- * it, show too), so new defaults apply; unchanged drivers keep every default it does not hide.
+ * Drops hidden entries that may have been defaults. A complete list can't show which visible
+ * default was turned on rather than added or reordered after it froze, so where the defaults
+ * changed (agent, Antigravity) the new ones apply; Muse keeps every default it does not hide.
  */
 function migrateLegacyModelPreference(
   driver: string,
   record: ModelPreferenceRecord,
-  favoriteSlugs: ReadonlySet<string>,
 ): ModelPreferenceRecord {
   const legacy = legacyHiddenModels(driver);
   if (record.shownModels !== undefined || legacy === undefined) return record;
-  const savedHidden = new Set(record.hiddenModels);
-  const agent = isAgentModelDriver(driver);
   const mayBeDefault = (slug: string) =>
-    legacy.has(slug) ||
-    (agent &&
-      ALLOWLIST_ERA_ACCOUNTS.has(accountOf(slug)) &&
-      !ALWAYS_VISIBLE_AGENT_MODELS.has(slug));
-  const shown = new Set<string>();
-  if (!agent) for (const slug of legacy) if (!savedHidden.has(slug)) shown.add(slug);
-  for (const slug of favoriteSlugs) if (!savedHidden.has(slug)) shown.add(slug);
+    legacy.has(slug) || (isAgentModelDriver(driver) && ALLOWLIST_ERA_HIDDEN_AGENT_MODELS.has(slug));
+  const savedHidden = new Set(record.hiddenModels);
   return {
     ...record,
     hiddenModels: record.hiddenModels.filter((slug) => !mayBeDefault(slug)),
-    shownModels: [...shown],
+    shownModels: driver === "muse" ? [...legacy].filter((slug) => !savedHidden.has(slug)) : [],
   };
 }
 
@@ -268,7 +341,6 @@ function migrateLegacyModelPreference(
 export function migrateLegacyModelPreferences<
   S extends {
     readonly providerModelPreferences: Readonly<Record<string, ModelPreferenceRecord>> | null;
-    readonly favorites: ReadonlyArray<Favorite> | null;
     readonly providerInstances: Readonly<Record<string, { readonly driver: string }>>;
   },
 >(settings: S): S {
@@ -277,15 +349,9 @@ export function migrateLegacyModelPreferences<
   let changed = false;
   const migrated: Record<string, ModelPreferenceRecord> = {};
   for (const [instanceId, record] of Object.entries(records)) {
-    const favorites = new Set(
-      (settings.favorites ?? []).flatMap((favorite) =>
-        favorite.provider === instanceId ? [favorite.model] : [],
-      ),
-    );
     const next = migrateLegacyModelPreference(
       preferenceInstanceDriver(settings.providerInstances, instanceId),
       record,
-      favorites,
     );
     migrated[instanceId] = next;
     changed ||= next !== record;

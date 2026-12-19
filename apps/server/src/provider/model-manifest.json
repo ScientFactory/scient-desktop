@@ -327,6 +327,9 @@
     "xai-oauth": ["grok-4.7"],
     "muse-code": ["muse-ember-1.0", "muse-ember-1.1", "muse-wonder-1.0", "muse-wonder-full-1.0"]
   },
+  "driverFeaturedModels": {
+    "antigravity": ["claude-opus-5-5", ["gemini-helium", "gemini-4-hydrogen"], "gemini-4-neon"]
+  },
   "currentModels": {
     "codex": [
       "gpt-6.3-astra",

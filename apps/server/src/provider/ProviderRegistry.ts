@@ -654,6 +654,10 @@ const retainsReadyCatalog = (
     (previousProvider.modelsRetained === true &&
       previousProvider.checkedAt === nextProvider.checkedAt));
 
+// SCIENT-FORK
+const withoutCuratedDefaults = (models: ServerProvider["models"]) =>
+  models.map(({ hiddenByDefault: _derived, ...model }) => model);
+
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
@@ -673,7 +677,11 @@ export const mergeProviderSnapshot = (
   );
   // SCIENT-FORK:END
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
-  const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
+  // SCIENT-FORK: the published curated default is derived, not part of the machine catalog.
+  const previousWorkspaceSnapshots = Equal.equals(
+    withoutCuratedDefaults(models),
+    withoutCuratedDefaults(previousProvider.models),
+  )
     ? previousProvider.workspaceSnapshots
     : previousProvider.workspaceSnapshots?.map((snapshot) => ({
         ...snapshot,
@@ -897,7 +905,7 @@ export const layer = Layer.effect(
             markDefaultHiddenModels(
               provider.driver,
               provider.models,
-              ModelManifest.agentFeaturedModels(manifest),
+              ModelManifest.featuredModels(manifest),
             ),
           ),
         },

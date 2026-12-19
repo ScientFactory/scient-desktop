@@ -121,8 +121,17 @@ function computeModelOptions(
       displayName: provider.displayName,
     });
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
-    // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on.
-    const hidden = new Set(resolveHiddenModels(provider.driver, provider.models, preferences));
+    // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on or starred.
+    const hidden = new Set(
+      resolveHiddenModels(
+        provider.driver,
+        provider.models,
+        preferences,
+        (config?.settings?.favorites ?? []).flatMap((favorite) =>
+          favorite.provider === provider.instanceId ? [favorite.model] : [],
+        ),
+      ),
+    );
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const selectedSlug =
       current?.instanceId === provider.instanceId

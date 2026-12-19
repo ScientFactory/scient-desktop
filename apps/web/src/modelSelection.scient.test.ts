@@ -18,6 +18,7 @@ import {
   resolveAppModelSelection,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
+  resolveEffectiveDefaultModelSelection,
 } from "./modelSelection";
 
 function provider(input: {
@@ -53,6 +54,48 @@ function provider(input: {
     skills: [],
   };
 }
+
+describe("saved choices under curated defaults", () => {
+  const curated = (hidden: ReadonlyArray<string>): ServerProvider => {
+    const base = provider({
+      provider: ProviderDriverKind.make("scient"),
+      instanceId: "scient",
+      models: ["openai-codex/gpt-6.1-sol", "openai-codex/gpt-6.2-astra"],
+    });
+    return {
+      ...base,
+      models: base.models.map((model) => ({
+        ...model,
+        hiddenByDefault: hidden.includes(model.slug),
+      })),
+    };
+  };
+  const astra = createModelSelection(
+    ProviderInstanceId.make("scient"),
+    "openai-codex/gpt-6.2-astra",
+  );
+
+  it("keeps a saved default that only the curated list now hides", () => {
+    const providers = [curated(["openai-codex/gpt-6.2-astra"])];
+    expect(
+      resolveEffectiveDefaultModelSelection(DEFAULT_UNIFIED_SETTINGS, providers, astra).model,
+    ).toBe("openai-codex/gpt-6.2-astra");
+    // A model the person hid is replaced, as before.
+    const hidden: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerModelPreferences: {
+        [astra.instanceId]: {
+          hiddenModels: ["openai-codex/gpt-6.2-astra"],
+          modelOrder: [],
+          shownModels: [],
+        },
+      },
+    };
+    expect(resolveEffectiveDefaultModelSelection(hidden, providers, astra).model).toBe(
+      "openai-codex/gpt-6.1-sol",
+    );
+  });
+});
 
 // Native agents (Pi, OMP, Scient) share one selection branch; Scient also formats its slugs.
 describe("native agent model selection", () => {

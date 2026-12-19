@@ -344,9 +344,24 @@ describe("Scient provider settings", () => {
     const changes = state.updateModelPreferences.mock.calls.flatMap(
       ([patch]) => patch.setModelsHidden ?? [],
     );
+    // An older server seeds an absent record from the complete list the person sees.
+    const initialPreferences = {
+      hiddenModels: curatedHidden,
+      modelOrder: models.map((model) => model.slug),
+    };
     expect(changes).toEqual([
-      { provider: instanceId, model: "anthropic/claude-haiku-4-5", hidden: false },
-      { provider: instanceId, model: "anthropic/claude-opus-5-5", hidden: true },
+      {
+        provider: instanceId,
+        model: "anthropic/claude-haiku-4-5",
+        hidden: false,
+        initialPreferences,
+      },
+      {
+        provider: instanceId,
+        model: "anthropic/claude-opus-5-5",
+        hidden: true,
+        initialPreferences,
+      },
     ]);
     expect(new Set(state.modelPreferenceEnvironmentIds)).toEqual(new Set([environmentId]));
     expect(state.updateSettings).not.toHaveBeenCalled();

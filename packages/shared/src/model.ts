@@ -21,7 +21,7 @@ export {
   sortAgentModelsByAccount,
 } from "./scientModel.ts";
 export {
-  type FeaturedAgentModels,
+  type FeaturedModels,
   markDefaultHiddenModels,
   migrateLegacyModelPreferences,
   resolveHiddenModels,

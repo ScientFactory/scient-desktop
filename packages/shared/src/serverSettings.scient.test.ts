@@ -147,6 +147,24 @@ describe("change-only model preferences for curated drivers", () => {
     expect(resolveHiddenModels("scient", [model(slug, true)], record)).toEqual([]);
   });
 
+  it("ignores the complete list an older client sends for an absent record", () => {
+    const changed = applyServerSettingsPatch(settings, {
+      setModelsHidden: [
+        {
+          provider,
+          model: "anthropic/claude-sonnet-5-5",
+          hidden: true,
+          initialPreferences: { hiddenModels: ["openai-codex/gpt-6-sol"], modelOrder: ["x"] },
+        },
+      ],
+    });
+    expect(changed.providerModelPreferences?.[provider]).toEqual({
+      hiddenModels: ["anthropic/claude-sonnet-5-5"],
+      modelOrder: [],
+      shownModels: [],
+    });
+  });
+
   it("keeps T3's record shape for drivers without curated defaults", () => {
     const codex = ProviderInstanceId.make("codex");
     const changed = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
@@ -185,50 +203,57 @@ describe("change-only model preferences for curated drivers", () => {
 describe("one-time migration of complete hidden lists", () => {
   const scient = ProviderInstanceId.make("scient");
   const antigravity = ProviderInstanceId.make("antigravity");
+  const muse = ProviderInstanceId.make("muse");
   const codex = ProviderInstanceId.make("codex");
 
   it("keeps what the person chose and drops what may have been a default", () => {
-    const scientOrder = [
-      "anthropic/claude-opus-5-5",
-      "anthropic/claude-opus-4-8",
-      "openai-codex/gpt-5.6-sol",
-      "openai-codex/gpt-6-sol",
-    ];
+    const scientOrder = ["anthropic/claude-opus-5-5", "openai-codex/gpt-6-sol"];
     const codexRecord = { hiddenModels: ["gpt-6-luna"], modelOrder: [] };
     const legacy: ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
-      favorites: [{ provider: scient, model: "anthropic/claude-opus-4-8" }],
       providerModelPreferences: {
         [scient]: {
           hiddenModels: [
             // Hidden by the 2026-11 default list.
             "openai-codex/gpt-5.6-sol",
-            // Hidden by the 2026-10 allowlist era, never the person's own choice.
-            "openai-codex/gpt-6.2-astra",
+            // Hidden by the October allowlist, never the person's own choice.
+            "anthropic/claude-haiku-5-5",
             // Shown in every era, so hiding it was the person's choice.
             "anthropic/claude-opus-5-5",
+            // Released after the allowlist: only the person could have hidden it.
+            "openai-codex/gpt-6.3-astra",
             // Never curated: the person's choice.
             "openrouter/qwen/qwen4-max",
           ],
           modelOrder: scientOrder,
         },
         [antigravity]: { hiddenModels: ["gemini-3.1-pro", "custom-hide"], modelOrder: [] },
+        [muse]: { hiddenModels: ["muse-spark-1.1"], modelOrder: [] },
         [codex]: codexRecord,
       },
     };
     const migrated = migrateLegacyModelPreferences(legacy);
     expect(migrated.providerModelPreferences?.[scient]).toEqual({
-      hiddenModels: ["anthropic/claude-opus-5-5", "openrouter/qwen/qwen4-max"],
+      hiddenModels: [
+        "anthropic/claude-opus-5-5",
+        "openai-codex/gpt-6.3-astra",
+        "openrouter/qwen/qwen4-max",
+      ],
       modelOrder: scientOrder,
-      // A favorite stays on. Other visible defaults (GPT-6 Sol) can't be told apart from models
-      // that appeared after the list was saved, so they take the new defaults.
-      shownModels: ["anthropic/claude-opus-4-8"],
+      // Visible defaults such as GPT-6 Sol can't be told apart from models that appeared after
+      // the list froze, so the new defaults apply.
+      shownModels: [],
     });
-    // Unchanged defaults reproduce exactly what the person saw.
-    const antigravityRecord = migrated.providerModelPreferences?.[antigravity];
-    expect(antigravityRecord?.hiddenModels).toEqual(["custom-hide"]);
-    expect(antigravityRecord?.shownModels).not.toContain("gemini-3.1-pro");
-    expect(antigravityRecord?.shownModels).toContain("gemini-3.8-flash");
+    // Antigravity's defaults changed too; Muse's did not, so it keeps what the person saw.
+    expect(migrated.providerModelPreferences?.[antigravity]).toEqual({
+      hiddenModels: ["custom-hide"],
+      modelOrder: [],
+      shownModels: [],
+    });
+    const museRecord = migrated.providerModelPreferences?.[muse];
+    expect(museRecord?.hiddenModels).toEqual([]);
+    expect(museRecord?.shownModels).not.toContain("muse-spark-1.1");
+    expect(museRecord?.shownModels).toContain("muse-spark-1.2");
     expect(migrated.providerModelPreferences?.[codex]).toBe(codexRecord);
     expect(migrateLegacyModelPreferences(migrated)).toBe(migrated);
   });

@@ -32,7 +32,11 @@ import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { mergeProviderSnapshot, layer as ProviderRegistryLive } from "./ProviderRegistry.ts";
+import {
+  mergeProviderSnapshot,
+  upsertProviderWorkspaceSnapshot,
+  layer as ProviderRegistryLive,
+} from "./ProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
@@ -242,6 +246,41 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
             models: [{ ...previous.models[0]!, capabilities: null }],
           }).models[0]?.capabilities,
           null,
+        );
+      });
+
+      it("keeps folder catalogs when an unchanged refresh lacks only the curated defaults", () => {
+        const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+        const refreshed: ServerProvider = {
+          driver: ProviderDriverKind.make("scient"),
+          instanceId: ProviderInstanceId.make("scient"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "unknown" },
+          version: "0.1.0",
+          checkedAt: "2026-12-19T00:00:00.000Z",
+          models: [model("openai-codex/gpt-6.1-sol"), model("openai-codex/gpt-6-sol")],
+          slashCommands: [],
+          skills: [],
+        };
+        // The registry published the same catalog with Scient's curated defaults marked.
+        const published = upsertProviderWorkspaceSnapshot(
+          {
+            ...refreshed,
+            models: refreshed.models.map((entry, index) => ({
+              ...entry,
+              hiddenByDefault: index === 1,
+            })),
+          },
+          "/project",
+          refreshed,
+        );
+        assert.deepStrictEqual(
+          mergeProviderSnapshot(published, refreshed).workspaceSnapshots?.map(
+            ({ cwd, modelsPending }) => ({ cwd, modelsPending }),
+          ),
+          published.workspaceSnapshots?.map(({ cwd, modelsPending }) => ({ cwd, modelsPending })),
         );
       });
 

@@ -2646,6 +2646,9 @@ export const ServerSettingsPatch = Schema.Struct({
       Schema.Struct({
         ...ModelFavorite.fields,
         hidden: Schema.Boolean,
+        // Initialize only an absent instance record; a concurrent saved choice always wins.
+        // SCIENT-FORK: read only by servers that predate change-only records; newer ones ignore it.
+        initialPreferences: Schema.optionalKey(ProviderModelPreference),
       }),
     ),
   ),
@@ -2653,6 +2656,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({
       provider: ProviderInstanceId,
       modelOrder: Schema.Array(TrimmedString),
+      initialPreferences: Schema.optionalKey(ProviderModelPreference),
     }),
   ),
   favorites: Schema.optionalKey(ModelFavorites),
