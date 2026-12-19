@@ -474,6 +474,7 @@ export const accountAgentOperations = {
               url,
               ...(best ? { best: best.profileId } : {}),
               ...(best?.account ? { account: best.account } : {}),
+              ...(best?.unverifiedAccount ? { unverifiedAccount: best.unverifiedAccount } : {}),
               ...(best?.openUrl ? { openUrl: best.openUrl } : {}),
               profiles: found.profiles,
             };

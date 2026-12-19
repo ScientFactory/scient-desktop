@@ -474,9 +474,10 @@ page text is never included in the note.
 Google pages are tried as accounts, not account numbers. A `/u/N` path counts only one browser's
 order of its accounts, so each try drops it and names the account with `authuser=<email>`: first
 the tab's own profile's other Google accounts, then each other profile's (its signed-in Google rows
-from `ListAccounts`, oldest first, at most three). The note names the account and profile that
-opened the page; a page that opens at once names the account from Google's account button, or the
-profile's only Google account.
+from `ListAccounts`, oldest first, at most three). The note names only an account the page's own
+account button shows. Google can show another of the profile's accounts than the one `authuser`
+asked for; the account shown is the one reported and reopened. A page that shows no account is
+reported as unverified (`unverifiedAccount` in discovery), never as the account asked for.
 
 When no profile or saved sign-in can pass a sign-in or "Verify it's you" page, an attended agent's
 `preview_open` or `preview_navigate` shows the tab in the panel and waits up to 25 seconds, the

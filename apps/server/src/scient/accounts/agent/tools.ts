@@ -248,6 +248,7 @@ const FoundProfile = Schema.Struct({
   result: ProfileResult,
   desktopMissed: Schema.optional(Schema.Boolean),
   account: Schema.optional(Schema.String),
+  unverifiedAccount: Schema.optional(Schema.String),
   openUrl: Schema.optional(Schema.String),
 });
 const FIND_PROFILE_URLS = 10;
@@ -287,6 +288,7 @@ const findProfile = metadata(
             url: Schema.String,
             best: Schema.optional(BrowserProfileId),
             account: Schema.optional(Schema.String),
+            unverifiedAccount: Schema.optional(Schema.String),
             openUrl: Schema.optional(Schema.String),
             profiles: Schema.Array(FoundProfile),
           }),

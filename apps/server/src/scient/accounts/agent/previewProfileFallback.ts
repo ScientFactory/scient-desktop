@@ -26,7 +26,13 @@ import type { PersistentOpen } from "./persistentOpen.ts";
 import { classifyProfilePage, isAutomaticSignInPage } from "./profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./profileDetection.ts";
 import { profileOpenDecision } from "./profileOpenDecision.ts";
-import { googleAccountsOf, googleAccountUrl, isGooglePage } from "./googleAccounts.ts";
+import {
+  googleAccountsOf,
+  googleAccountUrl,
+  googleOpened,
+  googleOpenedNote,
+  isGooglePage,
+} from "./googleAccounts.ts";
 import { awaitPersonSignIn, PERSON_SIGN_IN_PENDING } from "./personSignIn.ts";
 import { DesktopBrowserChannel } from "../../../preview/DesktopBrowserChannel.ts";
 import {
@@ -201,10 +207,14 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     if (decision.action === "nothing") {
       if (result !== "opens" || !isGooglePage(page.finalUrl) || profileId === undefined)
         return status;
-      // Which Google account the page opened as: its own account button, or the profile's only one.
+      // Which Google account the page opened as: only its own account button says.
+      if (page.identity) return note(`Opened as ${page.identity} in ${profileName}.`);
       const known = yield* profileGoogleAccounts(scope, page.finalUrl, profileId);
-      const account = page.identity ?? (known.length === 1 ? known[0] : undefined);
-      return account ? note(`Opened as ${account} in ${profileName}.`) : status;
+      return known.length > 0
+        ? note(
+            `Opened in ${profileName}; the page doesn't show which Google account is signed in (this profile has ${known.join(", ")}). Check it before acting.`,
+          )
+        : status;
     }
     // A person can take and return control while the page loads or another profile is checked.
     const stillCurrent = Effect.gen(function* () {
@@ -328,16 +338,12 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
         yield* invoke<unknown>("evaluate", { expression: profileDetectionScript }, tabId),
       );
       if (classifyProfilePage(asked, seen) !== "opens") continue;
-      yield* remember(profileId, asked);
+      const opened = googleOpened(url, email, seen.identity);
+      yield* remember(profileId, opened.openUrl);
       const current = yield* invoke<PreviewAutomationStatus>("status", {}, tabId).pipe(
         Effect.orElseSucceed(() => status),
       );
-      return note(
-        pageIdentityContradicts(email, seen.identity)
-          ? `Opened in ${profileName}. Check which account is signed in before continuing.`
-          : `Opened as ${email} in ${profileName}.`,
-        current,
-      );
+      return note(googleOpenedNote(profileName, opened), current);
     }
     const found = yield* findProfiles(scope, invocation, url, {
       exclude: profileId,
@@ -390,11 +396,17 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     const current = yield* invoke<PreviewAutomationStatus>("status", {}, opened.tabId).pipe(
       Effect.orElseSucceed(() => opened),
     );
+    // The opened page's own account button outranks what discovery saw in its check.
+    const google = best.account ?? best.unverifiedAccount;
+    const shown = google && (Option.getOrUndefined(there)?.identity ?? best.account);
+    const unverified = shown ? undefined : best.unverifiedAccount;
     return {
       ...current,
-      accountsNote: best.account
-        ? `Opened as ${best.account} in ${best.name}: ${profileName} showed ${decision.problem}.`
-        : `Opened in ${best.name}${best.email ? ` (${best.email})` : ""}: ${profileName} showed ${decision.problem}.`,
+      accountsNote: shown
+        ? `Opened as ${shown} in ${best.name}: ${profileName} showed ${decision.problem}.`
+        : unverified
+          ? `${googleOpenedNote(best.name, { unverifiedAccount: unverified })} ${profileName} showed ${decision.problem}.`
+          : `Opened in ${best.name}${best.email ? ` (${best.email})` : ""}: ${profileName} showed ${decision.problem}.`,
     };
   }).pipe(
     Effect.catch((error) => skipped(error._tag)),

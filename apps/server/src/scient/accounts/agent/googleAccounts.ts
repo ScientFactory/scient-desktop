@@ -18,6 +18,33 @@ export function googleAccountUrl(url: string, email: string) {
 }
 
 /**
+ * What Google opened a page as. Only the page's own account button names the account: Google can
+ * ignore `authuser` and open the file as another of the profile's accounts, and a page that shows
+ * none proves nothing about the one asked for.
+ */
+export type GoogleOpened =
+  | { readonly account: string; readonly openUrl: string }
+  | { readonly unverifiedAccount: string; readonly openUrl: string };
+
+export function googleOpened(url: string, asked: string, shown: string | undefined): GoogleOpened {
+  return shown
+    ? { account: shown, openUrl: googleAccountUrl(url, shown) }
+    : { unverifiedAccount: asked, openUrl: googleAccountUrl(url, asked) };
+}
+
+/** The note for a Google page that opened in `profile`, naming only an account the page showed. */
+export const googleOpenedNote = (
+  profile: string,
+  opened: {
+    readonly account?: string | undefined;
+    readonly unverifiedAccount?: string | undefined;
+  },
+) =>
+  opened.account
+    ? `Opened as ${opened.account} in ${profile}.`
+    : `Opened in ${profile}, asking Google for ${opened.unverifiedAccount}; the page doesn't show which account is signed in. Check it before acting.`;
+
+/**
  * The Google accounts a profile holds that Google last said it accepts, oldest first: each
  * profile's own `ListAccounts` answer, as Accounts keeps it.
  */

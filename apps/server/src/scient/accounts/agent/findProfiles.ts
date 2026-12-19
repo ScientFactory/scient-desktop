@@ -20,7 +20,13 @@ import {
   type ProfileResult,
 } from "./profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./profileDetection.ts";
-import { googleAccountsOf, googleAccountUrl, isGooglePage } from "./googleAccounts.ts";
+import {
+  googleAccountsOf,
+  googleAccountUrl,
+  googleOpened,
+  isGooglePage,
+  type GoogleOpened,
+} from "./googleAccounts.ts";
 
 const decodeProfileDetection = Schema.decodeUnknownEffect(ProfileDetection);
 
@@ -67,8 +73,10 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     email?: string;
     desktopMissed?: boolean;
     result: typeof ProfileResult.Type;
-    /** The Google account that opened the page, and the address naming it. */
+    /** The Google account the page showed it opened as, and the address naming it. */
     account?: string;
+    /** The account asked for when the page showed none: unverified. */
+    unverifiedAccount?: string;
     openUrl?: string;
   }> = [];
   const skipped: string[] = [];
@@ -106,7 +114,7 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
           url: googleAccountUrl(url, email),
         }))
       : [];
-    let opensAs: (typeof asked)[number] | undefined;
+    let opensAs: GoogleOpened | undefined;
     const persistent = yield* bindings.forProfile(profile.id);
     const invoke = previewInvoker<AccountsError>(broker, invocation, { ...background, persistent });
     const result = yield* withAccountUse(
@@ -140,15 +148,16 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
               const page = yield* decodeProfileDetection(raw).pipe(
                 Effect.mapError(() => fail("unavailable", "The profile could not be checked.")),
               );
-              return classifyProfilePage(pageUrl, page);
+              return { result: classifyProfilePage(pageUrl, page), identity: page.identity };
             });
-            if (asked.length === 0) return yield* look(url);
+            if (asked.length === 0) return (yield* look(url)).result;
             let result: typeof ProfileResult.Type = "error";
             for (const [index, candidate] of asked.entries()) {
               if (index > 0) yield* invoke("navigate", { url: candidate.url }, tabId);
-              result = yield* look(candidate.url);
+              const seen = yield* look(candidate.url);
+              result = seen.result;
               if (result === "opens") {
-                opensAs = candidate;
+                opensAs = googleOpened(url, candidate.account, seen.identity);
                 break;
               }
             }
@@ -164,7 +173,7 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
       ...(desktopMissed ? { desktopMissed } : {}),
       ...(record.source?.email ? { email: record.source.email } : {}),
       result,
-      ...(opensAs ? { account: opensAs.account, openUrl: opensAs.url } : {}),
+      ...opensAs,
     });
     if (options.stopAtFirstOpen && result === "opens") break;
   }

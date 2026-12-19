@@ -127,9 +127,19 @@ const saveWebsite = (service: Accounts, name: string, site: string, profileId: s
     secrets: {},
   });
 
-it.effect(
-  "tries the profile's other Google accounts in the same tab, and remembers the winner",
-  () =>
+const UNVERIFIED = "; the page doesn't show which account is signed in. Check it before acting.";
+
+it.effect.each([
+  { shown: "second@example.com", note: "Opened as second@example.com in Work." },
+  // Google can ignore authuser and open the file as another of the profile's accounts.
+  { shown: "first@example.com", note: "Opened as first@example.com in Work." },
+  {
+    shown: undefined,
+    note: `Opened in Work, asking Google for second@example.com${UNVERIFIED}`,
+  },
+])(
+  "tries the profile's other Google accounts in the same tab, and names only the one shown ($shown)",
+  ({ shown, note }) =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
       yield* service.googleSessionsSeen({
@@ -139,10 +149,13 @@ it.effect(
           { email: "second@example.com", valid: true },
         ],
       });
-      const fake = browser((url) => url.includes("authuser=second%40example.com"));
+      const fake = browser(
+        (url) => url.includes("authuser=second%40example.com"),
+        shown ? { identity: shown } : {},
+      );
       const url = "https://docs.google.com/document/d/synthetic";
       const result = yield* openThrough(service, fake, url);
-      expect(result.accountsNote).toBe("Opened as second@example.com in Work.");
+      expect(result.accountsNote).toBe(note);
       expect(
         fake.calls
           .filter(({ operation }) => operation === "navigate")
@@ -570,31 +583,44 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
-it.effect("opens a Google page as the account another profile holds, and says which", () =>
-  Effect.gen(function* () {
-    const { service } = yield* makeHarness();
-    yield* service.googleSessionsSeen({
-      profileId: BrowserProfileId.make("home"),
-      sessions: [{ email: "home@example.com", valid: true }],
-    });
-    // Only Home's account can open the file; the agent guessed an account number.
-    const fake = browser((url) => url.includes("authuser=home%40example.com"));
-    const result = yield* openThrough(
-      service,
-      fake,
-      "https://docs.google.com/document/u/1/d/synthetic/edit",
-    );
-    const asHome = "https://docs.google.com/document/d/synthetic/edit?authuser=home%40example.com";
-    expect(result.accountsNote).toBe(
-      "Opened as home@example.com in Home: Work showed a sign-in page.",
-    );
-    expect(result.tabId).toBe("tab-home");
-    expect(
-      fake.calls.filter(({ operation }) => operation === "open").map(({ input }) => input.url),
-    ).toEqual([asHome, asHome]);
-    const thread = (yield* service.snapshot).profileChoices?.threads[threadId];
-    expect(thread?.sites["docs.google.com"]?.profileId).toBe("home");
-  }).pipe(Effect.scoped),
+it.effect.each([
+  { shown: "home@example.com", note: "Opened as home@example.com in Home:", reopens: "home" },
+  // Google showed the file as another account Home holds: the tab opens as that one.
+  { shown: "other@example.com", note: "Opened as other@example.com in Home:", reopens: "other" },
+  {
+    shown: undefined,
+    note: `Opened in Home, asking Google for home@example.com${UNVERIFIED}`,
+    reopens: "home",
+  },
+])(
+  "opens a Google page as the account another profile holds, and says which ($shown)",
+  ({ shown, note, reopens }) =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      yield* service.googleSessionsSeen({
+        profileId: BrowserProfileId.make("home"),
+        sessions: [{ email: "home@example.com", valid: true }],
+      });
+      // Only Home's account can open the file; the agent guessed an account number.
+      const fake = browser(
+        (url) => /authuser=(home|other)%40example\.com/u.test(url),
+        shown ? { identity: shown } : {},
+      );
+      const result = yield* openThrough(
+        service,
+        fake,
+        "https://docs.google.com/document/u/1/d/synthetic/edit",
+      );
+      const as = (who: string) =>
+        `https://docs.google.com/document/d/synthetic/edit?authuser=${who}%40example.com`;
+      expect(result.accountsNote).toBe(`${note} Work showed a sign-in page.`);
+      expect(result.tabId).toBe("tab-home");
+      expect(
+        fake.calls.filter(({ operation }) => operation === "open").map(({ input }) => input.url),
+      ).toEqual([as("home"), as(reopens)]);
+      const thread = (yield* service.snapshot).profileChoices?.threads[threadId];
+      expect(thread?.sites["docs.google.com"]?.profileId).toBe("home");
+    }).pipe(Effect.scoped),
 );
 
 it.effect("says which Google account a page opened as", () =>
@@ -607,7 +633,7 @@ it.effect("says which Google account a page opened as", () =>
       url,
     );
     expect(named.accountsNote).toBe("Opened as ada@example.com in Work.");
-    // No account button read: the profile's only Google account is the one that opened it.
+    // No account button read: nothing proves which of the profile's accounts opened it.
     yield* service.googleSessionsSeen({
       profileId: BrowserProfileId.make("work"),
       sessions: [{ email: "only@example.com", valid: true }],
@@ -617,7 +643,9 @@ it.effect("says which Google account a page opened as", () =>
       browser(() => true),
       url,
     );
-    expect(only.accountsNote).toBe("Opened as only@example.com in Work.");
+    expect(only.accountsNote).toBe(
+      "Opened in Work; the page doesn't show which Google account is signed in (this profile has only@example.com). Check it before acting.",
+    );
   }).pipe(Effect.scoped),
 );
 
