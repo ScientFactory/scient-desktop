@@ -243,7 +243,7 @@ describe("Scient DesktopBackendConfiguration", () => {
     const stagedAppRoot = `/home/test/.t3/wsl-runtime/sha256-${archiveHash}`;
     const observedNodePtyRoots: string[] = [];
     const invalidatedRuntimeIds: string[] = [];
-    const cliRuntimes: Array<[string | null, string]> = [];
+    const cliRuntimes: Array<[string | null, string | null]> = [];
     return withPackagedWslHarness(
       {
         archiveHash,
@@ -253,9 +253,9 @@ describe("Scient DesktopBackendConfiguration", () => {
             Effect.sync(() => {
               invalidatedRuntimeIds.push(runtimeId);
             }),
-          selectCliRuntime: (distro, root) =>
+          selectCliRuntime: (distro, runtimeId) =>
             Effect.sync(() => {
-              cliRuntimes.push([distro, root]);
+              cliRuntimes.push([distro, runtimeId]);
             }),
           ensureNodePty: (_distro, root) => {
             observedNodePtyRoots.push(root);
@@ -276,8 +276,8 @@ describe("Scient DesktopBackendConfiguration", () => {
           assert.isUndefined(config.wslRuntimeId);
           assert.isTrue(Option.isNone(config.preflightFailure));
           assert.deepEqual(invalidatedRuntimeIds, [`sha256-${archiveHash}`]);
-          // The scient command in WSL runs the mounted tree the backend launches, not the rejected one.
-          assert.deepEqual(cliRuntimes, [["Ubuntu", mountedAppRoot]]);
+          // Neither the rejected runtime nor the mounted tree, which extraction cleanup can delete.
+          assert.deepEqual(cliRuntimes, [["Ubuntu", null]]);
         }),
     );
   });
@@ -285,16 +285,16 @@ describe("Scient DesktopBackendConfiguration", () => {
   it.effect("resolveWsl points the scient command in WSL at the staged runtime it launches", () => {
     const archiveHash = "d".repeat(64);
     const stagedAppRoot = `/home/test/.t3/wsl-runtime/sha256-${archiveHash}`;
-    const cliRuntimes: Array<[string | null, string]> = [];
+    const cliRuntimes: Array<[string | null, string | null]> = [];
     return withPackagedWslHarness(
       {
         archiveHash,
         forbidFallback: "A ready staged runtime must not extract the fallback",
         wsl: () => ({
           prepareRuntime: () => ({ ok: true, linuxAppRoot: stagedAppRoot }),
-          selectCliRuntime: (distro, root) =>
+          selectCliRuntime: (distro, runtimeId) =>
             Effect.sync(() => {
-              cliRuntimes.push([distro, root]);
+              cliRuntimes.push([distro, runtimeId]);
             }),
           ensureNodePty: () => ({
             ok: true,
@@ -309,15 +309,15 @@ describe("Scient DesktopBackendConfiguration", () => {
           const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
 
           assert.include(config.args, `${stagedAppRoot}/apps/server/dist/bin.mjs`);
-          assert.deepEqual(cliRuntimes, [["Ubuntu", stagedAppRoot]]);
+          assert.deepEqual(cliRuntimes, [["Ubuntu", `sha256-${archiveHash}`]]);
         }),
     );
   });
 
   it.effect(
-    "resolveWsl points the scient command in WSL at the mounted tree without an archive",
+    "resolveWsl unlinks the scient command in WSL when it launches the mounted tree",
     () => {
-      const cliRuntimes: Array<[string | null, string]> = [];
+      const cliRuntimes: Array<[string | null, string | null]> = [];
       return withPackagedWslHarness(
         {
           archiveHash: null,
@@ -325,9 +325,9 @@ describe("Scient DesktopBackendConfiguration", () => {
             prepareRuntime: () => {
               throw new Error("a package without an archive must not stage a runtime");
             },
-            selectCliRuntime: (distro, root) =>
+            selectCliRuntime: (distro, runtimeId) =>
               Effect.sync(() => {
-                cliRuntimes.push([distro, root]);
+                cliRuntimes.push([distro, runtimeId]);
               }),
             ensureNodePty: () => ({
               ok: true,
@@ -342,7 +342,7 @@ describe("Scient DesktopBackendConfiguration", () => {
             const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
 
             assert.include(config.args, `${mountedAppRoot}/apps/server/dist/bin.mjs`);
-            assert.deepEqual(cliRuntimes, [["Ubuntu", mountedAppRoot]]);
+            assert.deepEqual(cliRuntimes, [["Ubuntu", null]]);
           }),
       );
     },

@@ -42,8 +42,9 @@ const LAUNCHER = [
   // Scient's runtime is the Node server tree the backend runs, not a standalone executable.
   'runtime="$runtime_dir/apps/server/dist/bin.mjs"',
   'if [ -z "$runtime_dir" ] || [ ! -f "$runtime" ]; then',
+  // The link is also unset while the backend runs from the mounted fallback tree.
+  '  echo "Scient has not set up its WSL server for this command. Start the app with WSL on, then try again." >&2',
   // SCIENT-FORK:END
-  '  echo "Scient has not started its server in WSL yet. Open the app once to set up this command." >&2',
   "  exit 127",
   "fi",
   // SCIENT-FORK:START — the backend runs the server with the distro's Node too.

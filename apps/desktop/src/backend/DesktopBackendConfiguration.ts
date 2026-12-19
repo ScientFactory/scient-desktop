@@ -797,13 +797,11 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   // Pin the preflight distro so a default change cannot race backend startup.
   const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
   const distroForConfig = runningDistro ?? input.distro;
-  // SCIENT-FORK:START — the scient command in WSL runs the tree this backend launches, including
-  // the mounted fallback after a staged runtime is missing or rejected.
+  // SCIENT-FORK:START — the scient command in WSL runs the cached runtime this backend launches.
+  // The mounted fallback (no archive, or a rejected staged runtime) unlinks it instead: Windows-side
+  // extraction cleanup could delete that tree under the command.
   if (preflight._tag === "Ready") {
-    yield* wslEnvironment.selectCliRuntime(
-      preflight.runningDistro,
-      preflight.linuxEntryPath.replace(/\/apps\/server\/dist\/bin\.mjs$/, ""),
-    );
+    yield* wslEnvironment.selectCliRuntime(preflight.runningDistro, preflight.runtimeId ?? null);
   }
   // SCIENT-FORK:END
 

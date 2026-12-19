@@ -233,7 +233,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
   });
 
   // SCIENT-FORK:START — the scient command follows a link only Scient moves.
-  it("points the scient command at the selected tree and leaves T3's current link alone", () => {
+  it("points the scient command at the selected runtime and leaves T3's current link alone", () => {
     const fixture = createFixture();
     const linked = runShell(
       [
@@ -255,21 +255,54 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(fixture.install().status).toBe(0);
     expect(readField(links(), "scient")).toBe("");
 
-    // A staged runtime, then the mounted tree a rejected staged runtime falls back to.
-    for (const root of [fixture.runtimeRoot, "/mnt/c/Program Files/Scient/app.asar.unpacked"]) {
+    // The staged runtime the backend launches, then none for the mounted fallback tree.
+    for (const [runtimeId, linked] of [
+      [fixture.runtimeId, fixture.runtimeId],
+      [null, ""],
+    ] as const) {
       const selected = runShell(
         [
           `HOME=${sh(`${fixture.work}/home`)}`,
           "export HOME",
-          buildWslCliRuntimeSelectScript(root),
+          buildWslCliRuntimeSelectScript(runtimeId),
         ].join("\n"),
       );
       expect(selected.status, selected.stderr).toBe(0);
       const after = links();
-      expect(readField(after, "scient")).toBe(root);
+      expect(readField(after, "scient")).toBe(linked);
       expect(readField(after, "t3")).toBe("sha256-t3");
       expect(readField(after, "scratch")).toBe("0");
     }
+  });
+
+  it("prunes no runtime the scient command links to", () => {
+    const result = runShell(
+      [
+        "set -eu",
+        "work=$(mktemp -d)",
+        'home="$work/home"',
+        'runtime_parent="$home/.t3/wsl-runtime"',
+        'make_ready() { mkdir -p "$runtime_parent/$1/apps/server/dist"; printf ready > "$runtime_parent/$1/.t3code-wsl-runtime-ready"; }',
+        "make_ready sha256-current",
+        "make_ready sha256-previous",
+        "make_ready sha256-linked",
+        "make_ready sha256-old",
+        'touch -d "1 minute ago" "$runtime_parent/sha256-previous"',
+        'touch -d "2 minutes ago" "$runtime_parent/sha256-linked"',
+        'touch -d "3 minutes ago" "$runtime_parent/sha256-old"',
+        // Selecting sha256-current failed, so the command still runs an older runtime.
+        'ln -s sha256-linked "$runtime_parent/scient-current"',
+        `HOME="$home"`,
+        "export HOME",
+        buildWslRuntimePruneScript("sha256-current", null),
+        'test -d "$runtime_parent/sha256-linked"',
+        'test -f "$runtime_parent/scient-current/.t3code-wsl-runtime-ready"',
+        'test ! -e "$runtime_parent/sha256-old"',
+        'rm -rf "$work"',
+      ].join("\n"),
+    );
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
   });
   // SCIENT-FORK:END
 
