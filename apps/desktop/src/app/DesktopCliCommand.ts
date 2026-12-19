@@ -43,10 +43,6 @@ const pathEntries = (value: string | undefined, separator: string) =>
 const sameWindowsPath = (left: string, right: string) =>
   left.replace(/[\\/]+$/, "").toLowerCase() === right.replace(/[\\/]+$/, "").toLowerCase();
 
-// SCIENT-FORK:START — T3's WSL-only command path (wslCliCommand) is held; see wslDistro.
-const scientWslCliCommandEnabled = false as boolean;
-// SCIENT-FORK:END
-
 const HKEY_CURRENT_USER = -0x7fffffff;
 const REG_SZ = 1;
 const REG_EXPAND_SZ = 2;
@@ -435,12 +431,8 @@ export const make = Effect.gen(function* () {
       pathEntries(env.PATH, ":").some((entry) => entry.replace(/\/+$/, "") === path.dirname(link)),
     );
 
-  // The same check the backend makes: in WSL-only mode `t3` must reach the server in the distro.
+  // The same check the backend makes: in WSL-only mode `scient` must reach the server in the distro.
   const wslDistro = Effect.gen(function* () {
-    // SCIENT-FORK:START — held until the WSL command is Scient's: wslCliCommand installs `t3`,
-    // reads T3CODE_HOME, and follows the `current` runtime link T3 also moves in ~/.t3/wsl-runtime.
-    if (!scientWslCliCommandEnabled) return Option.none<string | null>();
-    // SCIENT-FORK:END
     if (!windows) return Option.none<string | null>();
     const current = yield* settings.get;
     if (

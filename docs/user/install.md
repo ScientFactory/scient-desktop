@@ -89,6 +89,12 @@ is needed. **Remove** cleans up owned shortcuts and leaves unrelated commands
 and user-managed PATH entries alone. Internal bundled launchers remain
 available to the app; an update does not recreate a removed `t3` shortcut.
 
+On Windows with **WSL only** on, Settings installs the `scient` command inside
+that WSL distro instead, in `~/.local/bin` or `~/bin`. Run it from a WSL
+terminal: it uses the same server and data as the app's WSL backend, so open
+the app once first, and it needs Node.js on that distro's PATH. A `t3` command
+in the distro is left alone.
+
 If another `scient` command would run first, Settings refuses to overwrite or
 hide it and reports its path. Resolve that conflict yourself or run the
 bundled launcher directly at the path shown. You can still remove an owned

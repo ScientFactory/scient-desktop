@@ -222,9 +222,39 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(warm.status, warm.stderr).toBe(0);
     expect(parseWslRuntimeRoot(warm.stdout)).toBe(fixture.runtimeRoot);
     // The t3 command in WSL runs whichever runtime the backend selected last.
-    const current = runShell(`set -eu\nreadlink ${sh(`${fixture.runtimeParent}/current`)}`);
+    // SCIENT-FORK:START — Scient's link; T3 moves `current` in the same parent.
+    const current = runShell(`set -eu\nreadlink ${sh(`${fixture.runtimeParent}/scient-current`)}`);
+    // SCIENT-FORK:END
     expect(current.stdout.trim()).toBe(fixture.runtimeId);
   });
+
+  // SCIENT-FORK:START — the scient command follows a link only Scient moves.
+  it("selects a runtime through Scient's link and leaves T3's current link alone", () => {
+    const fixture = createFixture();
+    const linked = runShell(
+      [
+        "set -eu",
+        `mkdir -p ${sh(`${fixture.runtimeParent}/sha256-t3`)}`,
+        `ln -s sha256-t3 ${sh(`${fixture.runtimeParent}/current`)}`,
+      ].join("\n"),
+    );
+    expect(linked.status, linked.stderr).toBe(0);
+
+    for (const run of ["cold", "warm"]) {
+      const installed = fixture.install();
+      expect(installed.status, `${run}: ${installed.stdout}\n${installed.stderr}`).toBe(0);
+      const links = runShell(
+        [
+          "set -eu",
+          `printf 'scient:%s\\n' "$(readlink ${sh(`${fixture.runtimeParent}/scient-current`)})"`,
+          `printf 't3:%s\\n' "$(readlink ${sh(`${fixture.runtimeParent}/current`)})"`,
+        ].join("\n"),
+      );
+      expect(readField(links.stdout, "scient"), run).toBe(fixture.runtimeId);
+      expect(readField(links.stdout, "t3"), run).toBe("sha256-t3");
+    }
+  });
+  // SCIENT-FORK:END
 
   // SCIENT-FORK:START scient-wsl-runtime-cache
   it("reinstalls a cache whose server entry was truncated", () => {

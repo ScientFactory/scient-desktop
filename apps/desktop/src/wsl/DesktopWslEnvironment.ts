@@ -264,8 +264,10 @@ const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")
 const WSL_RUNTIME_READY_MARKER = ".t3code-wsl-runtime-ready";
 const WSL_RUNTIME_SELECTED_MARKER = ".t3code-wsl-runtime-selected";
 const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
-/** Under the runtime parent: a link to the runtime the backend last started, for the t3 command. */
-export const WSL_RUNTIME_CURRENT_LINK = "current";
+/** Under the runtime parent: a link to the runtime the backend last started, for the scient command. */
+// SCIENT-FORK:START — Scient's own link: T3 moves `current` in the same ~/.t3/wsl-runtime parent.
+export const WSL_RUNTIME_CURRENT_LINK = "scient-current";
+// SCIENT-FORK:END
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
