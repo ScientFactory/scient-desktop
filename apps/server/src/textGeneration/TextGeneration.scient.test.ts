@@ -15,6 +15,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -41,7 +42,7 @@ const makeStubInstance = (
   instanceId: ProviderInstanceId,
   textGeneration: TextGeneration.TextGeneration["Service"],
   options?: {
-    driver: "scient" | "omp";
+    driver: "scient" | "omp" | "pi";
     snapshot: Effect.Effect<ServerProvider>;
     enabled?: boolean;
   },
@@ -89,6 +90,8 @@ const noTextGenerators = Layer.mock(TextGenerators.TextGenerators)({
 const makeGeneration = (
   instances: ReadonlyArray<ProviderInstance>,
   settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+  // The catalogs the registry published to clients, when the test has a registry.
+  published?: ReadonlyArray<ServerProvider>,
 ) =>
   TextGeneration.make.pipe(
     Effect.provide(
@@ -96,6 +99,11 @@ const makeGeneration = (
         ServerSettings.layerTest(settings),
         noTextGenerators,
         ProviderInstallationGate.layer,
+        published === undefined
+          ? Layer.empty
+          : Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(published),
+            }),
       ),
     ),
     Effect.provideService(
@@ -111,7 +119,7 @@ const makeGeneration = (
 
 const nativeSnapshot = (
   instanceId: ProviderInstanceId,
-  driver: "scient" | "omp",
+  driver: "scient" | "omp" | "pi",
   overrides: Partial<ServerProvider> = {},
 ): ServerProvider => ({
   instanceId,
@@ -389,6 +397,13 @@ describe("TextGeneration.make", () => {
       slugs: ["local/keyless", "openai/unknown-price"],
       expected: "local/keyless",
     },
+    {
+      // Settings shows Pi's synthetic row; dispatch keeps main's catalog order behind it.
+      caseTitle: "Pi's synthetic default row",
+      driver: "pi",
+      slugs: ["default", "local/keyless", "openai/unknown-price"],
+      expected: "local/keyless",
+    },
   ] as const)("dispatches the automatic model Settings shows, under $caseTitle", (testCase) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make(testCase.driver);
@@ -428,6 +443,49 @@ describe("TextGeneration.make", () => {
         modelSelection: createModelSelection(instanceId, `${testCase.driver}-default`),
       });
       expect(received?.model).toBe(testCase.expected);
+    }),
+  );
+  it.effect("dispatches the default the registry kept across a refresh", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("omp");
+      const model = (slug: string, isDefault?: boolean) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+        ...(isDefault ? { isDefault } : {}),
+      });
+      // Discovery now lists Luna too; the registry kept the default it had published.
+      const snapshot = nativeSnapshot(instanceId, "omp", {
+        models: [model(astra62), model(luna), model(astra63)],
+      });
+      const published = [
+        {
+          ...snapshot,
+          models: [model(astra62), model(luna), model(astra63, true)].map((entry) => ({
+            ...entry,
+            hiddenByDefault: entry.slug === astra62,
+          })),
+        },
+      ];
+      let received: ModelSelection | undefined;
+      const instance = makeStubInstance(
+        instanceId,
+        makeStubTextGeneration({
+          generateBranchName: (input) =>
+            Effect.sync(() => {
+              received = input.modelSelection;
+              return { branch: "generated" };
+            }),
+        }),
+        { driver: "omp", snapshot: Effect.succeed(snapshot) },
+      );
+      yield* (yield* makeGeneration([instance], {}, published)).generateBranchName({
+        cwd: process.cwd(),
+        message: "Feature",
+        modelSelection: createModelSelection(instanceId, "omp-default"),
+      });
+      expect(received?.model).toBe(astra63);
     }),
   );
   // regression: 7cafe52bb8 fix(server): keep thread titles tied to user intent (#10720)

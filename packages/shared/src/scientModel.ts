@@ -87,49 +87,6 @@ export function resolveProviderModelPreferences<
   };
 }
 
-/**
- * The models a picker lists, in its order: custom models, and built-ins neither the person nor a
- * curated default hides, ranked by the saved order (agent account order without one), then by
- * catalog order. Mirrors the web picker, so a server-side automatic pick matches Settings.
- */
-export function pickerVisibleModels<
-  T extends {
-    readonly slug: string;
-    readonly isCustom?: boolean | undefined;
-    readonly aliases?: ReadonlyArray<string> | undefined;
-    readonly hiddenByDefault?: boolean | undefined;
-  },
->(
-  driver: string,
-  models: ReadonlyArray<T>,
-  preferences:
-    | {
-        readonly hiddenModels: ReadonlyArray<string>;
-        readonly modelOrder: ReadonlyArray<string>;
-        readonly shownModels?: ReadonlyArray<string> | undefined;
-      }
-    | undefined,
-  favoriteSlugs?: ReadonlyArray<string>,
-): T[] {
-  const { hiddenModels, modelOrder } = resolveProviderModelPreferences(
-    driver,
-    models,
-    preferences,
-    favoriteSlugs,
-  );
-  const hidden = new Set(hiddenModels);
-  const rank = new Map(modelOrder.map((slug, index) => [slug, index] as const));
-  return models
-    .map((model, index) => ({ model, index }))
-    .filter(({ model }) => model.isCustom || !hidden.has(model.slug))
-    .sort(
-      (a, b) =>
-        (rank.get(a.model.slug) ?? Number.POSITIVE_INFINITY) -
-          (rank.get(b.model.slug) ?? Number.POSITIVE_INFINITY) || a.index - b.index,
-    )
-    .map(({ model }) => model);
-}
-
 /** A product default for the next request, never a claim about an already-running session. */
 export function preferredReasoningLevel(
   levels: ReadonlyArray<string>,

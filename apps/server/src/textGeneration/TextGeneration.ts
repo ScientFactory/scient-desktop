@@ -10,7 +10,8 @@ import {
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { pickerVisibleModels, resolveAutomaticModel } from "@t3tools/shared/model";
+import { resolveAutomaticModel, resolveHiddenModels } from "@t3tools/shared/model";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Option from "effect/Option";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
@@ -22,6 +23,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import type {
   ModelSelection,
   ProjectId,
+  ServerProvider,
   ServerSettings as ServerSettingsData,
 } from "@t3tools/contracts";
 
@@ -68,7 +70,8 @@ type TextGenerationOp =
 
 // SCIENT-FORK: what the model picker reads; settings are absent when they can't be read.
 interface PickerView {
-  readonly manifest: ModelManifest.ModelManifestData;
+  /** The catalog clients received for this snapshot's instance, or one published the same way. */
+  readonly publishedModels: (snapshot: ServerProvider) => ServerProvider["models"];
   readonly settings: Pick<ServerSettingsData, "providerModelPreferences" | "favorites"> | undefined;
 }
 
@@ -99,18 +102,26 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
   // Read the catalog already owned by discovery. Metadata generation must not
   // launch another probe or silently replace an explicit model selection.
   const snapshot = yield* instance.snapshot.getSnapshot;
-  // SCIENT-FORK: resolve as Settings does: the catalog as the registry publishes it, then the
-  // models the picker lists in its order. Visibility is settled there, so it no longer ranks.
+  // SCIENT-FORK:START — resolve as Settings does: the catalog clients received, with its
+  // published default and curated defaults, less the models the picker hides. Visibility is
+  // settled there, so it no longer ranks. Only models discovery still lists are candidates.
   const view = yield* picker;
-  const models = pickerVisibleModels(
-    instance.driverKind,
-    publishProviderSnapshot(snapshot, view.manifest).models,
-    view.settings?.providerModelPreferences?.[instanceId],
-    (view.settings?.favorites ?? []).flatMap((favorite) =>
-      favorite.provider === instanceId ? [favorite.model] : [],
+  const published = view.publishedModels(snapshot);
+  const hidden = new Set(
+    resolveHiddenModels(
+      instance.driverKind,
+      published,
+      view.settings?.providerModelPreferences?.[instanceId],
+      (view.settings?.favorites ?? []).flatMap((favorite) =>
+        favorite.provider === instanceId ? [favorite.model] : [],
+      ),
     ),
-  )
+  );
+  const discovered = new Set(snapshot.models.map((model) => model.slug));
+  const models = published
+    .filter((model) => discovered.has(model.slug) && (model.isCustom || !hidden.has(model.slug)))
     .map(({ hiddenByDefault: _settled, ...model }) => model)
+    // SCIENT-FORK:END
     .filter((model) => {
       // Extension-only models cannot run text generation.
       if (model.supportsTextGeneration === false) return false;
@@ -149,15 +160,32 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
-  // SCIENT-FORK: the registry's manifest when the server has one, else the bundled lists.
+  // SCIENT-FORK:START — the registry's published catalogs when the server has one; otherwise
+  // a snapshot published the same way, with the manifest or the bundled lists.
   const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
-  const pickerView: Effect.Effect<PickerView> = Effect.all({
-    manifest: Option.match(manifest, {
-      onNone: () => Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
-      onSome: (service) => service.current,
-    }),
-    settings: Effect.map(Effect.option(serverSettings.getSettings), Option.getOrUndefined),
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const pickerView: Effect.Effect<PickerView> = Effect.gen(function* () {
+    const currentManifest = Option.isSome(manifest)
+      ? yield* manifest.value.current
+      : ModelManifest.BUNDLED_MODEL_MANIFEST;
+    const providers = Option.isSome(providerRegistry)
+      ? yield* providerRegistry.value.getProviders
+      : [];
+    const settings = Option.getOrUndefined(yield* Effect.option(serverSettings.getSettings));
+    return {
+      publishedModels: (snapshot) => {
+        const received = providers.find(
+          (provider) =>
+            provider.instanceId === snapshot.instanceId && provider.driver === snapshot.driver,
+        )?.models;
+        return received !== undefined && received.length > 0
+          ? received
+          : publishProviderSnapshot(snapshot, currentManifest).models;
+      },
+      settings,
+    };
   });
+  // SCIENT-FORK:END
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
