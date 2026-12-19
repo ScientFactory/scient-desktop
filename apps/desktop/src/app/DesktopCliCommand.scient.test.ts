@@ -720,9 +720,18 @@ it.layer(NodeServices.layer)("DesktopCliCommand scient command in WSL", (it) => 
         yield* fs.makeDirectory(localBin, { recursive: true });
         yield* fs.writeFileString(t3Command, t3CommandSource, { mode: 0o755 });
         const runtimes = path.join(linuxHome, ".t3", "wsl-runtime");
-        yield* fixtureServer(path.join(runtimes, "sha256-t3"), "t3");
+        // Reports both home variables: some CLI commands read T3CODE_HOME alone.
+        const server = Effect.fnUntraced(function* (id: string) {
+          const entry = path.join(runtimes, id, "apps/server/dist/bin.mjs");
+          yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
+          yield* fs.writeFileString(
+            entry,
+            `console.log(JSON.stringify({revision:${JSON.stringify(id)},home:process.env.SCIENT_NEXT_HOME,t3Home:process.env.T3CODE_HOME,cli:process.env.T3CODE_CLI_PATH,args:process.argv.slice(2)}));`,
+          );
+        });
+        yield* server("sha256-t3");
         yield* fs.symlink("sha256-t3", path.join(runtimes, "current"));
-        yield* fixtureServer(path.join(runtimes, "sha256-scient"), "scient");
+        yield* server("sha256-scient");
         yield* fs.symlink("sha256-scient", path.join(runtimes, "scient-current"));
         const distroEnv = {
           HOME: linuxHome,
@@ -763,8 +772,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand scient command in WSL", (it) => 
             ),
           ),
         ).toEqual({
-          revision: "scient",
+          revision: "sha256-scient",
           home: path.join(linuxHome, ".scient-next"),
+          t3Home: path.join(linuxHome, ".scient-next"),
           cli: installed,
           args,
         });

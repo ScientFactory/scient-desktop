@@ -146,14 +146,15 @@ interface PackagedWslHarnessContext {
   readonly baseDir: string;
   readonly archivePath: string;
   readonly hashPath: string;
-  readonly archiveHash: string;
+  readonly archiveHash: string | null;
   readonly mountedAppRoot: string;
   readonly mountedEntryPath: string;
 }
 
 const withPackagedWslHarness = <A, E, R>(
   input: {
-    readonly archiveHash: string;
+    /** Null leaves the package without a runtime archive, as mounted-only builds ship. */
+    readonly archiveHash: string | null;
     readonly wsl: (
       context: PackagedWslHarnessContext,
     ) => DesktopWslEnvironment.DesktopWslEnvironmentTestStub;
@@ -181,8 +182,10 @@ const withPackagedWslHarness = <A, E, R>(
     const mountedEntryPath = path.join(baseDir, "app.asar.unpacked/apps/server/dist/bin.mjs");
     yield* fileSystem.makeDirectory(path.dirname(mountedEntryPath), { recursive: true });
     yield* fileSystem.writeFileString(mountedEntryPath, "");
-    yield* fileSystem.writeFileString(archivePath, "archive");
-    yield* fileSystem.writeFileString(hashPath, `${input.archiveHash}\n`);
+    if (input.archiveHash !== null) {
+      yield* fileSystem.writeFileString(archivePath, "archive");
+      yield* fileSystem.writeFileString(hashPath, `${input.archiveHash}\n`);
+    }
 
     const context = {
       baseDir,
@@ -240,6 +243,7 @@ describe("Scient DesktopBackendConfiguration", () => {
     const stagedAppRoot = `/home/test/.t3/wsl-runtime/sha256-${archiveHash}`;
     const observedNodePtyRoots: string[] = [];
     const invalidatedRuntimeIds: string[] = [];
+    const cliRuntimes: Array<[string | null, string]> = [];
     return withPackagedWslHarness(
       {
         archiveHash,
@@ -248,6 +252,10 @@ describe("Scient DesktopBackendConfiguration", () => {
           invalidateRuntime: (_distro, runtimeId) =>
             Effect.sync(() => {
               invalidatedRuntimeIds.push(runtimeId);
+            }),
+          selectCliRuntime: (distro, root) =>
+            Effect.sync(() => {
+              cliRuntimes.push([distro, root]);
             }),
           ensureNodePty: (_distro, root) => {
             observedNodePtyRoots.push(root);
@@ -268,9 +276,77 @@ describe("Scient DesktopBackendConfiguration", () => {
           assert.isUndefined(config.wslRuntimeId);
           assert.isTrue(Option.isNone(config.preflightFailure));
           assert.deepEqual(invalidatedRuntimeIds, [`sha256-${archiveHash}`]);
+          // The scient command in WSL runs the mounted tree the backend launches, not the rejected one.
+          assert.deepEqual(cliRuntimes, [["Ubuntu", mountedAppRoot]]);
         }),
     );
   });
+
+  it.effect("resolveWsl points the scient command in WSL at the staged runtime it launches", () => {
+    const archiveHash = "d".repeat(64);
+    const stagedAppRoot = `/home/test/.t3/wsl-runtime/sha256-${archiveHash}`;
+    const cliRuntimes: Array<[string | null, string]> = [];
+    return withPackagedWslHarness(
+      {
+        archiveHash,
+        forbidFallback: "A ready staged runtime must not extract the fallback",
+        wsl: () => ({
+          prepareRuntime: () => ({ ok: true, linuxAppRoot: stagedAppRoot }),
+          selectCliRuntime: (distro, root) =>
+            Effect.sync(() => {
+              cliRuntimes.push([distro, root]);
+            }),
+          ensureNodePty: () => ({
+            ok: true,
+            nodePath: "/usr/bin/node",
+            resolvedPath: "/usr/bin:/bin",
+          }),
+        }),
+      },
+      () =>
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+
+          assert.include(config.args, `${stagedAppRoot}/apps/server/dist/bin.mjs`);
+          assert.deepEqual(cliRuntimes, [["Ubuntu", stagedAppRoot]]);
+        }),
+    );
+  });
+
+  it.effect(
+    "resolveWsl points the scient command in WSL at the mounted tree without an archive",
+    () => {
+      const cliRuntimes: Array<[string | null, string]> = [];
+      return withPackagedWslHarness(
+        {
+          archiveHash: null,
+          wsl: () => ({
+            prepareRuntime: () => {
+              throw new Error("a package without an archive must not stage a runtime");
+            },
+            selectCliRuntime: (distro, root) =>
+              Effect.sync(() => {
+                cliRuntimes.push([distro, root]);
+              }),
+            ensureNodePty: () => ({
+              ok: true,
+              nodePath: "/usr/bin/node",
+              resolvedPath: "/usr/bin:/bin",
+            }),
+          }),
+        },
+        ({ mountedAppRoot }) =>
+          Effect.gen(function* () {
+            const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+            const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+
+            assert.include(config.args, `${mountedAppRoot}/apps/server/dist/bin.mjs`);
+            assert.deepEqual(cliRuntimes, [["Ubuntu", mountedAppRoot]]);
+          }),
+      );
+    },
+  );
 
   it.effect("resolveWsl retries the staged runtime after a transient probe failure", () => {
     const invalidatedRuntimeIds: string[] = [];
@@ -288,6 +364,7 @@ describe("Scient DesktopBackendConfiguration", () => {
             Effect.sync(() => {
               invalidatedRuntimeIds.push(runtimeId);
             }),
+          selectCliRuntime: () => Effect.die("a failed preflight must not move the scient command"),
           ensureNodePty: () => ({
             ok: false,
             reason: "WSL backend preflight timed out while probing for Node.js.",

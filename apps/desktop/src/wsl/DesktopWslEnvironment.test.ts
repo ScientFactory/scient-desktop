@@ -14,6 +14,9 @@ import * as NodeChildProcess from "node:child_process";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
+  // SCIENT-FORK:START — the scient command's runtime link.
+  buildWslCliRuntimeSelectScript,
+  // SCIENT-FORK:END
   buildWslRuntimeInstallScript,
   makeIsAvailable,
   makeWslServiceRegistryReader,
@@ -222,14 +225,15 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(warm.status, warm.stderr).toBe(0);
     expect(parseWslRuntimeRoot(warm.stdout)).toBe(fixture.runtimeRoot);
     // The t3 command in WSL runs whichever runtime the backend selected last.
-    // SCIENT-FORK:START — Scient's link; T3 moves `current` in the same parent.
-    const current = runShell(`set -eu\nreadlink ${sh(`${fixture.runtimeParent}/scient-current`)}`);
+    // SCIENT-FORK:START — a staged tree can still fail preflight, so installing moves no link;
+    // the backend selects the scient command's tree after preflight (buildWslCliRuntimeSelectScript).
+    const current = runShell(`test ! -L ${sh(`${fixture.runtimeParent}/scient-current`)}`);
+    expect(current.status).toBe(0);
     // SCIENT-FORK:END
-    expect(current.stdout.trim()).toBe(fixture.runtimeId);
   });
 
   // SCIENT-FORK:START — the scient command follows a link only Scient moves.
-  it("selects a runtime through Scient's link and leaves T3's current link alone", () => {
+  it("points the scient command at the selected tree and leaves T3's current link alone", () => {
     const fixture = createFixture();
     const linked = runShell(
       [
@@ -239,19 +243,32 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       ].join("\n"),
     );
     expect(linked.status, linked.stderr).toBe(0);
-
-    for (const run of ["cold", "warm"]) {
-      const installed = fixture.install();
-      expect(installed.status, `${run}: ${installed.stdout}\n${installed.stderr}`).toBe(0);
-      const links = runShell(
+    const links = () =>
+      runShell(
         [
-          "set -eu",
           `printf 'scient:%s\\n' "$(readlink ${sh(`${fixture.runtimeParent}/scient-current`)})"`,
           `printf 't3:%s\\n' "$(readlink ${sh(`${fixture.runtimeParent}/current`)})"`,
+          `printf 'scratch:%s\\n' "$(ls -A ${sh(fixture.runtimeParent)} | grep -c tmp || true)"`,
+        ].join("\n"),
+      ).stdout;
+
+    expect(fixture.install().status).toBe(0);
+    expect(readField(links(), "scient")).toBe("");
+
+    // A staged runtime, then the mounted tree a rejected staged runtime falls back to.
+    for (const root of [fixture.runtimeRoot, "/mnt/c/Program Files/Scient/app.asar.unpacked"]) {
+      const selected = runShell(
+        [
+          `HOME=${sh(`${fixture.work}/home`)}`,
+          "export HOME",
+          buildWslCliRuntimeSelectScript(root),
         ].join("\n"),
       );
-      expect(readField(links.stdout, "scient"), run).toBe(fixture.runtimeId);
-      expect(readField(links.stdout, "t3"), run).toBe("sha256-t3");
+      expect(selected.status, selected.stderr).toBe(0);
+      const after = links();
+      expect(readField(after, "scient")).toBe(root);
+      expect(readField(after, "t3")).toBe("sha256-t3");
+      expect(readField(after, "scratch")).toBe("0");
     }
   });
   // SCIENT-FORK:END

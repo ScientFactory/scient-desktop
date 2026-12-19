@@ -389,8 +389,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
           );
         });
         const command = yield* commandIn({ home, platform: "win32", wslOnly: "Ubuntu" }, spawner);
-        // SCIENT-FORK: Scient's command is named scient.
+        // SCIENT-FORK:START — Scient's command is named scient.
         const installed = `${linuxHome}/.local/bin/scient`;
+        // SCIENT-FORK:END
         const runT3 = () =>
           NodeChildProcess.spawnSync(installed, ["--version"], {
             env: distroEnv,
@@ -400,8 +401,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* command.state).toEqual({
           supported: true,
           installedPath: null,
-          // SCIENT-FORK: Scient also reports the legacy t3 shortcut it upgrades.
+          // SCIENT-FORK:START — Scient also reports the legacy t3 shortcut it upgrades.
           legacyInstalled: false,
+          // SCIENT-FORK:END
           onPath: false,
           launcherPath: null,
           wslDistro: "Ubuntu",
@@ -412,8 +414,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
 
         // A link to the launcher earlier on PATH is the launcher, not another t3.
         yield* fs.makeDirectory(aliasDir);
-        // SCIENT-FORK: Scient's command is named scient.
+        // SCIENT-FORK:START — Scient's command is named scient.
         yield* fs.symlink(installed, `${aliasDir}/scient`);
+        // SCIENT-FORK:END
         expect(yield* command.state).toMatchObject({ installedPath: installed, onPath: true });
         expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
         yield* fs.remove(aliasDir, { recursive: true });
@@ -444,8 +447,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* fs.exists(installed)).toBe(false);
         expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
         // The launcher the Windows command uses is never written in WSL-only mode.
-        // SCIENT-FORK: Scient's launcher is scient.cmd.
+        // SCIENT-FORK:START — Scient's launcher is scient.cmd.
         expect(yield* fs.exists(path.join(home, ".t3", "bin", "scient.cmd"))).toBe(false);
+        // SCIENT-FORK:END
       }),
   );
   it.effect.skipIf(!hasPosixShell)(
@@ -472,8 +476,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* failing.state).toEqual({
           supported: false,
           installedPath: null,
-          // SCIENT-FORK: Scient also reports the legacy t3 shortcut it upgrades.
+          // SCIENT-FORK:START — Scient also reports the legacy t3 shortcut it upgrades.
           legacyInstalled: false,
+          // SCIENT-FORK:END
           onPath: false,
           launcherPath: launcher,
         });
