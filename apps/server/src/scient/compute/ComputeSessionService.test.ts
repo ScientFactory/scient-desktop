@@ -218,6 +218,25 @@ const script = (code: string): SimulatedComputeExecution => {
       };
     case "die":
       return { _tag: "loses-runtime", reason: "The kernel exited." };
+    case "import-private":
+    case "import-sklearn":
+      return {
+        _tag: "completes",
+        outputs: [],
+        outcome: "failed",
+        runtimeError: {
+          sequence: 1,
+          observedAt: OBSERVED_AT,
+          report: {
+            name: "ModuleNotFoundError",
+            value:
+              code === "import-sklearn"
+                ? "No module named 'sklearn'"
+                : "No module named 'private_patient_study'",
+            traceback: ["Traceback (most recent call last):", "ModuleNotFoundError"],
+          },
+        },
+      };
     default:
       return { _tag: "completes", outputs: [streamOutput(0, "1\n")], outcome: "succeeded" };
   }
@@ -896,6 +915,159 @@ describe("interactive capture analytics", () => {
         /private-|project-1|session-1|sha256:|display-1|print\(1\)/u,
       );
       expect(test.submitted()).toEqual([code]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+});
+
+describe("compute session analytics", () => {
+  const named = (events: ReturnType<typeof analyticsFixture>["events"], kind: string) =>
+    events.filter(
+      (event) =>
+        event.properties?.operationKind === kind ||
+        (kind === "ended" && event.name === "compute.session.ended"),
+    );
+
+  it.effect("reports a session's start, its runtime, its runs and why it ended", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({ analytics: f.service });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const session = yield* start;
+          yield* submit("import-sklearn", "missing-public");
+          yield* waitForExecution(ComputeExecutionId.make("missing-public"), "failed");
+          yield* submit("import-private", "missing-private");
+          yield* waitForExecution(ComputeExecutionId.make("missing-private"), "failed");
+          yield* service.stopSession({
+            projectId: PROJECT_ID,
+            sessionId: SESSION_ID,
+            expectedGeneration: session.generation,
+          });
+        }),
+      );
+      const sessions = named(f.events, "compute-session");
+      expect(sessions.map((event) => event.name)).toEqual([
+        "scient.operation.started",
+        "scient.operation.completed",
+      ]);
+      expect(sessions[1]?.properties).toMatchObject({
+        trigger: "user",
+        actor: "user",
+        language: "python",
+        sessionKind: "console",
+        lifetime: "session",
+        runtimeSource: "path",
+        runtimeVersion: "3.12.0",
+        runtimeOrigin: "none",
+        runtimeArchitecture: "arm64",
+      });
+      const runs = named(f.events, "compute-run").filter(
+        (event) => event.name === "scient.operation.failed",
+      );
+      expect(runs.map((event) => event.properties)).toEqual([
+        expect.objectContaining({
+          lifetime: "session",
+          runtimeVersion: "3.12.0",
+          failureOwner: "environment",
+          failureCategory: "missing-dependency",
+          missingPackage: "scikit-learn",
+        }),
+        expect.objectContaining({ missingPackage: "unlisted" }),
+      ]);
+      expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
+        expect.objectContaining({ endReason: "stopped", sessionKind: "console" }),
+      ]);
+      expect(yield* encodeUnknownJson(f.events)).not.toMatch(
+        /private_patient|\/usr\/bin|Analysis|project-1|session-1/u,
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("reports a reclaimed session and a start refused by a full host", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({ analytics: f.service, capacity: 1 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service.startSession(
+            startInput({
+              sessionId: ComputeSessionId.make("script"),
+              owner: { _tag: "file", path: "private/a.py" },
+            }),
+          );
+          yield* TestClock.adjust("1 minute");
+          // The idle script tab makes room for the Console.
+          yield* service.startSession(startInput({ sessionId: ComputeSessionId.make("console") }));
+          // Nothing idle is left to reclaim for an agent's session.
+          const refused = yield* service
+            .startSession(
+              startInput({
+                sessionId: ComputeSessionId.make("agent"),
+                owner: { _tag: "agent", threadId: "thread-private" as never },
+              }),
+            )
+            .pipe(Effect.flip);
+          expect(refused.reason).toBe("capacity-reached");
+        }),
+      );
+      // The Console is still running when the service closes, as when Scient quits.
+      expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
+        expect.objectContaining({ endReason: "reclaimed", sessionKind: "file" }),
+        expect.objectContaining({ endReason: "app-quit", sessionKind: "console" }),
+      ]);
+      const failed = named(f.events, "compute-session").filter(
+        (event) => event.name === "scient.operation.failed",
+      );
+      expect(failed.map((event) => event.properties)).toEqual([
+        expect.objectContaining({
+          trigger: "agent",
+          sessionKind: "agent",
+          failureOwner: "scient",
+          failureCategory: "capacity-reached",
+        }),
+      ]);
+      expect(yield* encodeUnknownJson(f.events)).not.toMatch(/private|thread-/u);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("reports a package added to a session that is not running as the caller's", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({ analytics: f.service });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service
+            .addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: ComputeSessionId.make("missing"),
+              distribution: "private-lab-utils",
+            })
+            .pipe(Effect.flip);
+          yield* service
+            .addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: ComputeSessionId.make("missing"),
+              distribution: "pandas",
+            })
+            .pipe(Effect.flip);
+        }),
+      );
+      expect(
+        named(f.events, "compute-package-install").map((event) => [
+          event.name,
+          event.properties?.packageName,
+          event.properties?.failureCategory,
+        ]),
+      ).toEqual([
+        ["scient.operation.started", "unlisted", undefined],
+        ["scient.operation.failed", "unlisted", "session-not-running"],
+        ["scient.operation.started", "pandas", undefined],
+        ["scient.operation.failed", "pandas", "session-not-running"],
+      ]);
+      expect(yield* encodeUnknownJson(f.events)).not.toMatch(/private-lab/u);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

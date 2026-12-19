@@ -12,6 +12,12 @@ export {
   type NormalizedEvent,
 } from "./contract.ts";
 export {
+  analyticsPackageName,
+  analyticsRuntimeOrigin,
+  missingPythonModule,
+  type ComputeRuntimeOrigin,
+} from "./computeFacts.ts";
+export {
   analyticsAuthFailure,
   analyticsFailureClass,
   analyticsFailureCode,

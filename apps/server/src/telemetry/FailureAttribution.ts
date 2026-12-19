@@ -280,3 +280,185 @@ export function toolFailureAttribution(errorCode: string | undefined): {
             : "unknown";
   return { failureOwner: owner };
 }
+
+/**
+ * Why a compute session did not start, from `ComputeOperationError.reason`. Scient-managed Python
+ * is Scient's promise, so a runtime it cannot use or start is Scient's; a person's own runtime that
+ * is missing or broken is their environment's. A full host is Scient's limit.
+ */
+export function computeSessionStartAttribution(
+  reason: string | undefined,
+  managedRuntime: boolean,
+): FailureAttribution {
+  switch (reason) {
+    case "runtime-missing":
+      return { failureOwner: "environment", failureCategory: "runtime-missing" };
+    case "runtime-unusable":
+      return {
+        failureOwner: managedRuntime ? "scient" : "environment",
+        failureCategory: "runtime-unusable",
+      };
+    case "capability-missing":
+      return {
+        failureOwner: managedRuntime ? "scient" : "environment",
+        failureCategory: "missing-capability",
+      };
+    case "transport-failed":
+      return {
+        failureOwner: managedRuntime ? "scient" : "environment",
+        failureCategory: "runtime-start",
+      };
+    case "capacity-reached":
+      return { failureOwner: "scient", failureCategory: "capacity-reached" };
+    case "persistence-failed":
+      return { failureOwner: "scient", failureCategory: "persistence-failed" };
+    case "workspace-changed":
+      return { failureOwner: "input", failureCategory: "workspace-changed" };
+    default:
+      return { failureOwner: "unknown", failureCategory: "unknown" };
+  }
+}
+
+/** Why adding a package to a session failed, as the install path classified it. */
+export type PackageInstallFailure =
+  | "invalid-package-name"
+  | "session-not-running"
+  | "unsupported-runtime"
+  | "runtime-changed"
+  | "installer-unavailable"
+  | "package-resolution"
+  | "package-conflict"
+  | "package-download"
+  | "filesystem"
+  | "network";
+
+const PACKAGE_INSTALL_OWNERS: Readonly<Record<PackageInstallFailure, FailureOwner>> = {
+  "invalid-package-name": "input",
+  "session-not-running": "input",
+  // Scient adds packages only to Python sessions it launched with a library folder.
+  "unsupported-runtime": "scient",
+  "runtime-changed": "environment",
+  // Scient ships its own installer.
+  "installer-unavailable": "scient",
+  // A name no index has, or no build for this Python: the request or the platform.
+  "package-resolution": "unknown",
+  // What the person already installed pins a version the package cannot use.
+  "package-conflict": "environment",
+  "package-download": "unknown",
+  filesystem: "environment",
+  network: "external",
+};
+
+export function packageInstallAttribution(
+  failure: PackageInstallFailure | undefined,
+): FailureAttribution {
+  return failure === undefined
+    ? { failureOwner: "unknown", failureCategory: "unknown" }
+    : { failureOwner: PACKAGE_INSTALL_OWNERS[failure], failureCategory: failure };
+}
+
+/** Why a fresh notebook run or sweep did not finish, apart from a cell's own error. */
+export type NotebookRunFailure =
+  | "not-a-notebook"
+  | "notebook-busy"
+  | "setup-failed"
+  | "parameters-too-large"
+  | "empty-notebook"
+  | "cells-incomplete"
+  | "output-copy-failed"
+  | "project-changed"
+  | "publication-failed";
+
+const NOTEBOOK_RUN_OWNERS: Readonly<Record<NotebookRunFailure, FailureOwner>> = {
+  "not-a-notebook": "input",
+  "notebook-busy": "input",
+  // The run's parameters or inputs could not be read from the request.
+  "setup-failed": "input",
+  "parameters-too-large": "input",
+  "empty-notebook": "input",
+  // The session ended before every cell settled; its own end says why.
+  "cells-incomplete": "unknown",
+  "output-copy-failed": "scient",
+  "project-changed": "input",
+  "publication-failed": "scient",
+};
+
+export function notebookRunAttribution(
+  failure: NotebookRunFailure | undefined,
+): FailureAttribution {
+  return failure === undefined
+    ? { failureOwner: "unknown", failureCategory: "unknown" }
+    : { failureOwner: NOTEBOOK_RUN_OWNERS[failure], failureCategory: failure };
+}
+
+/** A thread's workspace preparation failure, read from its typed causes; never their messages. */
+export interface WorkspacePreparationFacts extends FailureAttribution {
+  readonly failureStep?: string;
+  readonly platformMethod?: string;
+  readonly platformReason?: string;
+}
+
+const PLATFORM_METHODS: ReadonlySet<string> = new Set([
+  "symlink",
+  "link",
+  "copy",
+  "copyFile",
+  "makeDirectory",
+  "rename",
+  "remove",
+  "readDirectory",
+  "readFile",
+  "writeFile",
+  "stat",
+  "realPath",
+  "chmod",
+  "access",
+]);
+
+const fieldOf = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+const tagOf = (value: unknown) => {
+  const tag = fieldOf(value, "_tag");
+  return typeof tag === "string" ? tag : undefined;
+};
+
+export function workspacePreparationAttribution(error: unknown): WorkspacePreparationFacts {
+  const operation = tagOf(error) === "ThreadLaunchError" ? fieldOf(error, "operation") : undefined;
+  const failureStep = typeof operation === "string" ? operation : undefined;
+  const step = failureStep === undefined ? {} : { failureStep };
+  // The project's own setup script failing is the project's code.
+  if (failureStep === "run-setup-script")
+    return { failureOwner: "code", failureCategory: "setup-script", ...step };
+  let cause: unknown = failureStep === undefined ? error : fieldOf(error, "cause");
+  for (let depth = 0; depth < 6 && cause !== undefined && cause !== null; depth += 1) {
+    const tag = tagOf(cause);
+    if (tag === "PlatformError") {
+      const reason = fieldOf(cause, "reason");
+      const reasonTag = tagOf(reason);
+      const method = fieldOf(reason, "method");
+      const platformMethod =
+        typeof method === "string" ? (PLATFORM_METHODS.has(method) ? method : "other") : undefined;
+      const platform = {
+        ...step,
+        ...(platformMethod === undefined ? {} : { platformMethod }),
+        ...(reasonTag === undefined || reasonTag === "BadArgument"
+          ? {}
+          : { platformReason: reasonTag }),
+      };
+      if (reasonTag === "PermissionDenied")
+        // Windows refuses symbolic links without Developer Mode; relying on one is Scient's choice.
+        return {
+          failureOwner: method === "symlink" ? "scient" : "environment",
+          failureCategory: "permission",
+          ...platform,
+        };
+      return { failureOwner: "unknown", failureCategory: "filesystem", ...platform };
+    }
+    if (tag === "GitCommandError")
+      return { failureOwner: "unknown", failureCategory: "git-failed", ...step };
+    if (tag === "ThreadLaunchBaseRefError")
+      return { failureOwner: "input", failureCategory: "base-ref", ...step };
+    cause = fieldOf(cause, "cause");
+  }
+  return { failureOwner: "unknown", failureCategory: "unknown", ...step };
+}

@@ -33,7 +33,13 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { notebookSourceDigest } from "../../../scient/notebook/notebookRevisionSource.ts";
-import { agentScope, ownedSession, toolError, type AgentScope } from "./agentComputeScope.ts";
+import {
+  agentScope,
+  computeFailed,
+  ownedSession,
+  toolError,
+  type AgentScope,
+} from "./agentComputeScope.ts";
 import {
   agentOutputText,
   isJsonMediaType,
@@ -62,8 +68,7 @@ const parseOutput = (json: string): unknown => {
     return null;
   }
 };
-const notebookFailed = (error: { readonly message: string }) =>
-  toolError("compute-failed", error.message);
+const notebookFailed = computeFailed;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

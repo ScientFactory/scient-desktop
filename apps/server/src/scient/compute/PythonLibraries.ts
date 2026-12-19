@@ -10,6 +10,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import type { ExecutionProcessPort } from "@scientfactory/execution";
+import {
+  installerStepFailure,
+  markPackageInstallFailure as marked,
+} from "../../telemetry/PackageInstallAnalytics.ts";
 import { privateKernelDirectory } from "./KernelSpecs.ts";
 import {
   managedPythonProvisioningEnvironment,
@@ -184,15 +188,30 @@ export function makePythonLibraries(input: {
   }) {
     const { executable, folder: directory, distribution } = target;
     if (!isDistributionName(distribution))
-      return yield* librariesError(`"${distribution}" is not a package name.`);
-    const { prefix, version } = yield* identify(executable);
+      return yield* marked(
+        librariesError(`"${distribution}" is not a package name.`),
+        "invalid-package-name",
+        "validate",
+      );
+    const { prefix, version } = yield* identify(executable).pipe(
+      Effect.mapError((error) => marked(error, "runtime-changed", "identify")),
+    );
     if (folderFor(prefix, version) !== directory)
-      return yield* librariesError(
-        "This Python changed since the session started. Restart the session, then add the package again.",
+      return yield* marked(
+        librariesError(
+          "This Python changed since the session started. Restart the session, then add the package again.",
+        ),
+        "runtime-changed",
+        "identify",
       );
     const uv = yield* Effect.tryPromise({
       try: (signal) => input.uv(signal),
-      catch: (cause) => librariesError("Scient's package installer is unavailable.", cause),
+      catch: (cause) =>
+        marked(
+          librariesError("Scient's package installer is unavailable.", cause),
+          "installer-unavailable",
+          "resolve",
+        ),
     });
     const { UV_MANAGED_PYTHON: _ignored, ...environment } = managedPythonProvisioningEnvironment(
       input.environment,
@@ -219,10 +238,19 @@ export function makePythonLibraries(input: {
       "--color",
       "never",
     ];
-    const failed = (cause: { readonly message: string }) =>
-      librariesError(`${distribution} could not be added: ${cause.message}`, cause);
+    const failed =
+      (step: "inspect" | "resolve" | "download") => (cause: { readonly message: string }) =>
+        marked(
+          librariesError(`${distribution} could not be added: ${cause.message}`, cause),
+          installerStepFailure(step, cause.message),
+          step,
+        );
     const fileError = (cause: unknown) =>
-      librariesError(`Scient could not write ${distribution} to its library folder.`, cause);
+      marked(
+        librariesError(`Scient could not write ${distribution} to its library folder.`, cause),
+        "filesystem",
+        "publish",
+      );
     const added = Effect.gen(function* () {
       const additions = yield* Effect.tryPromise({
         try: async () => {
@@ -247,7 +275,7 @@ export function makePythonLibraries(input: {
         ],
         input.computeDir,
         input.environment,
-      ).pipe(Effect.mapError(failed));
+      ).pipe(Effect.mapError(failed("inspect")));
       yield* run(
         "resolve",
         uv,
@@ -266,18 +294,27 @@ export function makePythonLibraries(input: {
         ],
         work,
         environment,
-      ).pipe(Effect.mapError(failed));
+      ).pipe(Effect.mapError(failed("resolve")));
       const [present, resolved] = yield* Effect.tryPromise({
         try: () =>
           Promise.all([
             NodeFSP.readFile(files.present, "utf8"),
             NodeFSP.readFile(files.resolved, "utf8"),
           ]),
-        catch: (cause) => librariesError("Scient could not read the resolved packages.", cause),
+        catch: (cause) =>
+          marked(
+            librariesError("Scient could not read the resolved packages.", cause),
+            "filesystem",
+            "resolve",
+          ),
       });
       const { missing, conflicts } = planInstall(present, resolved);
       if (conflicts.length > 0)
-        return yield* librariesError(`${distribution} needs ${conflicts.join("; ")}.`);
+        return yield* marked(
+          librariesError(`${distribution} needs ${conflicts.join("; ")}.`),
+          "package-conflict",
+          "resolve",
+        );
       if (missing.length === 0) return { added: missing };
       yield* run(
         "library",
@@ -285,7 +322,7 @@ export function makePythonLibraries(input: {
         ["pip", "install", "--target", files.staged, "--no-deps", ...uvOptions, ...missing],
         work,
         environment,
-      ).pipe(Effect.mapError(failed));
+      ).pipe(Effect.mapError(failed("download")));
       // One rename publishes the whole addition; a kernel appends it before its next cell.
       const name = `${yield* Clock.currentTimeMillis}-${NodeCrypto.randomUUID().slice(0, 8)}`;
       yield* Effect.tryPromise({

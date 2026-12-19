@@ -291,6 +291,15 @@ const make = Effect.gen(function* () {
     const key = [run.projectId, String(receipt.runId)]
       .map((part) => `${part.length}:${part}`)
       .join("|");
+    // Whose failure a failed program was, also for capture it ended before it could run.
+    const runAttribution =
+      receipt.status === "failed" || receipt.status === "lost"
+        ? programRunAttribution(
+            receipt.status,
+            receipt.exitCode,
+            notStartedReasons.get(String(receipt.runId)),
+          )
+        : undefined;
     // Phase/queue updates are not new work.
     if (isNewRun || isTerminal(receipt.status)) {
       yield* observeOperation({
@@ -309,15 +318,7 @@ const make = Effect.gen(function* () {
         trigger: "user",
         entry: "run-file",
         language: run.runtime.kind,
-        ...(receipt.status === "failed" || receipt.status === "lost"
-          ? {
-              attribution: programRunAttribution(
-                receipt.status,
-                receipt.exitCode,
-                notStartedReasons.get(String(receipt.runId)),
-              ),
-            }
-          : {}),
+        ...(runAttribution === undefined ? {} : { attribution: runAttribution }),
       });
       if (isTerminal(receipt.status)) notStartedReasons.delete(String(receipt.runId));
     }
@@ -347,10 +348,14 @@ const make = Effect.gen(function* () {
             : isTerminal(receipt.status)
               ? "failed"
               : "active";
+    // Capture still pending when the program failed never ran: that failure is the program's,
+    // not a Scient collection failure.
+    const captureNeverRan = status === "failed" && capture !== "succeeded" && capture !== "failed";
     yield* observeOperation({
       key: `${key}|artifacts`,
       operationKind: "compute-artifact",
       status,
+      ...(captureNeverRan && runAttribution !== undefined ? { attribution: runAttribution } : {}),
       startedAt: Date.parse(receipt.startedAt),
       ...(status === "active" ? {} : { finishedAt: yield* Clock.currentTimeMillis }),
       trigger: "user",
