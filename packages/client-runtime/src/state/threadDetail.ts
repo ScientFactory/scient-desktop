@@ -50,6 +50,9 @@ import {
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
+// SCIENT-FORK:START
+import { canForkFrozenLatestReply } from "./scientMessageFork.ts";
+// SCIENT-FORK:END
 
 /**
  * Shell/detail subscriptions can race after reconnect; cached detail may outlive newer shell metadata.
@@ -107,6 +110,9 @@ export function mergeEnvironmentThread(
 }
 
 const NO_FORK = Atom.make(null);
+// SCIENT-FORK:START
+const NO_FROZEN_REPLY_FORK = Atom.make(false);
+// SCIENT-FORK:END
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
   [],
 );
@@ -869,6 +875,18 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
+  // SCIENT-FORK:START — Scient's message fork also takes a frozen reply that has no run.
+  const frozenReplyForkableAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) =>
+      canForkFrozenLatestReply({
+        thread: get(quietThreadAtomFamily(key))?.projection.thread,
+        visibleTurnItems: get(quietVisibleTurnItemsAtomFamily(key)),
+        history: get(historyAtomFamily(key)),
+      }),
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-frozen-reply-forkable:${key}`)),
+  );
+  // SCIENT-FORK:END
+
   const timelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
     const select = makeTimelineVisibleTurnItemsSelector();
     return Atom.make((get) => select(get(visibleTurnItemsAtomFamily(key)))).pipe(
@@ -1042,6 +1060,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
     threadAtom: (ref: ScopedThreadRef) => threadAtomFamily(threadKey(ref)),
     latestForkTargetAtom: (ref: ScopedThreadRef | null) =>
       ref === null ? NO_FORK : latestForkTargetAtomFamily(threadKey(ref)),
+    // SCIENT-FORK:START
+    frozenReplyForkableAtom: (ref: ScopedThreadRef | null) =>
+      ref === null ? NO_FROZEN_REPLY_FORK : frozenReplyForkableAtomFamily(threadKey(ref)),
+    // SCIENT-FORK:END
     quietThreadAtom: (ref: ScopedThreadRef) => quietThreadAtomFamily(threadKey(ref)),
     visibleTurnItemsAtom: (ref: ScopedThreadRef) => visibleTurnItemsAtomFamily(threadKey(ref)),
     quietVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>

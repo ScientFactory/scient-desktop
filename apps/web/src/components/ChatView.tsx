@@ -4470,6 +4470,13 @@ function ChatViewContent(props: ChatViewProps) {
     (draftKey: string) => forkEnabled && composerDraftTargetKey === draftKey,
   );
   const forkTarget = useAtomValue(forkTargetAtom);
+  // SCIENT-FORK:START — Scient forks by message, so an imported conversation, or a fork, forks
+  // from its latest reply before its first native turn, though that reply has no run.
+  const frozenReplyForkableAtom = environmentThreadDetails.frozenReplyForkableAtom(
+    forkEnabled ? routeThreadDetailRef : null,
+  );
+  const frozenReplyForkable = useAtomValue(frozenReplyForkableAtom);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — while the agent works, `/fork` opens Scient's card for the running turn
   // with its work so far; a shown approval does not hold it back.
   const scientRunningTurnForkable = Boolean(
@@ -4495,14 +4502,20 @@ function ChatViewContent(props: ChatViewProps) {
       threadEnvironment.loadEarlierHistory,
     );
     if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
-    if (!target || !canStillFork(composerDraftTargetKey))
+    if (
+      // SCIENT-FORK:START — the loaded history's latest reply may be a frozen one.
+      (!target && !appAtomRegistry.get(frozenReplyForkableAtom)) ||
+      // SCIENT-FORK:END
+      !canStillFork(composerDraftTargetKey)
+    )
       toastManager.add({ type: "info", title: messages(FORK_UNAVAILABLE) });
     // SCIENT-FORK:START — Scient's fork card for the latest response (scient/fork).
     else if (consumeCommand()) onForkConversation();
     // SCIENT-FORK:END
   });
   // SCIENT-FORK:START
-  const onForkLatest = forkTarget || scientRunningTurnForkable ? forkLatest : undefined;
+  const onForkLatest =
+    forkTarget || frozenReplyForkable || scientRunningTurnForkable ? forkLatest : undefined;
   // SCIENT-FORK:END
   const onCompactContext = () => {
     if (compactDisabled) return;
