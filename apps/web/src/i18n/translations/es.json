@@ -36659,6 +36659,7 @@
   "be4090a5457226e6": "Esta figura necesita un tamaño de diseño medible antes de que WebGL pueda iniciarse. Vuelve a intentarlo cuando la tarjeta haya terminado de maquetarse.",
   "92e454bb66ada548": "Esta figura necesita WebGL, pero no hay ningún contexto gráfico disponible. Desplázate lejos de otras figuras 3D o de alta densidad y vuelve a intentarlo.",
   "33f68d371a95b605": "ChatGPT (requiere iniciar sesión)",
+  "c8d566e0caaeeb20": "Este equipo: descargar un modelo…",
   "3fbecd4265ddf928": "Desactivado",
   "a135458db20815f8": "Modelo local",
   "df0df2b1ecc2c973": "Motor seleccionado no disponible",

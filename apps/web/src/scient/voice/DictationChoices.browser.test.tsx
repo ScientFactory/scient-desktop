@@ -28,7 +28,8 @@ vi.mock("./cloudDictation", () => ({
 }));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
 // A plain row: the real one reads settings scopes from a live environment.
-vi.mock("../../components/settings/settingsLayout", () => ({
+vi.mock("../../components/settings/settingsLayout", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../components/settings/settingsLayout")>()),
   SettingsRow: ({ control }: { readonly control: ReactNode }) => <div>{control}</div>,
 }));
 vi.mock("../../components/settings/CloudVoiceConfiguration", () => ({
@@ -42,15 +43,17 @@ function statusFor(modelId: string) {
   return { supported: true, modelId } as EnvironmentSpeechStatus;
 }
 
+const INSTALLED = [
+  { id: "model-a", name: "Model A", state: "installed" },
+  { id: "model-b", name: "Model B", state: "installed" },
+];
+
 /** The catalog the settings panel passes: `run` refreshes the environment's status after work. */
-function Choices() {
+function Choices({ models = INSTALLED }: { readonly models?: readonly object[] }) {
   const [status, setStatus] = useState(statusFor(server.selected));
   const [pending, setPending] = useState(false);
   const catalog = {
-    models: [
-      { id: "model-a", name: "Model A", state: "installed" },
-      { id: "model-b", name: "Model B", state: "installed" },
-    ],
+    models,
     status,
     loading: false,
     run: async (_label: string, work: () => Promise<unknown>) => {
@@ -95,4 +98,34 @@ it("shows the local model just chosen, not the one selected before", async () =>
 
   await expect.element(menu).toHaveTextContent("Model B");
   expect(server.selected).toBe("model-b");
+});
+
+it("offers this computer with a model download while no local model is installed", async () => {
+  using _destination = chosenLocalDestination();
+  await using _screen = await render(
+    <>
+      <Choices models={[{ id: "model-a", name: "Model A", state: "available" }]} />
+      <section id="voice-models" tabIndex={-1} aria-label="Speech models" />
+    </>,
+  );
+  const menu = page.getByRole("combobox", { name: "Dictate with" });
+
+  await menu.click();
+  await expect.element(page.getByRole("option", { name: "Model A" })).not.toBeInTheDocument();
+  await page.getByRole("option", { name: "This computer: download a model…" }).click();
+
+  await expect.element(page.getByRole("region", { name: "Speech models" })).toHaveFocus();
+  expect(server.selected).toBe("model-a");
+});
+
+it("lists installed models instead of the download entry", async () => {
+  using _destination = chosenLocalDestination();
+  await using _screen = await render(<Choices />);
+
+  await page.getByRole("combobox", { name: "Dictate with" }).click();
+
+  await expect.element(page.getByRole("option", { name: "Model B" })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: "This computer: download a model…" }))
+    .not.toBeInTheDocument();
 });

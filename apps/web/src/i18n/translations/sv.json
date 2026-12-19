@@ -36442,6 +36442,7 @@
   "be4090a5457226e6": "Den här figuren behöver en mätbar layoutstorlek innan WebGL kan starta. Försök igen när kortet har lagts ut.",
   "92e454bb66ada548": "Den här figuren kräver WebGL, men ingen grafikkontext är tillgänglig. Scrolla bort från andra 3D-figurer eller figurer med hög täthet och försök sedan igen.",
   "33f68d371a95b605": "ChatGPT (inloggning krävs)",
+  "c8d566e0caaeeb20": "Den här datorn: ladda ned en modell…",
   "3fbecd4265ddf928": "Av",
   "a135458db20815f8": "Lokal modell",
   "df0df2b1ecc2c973": "Den valda motorn är inte tillgänglig",

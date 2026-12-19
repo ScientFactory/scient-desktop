@@ -36190,6 +36190,7 @@
   "be4090a5457226e6": "This figure needs a measurable layout size before WebGL can start. Retry after the card has finished laying out.",
   "92e454bb66ada548": "This figure needs WebGL, but a graphics context is not available. Scroll away from other 3D or high-density figures, then retry.",
   "33f68d371a95b605": "ChatGPT (sign-in required)",
+  "c8d566e0caaeeb20": "This computer: download a model…",
   "3fbecd4265ddf928": "Off",
   "a135458db20815f8": "Local model",
   "df0df2b1ecc2c973": "Selected engine unavailable",
