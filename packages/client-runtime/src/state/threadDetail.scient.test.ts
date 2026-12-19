@@ -98,6 +98,12 @@ describe("fork availability for Scient's message fork", () => {
     expect(forkAvailability(imported)).toEqual({ target: null, frozenReply: true });
   });
 
+  it("forks a conversation migrated from the old thread store before its first native turn", () => {
+    // The V1 importer writes completed replies without a run, as conversation import does.
+    const migrated = conversation("v1_import", [reply("migrated", 1, null)]);
+    expect(forkAvailability(migrated)).toEqual({ target: null, frozenReply: true });
+  });
+
   it("forks a Scient fork from its inherited reply before the first native turn", () => {
     const fork = conversation("scient_fork", [reply("inherited", 1, null)]);
     expect(forkAvailability(fork).frozenReply).toBe(true);
