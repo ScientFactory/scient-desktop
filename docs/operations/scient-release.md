@@ -290,6 +290,16 @@ tag or release already exists.
    Use a source build with the automatic update preference. With it on, verify the
    installed target on disk and the restored workspace on a separate, manual launch.
    With it off, verify that quitting leaves the source version in place.
+   On each Mac architecture the second upgrade seeds the installed updater’s empty cache
+   with the signed source ZIP and its sealed blockmap. Its loopback URL selects
+   single-range requests. A full download or a reconstructed ZIP with a different
+   SHA-512 fails the run. The other two upgrades start with empty caches and must
+   each fetch the complete ZIP. Their JSON receipts include the target ZIP body
+   bytes, ranges, loopback transfer time and SHA-512 before restart. To exercise a
+   version skip, use an earlier rehearsal as `source_run_id` with the same `target_run_id`.
+   Both rehearsals must build the same product code, including the packaging
+   rules. Measuring a change in layout across shipped releases requires their
+   actual ZIPs and blockmaps.
    The harness checks candidate hashes and source commits, uses a loopback
    managed feed and synthetic project, drives the real restart controls, and
    temporarily freezes autosave to type and confirm an actual unsaved file edit,

@@ -785,6 +785,11 @@ export const makeAccountsRpcHandlers = ({
         WS_METHODS.accountsRestorePasswordVersion,
         accounts.restorePasswordVersion(input.undoId),
       ),
+    [WS_METHODS.accountsRememberHujiId]: (input) =>
+      observe(
+        WS_METHODS.accountsRememberHujiId,
+        feature("accounts.fill")(accounts.rememberHujiId(input.origin, input.id, input.email)),
+      ),
     [WS_METHODS.accountsFillValues]: (input) =>
       observe(
         WS_METHODS.accountsFillValues,
@@ -801,6 +806,7 @@ export const makeAccountsRpcHandlers = ({
                 input.tab,
                 recordAs,
                 input.autoSubmit === true,
+                input.hujiTab === true,
               ),
             ),
           ),
@@ -1077,6 +1083,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         disconnectOnePassword: missingService,
         importPasswords: unavailable,
         fillValues: unavailable,
+        rememberHujiId: unavailable,
         reveal: unavailable,
         usePassword: unavailable,
         removePasswordVersion: unavailable,

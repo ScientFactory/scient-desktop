@@ -851,7 +851,18 @@ export interface AccountsServiceShape {
      * login by itself (`automaticSignInBlocks`), within the site's budget.
      */
     autoSubmit?: boolean,
+    /** For HUJI's code tabs on its sign-in: the ID and proven codes alone, no password. */
+    hujiTab?: boolean,
   ) => Effect.Effect<AccountFillValues, AccountsError>;
+  /**
+   * The ID a person typed beside `email` on HUJI's texted-code tab, once HUJI matched the two: kept
+   * as the ID (`hujiId`) of the HUJI logins saved under that email that have no codes setup.
+   */
+  readonly rememberHujiId: (
+    origin: string,
+    id: string,
+    email: string,
+  ) => Effect.Effect<boolean, AccountsError>;
   /**
    * The one fallback a sign-in on `key` (from `attemptKeys`) may make, another password, route or
    * code, at most once a day per login, kept across restarts. University and staying call it too;

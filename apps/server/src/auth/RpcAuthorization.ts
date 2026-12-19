@@ -202,6 +202,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.accountsOnePasswordDisconnect]: AuthSettingsWriteScope,
   [WS_METHODS.accountsImportPasswords]: AuthSettingsWriteScope,
   [WS_METHODS.accountsFillValues]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsRememberHujiId]: AuthSettingsWriteScope,
   [WS_METHODS.accountsReveal]: AuthSettingsWriteScope,
   [WS_METHODS.accountsUsePassword]: AuthSettingsWriteScope,
   [WS_METHODS.accountsRemovePasswordVersion]: AuthSettingsWriteScope,

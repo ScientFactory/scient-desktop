@@ -2438,6 +2438,41 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues
   that login's waiting papers. Opening the menu only looks.
+- **HUJI in the person's own tab**: HUJI's sign-in (`idp.cc.huji.ac.il/simplesaml/module.php/hujicc/`)
+  shows the tabs each service allows. Moodle offers only **With temporary code** (`hujicc-tz9`, the
+  ID masked as a password, beside `hujicc-sms-email`) and **With OTP** (`hujicc-otp-username`, then
+  `hujicc-otp-password` for the PIN and code). Other services may add a password tab
+  (`hujicc-username`, `hujicc-password-input`), which fills and captures like any site.
+  `collectLoginFields` reports the ID box as the username box and the email beside it as the
+  second box, never as a password, with `hujiStep` (`sms` or `otp`). It never reports the PIN-and-code
+  box. Capture never keeps these tabs as a login. Each submission there goes as `huji-id`: with
+  `hujiId` and the email beside it when the person typed a 9-digit ID on the texted-code tab, and
+  empty otherwise (Scient's own fill, "With OTP", no ID), which drops any earlier one. The desktop
+  holds the last one per tab, with the document that sent it. The next HUJI document in that tab
+  settles it: the code step (`hujicc-form-sms-verify`, `huji-confirmed`), which HUJI shows only
+  when the ID and email match, sends it to `rememberHujiId` once. Any other HUJI document
+  (`huji-page`), a page reached by Back, Forward or reload, leaving HUJI, three minutes, or closing the tab
+  drops it; the sending document's own late load decides nothing. The server saves it in Scient
+  as `hujiId` on each HUJI login whose username is that email and that has no codes setup, and
+  replaces an older ID. Such a `hujiId` must be a 9-digit value kept in Scient, and changing the
+  login's username clears it. Removing the codes setup removes its ID; the next one HUJI confirms
+  is kept again. HUJI's code
+  step itself is any site's code step, as before 0.6.42. Scient's own sign-in
+  passes `skipHujiIdBoxes` and reads these forms by id, so it never sends a text by itself.
+  On a `hujiStep` form in the person's own tab, any profile, autofill asks `hujiTabLogin` with a
+  server at `ACCOUNTS_PROTOCOL_12` or later. It picks the tab profile's own HUJI login, else the only
+  one saved, and never chooses between two people. Rows without a username are each their own
+  person. Another copy's proven codes are used only when it has the same saved username.
+  `fillValues` with `hujiTab` reads only the HUJI fields and returns `hujiId`. Without one, the
+  texted-code tab gets the email alone. With codes HUJI accepted and has not refused since, it also returns
+  `hujiCode` (the PIN and the authenticator's current code) and `hujiPeriod`. The desktop's own HUJI
+  fill (`hujiStep`, `hujiId`, `hujiEmail`, `hujiCode`) fills only the boxes of the tab the values
+  were meant for, while that tab still shows and nothing in its form was typed. That is the ID box,
+  plus the email box on the texted-code tab or the PIN-and-code box on "With OTP". With a code on the
+  texted-code tab, it clicks "With OTP" once per page, so a person who goes back keeps the texted
+  code. Each period a fresher code replaces only Scient's own earlier one (`hujiCodeExpected`). The
+  person presses Enter: nothing is submitted, and only Scient's own sign-in signs in by itself. A
+  saved username never goes into an ID box.
   Other failures may carry a redacted form notice to the person's press only. A failed page
   left open for inspection closes on the next press only while still on the original host. A tab the web client opened for a press
   remembers the panel tab the press came from (`returnTo` on the browser surface); when it closes

@@ -19,6 +19,7 @@ import {
   EnvironmentId,
   DesktopPreviewTabInputSchema,
   type DesktopCapturedSignIn,
+  type DesktopHujiIdTyped,
 } from "@t3tools/contracts";
 import * as Electron from "electron";
 import * as NodeFS from "node:fs";
@@ -130,6 +131,11 @@ const Fill = Schema.Struct({
   documentId: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
   automatic: Schema.optional(Schema.Boolean),
   submit: Schema.optional(Schema.Boolean),
+  hujiStep: Schema.optional(Schema.Literals(["sms", "otp"])),
+  hujiId: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
+  hujiEmail: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
+  hujiCode: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
+  hujiCodeExpected: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 const Sites = Schema.Struct({
   profileId: BrowserProfileId,
@@ -141,10 +147,12 @@ const Sites = Schema.Struct({
 const Capture = Schema.Struct({
   url: Schema.String.check(Schema.isMaxLength(2048)),
   path: Schema.String.check(Schema.isMaxLength(2048)),
-  step: Schema.Literals(["password", "username"]),
+  step: Schema.Literals(["password", "username", "huji-id", "huji-confirmed", "huji-page"]),
   username: Value,
   password: Value,
   newPassword: Schema.optional(Value),
+  hujiId: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{9}$/))),
+  page: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
 });
 
 const decodeTrialResult = Schema.decodeUnknownOption(
@@ -1274,11 +1282,48 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
   if (contents !== event.sender || !isCaptureGuest(event)) return;
   const origin = safeHttpOrigin(contents.getURL());
   if (origin === null || decoded.value.url !== origin) return;
-  const { step, username, password, path, newPassword } = decoded.value;
+  const { step, username, password, path, newPassword, hujiId, page } = decoded.value;
+  // A typed HUJI ID is never a password. It is kept only if the next HUJI document in this tab
+  // asks for HUJI's texted code (HUJI's match of ID and email). Anything else sent or shown, a
+  // history restore, leaving HUJI, or closing the tab drops it; the sender's own late load doesn't.
+  const hujiKey = `${tabId}\u0000${origin}`;
+  const now = yield* Clock.currentTimeMillis;
+  if (step === "huji-id" || step === "huji-confirmed" || step === "huji-page") {
+    for (const [stale, { at }] of hujiIdsSent)
+      if (now - at >= HUJI_CONFIRM_MS) hujiIdsSent.delete(stale);
+    const sent = hujiIdsSent.get(hujiKey);
+    if (step !== "huji-id" && sent && page !== undefined && page === sent.page) return;
+    hujiIdsSent.delete(hujiKey);
+    if (origin !== "https://idp.cc.huji.ac.il") return;
+    if (step === "huji-id") {
+      if (!hujiId || !username || !page) return;
+      hujiIdsSent.set(hujiKey, { hujiId, email: username, page, at: now });
+      if (!hujiTabsWatched.has(contents)) {
+        hujiTabsWatched.add(contents);
+        const drop = () => {
+          for (const key of hujiIdsSent.keys())
+            if (key.startsWith(`${tabId}\u0000`)) hujiIdsSent.delete(key);
+        };
+        contents.on("did-navigate", (_event, url) => {
+          if (safeHttpOrigin(url) !== "https://idp.cc.huji.ac.il") drop();
+        });
+        contents.once("destroyed", drop);
+      }
+      return;
+    }
+    if (step === "huji-confirmed" && sent)
+      hostWindow.value.webContents.send(Channels.HUJI_ID_TYPED, {
+        tabId,
+        profileId: identity.profileId,
+        url: origin,
+        hujiId: sent.hujiId,
+        email: sent.email,
+      } satisfies DesktopHujiIdTyped);
+    return;
+  }
   // A change or sign-in form was sent: its own request is looked for (see `armFill`), briefly.
   if (newPassword || password) submitSeen(contents.id);
-  const key = `${tabId}\u0000${origin}`;
-  const now = yield* Clock.currentTimeMillis;
+  const key = hujiKey;
   // A username step is kept for the password step that follows, in this process: a page's own
   // memory ends with the page. It is never sent on its own.
   if (step === "username" && !newPassword) {
@@ -1307,6 +1352,14 @@ export const forwardCapturedSignIn = Effect.fn("DesktopAccounts.forwardCapturedS
 });
 
 const USERNAME_STEP_MS = 10 * 60_000;
+/** How long a HUJI texted-code request waits for HUJI's next page, a captcha included. */
+const HUJI_CONFIRM_MS = 3 * 60_000;
+const hujiTabsWatched = new WeakSet<Electron.WebContents>();
+/** The ID and email a HUJI texted-code request sent from each tab, until HUJI's next page. */
+const hujiIdsSent = new Map<
+  string,
+  { readonly hujiId: string; readonly email: string; readonly page: string; readonly at: number }
+>();
 const earlierUsernames = new Map<string, { readonly username: string; readonly at: number }>();
 
 const FormReport = Schema.Struct({
@@ -1326,6 +1379,7 @@ const FormReport = Schema.Struct({
   offer: Schema.optional(AccountPageOffer),
   code: Schema.optional(Schema.Literal(true)),
   oneTimeCode: Schema.optional(Schema.Literal(true)),
+  hujiStep: Schema.optional(Schema.Literals(["sms", "otp"])),
   newPassword: Schema.optional(
     Schema.Struct({
       minLength: Schema.Number,
