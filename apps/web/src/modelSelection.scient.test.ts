@@ -192,6 +192,16 @@ describe("saved choices under curated defaults", () => {
       expected: astra63,
     },
     { driver: "omp", slugs: ["local/keyless", "openai/unknown-price"], expected: "local/keyless" },
+    {
+      driver: "omp",
+      slugs: [astra62, astra63, "openai/unknown-price", "local/keyless"],
+      record: {
+        hiddenModels: [astra63],
+        modelOrder: ["local/keyless", "openai/unknown-price"],
+        shownModels: [],
+      },
+      expected: "local/keyless",
+    },
   ])("picks $expected as the automatic $driver text-generation model", (testCase) => {
     const base = provider({
       provider: ProviderDriverKind.make(testCase.driver),

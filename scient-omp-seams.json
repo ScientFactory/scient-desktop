@@ -46,6 +46,7 @@
     "packages/shared/src/scientModel.ts",
     "packages/shared/src/scientModelVisibility.ts",
     "packages/shared/src/scientModelVisibility.test.ts",
+    "apps/server/src/textGeneration/settingsAutomaticModel.ts",
     "apps/server/src/scient/providerLifecycle/CustomModelRpcHandlers.ts",
     "apps/web/src/components/ScientProviderIcons.tsx",
     "packages/client-runtime/src/scientProviderClients.ts",

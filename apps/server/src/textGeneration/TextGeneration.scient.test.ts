@@ -398,21 +398,42 @@ describe("TextGeneration.make", () => {
       expected: "local/keyless",
     },
     {
+      caseTitle: "the saved order once the person hid the shown default",
+      driver: "omp",
+      slugs: [astra62, astra63, "openai/unknown-price", "local/keyless"],
+      record: {
+        hiddenModels: [astra63],
+        modelOrder: ["local/keyless", "openai/unknown-price"],
+        shownModels: [],
+      },
+      expected: "local/keyless",
+    },
+    {
       // Settings shows Pi's synthetic row; dispatch keeps main's catalog order behind it.
       caseTitle: "Pi's synthetic default row",
       driver: "pi",
       slugs: ["default", "local/keyless", "openai/unknown-price"],
       expected: "local/keyless",
     },
+    {
+      caseTitle: "a model discovery reports unavailable",
+      driver: "pi",
+      slugs: ["default", "local/keyless", "openai/unknown-price"],
+      unavailable: ["local/keyless"],
+      expected: "openai/unknown-price",
+    },
   ] as const)("dispatches the automatic model Settings shows, under $caseTitle", (testCase) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make(testCase.driver);
+      const unavailable: ReadonlyArray<string> =
+        "unavailable" in testCase ? testCase.unavailable : [];
       const snapshot = nativeSnapshot(instanceId, testCase.driver, {
         models: testCase.slugs.map((slug) => ({
           slug,
           name: slug,
           isCustom: false,
           capabilities: null,
+          ...(unavailable.includes(slug) ? { unavailableReason: "No longer listed." } : {}),
         })),
       });
       let received: ModelSelection | undefined;
@@ -486,6 +507,50 @@ describe("TextGeneration.make", () => {
         modelSelection: createModelSelection(instanceId, "omp-default"),
       });
       expect(received?.model).toBe(astra63);
+    }),
+  );
+  it.effect("trusts discovery's availability over the registry's last catalog", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("pi");
+      const model = (slug: string, unavailableReason?: string) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+        ...(unavailableReason ? { unavailableReason } : {}),
+      });
+      // Discovery dropped the local model; the registry hasn't published that refresh yet.
+      const snapshot = nativeSnapshot(instanceId, "pi", {
+        models: [model("default"), model("local/keyless", "No longer listed."), model("openai/x")],
+      });
+      const published = [
+        {
+          ...snapshot,
+          models: [
+            { ...model("default"), isDefault: true },
+            model("local/keyless"),
+            model("openai/x"),
+          ],
+        },
+      ];
+      let received: ModelSelection | undefined;
+      const instance = makeStubInstance(
+        instanceId,
+        makeStubTextGeneration({
+          generateBranchName: (input) =>
+            Effect.sync(() => {
+              received = input.modelSelection;
+              return { branch: "generated" };
+            }),
+        }),
+        { driver: "pi", snapshot: Effect.succeed(snapshot) },
+      );
+      yield* (yield* makeGeneration([instance], {}, published)).generateBranchName({
+        cwd: process.cwd(),
+        message: "Feature",
+        modelSelection: createModelSelection(instanceId, "pi-default"),
+      });
+      expect(received?.model).toBe("openai/x");
     }),
   );
   // regression: 7cafe52bb8 fix(server): keep thread titles tied to user intent (#10720)

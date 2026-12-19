@@ -10,11 +10,11 @@ import {
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { resolveAutomaticModel, resolveHiddenModels } from "@t3tools/shared/model";
+import { type FeaturedModels, resolveAutomaticModel } from "@t3tools/shared/model";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Option from "effect/Option";
 import * as ModelManifest from "../provider/ModelManifest.ts";
-import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
+import { settingsAutomaticModel } from "./settingsAutomaticModel.ts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
@@ -70,8 +70,9 @@ type TextGenerationOp =
 
 // SCIENT-FORK: what the model picker reads; settings are absent when they can't be read.
 interface PickerView {
-  /** The catalog clients received for this snapshot's instance, or one published the same way. */
-  readonly publishedModels: (snapshot: ServerProvider) => ServerProvider["models"];
+  readonly featured: FeaturedModels;
+  /** The default the registry published for the snapshot's instance; `null` without one. */
+  readonly publishedDefault: (snapshot: ServerProvider) => string | undefined | null;
   readonly settings: Pick<ServerSettingsData, "providerModelPreferences" | "favorites"> | undefined;
 }
 
@@ -102,32 +103,30 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
   // Read the catalog already owned by discovery. Metadata generation must not
   // launch another probe or silently replace an explicit model selection.
   const snapshot = yield* instance.snapshot.getSnapshot;
-  // SCIENT-FORK:START — resolve as Settings does: the catalog clients received, with its
-  // published default and curated defaults, less the models the picker hides. Visibility is
-  // settled there, so it no longer ranks. Only models discovery still lists are candidates.
+  const models = snapshot.models.filter((model) => {
+    // Extension-only models cannot run text generation.
+    if (model.supportsTextGeneration === false) return false;
+    const decoded = splitAgentModelSlug(model.slug);
+    return decoded && encodeAgentModelSlug(decoded.provider, decoded.modelId) === model.slug;
+  });
+  // SCIENT-FORK:START — dispatch the model Settings shows when it is one of these; otherwise
+  // (Pi's synthetic default row, or nothing shown) choose from the catalog as before.
   const view = yield* picker;
-  const published = view.publishedModels(snapshot);
-  const hidden = new Set(
-    resolveHiddenModels(
-      instance.driverKind,
-      published,
-      view.settings?.providerModelPreferences?.[instanceId],
-      (view.settings?.favorites ?? []).flatMap((favorite) =>
-        favorite.provider === instanceId ? [favorite.model] : [],
-      ),
+  const shown = settingsAutomaticModel({
+    driver: instance.driverKind,
+    models: snapshot.models,
+    featured: view.featured,
+    publishedDefault: view.publishedDefault(snapshot),
+    preferences: view.settings?.providerModelPreferences?.[instanceId],
+    favoriteSlugs: (view.settings?.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === instanceId ? [favorite.model] : [],
     ),
-  );
-  const discovered = new Set(snapshot.models.map((model) => model.slug));
-  const models = published
-    .filter((model) => discovered.has(model.slug) && (model.isCustom || !hidden.has(model.slug)))
-    .map(({ hiddenByDefault: _settled, ...model }) => model)
-    // SCIENT-FORK:END
-    .filter((model) => {
-      // Extension-only models cannot run text generation.
-      if (model.supportsTextGeneration === false) return false;
-      const decoded = splitAgentModelSlug(model.slug);
-      return decoded && encodeAgentModelSlug(decoded.provider, decoded.modelId) === model.slug;
-    });
+  });
+  const automaticModel =
+    shown !== undefined && models.some((model) => model.slug === shown)
+      ? shown
+      : resolveAutomaticModel(instance.driverKind, models);
+  // SCIENT-FORK:END
   const model =
     models.length > 0 &&
     instance.enabled &&
@@ -139,7 +138,7 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
     !snapshot.probePending &&
     snapshot.availability !== "unavailable" &&
     snapshot.supportsTextGeneration !== false
-      ? resolveAutomaticModel(instance.driverKind, models)
+      ? automaticModel // SCIENT-FORK
       : undefined;
   if (!model) {
     return yield* new TextGenerationError({
@@ -160,8 +159,8 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
-  // SCIENT-FORK:START — the registry's published catalogs when the server has one; otherwise
-  // a snapshot published the same way, with the manifest or the bundled lists.
+  // SCIENT-FORK:START — the registry's published defaults when the server has one, and the
+  // manifest's curated lists or the bundled ones.
   const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const pickerView: Effect.Effect<PickerView> = Effect.gen(function* () {
@@ -173,14 +172,15 @@ export const make = Effect.gen(function* () {
       : [];
     const settings = Option.getOrUndefined(yield* Effect.option(serverSettings.getSettings));
     return {
-      publishedModels: (snapshot) => {
+      featured: ModelManifest.featuredModels(currentManifest),
+      publishedDefault: (snapshot) => {
         const received = providers.find(
           (provider) =>
             provider.instanceId === snapshot.instanceId && provider.driver === snapshot.driver,
         )?.models;
         return received !== undefined && received.length > 0
-          ? received
-          : publishProviderSnapshot(snapshot, currentManifest).models;
+          ? received.find((model) => model.isDefault)?.slug
+          : null;
       },
       settings,
     };
