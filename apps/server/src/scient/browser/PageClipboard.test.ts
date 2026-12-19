@@ -1,0 +1,215 @@
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+
+import * as PageClipboard from "./PageClipboard.ts";
+
+let browser: Browser;
+let context: BrowserContext;
+let page: Page;
+
+beforeAll(async () => {
+  // Every site in its own process, as in the desktop app, so the other origin's frame is remote.
+  browser = await chromium.launch({ headless: true, args: ["--site-per-process"] });
+});
+afterAll(async () => {
+  await browser?.close();
+});
+beforeEach(async () => {
+  context = await browser.newContext();
+  page = await context.newPage();
+});
+afterEach(async () => {
+  await context.close();
+});
+
+// Sheets' own clipboard format, which only its own copy produces and its paste reads.
+const SHEETS_FORMAT = "application/x-vnd.google-docs-embedded-grid_range_clip+wrapped";
+
+// Records every format a paste event carries and takes the paste, as a rich editor does.
+const RECORDING_EDITOR = `<div contenteditable id=editor></div><script>
+  window.pasted = [];
+  editor.addEventListener("paste", (event) => {
+    event.preventDefault();
+    pasted.push(Object.fromEntries([...event.clipboardData.types].map((type) => [type, event.clipboardData.getData(type)])));
+  });
+</script>`;
+
+// Puts its own formats on the clipboard and takes the copy or cut, as Sheets does for a range.
+const COPYING_GRID = (
+  formats: Record<string, string>,
+) => `<div tabindex=0 id=grid>grid</div><script>
+  for (const kind of ["copy", "cut"]) grid.addEventListener(kind, (event) => {
+    event.preventDefault();
+    for (const [type, value] of Object.entries(${JSON.stringify(formats)})) event.clipboardData.setData(type, value);
+  });
+</script>`;
+
+const pastedIn = (frame = page.mainFrame()) =>
+  frame.evaluate(() => (globalThis as unknown as { pasted: Array<Record<string, string>> }).pasted);
+
+describe("paste", () => {
+  it("delivers every format to the element focused inside a cross-origin frame", async () => {
+    await context.route("http://*.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: route.request().url().startsWith("http://outer.test")
+          ? `<iframe src="http://inner.test/"></iframe>`
+          : RECORDING_EDITOR,
+      }),
+    );
+    await page.goto("http://outer.test/");
+    const frame = page.frames()[1]!;
+    await frame.locator("#editor").focus();
+    const formats = {
+      "text/plain": "a\tb",
+      "text/html": "<table><tr><td>a</td><td>b</td></tr></table>",
+      [SHEETS_FORMAT]: '{"grid":[["a","b"]]}',
+    };
+
+    expect(await PageClipboard.paste(page, formats)).toEqual({ paste: "handled" });
+
+    expect(await pastedIn(frame)).toEqual([formats]);
+  });
+
+  it("inserts the plain text into a field the page leaves alone", async () => {
+    await page.setContent(
+      `<input id=field value="ab"><script>window.inputs=[];field.oninput=(e)=>inputs.push(e.inputType)</script>`,
+    );
+    await page.evaluate("field.focus(); field.setSelectionRange(1, 1)");
+
+    expect(
+      await PageClipboard.paste(page, { "text/plain": "XY", "text/html": "<b>XY</b>" }),
+    ).toEqual({ paste: "inserted" });
+
+    expect(await page.locator("#field").inputValue()).toBe("aXYb");
+    expect(await page.evaluate("inputs")).toEqual(["insertText"]);
+  });
+
+  it("reports a paste nothing took", async () => {
+    await page.setContent(`<button>Go</button>`);
+    await page.locator("button").focus();
+
+    expect(await PageClipboard.paste(page, { "text/plain": "x" })).toEqual({ paste: "ignored" });
+  });
+});
+
+describe("copy and cut", () => {
+  it("return every format the page put on the clipboard and keep them for paste", async () => {
+    const formats = {
+      "text/plain": "1\t2",
+      "text/html": "<table><tr><td>1</td><td>2</td></tr></table>",
+      [SHEETS_FORMAT]: '{"grid":[[1,2]]}',
+    };
+    await page.setContent(`${COPYING_GRID(formats)}${RECORDING_EDITOR}`);
+    await page.locator("#grid").focus();
+
+    expect(await PageClipboard.copy(page, "copy")).toEqual({ formats });
+
+    await page.locator("#editor").focus();
+    expect(await PageClipboard.paste(page, undefined)).toEqual({ paste: "handled" });
+    expect(await pastedIn()).toEqual([formats]);
+  });
+
+  it("copy the selected text when the page leaves the event alone, and cut removes it", async () => {
+    await page.setContent(`<input id=field value="keep cut keep">`);
+    await page.evaluate("field.focus(); field.setSelectionRange(5, 8)");
+
+    expect(await PageClipboard.copy(page, "copy")).toEqual({ formats: { "text/plain": "cut" } });
+    expect(await page.locator("#field").inputValue()).toBe("keep cut keep");
+
+    expect(await PageClipboard.copy(page, "cut")).toEqual({ formats: { "text/plain": "cut" } });
+    expect(await page.locator("#field").inputValue()).toBe("keep  keep");
+  });
+
+  it("copies a document selection as text and HTML", async () => {
+    await page.setContent(`<p id=p>plain <b>bold</b></p>`);
+    await page.evaluate("getSelection().selectAllChildren(p)");
+
+    expect(await PageClipboard.copy(page, "copy")).toEqual({
+      formats: { "text/plain": "plain bold", "text/html": "plain <b>bold</b>" },
+    });
+  });
+
+  it("leaves out formats too large to return but still pastes them", async () => {
+    const formats = { "text/plain": "small", [SHEETS_FORMAT]: "x".repeat(250_000) };
+    await page.setContent(`${COPYING_GRID(formats)}${RECORDING_EDITOR}`);
+    await page.locator("#grid").focus();
+
+    expect(await PageClipboard.copy(page, "copy")).toEqual({
+      formats: { "text/plain": "small" },
+      omitted: { [SHEETS_FORMAT]: 250_000 },
+    });
+
+    await page.locator("#editor").focus();
+    await PageClipboard.paste(page, undefined);
+    expect(await pastedIn()).toEqual([formats]);
+  });
+
+  it("keeps each tab's clipboard to itself", async () => {
+    const formats = { "text/plain": "first tab" };
+    await page.setContent(COPYING_GRID(formats));
+    await page.locator("#grid").focus();
+    await PageClipboard.copy(page, "copy");
+    const other = await context.newPage();
+    await other.setContent(RECORDING_EDITOR);
+    await other.locator("#editor").focus();
+
+    await PageClipboard.paste(other, undefined);
+
+    expect(
+      await other.evaluate(
+        () => (globalThis as unknown as { pasted: Array<Record<string, string>> }).pasted,
+      ),
+    ).toEqual([{}]);
+  });
+});
+
+describe("clipboard shortcuts", () => {
+  it("use the tab's clipboard for the platform's copy and paste keys", async () => {
+    const formats = { "text/plain": "row", [SHEETS_FORMAT]: "{}" };
+    await page.setContent(`${COPYING_GRID(formats)}${RECORDING_EDITOR}`);
+    await page.locator("#grid").focus();
+
+    expect(await PageClipboard.press(page, { key: "ControlOrMeta+c" })).toEqual({ formats });
+
+    await page.locator("#editor").focus();
+    expect(await PageClipboard.press(page, { key: "ControlOrMeta+v" })).toEqual({
+      paste: "handled",
+    });
+    expect(await PageClipboard.press(page, { key: "ControlOrMeta+Shift+V" })).toEqual({
+      paste: "handled",
+    });
+    expect(await pastedIn()).toEqual([formats, { "text/plain": "row" }]);
+  });
+
+  it("follow the page's platform", () => {
+    const shortcut = (
+      key: string,
+      modifiers: ReadonlyArray<"Alt" | "Control" | "Meta" | "Shift">,
+      mac: boolean,
+    ) => PageClipboard.clipboardShortcut({ key, modifiers }, mac);
+    expect(shortcut("c", ["Meta"], true)).toBe("copy");
+    expect(shortcut("KeyX", ["Meta"], true)).toBe("cut");
+    expect(shortcut("V", ["Meta", "Shift"], true)).toBe("pasteText");
+    // Control+C interrupts a web terminal on a Mac; it is not copy there.
+    expect(shortcut("c", ["Control"], true)).toBeNull();
+    expect(shortcut("Insert", ["Shift"], true)).toBeNull();
+    expect(shortcut("c", ["Control"], false)).toBe("copy");
+    expect(shortcut("c", ["Meta"], false)).toBeNull();
+    expect(shortcut("Insert", ["Shift"], false)).toBe("paste");
+    expect(shortcut("Insert", ["Control"], false)).toBe("copy");
+    expect(shortcut("Delete", ["Shift"], false)).toBe("cut");
+    expect(shortcut("c", ["Control", "Alt"], false)).toBeNull();
+    expect(shortcut("a", ["Meta"], true)).toBeNull();
+    expect(shortcut("+", ["Meta"], true)).toBeNull();
+  });
+
+  it("leave other keys to the keyboard", async () => {
+    await page.setContent(`<input id=field>`);
+    await page.locator("#field").focus();
+
+    expect(await PageClipboard.press(page, { key: "a" })).toBeUndefined();
+
+    expect(await page.locator("#field").inputValue()).toBe("a");
+  });
+});

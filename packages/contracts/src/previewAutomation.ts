@@ -59,6 +59,11 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "networkList",
   "networkRequest",
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — Scient Browser: each tab's own clipboard.
+  "paste",
+  "copy",
+  "cut",
+  // SCIENT-FORK:END
 ] as const;
 export const PreviewAutomationOperation = Schema.Literals([
   ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
@@ -453,15 +458,65 @@ export const PreviewAutomationScrollInput = Schema.Struct({
   deltaY: Schema.optional(Schema.Finite),
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator),
+  // SCIENT-FORK:START — Scient Browser: the wheel turns over a point, like a mouse.
+  x: Schema.optional(Schema.Finite),
+  y: Schema.optional(Schema.Finite),
+  // SCIENT-FORK:END
 }).check(
   Schema.makeFilter((input) => {
     if (input.selector !== undefined && input.locator !== undefined) {
       return "Provide at most one of selector or locator.";
     }
+    // SCIENT-FORK:START
+    if ((input.x === undefined) !== (input.y === undefined))
+      return "Coordinates require both x and y.";
+    if (input.x !== undefined && (input.selector !== undefined || input.locator !== undefined)) {
+      return "Provide a locator or coordinates, not both.";
+    }
+    // SCIENT-FORK:END
     return input.deltaX !== undefined || input.deltaY !== undefined || "Provide deltaX or deltaY.";
   }),
 );
 export type PreviewAutomationScrollInput = typeof PreviewAutomationScrollInput.Type;
+
+// SCIENT-FORK:START — Scient Browser: wheel scrolling and each tab's own clipboard.
+export const PreviewAutomationScrollResult = Schema.Struct({
+  scrolled: Schema.optional(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })).annotate({
+    description:
+      "Pixels the scrollable areas under the wheel moved. Absent when none did; a canvas app may still have scrolled.",
+  }),
+});
+export type PreviewAutomationScrollResult = typeof PreviewAutomationScrollResult.Type;
+
+/** Clipboard data by MIME type, such as text/plain, text/html or an app's own format. */
+export const PreviewAutomationClipboardFormats = Schema.Record(Schema.String, Schema.String);
+export type PreviewAutomationClipboardFormats = typeof PreviewAutomationClipboardFormats.Type;
+
+export const PreviewAutomationPasteInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  formats: Schema.optional(PreviewAutomationClipboardFormats),
+  timeoutMs: OptionalTimeoutMs,
+});
+export type PreviewAutomationPasteInput = typeof PreviewAutomationPasteInput.Type;
+
+export const PreviewAutomationPasteResult = Schema.Struct({
+  paste: Schema.Literals(["handled", "inserted", "ignored"]),
+});
+export type PreviewAutomationPasteResult = typeof PreviewAutomationPasteResult.Type;
+
+export const PreviewAutomationCopyInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  timeoutMs: OptionalTimeoutMs,
+});
+export type PreviewAutomationCopyInput = typeof PreviewAutomationCopyInput.Type;
+
+export const PreviewAutomationCopyResult = Schema.Struct({
+  formats: PreviewAutomationClipboardFormats,
+  /** Formats too large to return, by length; the tab's clipboard still holds them for paste. */
+  omitted: Schema.optional(Schema.Record(Schema.String, Schema.Int)),
+});
+export type PreviewAutomationCopyResult = typeof PreviewAutomationCopyResult.Type;
+// SCIENT-FORK:END
 
 /** Strict input for each `preview_act` action. */
 export const PreviewAutomationActInputs = {
@@ -473,6 +528,11 @@ export const PreviewAutomationActInputs = {
   upload: PreviewAutomationUploadInput,
   press: PreviewAutomationPressInput,
   scroll: PreviewAutomationScrollInput,
+  // SCIENT-FORK:START
+  paste: PreviewAutomationPasteInput,
+  copy: PreviewAutomationCopyInput,
+  cut: PreviewAutomationCopyInput,
+  // SCIENT-FORK:END
 } as const;
 export type PreviewAutomationAction = keyof typeof PreviewAutomationActInputs;
 
@@ -487,6 +547,11 @@ export const PreviewAutomationActInput = Schema.Struct({
     "upload",
     "press",
     "scroll",
+    // SCIENT-FORK:START
+    "paste",
+    "copy",
+    "cut",
+    // SCIENT-FORK:END
   ]),
   ...PreviewAutomationTabTargetFields,
   locator: Schema.optional(Locator),
@@ -505,6 +570,8 @@ export const PreviewAutomationActInput = Schema.Struct({
   modifiers: PreviewAutomationPressInput.fields.modifiers,
   deltaX: Schema.optional(Schema.Finite),
   deltaY: Schema.optional(Schema.Finite),
+  // SCIENT-FORK
+  formats: Schema.optional(PreviewAutomationClipboardFormats),
   timeoutMs: Schema.optional(Schema.Int),
 });
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
