@@ -139,27 +139,44 @@ vi.mock("../../state/environments", async (importOriginal) => {
     usePrimaryEnvironmentId: () => "primary-env",
     useEnvironmentProviders: () => useSyncExternalStore(subscribe, () => mocks.providers),
     readEnvironmentProviders: (environmentId: string) => mocks.providers.get(environmentId),
-    useEnvironment: (environmentId: string | null) =>
-      environmentId === "primary-env"
-        ? {
-            environmentId,
-            serverConfig: {
-              environment: {
-                capabilities: {
-                  voiceTranscription: true,
-                  cloudVoiceTranscription: false,
-                  catalogDictation: {},
-                },
-              },
-            },
-          }
-        : null,
   };
 });
-vi.mock("../../state/clientHostEnvironment", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../state/clientHostEnvironment")>()),
-  useIsClientHostEnvironment: (environmentId: string | null) => environmentId === "primary-env",
-}));
+vi.mock("../../state/clientHostEnvironment", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    clientHostEnvironmentAtom: Atom.family((environmentId: string | null) =>
+      Atom.make(environmentId === "primary-env"),
+    ),
+  };
+});
+vi.mock("../../state/presentation", async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await importOriginal<typeof import("../../state/presentation")>();
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationAtom: Atom.family((environmentId: string) =>
+        Atom.make(
+          environmentId === "primary-env"
+            ? {
+                entry: { target: { label: "This computer" } },
+                serverConfig: {
+                  environment: {
+                    capabilities: {
+                      voiceTranscription: true,
+                      cloudVoiceTranscription: false,
+                      catalogDictation: {},
+                    },
+                  },
+                },
+              }
+            : null,
+        ),
+      ),
+    },
+  };
+});
 vi.mock("../../hooks/useSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useSettings")>()),
   getClientSettings: () => DEFAULT_CLIENT_SETTINGS,
@@ -573,11 +590,18 @@ it("lets the editor's × dismiss a sign-in failure when a failed file save keeps
   await expect.element(page.getByText("Transcription failed")).not.toBeInTheDocument();
 });
 
+/** The clipboard's `execCommand` fallback refuses too, so a rejected `writeText` is a refusal. */
+function refuseCopyFallback(): Disposable {
+  const execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
+  return { [Symbol.dispose]: () => execCommand.mockRestore() };
+}
+
 it("keeps a transcript the clipboard refused when the next recording starts", async () => {
   chooseChatGpt();
   const writeText = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new Error("Clipboard refused"));
+  using _copyFallback = refuseCopyFallback();
   await using screen = await render(
     <ChatLayout>{(settingsOpen) => (settingsOpen ? null : <IssueComposer />)}</ChatLayout>,
   );
@@ -606,6 +630,7 @@ it("copies each Retry's text on its own, and keeps text the clipboard refused on
   const writeText = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new Error("Clipboard refused"));
+  using _copyFallback = refuseCopyFallback();
   let shown = issue;
   await using screen = await render(
     <ChatLayout>
@@ -821,6 +846,7 @@ it("keeps text the clipboard refused when another destination is chosen", async 
   const writeText = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new Error("Clipboard refused"));
+  using _copyFallback = refuseCopyFallback();
   await using screen = await render(
     <ChatLayout>{(settingsOpen) => (settingsOpen ? null : <IssueComposer />)}</ChatLayout>,
   );
@@ -846,6 +872,7 @@ it("keeps many refused copies within the top of the window, where they scroll an
   const writeText = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new Error("Clipboard refused"));
+  using _copyFallback = refuseCopyFallback();
   let shown = issue;
   await using screen = await render(
     <ChatLayout>

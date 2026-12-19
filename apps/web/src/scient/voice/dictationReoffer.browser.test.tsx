@@ -184,28 +184,44 @@ vi.mock("../../state/environments", async () => {
     usePrimaryEnvironmentId: () => "primary-env",
     useEnvironmentProviders: () => useSyncExternalStore(subscribe, () => mocks.providers),
     readEnvironmentProviders: (environmentId: string) => mocks.providers.get(environmentId),
-    useEnvironment: (environmentId: string | null) =>
-      environmentId === "primary-env"
-        ? {
-            environmentId,
-            serverConfig: {
-              environment: {
-                capabilities: {
-                  voiceTranscription: true,
-                  cloudVoiceTranscription: false,
-                  catalogDictation: {},
-                },
-              },
-            },
-          }
-        : null,
+    // T3's model setup dialog beside the mic; it stays closed here.
+    useEnvironment: () => null,
   };
 });
 vi.mock("../../state/clientHostEnvironment", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
-    clientHostEnvironmentAtom: Atom.family(() => Atom.make(false)),
-    useIsClientHostEnvironment: (environmentId: string | null) => environmentId === "primary-env",
+    clientHostEnvironmentAtom: Atom.family((environmentId: string | null) =>
+      Atom.make(environmentId === "primary-env"),
+    ),
+  };
+});
+vi.mock("../../state/presentation", async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await importOriginal<typeof import("../../state/presentation")>();
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationAtom: Atom.family((environmentId: string) =>
+        Atom.make(
+          environmentId === "primary-env"
+            ? {
+                entry: { target: { label: "This computer" } },
+                serverConfig: {
+                  environment: {
+                    capabilities: {
+                      voiceTranscription: true,
+                      cloudVoiceTranscription: false,
+                      catalogDictation: {},
+                    },
+                  },
+                },
+              }
+            : null,
+        ),
+      ),
+    },
   };
 });
 vi.mock("../../hooks/useSettings", () => ({
