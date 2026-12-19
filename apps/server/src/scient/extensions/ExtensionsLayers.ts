@@ -15,6 +15,7 @@ import * as GitHubSourceControlCredential from "./connectors/GitHubSourceControl
 import * as ExtensionsDiscover from "./discover/ExtensionsDiscover.ts";
 import * as ExtensionDeliveryReceipts from "./ExtensionDeliveryReceipts.ts";
 import { changeFeedLayer } from "./ExtensionsRpcHandlers.ts";
+import * as AgentPluginRouting from "./plugins/AgentPluginRouting.ts";
 import * as PluginConnectorEligibility from "./plugins/PluginConnectorEligibility.ts";
 import * as ScientPluginRegistry from "./plugins/ScientPluginRegistry.ts";
 import * as PluginKeyBindings from "./PluginKeyBindings.ts";
@@ -22,14 +23,15 @@ import * as ProviderPluginManagement from "./ProviderPluginManagement.ts";
 import * as ScientThreadMcpStatusBridge from "./ScientThreadMcpStatusBridge.ts";
 
 // One eligibility instance beneath both the runtime (which checks it) and the
-// plugin registry (which publishes it).
+// plugin registry (which publishes it); likewise one Agent Plugins routing, read by session
+// preparation.
 const ConnectorCoreLive = Layer.merge(
   ConnectorRuntime.layer.pipe(
     Layer.provide(AccountsConnectorCredentials.layer.pipe(Layer.provide(AccountVaultLive))),
     Layer.provide(GitHubSourceControlCredential.layer),
   ),
   ExtensionDeliveryReceipts.layer,
-).pipe(Layer.provideMerge(PluginConnectorEligibility.layer));
+).pipe(Layer.provideMerge(Layer.merge(PluginConnectorEligibility.layer, AgentPluginRouting.layer)));
 
 const ExtensionOwnersLive = Layer.mergeAll(
   ScientPluginRegistry.layer,

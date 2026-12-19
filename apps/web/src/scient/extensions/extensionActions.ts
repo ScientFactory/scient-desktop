@@ -41,6 +41,7 @@ import {
   extensionItemOperation,
   extensionItemOperationKey,
   removeConnector,
+  installScientPlugin,
   removeScientPlugin,
   setScientPluginEnabled,
   startConnectorSignIn,
@@ -575,8 +576,26 @@ export function useProviderPluginActions(
     JSON.stringify(["provider-plugin", provider.instanceId, plugin.id, workspace ?? null]),
   );
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
+  const install = useAtomCommand(installScientPlugin, { reportFailure: true });
   return {
     ...lock,
+    /** Copies this agent's Agent Plugins package into Scient's layer, for every agent. */
+    addToAllAgents: async () => {
+      if (lock.locked) return;
+      const name = plugin.displayName ?? plugin.name;
+      const result = await lock.run("add", () =>
+        install({
+          environmentId,
+          input: {
+            instanceId: provider.instanceId,
+            pluginId: plugin.id,
+            ...(workspace ? { cwd: workspace } : {}),
+          },
+        }),
+      );
+      if (result?._tag === "Success")
+        toastManager.add({ type: "success", title: m(msg`${{ name }} is in all your agents`) });
+    },
     setEnabled: (enabled: boolean) =>
       lock.run("enable", () =>
         act({

@@ -40,6 +40,8 @@ import {
 import { latestHistory } from "../../storage/FolderHistory.ts";
 import { downloadBundle } from "./LocalBundleDownload.ts";
 import type { ConnectorFetch } from "./ConnectorOutbound.ts";
+import type { PluginProgram } from "../ExtensionsServices.ts";
+import { AGENT_PLUGIN_MANIFEST_FILE, agentPluginIdentity } from "../plugins/AgentPluginPackage.ts";
 import type { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import {
   parseScientPluginManifest,
@@ -143,6 +145,14 @@ type LocalTarget = Extract<
       | "registry-bundle";
   }
 >;
+/** A stdio server an installed plugin declares, run from the plugin's own folder. */
+interface PluginProgramTarget {
+  readonly type: "plugin-program";
+  readonly name: string;
+  readonly description: string | undefined;
+  readonly program: PluginProgram;
+}
+type PrepareTarget = LocalTarget | PluginProgramTarget;
 
 const invalid = (message: string) => new ExtensionsError({ reason: "invalid-input", message });
 const unsupported = (message: string) => new ExtensionsError({ reason: "unsupported", message });
@@ -536,6 +546,20 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       Effect.map((info) => info.type === "Directory"),
       Effect.orElseSucceed(() => false),
     );
+    // An Agent Plugins package: a root plugin.json that names an agent-plugins.org $schema.
+    const agentPlugin = isFolder
+      ? yield* fileSystem.readFile(path.join(input.path, AGENT_PLUGIN_MANIFEST_FILE)).pipe(
+          Effect.map(agentPluginIdentity),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    if (agentPlugin !== undefined) {
+      return {
+        kind: "plugin",
+        displayName: agentPlugin.displayName ?? agentPlugin.name ?? path.basename(input.path),
+      } satisfies LocalInspection;
+    }
+    // A bundle in the earlier Scient format: offered, so installing explains how to convert it.
     if (
       isFolder &&
       (yield* fileSystem
@@ -631,7 +655,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
    */
   const prepare = Effect.fn("LocalConnectors.prepare")(function* (
     connectorId: ConnectorId,
-    target: LocalTarget,
+    target: PrepareTarget,
     requestedName: string | undefined,
   ) {
     const platform = yield* HostProcess.Platform;
@@ -708,7 +732,8 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         }
         case "local-command":
         case "local-package":
-        case "local-import": {
+        case "local-import":
+        case "plugin-program": {
           let manifest: BundleManifest;
           if (target.type === "local-import") {
             const servers: ReadonlyArray<ImportedServer> =
@@ -755,6 +780,20 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
             keys = variables.keys;
             kind = "import";
             imported = { source: target.source, name: target.name };
+          } else if (target.type === "plugin-program") {
+            // The plugin's author wrote these values; they are part of the package, not keys
+            // someone typed, so they stay as written rather than becoming questions.
+            manifest = generatedManifest({
+              name: slug(target.name),
+              displayName: requestedName ?? target.name,
+              description: target.description,
+              command: target.program.command,
+              args: target.program.args,
+              fixed: target.program.env,
+              variables: [],
+              workingDirectory: target.program.cwd,
+            });
+            kind = "command";
           } else if (target.type === "local-command") {
             const flag = keyArgument(target.args);
             if (flag !== undefined) {

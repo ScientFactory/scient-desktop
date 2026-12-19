@@ -26023,7 +26023,7 @@
   "4be4ce926c3736b3": "스킬 추가",
   "a569fd9dc3f70ac0": "스킬 추가",
   "7e2ab0378b1dca62": "직접 추가",
-  "1cbdce5492a16d72": "Scient 플러그인입니다. 목록에 있는 스킬과 커넥터를 추가하며, 그 안의 어떤 것도 실행되지 않습니다.",
+  "af011bfce3d60a33": "An Agent Plugins package. Every agent gets its skills and servers. Its hooks run only in agents that run plugin hooks.",
   "f6f05d1f9615305a": "추가한 스킬은 다음 메시지부터 모든 에이전트에 적용됩니다. 스킬에서 끄거나 변경을 취소할 수 있습니다.",
   "59e8d1100b00d562": "스킬, 커넥터 또는 플러그인입니다. 모든 에이전트가 사용할 수 있습니다.",
   "15735b5fcb03449f": "이 환경을 실행하는 컴퓨터에서 프로그램을 실행합니다. 모든 에이전트가 그 도구를 사용할 수 있습니다.",
@@ -26298,6 +26298,9 @@
   "7babc2cceaf32bd5": "구성 요소",
   "491523e0a5acb2f8": "개발자",
   "092d46c9df36302b": "설치된 곳",
+  "7e1576a2b98773bb": "Hooks run in",
+  "ba7fa452df9a4a0f": "No agent here runs plugin hooks yet",
+  "47a440c29c44b902": ["Agent Plugins ", ["version"], " package"],
   "82fee2d4ffc092b2": "플러그인 번들",
   "1e58f470fccfb7dc": "이 플러그인은 설치되어 있지 않습니다.",
   "aed43303bfff0777": "이 플러그인은 더 이상 보고되지 않습니다.",
@@ -26306,6 +26309,9 @@
   "bfa6f453241c8869": "원래 설치 범위를 사용해 Claude Code에서 이 플러그인을 제거하세요.",
   "175e842fae8f3f2d": [["agent"], "의 플러그인 관리자에서 이 플러그인을 제거하세요."],
   "492f53d063cb49c7": "마켓플레이스",
+  "ee0df2fb2722ad01": ["Agent Plugins ", ["version"]],
+  "850be5871b726e45": "Everywhere",
+  "5eb5c5a5753e0849": "Also in all your agents through Scient",
   "6522807e51cb29f1": "상태",
   "974f05a4f1bd0bbe": "이 MCP 서버는 더 이상 보고되지 않습니다.",
   "8d98a4ba8fc4c549": "알 수 없음",
@@ -26349,6 +26355,7 @@
     "에서 관리"
   ],
   "17db5f8772673e5b": "플러그인 사용",
+  "36dcb5421f7b717d": "Add to all my agents",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -26469,6 +26476,11 @@
     "은(는) 설치된 계정과 조직에 접근할 수 있습니다."
   ],
   "3f10cd918c4f6f49": "대신 토큰 사용",
+  "dcf18fa580570a6a": ["Plugin hooks won't run in ", ["agent"]],
+  "a96e1f6fdbf9a346": [
+    ["plugins"],
+    " ran hooks for the previous agent. Hooks run only in agents that load the plugin themselves."
+  ],
   "90a3e238bf01fc11": "내 항목",
   "9d28591294d474f5": "아직 아무것도 없습니다. 둘러보기에서 찾거나 직접 추가하세요.",
   "5e62ad5ee64c91f5": "이 에이전트용 내 항목",
@@ -26787,6 +26799,7 @@
     "을(를) 제거할까요? 저장된 로그인 정보나 키가 삭제되고 에이전트가 더 이상 받지 않습니다."
   ],
   "e164dcf4d4c26719": [["name"], "을(를) 제거할까요? 스킬과 연결된 서비스도 함께 제거됩니다."],
+  "0a95d97ef453fc15": [["name"], " is in all your agents"],
   "4c7807de6b561032": [
     "Antigravity에서 ",
     ["name"],
@@ -26838,6 +26851,7 @@
   "b6b5b54bcf895169": "동일한 서비스가 이미 다른 서버에서 제공되고 있습니다",
   "a3adfb8724ffe85b": "에이전트 자체 서버를 확인할 수 없음",
   "7d21323b08de7b5e": "에이전트가 연결할 수 없음",
+  "4a4ed0b5b765cd94": "The agent has this plugin itself",
   "d38b27d96220b078": "오류",
   "82fd1653219cb1bf": "폴더를 읽을 수 없음",
   "d2bd89873c8e7758": "오류로 중지됨",

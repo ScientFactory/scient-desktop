@@ -29192,7 +29192,7 @@
   "4be4ce926c3736b3": "Dodaj umiejętność",
   "a569fd9dc3f70ac0": "Dodaj umiejętności",
   "7e2ab0378b1dca62": "Dodaj własną",
-  "1cbdce5492a16d72": "Wtyczka Scient: dodaje umiejętności i łączniki, które wymienia. Nic w niej nie jest uruchamiane.",
+  "af011bfce3d60a33": "An Agent Plugins package. Every agent gets its skills and servers. Its hooks run only in agents that run plugin hooks.",
   "f6f05d1f9615305a": "Dodana umiejętność jest włączona dla wszystkich agentów od Twojej następnej wiadomości. Możesz ją wyłączyć lub cofnąć zmianę w sekcji Umiejętności.",
   "59e8d1100b00d562": "Umiejętność, łącznik lub wtyczka. Dostępne dla każdego agenta.",
   "15735b5fcb03449f": "To uruchamia program na komputerze, na którym działa to środowisko. Każdy agent może używać jego narzędzi.",
@@ -29471,6 +29471,9 @@
   "7babc2cceaf32bd5": "Części",
   "491523e0a5acb2f8": "Programista",
   "092d46c9df36302b": "Zainstalowane w",
+  "7e1576a2b98773bb": "Hooks run in",
+  "ba7fa452df9a4a0f": "No agent here runs plugin hooks yet",
+  "47a440c29c44b902": ["Agent Plugins ", ["version"], " package"],
   "82fee2d4ffc092b2": "Pakiet wtyczki",
   "1e58f470fccfb7dc": "Ta wtyczka nie jest zainstalowana.",
   "aed43303bfff0777": "Ta wtyczka nie jest już zgłaszana.",
@@ -29479,6 +29482,9 @@
   "bfa6f453241c8869": "Usuń tę wtyczkę w Claude Code, używając jej pierwotnego zakresu instalacji.",
   "175e842fae8f3f2d": ["Usuń tę wtyczkę w menedżerze wtyczek agenta ", ["agent"], "."],
   "492f53d063cb49c7": "Marketplace",
+  "ee0df2fb2722ad01": ["Agent Plugins ", ["version"]],
+  "850be5871b726e45": "Everywhere",
+  "5eb5c5a5753e0849": "Also in all your agents through Scient",
   "6522807e51cb29f1": "Stan",
   "974f05a4f1bd0bbe": "Ten serwer MCP nie jest już zgłaszany.",
   "8d98a4ba8fc4c549": "Nieznane",
@@ -29522,6 +29528,7 @@
     }
   ],
   "17db5f8772673e5b": "Użyj wtyczki",
+  "36dcb5421f7b717d": "Add to all my agents",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -29658,6 +29665,11 @@
     " ma dostęp do kont i organizacji, w których jest zainstalowany."
   ],
   "3f10cd918c4f6f49": "Użyj zamiast tego tokenu",
+  "dcf18fa580570a6a": ["Plugin hooks won't run in ", ["agent"]],
+  "a96e1f6fdbf9a346": [
+    ["plugins"],
+    " ran hooks for the previous agent. Hooks run only in agents that load the plugin themselves."
+  ],
   "90a3e238bf01fc11": "Twoje",
   "9d28591294d474f5": "Na razie nic. Poszukaj w sekcji „Odkrywaj” lub dodaj własne rozszerzenie.",
   "5e62ad5ee64c91f5": "Twoje, dla tego agenta",
@@ -29984,6 +29996,7 @@
     ["name"],
     "? Jej umiejętności i połączone usługi również zostaną usunięte."
   ],
+  "0a95d97ef453fc15": [["name"], " is in all your agents"],
   "4c7807de6b561032": [
     "Usunąć wtyczkę ",
     ["name"],
@@ -30035,6 +30048,7 @@
   "b6b5b54bcf895169": "Ta sama usługa jest już udostępniana przez inny serwer",
   "a3adfb8724ffe85b": "Nie udało się sprawdzić własnych serwerów agenta",
   "7d21323b08de7b5e": "Agent nie mógł się z nim połączyć",
+  "4a4ed0b5b765cd94": "The agent has this plugin itself",
   "d38b27d96220b078": "Błąd",
   "82fd1653219cb1bf": "Nie można odczytać jego folderu",
   "d2bd89873c8e7758": "Zatrzymane z błędem",

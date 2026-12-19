@@ -27341,7 +27341,7 @@
   "4be4ce926c3736b3": "Añadir una skill",
   "a569fd9dc3f70ac0": "Añadir skills",
   "7e2ab0378b1dca62": "Añadir la tuya",
-  "1cbdce5492a16d72": "Un plugin de Scient: añade las skills y los conectores que enumera. No ejecuta nada.",
+  "af011bfce3d60a33": "An Agent Plugins package. Every agent gets its skills and servers. Its hooks run only in agents that run plugin hooks.",
   "f6f05d1f9615305a": "Una skill que añadas se activa para todos los agentes a partir de tu próximo mensaje. Puedes desactivarla o deshacer el cambio en Skills.",
   "59e8d1100b00d562": "Una skill, un conector o un plugin. Todos los agentes pueden usarlo.",
   "15735b5fcb03449f": "Esto ejecuta un programa en el equipo que ejecuta este entorno. Todos los agentes pueden usar sus herramientas.",
@@ -27619,6 +27619,9 @@
   "7babc2cceaf32bd5": "Partes",
   "491523e0a5acb2f8": "Desarrollador",
   "092d46c9df36302b": "Instalado en",
+  "7e1576a2b98773bb": "Hooks run in",
+  "ba7fa452df9a4a0f": "No agent here runs plugin hooks yet",
+  "47a440c29c44b902": ["Agent Plugins ", ["version"], " package"],
   "82fee2d4ffc092b2": "Paquete de plugin",
   "1e58f470fccfb7dc": "Este plugin no está instalado.",
   "aed43303bfff0777": "Ya no se informa de este plugin.",
@@ -27627,6 +27630,9 @@
   "bfa6f453241c8869": "Quita este plugin en Claude Code usando su ámbito de instalación original.",
   "175e842fae8f3f2d": ["Quita este plugin en el gestor de plugins de ", ["agent"], "."],
   "492f53d063cb49c7": "Marketplace",
+  "ee0df2fb2722ad01": ["Agent Plugins ", ["version"]],
+  "850be5871b726e45": "Everywhere",
+  "5eb5c5a5753e0849": "Also in all your agents through Scient",
   "6522807e51cb29f1": "Estado",
   "974f05a4f1bd0bbe": "Ya no se informa de este servidor MCP.",
   "8d98a4ba8fc4c549": "Desconocido",
@@ -27670,6 +27676,7 @@
     }
   ],
   "17db5f8772673e5b": "Usar el plugin",
+  "36dcb5421f7b717d": "Add to all my agents",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -27804,6 +27811,11 @@
     " accede a las cuentas y organizaciones en las que está instalada."
   ],
   "3f10cd918c4f6f49": "Usar un token en su lugar",
+  "dcf18fa580570a6a": ["Plugin hooks won't run in ", ["agent"]],
+  "a96e1f6fdbf9a346": [
+    ["plugins"],
+    " ran hooks for the previous agent. Hooks run only in agents that load the plugin themselves."
+  ],
   "90a3e238bf01fc11": "Tuyos",
   "9d28591294d474f5": "Aún no hay nada. Busca algo en Descubrir o añade lo tuyo.",
   "5e62ad5ee64c91f5": "Tuyos, para este agente",
@@ -28133,6 +28145,7 @@
     ["name"],
     "? También se quitan sus skills y servicios conectados."
   ],
+  "0a95d97ef453fc15": [["name"], " is in all your agents"],
   "4c7807de6b561032": [
     "¿Quitar ",
     ["name"],
@@ -28184,6 +28197,7 @@
   "b6b5b54bcf895169": "El mismo servicio ya es proporcionado por otro servidor",
   "a3adfb8724ffe85b": "No se pudieron comprobar los servidores propios del agente",
   "7d21323b08de7b5e": "El agente no pudo conectarlo",
+  "4a4ed0b5b765cd94": "The agent has this plugin itself",
   "d38b27d96220b078": "Error",
   "82fd1653219cb1bf": "No se puede leer su carpeta",
   "d2bd89873c8e7758": "Se detuvo con un error",

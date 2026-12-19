@@ -22,6 +22,7 @@ import { scientToolProjectionForProvider } from "../../provider/ScientToolProjec
 import { SkillDiscovery } from "../../telemetry/SkillDiscovery.ts";
 import { prepareScientSkillTurn } from "./ScientSkillInvocation.ts";
 import * as ScientSkillSession from "./ScientSkillSession.ts";
+import * as AgentPluginRouting from "../extensions/plugins/AgentPluginRouting.ts";
 
 /**
  * The automatic skill index each thread's current provider session last accepted, by catalog
@@ -83,7 +84,11 @@ export const currentDisabledSkills = <SettingsError, ThreadError>(
       ),
   });
 
-/** Enabled native skill names of this provider instance in this workspace; none without a registry. */
+/**
+ * Enabled native skill names of this provider instance in this workspace; none without a registry.
+ * They include the skills of Scient's plugins this agent has itself (its own copy, or the whole
+ * package loaded), so Scient does not send them a second time.
+ */
 export const nativeSkillNamesFor = (
   registry: Option.Option<ProviderRegistry.ProviderRegistryShape>,
   providerInstanceId: ProviderInstanceId,
@@ -92,12 +97,13 @@ export const nativeSkillNamesFor = (
   Option.match(registry, {
     onNone: () => Effect.succeed([]),
     onSome: (registry) =>
-      Effect.map(registry.getProviders, (providers) =>
-        enabledNativeSkillNamesForCwd(
-          providers.find((provider) => provider.instanceId === providerInstanceId),
-          cwd,
-        ),
-      ),
+      Effect.flatMap(registry.getProviders, (providers) => {
+        const provider = providers.find((item) => item.instanceId === providerInstanceId);
+        return Effect.map(AgentPluginRouting.planFor(provider), (routing) => [
+          ...enabledNativeSkillNamesForCwd(provider, cwd),
+          ...routing.withheldSkillNames,
+        ]);
+      }),
   });
 
 /**

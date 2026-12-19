@@ -9,6 +9,7 @@ import { pluginKeyHttpServer } from "./PluginKeyHttpServers.ts";
 import { declaredPluginKeys, requiredServerKeys } from "./PluginRequiredKeys.ts";
 import { extensionIconData } from "./ExtensionIconData.ts";
 import { readOpenFileBounded } from "./LocalPluginFiles.ts";
+import { agentPluginIdentity } from "./plugins/AgentPluginPackage.ts";
 import type { ExtensionPluginContents } from "@t3tools/contracts";
 
 const MAX_BYTES = 256 * 1024;
@@ -187,14 +188,50 @@ async function contentsWith(
       /* Invalid metadata is not a skill. */
     }
   }
+  const hooks = await localPluginHookEvents(root);
+  const agentPlugin = await localAgentPlugin(root);
   return {
     apps: [],
     ...(mcp.requiredKeys === undefined ? {} : { requiredKeys: mcp.requiredKeys }),
     mcpServers: mcp.mcpServers,
     skills,
+    ...(hooks.length === 0 ? {} : { hooks }),
+    ...(agentPlugin === undefined ? {} : { agentPlugin }),
     commands: await entries(root, "commands"),
     agents: await entries(root, "agents"),
   };
+}
+
+/** The event names of a plugin's hooks: Agent Plugins' root `hooks.json`, or `hooks/hooks.json`. */
+async function localPluginHookEvents(root: string): Promise<ReadonlyArray<string>> {
+  const events = new Set<string>();
+  for (const file of ["hooks.json", "hooks/hooks.json"]) {
+    const text = await readContainedPluginText(root, file).catch(() => undefined);
+    if (text === undefined) continue;
+    try {
+      const value = JSON.parse(text) as unknown;
+      const hooks =
+        typeof value === "object" && value !== null && "hooks" in value ? value.hooks : undefined;
+      if (typeof hooks !== "object" || hooks === null || Array.isArray(hooks)) continue;
+      for (const event of Object.keys(hooks).slice(0, MAX_ENTRIES)) events.add(event);
+    } catch {
+      /* Not JSON: no hooks to show. */
+    }
+  }
+  return [...events].slice(0, MAX_ENTRIES);
+}
+
+/** The folder's `plugin.json` names an Agent Plugins `$schema`: it is a portable package. */
+async function localAgentPlugin(
+  root: string,
+): Promise<{ readonly name: string; readonly specVersion: string } | undefined> {
+  const bytes = await readContainedPluginBytes(root, "plugin.json").catch(() => undefined);
+  const identity = bytes === undefined ? undefined : agentPluginIdentity(bytes);
+  return identity?.name !== undefined &&
+    identity.name.length <= 64 &&
+    /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/u.test(identity.name)
+    ? { name: identity.name, specVersion: identity.specVersion.slice(0, 32) }
+    : undefined;
 }
 
 export async function readLocalPluginSkill(root: string, skillId: string) {

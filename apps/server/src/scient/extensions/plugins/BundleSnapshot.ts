@@ -15,6 +15,8 @@ import * as Schema from "effect/Schema";
 export interface BundleFile {
   readonly relativePath: string;
   readonly bytes: Uint8Array;
+  /** Any execute bit was set: plugin servers and hooks are programs and must stay runnable. */
+  readonly executable?: boolean;
 }
 
 export interface BundleSnapshot {
@@ -37,6 +39,18 @@ export const DEFAULT_BUNDLE_LIMITS: BundleLimits = {
   bytes: 20 * 1024 * 1024,
   fileBytes: 5 * 1024 * 1024,
   depth: 16,
+};
+
+/**
+ * Agent Plugins packages may carry their own programs (servers, hooks), so they get the folder
+ * limits local connectors already have rather than the data-only bundle limits.
+ */
+export const AGENT_PLUGIN_BUNDLE_LIMITS: BundleLimits = {
+  entries: 25_000,
+  files: 20_000,
+  bytes: 200 * 1024 * 1024,
+  fileBytes: 100 * 1024 * 1024,
+  depth: 32,
 };
 
 export interface SnapshotOptions {
@@ -288,7 +302,11 @@ export async function snapshotBundle(
       // out the swap-and-restore window described in the module header.
       await verifyDirectory(directoryPath, prefix, verified);
       totalBytes += bytes.byteLength;
-      files.push({ relativePath, bytes });
+      files.push({
+        relativePath,
+        bytes,
+        ...((stat.mode & 0o111) !== 0 ? { executable: true } : {}),
+      });
     }
   }
 

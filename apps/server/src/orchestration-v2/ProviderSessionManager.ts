@@ -5,7 +5,10 @@ import {
   preparePluginKeyStartup,
 } from "../scient/extensions/PluginKeyStartup.ts";
 import { preparePluginKeyHttpDelivery } from "../scient/extensions/PluginKeyHttpDelivery.ts";
-import { scientAgentCodexRemotePlugins } from "../scient/extensions/ScientAgentCodexPlugins.ts";
+import {
+  scientAgentCodexRemotePlugins,
+  scientAgentPluginDirs,
+} from "../scient/extensions/ScientAgentCodexPlugins.ts";
 import { ServerConfig } from "../config.ts";
 import {
   makePluginKeyStdioSessions,
@@ -1245,6 +1248,11 @@ export const layerWithOptions = (
               adapter.driver === "scient"
                 ? yield* scientAgentCodexRemotePlugins(providerRegistry, providerInstanceId)
                 : [];
+            // Scient Agent loads the plugin packages it reads itself, hooks included.
+            const agentPluginDirs =
+              adapter.driver === "scient"
+                ? yield* scientAgentPluginDirs(providerRegistry, providerInstanceId)
+                : [];
             // Key-bearing native servers stay suppressed until Scient supplies them.
             const pluginKeyPolicies = Option.isSome(pluginKeyBindings)
               ? yield* preparePluginKeyStartup(
@@ -1383,6 +1391,7 @@ export const layerWithOptions = (
                       connectorPlan.httpSettingsSameServiceConnectors ?? [],
                     // The agent process this session starts reads the list Codex has now.
                     codexRemotePlugins,
+                    agentPluginDirs,
                     // SCIENT-FORK:END
                     tools: yield* routeThroughGateway(
                       threadId,
@@ -1475,6 +1484,7 @@ export const layerWithOptions = (
                 ),
                 ...(pluginKeyPolicies.length ? { pluginKeyPolicies } : {}),
                 ...(codexRemotePlugins.length ? { codexRemotePlugins } : {}),
+                ...(agentPluginDirs.length ? { agentPluginDirs } : {}),
                 ...(pluginKeyStdioServers.length ? { pluginKeyStdioServers } : {}),
                 ...(pluginHttp.connectors.length
                   ? { pluginKeyServerNames: pluginHttp.serverNames }

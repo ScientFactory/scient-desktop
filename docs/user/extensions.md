@@ -109,7 +109,7 @@ own**. Then:
   format Claude Desktop uses for its extensions, a `.zip`, or a folder). You can
   also paste its path.
   Scient works out how to run it and asks only what the connector needs, in plain
-  words. A Scient plugin folder is installed as a plugin, and a pasted `https://`
+  words. An [Agent Plugins](https://agent-plugins.org) folder is installed as a plugin, and a pasted `https://`
   address adds a connected service that runs online.
 - Or open **From your other apps**: servers you already set up in Claude
   Desktop, Claude Code, Codex or Cursor on that computer, or in a project's
@@ -263,16 +263,34 @@ offers **Fix with an agent**.
 ## Scient plugins and agents' own items
 
 **Scient plugins** on **Installed** lists the features built into Scient, such
-as Library and Documents, and any plugin bundles you
-have installed. A built-in plugin's page describes what it adds and links to
+as Library and Documents, and any plugins you
+have added. A built-in plugin's page describes what it adds and links to
 its settings.
 
-To install a plugin bundle, choose **Add your own** and pick the bundle's folder
-on the computer running the environment, or paste its path. A bundle
-contains only skills and connected-service definitions; nothing in it runs as a
-program. Its skills appear in **Extensions → Discover → Skills**, turned off until you turn
-them on, and its services appear under **Connected services**, waiting for you
-to sign in. A bundle's page has an On/Off switch and **Uninstall**.
+Scient plugins use the [Agent Plugins](https://agent-plugins.org) format: a
+folder with a `plugin.json`, skills in `skills/`, servers in `mcp.json` and hooks
+in `hooks.json`. Add one once and every agent can use it. Choose **Add your own**
+and pick the plugin's folder on the computer running the environment, or paste
+its path. Its skills appear in **Extensions → Discover → Skills**, turned on. Its
+online services appear under **Connected services**, waiting for you to sign in.
+Servers that run on your computer become local connectors that start from the
+plugin's folder.
+
+An agent that already has the same plugin, or Scient Agent when it loads the
+plugin itself, gets it once, its own way. A connection's details then say **The
+agent has this plugin itself**. A plugin's hooks run only in agents that run
+plugin hooks; its page says which ones. If you switch a thread to an agent that
+won't run hooks the previous agent ran, a notice above the message box says so.
+The page also lists anything in the plugin that Scient's layer can't carry, such
+as servers that need fixed headers. A plugin's page has an On/Off switch and
+**Remove**. Removing it also deletes the data its servers kept.
+
+Plugins added before Scient used Agent Plugins keep working. To add a new one in
+the older `scient.plugin.json` format, give it a `plugin.json` first.
+
+A plugin an agent already has can go to every agent if it is an Agent Plugins
+package: open it under **From Claude** (or another agent) and choose **Add to all
+my agents**.
 
 Sections named **From Codex**, **From Claude**, and so on show plugins and MCP
 servers that each agent manages in its own configuration. Scient lists them so

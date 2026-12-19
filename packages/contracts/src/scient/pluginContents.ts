@@ -61,6 +61,13 @@ export const ExtensionPluginContents = Schema.Struct({
   ).check(Schema.isMaxLength(200)),
   skills: Schema.Array(ExtensionPluginSkill).check(Schema.isMaxLength(200)),
   hooks: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(200))),
+  /** The plugin's folder is an Agent Plugins (agent-plugins.org) package. */
+  agentPlugin: Schema.optional(
+    Schema.Struct({
+      name: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      specVersion: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
+    }),
+  ),
   commands: Schema.Array(Schema.String).check(Schema.isMaxLength(200)),
   agents: Schema.Array(Schema.String).check(Schema.isMaxLength(200)),
 });

@@ -26187,7 +26187,7 @@
   "4be4ce926c3736b3": "スキルを追加",
   "a569fd9dc3f70ac0": "スキルを追加",
   "7e2ab0378b1dca62": "独自に追加",
-  "1cbdce5492a16d72": "Scient プラグインです。記載されたスキルとコネクタを追加します。中身が実行されることはありません。",
+  "af011bfce3d60a33": "An Agent Plugins package. Every agent gets its skills and servers. Its hooks run only in agents that run plugin hooks.",
   "f6f05d1f9615305a": "追加したスキルは、次のメッセージからすべてのエージェントで有効になります。「スキル」でオフにしたり、変更を元に戻したりできます。",
   "59e8d1100b00d562": "スキル、コネクタ、またはプラグイン。すべてのエージェントが使用できます。",
   "15735b5fcb03449f": "この環境を実行しているコンピューターでプログラムを実行します。すべてのエージェントがそのツールを使用できます。",
@@ -26462,6 +26462,9 @@
   "7babc2cceaf32bd5": "構成要素",
   "491523e0a5acb2f8": "開発者",
   "092d46c9df36302b": "インストール先",
+  "7e1576a2b98773bb": "Hooks run in",
+  "ba7fa452df9a4a0f": "No agent here runs plugin hooks yet",
+  "47a440c29c44b902": ["Agent Plugins ", ["version"], " package"],
   "82fee2d4ffc092b2": "プラグインバンドル",
   "1e58f470fccfb7dc": "このプラグインはインストールされていません。",
   "aed43303bfff0777": "このプラグインは報告されなくなりました。",
@@ -26470,6 +26473,9 @@
   "bfa6f453241c8869": "元のインストールスコープを使って Claude Code でこのプラグインを削除してください。",
   "175e842fae8f3f2d": [["agent"], " のプラグインマネージャーでこのプラグインを削除してください。"],
   "492f53d063cb49c7": "マーケットプレイス",
+  "ee0df2fb2722ad01": ["Agent Plugins ", ["version"]],
+  "850be5871b726e45": "Everywhere",
+  "5eb5c5a5753e0849": "Also in all your agents through Scient",
   "6522807e51cb29f1": "状態",
   "974f05a4f1bd0bbe": "この MCP サーバーは報告されなくなりました。",
   "8d98a4ba8fc4c549": "不明",
@@ -26513,6 +26519,7 @@
     }
   ],
   "17db5f8772673e5b": "プラグインを使用",
+  "36dcb5421f7b717d": "Add to all my agents",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -26645,6 +26652,11 @@
     " は、インストールされているアカウントと Organization にアクセスできます。"
   ],
   "3f10cd918c4f6f49": "代わりにトークンを使用",
+  "dcf18fa580570a6a": ["Plugin hooks won't run in ", ["agent"]],
+  "a96e1f6fdbf9a346": [
+    ["plugins"],
+    " ran hooks for the previous agent. Hooks run only in agents that load the plugin themselves."
+  ],
   "90a3e238bf01fc11": "自分のもの",
   "9d28591294d474f5": "まだ何もありません。「見つける」で探すか、独自に追加してください。",
   "5e62ad5ee64c91f5": "このエージェント用の自分のもの",
@@ -26958,6 +26970,7 @@
     " を削除しますか？保存されたサインイン情報またはキーは削除され、エージェントには渡されなくなります。"
   ],
   "e164dcf4d4c26719": [["name"], " を削除しますか？そのスキルと接続済みサービスも削除されます。"],
+  "0a95d97ef453fc15": [["name"], " is in all your agents"],
   "4c7807de6b561032": [
     ["name"],
     " を Antigravity から削除しますか？Scient が動作しているコンピューター上のあなたのユーザーアカウントの Antigravity から削除され、そこにある Antigravity アプリとすべての Antigravity エージェントにも反映されます。"
@@ -27008,6 +27021,7 @@
   "b6b5b54bcf895169": "同じサービスが別のサーバーから既に提供されています",
   "a3adfb8724ffe85b": "エージェント独自のサーバーを確認できませんでした",
   "7d21323b08de7b5e": "エージェントが接続できませんでした",
+  "4a4ed0b5b765cd94": "The agent has this plugin itself",
   "d38b27d96220b078": "エラー",
   "82fd1653219cb1bf": "フォルダーを読み取れません",
   "d2bd89873c8e7758": "エラーで停止しました",

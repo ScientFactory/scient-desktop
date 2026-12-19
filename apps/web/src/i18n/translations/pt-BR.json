@@ -27350,7 +27350,7 @@
   "4be4ce926c3736b3": "Adicionar uma skill",
   "a569fd9dc3f70ac0": "Adicionar skills",
   "7e2ab0378b1dca62": "Adicionar o seu",
-  "1cbdce5492a16d72": "Um plugin do Scient: ele adiciona as skills e os conectores que lista. Nada nele é executado.",
+  "af011bfce3d60a33": "An Agent Plugins package. Every agent gets its skills and servers. Its hooks run only in agents that run plugin hooks.",
   "f6f05d1f9615305a": "Uma skill que você adiciona fica ativada para todos os agentes a partir da sua próxima mensagem. Você pode desativá-la ou desfazer a alteração em Skills.",
   "59e8d1100b00d562": "Uma skill, um conector ou um plugin. Todos os agentes podem usá-lo.",
   "15735b5fcb03449f": "Isso executa um programa no computador que roda este ambiente. Todos os agentes podem usar as ferramentas dele.",
@@ -27628,6 +27628,9 @@
   "7babc2cceaf32bd5": "Partes",
   "491523e0a5acb2f8": "Desenvolvedor",
   "092d46c9df36302b": "Instalado em",
+  "7e1576a2b98773bb": "Hooks run in",
+  "ba7fa452df9a4a0f": "No agent here runs plugin hooks yet",
+  "47a440c29c44b902": ["Agent Plugins ", ["version"], " package"],
   "82fee2d4ffc092b2": "Pacote de plugin",
   "1e58f470fccfb7dc": "Este plugin não está instalado.",
   "aed43303bfff0777": "Este plugin não é mais informado.",
@@ -27636,6 +27639,9 @@
   "bfa6f453241c8869": "Remova este plugin no Claude Code usando o escopo de instalação original dele.",
   "175e842fae8f3f2d": ["Remova este plugin no gerenciador de plugins de ", ["agent"], "."],
   "492f53d063cb49c7": "Marketplace",
+  "ee0df2fb2722ad01": ["Agent Plugins ", ["version"]],
+  "850be5871b726e45": "Everywhere",
+  "5eb5c5a5753e0849": "Also in all your agents through Scient",
   "6522807e51cb29f1": "Estado",
   "974f05a4f1bd0bbe": "Este servidor MCP não é mais informado.",
   "8d98a4ba8fc4c549": "Desconhecido",
@@ -27679,6 +27685,7 @@
     }
   ],
   "17db5f8772673e5b": "Usar plugin",
+  "36dcb5421f7b717d": "Add to all my agents",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -27813,6 +27820,11 @@
     " alcança as contas e organizações em que está instalado."
   ],
   "3f10cd918c4f6f49": "Usar um token",
+  "dcf18fa580570a6a": ["Plugin hooks won't run in ", ["agent"]],
+  "a96e1f6fdbf9a346": [
+    ["plugins"],
+    " ran hooks for the previous agent. Hooks run only in agents that load the plugin themselves."
+  ],
   "90a3e238bf01fc11": "Seus",
   "9d28591294d474f5": "Nada ainda. Encontre algo em Descobrir ou adicione o seu.",
   "5e62ad5ee64c91f5": "Seus, para este agente",
@@ -28148,6 +28160,7 @@
     ["name"],
     "? As skills e os serviços conectados dele também são removidos."
   ],
+  "0a95d97ef453fc15": [["name"], " is in all your agents"],
   "4c7807de6b561032": [
     "Remover ",
     ["name"],
@@ -28199,6 +28212,7 @@
   "b6b5b54bcf895169": "O mesmo serviço já é fornecido por outro servidor",
   "a3adfb8724ffe85b": "Não foi possível verificar os servidores do próprio agente",
   "7d21323b08de7b5e": "O agente não conseguiu conectá-lo",
+  "4a4ed0b5b765cd94": "The agent has this plugin itself",
   "d38b27d96220b078": "Erro",
   "82fd1653219cb1bf": "Não é possível ler a pasta dele",
   "d2bd89873c8e7758": "Parou com um erro",

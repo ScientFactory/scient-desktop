@@ -494,7 +494,13 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               mcp?.codexRemotePlugins,
             ),
             sessionDir: root,
-            extraArgs: ["--extension", extension.extensionPath],
+            extraArgs: [
+              "--extension",
+              extension.extensionPath,
+              // SCIENT-FORK:START — plugin packages Scient Agent loads itself, hooks included.
+              ...(mcp?.agentPluginDirs ?? []).flatMap((directory) => ["--plugin-dir", directory]),
+              // SCIENT-FORK:END
+            ],
             secrets,
             onConnectionsSuperseded: Deferred.succeed(replacementRequested, undefined).pipe(
               Effect.asVoid,
