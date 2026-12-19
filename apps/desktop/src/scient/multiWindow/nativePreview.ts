@@ -17,6 +17,8 @@ interface Surface {
   owner: Electron.BrowserWindow;
   lease: string;
   visible: boolean;
+  /** The guest's last real page size in DIPs, which a parked view keeps. */
+  page: { width: number; height: number };
   ready: Promise<Electron.WebContents>;
   guest?: Electron.WebContents;
   expiry?: ReturnType<typeof setTimeout> | undefined;
@@ -25,6 +27,18 @@ interface Surface {
 const surfaces = new Map<string, Surface>();
 
 const watchedHosts = new WeakSet<Electron.WebContents>();
+
+/**
+ * Chromium neither draws nor captures a view wholly outside its window, and rasters a guest only
+ * about as far as its host's viewport reaches, so a small view would shrink the page's captures.
+ * A parked view keeps the page's full size with only its last pixel inside the window, at the
+ * content area's top-left corner, where the window's rounded corner hides it.
+ */
+export function parkedPreviewBounds(page: { readonly width: number; readonly height: number }) {
+  const width = Math.max(1, page.width);
+  const height = Math.max(1, page.height);
+  return { x: 1 - width, y: 1 - height, width, height };
+}
 
 function releaseSurface(current: Surface) {
   current.lease = "";
@@ -89,8 +103,12 @@ function createSurface(
   });
   view.setVisible(false);
   const zoom = owner.webContents.getZoomFactor();
-  const width = Math.round((layout?.pageWidth || 1280) * zoom) + "px";
-  const height = Math.round((layout?.pageHeight || 800) * zoom) + "px";
+  const page = {
+    width: Math.round((layout?.pageWidth || 1280) * zoom),
+    height: Math.round((layout?.pageHeight || 800) * zoom),
+  };
+  const width = page.width + "px";
+  const height = page.height + "px";
   const frame = view.webContents;
   const closed = () => disposePreviewSurface(tabId);
   const { promise, resolve, reject } = Promise.withResolvers<Electron.WebContents>();
@@ -100,6 +118,7 @@ function createSurface(
     owner,
     lease,
     visible: false,
+    page,
     ready: promise,
     closed,
   };
@@ -220,25 +239,29 @@ export async function updatePreviewSurface(
   } else if (layout && action === "layout") {
     const zoom = owner.webContents.getZoomFactor();
     const px = (value: number) => Math.round(value * zoom);
-    // Keep the guest compositing for a recording, PiP or background agent.
-    // Park it outside the content area so it cannot intercept user input.
+    // Keep the guest compositing for a recording, PiP or background agent, unscaled so its
+    // captures are sharp, and nearly transparent so translucent themes never show it.
     const parked = !layout.visible && layout.drawing;
     current.visible = layout.visible;
     if (!layout.visible && guest) returnPreviewFocus(guest, owner.webContents);
-    view.setBounds({
-      x: parked ? -Math.max(1, px(layout.width)) : px(layout.x),
-      y: parked ? -Math.max(1, px(layout.height)) : px(layout.y),
-      width: Math.max(1, px(layout.width)),
-      height: Math.max(1, px(layout.height)),
-    });
+    // A slot that is not displayed measures 0. Its page keeps the last real size.
+    const measured = layout.pageWidth > 0 && layout.pageHeight > 0;
+    if (measured) current.page = { width: px(layout.pageWidth), height: px(layout.pageHeight) };
+    view.setBounds(
+      parked
+        ? parkedPreviewBounds(current.page)
+        : {
+            x: px(layout.x),
+            y: px(layout.y),
+            width: Math.max(1, px(layout.width)),
+            height: Math.max(1, px(layout.height)),
+          },
+    );
     const style = {
-      left: px(layout.left) + "px",
-      top: px(layout.top) + "px",
-      // A slot that is not displayed measures 0. Its page keeps the last real size.
-      ...(layout.pageWidth > 0 && layout.pageHeight > 0
-        ? { width: px(layout.pageWidth) + "px", height: px(layout.pageHeight) + "px" }
-        : {}),
-      transform: "scale(" + layout.scale + ")",
+      left: parked ? "0px" : px(layout.left) + "px",
+      top: parked ? "0px" : px(layout.top) + "px",
+      ...(measured ? { width: current.page.width + "px", height: current.page.height + "px" } : {}),
+      transform: parked ? "none" : "scale(" + layout.scale + ")",
     };
     // Paint the app's non-interactive overlays in the sandboxed host, never in
     // the site. Only plain text and numeric positions cross the boundary.
@@ -249,6 +272,7 @@ export async function updatePreviewSurface(
           const page = document.querySelector("webview");
           Object.assign(page.style,${JSON.stringify(style)});
           page.getBoundingClientRect(); // A hidden host resizes its guest only when laid out.
+          document.body.style.opacity = ${parked ? '"0.01"' : '""'};
           const overlay = document.getElementById("overlay");
           overlay.style.transform = "scale(" + ${zoom} + ")";
           const label = overlay.querySelector("span");

@@ -1929,13 +1929,15 @@ it.effect(
           (yield* Queue.clear(viewer.output)).findLast((item) => item._tag === "control"),
         ).toMatchObject({ controller: "agent" });
         // SCIENT-FORK:END
-        const blocked = yield* broker
-          .invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } })
-          .pipe(Effect.flip);
-        expect(blocked).toMatchObject({
-          _tag: "PreviewAutomationControlInterruptedError",
-          reason: "humanControl",
+        // SCIENT-FORK:START — A short use the person left asks no look of the agent.
+        const after = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
         });
+        expect(after.control).toMatchObject({ owner: "agent", ownedByCaller: true });
+        // SCIENT-FORK:END
 
         // Pausing again after the keys and buttons are up releases nothing twice.
         yield* viewer.setPaused(false);
@@ -2479,13 +2481,19 @@ it.effect(
         while (control._tag !== "control" || control.controller !== "you") {
           control = yield* Queue.take(viewer.output);
         }
-        const rejected = yield* broker
-          .invoke<void>({ scope, tabId, operation: "evaluate", input: { expression: "racing()" } })
-          .pipe(Effect.flip);
-        expect(rejected).toMatchObject({
-          _tag: "PreviewAutomationControlInterruptedError",
-          reason: "humanControl",
-        });
+        // SCIENT-FORK:START — The agent's next step waits for the person instead of failing.
+        const racing = yield* broker
+          .invoke<unknown>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "racing()" },
+          })
+          .pipe(Effect.forkScoped);
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- a short window that shows the step still waits for the person; nothing marks waiting
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 300)));
+        expect(racing.pollUnsafe()).toBeUndefined();
+        // SCIENT-FORK:END
         finish.resolve({ result: { value: "finished" } });
         expect(yield* Fiber.join(running)).toBe("finished");
         yield* Fiber.join(takeover);
@@ -2504,6 +2512,8 @@ it.effect(
         });
         const observedRef = /\[ref=([^\]]+)\]/.exec(String(observed.accessibilityTree))![1]!;
         yield* viewer.input({ type: "releaseControl" });
+        // SCIENT-FORK: once the person hands the tab back, the waiting step goes on.
+        expect(yield* Fiber.join(racing)).toBe("evaluated");
         for (const staleRef of [ref, observedRef]) {
           const stale = yield* broker
             .invoke<void>({
@@ -2513,12 +2523,9 @@ it.effect(
               input: { locator: `aria-ref=${staleRef}` },
             })
             .pipe(Effect.flip);
-          // SCIENT-FORK: The agent reads the page again before it acts on it.
-          expect(stale).toMatchObject({ reason: "humanControl" });
+          expect(stale._tag).toBe("PreviewAutomationInvalidSelectorError");
         }
         expect(contexts[0]!.page.locator).not.toHaveBeenCalled();
-        // SCIENT-FORK
-        yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
         expect(
           yield* broker.invoke({
             scope,

@@ -7,7 +7,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import type { Dialog, FileChooser } from "playwright-core";
 import type { PreviewAutomationInvokeInput as Request } from "../../mcp/PreviewAutomationBroker.ts";
-import { SessionControl } from "../../preview/SessionControl.ts";
+import { BrowserControlInterrupted, SessionControl } from "../../preview/SessionControl.ts";
 import * as Page from "../../preview/ServerBrowserPage.ts";
 import { HumanControl, keepInterruption } from "./HumanControl.ts";
 import * as PageClipboard from "./PageClipboard.ts";
@@ -539,6 +539,7 @@ export class ChromeTabs {
           observed = page;
           return activity.watch(page, cdp, human, lifetime.signal, {
             assertWritable: () => (input.check ? input.check() : human.assertWritable()),
+            action: () => input.check,
           });
         },
       );
@@ -737,6 +738,16 @@ export class ChromeTabs {
         await loan.cdp.send("Page.bringToFront");
       }
       return status(tabId, loan);
+    }
+    // A write waits while the person uses the tab and goes on once they pause. A use that
+    // outlasts the call's time is handed back, for the agent to look again.
+    if (operation !== "snapshot" && operation !== "waitFor") {
+      await loan.human.waitForPerson(deadline - 1000);
+      if (loan.human.busy)
+        throw new BrowserControlInterrupted({
+          reason: "humanControl",
+          message: loan.human.guidance,
+        });
     }
     const check = writeGuard(loan, request, stop);
     if (operation === "dialog") return act(loan, request, deadline, check);

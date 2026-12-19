@@ -66,8 +66,8 @@ const account: AccountSummary = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
-// The installed relay stamps every Playwright mouse press. A direct locator.click() would
-// bypass it and the real activity listener would correctly attribute the press to a person.
+// The installed relay holds and stamps every Playwright mouse press. A direct locator.click()
+// would bypass it and the real activity listener would correctly attribute the press to a person.
 function stampClicks(page: Page, cdp: CDPSession, activity: BrowserActivity) {
   const locate = page.locator.bind(page);
   page.locator = (...args) => {
@@ -85,6 +85,7 @@ function stampClicks(page: Page, cdp: CDPSession, activity: BrowserActivity) {
         } as const;
         let params;
         try {
+          await activity.hold("Input.dispatchMouseEvent", event);
           params = activity.command("Input.dispatchMouseEvent", event);
         } catch (error) {
           // The relay's reply carries the message alone.
@@ -208,42 +209,38 @@ it.live("a saved sign-in never reaches a Chrome tab", () =>
   }).pipe(Effect.scoped),
 );
 
-it.live("a person using the Chrome tab is told apart from a failed step", () =>
+it.live("a person using the Chrome tab makes the agent's click wait, not fail", () =>
   Effect.gen(function* () {
-    const { page, click, tabId } = yield* openTab;
+    const { page, click } = yield* openTab;
     // Nothing stamps this press, so it is the person's.
     yield* Effect.promise(() => page.mouse.click(5, 5));
     // regression: the agent was told its step failed.
-    expect(yield* Effect.flip(click)).toMatchObject({
-      _tag: "PreviewAutomationControlInterruptedError",
-      reason: "humanControl",
-      tabId,
-    });
+    yield* click;
+    expect(yield* Effect.promise(() => page.locator("button").getAttribute("data-pressed"))).toBe(
+      "yes",
+    );
   }).pipe(Effect.scoped),
 );
 
-it.live("a person who arrives while Chrome still waits to click is told apart too", () =>
-  Effect.gen(function* () {
-    const { page, click, tabId } = yield* openTab;
-    const locate = page.locator.bind(page);
-    page.locator = (...args) => {
-      const locator = locate(...args);
-      const press = locator.click.bind(locator);
-      // The button takes a moment to be ready, and the person presses meanwhile.
-      locator.click = async () => {
-        await page.mouse.click(5, 5);
-        await press();
+it.live(
+  "a person who arrives while Chrome still waits to click holds the click until they pause",
+  () =>
+    Effect.gen(function* () {
+      const { page, click } = yield* openTab;
+      const locate = page.locator.bind(page);
+      page.locator = (...args) => {
+        const locator = locate(...args);
+        const press = locator.click.bind(locator);
+        // The button takes a moment to be ready, and the person presses meanwhile.
+        locator.click = async () => {
+          await page.mouse.click(5, 5);
+          await press();
+        };
+        return locator;
       };
-      return locator;
-    };
-    // regression: only the relay's message came back, so it read as a failure.
-    expect(yield* Effect.flip(click)).toMatchObject({
-      _tag: "PreviewAutomationControlInterruptedError",
-      reason: "humanControl",
-      tabId,
-    });
-    expect(yield* Effect.promise(() => page.locator("button").getAttribute("data-pressed"))).toBe(
-      null,
-    );
-  }).pipe(Effect.scoped),
+      yield* click;
+      expect(yield* Effect.promise(() => page.locator("button").getAttribute("data-pressed"))).toBe(
+        "yes",
+      );
+    }).pipe(Effect.scoped),
 );

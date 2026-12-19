@@ -57,6 +57,8 @@ const endpoint = Effect.fn("ChromeRelay.endpoint")(function* (
     _owner?: string,
     received?: () => void,
   ) => {
+    // The agent's input waits while the person uses the tab.
+    await activity.hold(method, params);
     const result = await link.call("Scient.send", {
       method,
       params: activity.command(method, params),

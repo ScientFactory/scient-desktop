@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { chromium, type CDPSession, type Page } from "playwright-core";
 import { BrowserControlInterrupted, SessionControl } from "../../preview/SessionControl.ts";
 import { type as typeText } from "../../preview/ServerBrowserPage.ts";
@@ -18,23 +18,51 @@ function tab() {
   };
 }
 
-it("requires a successful fresh snapshot after five idle seconds outside an editor", async () => {
+/** The person keeps using the tab past LONG_USE_MS, with an input every 900 ms. */
+const useLong = (human: HumanControl, advance: (ms: number) => void, state = {}) => {
+  human.input(state);
+  for (let used = 0; used < 10_000; used += 900) {
+    advance(900);
+    human.input(state);
+  }
+};
+
+it("ends a short use once the person pauses, and asks for a look only after a long one", async () => {
   const { human, advance } = tab();
   const read = () => human.observe(async () => "current");
-  human.input({ editable: true });
-  advance(5_000);
-  await read();
-  expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
-  human.focus({ editable: false, composing: true });
-  advance(5_000);
-  await read();
-  expect(human.paused).toBe(true);
-  human.focus({ composing: false });
-  advance(4_999);
-  await read();
-  expect(human.paused).toBe(true);
+  human.input();
+  expect(human.busy).toBe(true);
+  // The agent's step waits where it sends input; nothing is refused meanwhile.
+  human.assertWritable();
+  advance(999);
+  expect(human.busy).toBe(true);
   advance(1);
-  expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
+  expect(human.paused).toBe(false);
+  human.assertWritable();
+  // A person pauses between words longer than between clicks.
+  human.input({ editable: true });
+  advance(2_999);
+  expect(human.busy).toBe(true);
+  advance(1);
+  expect(human.busy).toBe(false);
+  // A held button keeps the tab theirs however long it lasts.
+  human.input({ editable: false, pressed: true });
+  advance(11_000);
+  expect(human.busy).toBe(true);
+  human.focus({ pressed: false });
+  advance(1_000);
+  // Holding it that long was a long use.
+  expect(human.ready).toBe(true);
+  expect(() => human.assertWritable()).toThrow("The person used this tab for 11 seconds");
+  await read();
+  expect(human.paused).toBe(false);
+
+  useLong(human, advance);
+  advance(999);
+  expect(human.ready).toBe(false);
+  advance(1);
+  expect(human.ready).toBe(true);
+  expect(() => human.assertWritable()).toThrow("The person used this tab for 11 seconds");
   await expect(
     human.observe(async () => {
       throw new Error("private");
@@ -43,44 +71,34 @@ it("requires a successful fresh snapshot after five idle seconds outside an edit
   expect(human.paused).toBe(true);
   await read();
   expect(human.paused).toBe(false);
-  human.input({ pressed: true });
-  advance(6_000);
-  await read();
-  expect(human.paused).toBe(true);
-  human.leave();
-  human.focus({ editable: true });
-  await read();
-  expect(human.paused).toBe(false);
+  human.assertWritable();
 });
 
-it("resumes after 15 seconds in a focused editor, restarting on every edit and holding composition", async () => {
+it("holds an editor use through composition, which then counts toward a long use", async () => {
   const { human, advance } = tab();
-  const read = () => human.observe(async () => "draft");
   human.input({ editable: true });
-  advance(14_999);
-  expect(human.ready).toBe(false);
+  advance(2_999);
   human.input({ editable: true });
-  advance(14_999);
-  expect(human.ready).toBe(false);
+  advance(2_999);
+  expect(human.busy).toBe(true);
   human.input({ composing: true });
   advance(30_000);
-  expect(human.ready).toBe(false);
+  expect(human.busy).toBe(true);
   human.focus({ composing: false });
-  advance(14_999);
-  await read();
+  advance(2_999);
+  await human.observe(async () => "draft");
   expect(human.paused).toBe(true);
   advance(1);
   expect(human.ready).toBe(true);
   expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
-  await read();
+  await human.observe(async () => "draft");
   human.assertWritable();
 });
 
-it("a page change invalidates an old snapshot and cannot undo a real leave or Stop", async () => {
+it("a page the person changed needs a look however short the use, and Stop still wins", async () => {
   const { control, human, advance } = tab();
   const read = () => human.observe(async () => "current");
   human.input();
-  advance(5_000);
   const pending = read();
   human.documentChanging();
   await pending;
@@ -91,6 +109,7 @@ it("a page change invalidates an old snapshot and cannot undo a real leave or St
   human.leave();
   human.documentChanged({ editable: true });
   expect(human.ready).toBe(true);
+  expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
   await read();
   expect(human.paused).toBe(false);
   human.input();
@@ -104,37 +123,30 @@ it("a page change invalidates an old snapshot and cannot undo a real leave or St
 });
 
 it("a fresh private sign-in inspection resumes only the sign-in engine", async () => {
-  const { human } = tab();
-  human.input({ editable: true });
+  const { human, advance } = tab();
+  useLong(human, advance, { editable: true });
   await human.observe(async () => "sign-in", true);
-  expect(() => human.assertWritable(true)).toThrow(BrowserControlInterrupted);
+  expect(human.paused).toBe(true);
   human.leave();
   await human.observe(async () => "sign-in", true);
-  const submit = human.assertWritable(true);
+  human.assertWritable(true);
   expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
-  human.input();
-  expect(submit).toThrow(BrowserControlInterrupted);
-  human.leave();
   await human.observe(async () => "current");
   human.assertWritable();
-  expect(submit).toThrow(BrowserControlInterrupted);
 });
 
 it("a person who is done lets Scient's own work on, never an agent before it looks", async () => {
   const { control, human, advance } = tab();
-  human.input();
+  useLong(human, advance);
   human.settle();
-  expect(() => human.assertWritable(true)).toThrow(BrowserControlInterrupted);
-  advance(5_000);
+  advance(1_000);
   await control.take("viewer");
   human.settle();
+  expect(() => human.assertWritable(true)).toThrow("A human controls this tab.");
   await control.release("viewer");
-  expect(() => human.assertWritable(true)).toThrow(BrowserControlInterrupted);
   human.settle();
-  const close = human.assertWritable(true);
+  human.assertWritable(true);
   expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
-  human.input();
-  expect(close).toThrow(BrowserControlInterrupted);
 });
 
 it("a new gesture, explicit takeover or Stop defeats an observation already in flight", async () => {
@@ -158,8 +170,8 @@ it("a new gesture, explicit takeover or Stop defeats an observation already in f
 });
 
 it("rejects a resume snapshot overtaken by a new gesture and waits for the next leave", async () => {
-  const { human } = tab();
-  human.input({ editable: true });
+  const { human, advance } = tab();
+  useLong(human, advance, { editable: true });
   human.leave();
   const pending = human.resume(async () => "old");
   human.input({ editable: true });
@@ -169,8 +181,8 @@ it("rejects a resume snapshot overtaken by a new gesture and waits for the next 
   expect(await human.resume(async () => "current")).toBe("current");
 });
 
-it("drops queued work and does not type the remaining pieces after intervention", async () => {
-  const { human, control } = tab();
+it("stops typing the remaining pieces once the person has used the tab long", async () => {
+  const { human, control, advance } = tab();
   const started = Promise.withResolvers<void>();
   const next = Promise.withResolvers<void>();
   const typed: string[] = [];
@@ -199,8 +211,12 @@ it("drops queued work and does not type the remaining pieces after intervention"
     typeText(page, { text: "first\nnext" }, human.assertWritable()),
   );
   await started.promise;
-  const queued = control.agent("owner", async () => typed.push("stale"));
-  human.input();
+  const queued = control.agent("owner", async () => {
+    human.assertWritable();
+    typed.push("stale");
+  });
+  useLong(human, advance);
+  advance(1_000);
   next.resolve();
   await Promise.all([
     expect(running).rejects.toThrow(BrowserControlInterrupted),
@@ -209,7 +225,95 @@ it("drops queued work and does not type the remaining pieces after intervention"
   expect(typed).toEqual(["f"]);
 });
 
-it("a streamed paste into an already focused field holds through navigation and five idle seconds", async () => {
+/** A page's agent dispatches, by hand: the clock and its timers move together. */
+const holding = async () => {
+  vi.useFakeTimers();
+  const { human, control, advance } = tab();
+  const activity = new BrowserActivity();
+  const stop = new AbortController();
+  const cdp = {
+    on: () => ({ off: () => {} }),
+    send: async () => undefined,
+  } as unknown as CDPSession;
+  const page = { frames: () => [], on: () => {}, off: () => {} } as unknown as Page;
+  let action = {};
+  await activity.watch(page, cdp, human, stop.signal, { action: () => action });
+  const key = (id: number, type = "keyDown") =>
+    activity.forward(JSON.stringify({ id, method: "Input.dispatchKeyEvent", params: { type } }));
+  return {
+    human,
+    control,
+    key,
+    nextAction: () => {
+      action = {};
+    },
+    wait: async (ms: number) => {
+      advance(ms);
+      await vi.advanceTimersByTimeAsync(ms);
+    },
+    stop: () => {
+      stop.abort();
+      vi.useRealTimers();
+    },
+  };
+};
+
+it("holds the agent's input while the person acts and sends it in order once they pause", async () => {
+  const page = await holding();
+  try {
+    page.human.input({ editable: true });
+    const sent: number[] = [];
+    const first = page.key(1).then((next) => sent.push(1) && next);
+    const second = page.key(2).then((next) => sent.push(2) && next);
+    await page.wait(2_000);
+    expect(sent).toEqual([]);
+    // Each of their edits keeps the tab theirs a little longer.
+    page.human.typing({ editable: true });
+    await page.wait(2_900);
+    expect(sent).toEqual([]);
+    await page.wait(200);
+    expect(await first).toMatchObject({ message: expect.stringContaining('"id":1') });
+    expect(await second).toMatchObject({ message: expect.stringContaining('"id":2') });
+    expect(sent).toEqual([1, 2]);
+    // A release finishes a press already sent, so it is never held apart from it.
+    page.human.input();
+    expect(await page.key(3, "keyUp")).toMatchObject({ message: expect.any(String) });
+  } finally {
+    page.stop();
+  }
+});
+
+it("refuses held input after a long use, and drops it once its action has ended", async () => {
+  const page = await holding();
+  try {
+    page.human.input();
+    const held = page.key(1);
+    for (let used = 0; used < 10_000; used += 500) {
+      await page.wait(500);
+      page.human.input();
+    }
+    const refused = await held;
+    if (!("rejected" in refused)) throw new Error("Input held through a long use was sent.");
+    expect(JSON.parse(refused.rejected)).toMatchObject({
+      id: 1,
+      error: { message: expect.stringContaining("The person used this tab for 10 seconds") },
+    });
+
+    await page.wait(1_000);
+    await page.human.observe(async () => "current");
+    page.human.input();
+    const stale = page.key(2);
+    page.nextAction();
+    await page.wait(1_000);
+    const dropped = await stale;
+    if (!("rejected" in dropped)) throw new Error("Input outlived its action and was sent.");
+    expect(JSON.parse(dropped.rejected).error.message).toContain("action ended");
+  } finally {
+    page.stop();
+  }
+});
+
+it("a streamed paste into an already focused field holds through navigation, which needs a look", async () => {
   const browser = await chromium.launch({ headless: true });
   const stop = new AbortController();
   try {
@@ -225,15 +329,15 @@ it("a streamed paste into an already focused field holds through navigation and 
     human.input();
     await page.keyboard.insertText("synthetic-paste");
     await page.evaluate("true");
-    advance(5_000);
-    expect(human.ready).toBe(false);
+    advance(2_000);
+    expect(human.busy).toBe(true);
     await page.keyboard.insertText("again");
     await page.evaluate("true");
-    advance(10_000);
-    expect(human.ready).toBe(false);
+    advance(2_500);
+    expect(human.busy).toBe(true);
     await page.goto("data:text/html,<p>Done</p>");
     expect(human.ready).toBe(false);
-    advance(4_999);
+    advance(999);
     await human.observe(() => page.title());
     expect(human.paused).toBe(true);
     advance(1);
@@ -269,13 +373,16 @@ it("keeps a multi-step form with the person through submission, autofocus and th
     await page.waitForURL("**/continue*");
     await page.waitForFunction("document.activeElement?.tagName === 'INPUT'");
     await human.observe(() => page.title());
+    expect(human.busy).toBe(true);
+    // The autofocused field holds the use as an editor.
+    advance(2_999);
+    expect(human.busy).toBe(true);
+    advance(1);
+    // The person submitted a page, so the agent looks before acting.
     expect(() => human.assertWritable()).toThrow(BrowserControlInterrupted);
-    advance(6_000);
-    await human.observe(() => page.title());
-    expect(human.paused).toBe(true);
     await page.keyboard.type("continued");
     await page.locator("p").click();
-    advance(4_999);
+    advance(999);
     await human.observe(() => page.title());
     expect(human.paused).toBe(true);
     advance(1);
@@ -417,7 +524,7 @@ it("distinguishes individual relay presses from real trusted input in a loaded p
     });
     await cdp.send("Input.dispatchMouseEvent", { ...pressed, type: "mouseReleased" });
     const original = { id: 10, sessionId: "guest", method: "Input.dispatchKeyEvent", params: key };
-    const forward = activity.forward(JSON.stringify(original));
+    const forward = await activity.forward(JSON.stringify(original));
     if (!("message" in forward)) throw new Error("The initial key was not forwarded.");
     const recorded = JSON.parse(forward.message);
     expect(recorded).toMatchObject(original);
@@ -432,23 +539,30 @@ it("distinguishes individual relay presses from real trusted input in a loaded p
     await page.keyboard.press("b");
     expect(await page.locator("input").inputValue()).toBe("ab");
     expect(human.paused).toBe(true);
-    expect(() => activity.command("Input.dispatchKeyEvent", key)).toThrow(
-      BrowserControlInterrupted,
-    );
-    const blocked = activity.forward(JSON.stringify(original));
-    if (!("rejected" in blocked)) throw new Error("An interrupted key was dispatched.");
+    // The agent's next key waits for the person to pause, then goes.
+    const held = activity.forward(JSON.stringify(original));
+    advance(3_000);
+    const released = await held;
+    if (!("message" in released)) throw new Error("The held key was not sent.");
+    await cdp.send("Input.dispatchKeyEvent", JSON.parse(released.message).params);
+    await cdp.send("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
+    expect(await page.locator("input").inputValue()).toBe("aba");
+    // After a long use it is refused instead, and the agent looks first.
+    for (let used = 0; used <= 10_000; used += 900) {
+      await page.keyboard.press("c");
+      advance(900);
+    }
+    const blocked = await activity.forward(JSON.stringify(original));
+    if (!("rejected" in blocked)) throw new Error("A key held through a long use was dispatched.");
     expect(JSON.parse(blocked.rejected)).toMatchObject({
       id: 10,
       sessionId: "guest",
       error: { code: -32000 },
     });
     const release = JSON.stringify({ ...original, params: { ...key, type: "keyUp" } });
-    expect(activity.forward(release)).toEqual({ message: release });
-    advance(6_000);
-    expect(human.ready).toBe(false);
-    await page.mouse.click(25, 65);
-    await page.evaluate("true");
-    advance(5_000);
+    expect(await activity.forward(release)).toEqual({ message: release });
+    advance(3_000);
+    expect(human.ready).toBe(true);
     await human.observe(() => page.title());
     expect(human.paused).toBe(false);
     await page.reload();
@@ -458,12 +572,13 @@ it("distinguishes individual relay presses from real trusted input in a loaded p
     await page.goto('data:text/html,<iframe srcdoc="<input>"></iframe>');
     await page.frameLocator("iframe").locator("input").click();
     await page.evaluate("true");
-    advance(5_000);
-    expect(human.ready).toBe(false);
+    advance(1_000);
+    expect(human.busy).toBe(true);
+    // A focused frame removed from the page no longer holds the editor's longer pause.
     await page.evaluate("document.querySelector('iframe').remove()");
     await page.evaluate("true");
-    advance(5_000);
-    expect(human.ready).toBe(true);
+    advance(1_000);
+    expect(human.busy).toBe(false);
   } finally {
     stop.abort();
     await browser.close();

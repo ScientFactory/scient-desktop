@@ -2041,6 +2041,7 @@ const make = Effect.gen(function* () {
         assertWritable: () => tab.guardInput(),
         acceptsInput: () => desktop !== null && tab.control.controller === null,
         onInterrupt: () => broadcastControl(tab),
+        action: () => tab.guardInput,
       },
     );
     // SCIENT-FORK:END
@@ -2829,8 +2830,8 @@ const make = Effect.gen(function* () {
     return [...tabs.values()].filter(
       (tab) =>
         tab.control.agentId !== null &&
-        // SCIENT-FORK: A person's unfinished tab is not an idle slot until they leave it as long.
-        (!tab.human.paused || tab.human.quietFor >= AGENT_TAB_IDLE_MS) &&
+        // SCIENT-FORK: A tab a person used is not an idle slot until they leave it as long.
+        (!tab.human.usedByPerson || tab.human.quietFor >= AGENT_TAB_IDLE_MS) &&
         !reclaimingTabs.has(tab) &&
         !isVisible(tab) &&
         tab.usedAt < cutoff,
@@ -4187,18 +4188,29 @@ const make = Effect.gen(function* () {
       }
     }
     const tab = await requireTab(request);
-    // SCIENT-FORK:START — A person at a streamed view reserves control synchronously. Once they
-    // pause or leave, the owner's snapshot or Scient's own work releases it, drained first.
-    // Sign-in bookkeeping is safe meanwhile; only its actual inspection can resume it.
+    // SCIENT-FORK:START — A write waits while the person uses the tab and goes on once they
+    // pause. A use that outlasts the call's time is handed back, for the agent to look again.
+    const writes = !onlyReads(request);
+    if (writes && !(tab.control.agentId === null && personRun(request.agentSessionId))) {
+      await tab.human.waitForPerson(deadlineMs - 1000);
+      if (tab.human.busy)
+        throw new BrowserControlInterrupted({
+          reason: "humanControl",
+          message: tab.human.guidance,
+        });
+    }
+    // A person at a streamed view reserves control synchronously. Once they pause or leave, the
+    // owner's next step releases it, drained first. Sign-in bookkeeping is safe meanwhile; only
+    // its actual inspection can resume it.
     const signInRead = request.scientSignIn === true && signInObservation(request);
     const signInInspection = signInRead && request.operation === "evaluate";
     const temporary = tab.temporaryViewer;
     if (
       temporary &&
-      (request.operation === "snapshot" ||
-        signInInspection ||
-        (scientOwnWork(request) && !onlyReads(request))) &&
-      tab.control.agentId === request.agentSessionId &&
+      // Any agent the thread lets act takes the tab back with its write; only the owner's look does.
+      (writes ||
+        ((request.operation === "snapshot" || signInInspection) &&
+          tab.control.agentId === request.agentSessionId)) &&
       tab.human.ready &&
       !tab.dialog &&
       !tab.fileChooser
