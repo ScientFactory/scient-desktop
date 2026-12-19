@@ -1,6 +1,8 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import type { PreviewAutomationPressInput } from "@t3tools/contracts";
+
 import * as PageClipboard from "./PageClipboard.ts";
 
 let browser: Browser;
@@ -170,13 +172,15 @@ describe("clipboard shortcuts", () => {
     await page.setContent(`${COPYING_GRID(formats)}${RECORDING_EDITOR}`);
     await page.locator("#grid").focus();
 
-    expect(await PageClipboard.press(page, { key: "ControlOrMeta+c" })).toEqual({ formats });
+    expect(await PageClipboard.press(page, { key: "ControlOrMeta+c" }, "linux")).toEqual({
+      formats,
+    });
 
     await page.locator("#editor").focus();
-    expect(await PageClipboard.press(page, { key: "ControlOrMeta+v" })).toEqual({
+    expect(await PageClipboard.press(page, { key: "ControlOrMeta+v" }, "linux")).toEqual({
       paste: "handled",
     });
-    expect(await PageClipboard.press(page, { key: "ControlOrMeta+Shift+V" })).toEqual({
+    expect(await PageClipboard.press(page, { key: "ControlOrMeta+Shift+V" }, "linux")).toEqual({
       paste: "handled",
     });
     expect(await pastedIn()).toEqual([formats, { "text/plain": "row" }]);
@@ -204,11 +208,104 @@ describe("clipboard shortcuts", () => {
     expect(shortcut("+", ["Meta"], true)).toBeNull();
   });
 
+  // Every spelling Playwright accepts for each platform's clipboard shortcuts: side-specific
+  // modifiers, ControlOrMeta, a held modifier named twice, letters by key or code, and the
+  // keypad Insert (Numpad0 without Shift).
+  const spellings = (mac: boolean) => {
+    const aliases = (base: "Meta" | "Control" | "Shift") => [
+      base,
+      `${base}Left`,
+      `${base}Right`,
+      ...((base === "Meta") === mac && base !== "Shift" ? ["ControlOrMeta"] : []),
+    ];
+    const command = mac ? "Meta" : "Control";
+    const letters = (letter: string) => [
+      letter,
+      letter.toUpperCase(),
+      `Key${letter.toUpperCase()}`,
+    ];
+    type Shortcut = readonly [
+      ReadonlyArray<"Meta" | "Control" | "Shift">,
+      ReadonlyArray<string>,
+      string,
+    ];
+    const shortcuts: ReadonlyArray<Shortcut> = [
+      [[command], letters("c"), "copy"],
+      [[command], letters("x"), "cut"],
+      [[command], letters("v"), "paste"],
+      [[command, "Shift"], letters("v"), "pasteText"],
+      ...(mac
+        ? []
+        : ([
+            [["Control"], ["Insert", "Numpad0"], "copy"],
+            [["Shift"], ["Delete"], "cut"],
+            [["Shift"], ["Insert"], "paste"],
+          ] satisfies ReadonlyArray<Shortcut>)),
+    ];
+    return shortcuts.flatMap(([modifiers, keys, operation]) =>
+      keys.flatMap((key): Array<{ input: PreviewAutomationPressInput; operation: string }> => {
+        const combos = modifiers.reduce<Array<Array<string>>>(
+          (sets, base) => sets.flatMap((set) => aliases(base).map((alias) => [...set, alias])),
+          [[]],
+        );
+        return [
+          ...combos.map((combo) => ({ input: { key: [...combo, key].join("+") }, operation })),
+          { input: { key, modifiers }, operation },
+          {
+            input: {
+              key: [modifiers[0], `${modifiers[0]}Left`, ...modifiers.slice(1), key].join("+"),
+            },
+            operation,
+          },
+        ];
+      }),
+    );
+  };
+
+  it("recognize every Playwright spelling of each platform's clipboard shortcuts", () => {
+    for (const mac of [true, false]) {
+      for (const { input, operation } of spellings(mac)) {
+        expect([input, PageClipboard.clipboardShortcut(input, mac)]).toEqual([input, operation]);
+      }
+    }
+    // With Shift held, Playwright sends the keypad's 0, not Insert, and its ".", not Delete.
+    expect(PageClipboard.clipboardShortcut({ key: "Shift+Numpad0" }, false)).toBeNull();
+    expect(PageClipboard.clipboardShortcut({ key: "Shift+NumpadDecimal" }, false)).toBeNull();
+  });
+
+  it("never send a clipboard shortcut to the keyboard, whatever the page claims to run on", async () => {
+    const native: Array<string> = [];
+    Object.assign(page.keyboard, {
+      press: async (key: string) => {
+        native.push(key);
+      },
+    });
+    for (const [browserPlatform, claimed] of [
+      ["darwin", "Win32"],
+      ["linux", "MacIntel"],
+      ["win32", "MacIntel"],
+    ] as const) {
+      // Only the browser's own platform decides what its keys do; a page can report any.
+      await page.setContent(RECORDING_EDITOR);
+      await page.evaluate(
+        `Object.defineProperty(navigator, "platform", { configurable: true, get: () => ${JSON.stringify(claimed)} })`,
+      );
+      await page.locator("#editor").focus();
+
+      for (const { input } of spellings(browserPlatform === "darwin")) {
+        const result = await PageClipboard.press(page, input, browserPlatform);
+        expect([browserPlatform, input, result]).not.toEqual([browserPlatform, input, undefined]);
+      }
+    }
+
+    expect(native).toEqual([]);
+  });
+
   it("leave other keys to the keyboard", async () => {
     await page.setContent(`<input id=field>`);
     await page.locator("#field").focus();
 
-    expect(await PageClipboard.press(page, { key: "a" })).toBeUndefined();
+    expect(await PageClipboard.press(page, { key: "a" }, "linux")).toBeUndefined();
 
     expect(await page.locator("#field").inputValue()).toBe("a");
   });

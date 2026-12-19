@@ -330,24 +330,25 @@ const evaluationValue = Effect.fn("PreviewToolkit.evaluationValue")(function* (v
   const millis = yield* Clock.currentTimeMillis;
   const unique = (yield* Random.nextIntBetween(0, 0xffffff)).toString(16).padStart(6, "0");
   const text = typeof value === "string";
+  // The file holds text as it is, so its size is the text's, not its JSON's.
+  const contents = text ? value : json;
+  const fileBytes = text ? Buffer.byteLength(contents, "utf8") : bytes;
   const valuePath = path.join(
     config.browserArtifactsDir,
     `browser-evaluate-${millis.toString(36)}-${unique}.${text ? "txt" : "json"}`,
   );
   yield* fileSystem.makeDirectory(config.browserArtifactsDir, { recursive: true }).pipe(
     // Page results can hold the person's data, so only their account may read the file.
-    Effect.andThen(
-      fileSystem.writeFileString(valuePath, text ? value : json, { mode: 0o600, flag: "wx" }),
-    ),
+    Effect.andThen(fileSystem.writeFileString(valuePath, contents, { mode: 0o600, flag: "wx" })),
     Effect.mapError(
       (cause) =>
         new OrchestratorMcpFailure({
           code: "orchestration_error",
-          message: `The script finished, but its ${bytes}-byte result could not be saved to ${valuePath}: ${cause.message}`,
+          message: `The script finished, but its ${fileBytes}-byte result could not be saved to ${valuePath}: ${cause.message}`,
         }),
     ),
   );
-  return { valuePath, valueBytes: bytes };
+  return { valuePath, valueBytes: fileBytes };
 });
 // SCIENT-FORK:END
 

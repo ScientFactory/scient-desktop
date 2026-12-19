@@ -916,15 +916,14 @@ it.effect("preview_evaluate waits as long as asked and writes a large result to 
       expression: "rows()",
       timeoutMs: 300_000,
     })) as { readonly valuePath: string; readonly valueBytes: number };
-    expect(saved).toEqual({
-      valuePath: expect.stringMatching(/browser-evaluate-[^/\\]+\.txt$/),
-      valueBytes: JSON.stringify(rows).length,
-    });
+    expect(saved.valuePath).toMatch(/browser-evaluate-[^/\\]+\.txt$/);
     const written = yield* FileSystem.FileSystem.pipe(
       Effect.flatMap((fileSystem) => fileSystem.readFileString(saved.valuePath)),
       Effect.provide(dependencies),
     );
     expect(written).toBe(rows);
+    // The size given is the file's, the text as written rather than its JSON.
+    expect(saved.valueBytes).toBe(Buffer.byteLength(rows, "utf8"));
     // The agent's limit is the browser's own deadline, not an input the page script sees.
     const sent = requests.find((request) => request.operation === "evaluate");
     expect(sent).toMatchObject({ timeoutMs: 300_000, input: { expression: "rows()" } });
