@@ -166,6 +166,11 @@ export class SignInAttempts extends Context.Service<
     }>;
     /** Earliest retry after submitting a HUJI setup test, per login. */
     readonly hujiRetryAt: Map<string, number>;
+    /**
+     * By thread and tab (`personSignInKey`): agent tabs left on a sign-in only the person can
+     * finish, with the page asked for. The agent's next look there waits for them.
+     */
+    readonly personSignIns: Map<string, { readonly requestedUrl: string }>;
     /** By account: when its sign-in attempts of the last hour began. */
     readonly attemptTimes: Map<string, Array<number>>;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
@@ -209,6 +214,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     privateHistory: new Map(),
     tabWaits: new Set(),
     hujiRetryAt: new Map(),
+    personSignIns: new Map(),
     attemptTimes,
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,

@@ -471,12 +471,27 @@ an `accountsNote` directing the agent to profile discovery instead. No matching 
 sign-in/settings guidance. Detection and discovery errors leave the normal preview status intact;
 page text is never included in the note.
 
+Google pages are tried as accounts, not account numbers. A `/u/N` path counts only one browser's
+order of its accounts, so each try drops it and names the account with `authuser=<email>`: first
+the tab's own profile's other Google accounts, then each other profile's (its signed-in Google rows
+from `ListAccounts`, oldest first, at most three). The note names the account and profile that
+opened the page; a page that opens at once names the account from Google's account button, or the
+profile's only Google account.
+
+When no profile or saved sign-in can pass a sign-in or "Verify it's you" page, an attended agent's
+`preview_open` or `preview_navigate` shows the tab in the panel and waits up to 25 seconds, the
+same as for a person editing the tab, for the person to finish. The tab stays marked
+(`SignInAttempts.personSignIns`) and each later `preview_snapshot` of it waits again before reading
+it. Unattended runs, job stores and pages the agent asked to be a sign-in page don't wait.
+
 Without a selection, discovery checks the site's identities first, then the remaining profiles
 in browser order. With `profileIds`, it checks only those IDs, once each in the order supplied.
 Get IDs and access from `scient_accounts_list`. If Desktop misses a temporary tab, the result
 marks that profile with `desktopMissed` and returns `profileWarning` once for the search.
 The check can still succeed in the separate server browser. A result of `opens` describes page access only. Verify the signed-in identity.
-To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false.
+To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false,
+at the result's `openUrl` when it names a Google account. With `urls` (up to ten) instead of `url`,
+one call returns `pages`, each with its own `best`, `account` and `openUrl`.
 
 ### Browser password import
 
@@ -918,7 +933,7 @@ Family `accounts`, capability `accounts`, granted to every provider session by
 | `scient_account_fill`            | Types one saved field into the agent's own tab on a page of the account's sites; the agent handles the page, in any language. One password fill per account every 15 minutes                                                                                                                           |
 | `scient_account_credentials`     | Readable accounts only: writes owner-only files for this session and returns their paths and how to use them                                                                                                                                                                                           |
 | `scient_account_request`         | Brokered HTTP with a hidden API key, only to the account's sites; read-only allows `GET`/`HEAD`                                                                                                                                                                                                        |
-| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles without prompting. Returns access labels and the first that opens. With optional `profileIds`, reports `uncheckedProfileIds` for skipped selections. Otherwise reports skipped names.                                                      |
+| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles and their Google accounts without prompting; `urls` checks several pages. Returns access labels and the first that opens. With `profileIds`, reports `uncheckedProfileIds` for skipped ones.                                               |
 | `scient_account_browser_session` | A profile's cookies for one site as a cookie-jar file, for scripts; needs `scriptSignIn`                                                                                                                                                                                                               |
 | `scient_account_add`             | The private Accounts card: `api-key` saves a key; `website`/`university` with `secret` save a password or 2FA key on that login (replace by `accountId`); without `secret`, the person signs in in the conversation's card. Returns the id and usage                                                   |
 | `scient_account_check`           | Read-only, as the agent, only what it may use now without asking (its profile included): a website in a hidden tab, never signing in, or a key against its service (`checkKey`: one read-only request where one is known, else the saved value); returns state, reason, last worked, profile, hold     |

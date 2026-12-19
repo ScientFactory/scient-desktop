@@ -34,6 +34,10 @@ import {
   PreviewAutomationBroker,
   type PreviewAutomationInvokeInput,
 } from "../../PreviewAutomationBroker.ts";
+import {
+  PERSON_SIGN_IN_PENDING,
+  personSignInKey,
+} from "../../../scient/accounts/agent/personSignIn.ts";
 import { layerStandard, layerSnapshot } from "./handlers.ts";
 import { PreviewStandardToolkit, PreviewSnapshotToolkit } from "./tools.ts";
 
@@ -862,4 +866,78 @@ it.effect(
         "status",
       ]);
     }),
+);
+
+it.effect("a look at a tab left on the person's sign-in waits for them, then reads the page", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("person-sign-in-thread");
+    const shell = liveThreadShell(threadId);
+    const requestedUrl = "https://docs.google.com/document/d/synthetic/edit";
+    let url = "https://accounts.google.com/v3/signin/challenge/pwd";
+    const status = (): PreviewAutomationStatus => ({
+      available: true,
+      visible: true,
+      tabId: "agent-tab",
+      url,
+      title: "Sign in",
+      loading: false,
+      profiles: [{ id: "default", name: "Main" }],
+      tabs: [{ tabId: "agent-tab", url, profileId: "default" }],
+    });
+    const { service } = yield* makeHarness();
+    const reached: string[] = [];
+    const looked = Deferred.makeUnsafe<void>();
+    const dependencies = Layer.mergeAll(
+      liveThreadsLayer,
+      yield* previewServer("person-sign-in-test-"),
+      Layer.succeed(McpInvocationContext, {
+        environmentId: EnvironmentId.make("person-sign-in-environment"),
+        requestNamespace: "person-sign-in",
+        issuedAt: 0,
+        client: undefined,
+        capabilities: new Set(["preview"] as const),
+        thread: {
+          threadId,
+          providerSessionId: "person-sign-in",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      }),
+      Layer.mock(PreviewAutomationBroker)({
+        invoke: <A>(request: { operation: string }) =>
+          Effect.sync(() => {
+            if (request.operation !== "status") reached.push(request.operation);
+            else Deferred.doneUnsafe(looked, Effect.void);
+            return (request.operation === "status" ? status() : {}) as A;
+          }),
+      }),
+      Layer.succeed(AccountsService, service),
+      Layer.mock(ProjectionStoreV2)({
+        getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
+      }),
+    );
+    const snapshot = yield* PreviewSnapshotToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(layerSnapshot).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const { personSignIns } = yield* service.signInAttempts;
+    personSignIns.set(personSignInKey(threadId, "agent-tab"), { requestedUrl });
+    const look = snapshot
+      .handle("preview_snapshot", { tabId: "agent-tab" })
+      .pipe(Stream.unwrap, Stream.runDrain, Effect.provide(dependencies));
+
+    // The person hasn't signed in when the wait ends: the agent is told to look again, and nothing ran.
+    const waiting = yield* Effect.forkChild(Effect.flip(look));
+    yield* Deferred.await(looked);
+    yield* TestClock.adjust("1 minute");
+    expect((yield* Fiber.join(waiting)).message).toBe(PERSON_SIGN_IN_PENDING);
+    expect(reached).toEqual([]);
+
+    // They finish: the next look reaches the browser for the page they reached (the fake's
+    // empty snapshot is no page to encode).
+    url = requestedUrl;
+    yield* Effect.exit(look);
+    expect(reached).toEqual(["snapshot"]);
+    expect(personSignIns.size).toBe(0);
+  }).pipe(Effect.scoped),
 );

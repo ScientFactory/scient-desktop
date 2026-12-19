@@ -157,6 +157,8 @@ import * as SignInAttempts from "../scient/accounts/agent/signInAttempts.ts";
 import { HumanControl, keepInterruption } from "../scient/browser/HumanControl.ts";
 import { agentAskedToClose } from "../scient/browser/agentClose.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK: Scient Browser: an agent tab the desktop won't take falls back at once.
+import { DesktopMisses } from "../scient/browser/DesktopMisses.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 // SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
 import { type BrowserDownloadOutcome, BrowserTabNotes } from "../telemetry/BrowserTabNotes.ts";
@@ -257,8 +259,9 @@ const REVEAL_DESKTOP_SHOWN_WAIT_MS = 3000;
 const NOT_VISIBLE_REASON =
   "No client has this tab on screen: the user is not looking at this thread, or its browser panel shows something else. The tab stays in this thread's browser panel. If the user should see it, tell them to open it there; opening it again will not show it.";
 
+// SCIENT-FORK: Scient Browser: the person's signed-in browser is named as what isn't there.
 const DESKTOP_MISSED_WARNING =
-  "The desktop app did not take this tab, usually because no Scient window is open. It runs in Scient's separate headless browser, which does not share the desktop app's sign-ins or cookies, and some sites refuse to sign in there. If the page needs the user's accounts, ask them to open the Scient window, then open the page again in a new tab (reuseExistingTab false).";
+  "The person's signed-in browser isn't available here: the Scient desktop app did not take this tab, usually because no Scient window is open. It runs in Scient's separate headless browser, which does not share the desktop app's sign-ins or cookies, and some sites refuse to sign in there. If the page needs the person's accounts, ask them to open the Scient window, then open the page again in a new tab (reuseExistingTab false).";
 
 const sleepUntil = (deadline: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
@@ -1677,8 +1680,19 @@ const make = Effect.gen(function* () {
     }
   };
 
+  // SCIENT-FORK:START — Scient Browser: an agent tab the desktop won't take falls back at once.
+  const desktopMisses = new DesktopMisses();
+  const noteDesktopClaim = (snapshot: PreviewSessionSnapshot) => (attached: boolean) => {
+    if (attached) desktopMisses.attached(snapshot.threadId);
+    else if (snapshot.automationOwner !== undefined) desktopMisses.missed(snapshot.threadId);
+    return attached;
+  };
+  // SCIENT-FORK:END
   const desktopRenders = (snapshot: PreviewSessionSnapshot) =>
-    desktopChannel.available && !snapshot.headless
+    // SCIENT-FORK: Scient Browser: an agent tab the desktop won't take falls back at once.
+    desktopChannel.available &&
+    !snapshot.headless &&
+    (snapshot.automationOwner === undefined || desktopMisses.shouldWait(snapshot.threadId))
       ? runPromise(
           Effect.gen(function* () {
             const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
@@ -1691,7 +1705,8 @@ const make = Effect.gen(function* () {
             }
             return yield* desktopChannel.awaitAttached(key, DESKTOP_ATTACH_TIMEOUT);
           }).pipe(Effect.scoped),
-        )
+          // SCIENT-FORK: Scient Browser: an agent tab the desktop won't take falls back at once.
+        ).then(noteDesktopClaim(snapshot))
       : Promise.resolve(false);
 
   const connectDesktop = async (snapshot: PreviewSessionSnapshot) => {
@@ -5387,6 +5402,8 @@ const make = Effect.gen(function* () {
   yield* desktopChannel.attached.pipe(
     Stream.runForEach((key) =>
       Effect.gen(function* () {
+        // SCIENT-FORK: Scient Browser: a thread the desktop renders again waits for it again.
+        desktopMisses.attached(key.threadId);
         if (tabs.has(tabKey(key.threadId, key.tabId))) return;
         const { sessions } = yield* manager.list({ threadId: ThreadId.make(key.threadId) });
         const snapshot = sessions.find(

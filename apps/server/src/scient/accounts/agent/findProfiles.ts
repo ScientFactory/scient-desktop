@@ -20,6 +20,7 @@ import {
   type ProfileResult,
 } from "./profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./profileDetection.ts";
+import { googleAccountsOf, googleAccountUrl, isGooglePage } from "./googleAccounts.ts";
 
 const decodeProfileDetection = Schema.decodeUnknownEffect(ProfileDetection);
 
@@ -66,6 +67,9 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     email?: string;
     desktopMissed?: boolean;
     result: typeof ProfileResult.Type;
+    /** The Google account that opened the page, and the address naming it. */
+    account?: string;
+    openUrl?: string;
   }> = [];
   const skipped: string[] = [];
   let profileWarning: string | undefined;
@@ -95,6 +99,14 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     }
     // A closed desktop can still have a working server session. Report where each check ran.
     let desktopMissed = false;
+    // A Google page is tried as each account the profile holds, in one tab.
+    const asked = isGooglePage(url)
+      ? googleAccountsOf(session.accounts, profile.id).map((email) => ({
+          account: email,
+          url: googleAccountUrl(url, email),
+        }))
+      : [];
+    let opensAs: (typeof asked)[number] | undefined;
     const persistent = yield* bindings.forProfile(profile.id);
     const invoke = previewInvoker<AccountsError>(broker, invocation, { ...background, persistent });
     const result = yield* withAccountUse(
@@ -104,7 +116,7 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
       "open-profile",
       Effect.acquireUseRelease(
         invoke<PreviewAutomationStatus>("open", {
-          url,
+          url: asked[0]?.url ?? url,
           profileId: profile.id,
           open: false,
           reuseExistingTab: false,
@@ -117,16 +129,30 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
               profileWarning ??= opened.profileWarning;
               desktopMissed = true;
             }
-            yield* invoke("accountWaitForLoad", {}, opened.tabId);
-            const raw = yield* invoke<unknown>(
-              "evaluate",
-              { expression: profileDetectionScript },
-              opened.tabId,
-            );
-            const page = yield* decodeProfileDetection(raw).pipe(
-              Effect.mapError(() => fail("unavailable", "The profile could not be checked.")),
-            );
-            return classifyProfilePage(url, page);
+            const tabId = opened.tabId;
+            const look = Effect.fn("AccountsAgent.findProfiles.look")(function* (pageUrl: string) {
+              yield* invoke("accountWaitForLoad", {}, tabId);
+              const raw = yield* invoke<unknown>(
+                "evaluate",
+                { expression: profileDetectionScript },
+                tabId,
+              );
+              const page = yield* decodeProfileDetection(raw).pipe(
+                Effect.mapError(() => fail("unavailable", "The profile could not be checked.")),
+              );
+              return classifyProfilePage(pageUrl, page);
+            });
+            if (asked.length === 0) return yield* look(url);
+            let result: typeof ProfileResult.Type = "error";
+            for (const [index, candidate] of asked.entries()) {
+              if (index > 0) yield* invoke("navigate", { url: candidate.url }, tabId);
+              result = yield* look(candidate.url);
+              if (result === "opens") {
+                opensAs = candidate;
+                break;
+              }
+            }
+            return result;
           }),
         (opened) => (opened.tabId ? invoke<void>("close", {}, opened.tabId) : Effect.void),
       ),
@@ -138,6 +164,7 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
       ...(desktopMissed ? { desktopMissed } : {}),
       ...(record.source?.email ? { email: record.source.email } : {}),
       result,
+      ...(opensAs ? { account: opensAs.account, openUrl: opensAs.url } : {}),
     });
     if (options.stopAtFirstOpen && result === "opens") break;
   }

@@ -4,12 +4,14 @@ import {
   type PreviewAutomationOpenInput,
   type PreviewAutomationStatus,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { pageIdentityContradicts, pageIdentityMatches } from "@t3tools/shared/scientAccountSignIn";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
+import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { requireThreadMcpCapability } from "../../../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
@@ -24,6 +26,9 @@ import type { PersistentOpen } from "./persistentOpen.ts";
 import { classifyProfilePage, isAutomaticSignInPage } from "./profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./profileDetection.ts";
 import { profileOpenDecision } from "./profileOpenDecision.ts";
+import { googleAccountsOf, googleAccountUrl, isGooglePage } from "./googleAccounts.ts";
+import { awaitPersonSignIn, PERSON_SIGN_IN_PENDING } from "./personSignIn.ts";
+import { DesktopBrowserChannel } from "../../../preview/DesktopBrowserChannel.ts";
 import {
   pageBinding,
   refusedCopyNote,
@@ -38,30 +43,18 @@ const decodeDetection = Schema.decodeUnknownEffect(ProfileDetection);
 
 /** The check after an open or navigation only suggests a profile, so a slow page goes unchecked. */
 const PROFILE_CHECK_LOAD_WAIT_MS = 3_000;
+/** Provider tool calls time out near 60 s: a wait for the person ends well before, whatever ran first. */
+const CALL_BUDGET_MS = 45_000;
 
-/** The profile's other Google accounts that Google still accepts, oldest first, at most three. */
-const otherGoogleAccounts = Effect.fn("AccountsAgent.otherGoogleAccounts")(function* (
+/** The profile's Google accounts that Google still accepts, oldest first, at most three. */
+const profileGoogleAccounts = Effect.fn("AccountsAgent.profileGoogleAccounts")(function* (
   scope: AccountSessionScope,
   url: string,
   profileId: BrowserProfileId,
 ) {
-  const host = new URL(url).hostname;
-  if (host !== GOOGLE_SITE && !host.endsWith(`.${GOOGLE_SITE}`)) return [];
+  if (!isGooglePage(url)) return [];
   const session = yield* (yield* AccountsService).forSession(scope, [profileId]);
-  return session.accounts
-    .filter(
-      ({ details, signIn }) =>
-        details.kind === "website" &&
-        details.profileId === profileId &&
-        details.sites.includes(GOOGLE_SITE) &&
-        details.username !== undefined &&
-        signIn?.state === "signed-in",
-    )
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    .flatMap(({ details }) =>
-      details.kind === "website" && details.username ? [details.username] : [],
-    )
-    .slice(0, 3);
+  return googleAccountsOf(session.accounts, profileId);
 });
 
 /** A sign-out control proves a session: the login the page names, or the profile's only one for it. */
@@ -131,6 +124,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       operation: options.operation,
       reason,
     }).pipe(Effect.as(status));
+  const startedAt = yield* Clock.currentTimeMillis;
   return yield* Effect.gen(function* () {
     const invocation = scientInvocationForMcp(yield* requireThreadMcpCapability("preview"));
     const broker = yield* PreviewAutomationBroker;
@@ -198,7 +192,18 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
         selected?.pinned === true || googleChoice || options.input?.profileId !== undefined,
       targetsExistingTab: options.targetsExistingTab || !!persistent.scientPersistentKey,
     });
-    if (decision.action === "nothing") return status;
+    const profileName =
+      status.profiles?.find((profile) => profile.id === profileId)?.name ??
+      profileId ??
+      "the current profile";
+    if (decision.action === "nothing") {
+      if (result !== "opens" || !isGooglePage(page.finalUrl) || profileId === undefined)
+        return status;
+      // Which Google account the page opened as: its own account button, or the profile's only one.
+      const known = yield* profileGoogleAccounts(scope, page.finalUrl, profileId);
+      const account = page.identity ?? (known.length === 1 ? known[0] : undefined);
+      return account ? note(`Opened as ${account} in ${profileName}.`) : status;
+    }
     // A person can take and return control while the page loads or another profile is checked.
     const stillCurrent = Effect.gen(function* () {
       if (status.control) {
@@ -218,10 +223,6 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       "Browser control or the selected login changed. Check the tab before continuing.",
     );
     if (!(yield* stillCurrent)) return interrupted;
-    const profileName =
-      status.profiles?.find((profile) => profile.id === profileId)?.name ??
-      profileId ??
-      "the current profile";
     // The saved sign-in for this page, once no signed-in profile can open it.
     const signInHere = Effect.gen(function* () {
       if (result !== "sign-in" || !isAutomaticSignInPage(url, page) || page.limited || googleChoice)
@@ -238,9 +239,58 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
             accountsNote: refusedCopyNote({ requestedUrl: url, copiedFrom }, scope.unattended),
           }
         : undefined;
+    // A sign-in or "Verify it's you" only the person can do: show them the tab and wait for them.
+    const waitForPerson = Effect.gen(function* () {
+      if (
+        result !== "sign-in" ||
+        scope.unattended ||
+        refusedCopy ||
+        // A job's own store is signed into through its own sign-in links, not this panel.
+        persistent.scientPersistentKey ||
+        // The agent asked for a sign-in page itself.
+        isLoginPlace(requested) ||
+        classifyProfilePage(url, {
+          finalUrl: url,
+          title: "",
+          passwordField: false,
+          deniedText: false,
+        }) === "sign-in"
+      )
+        return undefined;
+      const away =
+        !status.profileWarning &&
+        Option.match(yield* Effect.serviceOption(DesktopBrowserChannel), {
+          onNone: () => true,
+          onSome: (channel) => !channel.available,
+        });
+      yield* invoke("open", { open: true }, tabId).pipe(Effect.ignore);
+      const waited = yield* awaitPersonSignIn(invocation, {
+        tabId,
+        requestedUrl: url,
+        persistent,
+        waitMs: CALL_BUDGET_MS - ((yield* Clock.currentTimeMillis) - startedAt),
+      });
+      if (waited.outcome === "closed")
+        return note("The tab closed while waiting for the person to sign in.");
+      if (waited.outcome === "done")
+        return note(
+          "The person finished signing in and the page opened. Take a fresh preview_snapshot before acting.",
+          waited.status,
+        );
+      return note(
+        `This page needs the person to sign in${
+          away
+            ? ": their signed-in browser isn't available on this computer, so this tab has only the sign-ins this computer holds"
+            : ""
+        }. It is shown in their browser panel. ${PERSON_SIGN_IN_PENDING}`,
+        waited.status,
+      );
+    });
     if (decision.action === "note") {
       const signedIn = yield* signInHere;
       if (signedIn) return signedIn;
+      const person = yield* waitForPerson;
+      if (person) return person;
       if (selected || googleChoice)
         return note(
           `This page shows ${decision.problem} in ${profileName} for the ${selected?.pinned ? "pinned" : "selected"} sign-in. Check the account before continuing.`,
@@ -267,17 +317,16 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
         .chooseProfile({ threadId: scope.threadId, profileId: winner, url: opened, siteOnly: true })
         .pipe(Effect.ignore);
     // Google keeps several accounts in one profile: first try its others in this tab.
-    for (const email of yield* otherGoogleAccounts(scope, url, profileId)) {
+    for (const email of yield* profileGoogleAccounts(scope, url, profileId)) {
       if (!(yield* stillCurrent)) return interrupted;
-      const asked = new URL(url);
-      asked.searchParams.set("authuser", email);
-      yield* invoke("navigate", { url: asked.href }, tabId);
+      const asked = googleAccountUrl(url, email);
+      yield* invoke("navigate", { url: asked }, tabId);
       yield* invoke("accountWaitForLoad", {}, tabId);
       const seen = yield* decodeDetection(
         yield* invoke<unknown>("evaluate", { expression: profileDetectionScript }, tabId),
       );
-      if (classifyProfilePage(asked.href, seen) !== "opens") continue;
-      yield* remember(profileId, asked.href);
+      if (classifyProfilePage(asked, seen) !== "opens") continue;
+      yield* remember(profileId, asked);
       const current = yield* invoke<PreviewAutomationStatus>("status", {}, tabId).pipe(
         Effect.orElseSucceed(() => status),
       );
@@ -297,7 +346,8 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     if (!best)
       return (
         (yield* signInHere) ??
-        refusedCopy ?? {
+        refusedCopy ??
+        (yield* waitForPerson) ?? {
           ...status,
           accountsNote:
             "This page needs another account; no allowed browser profile can open it. Ask the user to sign in or to allow a profile in Settings → Accounts & secrets.",
@@ -311,11 +361,16 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       broker.invoke<PreviewAutomationStatus>({
         scope: invocation,
         operation: "open",
-        input: { ...openInput, url, profileId: best.profileId, reuseExistingTab: false },
+        input: {
+          ...openInput,
+          url: best.openUrl ?? url,
+          profileId: best.profileId,
+          reuseExistingTab: false,
+        },
       }),
     );
     if (!opened.tabId) return status;
-    yield* remember(best.profileId, url);
+    yield* remember(best.profileId, best.openUrl ?? url);
     // The page that opened is evidence for the profile it opened in.
     const there = yield* invoke<unknown>(
       "evaluate",
@@ -335,7 +390,9 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     );
     return {
       ...current,
-      accountsNote: `Opened in ${best.name}${best.email ? ` (${best.email})` : ""}: ${profileName} showed ${decision.problem}.`,
+      accountsNote: best.account
+        ? `Opened as ${best.account} in ${best.name}: ${profileName} showed ${decision.problem}.`
+        : `Opened in ${best.name}${best.email ? ` (${best.email})` : ""}: ${profileName} showed ${decision.problem}.`,
     };
   }).pipe(
     Effect.catch((error) => skipped(error._tag)),

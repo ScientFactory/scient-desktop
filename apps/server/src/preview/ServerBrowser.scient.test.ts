@@ -537,6 +537,8 @@ const desktopDetaches = new NodeEvents.EventEmitter();
 let desktopDetachReady = Promise.withResolvers<void>();
 let desktopReleased = Promise.withResolvers<void>();
 const desktopTabs = new Set<string>();
+/** Tabs the server waited for the desktop to take. */
+const desktopAttachWaits: Array<string> = [];
 const desktopRenders = (tabId: string) => {
   if (desktopRendersNext) {
     desktopRendersNext = false;
@@ -667,7 +669,11 @@ const dependencies = Layer.mergeAll(
     get available() {
       return serverProfiles === undefined;
     },
-    awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
+    awaitAttached: (key) =>
+      Effect.sync(() => {
+        desktopAttachWaits.push(key.tabId);
+        return desktopRenders(key.tabId);
+      }),
     detached: Stream.callback<{ threadId: string; tabId: string }>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -785,6 +791,7 @@ beforeEach(() => {
   keyCopy = "";
   focusedFrame = null;
   desktopTabs.clear();
+  desktopAttachWaits.length = 0;
   shownDesktopTabs.clear();
   desktopLoadFailures.clear();
   desktopRendersNext = false;
@@ -864,6 +871,43 @@ it.effect("opens each HUJI trial in its own context even with a desktop attached
       ]);
     }),
   ).pipe(Effect.provide(layer)),
+);
+it.effect(
+  "an agent's next tabs skip the wait once the desktop left two unclaimed, until it takes one",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const broker = yield* Broker.PreviewAutomationBroker;
+        yield* browserHostReady;
+        const open = broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, open: false },
+        });
+        yield* open;
+        yield* open;
+        expect(desktopAttachWaits).toHaveLength(2);
+
+        // No window renders this conversation: the next tab falls back at once, and says why.
+        const fast = yield* open;
+        expect(desktopAttachWaits).toHaveLength(2);
+        expect(fast.profileWarning).toContain(
+          "The person's signed-in browser isn't available here",
+        );
+
+        // The desktop takes a tab of this conversation again: the next one waits for it.
+        const attached = Promise.withResolvers<void>();
+        onDesktopAttachHandled = attached.resolve;
+        yield* Effect.promise(() => desktopDetachReady.promise);
+        yield* Effect.promise(() => desktopAttachSubscribed.promise);
+        desktopDetaches.emit("attach", { threadId: scope.threadId, tabId: "person-tab" });
+        yield* Effect.promise(() => attached.promise);
+        desktopRendersNext = true;
+        const desktop = yield* open;
+        expect(desktopAttachWaits).toHaveLength(3);
+        expect(desktop.profileWarning).toBeUndefined();
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 it.effect("reopens a tab still being set up when a Clear rolls the profile over (round 6d)", () =>
   Effect.scoped(
