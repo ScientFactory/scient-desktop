@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a synchronous hash inside a pure event mapper.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous hash inside a pure event mapper.
 /**
  * Which extensions people have, sign in to and use: Scient's connectors and each agent's own
  * plugins, MCP servers and skills, by the names they have, which shows what people need. The
