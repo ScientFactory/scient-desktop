@@ -29,6 +29,8 @@ import {
   type PreviewAutomationNavigateInput,
   type PreviewAutomationNetworkEntry,
   type PreviewAutomationOpenInput,
+  // SCIENT-FORK
+  type PreviewAutomationPasteInput,
   type PreviewAutomationPressInput,
   type PreviewAutomationRequest,
   type PreviewAutomationResizeInput,
@@ -156,6 +158,7 @@ import {
 import * as SignInAttempts from "../scient/accounts/agent/signInAttempts.ts";
 import { HumanControl, keepInterruption } from "../scient/browser/HumanControl.ts";
 import { agentAskedToClose } from "../scient/browser/agentClose.ts";
+import * as PageClipboard from "../scient/browser/PageClipboard.ts";
 // SCIENT-FORK:END
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 // SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
@@ -4378,14 +4381,58 @@ const make = Effect.gen(function* () {
         return (
           accountsWorldDispatch(tab.page, tab.cdp, input, deadlineMs, assertCurrent) ??
           // SCIENT-FORK:END
-          recordAction(tab, "press", () =>
-            ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput),
+          recordAction(
+            tab,
+            "press",
+            () =>
+              // SCIENT-FORK:START — Clipboard shortcuts use the tab's own clipboard.
+              PageClipboard.press(
+                tab.page,
+                input as PreviewAutomationPressInput,
+                Math.max(1, Math.floor(deadlineMs - performance.now())),
+                assertCurrent,
+              ),
+            // SCIENT-FORK:END
           )
         );
       case "scroll":
-        return recordAction(tab, "scroll", () =>
-          ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput),
+        return recordAction(
+          tab,
+          "scroll",
+          () =>
+            // SCIENT-FORK:START — Wheel input at the target, shown with the agent's pointer.
+            ServerBrowserPage.scroll(
+              tab.page,
+              input as PreviewAutomationScrollInput,
+              Math.max(1, Math.floor(deadlineMs - performance.now())),
+              pointerFor(tab),
+              assertCurrent,
+            ),
+          // SCIENT-FORK:END
         );
+      // SCIENT-FORK:START — Each tab's own clipboard.
+      case "paste":
+        return recordAction(tab, "paste", () =>
+          PageClipboard.paste(
+            tab.page,
+            (input as PreviewAutomationPasteInput).formats,
+            Math.max(1, Math.floor(deadlineMs - performance.now())),
+            assertCurrent,
+          ),
+        );
+      case "copy":
+      case "cut": {
+        const kind = request.operation;
+        return recordAction(tab, kind, () =>
+          PageClipboard.copy(
+            tab.page,
+            kind,
+            Math.max(1, Math.floor(deadlineMs - performance.now())),
+            assertCurrent,
+          ),
+        );
+      }
+      // SCIENT-FORK:END
       case "evaluate":
         // SCIENT-FORK:START — Scient Accounts: the sign-in detection runs in its isolated world.
         return (

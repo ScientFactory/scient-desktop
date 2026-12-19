@@ -10,6 +10,7 @@ import type { PreviewAutomationInvokeInput as Request } from "../../mcp/PreviewA
 import { SessionControl } from "../../preview/SessionControl.ts";
 import * as Page from "../../preview/ServerBrowserPage.ts";
 import { HumanControl, keepInterruption } from "./HumanControl.ts";
+import * as PageClipboard from "./PageClipboard.ts";
 import {
   connectChrome,
   type ChromeTarget,
@@ -269,11 +270,32 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
       );
       break;
     case "press":
-      await Page.press(page, input as Preview.PreviewAutomationPressInput);
-      break;
+      return (
+        (await PageClipboard.press(
+          page,
+          input as Preview.PreviewAutomationPressInput,
+          timeout,
+          check,
+        )) ?? {}
+      );
     case "scroll":
-      await Page.scroll(page, input as Preview.PreviewAutomationScrollInput, timeout);
-      break;
+      return Page.scroll(
+        page,
+        input as Preview.PreviewAutomationScrollInput,
+        timeout,
+        undefined,
+        check,
+      );
+    case "paste":
+      return PageClipboard.paste(
+        page,
+        (input as Preview.PreviewAutomationPasteInput).formats,
+        timeout,
+        check,
+      );
+    case "copy":
+    case "cut":
+      return PageClipboard.copy(page, request.operation, timeout, check);
     case "waitFor":
       await Page.waitFor(page, {
         ...(input as Preview.PreviewAutomationWaitForInput),

@@ -7,6 +7,11 @@ import {
   OrchestratorMcpFailure,
   ToolActivityIcon,
   PreviewAutomationActInput,
+  // SCIENT-FORK:START
+  PreviewAutomationCopyResult,
+  PreviewAutomationPasteResult,
+  PreviewAutomationScrollResult,
+  // SCIENT-FORK:END
   PreviewAutomationDialogInput,
   PreviewAutomationError,
   PreviewAutomationEvaluateInput,
@@ -66,6 +71,14 @@ const PreviewActionResult = Schema.Struct({
   ...presentationFields,
   dialog: PreviewAutomationStatus.fields.dialog,
 });
+// SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: wheel scrolling and each tab's own clipboard. Results with
+// required fields come before the all-optional one, which would match and drop their fields.
+const PreviewActResults = [
+  Schema.Struct({ ...PreviewAutomationCopyResult.fields, ...presentationFields }),
+  Schema.Struct({ ...PreviewAutomationPasteResult.fields, ...presentationFields }),
+  Schema.Struct({ ...PreviewActionResult.fields, ...PreviewAutomationScrollResult.fields }),
+] as const;
 // SCIENT-FORK:END
 
 const browserTool = <T extends Tool.Any>(tool: T): T =>
@@ -201,13 +214,14 @@ const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
       // SCIENT-FORK: A Chrome input can pause for a dialog.
-      "Act on the chosen tab. Answer a returned `dialog` with `preview_dialog`. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right.",
+      "Act on the chosen tab. Answer a returned `dialog` with `preview_dialog`. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: wheel over a locator, `x`/`y` or the center; positive `deltaY` scrolls down, `deltaX` right. copy/cut return the focused selection's `formats` by MIME type; paste sends `formats` ({mime: text}) or the tab's last copy to the focus. These and Cmd/Ctrl+C/X/V use the tab's own clipboard, never the user's.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
       // SCIENT-FORK
       InterruptedAction,
       Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),
-      PreviewActionResult,
+      // SCIENT-FORK
+      ...PreviewActResults,
     ]),
     failure: PreviewToolFailure,
     dependencies,

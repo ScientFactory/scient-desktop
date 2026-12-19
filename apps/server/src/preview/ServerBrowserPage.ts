@@ -11,6 +11,8 @@ import {
   type PreviewAutomationNetworkEntry,
   type PreviewAutomationPressInput,
   type PreviewAutomationScrollInput,
+  // SCIENT-FORK
+  type PreviewAutomationScrollResult,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSelectResult,
   type PreviewAutomationSnapshot,
@@ -25,6 +27,9 @@ import * as Schema from "effect/Schema";
 import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
+// SCIENT-FORK:START — Agent input follows focus into frames.
+import { focusedFrame } from "../scient/browser/PageFocus.ts";
+// SCIENT-FORK:END
 import { BrowserControlInterrupted } from "./SessionControl.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
@@ -1043,7 +1048,8 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
 };
 
 // Playwright's own timeout covers finding the element, not a page that stops answering the evaluation.
-const pageAnswer = async <A>(answer: Promise<A>, timeout: number) => {
+// SCIENT-FORK: The agent clipboard bounds its page calls the same way.
+export const pageAnswer = async <A>(answer: Promise<A>, timeout: number) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -1126,14 +1132,19 @@ export const type = async (
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
+  // SCIENT-FORK:START — Keys follow the page's focus into same- and cross-origin frames, so
+  // typing without a target does too (Google Docs takes text in a frame).
   const timeout = remaining();
   await using field = await pageAnswer(
     locator === null
       ? // A `*:focus` locator needs Playwright's utility world, which some desktop tabs never get.
-        page.evaluateHandle(textTarget, null)
+        focusedFrame(page, (pending) => pageAnswer(pending, remaining())).then((frame) =>
+          frame.evaluateHandle(textTarget, null),
+        )
       : locator.evaluateHandle(textTarget, input.clear, { timeout }),
     timeout,
   );
+  // SCIENT-FORK:END
   const element = field.asElement();
   if (!element) {
     throw new ServerBrowserOperationError({
@@ -1338,23 +1349,114 @@ export const press = async (page: Page, input: PreviewAutomationPressInput) => {
   await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
 };
 
-// SCIENT-FORK: Chrome's locator wait must fit the remaining action budget.
-export const scroll = async (page: Page, input: PreviewAutomationScrollInput, timeout?: number) => {
-  const delta = [input.deltaX ?? 0, input.deltaY ?? 0] as const;
-  const locator = targetLocator(page, input);
-  if (locator === null) {
-    // Page-side code is passed as source: the server compiles without DOM types.
-    await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
-    return;
-  }
-  // SCIENT-FORK:START — Keep the built-in browser's default when no budget is supplied.
-  await locator.evaluate(
-    (element, [x, y]) => element.scrollBy(x, y),
-    delta,
-    timeout === undefined ? undefined : { timeout },
-  );
-  // SCIENT-FORK:END
+// SCIENT-FORK:START — Scroll with real wheel input at the target, so canvas apps such as Google
+// Sheets, which ignore scrollBy, scroll too. Reports how far the scrollers under it moved.
+const SCROLL_SETTLE_POLL_MS = 50;
+// A smooth scroll starts within a frame or two; one that hasn't by then is not coming.
+const SCROLL_START_MS = 300;
+const SCROLL_SETTLE_MAX_MS = 1_500;
+
+type Scrollable = {
+  readonly scrollLeft: number;
+  readonly scrollTop: number;
+  readonly scrollWidth: number;
+  readonly scrollHeight: number;
+  readonly clientWidth: number;
+  readonly clientHeight: number;
+  readonly parentElement: Scrollable | null;
 };
+
+// Serialized into the page's main world, so it must not reference module scope.
+const scrollersAt = (point: { readonly x: number; readonly y: number } | null) => {
+  // The server compiles without DOM types; this runs in a document.
+  const view = globalThis as unknown as {
+    readonly innerWidth: number;
+    readonly innerHeight: number;
+    readonly document: {
+      readonly scrollingElement: Scrollable | null;
+      elementFromPoint(x: number, y: number): Scrollable | null;
+    };
+  };
+  const at = point ?? { x: view.innerWidth / 2, y: view.innerHeight / 2 };
+  const scrolls = (node: Scrollable) =>
+    node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth;
+  const elements: Array<Scrollable> = [];
+  for (let node = view.document.elementFromPoint(at.x, at.y); node; node = node.parentElement) {
+    if (scrolls(node)) elements.push(node);
+  }
+  // The page's own scroller, even when the point is over no element.
+  const page = view.document.scrollingElement;
+  if (page && scrolls(page) && !elements.includes(page)) elements.push(page);
+  return { at, elements };
+};
+
+const scrolledBy = (
+  before: ReadonlyArray<readonly [number, number]>,
+  after: ReadonlyArray<readonly [number, number]>,
+) =>
+  before.reduce(
+    (moved, [left, top], index) => ({
+      x: moved.x + (after[index]![0] - left),
+      y: moved.y + (after[index]![1] - top),
+    }),
+    { x: 0, y: 0 },
+  );
+
+// SCIENT-FORK: Chrome's locator wait must fit the remaining action budget.
+export const scroll = async (
+  page: Page,
+  input: PreviewAutomationScrollInput,
+  timeout?: number,
+  pointer: PointerReporter = noPointer,
+  assertCurrent: () => void = constVoid,
+): Promise<PreviewAutomationScrollResult> => {
+  const deadline = Date.now() + (timeout ?? DEFAULT_TIMEOUT_MS);
+  const remaining = () => Math.max(1, deadline - Date.now());
+  const locator = targetLocator(page, input);
+  const aimed =
+    locator !== null || input.x !== undefined
+      ? await targetPoint(page, locator, input, remaining)
+      : null;
+  await using scrollers = await pageAnswer(page.evaluateHandle(scrollersAt, aimed), remaining());
+  const positions = (timeoutMs: number) =>
+    pageAnswer(
+      scrollers.evaluate(({ elements }) =>
+        elements.map((element) => [element.scrollLeft, element.scrollTop] as const),
+      ),
+      timeoutMs,
+    );
+  const [at, before] = await Promise.all([
+    pageAnswer(
+      scrollers.evaluate(({ at }) => at),
+      remaining(),
+    ),
+    positions(remaining()),
+  ]);
+  await pointer(at, "move");
+  assertCurrent();
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.wheel(input.deltaX ?? 0, input.deltaY ?? 0);
+  // A wheel scroll can animate after the input is handled; report where it comes to rest.
+  const settleBy = Math.min(deadline, Date.now() + SCROLL_SETTLE_MAX_MS);
+  const startBy = Date.now() + SCROLL_START_MS;
+  let last = before;
+  let started = false;
+  try {
+    while (before.length > 0 && Date.now() < settleBy) {
+      await new Promise((resolve) => setTimeout(resolve, SCROLL_SETTLE_POLL_MS));
+      const now = await positions(Math.max(1, settleBy - Date.now()));
+      const moving = now.some(([x, y], index) => x !== last[index]![0] || y !== last[index]![1]);
+      last = now;
+      started ||= moving;
+      if (!moving && (started || Date.now() >= startBy)) break;
+    }
+  } catch {
+    // The wheel was sent; a page that navigated or stopped answering reports the last reading.
+  }
+  const moved = scrolledBy(before, last);
+  return moved.x === 0 && moved.y === 0 ? {} : { scrolled: moved };
+};
+// SCIENT-FORK:END
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
 

@@ -54,6 +54,13 @@ function fixture(chromeLifetime?: AbortController, cancelOnConnect?: AbortContro
     url: () => base.url,
     evaluate: async () => false,
     locator: () => ({ count: async () => 0 }),
+    // A page with nothing to scroll under the wheel.
+    evaluateHandle: async () => ({
+      evaluate: async (read: (scrollers: unknown) => unknown) =>
+        read({ at: { x: 0, y: 0 }, elements: [] }),
+      [Symbol.asyncDispose]: async () => {},
+    }),
+    mouse: { move: async () => {}, wheel: async () => {} },
   });
   const commands: string[] = [];
   const cdp = Object.assign(new NodeEvents.EventEmitter(), {
@@ -316,7 +323,7 @@ it("shows a background tab only when the owner requests it and bounds locator sc
   page.evaluate = async () => false;
   Object.assign(page, {
     locator: () => ({
-      evaluate: async (_fn: unknown, _delta: unknown, options: { timeout: number }) => {
+      scrollIntoViewIfNeeded: async (options: { timeout: number }) => {
         budget = options.timeout;
         throw new Error("Locator timed out");
       },

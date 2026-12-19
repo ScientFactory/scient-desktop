@@ -182,7 +182,9 @@ it("drops queued work and does not type the remaining pieces after intervention"
     [Symbol.asyncDispose]: async () => {},
   });
   const page = {
-    evaluateHandle: async () => handle({}),
+    // The focused field is in the page itself, not in a frame.
+    mainFrame: (): unknown => page,
+    evaluateHandle: async () => handle({ contentFrame: async () => null }),
     frames: () => [{}],
     keyboard: {
       type: async (piece: string) => {
