@@ -352,9 +352,11 @@ export const paste = async (
   );
 };
 
-type ClipboardShortcut = "copy" | "cut" | "paste" | "pasteText";
+type ClipboardCommand = "copy" | "cut" | "paste" | "pasteText";
+// "chord": a clipboard command among other keys, which only the keyboard could press in order.
+type ClipboardShortcut = ClipboardCommand | "chord";
 
-const LETTER_COMMANDS: Readonly<Record<string, ClipboardShortcut>> = {
+const LETTER_COMMANDS: Readonly<Record<string, ClipboardCommand>> = {
   c: "copy",
   x: "cut",
   v: "paste",
@@ -363,25 +365,26 @@ const LETTER_COMMANDS: Readonly<Record<string, ClipboardShortcut>> = {
 // Playwright holds any key named before the last; these set a modifier, as their `key` does.
 const MODIFIER_KEY = /^(Alt|Control|Meta|Shift)(?:Left|Right)?$/;
 
-/**
- * The clipboard command a press runs in a browser on this platform, if any, read the way
- * Playwright reads the key: side-specific modifiers, ControlOrMeta, and keys by name or code.
- */
-export const clipboardShortcut = (
-  input: PreviewAutomationPressInput,
+/** Splits a key string as Playwright does: a "+" right after a separator is the key itself. */
+const chordKeys = (keys: string) => {
+  const parts: Array<string> = [];
+  let part = "";
+  for (const char of keys) {
+    if (char === "+" && part !== "") {
+      parts.push(part);
+      part = "";
+    } else part += char;
+  }
+  parts.push(part);
+  return parts;
+};
+
+/** The clipboard command one keydown runs with these modifiers held, if any. */
+const keydownCommand = (
+  key: string,
+  modifiers: ReadonlySet<string>,
   mac: boolean,
-): ClipboardShortcut | null => {
-  // The key can carry its own modifiers, as Playwright accepts "Meta+v".
-  const tokens = [...(input.modifiers ?? []), ...input.key.split("+")];
-  const key = tokens.pop() ?? "";
-  // A held key that is not a modifier leaves the last key's modifiers as they are.
-  const modifiers = new Set(
-    tokens.flatMap((token) => {
-      if (token === "ControlOrMeta") return [mac ? "Meta" : "Control"];
-      const modifier = MODIFIER_KEY.exec(token)?.[1];
-      return modifier === undefined ? [] : [modifier];
-    }),
-  );
+): ClipboardCommand | null => {
   const only = (...names: ReadonlyArray<string>) =>
     modifiers.size === names.length && names.every((name) => modifiers.has(name));
   const letter = /^(?:Key([CVX])|([cvxCVX]))$/.exec(key)?.slice(1).join("").toLowerCase();
@@ -396,6 +399,29 @@ export const clipboardShortcut = (
     return only("Shift") ? "paste" : only("Control") ? "copy" : null;
   }
   return key === "Delete" && only("Shift") ? "cut" : null;
+};
+
+/**
+ * The clipboard command a press runs in a browser on this platform, if any, read the way
+ * Playwright reads the key: side-specific modifiers, ControlOrMeta, and keys by name or code.
+ * Playwright presses every key of a chord in order, each with the modifiers held before it,
+ * so any of them can run a command.
+ */
+export const clipboardShortcut = (
+  input: PreviewAutomationPressInput,
+  mac: boolean,
+): ClipboardShortcut | null => {
+  const held = new Set<string>();
+  // The command each key other than a modifier runs, in the order Playwright presses them.
+  const commands = chordKeys([...(input.modifiers ?? []), input.key].join("+")).flatMap((key) => {
+    const modifier =
+      key === "ControlOrMeta" ? (mac ? "Meta" : "Control") : MODIFIER_KEY.exec(key)?.[1];
+    if (modifier === undefined) return [keydownCommand(key, held, mac)];
+    held.add(modifier);
+    return [];
+  });
+  if (commands.every((command) => command === null)) return null;
+  return commands.length === 1 ? commands[0]! : "chord";
 };
 
 /**
@@ -431,5 +457,11 @@ export const press = async (
         assertCurrent,
       );
     }
+    case "chord":
+      // Pressed in order, the keyboard would copy or paste with the person's clipboard.
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: `"${input.key}" presses a copy, cut or paste shortcut together with other keys, so nothing was pressed. Press the shortcut on its own, then the other keys.`,
+      });
   }
 };

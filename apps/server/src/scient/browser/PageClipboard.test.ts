@@ -371,6 +371,40 @@ describe("clipboard shortcuts", () => {
     expect(native).toEqual([]);
   });
 
+  it("never let a chord's earlier keys run a clipboard command on the keyboard", async () => {
+    await page.setContent(RECORDING_EDITOR);
+    await page.locator("#editor").focus();
+    const native: Array<string> = [];
+    Object.assign(page.keyboard, {
+      press: async (key: string) => {
+        native.push(key);
+      },
+    });
+    // Playwright presses every key of a chord in order, each with the modifiers held before it.
+    for (const [key, browserPlatform] of [
+      ["Meta+v+a", "darwin"],
+      ["Meta+c+x", "darwin"],
+      ["a+Meta+v", "darwin"],
+      ["Control+v+a", "linux"],
+      ["Shift+Insert+a", "win32"],
+      ["x+Shift+Delete", "linux"],
+    ] as const) {
+      await expect(
+        PageClipboard.press(page, { key }, browserPlatform),
+        `${key} on ${browserPlatform}`,
+      ).rejects.toMatchObject({ message: expect.stringContaining("on its own") });
+    }
+
+    expect(native).toEqual([]);
+    expect(await pastedIn()).toEqual([]);
+    // A chord with no clipboard key still goes to the keyboard, as before.
+    expect(await PageClipboard.press(page, { key: "Meta+a+b" }, "darwin")).toBeUndefined();
+    expect(PageClipboard.clipboardShortcut({ key: "Shift++" }, false)).toBeNull();
+    // A modifier pressed after the shortcut's key changes nothing it does.
+    expect(PageClipboard.clipboardShortcut({ key: "Control+Numpad0+Shift" }, false)).toBe("copy");
+    expect(native).toEqual(["Meta+a+b"]);
+  });
+
   it("leave other keys to the keyboard", async () => {
     await page.setContent(`<input id=field>`);
     await page.locator("#field").focus();
