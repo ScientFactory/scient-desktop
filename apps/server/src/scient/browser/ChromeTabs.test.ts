@@ -74,6 +74,7 @@ function fixture(chromeLifetime?: AbortController, cancelOnConnect?: AbortContro
   const loans: AbortController[] = [];
   const tabs = new ChromeTabs(
     async () => profiles,
+    "linux",
     async (port, profile, target, grant, foreground, lifetime) => {
       loans.push(lifetime);
       cancelOnConnect?.abort();
@@ -494,6 +495,7 @@ async function localChromeLoan() {
           profile: { name: "Lab", id: chromeId, grant: "grant", canCreate: true, tabs: [] },
         },
       ],
+      "linux",
       async (_port, _profile, _target, _grant, _foreground, lease, _download, _stop, watch) => {
         await watch!(page, cdp, activity);
         return {

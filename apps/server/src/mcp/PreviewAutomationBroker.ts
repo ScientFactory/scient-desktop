@@ -423,11 +423,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const config = yield* Effect.serviceOption(ServerConfig);
   const home = yield* HostProcess.HomeDirectory;
   const environment = yield* HostProcess.Environment;
-  const chrome = new ChromeTabs(async (signal) =>
-    sharedChrome(
-      signal,
-      await chromeRegistries(home, environment, Option.getOrUndefined(config)?.stateDir),
-    ),
+  const chrome = new ChromeTabs(
+    async (signal) =>
+      sharedChrome(
+        signal,
+        await chromeRegistries(home, environment, Option.getOrUndefined(config)?.stateDir),
+      ),
+    yield* HostProcess.Platform,
   );
   // SCIENT-FORK:END
   const random = yield* SecureRandom.SecureRandom;

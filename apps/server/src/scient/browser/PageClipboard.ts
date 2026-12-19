@@ -206,7 +206,13 @@ const LETTER_COMMANDS: Readonly<Record<string, ClipboardShortcut>> = {
   v: "paste",
 };
 
-/** The clipboard command a key runs in a browser on this platform, if any. */
+// Playwright holds any key named before the last; these set a modifier, as their `key` does.
+const MODIFIER_KEY = /^(Alt|Control|Meta|Shift)(?:Left|Right)?$/;
+
+/**
+ * The clipboard command a press runs in a browser on this platform, if any, read the way
+ * Playwright reads the key: side-specific modifiers, ControlOrMeta, and keys by name or code.
+ */
 export const clipboardShortcut = (
   input: PreviewAutomationPressInput,
   mac: boolean,
@@ -214,43 +220,45 @@ export const clipboardShortcut = (
   // The key can carry its own modifiers, as Playwright accepts "Meta+v".
   const tokens = [...(input.modifiers ?? []), ...input.key.split("+")];
   const key = tokens.pop() ?? "";
+  // A held key that is not a modifier leaves the last key's modifiers as they are.
   const modifiers = new Set(
-    tokens.map((token) => (token === "ControlOrMeta" ? (mac ? "Meta" : "Control") : token)),
+    tokens.flatMap((token) => {
+      if (token === "ControlOrMeta") return [mac ? "Meta" : "Control"];
+      const modifier = MODIFIER_KEY.exec(token)?.[1];
+      return modifier === undefined ? [] : [modifier];
+    }),
   );
   const only = (...names: ReadonlyArray<string>) =>
     modifiers.size === names.length && names.every((name) => modifiers.has(name));
-  const letter = /^(?:Key)?([cvx])$/i.exec(key)?.[1]?.toLowerCase();
+  const letter = /^(?:Key([CVX])|([cvxCVX]))$/.exec(key)?.slice(1).join("").toLowerCase();
   const command = mac ? "Meta" : "Control";
-  if (letter !== undefined) {
+  if (letter) {
     if (only(command)) return LETTER_COMMANDS[letter] ?? null;
     return letter === "v" && only(command, "Shift") ? "pasteText" : null;
   }
   if (mac) return null;
-  if (key === "Insert") return only("Shift") ? "paste" : only("Control") ? "copy" : null;
+  // Without Shift, the keypad's 0 is Insert; with it, Playwright sends a 0.
+  if (key === "Insert" || (key === "Numpad0" && !modifiers.has("Shift"))) {
+    return only("Shift") ? "paste" : only("Control") ? "copy" : null;
+  }
   return key === "Delete" && only("Shift") ? "cut" : null;
 };
 
-/** The platform whose keyboard shortcuts the page's browser follows. */
-const onMac = async (page: Page, timeoutMs: number) =>
-  /^mac/i.test(
-    String(await ServerBrowserPage.pageAnswer(page.evaluate("navigator.platform"), timeoutMs)),
-  );
-
 /**
- * Presses a key. Copy, cut and paste shortcuts use the tab's clipboard instead of the
- * person's, so an agent's Cmd+C or Ctrl+V never reads or replaces what they copied.
+ * Presses a key; copy, cut and paste shortcuts use the tab's clipboard, never the person's.
+ * `browserPlatform` is the browser's machine, never what the page reports: every browser the
+ * server drives runs on its machine (desktop and Chrome relays connect over loopback).
  */
 export const press = async (
   page: Page,
   input: PreviewAutomationPressInput,
+  browserPlatform: NodeJS.Platform,
   timeoutMs?: number,
   assertCurrent: () => void = constVoid,
 ): Promise<PreviewAutomationCopyResult | PreviewAutomationPasteResult | undefined> => {
   const deadline = Date.now() + (timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  const candidate = clipboardShortcut(input, true) ?? clipboardShortcut(input, false);
-  const shortcut =
-    candidate === null ? null : clipboardShortcut(input, await onMac(page, remaining()));
+  const shortcut = clipboardShortcut(input, browserPlatform === "darwin");
   switch (shortcut) {
     case null:
       await ServerBrowserPage.press(page, input);

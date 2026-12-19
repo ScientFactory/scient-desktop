@@ -62,6 +62,7 @@ type Loan = Awaited<ReturnType<typeof connectChrome>> & {
   dialog?: Dialog;
   chooser?: FileChooser;
   idle: ReturnType<typeof setTimeout>;
+  platform: NodeJS.Platform;
 };
 
 // A thread's agent keeps its loans across reissued credentials and provider switches.
@@ -280,6 +281,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         (await PageClipboard.press(
           page,
           input as Preview.PreviewAutomationPressInput,
+          loan.platform,
           timeout,
           check,
         )) ?? {}
@@ -377,11 +379,15 @@ export class ChromeTabs {
   private readonly loans = new Map<string, Loan>();
   private readonly list: (signal: AbortSignal) => ReturnType<typeof sharedChrome>;
   private readonly connect: typeof connectChrome;
+  // The shared Chrome runs on this machine; its keyboard shortcuts follow this platform.
+  private readonly platform: NodeJS.Platform;
   constructor(
     list: (signal: AbortSignal) => ReturnType<typeof sharedChrome>,
+    platform: NodeJS.Platform,
     connect = connectChrome,
   ) {
     this.list = list;
+    this.platform = platform;
     this.connect = connect;
   }
 
@@ -559,6 +565,7 @@ export class ChromeTabs {
         input,
         lifetime,
         idle: setTimeout(cancel, 600000),
+        platform: this.platform,
       };
       loan.idle.unref();
       lifetime.signal.addEventListener(

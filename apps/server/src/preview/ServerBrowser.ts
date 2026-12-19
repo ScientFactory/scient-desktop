@@ -4661,6 +4661,7 @@ const make = Effect.gen(function* () {
               PageClipboard.press(
                 tab.page,
                 input as PreviewAutomationPressInput,
+                host.platform,
                 Math.max(1, Math.floor(deadlineMs - performance.now())),
                 assertCurrent,
               ),
