@@ -179,11 +179,7 @@ describe("Scient skill session planning", () => {
         expect(memory).toMatchObject({ activationScope: "user", invocationPolicy: "automatic" });
         const memoryRelease = turn.skillScope.releases.get(memory!.releaseKey)!;
         expect(memoryRelease.instructions).toContain("reason from first principles");
-        for (const guide of [
-          "references/progress.md",
-          "references/memory.md",
-          "references/lessons.md",
-        ]) {
+        for (const guide of ["references/progress.md", "references/memory.md"]) {
           expect(memoryRelease.instructions).toContain(`(${guide})`);
           expect(readSkillResource(memoryRelease, guide)?.length).toBeGreaterThan(0);
           expect(turn.runtimeInstruction).not.toContain(guide);

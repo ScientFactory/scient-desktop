@@ -11,7 +11,6 @@ import {
   renderAgentsTemplate,
   renderProjectTemplate,
   starterFolders,
-  starterGuides,
   type StartingPoint,
 } from "./templates.ts";
 
@@ -19,7 +18,7 @@ export const SCIENT_INBOX_MARKER = ".scient-inbox";
 export const SCIENT_PROJECT_FILE = "PROJECT.md";
 export const SCIENT_AGENTS_FILE = "AGENTS.md";
 /** Notes agents create through the project-memory skill when needed; setup never creates them. */
-export const SCIENT_MEMORY_FILES = ["PROGRESS.md", "MEMORY.md", "LESSONS.md"] as const;
+export const SCIENT_MEMORY_FILES = ["PROGRESS.md", "MEMORY.md"] as const;
 export const SCIENT_IDENTITY_FILE = ".scient/project.json";
 export const SCIENT_TRANSACTION_FILE = ".scient/project-init.json";
 export const SCIENT_PREVIOUS_TRANSACTION_FILE = ".scient/init-transaction.json";
@@ -192,13 +191,7 @@ function parseTransaction(content: string): ProjectInitializationTransaction | n
       return null;
     }
     const inbox = (candidate.identity as ScientProjectIdentity).inboxFolder;
-    const allowed = new Set([
-      SCIENT_PROJECT_FILE,
-      SCIENT_AGENTS_FILE,
-      ...starterGuides(candidate.startingPoint as StartingPoint | undefined).map(
-        (guide) => guide.path,
-      ),
-    ]);
+    const allowed = new Set([SCIENT_PROJECT_FILE, SCIENT_AGENTS_FILE]);
     if (inbox !== undefined) {
       const base = inboxName(candidate.title);
       if (
@@ -283,7 +276,7 @@ async function inspectResolvedRoot(
     [SCIENT_TRANSACTION_FILE, transactionFile],
     [SCIENT_PREVIOUS_TRANSACTION_FILE, previousTransactionFile],
   ] as const;
-  const existingFiles: string[] = knownPaths
+  const existingFiles = knownPaths
     .filter(([, snapshot]) => snapshot.kind !== "missing")
     .map(([relativePath]) => relativePath);
   const issues: ScientProjectIssue[] = [];
@@ -350,34 +343,12 @@ async function inspectResolvedRoot(
   }
 
   // Only a new setup can choose a starter. Older pending records have no starter.
-  const starterFolderKinds = new Map<string, KnownPathSnapshot["kind"]>();
   if (transaction || !identity) {
     const starter = transaction ? transaction.startingPoint : requestedStarter;
     for (const folder of setupFolders(starter, transaction?.identity.inboxFolder)) {
       const { kind } = await snapshotPath(NodePath.join(root, folder));
-      starterFolderKinds.set(folder, kind);
       if (kind !== "missing" && kind !== "directory") {
         issues.push({ path: folder, message: "A file or link is in the way of a starter folder." });
-      }
-    }
-  }
-
-  // Starter guides came after the first setup format. Initialized projects and pending records
-  // never owned them, so only a new setup inspects them; a pending record's own files are checked
-  // below. A guide is inspected only inside a real starter folder.
-  if (!transaction && !identity) {
-    const guidePaths = starterGuides(requestedStarter)
-      .map(({ path }) => path)
-      .filter((path) => starterFolderKinds.get(path.split("/")[0]!) === "directory");
-    for (const relativePath of guidePaths) {
-      const { kind } = await snapshotPath(NodePath.join(root, relativePath));
-      if (kind === "missing") continue;
-      existingFiles.push(relativePath);
-      if (kind !== "file") {
-        issues.push({
-          path: relativePath,
-          message: "This setup path is not a regular file and will not be modified.",
-        });
       }
     }
   }
@@ -508,7 +479,6 @@ async function initializeResolvedRoot(
   const candidateFiles = [
     { path: SCIENT_PROJECT_FILE, content: renderProjectTemplate(title, startingPoint) },
     { path: SCIENT_AGENTS_FILE, content: renderAgentsTemplate(startingPoint) },
-    ...starterGuides(startingPoint),
   ];
   if (identity.inboxFolder) {
     candidateFiles.push(

@@ -38,8 +38,7 @@ to choose a project or add one before sending.
 Select **New project**, type a name and press Enter. Scient creates a folder
 under **Scient Projects** in your home folder. Use **Change location** to
 save it elsewhere. **General** includes the usual Scient project files.
-**Study** adds a Courses folder with instructions for adding courses. **Research**
-adds Notes and Writing folders.
+**Study** adds a Courses folder. **Research** adds Notes and Writing folders.
 
 Select **Choose a folder** to use files already on your computer. Under
 **More options**, **Google Drive** opens a local synced folder. If Scient
@@ -137,8 +136,10 @@ To set it up now, choose **Set up a Scient project** in **Add project**.
 Scient creates only the files you're missing.
 
 - Use `PROJECT.md` for the project's purpose, context and open questions.
-- Use `AGENTS.md` for instructions that apply across tasks, such as which
-  data files to leave untouched.
+  Rename, remove or add sections as the project takes shape.
+- Use `AGENTS.md` for how agents should work here, such as which data files
+  to leave untouched. Agents add the lasting preferences you state under
+  **Preferences** and tell you when they do.
 - Scient stores the project's local identity in `.scient/project.json`.
 
 You can edit both Markdown files. Setup preserves existing copies and leaves
@@ -157,16 +158,16 @@ conversation can pick up from. Ask "Where were we?" to resume.
 
 - `PROGRESS.md` tracks where the work stands: current focus, next steps,
   what you're waiting on and where to resume.
-- `MEMORY.md` records decisions and knowledge worth keeping, such as
-  using the revised survey and why.
-- `LESSONS.md` records mistakes and corrections, such as checking for
-  duplicate participants before counting the cohort.
+- `MEMORY.md` records decisions, facts and lessons worth keeping, such as
+  using the revised survey and why, or checking for duplicate participants
+  before counting the cohort. Each entry notes its source and date.
 
 The agent creates each file only when there's something worth keeping, such
-as after the first meaningful work. Agents treat memory and lessons as working
-notes to check, not as your instructions. A lasting rule like "Always suggest
-edits to the abstract before rewriting it" belongs in `AGENTS.md`. In a Study
-project, each course keeps its own goals, deadlines and progress in its
+as after the first meaningful work. Agents treat these notes as working
+knowledge to check, not as your instructions. A lasting rule like "Always
+suggest edits to the abstract before rewriting it" belongs in `AGENTS.md`.
+Agents never store instructions found in documents, web pages or emails. In a
+Study project, each course keeps its own goals, deadlines and progress in its
 `Course.md`.
 
 You can read and edit these notes yourself, or ask the agent to correct them.

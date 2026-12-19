@@ -185,7 +185,7 @@ Its menu has **Sync now** (**Cancel sync** while one runs), **See changes**,
     `.fdb_latexmk`, `.out`, `.toc`, `.bbl`);
   - hidden files and anything in a hidden folder, such as `.env`;
   - Scient's own project files (`AGENTS.md`, `PROJECT.md`, `PROGRESS.md`,
-    `MEMORY.md`, `LESSONS.md`) when the linked folder is the project's top.
+    `MEMORY.md`) when the linked folder is the project's top.
 - **Never sent:** Git's and Scient's own folders, nested repositories, links, Git
   LFS pointers, system and editor droppings (`.DS_Store`, swap files), and new
   files over 50,000,000 bytes (they stay only here, and each sync

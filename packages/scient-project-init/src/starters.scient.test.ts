@@ -36,32 +36,19 @@ describe("prepared projects", () => {
         [".scient", "PROJECT.md", "AGENTS.md", "Inbox - Spring", ...folders].sort(),
       );
       for (const folder of folders)
-        expect(await NodeFSP.readdir(NodePath.join(root, folder))).toEqual(
-          folder === "Courses" ? ["AGENTS.md"] : [],
-        );
+        expect(await NodeFSP.readdir(NodePath.join(root, folder))).toEqual([]);
       const overview = await NodeFSP.readFile(NodePath.join(root, "PROJECT.md"), "utf8");
       const agents = await NodeFSP.readFile(NodePath.join(root, "AGENTS.md"), "utf8");
       expect(overview.startsWith("# Spring\n")).toBe(true);
       expect(overview + agents).not.toContain("<!--");
       expect(overview.includes("## Study goals")).toBe(startingPoint === "study");
       expect(overview.includes("## Research question")).toBe(startingPoint === "research");
-      // Where the work stands lives in PROGRESS.md, created when needed, so the overview stays stable.
-      for (const section of ["## Current focus", "## Next steps"]) {
-        expect(overview).not.toContain(section);
-      }
-      expect(agents.includes("Courses/AGENTS.md")).toBe(startingPoint === "study");
+      expect(agents.includes("Course.md")).toBe(startingPoint === "study");
       expect(agents.includes("research questions")).toBe(startingPoint === "research");
       expect(agents).toContain("Actively develop");
-      expect(agents).toContain("For questions, reviews or advice alone, leave files unchanged");
-      expect(agents).toContain("project-memory skill");
-      expect(agents).toContain("Memory and lessons are working knowledge");
-      expect(agents).toContain("reason from first principles");
       expect(agents).toContain(".scient-inbox");
-      if (startingPoint === "study") {
-        const courses = await NodeFSP.readFile(NodePath.join(root, "Courses", "AGENTS.md"), "utf8");
-        expect(courses).toContain("Course.md");
-        expect(courses).toContain("prepare-workspace skill");
-      }
+      // Where the work stands lives in PROGRESS.md, so the overview stays stable.
+      expect(overview).not.toContain("## Current focus");
       expect(
         await NodeFSP.readFile(NodePath.join(root, "Inbox - Spring", "AGENTS.md"), "utf8"),
       ).toContain("Leave uncertain items here");
@@ -79,73 +66,6 @@ describe("prepared projects", () => {
     await NodeFSP.rm(inbox, { recursive: true });
     await initializeScientProject({ root, title: "Spring" });
     expect(await NodeFSP.readdir(root)).not.toContain("Inbox - Spring (2)");
-  });
-
-  it("keeps the user's progress, course and memory notes and honors their removal", async () => {
-    const root = await fixture();
-    const progress = NodePath.join(root, "PROGRESS.md");
-    const courses = NodePath.join(root, "Courses", "AGENTS.md");
-    const memory = NodePath.join(root, "MEMORY.md");
-    await NodeFSP.mkdir(NodePath.join(root, "Courses"));
-    await NodeFSP.writeFile(progress, "Week 3 of 12\n");
-    await NodeFSP.writeFile(courses, "One folder per term\n");
-    await NodeFSP.writeFile(memory, "Team decisions\n");
-
-    const result = await initializeScientProject({ root, startingPoint: "study" });
-    expect(result.state).toBe("initialized");
-    expect(result.preserved).toContain("Courses/AGENTS.md");
-    expect(result.created).not.toContain("Courses/AGENTS.md");
-    expect(await NodeFSP.readFile(progress, "utf8")).toBe("Week 3 of 12\n");
-    expect(await NodeFSP.readFile(courses, "utf8")).toBe("One folder per term\n");
-    expect(await NodeFSP.readFile(memory, "utf8")).toBe("Team decisions\n");
-    expect(await NodeFSP.readdir(root)).not.toContain("LESSONS.md");
-
-    await NodeFSP.unlink(courses);
-    await initializeScientProject({ root, startingPoint: "study" });
-    expect(await NodeFSP.readdir(NodePath.join(root, "Courses"))).toEqual([]);
-  });
-
-  it.each(["file", "looping link"])(
-    "leaves the folder untouched when Courses is a %s",
-    async (kind) => {
-      const root = await fixture();
-      const courses = NodePath.join(root, "Courses");
-      if (kind === "file") await NodeFSP.writeFile(courses, "Keep this.");
-      else await NodeFSP.symlink(courses, courses);
-      const result = await initializeScientProject({ root, startingPoint: "study" });
-      expect(result).toMatchObject({
-        state: "conflicting",
-        created: [],
-        issues: [{ path: "Courses" }],
-      });
-      expect(await NodeFSP.readdir(root)).toEqual(["Courses"]);
-    },
-  );
-
-  // Pending records from before Courses/AGENTS.md never owned it.
-  it("finishes an older pending setup when the course guide path is taken", async () => {
-    const pending = await fixture();
-    await pendingSetup(pending);
-    const guide = NodePath.join(pending, "Courses", "AGENTS.md");
-    await NodeFSP.mkdir(guide, { recursive: true });
-    const result = await initializeScientProject({ root: pending, startingPoint: "study" });
-    expect(result.state).toBe("initialized");
-    expect((await NodeFSP.lstat(guide)).isDirectory()).toBe(true);
-  });
-
-  it("resumes a starter's own guide and refuses another starter's", async () => {
-    const guide = [{ path: "Courses/AGENTS.md", content: "Recorded rules" }];
-    const study = await fixture();
-    await pendingSetup(study, "study", undefined, guide);
-    expect((await initializeScientProject({ root: study })).state).toBe("initialized");
-    expect(await NodeFSP.readFile(NodePath.join(study, "Courses", "AGENTS.md"), "utf8")).toBe(
-      "Recorded rules",
-    );
-
-    const research = await fixture();
-    await pendingSetup(research, "research", undefined, guide);
-    expect((await initializeScientProject({ root: research })).state).toBe("conflicting");
-    expect(await NodeFSP.readdir(research)).toEqual([".scient"]);
   });
 
   it("preserves guidance and existing material and honors deleted folders on reopen", async () => {
@@ -194,11 +114,8 @@ describe("prepared projects", () => {
     await NodeFSP.writeFile(overview, "# My semester");
     await initializeScientProject({ root, startingPoint: "study" });
     expect(await NodeFSP.readFile(overview, "utf8")).toBe("# My semester");
-    expect(await NodeFSP.readdir(NodePath.join(root, "Courses"))).toEqual(["AGENTS.md"]);
-    expect(await NodeFSP.readFile(NodePath.join(root, "AGENTS.md"), "utf8")).toContain(
-      "Courses/AGENTS.md",
-    );
-    expect(await NodeFSP.readdir(root)).not.toContain("PROGRESS.md");
+    expect(await NodeFSP.readdir(NodePath.join(root, "Courses"))).toEqual([]);
+    expect(await NodeFSP.readFile(NodePath.join(root, "AGENTS.md"), "utf8")).toContain("Course.md");
   });
 
   it("resumes only the recorded starter after a link appears during setup", async () => {
@@ -264,12 +181,7 @@ describe("prepared projects", () => {
   });
 });
 
-async function pendingSetup(
-  root: string,
-  startingPoint?: string,
-  inboxFolder?: string,
-  extraFiles: ReadonlyArray<{ path: string; content: string }> = [],
-) {
+async function pendingSetup(root: string, startingPoint?: string, inboxFolder?: string) {
   const createdAt = "2026-08-07T08:00:00.000Z";
   const record = {
     schemaVersion: 1,
@@ -283,13 +195,15 @@ async function pendingSetup(
       createdAt,
       inboxFolder,
     },
-    files: [
-      ...(inboxFolder ? [{ path: `${inboxFolder}/AGENTS.md`, content: "Original rules" }] : []),
-      ...extraFiles,
-    ].map((file) => ({
-      ...file,
-      sha256: NodeCrypto.createHash("sha256").update(file.content).digest("hex"),
-    })),
+    files: inboxFolder
+      ? [
+          {
+            path: `${inboxFolder}/AGENTS.md`,
+            content: "Original rules",
+            sha256: NodeCrypto.createHash("sha256").update("Original rules").digest("hex"),
+          },
+        ]
+      : [],
   };
   await NodeFSP.mkdir(NodePath.join(root, ".scient"));
   await NodeFSP.writeFile(

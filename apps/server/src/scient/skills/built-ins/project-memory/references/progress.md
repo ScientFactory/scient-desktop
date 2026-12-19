@@ -2,7 +2,7 @@
 
 `PROGRESS.md` answers "where are we, and what's next?" in under a minute of reading. Keep it current rather than complete.
 
-Create it at the project's top after the first meaningful work. Reuse the sections already there. For a new file, start from the sections below and drop what the project doesn't need.
+Create it at the project's top after the first meaningful work. Reuse the sections already there. Otherwise, use only those below that have content, and drop a section once it's empty.
 
 - **Current focus**: one or two lines on what matters now.
 - **Upcoming deadlines**: in a Study workspace, dates across courses, linking to each course.
