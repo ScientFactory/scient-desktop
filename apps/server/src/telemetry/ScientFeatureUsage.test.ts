@@ -42,6 +42,30 @@ describe("Scient feature usage", () => {
       variant: "off",
       plugin: "scient.zotero",
     });
+    // A prefixed id is named by its plugin, and a scoped package's scope is not a marketplace.
+    expect(
+      featureUsage(WS_METHODS.providerPluginsAct, {
+        instanceId: "claudeAgent",
+        action: { type: "uninstall", pluginId: "claude:user:protocols@lab-marketplace:0" },
+      }),
+    ).toEqual({
+      feature: "providers.plugin.action",
+      variant: "uninstall",
+      providerInstance: "claudeAgent",
+      plugin: "protocols",
+      marketplace: "lab-marketplace",
+    });
+    expect(
+      featureUsage(WS_METHODS.providerPluginsAct, {
+        instanceId: "scient",
+        action: { type: "install", entryId: "npm:@lab/research" },
+      }),
+    ).toEqual({
+      feature: "providers.plugin.action",
+      variant: "install",
+      providerInstance: "scient",
+      plugin: "@lab/research",
+    });
   });
 
   it("records Scient's requests through T3's feature table, with closed variants only", () => {
@@ -68,6 +92,36 @@ describe("Scient feature usage", () => {
     // Reads, refreshes and subscriptions are not features someone chose.
     expect(featureUsage(WS_METHODS.computeListSessions, { projectId: "p" })).toBe(undefined);
     expect(featureUsage(WS_METHODS.accountsSnapshot, {})).toBe(undefined);
+  });
+
+  it("records podcast and transcription actions, never their status reads or chunks", () => {
+    expect(
+      featureUsage(WS_METHODS.projectsPodcastJob, {
+        action: "start",
+        narrator: { provider: "phonon", engineId: "private" },
+      }),
+    ).toEqual({ feature: "podcast.generate", variant: "phonon" });
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "start" })).toEqual({
+      feature: "podcast.generate",
+      variant: "staged",
+    });
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "publish-upload" })).toEqual({
+      feature: "podcast.publish",
+      variant: "desktop",
+    });
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "cancel" })).toEqual({
+      feature: "podcast.cancel",
+    });
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "status" })).toBe(undefined);
+    expect(featureUsage(WS_METHODS.projectsPodcastJob, { action: "upload-local" })).toBe(undefined);
+    expect(
+      featureUsage(WS_METHODS.voiceManageWords, {
+        action: "words-add",
+        level: "project",
+        word: { text: "private" },
+      }),
+    ).toEqual({ feature: "transcription.words", variant: "add" });
+    expect(featureUsage(WS_METHODS.voiceManageWords, { action: "words-list" })).toBe(undefined);
   });
 
   it("records an HTTP action with its outcome, and never fails the request", async () => {

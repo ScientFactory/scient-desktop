@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as AcpErrors from "effect-acp/errors";
 
+import { ProviderInstanceId, ProviderSetupError } from "@t3tools/contracts";
+
 import {
   antigravityAcpRequestDiagnostic,
   antigravityAuthFailureDiagnostic,
+  antigravityEarlyFailureReason,
+  antigravitySignInFailureFacts,
 } from "./antigravityAuthDiagnostics.ts";
 
 const sensitive = "C:/private/profile/secret-key https://accounts.google.com/auth?code=secret-code";
@@ -116,5 +120,80 @@ describe("Antigravity failed ACP request diagnostics", () => {
     const custom = failed("Internal error: token=secret-token at C:/Users/ada");
     expect(custom).not.toHaveProperty("acpMessage");
     expect(JSON.stringify(custom)).not.toContain("secret-token");
+  });
+
+  it("names the failed step and allowlisted facts for analytics, never provider text", () => {
+    const error = new AcpErrors.AcpRequestError({
+      code: -32_603,
+      errorMessage: sensitive,
+      method: "authenticate",
+      data: { details: sensitive },
+    });
+    const facts = antigravitySignInFailureFacts({
+      error,
+      step: "start",
+      beforeAuthorizationUrl: false,
+      failureReason: "provider_failed",
+      runtime: { runtimeSource: "managed", runtimeVersionKnown: false },
+    });
+    expect(facts).toEqual({
+      provider: "antigravity",
+      failedStep: "start",
+      failureReason: "provider_failed",
+      failureType: "request",
+      beforeSignInPage: false,
+      acpMethod: "authenticate",
+      acpCode: -32_603,
+      runtimeSource: "managed",
+      runtimeVersionKnown: false,
+    });
+    expect(JSON.stringify(facts)).not.toContain("secret");
+  });
+
+  it("keeps a setup step's operation only when it is a known one", () => {
+    const error = new ProviderSetupError({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      operation: sensitive,
+      detail: sensitive,
+    });
+    const facts = antigravitySignInFailureFacts({
+      error,
+      step: "runtime_start",
+      beforeAuthorizationUrl: true,
+      failureReason: "provider_failed",
+    });
+    expect(facts).toEqual({
+      provider: "antigravity",
+      failedStep: "runtime_start",
+      failureReason: "provider_failed",
+      failureType: "setup_error",
+      beforeSignInPage: true,
+      runtimeSource: "unknown",
+    });
+  });
+
+  it("names a runtime that exited or never started before the sign-in page", () => {
+    const exited = new AcpErrors.AcpProcessExitedError({ code: 1 });
+    expect(antigravityEarlyFailureReason(exited, true)).toBe("provider_exited");
+    expect(antigravityEarlyFailureReason(exited, false)).toBeUndefined();
+    expect(
+      antigravityEarlyFailureReason(
+        new AcpErrors.AcpSpawnError({ command: sensitive, cause: undefined }),
+        true,
+      ),
+    ).toBe("start_failed");
+    expect(
+      antigravityEarlyFailureReason(
+        new AcpErrors.AcpRequestError({ code: -32_603, errorMessage: "x", method: "initialize" }),
+        true,
+      ),
+    ).toBe("start_failed");
+    expect(
+      antigravityEarlyFailureReason(
+        new AcpErrors.AcpRequestError({ code: -32_603, errorMessage: "x", method: "authenticate" }),
+        true,
+      ),
+    ).toBeUndefined();
+    expect(antigravityEarlyFailureReason(new Error(sensitive), true)).toBeUndefined();
   });
 });

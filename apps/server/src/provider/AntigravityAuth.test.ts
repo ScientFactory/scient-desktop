@@ -26,6 +26,7 @@ import {
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 // SCIENT-FORK:START — Scient's sign-in failure reporting.
 import { makeAntigravityConnectionActionsFromController } from "../scient/providerLifecycle/AntigravityAcpLifecycleActions.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
   ANTIGRAVITY_AUTH_BROWSER_MARKER,
   ANTIGRAVITY_HELPER_PREPARATION_FAILED_MESSAGE,
@@ -223,6 +224,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       assert.notInclude(JSON.stringify(records), authorizationUrl);
     }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
   });
+
+  it.effect("records the step and allowlisted facts of a failed sign-in", () =>
+    Effect.gen(function* () {
+      const events: Array<{ event: string; properties: unknown }> = [];
+      const analytics = AnalyticsService.AnalyticsService.of({
+        record: (event, properties) =>
+          Effect.sync(() => {
+            events.push({ event, properties });
+            return true;
+          }),
+        flush: Effect.void,
+        recordOwners: () => Effect.void,
+      });
+      const harness = yield* makeHarness({
+        runtimePreparation: Effect.fail(
+          new AcpErrors.AcpProcessExitedError({ code: 3, stderr: "/private/profile/secret-key" }),
+        ),
+      }).pipe(Effect.provideService(AnalyticsService.AnalyticsService, analytics));
+      yield* harness.auth.controller.start(owner);
+      const failed = yield* phase(harness.auth, "failed");
+      yield* Deferred.await(harness.closed);
+      assert.equal(failed.failureReason, "provider_exited");
+      assert.deepStrictEqual(events, [
+        {
+          event: "provider.sign_in.diagnostic",
+          properties: {
+            provider: "antigravity",
+            failedStep: "runtime_start",
+            failureReason: "provider_exited",
+            failureType: "process_exited",
+            beforeSignInPage: true,
+            exitCode: 3,
+            runtimeSource: "unknown",
+          },
+        },
+      ]);
+    }),
+  );
 
   it.effect("cancels bridge startup before a late URL without resurrecting the flow", () =>
     Effect.gen(function* () {

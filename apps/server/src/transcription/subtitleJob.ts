@@ -155,7 +155,8 @@ export async function prepareImportedTranscript(
 ) {
   const track = await readSubtitles(null, selection, ffmpeg, signal);
   const { cues, correction, ...timing } = alignSubtitles([], track.cues);
-  if (!cues.length) throw new Error("The transcript contains no usable cues.");
+  if (!cues.length)
+    throw new SubtitleInputError({ detail: "The transcript contains no usable cues." });
   return {
     cues,
     plans: [],

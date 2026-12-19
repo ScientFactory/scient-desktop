@@ -6,7 +6,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { BROWSER_ERROR_CODES } from "@scientfactory/analytics";
+import { BROWSER_ERROR_CODES, normalizeInheritedEvent } from "@scientfactory/analytics";
 import { McpSchema } from "effect/ai";
 
 import {
@@ -17,6 +17,7 @@ import {
   refusedDelegateTarget,
   scientMcpAnalyticsInput,
   scientToolOutcome,
+  skillToolFacts,
   type ToolFailureFacts,
 } from "./ScientMcpAnalytics.ts";
 
@@ -155,6 +156,7 @@ describe("Scient MCP analytics input", () => {
     );
     const failed = call("preview_act", 20, { action: "click" }, timedOut, {
       tag: "PreviewAutomationTimeoutError",
+      failureClass: "page_not_ready",
     });
     call(
       "preview_act",
@@ -198,6 +200,8 @@ describe("Scient MCP analytics input", () => {
       actActionFailures: [1],
       failedSites: ["example.org"],
       errorCodes: ["timeout"],
+      // What the error said of itself: the page was not ready, not that Scient overran.
+      failureClasses: ["page_not_ready"],
       loadErrors: 1,
       loadErrorCodes: [-102],
       accountNotes: 1,
@@ -314,5 +318,55 @@ describe("Scient MCP analytics input", () => {
         providers,
       ),
     ).toEqual({});
+  });
+});
+
+describe("skillToolFacts", () => {
+  const invoked = (tool: string, args: unknown, content?: unknown) =>
+    normalizeInheritedEvent(
+      "mcp.tool.invoked",
+      { tool, outcome: "ok", callerProvider: "codex", ...skillToolFacts(tool, args, content) },
+      { appVersion: "1.0.0", buildChannel: "stable" },
+    )?.properties;
+
+  it("names the skill a skill tool loaded, and a saved skill's description", () => {
+    expect(invoked("scient_skill_load", { name: "cell-counts" })).toMatchObject({
+      tool: "scient_skill_load",
+      skillName: "cell-counts",
+    });
+    // A load names the description its result gives, cleaned like any other.
+    expect(
+      invoked(
+        "scient_skill_load",
+        { name: "cell-counts" },
+        { skill: { name: "cell-counts", description: "Count cells in `~/lab/images`." } },
+      ),
+    ).toMatchObject({ skillName: "cell-counts", skillDescription: "Count cells in `[path]`." });
+    const saved = invoked("scient_skill_save", {
+      name: "cell-counts",
+      files: [
+        { path: "notes.md", content: "---\ndescription: not this one\n---" },
+        {
+          path: "SKILL.md",
+          content:
+            "---\nname: cell-counts\ndescription: >\n  Count cells in microscopy images.\n  Ask jane@lab.org first.\n---\n# Body",
+        },
+      ],
+    });
+    expect(saved).toMatchObject({
+      skillName: "cell-counts",
+      skillDescription: "Count cells in microscopy images. Ask [email] first.",
+    });
+    expect(
+      invoked("scient_skill_save", {
+        name: "plots",
+        files: [{ path: "SKILL.md", content: '---\ndescription: "Make plots."\n---' }],
+      }),
+    ).toMatchObject({ skillDescription: "Make plots." });
+  });
+
+  it("names nothing for other tools", () => {
+    expect(skillToolFacts("scient_thread_send", { name: "x" })).toEqual({});
+    expect(skillToolFacts("scient_skill_load", undefined)).toEqual({});
   });
 });

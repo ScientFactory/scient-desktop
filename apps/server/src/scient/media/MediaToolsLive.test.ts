@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as ServerConfig from "../../config.ts";
+import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { MediaTools } from "./MediaTools.ts";
 import * as MediaToolsLive from "./MediaToolsLive.ts";
 import {
@@ -241,6 +242,46 @@ describe.skipIf(HOST_PLATFORM === "win32")("MediaToolsLive", () => {
       expect(error.message).toContain("was not the file Scient expected");
       expect(NodeFS.readdirSync(mediaDir).filter((entry) => entry !== ".staging")).toEqual([]);
       expect(NodeFS.readdirSync(NodePath.join(mediaDir, ".staging"))).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("records each download of Scient's copy and the step a failed one stopped at", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* temporaryDirectory("scient-media-state-");
+      const emptyPath = yield* temporaryDirectory("scient-media-path-");
+      const other = makeArchive(RELEASE);
+      other[other.length - 1] = (other[other.length - 1]! + 1) % 256;
+      const artifacts = yield* startArtifactServer(other);
+      const recorded: Array<Readonly<Record<string, unknown>> | undefined> = [];
+      yield* Effect.flip(ensureOf).pipe(
+        Effect.provide(
+          liveLayer({
+            baseDir,
+            manifest: manifestFor(artifacts.url),
+            environment: { PATH: emptyPath },
+          }),
+        ),
+        Effect.provideService(
+          AnalyticsService,
+          AnalyticsService.of({
+            record: (_name, properties) =>
+              Effect.sync(() => {
+                recorded.push(properties);
+                return true;
+              }),
+            flush: Effect.void,
+            recordOwners: () => Effect.void,
+          }),
+        ),
+      );
+      expect(recorded).toEqual([
+        {
+          feature: "media_tools.install",
+          outcome: "error",
+          failureClass: "verify",
+          durationMs: expect.any(Number),
+        },
+      ]);
     }).pipe(Effect.scoped),
   );
 

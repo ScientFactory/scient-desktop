@@ -888,6 +888,21 @@
       "path": ".github/scripts/overleaf-windows-ci-gate.mjs",
       "anchor": "\"apps/server/src/scient/accounts/\",",
       "purpose": "Select Overleaf Windows CI qualification when desktop or server Accounts sources change."
+    },
+    {
+      "path": "apps/server/src/telemetry/ToolAnswers.ts",
+      "anchor": "scient_account_add: \"status\"",
+      "purpose": "Record what a person answered on an Accounts card the agent opened, as a closed status, never a value, name or site."
+    },
+    {
+      "path": "packages/scient-analytics/src/conformance.ts",
+      "anchor": "tool: \"scient_account_add\"",
+      "purpose": "Show the wire shape of an Accounts card answer on agent tool events."
+    },
+    {
+      "path": "packages/scient-analytics/fixtures/contract-v12.json",
+      "anchor": "\"tool\": \"scient_account_add\"",
+      "purpose": "Generated wire example of an Accounts card answer on agent tool events."
     }
   ]
 }
