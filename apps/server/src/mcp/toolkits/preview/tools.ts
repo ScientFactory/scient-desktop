@@ -73,6 +73,8 @@ const InterruptedAction = Schema.Struct({
 const PreviewActionResult = Schema.Struct({
   ...presentationFields,
   dialog: PreviewAutomationStatus.fields.dialog,
+  // A click that starts a download returns the file.
+  download: PreviewAutomationStatus.fields.download,
 });
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: wheel scrolling and each tab's own clipboard. Results with

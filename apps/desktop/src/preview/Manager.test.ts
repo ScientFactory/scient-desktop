@@ -3049,6 +3049,8 @@ describe("PreviewManager", () => {
             once: vi.fn(),
             getSavePath: vi.fn(() => `/srv/downloads/${guid}`),
             getFilename: vi.fn(() => "report.pdf"),
+            // SCIENT-FORK
+            getURLChain: vi.fn(() => ["https://example.com/report.pdf"]),
           } as unknown as Electron.DownloadItem;
           willDownload(
             { preventDefault: () => undefined, defaultPrevented: false },

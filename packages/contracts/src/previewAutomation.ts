@@ -100,6 +100,18 @@ export const PreviewAutomationLoadError = Schema.Struct({
   description: Schema.String,
 });
 export type PreviewAutomationLoadError = typeof PreviewAutomationLoadError.Type;
+// SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+export const PreviewAutomationDownload = Schema.Struct({
+  state: Schema.Literals(["saved", "downloading", "failed"]),
+  fileName: Schema.String,
+  url: Schema.String,
+  path: Schema.optional(Schema.String),
+  sizeBytes: Schema.optional(Schema.Number),
+  mimeType: Schema.optional(Schema.String),
+  note: Schema.optional(Schema.String),
+}).annotate({ description: "The file this call downloaded instead of showing a page." });
+export type PreviewAutomationDownload = typeof PreviewAutomationDownload.Type;
+// SCIENT-FORK:END
 
 export const PreviewAutomationStatus = Schema.Struct({
   // SCIENT-FORK:START — Scient Accounts: tell agents when a page needs another account.
@@ -151,11 +163,17 @@ export const PreviewAutomationStatus = Schema.Struct({
         fileName: Schema.String,
         path: Schema.String,
         sizeBytes: Schema.Number,
+        // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+        mimeType: Schema.optional(Schema.String),
+        // SCIENT-FORK:END
         url: Schema.String,
         completedAt: Schema.String,
       }),
     ),
   ),
+  // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+  download: Schema.optional(PreviewAutomationDownload),
+  // SCIENT-FORK:END
   // SCIENT-FORK: Scient agents act in any of the thread's tabs.
   /** Server hosts: an agent reads and acts in any of the thread's tabs no human controls. */
   tabs: Schema.optional(

@@ -8,6 +8,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
+// SCIENT-FORK
+import { vi } from "vite-plus/test";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
@@ -36,6 +38,10 @@ const decodeCdpMessage = Schema.decodeUnknownSync(
   ),
 );
 const key = { threadId: "thread-1", tabId: "tab-1" };
+// SCIENT-FORK:START — Scient Browser: an agent's download is never the person's.
+/** A file a link in the page downloads, no navigation of the agent's. */
+const linkDownload = { getURLChain: () => ["https://example.test/report.csv"] };
+// SCIENT-FORK:END
 
 /** A host whose client already draws `key` at full detail, so its screenshots go out at once. */
 const makeDrawnHost = Effect.tap(DesktopBrowserHost.make, (host) =>
@@ -67,8 +73,17 @@ const makeDebuggee = (
     readonly refuse?: (method: string, sessionId: string | undefined) => boolean;
     /** Answers a command at once with this value, unless it returns undefined. */
     readonly answer?: (method: string, sessionId: string | undefined) => unknown;
+    // SCIENT-FORK:START — Scient Browser: a guest that committed no document.
+    /** The guest's committed URL; empty before its first document commits. */
+    readonly url?: string;
+    // SCIENT-FORK:END
   } = {},
 ) => {
+  // SCIENT-FORK:START — Scient Browser: a guest that committed no document.
+  let url = options.url ?? "http://localhost/";
+  let loading = options.loading === true;
+  const loads: Array<string> = [];
+  // SCIENT-FORK:END
   const emitter = new NodeEvents.EventEmitter();
   const pending: Array<() => void> = [];
   const focusChanges: Array<() => void> = [];
@@ -125,11 +140,17 @@ const makeDebuggee = (
       if (options.drawsOnlyWhenCaptured?.()) pending.splice(0).forEach((resolve) => resolve());
       return Promise.resolve({});
     },
-    getURL: () => "http://localhost/",
+    // SCIENT-FORK:START — Scient Browser: a guest that committed no document.
+    getURL: () => url,
     getTitle: () => "Page",
     getUserAgent: () => "Electron",
-    isLoadingMainFrame: () => options.loading === true,
+    isLoadingMainFrame: () => loading,
     isDestroyed: () => destroyed,
+    loadURL: async (next: string) => {
+      loads.push(next);
+      loading = true;
+    },
+    // SCIENT-FORK:END
   });
   return {
     tab: {
@@ -153,6 +174,16 @@ const makeDebuggee = (
       return prevented;
     },
     domReady: () => webContents.emit("dom-ready"),
+    // SCIENT-FORK:START — Scient Browser: a guest that committed no document.
+    /** The guest stops loading, having committed `committed` if given. */
+    stopLoading: (committed?: string) => {
+      if (committed !== undefined) url = committed;
+      loading = false;
+      webContents.emit("did-stop-loading");
+    },
+    /** URLs the host loaded into the guest itself. */
+    loads,
+    // SCIENT-FORK:END
     destroy: () => {
       destroyed = true;
     },
@@ -1006,7 +1037,8 @@ describe("DesktopBrowserHost", () => {
           message: encodeJson({ id: 1, method: "DOM.getDocument", params: {} }),
         }),
       );
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+      // SCIENT-FORK
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
       yield* host.handleCommandLine(
         encodeJson({
           type: "cdp",
@@ -1018,9 +1050,109 @@ describe("DesktopBrowserHost", () => {
           }),
         }),
       );
-      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      // SCIENT-FORK
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
     }),
   );
+
+  // SCIENT-FORK:START — Scient Browser: an agent's download is never the person's.
+  it.effect(
+    "keeps a download the agent's navigation reached long after its input the agent's",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const exportUrl = "https://docs.example.test/export?format=xlsx";
+        yield* host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id: 1, method: "Page.navigate", params: { url: exportUrl } }),
+          }),
+        );
+        debuggee.tab.webContents.emit("did-start-navigation", {
+          isMainFrame: true,
+          isSameDocument: false,
+          url: exportUrl,
+        });
+        // The export is generated for a while before its file starts downloading.
+        const later = 1e12;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.spyOn(performance, "now").mockReturnValue(later)),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+
+        // regression: past the agent's input window, it was copied into the person's Downloads.
+        expect(
+          host.humanStartedDownload(debuggee.tab.webContents, { getURLChain: () => [exportUrl] }),
+        ).toBe(false);
+        expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "gives a guest whose first page became a download an empty page before announcing it",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee({ loading: true, url: "" });
+        const events: Array<string> = [];
+        yield* host.events.pipe(
+          Stream.runForEach((line) =>
+            Effect.sync(() => events.push(decodeEvent(new TextDecoder().decode(line)).type)),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        host.attach(key, debuggee.tab);
+
+        // The download ends the first navigation without a document.
+        debuggee.stopLoading();
+        yield* settle;
+        // regression: announced here, Playwright waited for a document and the open hung.
+        expect(events).toEqual([]);
+        expect(debuggee.loads).toEqual(["about:blank"]);
+        debuggee.stopLoading("about:blank");
+        yield* settle;
+        expect(events).toEqual(["attached"]);
+        expect(debuggee.loads).toEqual(["about:blank"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "waits for a guest attached before any page to load one, or gives it an empty one",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const events: Array<string> = [];
+        yield* host.events.pipe(
+          Stream.runForEach((line) =>
+            Effect.sync(() => events.push(decodeEvent(new TextDecoder().decode(line)).type)),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        const loads = makeDebuggee({ url: "" });
+        host.attach(key, loads.tab);
+        yield* settle;
+        expect(events).toEqual([]);
+        loads.stopLoading("https://example.test/");
+        yield* settle;
+        expect(events).toEqual(["attached"]);
+        expect(loads.loads).toEqual([]);
+
+        const empty = makeDebuggee({ url: "" });
+        host.attach({ ...key, tabId: "tab-2" }, empty.tab);
+        yield* TestClock.adjust("5 seconds");
+        expect(empty.loads).toEqual(["about:blank"]);
+        expect(events).toEqual(["attached"]);
+        empty.stopLoading("about:blank");
+        yield* settle;
+        expect(events).toEqual(["attached", "attached"]);
+      }).pipe(Effect.scoped),
+  );
+  // SCIENT-FORK:END
 
   const startNavigation =
     (isSameDocument: boolean) => (debuggee: ReturnType<typeof makeDebuggee>) =>

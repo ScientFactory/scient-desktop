@@ -112,6 +112,8 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
   const tabId = status.tabId;
   const requested = url && URL.parse(url);
   if (
+    // A file came back instead of a page, so there is no sign-in to check.
+    status.download !== undefined ||
     !tabId ||
     !url ||
     !requested ||

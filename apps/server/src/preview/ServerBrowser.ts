@@ -30,6 +30,7 @@ import {
   type PreviewAutomationNetworkEntry,
   type PreviewAutomationOpenInput,
   // SCIENT-FORK
+  type PreviewAutomationDownload,
   type PreviewAutomationPasteInput,
   type PreviewAutomationPressInput,
   type PreviewAutomationRequest,
@@ -163,6 +164,9 @@ import * as PageClipboard from "../scient/browser/PageClipboard.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 // SCIENT-FORK:START — Scient analytics: takeovers and download ends, noted for browser analytics.
 import { type BrowserDownloadOutcome, BrowserTabNotes } from "../telemetry/BrowserTabNotes.ts";
+// SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+import { ActionDownloads, DOWNLOAD_ANSWER_MARGIN_MS } from "../scient/browser/ActionDownloads.ts";
 // SCIENT-FORK:END
 
 const isBrowserPdfExportError = Schema.is(BrowserPdfExportError);
@@ -755,6 +759,11 @@ interface ServerTab {
     readonly generation: number;
     readonly timer: ReturnType<typeof setTimeout>;
   } | null;
+  // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+  readonly actionDownloads: ActionDownloads;
+  /** The newest main-frame navigation that committed or ended; a later one may still download. */
+  settledGeneration: number;
+  // SCIENT-FORK:END
 
   recordingStart: Promise<Recording> | null;
   captureLock: Promise<void>;
@@ -768,6 +777,9 @@ interface ServerDownload {
   readonly sizeBytes: number;
   readonly url: string;
   readonly completedAt: string;
+  // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+  readonly mimeType: string | undefined;
+  // SCIENT-FORK:END
 }
 
 /** Read-only operations remain available during human control; evaluate requires control because scripts can mutate the page. */
@@ -968,7 +980,13 @@ const make = Effect.gen(function* () {
   const tabs = new Map<string, ServerTab>();
   const pendingTabs = new Map<
     string,
-    { readonly agentId: string | null; promise?: Promise<ServerTab> }
+    {
+      readonly agentId: string | null;
+      promise?: Promise<ServerTab>;
+      // SCIENT-FORK:START — Scient Browser: the server loads an agent's first page itself.
+      readonly firstUrl?: string;
+      // SCIENT-FORK:END
+    }
   >();
 
   const closedPendingTabs = new Set<string>();
@@ -1786,6 +1804,9 @@ const make = Effect.gen(function* () {
   const createTab = async (
     snapshot: PreviewSessionSnapshot,
     crashedUrl?: string,
+    // SCIENT-FORK:START — Scient Browser: the server loads an agent's first page itself.
+    firstUrl?: string,
+    // SCIENT-FORK:END
   ): Promise<ServerTab> => {
     // SCIENT-FORK:START — Scient Accounts: a tab set up across a Clear is made again after it.
     const profileKey = snapshot.profileId ?? "default";
@@ -1794,7 +1815,8 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:END
       const opened: Array<() => Promise<void>> = [];
       try {
-        return await setUpTab(snapshot, opened, crashedUrl, epoch);
+        // SCIENT-FORK
+        return await setUpTab(snapshot, opened, crashedUrl, epoch, firstUrl);
       } catch (cause) {
         // An unpublished tab is in no list, so nothing else would ever close it.
         for (const close of opened.reverse()) await close().catch(constVoid);
@@ -1815,6 +1837,13 @@ const make = Effect.gen(function* () {
     crashedUrl: string | undefined,
     /** The profile's rollover count when this began: a Clear since means it is made again. */
     epoch = 0,
+    // SCIENT-FORK:START — Scient Browser: the server loads an agent's first page itself.
+    /**
+     * An agent's first page, which the server loads once its page is attached. A desktop tab
+     * that loaded it on its own would save a download before the server could take it.
+     */
+    firstUrl?: string,
+    // SCIENT-FORK:END
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
@@ -1968,6 +1997,10 @@ const make = Effect.gen(function* () {
       titleWatch: null,
       lastReport: null,
       abortedNavigation: null,
+      // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+      actionDownloads: new ActionDownloads(),
+      settledGeneration: 0,
+      // SCIENT-FORK:END
       captureLock: Promise.resolve(),
       capturing: 0,
     };
@@ -2132,6 +2165,9 @@ const make = Effect.gen(function* () {
       // Same-document navigations (SPA routes) fire no load event.
       if (frame === page.mainFrame() && !tab.loading) void reportLoaded(tab);
       if (!desktop) void recordFrameCopies(tab, frame);
+      // SCIENT-FORK:START — Scient Browser: a committed page is no download.
+      if (frame === page.mainFrame()) settleNavigation(tab, tab.navigationGeneration);
+      // SCIENT-FORK:END
     });
     // An adopted popup's frames may have loaded before the tab listened.
     if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
@@ -2179,11 +2215,20 @@ const make = Effect.gen(function* () {
       const url = ServerBrowserPage.withoutDataPayload(request.url()).slice(0, 2048);
       tab.loadError = { url, code, description };
       report(tab, { _tag: "LoadFailed", url, title: "", code, description });
+      // SCIENT-FORK
+      settleNavigation(tab, generation);
     });
     page.on("response", (response) => {
       // SCIENT-FORK:START — Scient Browser: request details for agents studying a site.
       if (privateRequests.has(response.request())) return;
       networkStudyOf(page).onResponse(response);
+      // SCIENT-FORK:END
+      // SCIENT-FORK:START — Scient Browser: a navigation's download has its response's type.
+      if (response.request().isNavigationRequest())
+        tab.actionDownloads.noteNavigationResponse(
+          response.url(),
+          response.headers()["content-type"],
+        );
       // SCIENT-FORK:END
       pushBounded(tab.networkEntries, {
         url: ServerBrowserPage.withoutDataPayload(response.url()),
@@ -2269,16 +2314,21 @@ const make = Effect.gen(function* () {
     if (desktop || adopted)
       void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
     // Existing desktop and popup PDFs can start loading before interception attaches.
-    if (
-      snapshot.navStatus._tag === "Loading" &&
+    // SCIENT-FORK:START — Scient Browser: the server loads an agent's first page itself.
+    const firstNavigation =
+      firstUrl ??
+      (snapshot.navStatus._tag === "Loading" &&
       ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
-    ) {
+        ? snapshot.navStatus.url
+        : undefined);
+    if (firstNavigation !== undefined) {
       tab.loading = true;
-      const initialUrl = URL.parse(snapshot.navStatus.url);
+      const initialUrl = URL.parse(firstNavigation);
       if (initialUrl) initialUrl.hash = "";
       tab.pendingInitialRequestUrl = initialUrl?.href ?? null;
       const options = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
-      const url = snapshot.navStatus.url;
+      const url = firstNavigation;
+      // SCIENT-FORK:END
       tab.initialNavigation = settleOnAuth(tab, () =>
         ((desktop || adopted) && page.url() === url
           ? page.reload(options)
@@ -2316,7 +2366,16 @@ const make = Effect.gen(function* () {
     tab.abortedNavigation = null;
   };
 
+  // SCIENT-FORK:START — Scient Browser: an action waits while its navigation may still download.
+  const settleNavigation = (tab: ServerTab, generation: number) => {
+    tab.settledGeneration = Math.max(tab.settledGeneration, generation);
+    tab.actionDownloads.wake();
+  };
+  // SCIENT-FORK:END
+
   const settleStoppedNavigation = (tab: ServerTab, generation: number) => {
+    // SCIENT-FORK
+    settleNavigation(tab, generation);
     if (tab.navigationGeneration !== generation || !tab.loading) return;
     clearAbortedNavigation(tab);
     tab.loading = false;
@@ -2330,6 +2389,8 @@ const make = Effect.gen(function* () {
     url: string,
     offered: { readonly id: string; readonly fileName: string } | undefined,
   ) => {
+    // SCIENT-FORK
+    settleNavigation(tab, generation);
     if (tab.navigationGeneration !== generation) return;
     tab.loading = false;
     if (tab.page.url() !== "about:blank") {
@@ -2353,6 +2414,11 @@ const make = Effect.gen(function* () {
       download.url() === tab.abortedNavigation?.url ? tab.abortedNavigation.generation : null;
     if (navigation !== null) clearAbortedNavigation(tab);
     let offered: { readonly id: string; readonly fileName: string } | undefined;
+    // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+    const fileName = download.suggestedFilename().slice(0, 255) || "download";
+    const url = ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048);
+    const started = tab.actionDownloads.begin({ url, fileName }, download.url());
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — Scient analytics: how the download ended.
     let ended: BrowserDownloadOutcome = "failed";
     let endedBytes: number | undefined;
@@ -2376,15 +2442,19 @@ const make = Effect.gen(function* () {
         await NodeFSP.rm(path, { force: true });
         return;
       }
+      // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
       const saved: ServerDownload = {
         id,
-        fileName: download.suggestedFilename().slice(0, 255) || "download",
+        fileName,
         path,
         sizeBytes: size,
-        url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
+        url,
         completedAt: new Date().toISOString(),
+        mimeType: started.mimeType,
       };
       tab.downloads.push(saved);
+      started.saved(saved);
+      // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient analytics: how the download ended.
       ended = "saved";
       // SCIENT-FORK:END
@@ -2416,6 +2486,8 @@ const make = Effect.gen(function* () {
         ...(endedBytes === undefined ? {} : { sizeBytes: endedBytes }),
       });
       // SCIENT-FORK:END
+      // SCIENT-FORK
+      started.failed();
       if (navigation !== null && !tab.closing) {
         settleAbortedNavigation(tab, navigation, download.url(), offered);
       }
@@ -2674,7 +2746,8 @@ const make = Effect.gen(function* () {
     if (pending?.promise) return pending.promise;
     const existing = tabs.get(key);
     if (existing) return Promise.resolve(existing);
-    const opening = createTab(snapshot)
+    // SCIENT-FORK: The server loads an agent's first page itself.
+    const opening = createTab(snapshot, undefined, pending?.firstUrl)
       .catch((cause: unknown) => {
         runFork(
           Effect.logWarning(
@@ -2688,7 +2761,12 @@ const make = Effect.gen(function* () {
         pendingTabs.delete(key);
         closedPendingTabs.delete(key);
       });
-    pendingTabs.set(key, { agentId: snapshot.automationOwner ?? null, promise: opening });
+    pendingTabs.set(key, {
+      agentId: snapshot.automationOwner ?? null,
+      promise: opening,
+      // SCIENT-FORK: The server loads an agent's first page itself.
+      ...(pending?.firstUrl === undefined ? {} : { firstUrl: pending.firstUrl }),
+    });
     return opening;
   };
 
@@ -2765,13 +2843,25 @@ const make = Effect.gen(function* () {
 
   // A Playwright launch must settle before its capacity can be released.
   const openTab = Effect.fn("ServerBrowser.openTab")(function* (
-    // SCIENT-FORK:START — Scient Browser: a keyed tab is made only in its bound server store.
-    { binding, ...input }: Parameters<typeof manager.open>[0] & { readonly binding?: TabBinding },
+    // SCIENT-FORK:START — Scient Browser: a keyed tab is made only in its bound server store, and
+    // the server loads an agent's first page itself.
+    {
+      binding,
+      firstUrl,
+      ...input
+    }: Parameters<typeof manager.open>[0] & {
+      readonly binding?: TabBinding;
+      readonly firstUrl?: string;
+    },
     // SCIENT-FORK:END
     options: { readonly reclaimIdleSlot?: boolean } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
-    const reservation = { agentId: input.automationOwner ?? null };
+    // SCIENT-FORK
+    const reservation = {
+      agentId: input.automationOwner ?? null,
+      ...(firstUrl === undefined ? {} : { firstUrl }),
+    };
     return yield* Effect.acquireUseRelease(
       Effect.tryPromise({
         try: async () => {
@@ -3169,13 +3259,16 @@ const make = Effect.gen(function* () {
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
       ...profileStatus(),
-      downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
+      // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+      downloads: tab.downloads.map(({ fileName, path, sizeBytes, mimeType, url, completedAt }) => ({
         fileName,
         path,
         sizeBytes,
+        ...(mimeType === undefined ? {} : { mimeType }),
         url,
         completedAt,
       })),
+      // SCIENT-FORK:END
     };
   };
 
@@ -3223,12 +3316,23 @@ const make = Effect.gen(function* () {
         .catch((cause: unknown) => {
           if (!(cause instanceof Error && cause.name === "TimeoutError")) throw cause;
         });
-    await navigation
-      .then(() => {
-        if (tab.dialog?.type !== "auth") return settleOnAuth(tab, ready);
+    // SCIENT-FORK:START — Scient Browser: a navigation that downloads returns the file.
+    const download = await navigation
+      .then(async () => {
+        if (tab.dialog?.type !== "auth") await settleOnAuth(tab, ready);
+        return undefined;
       })
-      .catch((cause: unknown) => {
+      .catch(async (cause: unknown) => {
         const message = cause instanceof Error ? cause.message : String(cause);
+        const downloaded = message.includes("Download is starting")
+          ? await tab.actionDownloads.after(
+              startedAt,
+              startedAt + timeout - DOWNLOAD_ANSWER_MARGIN_MS,
+              () => true,
+            )
+          : undefined;
+        if (downloaded) return downloaded;
+        // SCIENT-FORK:END
         if (message.includes("Download is starting")) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
@@ -3247,7 +3351,11 @@ const make = Effect.gen(function* () {
         }
         throw ServerBrowserPage.toOperationError(cause, timeout);
       });
+    // SCIENT-FORK:START — Scient Browser: a navigation that downloads returns the file.
+    if (download) return download;
     assertNavigationSucceeded(tab);
+    return undefined;
+    // SCIENT-FORK:END
   };
 
   const withCaptureLock = <A>(tab: ServerTab, operation: () => Promise<A>): Promise<A> => {
@@ -3826,6 +3934,10 @@ const make = Effect.gen(function* () {
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
+        // SCIENT-FORK:START — Scient Browser: an open that downloads returns the file.
+        const openedAt = performance.now();
+        let download: PreviewAutomationDownload | undefined;
+        // SCIENT-FORK:END
         // SCIENT-FORK:START — Scient Browser: a keyed open keeps the key's profile and tabs.
         const persistentKey = persistentKeyOf(input);
         const binding =
@@ -3899,7 +4011,8 @@ const make = Effect.gen(function* () {
             openTab(
               {
                 threadId: request.threadId,
-                ...(url ? { url } : {}),
+                // SCIENT-FORK: The server loads the first page, so a download from it is the agent's.
+                ...(url ? { firstUrl: url } : {}),
                 ...(profileId === undefined ? {} : { profileId }),
                 runtime: "server",
                 reveal: false,
@@ -3947,7 +4060,8 @@ const make = Effect.gen(function* () {
               });
             if (existing) {
               // SCIENT-FORK:START
-              if (url) await navigate(tab, url, "load", navigationTimeout, assertCurrent);
+              if (url)
+                download = await navigate(tab, url, "load", navigationTimeout, assertCurrent);
               // SCIENT-FORK:END
             } else {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
@@ -3963,6 +4077,14 @@ const make = Effect.gen(function* () {
                 .catch(async (cause: unknown) => {
                   // Playwright rejects downloads too; their tab must survive to save the file.
                   if (cause instanceof Error && cause.message.includes("Download is starting")) {
+                    // SCIENT-FORK:START — Scient Browser: an open that downloads returns the file.
+                    download = await tab.actionDownloads.after(
+                      openedAt,
+                      deadlineMs - DOWNLOAD_ANSWER_MARGIN_MS,
+                      () => true,
+                    );
+                    if (download) return;
+                    // SCIENT-FORK:END
                     throw cause;
                   }
                   // SCIENT-FORK: A person may have started using the tab during its first load.
@@ -3998,7 +4120,10 @@ const make = Effect.gen(function* () {
                 ),
               ).then(constVoid);
             await shown;
-            return statusWithTitle(tab, request.agentSessionId);
+            // SCIENT-FORK:START — Scient Browser: an open that downloads returns the file.
+            const status = await statusWithTitle(tab, request.agentSessionId);
+            return download === undefined ? status : { ...status, download };
+            // SCIENT-FORK:END
           },
           deadlineMs,
         );
@@ -4295,7 +4420,8 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:END
       case "navigate": {
         const navigateInput = input as PreviewAutomationNavigateInput;
-        await recordAction(tab, "navigate", () =>
+        // SCIENT-FORK: A navigation that downloads returns the file.
+        const download = await recordAction(tab, "navigate", () =>
           navigate(
             tab,
             resolveNavigationUrl(navigateInput),
@@ -4305,7 +4431,10 @@ const make = Effect.gen(function* () {
             assertCurrent,
           ),
         );
-        return statusWithTitle(tab, request.agentSessionId);
+        // SCIENT-FORK:START — Scient Browser: a navigation that downloads returns the file.
+        const status = await statusWithTitle(tab, request.agentSessionId);
+        return download === undefined ? status : { ...status, download };
+        // SCIENT-FORK:END
       }
       case "resize": {
         const setting = resolvePreviewViewport(input as PreviewAutomationResizeInput);
@@ -4414,11 +4543,25 @@ const make = Effect.gen(function* () {
           )),
           timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
         };
+        // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
+        const clickedAt = performance.now();
+        const generation = tab.navigationGeneration;
+        // SCIENT-FORK:END
         await recordAction(tab, "click", () =>
           // SCIENT-FORK
           ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent),
         );
-        return undefined;
+        // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
+        // A navigation the click started may still turn out to be a download.
+        const download = await tab.actionDownloads.after(
+          clickedAt,
+          deadlineMs - DOWNLOAD_ANSWER_MARGIN_MS,
+          () =>
+            tab.navigationGeneration > generation &&
+            tab.settledGeneration < tab.navigationGeneration,
+        );
+        return download === undefined ? undefined : { download };
+        // SCIENT-FORK:END
       }
       case "hover":
         return recordAction(tab, "hover", async () =>
