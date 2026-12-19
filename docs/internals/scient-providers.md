@@ -1133,8 +1133,8 @@ orchestration's model list. A saved selection hidden only by a default stays sel
 in its picker: global and project defaults, drafts, picks, onboarding, text generation and podcast
 writers (`preserveCuratedSelection`, `curatedSelection`). A curated driver's text-generation
 fallback prefers a model only a default hides over one the person hid, and the server's automatic
-text generation dispatches the model Settings shows (`settingsAutomaticModel`: discovery's live
-catalog with curated defaults, the registry's published default, the person's visibility and the
+text generation dispatches the model Settings shows (`settingsAutomaticModel` over the catalog the
+registry publishes once it merges discovery's snapshot, with the person's visibility and the
 picker's order) when discovery offers it, and otherwise chooses from the catalog as before, as
 behind Pi's synthetic default row. A
 Scient Agent selection never falls back to another instance's model. A record's driver is the one
