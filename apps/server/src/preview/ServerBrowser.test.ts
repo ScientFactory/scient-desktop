@@ -564,6 +564,11 @@ const dependencies = Layer.mergeAll(
     pointer: () => Effect.void,
     viewerSize: () => Effect.void,
     turn: () => Effect.void,
+    // SCIENT-FORK:START — Scient Browser: desktop pop-ups (ServerBrowser.scient.test.ts).
+    popups: Stream.empty,
+    adoptPopup: () => Effect.void,
+    closeWindow: () => Effect.void,
+    // SCIENT-FORK:END
   }),
   PreviewAgentActivity.layer,
   fakeContextsLayer,
@@ -1088,40 +1093,15 @@ it.effect("enforces provider ownership and explicit targets when a session has m
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
-      const foreign = yield* broker
-        .invoke<void>({
-          scope: asSession("agent-b"),
-          tabId,
-          operation: "navigate",
-          input: { url: "http://localhost:5173/foreign" },
-        })
-        .pipe(Effect.flip);
-      expect(foreign).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
-      expect(contexts[0]!.page.goto).not.toHaveBeenCalledWith(
-        "http://localhost:5173/foreign",
-        expect.anything(),
-      );
+      // SCIENT-FORK:START — another agent of the thread acts in this tab too; see
+      // ServerBrowser.scient.test.ts.
       yield* broker.invoke<PreviewAutomationSnapshot>({
         scope: asSession("agent-b"),
         tabId,
         operation: "snapshot",
         input: {},
       });
-      const foreignEvaluate = yield* broker
-        .invoke<void>({
-          scope: asSession("agent-b"),
-          tabId,
-          operation: "evaluate",
-          input: { expression: "read()" },
-        })
-        .pipe(Effect.flip);
-      expect(foreignEvaluate).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
+      // SCIENT-FORK:END
       yield* broker.invoke({
         scope,
         operation: "open",

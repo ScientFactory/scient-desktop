@@ -1368,6 +1368,58 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     return { kind: "Success", url, title };
   };
 
+  // SCIENT-FORK:START — Scient Browser: a pop-up an automated tab's page opens becomes a tab agents
+  // can see and drive. It keeps its own window, so `window.opener` still reaches the page.
+  const offerPopupWindow = Effect.fn("PreviewManager.offerPopupWindow")(function* (
+    tabId: string,
+    window: Electron.BrowserWindow,
+    url: string,
+  ) {
+    const opener = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
+    const popup = window.webContents;
+    if (!opener || popup.isDestroyed()) return;
+    const popupId = popup.id;
+    let key: DesktopBrowserHost.DesktopBrowserTabKey | null = null;
+    // Its own window draws it, so it is shown while that window is on screen.
+    const syncShown = () => {
+      if (key && !window.isDestroyed())
+        browserHost.setShown(key, window.isVisible() && !window.isMinimized());
+    };
+    const adopt = Effect.fn("PreviewManager.adoptPopupWindow")(function* (
+      adopted: DesktopBrowserHost.DesktopBrowserTabKey,
+    ) {
+      if (popup.isDestroyed()) return;
+      key = adopted;
+      const control = yield* ensureControlSession(popup);
+      if (popup.isDestroyed()) return;
+      syncShown();
+      browserHost.attach(adopted, {
+        webContents: popup,
+        debugger: control.debugger,
+        cookiesCleared: () => runPromise(browserSession.cookiesCleared(popup.session)),
+        flattenScreenshot: flattenScreenshotOntoWhite,
+        close: () => {
+          if (!window.isDestroyed()) window.close();
+        },
+      });
+    });
+    const withdraw = browserHost.offerPopup(opener, url, (adopted) =>
+      runFork(adopt(adopted).pipe(Effect.ignore)),
+    );
+    window.on("show", syncShown);
+    window.on("hide", syncShown);
+    window.on("minimize", syncShown);
+    window.on("restore", syncShown);
+    popup.once("destroyed", () => {
+      withdraw();
+      if (!key) return;
+      browserHost.detach(key);
+      browserHost.setShown(key, undefined);
+      runFork(detachControlSession(popupId).pipe(Effect.ignore));
+    });
+  });
+  // SCIENT-FORK:END
+
   const attachListeners = Effect.fn("PreviewManager.attachListeners")(function* (
     tabId: string,
     wc: Electron.WebContents,
@@ -1785,8 +1837,24 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         !isPreviewEditingShortcut(input, hostPlatform) || !holdsKeyboardFocus(contents),
       );
     };
+    // SCIENT-FORK:START — Scient Browser: a pop-up the agent's input opened takes no focus.
+    let quietPopup = false;
+    // SCIENT-FORK:END
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
-    const windowCreated = (window: Electron.BrowserWindow): void => {
+    const windowCreated = (
+      window: Electron.BrowserWindow,
+      // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+      details?: Electron.DidCreateWindowDetails,
+      // SCIENT-FORK:END
+    ): void => {
+      // SCIENT-FORK:START — Scient Browser: a pop-up the agent's input opened takes no focus,
+      // and every pop-up becomes a tab agents can see and drive.
+      if (quietPopup) {
+        quietPopup = false;
+        window.showInactive();
+      }
+      runFork(offerPopupWindow(tabId, window, details?.url ?? "").pipe(Effect.ignore));
+      // SCIENT-FORK:END
       window.webContents.setIgnoreMenuShortcuts(true);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("before-input-event", (_event, input) => {
@@ -1980,6 +2048,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.setWindowOpenHandler((details) => {
           const action = previewWindowOpenAction(details);
           if (action === "popup") {
+            // SCIENT-FORK:START — Scient Browser: a pop-up the agent's input opened, like its
+            // background tabs, appears without taking the person's focus.
+            quietPopup = wc.focusedFrame === null && browserHost.agentLedPage(wc);
+            if (quietPopup)
+              return {
+                action: "allow",
+                overrideBrowserWindowOptions: { ...POPUP_WINDOW_OPTIONS, show: false },
+              };
+            // SCIENT-FORK:END
             return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
           }
           if (action === "deny") return { action: "deny" };

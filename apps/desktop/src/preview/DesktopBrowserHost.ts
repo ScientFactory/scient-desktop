@@ -67,6 +67,10 @@ export interface DesktopBrowserTabDebugger {
   readonly annotating?: () => boolean;
   /** Paints a base64 PNG's transparent pixels white. */
   readonly flattenScreenshot?: (pngBase64: string) => string;
+  // SCIENT-FORK:START — Scient Browser: a pop-up tab is its own window, which the server closes.
+  /** Closes the tab's own window, for a tab that has one. */
+  readonly close?: () => void;
+  // SCIENT-FORK:END
 }
 
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
@@ -227,6 +231,17 @@ export class DesktopBrowserHost extends Context.Service<
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
+    // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+    /**
+     * Tells the server the opener's page opened a pop-up. `adopt` runs once the server names
+     * its tab; the returned function withdraws the offer when the pop-up closes first.
+     */
+    readonly offerPopup: (
+      opener: DesktopBrowserTabKey,
+      url: string,
+      adopt: (key: DesktopBrowserTabKey) => void,
+    ) => () => void;
+    // SCIENT-FORK:END
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -1029,6 +1044,25 @@ export const make = Effect.gen(function* () {
     if (tabs.has(keyOf(key))) emit({ type: "loadFailed", ...key, ...failure });
   };
 
+  // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+  /** Pop-ups the server has not named a tab for yet, by the id their offer carries. */
+  const popups = new Map<
+    string,
+    {
+      readonly opener: DesktopBrowserTabKey;
+      readonly url: string;
+      readonly adopt: (key: DesktopBrowserTabKey) => void;
+    }
+  >();
+  let popupSequence = 0;
+  const offerPopup: DesktopBrowserHost["Service"]["offerPopup"] = (opener, url, adopt) => {
+    const popupId = `popup-${++popupSequence}`;
+    popups.set(popupId, { opener, url, adopt });
+    emit({ type: "popup", ...opener, popupId, url });
+    return () => popups.delete(popupId);
+  };
+  // SCIENT-FORK:END
+
   const handleCommandLine = (line: string) =>
     Effect.sync(() => {
       const command = decodeCommand(line);
@@ -1038,8 +1072,22 @@ export const make = Effect.gen(function* () {
         else endAgentTurn(command.value.threadId);
         return;
       }
+      // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+      if (command.value.type === "adoptPopup") {
+        const popup = popups.get(command.value.popupId);
+        popups.delete(command.value.popupId);
+        popup?.adopt({ threadId: command.value.threadId, tabId: command.value.tabId });
+        return;
+      }
+      // SCIENT-FORK:END
       const tab = tabs.get(keyOf(command.value));
       if (!tab) return;
+      // SCIENT-FORK:START — Scient Browser: a pop-up tab is its own window, which the server closes.
+      if (command.value.type === "close") {
+        tab.debuggee.close?.();
+        return;
+      }
+      // SCIENT-FORK:END
       if (command.value.type === "pointer") {
         const { threadId, tabId, phase, x, y } = command.value;
         runFork(PubSub.publish(pointers, { key: { threadId, tabId }, phase, x, y }));
@@ -1070,7 +1118,8 @@ export const make = Effect.gen(function* () {
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
     agentTurns.clear();
-    return Effect.forEach(
+    // SCIENT-FORK: pop-up offers follow the tabs, below.
+    const announceTabs = Effect.forEach(
       [...tabs.values()],
       (tab) => {
         dropRelay(tab);
@@ -1087,6 +1136,19 @@ export const make = Effect.gen(function* () {
       },
       { discard: true },
     );
+    // SCIENT-FORK:START — Scient Browser: pop-ups the old backend never named a tab for, offered
+    // after their openers.
+    return announceTabs.pipe(
+      Effect.andThen(
+        Effect.forEach(
+          [...popups],
+          ([popupId, { opener, url }]) =>
+            PubSub.publish(outbox, { type: "popup", ...opener, popupId, url }),
+          { discard: true },
+        ),
+      ),
+    );
+    // SCIENT-FORK:END
   });
 
   return DesktopBrowserHost.of({
@@ -1119,6 +1181,9 @@ export const make = Effect.gen(function* () {
     placeDownload,
     humanStartedDownload,
     agentLedPage,
+    // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+    offerPopup,
+    // SCIENT-FORK:END
   });
 });
 

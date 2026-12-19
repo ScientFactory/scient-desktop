@@ -25,6 +25,15 @@ export const DesktopBrowserEvent = Schema.Union([
   }),
   /** Its `<webview>` started or stopped being on screen in a desktop window. */
   Schema.Struct({ type: Schema.Literal("shown"), ...TabKey, shown: Schema.Boolean }),
+  // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+  /** The tab's page opened a pop-up window, which waits for `adoptPopup` to name its tab. */
+  Schema.Struct({
+    type: Schema.Literal("popup"),
+    ...TabKey,
+    popupId: TrimmedNonEmptyString,
+    url: Schema.String,
+  }),
+  // SCIENT-FORK:END
 ]);
 export type DesktopBrowserEvent = typeof DesktopBrowserEvent.Type;
 
@@ -50,5 +59,11 @@ export const DesktopBrowserCommand = Schema.Union([
     threadId: TrimmedNonEmptyString,
     active: Schema.Boolean,
   }),
+  // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+  /** Attaches the pop-up `popupId` as this tab, which then reports `attached` like any other. */
+  Schema.Struct({ type: Schema.Literal("adoptPopup"), ...TabKey, popupId: TrimmedNonEmptyString }),
+  /** Closes the tab's own window. Only a pop-up has one; the panel closes its other tabs. */
+  Schema.Struct({ type: Schema.Literal("close"), ...TabKey }),
+  // SCIENT-FORK:END
 ]);
 export type DesktopBrowserCommand = typeof DesktopBrowserCommand.Type;

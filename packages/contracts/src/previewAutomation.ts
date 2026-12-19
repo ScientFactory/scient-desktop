@@ -151,7 +151,8 @@ export const PreviewAutomationStatus = Schema.Struct({
       }),
     ),
   ),
-  /** Server hosts: all thread tabs are readable; actions require ownedByCaller or an unclaimed tab without human control. */
+  // SCIENT-FORK: Scient agents act in any of the thread's tabs.
+  /** Server hosts: an agent reads and acts in any of the thread's tabs no human controls. */
   tabs: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -871,8 +872,9 @@ export class PreviewAutomationControlInterruptedError extends Schema.TaggedError
   },
 ) {
   override get message(): string {
+    // SCIENT-FORK: only closing another session's tab unasked is refused.
     if (this.reason === "agentMismatch")
-      return "This browser tab belongs to another agent session or a human. Open your own tab.";
+      return "This browser tab belongs to another agent session.";
     if (this.reason === "unclaimedTab")
       return "This tab has no agent owner. Ask the user to close it in the browser panel.";
     if (this.reason === "humanControl")
