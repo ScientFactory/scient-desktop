@@ -574,13 +574,18 @@ describe("Regressions: Steering & Stop Safety", () => {
       return story(
         Story.runningTurn(t, "first"),
         ...steer("update one", /update one$/),
-        ...steer("long update ".repeat(200), /t3_thread_read .*"itemId":"turn-item:message:/),
+        // SCIENT-FORK:START — the reference names Scient's thread reader.
+        ...steer(
+          "long update ".repeat(200),
+          /scient_thread_inspect .*"itemId":"turn-item:message:/,
+        ),
         Story.when(Thread.restart(t, "replacement")),
         Story.turnInterrupts(t),
         Story.turnStarts(
           t,
-          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\n[^\n]*t3_thread_read [^\n]*\n\nUser message:\nreplacement$/,
+          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\n[^\n]*scient_thread_inspect [^\n]*\n\nUser message:\nreplacement$/,
         ),
+        // SCIENT-FORK:END
         Story.emit(Provider.restartPromptRecorded(t)),
         Story.emit(Provider.turnCompleted(t)),
         Story.runs(t, ["completed"]),

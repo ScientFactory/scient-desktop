@@ -8,6 +8,9 @@ import {
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+// SCIENT-FORK:START — the reference names Scient's thread reader.
+import { scientAgentCopy } from "../provider/ScientAgentCopy.ts";
+// SCIENT-FORK:END
 
 export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
   return taskIds.length === 1
@@ -28,7 +31,9 @@ function threadMessageReference(message: PromptMessage): string {
         : IdAllocator.derive.userTurnItem({ messageId: message.id }),
     maxCharsPerItem: 20_000,
   };
-  return `Read the message with t3_thread_read ${JSON.stringify(read)}`;
+  // SCIENT-FORK:START — upstream's t3_thread_read is Scient's scient_thread_inspect.
+  return `Read the message with ${scientAgentCopy("t3_thread_read")} ${JSON.stringify(read)}`;
+  // SCIENT-FORK:END
 }
 
 /**
