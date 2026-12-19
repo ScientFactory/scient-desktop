@@ -1387,11 +1387,17 @@ export function deriveEffectiveComposerModelState(input: {
           {
             preserveUnavailableSelection: preserveThreadModel,
             preserveHiddenSelection: preserveThreadModel && input.threadStarted,
+            // SCIENT-FORK: a saved choice for this instance survives a curated-default change.
+            preserveCuratedSelection:
+              requestedDraft === undefined &&
+              baseSelection?.instanceId === input.selectedInstanceId,
           },
         )
       : null) ??
     // Native catalogs have no static model or cross-account fallback.
-    (["antigravity", "pi", "omp"].includes(input.selectedProvider) && input.selectedInstanceId
+    // SCIENT-FORK: nor does Scient Agent's: another instance may not offer the model.
+    (["antigravity", "pi", "omp", "scient"].includes(input.selectedProvider) &&
+    input.selectedInstanceId
       ? ""
       : null) ??
     resolveAppModelSelection(
@@ -1418,9 +1424,11 @@ export function deriveEffectiveComposerModelState(input: {
         input.settings,
         input.providers,
         activeSelection.model,
-        { preserveUnavailableSelection: true },
+        // SCIENT-FORK: a saved draft choice survives a curated-default change.
+        { preserveUnavailableSelection: true, preserveCuratedSelection: true },
       ) ??
-      (["antigravity", "pi", "omp"].includes(input.selectedProvider) ? "" : null) ??
+      // SCIENT-FORK: Scient Agent too.
+      (["antigravity", "pi", "omp", "scient"].includes(input.selectedProvider) ? "" : null) ??
       resolveAppModelSelection(
         input.selectedProvider,
         input.settings,

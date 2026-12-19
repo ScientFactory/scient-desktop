@@ -32,12 +32,11 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { applyAutomaticModelDefaults } from "@t3tools/shared/model";
+import { publishProviderSnapshot } from "./publishProviderSnapshot.ts"; // SCIENT-FORK
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
-import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
@@ -657,6 +656,8 @@ const retainsReadyCatalog = (
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
+  // SCIENT-FORK: how the registry publishes a snapshot; the previous one was published so.
+  publish?: (provider: ServerProvider) => ServerProvider,
 ): ServerProvider => {
   if (!previousProvider) {
     return nextProvider;
@@ -673,12 +674,17 @@ export const mergeProviderSnapshot = (
   );
   // SCIENT-FORK:END
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
-  const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
-    ? previousProvider.workspaceSnapshots
-    : previousProvider.workspaceSnapshots?.map((snapshot) => ({
-        ...snapshot,
-        modelsPending: true,
-      }));
+  // SCIENT-FORK: compare as published too; curated defaults and the default model it marks
+  // are derived from the catalog, not part of it.
+  const previousWorkspaceSnapshots =
+    Equal.equals(models, previousProvider.models) ||
+    (publish !== undefined &&
+      Equal.equals(publish({ ...nextProvider, models }).models, previousProvider.models))
+      ? previousProvider.workspaceSnapshots
+      : previousProvider.workspaceSnapshots?.map((snapshot) => ({
+          ...snapshot,
+          modelsPending: true,
+        }));
   const nextWorkspaceSnapshots = nextProvider.workspaceSnapshots;
   // A provider reports only folders its own sessions saw, so registry scans of other folders stay.
   const workspaceSnapshots =
@@ -884,15 +890,9 @@ export const layer = Layer.effect(
       ),
     );
     const initialManifest = yield* manifestService.current;
-    const classifyCompatibility = (
-      provider: ServerProvider,
-      manifest: ModelManifest.ModelManifestData,
-    ) =>
-      applyProviderCompatibility(
-        { ...provider, models: applyAutomaticModelDefaults(provider.driver, provider.models) },
-        manifest.compatibility,
-        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-      );
+    // SCIENT-FORK: every published model carries Scient's curated picker default; automatic text
+    // generation publishes the same way.
+    const classifyCompatibility = publishProviderSnapshot;
     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
       bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
     );
@@ -1024,7 +1024,11 @@ export const layer = Layer.effect(
               key,
               options?.replace === true
                 ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+                : mergeProviderSnapshot(
+                    mergedProviders.get(key),
+                    provider,
+                    (merged) => classifyCompatibility(merged, manifest), // SCIENT-FORK
+                  ),
             );
           }
 

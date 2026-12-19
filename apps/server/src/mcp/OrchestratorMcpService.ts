@@ -76,7 +76,11 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentValue,
+  resolveHiddenModels,
+  withLegacyUltracodeEffort,
+} from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -400,16 +404,28 @@ const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent
 const LISTED_MODEL_LIMIT = 8;
 
 type ModelPreferences =
-  | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
+  | {
+      readonly hiddenModels: ReadonlyArray<string>;
+      readonly modelOrder: ReadonlyArray<string>;
+      readonly shownModels?: ReadonlyArray<string> | undefined;
+    }
   | undefined;
 
-/** The models the user has not hidden, in their chosen order. */
-function visibleModels(provider: ServerProvider, preferences: ModelPreferences) {
+/** The models the picker shows, in the user's chosen order. */
+function visibleModels(
+  provider: ServerProvider,
+  preferences: ModelPreferences,
+  favoriteSlugs: ReadonlyArray<string>, // SCIENT-FORK
+) {
   const order = preferences?.modelOrder ?? [];
   const rank = new Map(order.map((slug, index) => [slug, index]));
   const rankOf = (model: ServerProviderModel) => rank.get(model.slug) ?? order.length;
+  // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on or starred.
+  const hidden = new Set(
+    resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
+  );
   return provider.models
-    .filter((model) => model.isCustom || !preferences?.hiddenModels?.includes(model.slug))
+    .filter((model) => model.isCustom || !hidden.has(model.slug))
     .toSorted((a, b) => rankOf(a) - rankOf(b));
 }
 
@@ -420,10 +436,11 @@ function visibleModels(provider: ServerProvider, preferences: ModelPreferences) 
 function listCapabilityModels(input: {
   readonly provider: ServerProvider;
   readonly preferences: ModelPreferences;
+  readonly favoriteSlugs: ReadonlyArray<string>; // SCIENT-FORK
   readonly isPinned: (model: ServerProviderModel) => boolean;
   readonly searchTerms: ReadonlyArray<string>;
 }) {
-  const visible = visibleModels(input.provider, input.preferences);
+  const visible = visibleModels(input.provider, input.preferences, input.favoriteSlugs);
   const { instanceId, driver, displayName } = input.provider;
   const providerText = `${instanceId} ${driver} ${displayName ?? ""}`
     .normalize("NFD")
@@ -2145,6 +2162,7 @@ const make = Effect.gen(function* () {
     const models = visibleModels(
       provider,
       settings.providerModelPreferences?.[provider.instanceId],
+      [...starred],
     );
     return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
       ?.slug;
@@ -3513,6 +3531,11 @@ const make = Effect.gen(function* () {
           const { listed, omitted } = listCapabilityModels({
             provider,
             preferences: settings.providerModelPreferences?.[provider.instanceId],
+            favoriteSlugs: (settings.favorites ?? []).flatMap((favorite) =>
+              favorite.provider === provider.instanceId
+                ? [resolveModelFavoriteSlug([provider], favorite)]
+                : [],
+            ),
             searchTerms,
             isPinned: (model) =>
               model.isCustom ||

@@ -31,23 +31,42 @@ export function resolvePodcastWriter(
     settings,
     projectId,
   ).filter((entry) => entry.enabled && entry.isAvailable && entry.installed);
-  const options = getTextGenerationModelOptionsByInstance(settings, capable);
-  const writerOptions = new Map(
-    available.flatMap(({ instanceId }) => {
-      const models = options.get(instanceId)?.filter((option) => !option.isUnavailable);
-      return models?.length ? [[instanceId, models] as const] : [];
-    }),
-  );
-  const writerEntries = available.filter((entry) => writerOptions.has(entry.instanceId));
+  // A selection's own model stays listed when only Scient's curated default hides it.
+  const usableOptions = (selection: ModelSelection | null | undefined) => {
+    const options = getTextGenerationModelOptionsByInstance(
+      settings,
+      capable,
+      selection?.instanceId,
+      selection?.model,
+    );
+    return new Map(
+      available.flatMap(({ instanceId }) => {
+        const models = options.get(instanceId)?.filter((option) => !option.isUnavailable);
+        return models?.length ? [[instanceId, models] as const] : [];
+      }),
+    );
+  };
+  const entriesWith = (options: ReadonlyMap<string, unknown>) =>
+    available.filter((entry) => options.has(entry.instanceId));
   const applicable = (selection: ModelSelection | null | undefined) =>
     selection &&
-    writerOptions.get(selection.instanceId)?.some(({ slug }) => slug === selection.model)
+    usableOptions(selection)
+      .get(selection.instanceId)
+      ?.some(({ slug }) => slug === selection.model)
       ? selection
       : undefined;
   const model =
     applicable(writer) ??
     applicable(chatModel) ??
-    applicable(resolveAppModelSelectionState(settings, capable, writerEntries)) ??
+    applicable(
+      resolveAppModelSelectionState(
+        settings,
+        capable,
+        entriesWith(usableOptions(settings.textGenerationModelSelection)),
+      ),
+    ) ??
     NO_PROVIDER_MODEL_SELECTION;
-  return { model, writerEntries, writerOptions };
+  // The picker lists the writer in use, even one only a curated default hides.
+  const writerOptions = usableOptions(model === NO_PROVIDER_MODEL_SELECTION ? undefined : model);
+  return { model, writerEntries: entriesWith(writerOptions), writerOptions };
 }

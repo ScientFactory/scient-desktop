@@ -182,6 +182,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
           threadHasStarted(activeThread) &&
           activeThread.modelSelection.instanceId === instanceId &&
           activeThread.modelSelection.model === model,
+        // SCIENT-FORK: a picked model hidden only by a curated default is the person's choice.
+        preserveCuratedSelection: true,
       },
     );
     const storedDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);

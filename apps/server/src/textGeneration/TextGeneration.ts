@@ -11,12 +11,22 @@ import {
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import { resolveAutomaticModel } from "@t3tools/shared/model";
+import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as Option from "effect/Option";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import { settingsAutomaticModel } from "./settingsAutomaticModel.ts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 
-import type { ModelSelection, ProjectId } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProjectId,
+  ServerProvider,
+  ServerSettings as ServerSettingsData,
+} from "@t3tools/contracts";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -59,10 +69,23 @@ type TextGenerationOp =
   | "generatePodcastText"
   | "generateTranscriptionPostProcessing";
 
+// SCIENT-FORK: what the model picker reads; settings are absent when they can't be read.
+interface PickerView {
+  /**
+   * The catalog the registry publishes once it takes in this snapshot: merged with what it
+   * published before, as its refresh does, then published. A refresh still pending publication
+   * resolves as it will once published.
+   */
+  readonly publish: (snapshot: ServerProvider) => ServerProvider;
+  readonly settings: Pick<ServerSettingsData, "providerModelPreferences" | "favorites"> | undefined;
+}
+
 const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function* (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
   operation: TextGenerationOp,
   selection: ModelSelection,
+  // SCIENT-FORK: the picker's view, so automatic generation matches what Settings shows.
+  picker: Effect.Effect<PickerView>,
 ): Effect.fn.Return<
   { textGeneration: ProviderInstance["textGeneration"]; modelSelection: ModelSelection },
   TextGenerationError
@@ -90,6 +113,22 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
     const decoded = splitAgentModelSlug(model.slug);
     return decoded && encodeAgentModelSlug(decoded.provider, decoded.modelId) === model.slug;
   });
+  // SCIENT-FORK:START — dispatch the model Settings shows when it is one of these; otherwise
+  // (Pi's synthetic default row, or nothing shown) choose from the catalog as before.
+  const view = yield* picker;
+  const shown = settingsAutomaticModel({
+    driver: instance.driverKind,
+    models: view.publish(snapshot).models,
+    preferences: view.settings?.providerModelPreferences?.[instanceId],
+    favoriteSlugs: (view.settings?.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === instanceId ? [favorite.model] : [],
+    ),
+  });
+  const automaticModel =
+    shown !== undefined && models.some((model) => model.slug === shown)
+      ? shown
+      : resolveAutomaticModel(instance.driverKind, models);
+  // SCIENT-FORK:END
   const model =
     models.length > 0 &&
     instance.enabled &&
@@ -101,7 +140,7 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
     !snapshot.probePending &&
     snapshot.availability !== "unavailable" &&
     snapshot.supportsTextGeneration !== false
-      ? resolveAutomaticModel(instance.driverKind, models)
+      ? automaticModel // SCIENT-FORK
       : undefined;
   if (!model) {
     return yield* new TextGenerationError({
@@ -122,6 +161,33 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  // SCIENT-FORK:START — the registry's catalogs when the server has one, and the manifest's
+  // curated lists or the bundled ones.
+  const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const pickerView: Effect.Effect<PickerView> = Effect.gen(function* () {
+    const currentManifest = Option.isSome(manifest)
+      ? yield* manifest.value.current
+      : ModelManifest.BUNDLED_MODEL_MANIFEST;
+    const providers = Option.isSome(providerRegistry)
+      ? yield* providerRegistry.value.getProviders
+      : [];
+    const settings = Option.getOrUndefined(yield* Effect.option(serverSettings.getSettings));
+    const publish = (provider: ServerProvider) =>
+      publishProviderSnapshot(provider, currentManifest);
+    return {
+      publish: (snapshot) =>
+        publish(
+          ProviderRegistry.mergeProviderSnapshot(
+            providers.find((provider) => provider.instanceId === snapshot.instanceId),
+            snapshot,
+            publish,
+          ),
+        ),
+      settings,
+    };
+  });
+  // SCIENT-FORK:END
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -226,7 +292,7 @@ export const make = Effect.gen(function* () {
     return yield* installationGate.execute(
       selection.instanceId,
       // SCIENT-FORK: resolve Pi/OMP/Scient automatic text-generation models after the fallback.
-      resolveGeneration(registry, operation, selection).pipe(
+      resolveGeneration(registry, operation, selection, pickerView).pipe(
         Effect.flatMap(({ textGeneration, modelSelection }) =>
           invoke(textGeneration, modelSelection),
         ),

@@ -1436,6 +1436,7 @@ function ProviderInstanceRow({
     driver,
     liveProvider?.models ?? [],
     modelPreferences,
+    favorites.flatMap((favorite) => (favorite.provider === instanceId ? [favorite.model] : [])),
   );
   // SCIENT-FORK:END
   const updateCandidate =
@@ -1601,8 +1602,9 @@ function ProviderInstanceRow({
             provider: instanceId,
             model,
             hidden: hidden.has(model),
-            // SCIENT-FORK: preserve catalog defaults on the first preference write.
-            initialPreferences: resolvedModelPreferences,
+            // SCIENT-FORK: a server older than change-only records seeds an absent record from
+            // the complete list; newer servers ignore it.
+            initialPreferences: { hiddenModels, modelOrder },
           })),
         });
       }}
@@ -1620,11 +1622,11 @@ function ProviderInstanceRow({
       }}
       onModelOrderChange={(nextOrder) => {
         void actions.updateModelPreferences({
-          // SCIENT-FORK:START - preserve catalog defaults on the first order write.
+          // SCIENT-FORK:START - an older server seeds an absent record from the complete list.
           setProviderModelOrder: {
             provider: instanceId,
             modelOrder: nextOrder,
-            initialPreferences: resolvedModelPreferences,
+            initialPreferences: { hiddenModels, modelOrder },
           },
           // SCIENT-FORK:END
         });

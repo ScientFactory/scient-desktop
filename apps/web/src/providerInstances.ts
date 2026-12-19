@@ -200,7 +200,7 @@ export function providerInstanceEntriesFor(
   providers: ReadonlyArray<ServerProvider>,
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides"> &
     // SCIENT-FORK: which models are hidden.
-    Partial<Pick<ServerSettings, "providerModelPreferences">>,
+    Partial<Pick<ServerSettings, "providerModelPreferences" | "favorites">>,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return pipe(
@@ -218,13 +218,16 @@ const MAX_CUSTOM_MODEL_SLUG_LENGTH = 256;
 function withPickerModels(
   entries: ReadonlyArray<ProviderInstanceEntry>,
   settings: Pick<ServerSettings, "providerInstances"> &
-    Partial<Pick<ServerSettings, "providerModelPreferences">>,
+    Partial<Pick<ServerSettings, "providerModelPreferences" | "favorites">>,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
     const preferences = resolveProviderModelPreferences(
       entry.driverKind,
       entry.models,
       settings.providerModelPreferences?.[entry.instanceId],
+      (settings.favorites ?? []).flatMap((favorite) =>
+        favorite.provider === entry.instanceId ? [favorite.model] : [],
+      ),
     );
     const hiddenModels = new Set(preferences.hiddenModels);
     const builtInSlugs = new Set<string>();
