@@ -95,8 +95,56 @@ upstream push URL is `DISABLED`.
 
 ## Verification
 
-VERIFICATION
+Local, on Node 26.14.0 with a clean environment: per-package typecheck of every workspace package,
+`effect-tsgo vp lint` (0 errors; 147 warnings, as on main), `vp fmt --check`, Knip, branding,
+translations (`i18n:check`), MCP tool facts, the agent context budget, seam checks (all passed) and
+upstream provenance against `origin/main`. Focused suites passed for keybindings, thread handoff,
+context handoff, provider turn start and control, PR watches, thread search and import, task
+folders, MCP project and worktree tools, migrations, Antigravity, Claude, ACP, Pi, speech and
+transcription, desktop CLI command, updates, window, WSL and Clerk, the web composer, timeline,
+sidebar, update everything, file previews, settings and voice. A body-aware sweep of tests in main
+missing after the merge found only one retitle, and an audit of lines T3 added that the merge lacks
+found only intended differences (Scient's usage reader, renumbered migrations, Scient wording and
+moved code). The first hosted run failed in 12 jobs; each failure reproduced locally and is fixed
+(T3 tests naming T3 tools or copy, Scient test mocks missing T3's new members, the managed-policy
+baseline, update-everything's per-machine pipelining, a trailing blank line). Full suites run on
+hosted CI. Not checked: live provider turns, `/fork` with a real reply, native Windows and Linux UI.
+
+## Review
+
+An independent GPT-6.3 Astra review found: Codex told to call `t3_thread_read` for long
+cross-thread messages (now Scient's `scient_thread_inspect`), `/fork` hidden on imported, migrated
+and Scient-forked conversations before their first native turn (now offered, tested), Cmd/Ctrl+Q in
+a Browser page moved to another window reaching the original window (now its current window,
+tested), a weakened Antigravity log-directory assertion (restored), and a self-contradicting
+remote-access Help page (rewritten). A re-check confirmed the fixes and the CI-driven test edits.
+It also noted a pre-existing limitation: during Update everything, managed-runtime handoffs on two
+machines wait for each other; left as a follow-up.
 
 ## Fork footprint
 
-FOOTPRINT
+Counted in T3 files only, against each ref's T3 base: Scient changes 2,421 T3 files (+8 since
+`54e6ed7f4`), +2,016 and −1,866 lines, with 3 more T3 files deleted (the merge took T3's package
+moves; `threadOpens.ts` is identical to T3 again). Conflict hot spots and their outlook:
+
+- **Antigravity sign-in support** (`antigravityAuthSupport.ts`): skill links, dangling-link cleanup
+  and the managed 1.4.5 harness gate. If that harness reads `config/skills.json`, most of Scient's
+  link code can go (verify, then realign).
+- **Claude adapter query setup** (`ClaudeAdapter.ts` `openQuery`/`startTurn`): Scient's restructure
+  misplaces every T3 hunk. Move the start reservation into a Scient helper.
+- **Desktop CLI command and WSL** (`DesktopCliCommand.ts`, `wslCliCommand.ts`): Scient's `scient`
+  identity collides with each T3 CLI change; pass the name and home in as parameters (#1540).
+- **Desktop updates** (`DesktopUpdates.ts`): Scient's background loop and T3's attempt limit solve
+  the same problem differently (#1539).
+- **Speech hints** (`CloudSpeech.ts`, `transcription/words.ts`): Scient's Words replace T3's custom
+  words, so each T3 hint fix is ported by hand. Still needed.
+- **Speech input hook** (`useEnvironmentSpeechInput.ts`): a `useIsClientHostEnvironment` shim would
+  remove the recurring conflict.
+- **Composer `/fork`**: realigned on T3's command; only "fork while working" and frozen-reply
+  forks remain Scient regions.
+- **Selection toolbar placement**: realigned on T3's release point; only the below-first fallback
+  remains.
+- **Native context estimate** (`ProviderTurnStartService.ts`): Scient's `getNativeHistoryEstimates`
+  and T3's `sumTurnStartHistory` solve the same memory problem; candidate realignment.
+- **Dev app runner** (`dev-electron.mjs`): Scient's runner replaced T3's cleanup, so T3 dev-runner
+  features need manual ports.
