@@ -111,6 +111,9 @@ import {
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
+// SCIENT-FORK:START
+import { captureGuestScreenshot } from "./GuestCapture.ts";
+// SCIENT-FORK:END
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
@@ -1697,6 +1700,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       rawSignal?: unknown,
     ) {
       if (!listening) return;
+      // SCIENT-FORK:START — The agent's input to this tab waits while the person uses it.
+      browserHost.personInput(wc);
+      // SCIENT-FORK:END
       humanInputDeadline = (yield* currentMillis) + 750;
       if (!humanInputWorker) {
         humanInputWorker = true;
@@ -2967,6 +2973,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           cookiesCleared: () => runPromise(browserSession.cookiesCleared(wc.session)),
           annotating: () => Ref.getUnsafe(pickSessionsRef).has(tabId),
           flattenScreenshot: flattenScreenshotOntoWhite,
+          // SCIENT-FORK:START
+          capture: (params) => captureGuestScreenshot(wc, control.debugger, params),
+          // SCIENT-FORK:END
         });
         // CDP cannot recover a failure that happened before it attached.
         const { navStatus } = afterAttach;

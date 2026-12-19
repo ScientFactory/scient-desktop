@@ -1,0 +1,241 @@
+import { describe, expect, it } from "@effect/vitest";
+import { DesktopBrowserEvent } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import * as NodeEvents from "node:events";
+
+import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
+
+const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DesktopBrowserEvent));
+const Reply = Schema.Struct({
+  id: Schema.optional(Schema.Number),
+  result: Schema.optional(Schema.Struct({ data: Schema.optional(Schema.String) })),
+  error: Schema.optional(Schema.Struct({ message: Schema.String })),
+});
+const decodeReply = Schema.decodeUnknownSync(Schema.fromJsonString(Reply));
+const key = { threadId: "thread-1", tabId: "tab-1" };
+type Host = DesktopBrowserHost.DesktopBrowserHost["Service"];
+type Capture = NonNullable<DesktopBrowserHost.DesktopBrowserTabDebugger["capture"]>;
+
+/** Commands the debugger answers at once; screenshots wait for `answerScreenshots`. */
+const makeGuest = (capture?: Capture) => {
+  const received: Array<{ readonly method: string; readonly params: unknown }> = [];
+  const screenshots: Array<() => void> = [];
+  const debuggee = Object.assign(new NodeEvents.EventEmitter(), {
+    sendCommand: (method: string, params?: Record<string, unknown>) => {
+      const { promise, resolve } = Promise.withResolvers<unknown>();
+      if (method === "Target.getTargetInfo") resolve({ targetInfo: { targetId: "GUEST" } });
+      else if (method === "Emulation.setFocusEmulationEnabled") resolve({});
+      else {
+        received.push({ method, params });
+        if (method === "Page.captureScreenshot") screenshots.push(() => resolve({ data: "cdp" }));
+        else resolve({});
+      }
+      return promise;
+    },
+  });
+  const webContents = Object.assign(new NodeEvents.EventEmitter(), {
+    capturePage: () => Promise.resolve({}),
+    getURL: () => "http://localhost/",
+    getTitle: () => "Page",
+    getUserAgent: () => "Electron",
+    isLoadingMainFrame: () => false,
+    isDestroyed: () => false,
+  }) as unknown as Electron.WebContents;
+  return {
+    tab: {
+      webContents,
+      debugger: debuggee as unknown as Electron.Debugger,
+      ...(capture ? { capture } : {}),
+    },
+    webContents,
+    methods: () => received.map((entry) => entry.method),
+    received,
+    answerScreenshots: () => screenshots.splice(0).forEach((answer) => answer()),
+  };
+};
+
+const makeHost = Effect.tap(DesktopBrowserHost.make, (host) =>
+  Effect.sync(() => host.setCaptureDrawn(key, true)),
+);
+
+// oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
+const settle = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+
+const send = (host: Host, id: number, method: string, params: Record<string, unknown> = {}) =>
+  host.handleCommandLine(
+    JSON.stringify({
+      type: "cdp",
+      ...key,
+      message: JSON.stringify({ id, method, params, sessionId: "t3-preview-page" }),
+    }),
+  );
+
+const turn = (host: Host, active: boolean) =>
+  host.handleCommandLine(JSON.stringify({ type: "turn", threadId: key.threadId, active }));
+
+/** The host's replies by id. Subscribe before sending: a new subscriber resets the relay. */
+const watchReplies = (host: Host) =>
+  Effect.gen(function* () {
+    const replies = yield* Queue.unbounded<typeof Reply.Type>();
+    yield* host.events.pipe(
+      Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+      Stream.runForEach((event) => {
+        if (event.type !== "cdp") return Effect.void;
+        const reply = decodeReply(event.message);
+        return reply.id === undefined ? Effect.void : Queue.offer(replies, reply);
+      }),
+      Effect.forkScoped,
+    );
+    yield* Effect.yieldNow;
+    return replies;
+  });
+
+const watchPainting = (host: Host) =>
+  Effect.gen(function* () {
+    const painting: Array<boolean> = [];
+    yield* host.painting.pipe(
+      Stream.runForEach(({ active }) => Effect.sync(() => painting.push(active))),
+      Effect.forkScoped,
+    );
+    yield* Effect.yieldNow;
+    return painting;
+  });
+
+describe("DesktopBrowserHost in Scient", () => {
+  it.effect("answers a screenshot of a tab nobody looks at from Electron's capture", () =>
+    Effect.gen(function* () {
+      const asked: Array<Record<string, unknown>> = [];
+      let electron: { data: string } | null = { data: "electron" };
+      const guest = makeGuest(async (params) => {
+        asked.push(params);
+        return electron;
+      });
+      const host = yield* makeHost;
+      host.attach(key, guest.tab);
+      const replies = yield* watchReplies(host);
+      const painting = yield* watchPainting(host);
+      const params = { format: "jpeg", quality: 50, clip: { x: 0, y: 0, width: 9, height: 9 } };
+
+      yield* send(host, 1, "Page.captureScreenshot", params);
+      expect((yield* Queue.take(replies)).result?.data).toBe("electron");
+      expect(asked).toEqual([params]);
+      expect(guest.methods()).not.toContain("Page.captureScreenshot");
+      // The client drew the guest inside the window while it was captured.
+      expect(painting).toEqual([true, false]);
+
+      // A tab on screen paints at full rate, so CDP answers it.
+      host.setShown(key, true);
+      yield* send(host, 2, "Page.captureScreenshot");
+      yield* settle;
+      guest.answerScreenshots();
+      expect((yield* Queue.take(replies)).result?.data).toBe("cdp");
+      expect(asked).toHaveLength(1);
+
+      // Without a frame from Electron, CDP takes over, and the guest stays drawn throughout.
+      host.setShown(key, false);
+      electron = null;
+      painting.length = 0;
+      yield* send(host, 3, "Page.captureScreenshot");
+      yield* settle;
+      expect(guest.methods().filter((method) => method === "Page.captureScreenshot")).toHaveLength(
+        2,
+      );
+      guest.answerScreenshots();
+      expect((yield* Queue.take(replies)).result?.data).toBe("cdp");
+      expect(painting).toEqual([true, false]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a tab the agent uses drawn until its turn ends", () =>
+    Effect.gen(function* () {
+      const guest = makeGuest();
+      const host = yield* makeHost;
+      host.attach(key, guest.tab);
+      const replies = yield* watchReplies(host);
+      const painting = yield* watchPainting(host);
+
+      // A turn's start can reach the desktop after its first command.
+      yield* send(host, 1, "Runtime.evaluate", { expression: "1" });
+      yield* Queue.take(replies);
+      expect(painting).toEqual([]);
+      yield* turn(host, true);
+      expect(painting).toEqual([true]);
+
+      // The model thinks between steps; the tab stays ready for the next screenshot or click.
+      yield* TestClock.adjust("1 minute");
+      yield* send(host, 2, "Page.captureScreenshot");
+      yield* settle;
+      guest.answerScreenshots();
+      yield* Queue.take(replies);
+      yield* TestClock.adjust("1 minute");
+      expect(painting).toEqual([true]);
+
+      yield* turn(host, false);
+      expect(painting).toEqual([true, false]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds the agent's input while the person uses the tab and sends it after", () =>
+    Effect.gen(function* () {
+      const guest = makeGuest();
+      const host = yield* makeHost;
+      host.attach(key, guest.tab);
+      const replies = yield* watchReplies(host);
+      const press = { type: "mousePressed", x: 5, y: 5, button: "left", clickCount: 1 };
+
+      host.personInput(guest.webContents);
+      yield* send(host, 1, "Input.dispatchMouseEvent", press);
+      yield* settle;
+      yield* TestClock.adjust("500 millis");
+      // Each key or press of theirs keeps the tab theirs a little longer.
+      host.personInput(guest.webContents);
+      yield* TestClock.adjust("700 millis");
+      yield* settle;
+      expect(guest.methods()).not.toContain("Input.dispatchMouseEvent");
+
+      yield* TestClock.adjust("100 millis");
+      const reply = yield* Queue.take(replies);
+      expect(reply).toMatchObject({ id: 1 });
+      expect(reply.error).toBeUndefined();
+      expect(guest.received.at(-1)).toEqual({ method: "Input.dispatchMouseEvent", params: press });
+
+      // The guest reports the agent's own press too; that one is not the person's.
+      host.personInput(guest.webContents);
+      yield* send(host, 2, "Input.dispatchMouseEvent", press);
+      expect(yield* Queue.take(replies)).toMatchObject({ id: 2 });
+
+      // A release finishes a press already sent, so it is never held apart from it.
+      yield* TestClock.adjust("1 second");
+      host.personInput(guest.webContents);
+      yield* send(host, 3, "Input.dispatchMouseEvent", { ...press, type: "mouseReleased" });
+      expect(yield* Queue.take(replies)).toMatchObject({ id: 3 });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops input held through ten seconds of the person's use and says why", () =>
+    Effect.gen(function* () {
+      const guest = makeGuest();
+      const host = yield* makeHost;
+      host.attach(key, guest.tab);
+      const replies = yield* watchReplies(host);
+
+      host.personInput(guest.webContents);
+      yield* send(host, 1, "Input.dispatchMouseEvent", { type: "mousePressed", x: 1, y: 1 });
+      yield* settle;
+      for (let typed = 0; typed < 21; typed++) {
+        yield* TestClock.adjust("500 millis");
+        host.personInput(guest.webContents);
+      }
+      const reply = yield* Queue.take(replies);
+      expect(reply.error?.message).toContain("The person used this tab for 10 seconds");
+      expect(reply.error?.message).toContain("preview_snapshot");
+      // Never sent late into a page the person may have changed.
+      yield* TestClock.adjust("10 seconds");
+      expect(guest.methods()).not.toContain("Input.dispatchMouseEvent");
+    }).pipe(Effect.scoped),
+  );
+});
