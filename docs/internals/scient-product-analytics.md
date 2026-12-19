@@ -576,7 +576,11 @@ use separate `voice.recording.*` events, outside the transcription denominator.
 Total job, transcription and correction timings are separate buckets. Correction
 can be disabled, corrected, fallback, bypassed or cancelled; fallback remains a
 successful usable local transcript. Completion measures the delivery callback,
-not proof that the user submitted or accepted the transcript.
+not proof that the user submitted or accepted the transcript. A Retry of a failed
+dictation is a job of its own with `recovery: retry`. Heard text kept from a
+failed dictation is a `recovery: partial` job that ends cancelled, never
+completed. It goes to the failed recording's environment, with that recording's
+language mode, on an operation of its own.
 
 The UI binds the job to its original connection and collection context. A
 previously verified context does not expire mid-job; the server validates it on

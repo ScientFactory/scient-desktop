@@ -2,38 +2,56 @@ import { act, render, type Screen } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
+import type { ReactNode } from "react";
 
-vi.mock("~/scient/voice/ScientVoiceCommentControl", () => ({
-  ScientVoiceCommentControl: ({
-    onBusyChange,
-    onTranscript,
-  }: {
-    onBusyChange?: (busy: boolean) => void;
-    onTranscript: (text: string) => void;
-  }) => {
-    return (
+// The editor's dictation comes from T3's text-field speech hook; this stand-in plays a recording
+// that lands while the user presses Enter.
+vi.mock("~/speech/useTextFieldSpeech", async () => {
+  const { useState } = await import("react");
+  type Input = { text: string; onTextChange: (text: string) => void };
+  type Speech = ReturnType<typeof useTextFieldSpeech>;
+  const TRANSCRIPT = "Dictated context";
+  function useTextFieldSpeech(input: Input) {
+    const [pending, setPending] = useState(false);
+    const [queued] = useState<Array<(text: string) => void>>(() => []);
+    return {
+      ownerKey: "citation",
+      state: { phase: pending ? "transcribing" : "idle", error: null, errorAction: null },
+      setup: { open: false },
+      blocksSubmission: pending,
+      freezesEditor: false,
+      preparing: false,
+      draftHadText: false,
+      cancel: () => setPending(false),
+      submitAfterDictation: (settle: (text: string) => void) => {
+        if (pending) queued.push(settle);
+        else settle(input.text);
+      },
+      dictate: () => input.onTextChange(TRANSCRIPT),
+      begin: () => setPending(true),
+      finish: () => {
+        input.onTextChange(TRANSCRIPT);
+        setPending(false);
+        for (const settle of queued.splice(0)) settle(TRANSCRIPT);
+      },
+    };
+  }
+  return {
+    useTextFieldSpeech,
+    TextFieldDictationCover: ({ children }: { children: ReactNode }) => children,
+    TextFieldSpeechControls: ({ speech }: { speech: Speech }) => (
       <>
-        <button
-          type="button"
-          aria-label="Dictate citation comment"
-          onClick={() => onTranscript("Dictated context")}
-        />
-        <button type="button" onClick={() => onBusyChange?.(true)}>
+        <button type="button" aria-label="Dictate citation comment" onClick={speech.dictate} />
+        <button type="button" onClick={speech.begin}>
           Begin voice processing
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            onTranscript("Dictated context");
-            onBusyChange?.(false);
-          }}
-        >
+        <button type="button" onClick={speech.finish}>
           Finish voice processing
         </button>
       </>
-    );
-  },
-}));
+    ),
+  };
+});
 
 import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
 
@@ -101,7 +119,7 @@ describe("assistant citation comment actions", () => {
     { shortcut: "Command+Enter", options: { metaKey: true }, expected: onSubmitAndSend },
     { shortcut: "Ctrl+Enter", options: { ctrlKey: true }, expected: onSubmitAndSend },
   ])(
-    "blocks $shortcut while voice processing is pending, then submits the transcript",
+    "$shortcut while voice processing is pending submits the transcript once it lands",
     async ({ options, expected }) => {
       await using screen = await renderEditor(true);
       await click(screen, "Begin voice processing");
@@ -115,10 +133,7 @@ describe("assistant citation comment actions", () => {
       expect(screen.container.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(
         "Dictated context",
       );
-
-      await pressEnter(screen, options);
-
-      expect(expected).toHaveBeenCalledWith("Dictated context");
+      expect(expected).toHaveBeenCalledExactlyOnceWith("Dictated context");
     },
   );
 });

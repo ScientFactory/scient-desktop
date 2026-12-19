@@ -39,7 +39,11 @@ export function VoiceInputErrorPill(props: {
   const m = useMessages();
   const navigate = useNavigate();
   const message = props.error ?? gt`Voice input failed`;
-  const openSettings = props.errorAction === "settings";
+  // SCIENT-FORK:START — a recording kept for a ChatGPT sign-in offers Retry and a way to sign in.
+  const signInFirst =
+    props.errorCode === "transcription-failed" && props.errorAction === "settings";
+  const openSettings = props.errorAction === "settings" && !signInFirst;
+  // SCIENT-FORK:END
   const compact = props.size === "compact";
   const errorLabel = props.errorCode ? VOICE_ERROR_LABELS[props.errorCode] : undefined;
   const action = openSettings
@@ -97,7 +101,9 @@ export function VoiceInputErrorPill(props: {
           onClick={() => {
             if (openSettings) {
               props.onDismiss();
+              // SCIENT-FORK:START — Scient's voice settings page is Transcription.
               void navigate({ to: "/settings/transcription" });
+              // SCIENT-FORK:END
             } else {
               props.onRetry();
             }
@@ -109,6 +115,21 @@ export function VoiceInputErrorPill(props: {
       ) : (
         <span aria-hidden className="w-1.5 shrink-0" />
       )}
+      {/* SCIENT-FORK:START — signing in leaves the kept recording waiting for Retry. */}
+      {signInFirst ? (
+        <Button
+          type="button"
+          size={compact ? "xs-pill" : "sm-pill"}
+          variant="ghost"
+          aria-label={gt`Sign in to ChatGPT`}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => void navigate({ to: "/settings/providers" })}
+          className="shrink-0"
+        >
+          {gt`Sign in`}
+        </Button>
+      ) : null}
+      {/* SCIENT-FORK:END */}
     </VoiceInputPill>
   );
 }

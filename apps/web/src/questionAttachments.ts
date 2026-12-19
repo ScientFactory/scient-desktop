@@ -38,6 +38,9 @@ import {
   carryDisplacedCustomAnswerIntoPrompt,
   threadContextsReferencedByAnswer,
 } from "./pendingUserInput";
+// SCIENT-FORK:START
+import { redirectDictationRecoveries } from "./scient/voice/dictationRecovery";
+// SCIENT-FORK:END
 import { hasActiveVoiceInputMatching } from "./speech/voiceInputSession";
 
 /** Edited question answers, keyed by `userInputDraftKey`; suggested answers are not stored. */
@@ -74,6 +77,38 @@ function pruneResolvedTrackedPendingRequests(
   }
 }
 
+// SCIENT-FORK:START — text a failed dictation still holds for a sent answer goes to the thread's
+// own draft: the sent answer no longer takes it, and resolution prunes it with the request.
+/** Marks an answer as sent, or as not sent after all when its response failed. */
+export function markPendingUserInputSubmitted(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+  submitted: boolean,
+): void {
+  const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
+  const thread = scopeThreadRef(environmentId, threadId);
+  const forRequest = (ownerKey: string) => {
+    if (!ownerKey.startsWith(prefix)) return false;
+    try {
+      const [id] = JSON.parse(decodeURIComponent(ownerKey.slice(prefix.length))) as unknown[];
+      return id === requestId;
+    } catch {
+      return false;
+    }
+  };
+  redirectDictationRecoveries(
+    forRequest,
+    submitted
+      ? {
+          read: () => useComposerDraftStore.getState().getComposerDraft(thread)?.prompt ?? "",
+          commit: (text) => useComposerDraftStore.getState().setPrompt(thread, text),
+        }
+      : null,
+  );
+}
+
+// SCIENT-FORK:END
 function isPendingUserInputRequestLive(
   environmentId: EnvironmentId,
   threadId: ThreadId,

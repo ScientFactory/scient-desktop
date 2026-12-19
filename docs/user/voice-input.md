@@ -30,9 +30,11 @@ Dictation is the default. It still applies to other editors and models that don�
 ## Choose where audio goes
 
 In the desktop app, open **Settings → Voice & Transcription → Dictate with**.
-**Automatic** uses a local model. You can also choose an installed speech model,
-a signed-in ChatGPT account or a configured cloud engine. ChatGPT and cloud
-engines send audio to their provider. Check the selection before you dictate.
+**Automatic** chooses on the first dictation. It asks between ChatGPT and this
+computer when Scient Agent or Codex is signed in to ChatGPT, and otherwise uses
+this computer. You can also choose an installed speech model, Apple Speech on a
+Mac, a signed-in ChatGPT account or a cloud engine. ChatGPT and cloud engines
+send audio to their provider. Check the selection before you dictate.
 The **Dictation** section also has language and cleanup settings.
 
 To turn off dictation on this device, set **Dictate with** to **Off**.
@@ -104,10 +106,10 @@ while you record; models with built-in long-form support transcribe when you sto
 
 ## Dictate
 
-Press the microphone in the composer, or `mod+shift+d` (`mod` is Command on
+Press the microphone in the composer, or `mod+shift+space` (`mod` is Command on
 macOS and Ctrl elsewhere). Press again, or the check mark, to finish; `Esc`
-discards the recording and leaves your draft unchanged. Recordings last up to
-five minutes. Text is inserted at the cursor or replaces the selection you had
+discards the recording and leaves your draft unchanged. Recordings have no
+length limit. Text is inserted at the cursor or replaces the selection you had
 when recording started, and the editor is read-only while dictation runs.
 Changes that reach the draft meanwhile, such as a cited message, are kept;
 the text then goes after your selection instead of replacing it.
@@ -115,7 +117,9 @@ A file or thread you paste or drop in meanwhile can be removed by focusing its
 chip and pressing Backspace or Delete.
 
 Pressing Send while dictating finishes the recording and sends the draft once
-the transcript has been inserted. Cancelling also cancels that queued send. In
+the transcript has been inserted. Cancelling also cancels that queued send.
+Switching threads keeps the recording going for its own thread; a pill at the
+top of the window names that thread and stops the recording. In
 the other editors, Save, Comment, Reply, Submit review, or Attach works the
 same way, and the shortcut targets the editor that has focus, or the composer
 when none does. In the desktop browser's annotation editor, the microphone and

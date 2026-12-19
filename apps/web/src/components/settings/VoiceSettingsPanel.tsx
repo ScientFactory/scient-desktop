@@ -73,8 +73,14 @@ import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages"
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
+  // SCIENT-FORK:START — the settings catalog marks the model dictation uses.
+  useAudioChoice,
+  // SCIENT-FORK:END
   useCleanupGrant,
 } from "../../speech/voiceConsent";
+// SCIENT-FORK:START — a model managed here ends the settings migration's model step.
+import { markDictationModelChosen } from "../../scient/voice/dictationSettingsMigration";
+// SCIENT-FORK:END
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import {
@@ -93,7 +99,7 @@ import {
   APPLE_SPEECH_LABEL,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
-import { ComposerSpeechRecordingPill } from "../chat/ComposerSpeechButton";
+import { ComposerSpeechControls } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -692,6 +698,10 @@ export function useVoiceModels(prepared: PreparedConnection | null) {
 
   const run = async (label: string, work: () => Promise<unknown>, downloadId?: string) => {
     if (!prepared || !canManage) return;
+    // SCIENT-FORK:START — the person now chooses this computer's model; the settings migration
+    // never selects one over theirs.
+    markDictationModelChosen();
+    // SCIENT-FORK:END
     const current = epoch.current;
     if (downloadId) setRequestedDownload(downloadId);
     else setBusy(true);
@@ -1050,9 +1060,15 @@ export function DictationEngineCatalog({
   const gt = useGT();
   const locale = useLocale();
   const { status, models, run, controlsDisabled, canCancel, requestedDownload } = catalog;
-  const selectedModelId = useClientSettings((settings) =>
-    settings.voiceDictationEngine === "local" ? settings.voiceCatalogModelId : null,
-  );
+  // SCIENT-FORK:START — dictation uses this computer's selected model while it is the destination.
+  const choice = useAudioChoice();
+  const dictatesHere =
+    choice !== null &&
+    choice !== "off" &&
+    choice.destination.kind === "environment" &&
+    choice.destination.environmentId === prepared?.environmentId;
+  const selectedModelId = dictatesHere && status?.supported ? status.modelId : null;
+  // SCIENT-FORK:END
   const [preferred] = useState(preferredSpeechLanguages);
   const [compareLanguage, setCompareLanguage] = useState("");
   if (!prepared || !status) return null;
@@ -1136,12 +1152,14 @@ export function DictationEngineCatalog({
           model.id,
         )
       }
+      // SCIENT-FORK:START — choosing a model dictates with it on this computer.
       onSelect={() =>
-        void updateClientSettings({
-          voiceCatalogModelId: model.id,
-          voiceDictationEngine: "local",
+        void run(gt`Could not select the model`, async () => {
+          await runEnvironmentSpeech(selectEnvironmentSpeechModel(prepared, model.id));
+          chooseAudioDestination({ kind: "environment", environmentId: prepared.environmentId });
         })
       }
+      // SCIENT-FORK:END
       onCancel={() =>
         void run(gt`Could not cancel the download`, () =>
           runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, model.id)),
@@ -1383,8 +1401,6 @@ function TranscriptionTest(props: {
     draftRef.current = draft;
   }, [draft]);
   const speech = useEnvironmentSpeechInput({
-    // SCIENT-FORK: this control draws the microphone level while recording.
-    readsLevel: true,
     environmentId: props.environmentId,
     projectId: props.projectId,
     projectName: props.projectName,
@@ -1403,15 +1419,15 @@ function TranscriptionTest(props: {
         stacked={showTranscript}
         testControls={
           <div className="order-last flex min-w-0 max-w-full basis-full items-center gap-1 @min-[28rem]/model:order-none @min-[28rem]/model:basis-auto">
-            <ComposerSpeechRecordingPill
-              state={speech.state}
-              progress={null}
-              level={speech.level}
-              onStart={() => void speech.start()}
-              onStop={() => void speech.stop()}
-              onCancel={() => speech.cancel()}
-              onSkipPostProcessing={() => speech.skipPostProcessing()}
-            />
+            {speech.state.phase === "idle" ? null : (
+              <ComposerSpeechControls
+                state={speech.state}
+                onStart={() => void speech.start()}
+                onStop={() => void speech.stop()}
+                onCancel={() => speech.cancel()}
+                onSkipPostProcessing={() => speech.skipPostProcessing()}
+              />
+            )}
             {speech.available ? (
               speech.state.phase === "idle" ? (
                 <Button
@@ -1505,9 +1521,7 @@ export function VoiceSettingsPanel() {
   const cleanupEnabled = useCleanupGrant() !== null;
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
-  // SCIENT-FORK: first-run setup is opt-in in Scient; this page tells an unchosen destination
-  // apart from a saved Off.
-  const destination = useVoiceTranscriptionDestination(true);
+  const destination = useVoiceTranscriptionDestination();
   const appleSpeechLocales = useAppleSpeechLocales();
   const appleSpeechLanguages =
     !appleSpeechLocales.includes(settings.speechLanguage) &&

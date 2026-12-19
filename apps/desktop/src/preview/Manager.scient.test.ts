@@ -1,7 +1,9 @@
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeEvents from "node:events";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -10,14 +12,19 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
-import type { DesktopPreviewSignInBlockedEvent as PreviewManagerSignInBlocked } from "@t3tools/contracts";
+import type {
+  DesktopPreviewAnnotationVoiceEvent,
+  DesktopPreviewSignInBlockedEvent as PreviewManagerSignInBlocked,
+} from "@t3tools/contracts";
 import { describe, expect, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import { PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
+import { ANNOTATION_VOICE_EVENT_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 
@@ -100,6 +107,7 @@ const makeHostWebContents = (id: number) => {
     mainFrame: { frameTreeNodeId: id },
     executeJavaScript: vi.fn(async () => true),
     isDestroyed: () => false,
+    send: vi.fn<(channel: string, ...args: unknown[]) => void>(),
     setBackgroundThrottling: vi.fn<(enabled: boolean) => void>(),
     session: {
       setDisplayMediaRequestHandler: vi.fn((next: DisplayMediaHandler) => {
@@ -206,6 +214,65 @@ describe("PreviewManager with several app windows", () => {
         }
       }),
     ),
+  );
+
+  effectIt.effect(
+    "sends an annotation's voice events to the window that shows it, though another window opened since",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const first = makeAppWindow(7);
+          const second = makeAppWindow(8);
+          const ipc = new NodeEvents.EventEmitter();
+          const started = yield* Deferred.make<void>();
+          const guest = Object.assign(makeGuest(41, first.webContents).guest, {
+            ipc,
+            once: vi.fn(),
+            isFocused: () => true,
+            send: (channel: string) => {
+              if (channel === START_PICK_CHANNEL) Deferred.doneUnsafe(started, Effect.void);
+            },
+          });
+          fromId.mockImplementation((id) => (id === 41 ? guest : null));
+          yield* manager.setMainWindow(first.window);
+          yield* manager.createTab("tab_1");
+          yield* manager.registerWebview("tab_1", 41);
+          yield* manager
+            .pickElement("tab_1", { sessionId: "voice_1", shortcuts: [] })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          // Window B opens while window A's annotation is listening.
+          yield* manager.setMainWindow(second.window);
+
+          const stop: DesktopPreviewAnnotationVoiceEvent = {
+            sessionId: "voice_1",
+            text: "",
+            cursor: 0,
+            action: "stop",
+          };
+          ipc.emit(ANNOTATION_VOICE_EVENT_CHANNEL, {}, stop);
+          yield* Effect.yieldNow;
+          expect(first.webContents.send).toHaveBeenCalledWith(
+            PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
+            "tab_1",
+            stop,
+          );
+          expect(second.webContents.send).not.toHaveBeenCalled();
+
+          // Closing window B leaves window A's annotation working.
+          second.close();
+          first.webContents.send.mockClear();
+          const cancel = { ...stop, action: "cancel" as const };
+          ipc.emit(ANNOTATION_VOICE_EVENT_CHANNEL, {}, cancel);
+          yield* Effect.yieldNow;
+          expect(first.webContents.send).toHaveBeenCalledWith(
+            PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
+            "tab_1",
+            cancel,
+          );
+          expect(second.webContents.send).not.toHaveBeenCalled();
+        }),
+      ),
   );
 });
 

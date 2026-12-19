@@ -45,7 +45,6 @@ import { MODEL_TRIGGER_TEXT_MIN_WIDTH_CLASS_NAME } from "../../scient/modelPicke
 const MODEL_TRIGGER_STATES = "data-popup-open:bg-accent data-popup-open:text-foreground";
 
 export function ComposerControlsBar(props: {
-  voiceBusy: boolean;
   modelPickerOverrides: Pick<
     ComponentProps<typeof ComposerModelPicker>,
     | "isProviderSetupAvailable"
@@ -221,14 +220,13 @@ export function ComposerControlsBar(props: {
       environmentId={environmentId}
       workspaceCwd={props.workspaceCwd}
       compact={false}
-      iconOnly={props.voiceBusy}
       // SCIENT-FORK:START — a model name too narrow to read leaves only the provider icon.
       modelNameHidden={props.modelNameHidden}
       // SCIENT-FORK:END
       isComposerOwned
       // The trigger grows away from this edge when its model or effort label changes.
       popupAlign={composerControlsCollapsed ? "start" : "end"}
-      disabled={props.voiceBusy || providerCatalogPending || isSendBusy}
+      disabled={providerCatalogPending || isSendBusy}
       multipleModelsEnabled={multipleModelsEnabled}
       multipleModelSelections={multipleModelSelections}
       onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
@@ -256,9 +254,6 @@ export function ComposerControlsBar(props: {
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
         // SCIENT-FORK:START — the icon-only trigger still measures the minimum above.
         MODEL_TRIGGER_TEXT_MIN_WIDTH_CLASS_NAME,
-        // SCIENT-FORK:END
-        // SCIENT-FORK:START — icon-only while dictation owns the composer.
-        props.voiceBusy && "min-w-0",
         // SCIENT-FORK:END
       )}
       triggerSuffix={effort.suffix}
@@ -313,8 +308,7 @@ export function ComposerControlsBar(props: {
 
       <>
         {restingBlockDefs.map((def, index) => {
-          const hidden =
-            props.voiceBusy || index >= restingBlockDefs.length - restingHiddenBlockCount;
+          const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;
           return (
             <div
               key={def.id}
@@ -337,12 +331,11 @@ export function ComposerControlsBar(props: {
         })}
         <div
           data-resting-controls-overflow
-          aria-hidden={props.voiceBusy || hiddenRestingBlockIds.length === 0 || undefined}
-          inert={props.voiceBusy || hiddenRestingBlockIds.length === 0 || undefined}
+          aria-hidden={hiddenRestingBlockIds.length === 0 || undefined}
+          inert={hiddenRestingBlockIds.length === 0 || undefined}
           className={cn(
             "min-w-0 shrink-0",
-            (props.voiceBusy || hiddenRestingBlockIds.length === 0) &&
-              "pointer-events-none invisible absolute",
+            hiddenRestingBlockIds.length === 0 && "pointer-events-none invisible absolute",
           )}
         >
           <CompactComposerControlsMenu

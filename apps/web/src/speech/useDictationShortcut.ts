@@ -1,3 +1,4 @@
+import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useRef, type RefObject } from "react";
 
@@ -22,7 +23,7 @@ function shouldFinishDictationOnRelease(mode: "auto" | "hold" | "toggle", elapse
 
 type SpeechActions = {
   available: boolean;
-  state: { phase: string };
+  state: VoiceInputState;
   start(): Promise<void>;
   stop(): Promise<void>;
   bindRecording(): { stop(): Promise<void>; cancel(): void };
@@ -37,7 +38,6 @@ export type DictationKeyHandlers = {
 
 type ShortcutInput = {
   keybindings: ResolvedKeybindingsConfig;
-  enabled?: boolean;
   speech: SpeechActions;
   disabled: boolean;
   terminalOpen: boolean;
@@ -64,12 +64,11 @@ function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
     return phase !== "idle" && phase !== "error";
   });
   if (busy) return busy[0] === id;
-  const available = entries.filter(([, read]) => read().speech.available && !read().disabled);
   const focused =
-    available.find(([, read]) => read().ownsFocus?.()) ??
-    available.find(([, read]) => read().targetRef?.current?.contains(view.document.activeElement));
+    entries.find(([, read]) => read().ownsFocus?.()) ??
+    entries.find(([, read]) => read().targetRef?.current?.contains(view.document.activeElement));
   if (focused) return focused[0] === id;
-  return available.find(([, read]) => !read().targetRef && !read().ownsFocus)?.[0] === id;
+  return entries.find(([, read]) => !read().targetRef && !read().ownsFocus)?.[0] === id;
 }
 
 const targetScope = (field: HTMLElement | null | undefined) =>
@@ -185,7 +184,6 @@ export function useDictationShortcut(input: ShortcutInput) {
   const view = useOwnerWindow();
   const id = useRef(Symbol("dictation-target"));
   const subscribeKeys = input.subscribeKeys;
-  const enabled = input.enabled !== false;
   const mode = useClientSettings((settings) => settings.voiceShortcutMode);
   const current = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed actions to the window keyboard listener and shortcut registry
@@ -195,7 +193,6 @@ export function useDictationShortcut(input: ShortcutInput) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the window keyboard listeners and dictation target registry entry
   useEffect(() => {
-    if (!enabled) return;
     const targets = targetsByWindow.get(view) ?? new Map<symbol, () => ShortcutInput>();
     targetsByWindow.set(view, targets);
     targets.set(id.current, () => current.current);
@@ -279,7 +276,7 @@ export function useDictationShortcut(input: ShortcutInput) {
       unsubscribe?.();
       view.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [enabled, mode, subscribeKeys, view]);
+  }, [mode, subscribeKeys, view]);
 
   return shortcutLabelForCommand(input.keybindings, "composer.dictation", {
     context: { terminalFocus: false, terminalOpen: input.terminalOpen },

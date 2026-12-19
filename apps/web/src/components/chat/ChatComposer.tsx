@@ -4,7 +4,6 @@ import type {
   ServerProviderSkill,
 } from "@t3tools/contracts";
 import { useSideChatCitationInbox } from "../../scient/chat/sideChatCitation";
-import { ScientVoiceComposerControl } from "../../scient/voice/ScientVoiceComposerControl.tsx";
 // SCIENT-FORK: voice calls with a thread's Scient Agent.
 import {
   ScientLiveVoiceButton,
@@ -49,9 +48,8 @@ import { createComposerModelPickerFork } from "./composerModelPickerFork";
 
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { RawAudioControl } from "../../scient/voice/RawAudioControl";
-import { useRawAudioChoice } from "../../speech/voiceConsent";
 import { recordingFile } from "../files/voiceWaveform";
+import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
@@ -77,8 +75,11 @@ import {
   readPastedPlainText,
 } from "../composerInlineTokenPaste";
 import {
+  createPendingUserInputVoicePersistentDraft,
+  hasActiveVoiceInputForQuestionRequest,
   questionAttachmentDraftId,
   trackOpenQuestionAttachmentDraft,
+  trackPendingUserInputRequest,
   useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
 import type {
@@ -157,13 +158,14 @@ import {
   useState,
 } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   clampCollapsedComposerCursor,
   type ComposerTrigger,
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
   composerRequiresModifier,
+  composerSubmissionIntentForKey,
   composerStateAtPromptEnd,
   detectComposerTrigger,
   expandCollapsedComposerCursor,
@@ -202,6 +204,7 @@ import {
   useComposerDraftStore,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
+import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -247,6 +250,25 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
+import { useDictationShortcut } from "../../speech/useDictationShortcut";
+import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
+// SCIENT-FORK:START — citation comments keep their own voice draft (AssistantCitationCommentEditor).
+import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
+// SCIENT-FORK:END
+import {
+  ComposerDictationLevelPill,
+  ComposerSpeechControls,
+  ComposerSpeechNotice,
+} from "./ComposerSpeechButton";
+// SCIENT-FORK:START — a transcript that lands in a draft on another screen says where it went.
+import {
+  queuedVoiceSendStillLive,
+  showStoredVoiceTranscriptNotice,
+} from "../../scient/voice/voiceDraftDelivery.ts";
+// SCIENT-FORK:END
+// SCIENT-FORK:START — Esc dismisses a failed dictation, keeping what it heard in the draft.
+import { dismissDictationErrorOnEscape } from "../../scient/voice/dictationEscape.ts";
+// SCIENT-FORK:END
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -448,6 +470,7 @@ import {
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 import {
   cancelHeldComposerSend,
+  composerAttachmentCancelGeneration,
   countPreparingComposerImages,
   invalidatePendingSubmit,
   useComposerSendHeld,
@@ -616,6 +639,8 @@ export interface ChatComposerProps {
   isPreparingWorktree: boolean;
   canSteer: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
+  /** The Scroll to end button is showing just above the composer, where the level pill floats. */
+  scrollToEndShown?: boolean;
   resumeCompactionTokens: number | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
@@ -824,6 +849,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadModelSelection,
     reportedModelSelection,
     activeProjectId,
+    projectName,
     compactThreadUnavailable,
     compactDisabled,
     resolvedTheme,
@@ -950,6 +976,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingProgress?.activeQuestion?.allowCustomAnswer !== false &&
     !activePendingIsResponding;
   const questionRequest = pendingUserInputs[0];
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the open question request so off-screen voice commits ignore requests resolved afterward
+  useLayoutEffect(() => {
+    if (!activeThreadId || !questionRequest) return;
+    trackPendingUserInputRequest(environmentId, activeThreadId, questionRequest.requestId);
+  }, [activeThreadId, environmentId, questionRequest]);
   // Publish eligibility before async captures can observe a question the UI has already closed.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the open question's attachment draft in the module tracker before async captures read it
   useLayoutEffect(() => {
@@ -1621,12 +1652,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
-  const [voiceBusy, setVoiceBusy] = useState(false);
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
   const isComposerCollapsedMobile =
     isMobileViewport &&
-    !voiceBusy &&
     keys.length === 0 &&
     !forceExpandedOnMobile &&
     !isComposerFocused &&
@@ -1648,13 +1677,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const mobileComposerExpandFrameRef = useRef<number | null>(null);
   const mobileComposerExpandReleaseFrameRef = useRef<number | null>(null);
   const mobileComposerExpandInFlightRef = useRef(false);
-  // SCIENT-FORK:START — dictation owns the composer while it records or transcribes.
-  const voiceBusyRef = useRef(false);
-  const onVoiceBusyChange = useStableCallback((busy: boolean) => {
-    voiceBusyRef.current = busy;
-    setVoiceBusy(busy);
-  });
-  // SCIENT-FORK:END
   const pendingThreadImportsRef = useRef<Map<string, number>>(new Map());
   const isRevertingCheckpointRef = useRef(isRevertingCheckpoint);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed checkpoint revert flag to a ref read by async handlers
@@ -1798,8 +1820,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const isComposerApprovalState = activePendingApproval !== null;
-  const composerSuggestionsVisible = composerMenuOpen;
-  const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
+  // SCIENT-FORK:START — the follow-up behaviour is resolved earlier, from the shown approvals.
+  // SCIENT-FORK:END
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
@@ -1851,18 +1873,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelNameHidden: expandedControlsModelNameHidden,
     // SCIENT-FORK:END
   } = useRestingComposerControlsLayout(null, true);
-  const pendingPrimaryAction = activePendingProgress
-    ? {
-        questionIndex: activePendingProgress.questionIndex,
-        isLastQuestion: activePendingProgress.isLastQuestion,
-        canAdvance:
-          activePendingProgress.canAdvance &&
-          !attachmentBlockReason &&
-          !(questionPreparations[attachmentTargetKey] ?? 0),
-        isResponding: activePendingIsResponding,
-        isComplete: Boolean(activePendingResolvedAnswers),
-      }
-    : null;
   // SCIENT-FORK:START — agent-working placeholder advertising queue/steer keys.
   const composerWorkingPlaceholder = resolveComposerWorkingPlaceholder(
     {
@@ -2612,18 +2622,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
-  // SCIENT-FORK:START — the existing dictation control owns all other drafts.
-  const [rawAudioEnabled] = useRawAudioChoice();
-  const acceptsAudio =
-    rawAudioEnabled === true &&
-    !activePendingProgress &&
-    !draftRoutesToRoom &&
-    fileStagingLimit !== null &&
-    multipleModelSelections === null &&
-    selectedProviderStatus?.models.some(
-      (model) => model.slug === selectedModel && model.supportsAudioInput === true,
-    );
-  // SCIENT-FORK:END
   const dictationDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
@@ -2631,6 +2629,155 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerApprovalState ||
     activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const openDraftRoute = () =>
+    void (routeKind === "draft" && typeof composerDraftTarget === "string"
+      ? navigate({
+          to: "/draft/$draftId",
+          params: buildDraftThreadRouteParams(composerDraftTarget),
+        })
+      : navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(routeThreadRef),
+        }));
+  const activeQuestionForSpeech = activePendingProgress?.activeQuestion ?? null;
+  const questionVoicePersistentDraft =
+    questionAttachmentTarget &&
+    activeThreadId &&
+    questionRequest &&
+    activePendingProgress &&
+    activeQuestionForSpeech
+      ? createPendingUserInputVoicePersistentDraft({
+          environmentId,
+          threadId: activeThreadId,
+          requestId: questionRequest.requestId,
+          question: activeQuestionForSpeech,
+          questionIndex: activePendingProgress.questionIndex,
+          onOpen: () =>
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(routeThreadRef),
+            }),
+        })
+      : undefined;
+  const acceptsAudio =
+    !activePendingProgress &&
+    // SCIENT-FORK:START — a post to the room has no agent to hear a recording.
+    !draftRoutesToRoom &&
+    // SCIENT-FORK:END
+    fileStagingLimit !== null &&
+    multipleModelSelections === null &&
+    selectedProviderStatus !== null &&
+    selectedProviderStatus.models.some(
+      (model) => model.slug === selectedModel && model.supportsAudioInput === true,
+    );
+  // SCIENT-FORK:START — a Send queued behind dictation reports its own outcome, and goes only to
+  // the environment it was pressed for.
+  const voiceSendQueuedForRef = useRef<string | null>(null);
+  const voiceDraftTitle = activeThread?.title ?? null;
+  const voiceEnvironmentIdRef = useRef(environmentId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed environment to the asynchronous dictation completion
+  useLayoutEffect(() => {
+    voiceEnvironmentIdRef.current = environmentId;
+  });
+  // SCIENT-FORK:END
+  const speechInput = useEnvironmentSpeechInput({
+    acceptsAudio,
+    attachAudio: async (wav) => {
+      const { staged } = await stageComposerAttachments([recordingFile(wav)]);
+      if (!staged) throw new Error(gt`Could not finish voice recording.`);
+    },
+    environmentId,
+    projectId: activeProjectId,
+    projectName,
+    // SCIENT-FORK:START — ChatGPT dictation follows the sign-in this composer uses.
+    activeProviderInstanceId: selectedModelSelection.instanceId,
+    // SCIENT-FORK:END
+    ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+    disabled: dictationDisabled,
+    label: activeThread?.title ?? null,
+    presented: !hiddenThread,
+    allowDraftEdits: true,
+    readsActivity: false,
+    offerSetup: false,
+    inlineSetup: true,
+    persistentDraft: questionAttachmentTarget
+      ? questionVoicePersistentDraft
+      : {
+          readStoredText: () => readComposerDraftPrompt(composerDraftTarget),
+          commitStoredText: (text) => {
+            const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+            if (live !== null) setComposerDraftPrompt(live, text);
+            // SCIENT-FORK:START
+            if (live !== null && voiceSendQueuedForRef.current !== composerDraftTargetKey) {
+              showStoredVoiceTranscriptNotice("added", {
+                title: voiceDraftTitle,
+                open: openDraftRoute,
+              });
+            }
+            // SCIENT-FORK:END
+          },
+          // The route, not the draft target: a queued-message edit has a draft id but no route.
+          open: openDraftRoute,
+        },
+    waitForSubmission: (signal) => pendingDraftWork.wait(attachmentTargetKey, signal),
+    waitForDraft: (signal) => composerEditorRef.current?.waitForComposition(signal),
+    readDraft: () => {
+      const snapshot = readComposerSnapshot();
+      return {
+        text: snapshot.value,
+        selection: composerEditorRef.current?.readSelectionRange() ?? {
+          start: snapshot.expandedCursor,
+          end: snapshot.expandedCursor,
+        },
+      };
+    },
+    commitDraft: (text, selection) => {
+      const snapshot = readComposerSnapshot();
+      // SCIENT-FORK:START — a transcript lands seconds after recording stops. It takes the caret
+      // only if the person has not moved on to type somewhere else, such as a browser page.
+      // A thread pop-out's composer has its own window, focus and selection.
+      const ownerDocument = composerFormRef.current?.ownerDocument ?? document;
+      const active = ownerDocument.activeElement;
+      const focusEditorAfterReplace =
+        (active !== null && composerFormRef.current?.contains(active) === true) ||
+        shouldRefocusComposerOnWindowFocus(active, ownerDocument.getSelection());
+      // SCIENT-FORK:END
+      applyPromptReplacement(0, snapshot.value.length, text, {
+        expectedText: snapshot.value,
+        selectionAfterReplace: selection,
+        // SCIENT-FORK:START — see above.
+        focusEditorAfterReplace,
+        // SCIENT-FORK:END
+      });
+    },
+  });
+  const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
+  // Another question in the same card may still be recording or transcribing while on the last question.
+  const otherQuestionVoiceActive =
+    speechInput.busyElsewhere &&
+    activeThreadId !== null &&
+    activePendingUserInput !== null &&
+    hasActiveVoiceInputForQuestionRequest(
+      environmentId,
+      activeThreadId,
+      activePendingUserInput.requestId,
+      activePendingUserInput.questions,
+    );
+  const pendingPrimaryAction = activePendingProgress
+    ? {
+        questionIndex: activePendingProgress.questionIndex,
+        isLastQuestion: activePendingProgress.isLastQuestion,
+        canAdvance:
+          activePendingProgress.canAdvance &&
+          !attachmentBlockReason &&
+          !(questionPreparations[attachmentTargetKey] ?? 0) &&
+          !(activePendingProgress.isLastQuestion && otherQuestionVoiceActive),
+        isResponding: activePendingIsResponding,
+        isComplete: Boolean(activePendingResolvedAnswers),
+      }
+    : null;
+  // SCIENT-FORK:START — citation comments keep their own voice draft (AssistantCitationCommentEditor).
+  // SCIENT-FORK:END
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
@@ -2651,12 +2798,90 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   // SCIENT-FORK:START — Send blocked by the provider list names that, not a disconnect. Room
   // posts and drafts with setup to offer keep Send usable (`providerBlocksSendControl`).
-  const primaryActionSendDisabledReason = activePendingProgress
-    ? attachmentBlockReason
-    : (sendDisabledReason ?? (providerBlocksSendControl ? noProviderSendReason : null));
+  const primaryActionSendDisabledReason =
+    (activePendingProgress
+      ? attachmentBlockReason
+      : (sendDisabledReason ?? (providerBlocksSendControl ? noProviderSendReason : null))) ??
+    (speechInput.preparing ? gt`Preparing voice input` : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null || (!activePendingProgress && projectSelectionRequired);
   // SCIENT-FORK:END
+  const composerSuggestionsVisible =
+    composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
+  const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
+  const dictationShortcutLabel = useDictationShortcut({
+    keybindings,
+    speech: speechInput,
+    menuOpen: composerSuggestionsVisible,
+    disabled: dictationDisabled,
+    terminalOpen,
+    modelPickerOpen: isComposerModelPickerOpen,
+    ...(backgroundThread ? { targetRef: composerFormRef } : {}),
+  });
+  const dictationLevelFloats =
+    speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing";
+  // The stack holds this form and the cards a parent renders above it, so the meter clears them all.
+  const [dictationPillHost, setDictationPillHost] = useState<HTMLElement | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds the composer stack a parent renders, in the DOM
+  useLayoutEffect(() => {
+    setDictationPillHost(
+      dictationLevelFloats
+        ? (composerFormRef.current?.closest<HTMLElement>('[data-chat-composer-stack="true"]') ??
+            null)
+        : null,
+    );
+  }, [dictationLevelFloats]);
+  const dictationPill = dictationLevelFloats ? (
+    <div
+      data-chat-composer-dictation-pill="true"
+      className={cn(
+        "pointer-events-none absolute inset-x-0 bottom-full z-20 flex justify-center",
+        // Both sit centered above the composer, so the pill moves above the button.
+        props.scrollToEndShown && !composerSuggestionsVisible ? "mb-12" : "mb-2",
+      )}
+    >
+      <ComposerDictationLevelPill
+        ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
+        live={speechInput.state.phase === "recording"}
+      />
+    </div>
+  ) : null;
+  const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
+  // Another draft's recording dims this mic in place, so the footer keeps its width.
+  const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
+  const speechControls =
+    showMic || speechInput.state.phase === "error" ? (
+      <>
+        <ComposerSpeechNotice
+          state={speechInput.state}
+          download={speechDownload}
+          disabled={
+            dictationDisabled ||
+            (!speechInput.available && speechInput.state.errorAction !== "settings")
+          }
+          onStart={() => void speechInput.start()}
+          onCancel={() => speechInput.cancel()}
+          onCancelDownload={() => void speechInput.setup.cancelDownload()}
+          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+        />
+        {showMic ? (
+          <ComposerSpeechControls
+            floatingStatus
+            download={speechDownload}
+            state={speechInput.state}
+            shortcutLabel={dictationShortcutLabel}
+            rawAudio={speechInput.rawAudio}
+            disabled={dictationDisabled || speechInput.busyElsewhere}
+            onStart={() => void speechInput.start()}
+            onPrewarm={speechInput.prewarm}
+            onStop={() => void speechInput.stop()}
+            onCancel={() => speechInput.cancel()}
+            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+          />
+        ) : null}
+      </>
+    ) : null;
+
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
     trigger: ComposerTrigger | null;
@@ -2720,7 +2945,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   );
   const onSelectComposerItem = (item: ComposerCommandItem) => {
-    if (composerSelectLockRef.current) return;
+    if (speechInput.freezesEditor || composerSelectLockRef.current) return;
     composerSelectLockRef.current = true;
     window.requestAnimationFrame(() => {
       composerSelectLockRef.current = false;
@@ -3026,7 +3251,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
       // SCIENT-FORK:START — a held send keeps its steer and destination flags.
-      options?: { steer?: boolean; targetAgent?: boolean },
+      options?: { steer?: boolean; targetAgent?: boolean; readonly afterDictation?: boolean },
       // SCIENT-FORK:END
     ) => void
   >(() => {});
@@ -3038,11 +3263,54 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     options?: {
       steer?: boolean;
       targetAgent?: boolean;
+      readonly afterDictation?: boolean;
       readonly fromShortcut?: boolean;
       readonly ctrlEnter?: boolean;
     },
     // SCIENT-FORK:END
   ) => {
+    if (voiceInputActive && !options?.afterDictation) {
+      event?.preventDefault();
+      const queuedOwnerKey = attachmentTargetKey;
+      const cancelGeneration = composerAttachmentCancelGeneration(queuedOwnerKey);
+      // SCIENT-FORK:START — Scient sends only from a live composer; one that left keeps the
+      // transcript in its draft and says the message was not sent.
+      const queuedDraftKey = composerDraftTargetKey;
+      const queuedDraftTitle = voiceDraftTitle;
+      const queuedEnvironmentId = environmentId;
+      voiceSendQueuedForRef.current = queuedDraftKey;
+      submitAfterDictation(() => {
+        if (voiceSendQueuedForRef.current === queuedDraftKey) voiceSendQueuedForRef.current = null;
+        // SCIENT-FORK:END
+        if (composerAttachmentCancelGeneration(queuedOwnerKey) !== cancelGeneration) return;
+        // SCIENT-FORK:START — a new-thread draft keeps its key when its machine changes.
+        const stillLive = queuedVoiceSendStillLive(
+          { ownerKey: queuedOwnerKey, environmentId: queuedEnvironmentId },
+          {
+            mounted: composerMountedRef.current,
+            ownerKey: attachmentTargetKeyRef.current,
+            environmentId: voiceEnvironmentIdRef.current,
+          },
+        );
+        // SCIENT-FORK:END
+        if (stillLive) {
+          // SCIENT-FORK:START — the queued Send keeps its own options, such as steering.
+          submitComposerRef.current(dispatchMode, submissionIntent, {
+            ...options,
+            afterDictation: true,
+          });
+          // SCIENT-FORK:END
+          return;
+        }
+        // SCIENT-FORK:START
+        showStoredVoiceTranscriptNotice("not-sent", {
+          title: queuedDraftTitle,
+          open: openDraftRoute,
+        });
+        // SCIENT-FORK:END
+      });
+      return false;
+    }
     // SCIENT-FORK:START — resolve dispatch mode, steer, and room routing once for every trigger;
     // model setup itself runs at the shared agent-dispatch boundary in useComposerSend.
     const effectiveDispatchMode =
@@ -3115,10 +3383,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           : submissionTarget === "pending-user-input"
             ? (attachmentBlockReason ?? environmentUnavailableReason)
             : (agentSendDisabledReason ?? (noProviderAvailable ? noProviderSendReason : null));
-    if (submissionBlockedReason !== null) {
+    // Another question's dictation still landing blocks quietly, as in T3.
+    if (
+      (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
+      submissionBlockedReason !== null
+    ) {
       event?.preventDefault();
       // Only an answer Enter would submit or advance; an unanswered question stays quiet.
       if (
+        submissionBlockedReason !== null &&
         composerEnterWouldSubmit({
           hasMessageToSend,
           pendingProgress: activePendingProgress ?? null,
@@ -3230,11 +3503,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const submitComposerStable = useStableCallback(submitComposer);
 
-  // SCIENT-FORK:START committed voice dictation outlives the composer.
-  // A transcript lands seconds after recording stops. It takes the caret only if the person has
+  // SCIENT-FORK:START committed live-voice transcripts outlive the composer.
+  // A transcript lands seconds after a call ends. It takes the caret only if the person has
   // not moved on to type somewhere else, such as a browser page or a document.
   const insertVoiceTranscript = (text: string) => {
-    voiceBusyRef.current = false;
     // A thread pop-out's composer has its own window, focus and selection.
     const ownerDocument = composerFormRef.current?.ownerDocument ?? document;
     const active = ownerDocument.activeElement;
@@ -3263,16 +3535,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (composerMountedRef.current) submitComposer();
     },
   });
-  const voiceAnswerFieldKey =
-    pendingUserInputs[0] && activePendingProgress?.activeQuestion
-      ? `${pendingUserInputs[0].requestId}:${activePendingProgress.activeQuestion.id}`
-      : null;
   // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed submission handler to the asynchronous dictation completion
   useLayoutEffect(() => {
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+  useDictationSubmissionShortcut({
+    enabled: voiceInputActive && !speechInput.preparing,
+    onKeyDown: (event) => {
+      const intent = composerSubmissionIntentForKey({
+        event,
+        keybindings,
+        context: getShortcutContext(event.target),
+        isSoftwareKeyboardOpen,
+        hasSoftwareKeyboard,
+        isDraftThread: routeKind === "draft",
+        isRunning: phase === "running" || phase === "connecting",
+        sendShortcut: settings.sendShortcut,
+        prompt: promptRef.current,
+      });
+      if (!intent) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      submitComposer(
+        undefined,
+        resolveComposerDispatchMode({
+          running: phase === "running" || phase === "connecting",
+          alternateModifier: intent === "alternate",
+          canSteer,
+          activeTurnDefault: followUpBehavior,
+        }),
+        intent,
+      );
+    },
+  });
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     const running = phase === "running" || phase === "connecting";
@@ -3387,6 +3684,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     phase !== "running" &&
     !isSendBusy &&
     !freshSessionArmed &&
+    !voiceInputActive &&
     composerContextRecords.size === 0 &&
     !isComposerApprovalState &&
     !activePendingProgress &&
@@ -3515,7 +3813,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const showInlineRestingControls = isComposerCollapsedMobile;
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
-  const composerMenusClosed = composerControlsHidden || hiddenThread;
+  const composerMenusClosed = composerControlsHidden || hiddenThread || speechInput.freezesEditor;
   if (composerMenusClosed && isComposerModelPickerOpen) {
     setIsComposerModelPickerOpen(false);
   }
@@ -3591,7 +3889,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControls = scientProviderOnboardingPicker ?? (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
-        voiceBusy={voiceBusy}
         modelPickerOverrides={scientModelPickerProps}
         supportedRuntimeModes={selectedProviderStatus?.supportedRuntimeModes}
         environmentId={environmentId}
@@ -3699,7 +3996,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </button>
           ),
           dismissLabel: gt`Cancel reply`,
-          onDismiss: () => setComposerDraftReplyTo(composerDraftTarget, null),
+          ...(!speechInput.freezesEditor && {
+            onDismiss: () => setComposerDraftReplyTo(composerDraftTarget, null),
+          }),
         },
       ]
     : [];
@@ -3741,13 +4040,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )
     : bannerItems;
 
-  const canInsertComposerText =
+  const acceptsComposerText =
     !activePendingIsResponding &&
     !isChoiceOnlyPendingQuestion &&
     (pendingUserInputs.length === 0 || Boolean(activePendingProgress?.activeQuestion)) &&
-    !projectSelectionRequired &&
-    // SCIENT-FORK: dictation owns the composer while it records or transcribes.
-    !voiceBusy;
+    !projectSelectionRequired;
+  const canInsertComposerText = acceptsComposerText && !speechInput.freezesEditor;
 
   const readLiveComposerSelection = (): { start: number; end: number } => {
     const prompt = promptRef.current;
@@ -3786,7 +4084,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ): boolean => {
     if (
       text.length === 0 ||
-      !canInsertComposerText ||
+      !acceptsComposerText ||
+      (speechInput.freezesEditor && options?.reservedDraftKey !== attachmentTargetKey) ||
       (options?.citationCommentAnchor && !composerEditorRef.current)
     ) {
       return false;
@@ -4043,6 +4342,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
 
   const addComposerAttachmentsAndFocus = (files: File[]) => {
+    if (speechInput.freezesEditor) return;
     const draftKey = attachmentTargetKeyRef.current;
     // Inserting a chip refocuses the editor after the draft renders. Intake can finish after a
     // switch to another chat; leave that chat's focus alone.
@@ -4106,7 +4406,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         phase !== "connecting" &&
         pendingApprovals.length === 0 &&
         pendingUserInputs.length === 0 &&
-        !voiceBusy &&
+        !voiceInputActive &&
         countPreparingComposerImages(attachmentTargetKey) === 0 &&
         !pendingDraftWork.has(attachmentTargetKey) &&
         readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
@@ -4180,7 +4480,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       target: FolderDropTarget,
       draftKey: string,
     ) => {
-      if (attachmentTargetKeyRef.current !== draftKey) return;
+      if (speechInput.freezesEditor || attachmentTargetKeyRef.current !== draftKey) return;
       // Hold send until every conversion lands, or the folder misses the message.
       void pendingDraftWork.stageAttachment(draftKey, () =>
         insertComposerFolders(folders, target, draftKey).catch(() => false),
@@ -4189,6 +4489,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
 
   const addComposerFolders = (folders: File[]) => {
+    if (speechInput.freezesEditor) return;
     const target = resolveFolderTarget();
     if (target === "remote") {
       toastManager.add({
@@ -4451,6 +4752,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
   ) => {
+    if (speechInput.freezesEditor) {
+      event.preventDefault();
+      return;
+    }
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
     const routed = routeComposerPaste(event.clipboardData, bypassAutoAttachment, readClipboard);
     if (routed.handled) {
@@ -4575,6 +4880,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
 
   useThreadContextDrop(composerFormRef, environmentId, attachmentTargetKey, (refs, isActive) => {
+    if (speechInput.freezesEditor) return;
     const records = refs.flatMap((ref) => {
       // The agent reads a linked machine's thread itself, like the `@` picker's; any other
       // machine's comes in as its transcript.
@@ -4739,11 +5045,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerEditorRef.current?.focusAt(cursor);
       },
       addDroppedFiles: addComposerAttachmentsAndFocus,
-      // SCIENT-FORK: Scient's dictation never locks the draft's attachments.
-      acceptsNewAttachments: true,
+      acceptsNewAttachments: !speechInput.freezesEditor,
       attachFilesToThread: (threadRef, files, options) => {
         if (!composerBelongsToThread(threadRef)) return null;
         const draftKey = attachmentTargetKeyRef.current;
+        // A preview read already claimed this draft before dictation locked new edits.
+        if (speechInput.freezesEditor && options?.reservedDraftKey !== draftKey) return null;
         return stageComposerAttachments(files, options).then(({ inserted, staged }) => {
           // Intake can finish after a switch to another chat; leave that chat's caret alone.
           const sameDraft =
@@ -4764,7 +5071,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           : { maxBytes: fileStagingLimit };
       },
       attachLocalFilePathToThread: (threadRef, path) => {
-        if (!composerBelongsToThread(threadRef)) return null;
+        if (speechInput.freezesEditor || !composerBelongsToThread(threadRef)) return null;
         // The caller can upload instead, so the backend must be known to share this disk.
         if (resolveFolderTarget(false) === "remote") return Promise.resolve(false);
         const draftKey = attachmentTargetKeyRef.current;
@@ -4818,7 +5125,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       citeText: citeTextStable,
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
-        if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
+        if (speechInput.freezesEditor || pendingUserInputs.length > 0 || projectSelectionRequired)
+          return false;
         setComposerDraftReplyTo(composerDraftTarget, response);
         focusComposer();
         return true;
@@ -4888,8 +5196,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       compactContext: compactThreadContextStable,
       isModelPickerOpen: () => isComposerModelPickerOpen,
-      // SCIENT-FORK: Scient dictation owns the composer while it records or transcribes.
-      isVoiceInputActive: () => voiceBusyRef.current,
+      isVoiceInputActive: () => voiceInputActive,
       requestStop: () => {
         const stop = (isComposerCollapsedMobile ? collapsedStopRef : footerStopRef).current;
         stop?.requestStop();
@@ -4925,7 +5232,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
       },
       addTerminalContext: (selection: TerminalContextSelection) => {
-        if (!activeThread) return;
+        if (speechInput.freezesEditor || !activeThread) return;
         // Answers are plain text, so a terminal excerpt cannot ride along with one. Writing it
         // to the thread draft instead would hide it until the question closes.
         if (activePendingProgress) {
@@ -4967,9 +5274,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       getSendContext: () => ({
-        // Images still compressing do not block: the send waits for them (holdComposerSend).
-        pendingAttachments:
-          voiceBusyRef.current || pendingDraftWork.has(attachmentTargetKeyRef.current),
+        // SCIENT-FORK:START — images still compressing do not block: the send waits for them
+        // (holdComposerSend).
+        pendingAttachments: pendingDraftWork.has(attachmentTargetKeyRef.current),
+        // SCIENT-FORK:END
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
           .map((approval) => approval.requestId)
@@ -5071,6 +5379,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       isLiteralPendingAnswer,
       pendingUserInputs.length,
       projectSelectionRequired,
+      speechInput.freezesEditor,
+      voiceInputActive,
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,
@@ -5142,12 +5452,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const composerAttachButton = showComposerAttachAction ? (
-    <ComposerAttachButton
-      onOpenPicker={() => composerAttachInputRef.current?.click()}
-      onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
-    />
-  ) : null;
+  const composerAttachButton =
+    showComposerAttachAction && !speechInput.freezesEditor ? (
+      <ComposerAttachButton
+        onOpenPicker={() => composerAttachInputRef.current?.click()}
+        onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+      />
+    ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -5180,6 +5491,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           event.preventDefault();
           cancelHeldSend();
         }
+        // SCIENT-FORK:START — Esc dismisses a failed dictation, keeping what it heard in the draft.
+        dismissDictationErrorOnEscape(event, speechInput, scopedThreadKey(routeThreadRef));
+        // SCIENT-FORK:END
       }}
       onFocusCapture={(event) => {
         const activeElement = event.target;
@@ -5231,6 +5545,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {dictationPill === null || composerSuggestionsVisible ? null : dictationPillHost ? (
+        createPortal(dictationPill, dictationPillHost)
+      ) : (
+        // Zero height, so the composer and its banners keep their place under the floating meter.
+        <div className="relative">{dictationPill}</div>
+      )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
@@ -5278,7 +5598,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onToggleMenu={toggleStashMenuStable}
         />
       </ComposerBanner.Dock>
-      {showComposerAttachAction ? (
+      {showComposerAttachAction && !speechInput.freezesEditor ? (
         <ComposerAttachInput
           ref={composerAttachInputRef}
           onPickFiles={addComposerAttachmentsAndFocus}
@@ -5440,6 +5760,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 open={composerSuggestionsVisible}
                 anchor={composerMenuAnchor}
               >
+                {dictationPill}
                 <ComposerCommandMenu
                   listId={composerSuggestionListId}
                   items={composerMenuItems}
@@ -5453,18 +5774,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 />
               </DeferredComposerCommandMenuLayer>
 
-              {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
-                <ComposerQueuedAttachmentRow
-                  attachments={queuedTiles}
-                  environmentId={environmentId}
-                  onOpen={onFileOpen}
-                  onRemove={onRemoveEditingQueuedAttachment}
-                />
-              )}
-
-              {composerAttachmentMediaRow}
-
-              {composerAttachmentFileList}
+              <div className="contents" inert={speechInput.freezesEditor || undefined}>
+                {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (
+                  <ComposerQueuedAttachmentRow
+                    attachments={queuedTiles}
+                    environmentId={environmentId}
+                    onOpen={onFileOpen}
+                    onRemove={onRemoveEditingQueuedAttachment}
+                  />
+                )}
+                {composerAttachmentMediaRow}
+                {composerAttachmentFileList}
+              </div>
 
               <div
                 className={cn(
@@ -5472,7 +5793,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   composerSendHeld && "opacity-65",
                 )}
               >
-                {previewFile ? (
+                {previewFile && !speechInput.freezesEditor ? (
                   <ComposerFilePreviewDialog
                     file={previewFile}
                     draftPdf={{
@@ -5598,7 +5919,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     disabled={
                       projectSelectionRequired ||
                       isChoiceOnlyPendingQuestion ||
-                      activePendingIsResponding
+                      activePendingIsResponding ||
+                      speechInput.freezesEditor
                     }
                     workspaceUnavailable={isChoiceOnlyPendingQuestion}
                   />
@@ -5645,32 +5967,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
-            {isComposerCollapsedMobile && !voiceBusy ? null : (
+            {isComposerCollapsedMobile &&
+            speechInput.state.phase === "idle" &&
+            // A model download reports in this footer, and its failure opens the setup dialog from it.
+            speechDownload === null &&
+            !speechInput.setup.open ? null : (
               <div
                 data-chat-composer-footer="true"
-                // SCIENT-FORK:START — dictation owns the footer while it records or transcribes.
-                data-scient-voice-busy={voiceBusy || undefined}
-                // SCIENT-FORK:END
                 className={cn(
                   composerFooterRowClassName,
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
                     keys.length === 0 &&
-                    !voiceBusy &&
+                    speechInput.state.phase === "idle" &&
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? (
-                  <div
-                    className="me-2"
-                    // SCIENT-FORK:START — dictation owns the footer while it records or transcribes.
-                    hidden={voiceBusy || undefined}
-                    inert={voiceBusy || undefined}
-                    // SCIENT-FORK:END
-                  >
-                    {composerAttachButton}
-                  </div>
-                ) : null}
+                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"
@@ -5685,7 +5998,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : null}
                 {/* SCIENT-FORK:START — Goal and Plan chips beside the attach button. */}
                 {props.modeChips !== undefined &&
-                !voiceBusy &&
                 !activePendingProgress &&
                 !isComposerApprovalState ? (
                   <ComposerModeChips
@@ -5713,136 +6025,91 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn(
-                      composerFooterPickerGroupClassName,
-                      // SCIENT-FORK:START — the icon-only model picker yields the row to dictation.
-                      voiceBusy && "flex-none",
-                      // SCIENT-FORK:END
-                    )}
+                    // SCIENT-FORK:START
+                    className={composerFooterPickerGroupClassName}
+                    // SCIENT-FORK:END
                   >
                     {composerControls}
                   </div>
-                  {/* SCIENT-FORK:START — local voice dictation sits beside Send; while it
-                      records or transcribes it takes the row and Send steps aside. */}
-                  {acceptsAudio ? (
-                    <RawAudioControl
-                      environmentId={environmentId}
-                      projectId={activeProjectId}
-                      ownerKey={composerDraftTargetKey}
-                      disabled={dictationDisabled}
-                      presented={!hiddenThread}
-                      onBusyChange={onVoiceBusyChange}
-                      shortcut={{
-                        keybindings,
-                        terminalOpen,
-                        menuOpen: composerSuggestionsVisible && !hiddenThread,
-                        modelPickerOpen: isComposerModelPickerOpen,
-                        ...(backgroundThread ? { targetRef: composerFormRef } : {}),
-                      }}
-                      attachAudio={async (wav) => {
-                        const { staged } = await stageComposerAttachments([recordingFile(wav)]);
-                        if (!staged) throw new Error(gt`Could not finish voice recording.`);
-                      }}
-                    />
-                  ) : (
-                    <ScientVoiceComposerControl
-                      activeProviderInstanceId={selectedModelSelection.instanceId}
-                      projectId={activeProjectId}
-                      shortcut={{
-                        keybindings,
-                        terminalOpen,
-                        menuOpen: composerSuggestionsVisible && !hiddenThread,
-                        modelPickerOpen: isComposerModelPickerOpen,
-                        ...(backgroundThread ? { targetRef: composerFormRef } : {}),
-                      }}
-                      className={voiceBusy ? "flex-1" : ""}
-                      environmentId={environmentId}
-                      onBusyChange={onVoiceBusyChange}
-                      // ordinary-draft dictation is committed to its origin.
-                      draftOrigin={voiceDraftAccepted ? voiceDraftOrigin : null}
-                      localFieldKey={voiceAnswerFieldKey}
-                      onTranscript={insertVoiceTranscript}
-                      {...(pendingUserInputs.length === 0
-                        ? {
-                            onRequestSubmit: () => {
-                              if (composerMountedRef.current) submitComposer();
-                            },
-                          }
-                        : {})}
-                      disabled={dictationDisabled}
-                    />
-                  )}
-                  {showLiveVoice && !voiceBusy ? (
+                  {/* SCIENT-FORK:START — voice calls with a thread's Scient Agent. */}
+                  {showLiveVoice ? (
                     <ScientLiveVoiceButton
                       call={liveVoiceCall}
                       unavailableReason={liveVoiceUnavailable}
                       draftOrigin={voiceDraftAccepted ? voiceDraftOrigin : null}
                     />
                   ) : null}
-                  <div
-                    className={voiceBusy ? "hidden" : "contents"}
-                    inert={voiceBusy || undefined}
-                    aria-hidden={voiceBusy || undefined}
-                  >
-                    {/* SCIENT-FORK:END */}
-                    <ComposerFooterPrimaryActions
-                      // Stop state belongs to one thread; the composer stays mounted across threads.
-                      key={`${environmentId}:${activeThreadId ?? "new"}`}
-                      compact={isComposerPrimaryActionsCompact}
-                      canOperateThread={canOperateThread}
-                      pendingAction={pendingPrimaryAction}
-                      isRunning={
-                        (phase === "running" || phase === "connecting") && !draftRunsLocally
-                      }
-                      canInterrupt={canInterrupt}
-                      // SCIENT-FORK:START — visible acknowledgement while cancellation finishes.
-                      isStopping={isStopping}
-                      // SCIENT-FORK:END
-                      runId={activeThread?.runtime?.activeRunId ?? null}
-                      followUpBehavior={followUpBehavior}
-                      canSteer={canSteer}
-                      alternateShortcutLabel={alternateSendShortcutLabel}
-                      voiceInputActive={false}
-                      stopShortcutLabel={stopShortcutLabel}
-                      isSendBusy={isSendBusy}
-                      isSendHeld={composerSendHeld}
-                      sendDisabledReason={primaryActionSendDisabledReason}
-                      isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
-                      isPreparingWorktree={isPreparingWorktree}
-                      hasSendableContent={hasMessageToSend}
-                      canResume={showResumeAction}
-                      preserveComposerFocusOnPointerDown={isMobileViewport}
-                      // SCIENT-FORK:START — the queue affordance appears beside stop on desktop
-                      // too while a turn runs (DF-028).
-                      showSendWhileRunning
-                      sendsToRoom={draftRoutesToRoom}
-                      agentSendDisabledReason={agentSendDisabledReason}
-                      // SCIENT-FORK:END
-                      isEditingQueuedMessage={isEditingQueuedMessage}
-                      onSubmitMessage={handleSubmitMessageStable}
-                      onResume={onResume}
-                      onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
-                      onInterrupt={handleInterruptPrimaryActionStable}
-                      stopRef={footerStopRef}
-                      compactBeforeSendTokens={props.resumeCompactionTokens}
-                      hideCompactToggle={voiceBusy}
-                      keepFullHistory={props.keepFullHistory}
-                      onToggleKeepFullHistory={props.onToggleKeepFullHistory}
-                    >
-                      {/* SCIENT-FORK: in a shared thread, "straight to the agent". A draft's
-                          reserved thread is not loaded before the server lists it: a load that
-                          early answers 404 and leaves the thread unread until a retry. */}
-                      <OwnerRoomAgentToggle
-                        threadRef={
-                          props.activeThreadShell !== null && activeThreadId
-                            ? { environmentId, threadId: activeThreadId }
-                            : null
-                        }
-                      />
-                    </ComposerFooterPrimaryActions>
-                    {/* SCIENT-FORK:START */}
-                  </div>
                   {/* SCIENT-FORK:END */}
+                  <ComposerFooterPrimaryActions
+                    // Stop state belongs to one thread; the composer stays mounted across threads.
+                    key={`${environmentId}:${activeThreadId ?? "new"}`}
+                    compact={isComposerPrimaryActionsCompact}
+                    canOperateThread={canOperateThread}
+                    pendingAction={pendingPrimaryAction}
+                    isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
+                    canInterrupt={canInterrupt}
+                    // SCIENT-FORK:START — visible acknowledgement while cancellation finishes.
+                    isStopping={isStopping}
+                    // SCIENT-FORK:END
+                    runId={activeThread?.runtime?.activeRunId ?? null}
+                    followUpBehavior={followUpBehavior}
+                    canSteer={canSteer}
+                    alternateShortcutLabel={alternateSendShortcutLabel}
+                    stopShortcutLabel={stopShortcutLabel}
+                    voiceInputActive={voiceInputActive}
+                    isSendBusy={isSendBusy}
+                    isSendHeld={composerSendHeld}
+                    sendDisabledReason={primaryActionSendDisabledReason}
+                    isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
+                    isPreparingWorktree={isPreparingWorktree}
+                    hasSendableContent={hasMessageToSend || voiceInputActive}
+                    canResume={showResumeAction}
+                    preserveComposerFocusOnPointerDown={isMobileViewport}
+                    // SCIENT-FORK:START — the queue affordance appears beside stop on desktop
+                    // too while a turn runs (DF-028).
+                    showSendWhileRunning
+                    sendsToRoom={draftRoutesToRoom}
+                    agentSendDisabledReason={agentSendDisabledReason}
+                    // SCIENT-FORK:END
+                    isEditingQueuedMessage={isEditingQueuedMessage}
+                    onSubmitMessage={handleSubmitMessageStable}
+                    onResume={onResume}
+                    onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
+                    onInterrupt={handleInterruptPrimaryActionStable}
+                    stopRef={footerStopRef}
+                    compactBeforeSendTokens={props.resumeCompactionTokens}
+                    hideCompactToggle={false}
+                    keepFullHistory={props.keepFullHistory}
+                    onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+                  >
+                    {speechControls}
+                    <VoiceInputSetup
+                      environmentId={speechInput.transcriptionEnvironmentId}
+                      open={speechInput.setup.open}
+                      step={speechInput.setup.step}
+                      status={speechInput.status}
+                      model={speechInput.setup.model}
+                      language={speechInput.setup.language}
+                      downloading={speechInput.setup.downloading}
+                      error={speechInput.setup.error}
+                      onOpenChange={speechInput.setup.setOpen}
+                      onRetryCatalog={speechInput.setup.retryCatalog}
+                      onDownload={() => void speechInput.setup.download()}
+                      onCancelDownload={() => void speechInput.setup.cancelDownload()}
+                      onStartRecording={() => void speechInput.setup.startRecording()}
+                    />
+                    {/* SCIENT-FORK:START — in a shared thread, "straight to the agent". A
+                        draft's reserved thread is not loaded before the server lists it: a load
+                        that early answers 404 and leaves the thread unread until a retry. */}
+                    <OwnerRoomAgentToggle
+                      threadRef={
+                        props.activeThreadShell !== null && activeThreadId
+                          ? { environmentId, threadId: activeThreadId }
+                          : null
+                      }
+                    />
+                    {/* SCIENT-FORK:END */}
+                  </ComposerFooterPrimaryActions>
                 </div>
               </div>
             )}

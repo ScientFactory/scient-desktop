@@ -26,18 +26,13 @@ import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SettingsRow } from "../../components/settings/settingsLayout";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { chooseAudioDestination, useAudioChoice } from "../../speech/voiceConsent";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { dictationCommand, makeDictationTranscriber } from "./chatGptDictation";
 import { andFinally } from "../../lib/compilerSafe";
 import { accountEditorLink } from "../accounts/accountsLink";
 import { voiceEngineTarget } from "../accounts/keyUses";
-
-const listChoices = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "environment-data:voice:cloud-choices",
-  tag: WS_METHODS.voiceCloudChoices,
-});
+import { cloudDictationChoicesCommand as listChoices } from "./chatGptDictation";
 
 const chooseCloud = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:voice:choose-cloud",
@@ -292,17 +287,6 @@ export function AddCloudEngine({
   );
 }
 
-export function useCloudDictation() {
-  const selection = useClientSettings((settings) => settings.voiceCloudSelection);
-  const run = useAtomCommand(dictationCommand, { reportFailure: false });
-  return selection
-    ? makeDictationTranscriber(run, selection.environmentId, {
-        kind: "cloud",
-        engineId: selection.engineId,
-      })
-    : null;
-}
-
 export function useCloudRecordingChoices(environmentId: EnvironmentId | null) {
   const list = useStableCallback(useAtomCommand(listChoices, { reportFailure: false }));
   const choose = useAtomCommand(chooseCloud, { reportFailure: false });
@@ -354,9 +338,11 @@ export function CloudDictationSettings({
   const choose = useAtomCommand(chooseCloud, { reportFailure: false });
   const configure = useAtomCommand(configureCloud, { reportFailure: false });
   const [tested, setTested] = useState<{ id: string; ok: boolean } | null>(null);
-  const selection = useClientSettings((settings) =>
-    settings.voiceDictationEngine === "cloud" ? settings.voiceCloudSelection : null,
-  );
+  const audioChoice = useAudioChoice();
+  const selection =
+    audioChoice !== null && audioChoice !== "off" && audioChoice.destination.kind === "engine"
+      ? audioChoice.destination
+      : null;
   const [choices, setChoices] = useState<readonly CloudDictationChoice[]>([]);
   const [pending, setPending] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -545,9 +531,10 @@ export function CloudDictationSettings({
                                 entry.id === choice.id ? { ...entry, uploadConsent: true } : entry,
                               ),
                             );
-                            await updateClientSettings({
-                              voiceDictationEngine: "cloud",
-                              voiceCloudSelection: { environmentId, engineId: choice.id },
+                            chooseAudioDestination({
+                              kind: "engine",
+                              environmentId,
+                              engineId: choice.id,
                             });
                           },
                           () => {

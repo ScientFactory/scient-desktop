@@ -85,7 +85,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   // SCIENT-FORK:END
   { key: "mod+d", command: "terminal.split", when: "terminalFocus" },
   { key: "mod+shift+d", command: "terminal.splitVertical", when: "terminalFocus" },
-  // SCIENT-FORK: T3 dictation has no default while it is dormant; mod+shift+d stays Duplicate tab.
+  // SCIENT-FORK:START — dictation starts on mod+shift+space; T3's mod+shift+d stays Duplicate tab.
+  { key: "mod+shift+space", command: "composer.dictation", when: "!terminalFocus" },
+  // SCIENT-FORK:END
   { key: "mod+n", command: "terminal.new", when: "terminalFocus" },
   { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
   { key: "ctrl+alt+[", command: "terminal.previous", when: "terminalFocus && !isMac" },

@@ -62,3 +62,6 @@ export {
   removeSpeechSynthesisModel,
   startSpeechSynthesis,
 } from "./environment.ts";
+// SCIENT-FORK:START — a failed dictation's heard text lands in its draft the way a transcript does.
+export { resolveTranscriptCommit } from "./controller.ts";
+// SCIENT-FORK:END

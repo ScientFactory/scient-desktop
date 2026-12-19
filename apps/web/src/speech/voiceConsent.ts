@@ -2,6 +2,9 @@ import { VoiceTranscriptionDestination } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import { randomUUID } from "../lib/utils";
+// SCIENT-FORK:START — ChatGPT and Accounts cloud engines are destinations in the same grant.
+import { ScientDictationDestination } from "../scient/voice/dictationDestination";
+// SCIENT-FORK:END
 import {
   getLocalStorageItem,
   readLocalStorageValue,
@@ -27,6 +30,9 @@ export function readRawAudioChoice() {
 const AudioDestination = Schema.Union([
   VoiceTranscriptionDestination,
   Schema.Struct({ kind: Schema.Literal("device") }),
+  // SCIENT-FORK:START
+  ScientDictationDestination,
+  // SCIENT-FORK:END
 ]);
 export type AudioDestination = typeof AudioDestination.Type;
 const Grant = Schema.Struct({ id: Schema.String, destination: AudioDestination });
@@ -81,6 +87,16 @@ function replaceChoice(choice: AudioChoice, previous = readChoice()) {
 export function chooseAudioDestination(destination: AudioDestination | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
 }
+// SCIENT-FORK:START — "Automatic" returns to the first-use state, where a mic press chooses.
+export function resetAudioDestination() {
+  replaceChoice(null);
+}
+
+/** Whether a destination, or Off, was ever chosen on this device. */
+export function hasAudioChoice() {
+  return readChoice() !== null;
+}
+// SCIENT-FORK:END
 
 export function pendingCloudAudioChoice(
   destination: Extract<VoiceTranscriptionDestination, { kind: "cloud" }>,
