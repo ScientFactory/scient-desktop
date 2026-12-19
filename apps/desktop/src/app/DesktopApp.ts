@@ -321,8 +321,6 @@ const startLocalBackend = Effect.gen(function* () {
     return false;
   }
   if (wslOnlyPrimaryActive) {
-    // SCIENT-FORK: other splashes (an early Dock click, a cancelled Quit) say WSL only then.
-    yield* Ref.set(state.wslPrimaryActive, true);
     yield* desktopWindow.showConnectingSplash;
   }
   yield* primaryBackend.start;
