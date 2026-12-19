@@ -8,7 +8,7 @@ import {
   clearComposerDraftHistoryWhere,
   finishSentComposerDraft, // SCIENT-FORK: end undo at Send.
   forgetComposerDraftEditorState,
-} from "./components/chat/composerDraftHistoryCache";
+} from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import {
   clearPendingKeysWhere,
   hasPendingKeys,
@@ -96,7 +96,7 @@ import {
   ensureInlineContextReferences,
   formatInlineContextReference,
   removeInlineContextReference,
-} from "./lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   fileContextReference,
   previewAnnotationContextId,

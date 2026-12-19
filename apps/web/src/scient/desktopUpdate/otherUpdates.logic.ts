@@ -54,7 +54,7 @@ export function isUpdateRunActive(run: UpdateEverythingRun | null): boolean {
   return (
     run !== null &&
     (run.localVersion !== null ||
-      run.phase !== "servers" ||
+      run.phase !== "updating" ||
       run.machines.some((machine) => machine.result === null))
   );
 }
@@ -340,9 +340,7 @@ function updateRunProgress(
     if (machine.handedOffVersion !== null) return { phase: "restarting" };
     return machine.server !== null ? { phase: "queued" } : null;
   }
-  return item.kind === "provider" && run.phase === "providers" && machine.updatesProviders
-    ? { phase: "queued" }
-    : null;
+  return item.kind === "provider" && machine.updatesProviders ? { phase: "queued" } : null;
 }
 
 /** An item seen updating or started here, so it can report "done" once it leaves the list. */

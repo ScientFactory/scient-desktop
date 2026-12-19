@@ -1,3 +1,4 @@
+import "../composer-markdown-math";
 import { composerPromptTypographyClassName } from "~/components/chat/ComposerSurface";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -75,24 +76,27 @@ import {
 } from "~/composer-logic";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
+// SCIENT-FORK:START — the composer follows Scient's content-direction preference (scient/bidi).
 import {
   caretLineDirection,
   composerContentDirectionKey,
   composerTextDirections,
   ComposerTextDirectionExtension,
-  // SCIENT-FORK:START
   withComposerContentDirection,
-  // SCIENT-FORK:END
-} from "~/composer-text-direction";
+} from "~/scient/bidi/composerTextDirectionExtension";
+// SCIENT-FORK:END
 import {
   collapseShownMarkdownSource,
   ComposerMarkdownSourceExtension,
-} from "~/composer-markdown-source";
-import { inlineMarkdownUnitMarks, MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
+} from "@t3tools/client-runtime/composer-editor/markdown-source";
+import {
+  inlineMarkdownUnitMarks,
+  MARKDOWN_SOURCE_MARK,
+} from "@t3tools/client-runtime/composer-editor/rich-text";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
-} from "~/composer-editor-mentions";
+} from "@t3tools/client-runtime/composer-editor/mentions";
 import {
   buildDocJson,
   ComposerBlockExtensions,
@@ -120,7 +124,7 @@ import {
   stepCaretAcrossStyledEdge,
   type IsKnownModel,
   type SkillMeta,
-} from "~/composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   convertCodeFenceOnEnter,
   exitCodeBlockOnClosingFence,
@@ -128,15 +132,15 @@ import {
   indentCodeBlock,
   indentedNewlineInCodeBlock,
   selectionInOneCodeBlock,
-} from "~/composer-code-block";
+} from "@t3tools/client-runtime/composer-editor/code-block";
 import {
   COMPOSER_UNDO_GROUP_DELAY,
   type ComposerChangeKind,
   groupUndoByChangeKind,
   markAsClipboardEdit,
   markAsCompositionReplace,
-} from "~/composer-undo-grouping";
-import { collectInlineContextIds } from "~/lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/undo-grouping";
+import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -155,9 +159,9 @@ import { HiddenThreadContext } from "./chat/backgroundThread";
 import {
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
-} from "./chat/composerDraftHistory";
-import { onComposerDraftSent } from "./chat/composerDraftHistoryCache"; // SCIENT-FORK: end undo at Send.
-import type { ComposerEditorMode } from "./chat/composerDraftHistoryCache";
+} from "@t3tools/client-runtime/composer-editor/draft-history";
+import { onComposerDraftSent } from "@t3tools/client-runtime/composer-editor/draft-history-cache"; // SCIENT-FORK: end undo at Send.
+import type { ComposerEditorMode } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import {
   getTimelinePageScrollKey,
@@ -180,11 +184,11 @@ import {
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
-import { didComposerSelectionChangeVisibly } from "./composerSelection";
+import { didComposerSelectionChangeVisibly } from "@t3tools/client-runtime/composer-editor/selection";
 import {
   captureComposerAttachmentInsertion,
   type ComposerAttachmentInsertion,
-} from "./composerAttachmentInsertion";
+} from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
 // SCIENT-FORK:START — content direction and per-draft cursor memory.
 import { useContentDirection } from "~/scient/bidi/ContentDirectionScope";
@@ -1662,17 +1666,10 @@ function ComposerPromptEditorTiptapInner(
         handleKeyDown: (view, event) => {
           if (isTimelineScrollKey(event.key)) {
             const { onPageScrollKeyDown, onPageScrollRelease } = readCallbacks();
-            const { selection, doc } = view.state;
             const key = getTimelinePageScrollKey({
-              caretAtBoundary:
-                selection.empty &&
-                (event.key === "Home"
-                  ? selection.from === Selection.findFrom(doc.resolve(0), 1, true)?.from
-                  : event.key === "End" &&
-                    selection.to ===
-                      Selection.findFrom(doc.resolve(doc.content.size), -1, true)?.to),
               altKey: event.altKey,
               clientHeight: view.dom.clientHeight,
+              composerEmpty: snapshotRef.current.value.length === 0,
               ctrlKey: event.ctrlKey,
               defaultPrevented: event.defaultPrevented,
               isComposing: event.isComposing,

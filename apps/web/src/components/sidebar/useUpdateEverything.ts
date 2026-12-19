@@ -222,23 +222,44 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
       const localVersion = installLocal ? localUpdateVersion : null;
       setUpdateEverythingRun(() => ({
         localVersion,
-        phase: "providers",
+        phase: "updating",
         restartAt: null,
         machines: Array.from(machinesById.values()),
       }));
+      const providerMachineIds = providers.machines.map(({ environmentId }) => environmentId);
+      const providerMachineIdSet = new Set(providerMachineIds);
+      const stageableServers = servers.filter(
+        (server) =>
+          providerMachineIdSet.has(server.environmentId) &&
+          machines.find((machine) => machine.environmentId === server.environmentId)?.serverConfig
+            ?.environment.capabilities.serverUpdateStaging === true,
+      );
       const providerResults = new Map<
         UpdateRunMachine["environmentId"],
         { outcomes: ProviderUpdateRunOutcome[]; failure: string | null }
       >();
       const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
+      // SCIENT-FORK:START — a server on a machine with a managed runtime update starts once that
+      // runtime is handed off too.
+      const managedMachineIds = new Set(
+        managedRuntimes.targets.map(({ environmentId }) => environmentId),
+      );
+      const managedHandoff = Promise.withResolvers<void>();
+      managedHandoff.promise.catch(() => undefined);
+      // SCIENT-FORK:END
       try {
         const outcome = await runUpdateEverything({
           prepareLocal: () =>
             downloadLocal ? downloadLocal(reportLocalError) : Promise.resolve(localVersion),
-          updateProviders: async () => {
+          providerMachineIds,
+          updateProviders: async (notifyMachineFinished) => {
             // SCIENT-FORK:START — managed runtimes update beside the providers; one staged to
             // switch when idle is handed off, so servers need not wait for its running turns.
             const managedUpdate = managedRuntimes.update(managedRuntimes.targets, { inPass: true });
+            void managedUpdate.then(
+              () => managedHandoff.resolve(),
+              (error: unknown) => managedHandoff.reject(error),
+            );
             // SCIENT-FORK:END
             await providers.updateAll({
               quiet: true,
@@ -257,23 +278,11 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
                       ),
                     },
                 );
+                notifyMachineFinished(environmentId);
               },
             });
-            // SCIENT-FORK:START — servers start once the managed runtimes are handed off too.
-            const managedRuns = await managedUpdate;
-            // SCIENT-FORK:END
-            const serversStartedAt = Date.now();
-            setUpdateEverythingRun(
-              (run) =>
-                run && {
-                  ...run,
-                  phase: "servers",
-                  machines: run.machines.map((machine) =>
-                    machine.server === null ? machine : { ...machine, startedAt: serversStartedAt },
-                  ),
-                },
-            );
             // SCIENT-FORK:START — managed runtimes are part of the pass.
+            const managedRuns = await managedUpdate;
             return [
               ...providers.machines.flatMap(
                 ({ environmentId }) => providerResults.get(environmentId)?.outcomes ?? [],
@@ -282,85 +291,77 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
             ];
             // SCIENT-FORK:END
           },
-          ...(providers.machines.length > 0
+          ...(stageableServers.length > 0
             ? {
                 stageServers: () =>
                   new Map(
-                    servers
-                      .filter(
-                        (server) =>
-                          machines.find((machine) => machine.environmentId === server.environmentId)
-                            ?.serverConfig?.environment.capabilities.serverUpdateStaging === true,
-                      )
-                      .map((server) => [
-                        server.environmentId,
-                        stageServerUpdate({
-                          environmentId: server.environmentId,
-                          input: { targetVersion: server.targetVersion, stageOnly: true },
-                        }),
-                      ]),
+                    stageableServers.map((server) => [
+                      server.environmentId,
+                      stageServerUpdate({
+                        environmentId: server.environmentId,
+                        input: { targetVersion: server.targetVersion, stageOnly: true },
+                      }),
+                    ]),
                   ),
               }
             : {}),
-          // SCIENT-FORK:START — only servers still eligible after the provider step update. A
-          // server withdrawn meanwhile (availability, eligibility, or the sidebar leaving) is
-          // settled as not updated, named in the summary, and offered Retry once eligible again.
-          updateServers: async (staged) => {
-            // Downloads finish first, so eligibility and admission are read just before restarts.
-            await Promise.all(servers.map((server) => staged.get(server.environmentId)));
-            const current = currentConfirmedServerTargets(servers, committedServersRef.current);
-            const withdrawn = servers.filter(
-              (server) => !current.some((target) => target.environmentId === server.environmentId),
-            );
-            const withdrawnRuns = withdrawn.map((server) => {
+          servers,
+          updateServer: async (server) => {
+            // SCIENT-FORK:START — only servers still eligible after their machine's providers and
+            // download update. A server withdrawn meanwhile (availability, eligibility, or the
+            // sidebar leaving) is settled as not updated, named in the summary, and offered Retry
+            // once eligible again.
+            if (managedMachineIds.has(server.environmentId)) await managedHandoff.promise;
+            if (currentConfirmedServerTargets([server], committedServersRef.current).length === 0) {
               const message = "Not updated; it was no longer eligible when servers updated.";
               settleUpdateRunMachine(server.environmentId, message, {
                 providerFailure: providerResults.get(server.environmentId)?.failure ?? null,
               });
-              const finished = {
+              const withdrawn = {
                 label: server.serverLabel,
                 outcome: { status: "failed" as const, message },
               };
-              finishedServers.push(finished);
-              return Promise.resolve(finished);
-            });
+              finishedServers.push(withdrawn);
+              return withdrawn;
+            }
             // A server whose machine is still updating a provider, or that the caller no longer
             // admits, is left to the sidebar's circle, which offers it again when it can restart.
-            const admitted = current.filter(
-              (server) =>
-                !isMachineUpdating(server.environmentId) && (admitServer?.(server) ?? true),
-            );
-            for (const server of current) {
-              if (!admitted.includes(server)) {
-                releaseUpdateRunServer(
-                  server.environmentId,
-                  providerResults.get(server.environmentId)?.failure ?? null,
-                );
-              }
-            }
-            const runs = admitted.map(async (server) => {
-              const serverOutcome = await updateServer(server, { quiet: true });
-              const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
-              settleUpdateRunMachine(
+            if (isMachineUpdating(server.environmentId) || !(admitServer?.(server) ?? true)) {
+              releaseUpdateRunServer(
                 server.environmentId,
-                serverOutcome.status === "failed" ? serverOutcome.message : providerFailure,
-                {
-                  serverUpdated: serverOutcome.status !== "failed",
-                  providerFailure,
-                },
+                providerResults.get(server.environmentId)?.failure ?? null,
               );
-              const finished = { label: server.serverLabel, outcome: serverOutcome };
-              finishedServers.push(finished);
-              return finished;
-            });
-            await Promise.all(
-              admitted.map((server, index) =>
-                waitForServerUpdateHandoff(server.environmentId, runs[index]!),
-              ),
+              return null;
+            }
+            // SCIENT-FORK:END
+            const serverStartedAt = Date.now();
+            setUpdateEverythingRun(
+              (run) =>
+                run && {
+                  ...run,
+                  machines: run.machines.map((machine) =>
+                    machine.environmentId === server.environmentId
+                      ? { ...machine, startedAt: serverStartedAt }
+                      : machine,
+                  ),
+                },
             );
-            return [...withdrawnRuns, ...runs];
+            const serverOutcome = await updateServer(server, { quiet: true });
+            const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
+            settleUpdateRunMachine(
+              server.environmentId,
+              serverOutcome.status === "failed" ? serverOutcome.message : providerFailure,
+              {
+                serverUpdated: serverOutcome.status !== "failed",
+                providerFailure,
+              },
+            );
+            const finished = { label: server.serverLabel, outcome: serverOutcome };
+            finishedServers.push(finished);
+            return finished;
           },
-          // SCIENT-FORK:END
+          waitForServerHandoff: (server, finished) =>
+            waitForServerUpdateHandoff(server.environmentId, finished),
         });
         const result = (finished: ReadonlyArray<{ label: string; outcome: ServerUpdateOutcome }>) =>
           collectUpdateEverythingResult(
@@ -391,12 +392,15 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
             run &&
             closeFinishedUpdateRun({
               ...run,
-              phase: "servers",
+              phase: "updating",
               restartAt: null,
               localVersion: null,
             }),
         );
-        showUpdateEverythingResult(result(await Promise.all(outcome.servers)), await getMessages());
+        // SCIENT-FORK:START — a server left to the sidebar's circle reports there, not here.
+        const finishedRuns = (await Promise.all(outcome.servers)).filter((run) => run !== null);
+        showUpdateEverythingResult(result(finishedRuns), await getMessages());
+        // SCIENT-FORK:END
       } catch (error) {
         setUpdateEverythingRun(() => null);
         throw error;

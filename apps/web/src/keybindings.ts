@@ -28,7 +28,7 @@ import { isElectron } from "./env";
 import { keyboardFocusContext, surfaceOwnsShortcut } from "./scient/keyboard/ownership";
 import { isEditableFocused } from "./lib/editableFocus";
 import { projectScriptIdFromCommand } from "./projectScripts";
-import { getKeyboardLayoutMap } from "./keyboardLayout";
+import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 
 export type { ShortcutModifierStateLike } from "@t3tools/shared/keybindings";
 export function shortcutKeyFromEvent(

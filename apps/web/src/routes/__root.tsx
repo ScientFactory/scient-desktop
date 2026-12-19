@@ -1,5 +1,6 @@
 import { ScientAnswerBadgeCoordinator } from "../scient/answerAttention/ScientAnswerBadgeCoordinator";
 import { ComputeQuitGuardReport } from "../scient/compute/ComputeQuitGuardReport";
+import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -213,6 +214,7 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  useBroadcastMode(window);
   // SCIENT-FORK: the toasts sit around the whole page in the shell (AppToastProviders).
   return (
     // One tooltip for every trigger in the app: mounting a tooltip per trigger made opening a
@@ -372,6 +374,7 @@ function isTransientSessionError(error: unknown) {
 }
 
 function RootRouteErrorView({ error }: ErrorComponentProps) {
+  useBroadcastMode(window);
   const router = useRouter();
   const gt = useGT();
   const message = errorMessage(error, useMessages()) ?? gt`An unexpected router error occurred.`;

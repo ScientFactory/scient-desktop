@@ -4,8 +4,15 @@ import { LiveActivityDot, LiveStepElapsed, observeLiveActivitySweep } from "./li
 import { workEntryPathPresentation } from "./MessagesTimeline.logic";
 import { CircleXIcon, ScanTextIcon } from "lucide-react";
 import { TracePathLabel } from "~/scient/presentation/TracePathLabel";
-import { TRACE_ICON_STROKE } from "~/scient/presentation/traceIcons";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+// SCIENT-FORK:START — Scient's trace icons ahead of the shared ones (scient/presentation/traceIcons.ts).
+import {
+  TRACE_ICON_STROKE,
+  scientToolGroupSummaryIconName as toolGroupSummaryIconName,
+  scientWorkEntryIconName as workEntryIconName,
+} from "~/scient/presentation/traceIcons";
+import type { ScientWorkEntryIconName as WorkEntryIconName } from "~/scient/presentation/traceIconSet";
+// SCIENT-FORK:END
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
@@ -58,7 +65,6 @@ import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
-  type WorkEntryIconName,
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
 import {
@@ -68,12 +74,7 @@ import {
   ReasoningTraceContent,
   SimpleWorkEntryRow,
 } from "./TimelineWorkEntryRow";
-import {
-  sliceThoughtPreviewSource,
-  thoughtPreviewMarkdown,
-  toolGroupSummaryIconName,
-  workEntryIconName,
-} from "./TimelineWorkEntryRow.logic";
+import { sliceThoughtPreviewSource, thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 // SCIENT-FORK:START — Compute group timestamps match their run rows.
 import { RelativeTime } from "../RelativeTime";
 // SCIENT-FORK:END
@@ -847,7 +848,7 @@ export function LiveWorkEntryTimelineRow({
             // SCIENT-FORK:END
           )
         }
-        iconName={workEntryIconName(row.entry, m)}
+        iconName={workEntryIconName(row.entry)}
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}

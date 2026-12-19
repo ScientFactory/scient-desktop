@@ -1,5 +1,8 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
-import { isContextHistoryItem } from "./scient-fork/ContextHistoryCandidates.ts";
+import {
+  type ContextHandoffItem,
+  isContextHistoryItem,
+} from "./scient-fork/ContextHistoryCandidates.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   nativeModelCapacityOwnerFor,
@@ -90,8 +93,8 @@ import { withTurnStartLease, withTurnStartReservation } from "../workspace/works
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-// SCIENT-FORK:START — the turn's effective Scient skill scope and its index receipts.
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+// SCIENT-FORK:START — the turn's effective Scient skill scope and its index receipts.
 import {
   currentDisabledSkills,
   invalidateDeliveredSkillIndex,
@@ -110,6 +113,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
+import { withMessageReferences } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -510,11 +514,11 @@ export const layer: Layer.Layer<
     const serverConfig = yield* ServerConfig.ServerConfig;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
+    // Optional so the orchestration core keeps running without the provider registry in tests.
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const skillPlanner = yield* ScientSkillSessionPlanner;
-    // SCIENT-FORK: native skill inventory, so a same-named Scient skill steps aside.
-    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -1494,6 +1498,9 @@ export const layer: Layer.Layer<
                       yield* setup.completion.pipe(Effect.forkDetach);
                     } else {
                       const { exitCode } = yield* setup.completion;
+                      if (Option.isSome(providerRegistry)) {
+                        yield* providerRegistry.value.rescanWorkspace(worktreePath);
+                      }
                       if (exitCode !== 0)
                         return yield* new WorktreeSetupScriptFailedError({
                           worktreePath,
@@ -2009,12 +2016,32 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      const followUp = resumeSource ?? run;
+      const opensThread =
+        followUp.ordinal === 1 &&
+        !projection.attempts.some(
+          (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
+        );
+      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      // Keep the item ID in the handoff so the next turn knows the retry delivered it.
+      // SCIENT-FORK:START — Scient history may hold source-only candidates, which keep their body.
+      const historyWithPromptReference = (items: ReadonlyArray<ContextHandoffItem>) =>
+        promptMessage.text === providerMessage.text
+          ? items
+          : items.map((item) =>
+              !("sourceOnly" in item) &&
+              item.type === "user_message" &&
+              item.messageId === providerMessage.id
+                ? { ...item, text: promptMessage.text }
+                : item,
+            );
+      // SCIENT-FORK:END
       const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
-        providerMessage,
+        providerMessage: promptMessage,
         manualResume,
-        supportsReceipts: session.supportsRestartSteerReceipts?.() === true,
+        session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
@@ -2022,7 +2049,6 @@ export const layer: Layer.Layer<
           ? promptText
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
-      const followUp = resumeSource ?? run;
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
       let firstSend = followUp;
@@ -2409,7 +2435,7 @@ export const layer: Layer.Layer<
                       to: missedRuns.at(-1)!.ordinal,
                     },
                     strategy: "delta_since_target_last_seen",
-                    items: missedItems,
+                    items: historyWithPromptReference(missedItems),
                     runs: projection.runs,
                     createdAt: yield* DateTime.now,
                   }),
@@ -2504,8 +2530,10 @@ export const layer: Layer.Layer<
             runs: projection.runs,
             items: [
               ...inherited,
-              ...history.filter((item) =>
-                item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
+              ...historyWithPromptReference(
+                history.filter((item) =>
+                  item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
+                ),
               ),
             ],
             createdAt,

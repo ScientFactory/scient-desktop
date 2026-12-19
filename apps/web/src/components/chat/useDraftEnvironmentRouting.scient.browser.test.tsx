@@ -236,7 +236,7 @@ function setup() {
 
 interface HarnessProps {
   input: Parameters<typeof useDraftEnvironmentRouting>[0];
-  onPrepared?: (ready: boolean | null) => void;
+  onPrepared?: (ready: boolean | "changed" | null) => void;
 }
 
 function Harness(props: HarnessProps) {

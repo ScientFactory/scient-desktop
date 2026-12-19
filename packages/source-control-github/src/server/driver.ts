@@ -10,6 +10,7 @@ import { HttpClient } from "effect/http";
 
 import { definition } from "../shared/definition.ts";
 
+import * as GitHubAgentEnvironment from "./gitHubAgentEnvironment.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
@@ -118,6 +119,7 @@ const makeInstance = Effect.gen(function* () {
       // SCIENT-FORK:START — Scient's GitHub connector borrows Source Control's credential.
       credential: ScientCredentials.make,
       // SCIENT-FORK:END
+      agentEnvironment: GitHubAgentEnvironment.make,
     }),
     services,
   );

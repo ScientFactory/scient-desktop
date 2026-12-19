@@ -508,7 +508,7 @@ it.each(["availability", "mechanism"] as const)(
       change === "mechanism" ? { ...service, selfUpdate: "desktop-managed" as const } : service;
     run.setUpdateEverythingRun(() => ({
       localVersion: null,
-      phase: "servers",
+      phase: "updating",
       restartAt: null,
       machines: [failedRunMachine(savedService), failedRunMachine(desktop)],
     }));

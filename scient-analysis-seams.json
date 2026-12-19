@@ -387,6 +387,11 @@
       "path": "vite.config.ts",
       "anchor": "const SCIENT_ENGLISH_ONLY_FILES = [",
       "purpose": "Scient-owned screens, including the static asset image surface, stay outside T3's untranslated-copy lint until they are translated."
+    },
+    {
+      "path": "apps/web/src/routes/__root.tsx",
+      "anchor": "<ComputeQuitGuardReport",
+      "purpose": "Mount the report of running Compute work that the desktop quit guard shows, once for the whole app."
     }
   ],
   "scientMounts": [

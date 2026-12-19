@@ -182,6 +182,7 @@ function makeHarness(options?: {
           Effect.catch(() => SubscriptionRef.get(providersRef)),
         ),
       refreshWorkspaceSnapshot: () => SubscriptionRef.get(providersRef),
+      rescanWorkspace: () => Effect.void,
       refreshInstanceStrict: (instanceId) => refreshInstance(instanceId, true),
       // As the registry does: probe now, publish nothing, apply no failure overlay.
       readFreshInstance: (instanceId) =>

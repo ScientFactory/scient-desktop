@@ -51,6 +51,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 
 const Bootstrap = Schema.Struct({
   endpoint: Schema.NullOr(Schema.String),
@@ -86,6 +87,7 @@ const policyLayer = RuntimePolicy.layerFromProjectStore.pipe(
     }),
   ),
   Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+  Layer.provide(AgentSourceControlEnvironment.layerNone),
   Layer.provide(
     Layer.mergeAll(
       projectsLayer,

@@ -223,13 +223,19 @@ const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
 
+// Terms a provider rejects are left out before its slots fill, so they take none of them.
+const acceptsRecognitionTerm: Partial<Record<CloudSpeechProvider, (term: string) => boolean>> = {
+  // Scribe accepts key terms of up to 50 characters and five words.
+  elevenlabs: (term) => term.length <= 50 && term.split(/\s+/).length <= 5,
+  openai: (term) => !/[<>\r\n]/.test(term),
+};
+
 function elevenLabsAudioBody(audio: ArrayBuffer, language: string, hints: readonly string[]) {
   const form = new FormData();
   form.set("model_id", endpoints.elevenlabs.model);
   if (language !== "auto") form.set("language_code", language);
-  // Scribe accepts key terms of up to 50 characters and five words.
   for (const term of hints) {
-    if (term.length <= 50 && term.split(/\s+/).length <= 5) form.append("keyterms", term);
+    form.append("keyterms", term);
   }
   form.set("tag_audio_events", "false");
   form.set("file", new Blob([audio], { type: "audio/wav" }), "dictation.wav");
@@ -247,7 +253,6 @@ function audioBody(
   form.set("model", endpoints[provider].model);
   if (language !== "auto") form.set(provider === "openai" ? "languages[]" : "language", language);
   for (const term of hints) {
-    if (provider === "openai" && /[<>\r\n]/.test(term)) continue;
     form.append(provider === "openai" ? "keywords[]" : "keyterm", term);
   }
   if (provider === "xai") {
@@ -897,6 +902,7 @@ export const layer = Layer.effect(
           options,
           (yield* settings.getSettings).transcriptionWords,
           language,
+          acceptsRecognitionTerm[provider],
         );
         const request = HttpClientRequest.post(endpoints[provider].url).pipe(
           authorize(provider, key),

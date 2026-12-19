@@ -1134,21 +1134,27 @@ export const make = Effect.gen(function* () {
     if (altMenuTap) {
       altMenus.set(window.webContents, altMenuTap);
       window.on("blur", altMenuTap.reset);
-      // A focused Browser page receives the keys instead of the app page.
-      window.webContents.on("did-attach-webview", (_event, contents) => {
-        contents.on("before-input-event", (_inputEvent, input) => {
-          // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
-          if (!contents.isFocused() || contents.focusedFrame === null) {
-            return;
-          }
-          altMenus.get(previewOwner(contents) ?? contents)?.onKey(input);
-        });
+    }
+    // A focused Browser page receives the keys instead of the app page.
+    window.webContents.on("did-attach-webview", (_event, contents) => {
+      contents.on("before-input-event", (inputEvent, input) => {
+        // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
+        // SCIENT-FORK:START — a Browser page can move to another window, which then owns its keys;
+        // the window it first attached to may be gone.
+        if (!contents.isFocused() || contents.focusedFrame === null) {
+          return;
+        }
+        if (!window.isDestroyed()) quitShortcutHandler(inputEvent, input);
+        altMenus.get(previewOwner(contents) ?? contents)?.onKey(input);
+        // SCIENT-FORK:END
+      });
+      if (altMenuTap) {
         contents.on("input-event", (_inputEvent, input) => {
           if (input.type === "mouseDown" || input.type === "mouseWheel")
             altMenus.get(previewOwner(contents) ?? contents)?.disarm();
         });
-      });
-    }
+      }
+    });
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
