@@ -309,7 +309,13 @@ const BASELINE_CODEX_AUTO_PROMPT_TOOLS: ReadonlyArray<string> = [
 const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
   // SCIENT-FORK: project podcasts. These write the project's episode files or send a script to a
   // cloud voice, and ask like the transcription and other project-writing tools.
+  // Google editor tools act in the person's signed-in tab and ask like preview_act and
+  // preview_evaluate, which they are built on; the two read tools don't ask.
   added: [
+    "google_checkpoint",
+    "google_doc_edit",
+    "google_menu",
+    "google_sheet_write",
     "scient_podcast_cancel",
     "scient_podcast_create",
     "scient_podcast_edit",

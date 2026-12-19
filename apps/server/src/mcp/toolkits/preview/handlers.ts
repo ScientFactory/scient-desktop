@@ -216,6 +216,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   };
 });
 
+// SCIENT-FORK:START — Google tools drive a tab through the same checked page operations.
+export { invoke as invokePreviewOperation };
+// SCIENT-FORK:END
+
 const invokeTargeted = <A extends object>(
   operation: PreviewAutomationOperation,
   input: {
