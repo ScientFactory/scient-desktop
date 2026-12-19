@@ -29991,7 +29991,6 @@
   "ba67a7713244bfe2": "Split",
   "af880212ddb2538a": "Visual",
   "31fd8dc3c2f208d5": "No LaTeX toolchain found",
-  "4cd37e6e1e7e76e6": "Install TeX Live, MiKTeX, or Tectonic to build PDFs.",
   "11558aea3a434bb2": "Installing TinyTeX…",
   "de4aa17786854707": ["Installing LaTeX packages: ", ["packages"], "…"],
   "6c61538f322b7b2a": [

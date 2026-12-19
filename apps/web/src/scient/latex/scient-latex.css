@@ -3917,8 +3917,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-diagnostic-link {
   display: flex;
   min-width: 0;
+  /* Short of room, the message goes under its location rather than into a sliver beside it. */
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: 0 6px;
   cursor: pointer;
   text-align: start;
 }
@@ -3931,14 +3933,17 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 
 .scient-latex-diagnostic-location {
   flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
 }
 
 .scient-latex-diagnostic-message {
+  flex: 1 1 16ch;
   min-width: 0;
   color: var(--foreground);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .scient-latex-content {
@@ -3987,6 +3992,32 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   gap: 8px;
   padding: 24px;
   text-align: center;
+}
+
+/* Problems that block the build or ask for an action, said once under the header row (the
+   toolchain card below is the same kind of notice). One line each; a long one wraps. */
+.scient-latex-problems {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 16px;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--foreground);
+}
+.scient-latex-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 24px;
+}
+.scient-latex-problem-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--warning);
 }
 
 /* The installation offer belongs to the document, including Source and Visual. */

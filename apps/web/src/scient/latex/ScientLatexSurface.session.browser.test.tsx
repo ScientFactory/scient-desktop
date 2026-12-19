@@ -659,6 +659,21 @@ describe("the LaTeX surface on a document session", () => {
     expect(rebuild.querySelector("svg")!.classList).toContain("lucide-rotate-cw");
   });
 
+  it("says a TinyTeX install once, in the toolchain card under the row", async () => {
+    await using screen = await setup();
+    build.toolchain = { kind: null, executable: null, version: null, probedAtEpochMs: 1 };
+    build.canInstallManaged = true;
+    build.installRequesting = true;
+    await mount(screen, "source");
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(screen.container.querySelector(".scient-latex-tools-notice")!.textContent).toContain(
+      "Installing TinyTeX",
+    );
+    expect(row.textContent).not.toContain("Installing TinyTeX");
+    expect(row.textContent).not.toContain("No LaTeX toolchain found");
+    expect(row.querySelector(".scient-latex-build-action")!.hasAttribute("data-busy")).toBe(false);
+  });
+
   // More holds the document's commands in every view, so it is always shown.
   it("shows More with the document's commands in Visual when every control fits", async () => {
     await using screen = await setup();
@@ -790,6 +805,46 @@ describe("the LaTeX surface on a document session", () => {
       );
     },
   );
+
+  // In a narrow pane a message goes under its location instead of a sliver beside it.
+  it("gives a build message its own line when its location leaves it little room", async () => {
+    await using screen = await setup();
+    screen.container.style.width = "300px";
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    build.snapshot = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "failed",
+      diagnostics: [
+        {
+          severity: "error",
+          file: "chapters/introduction.tex",
+          line: 12,
+          message: "Undefined control sequence. l.12 The first sentence of the chapter.",
+        },
+      ],
+      descriptor: null,
+      failureSummary: "Compiler failed.",
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      visualSourceRevisions: {},
+    };
+    await mount(screen, "source");
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    await act(async () => row.querySelector<HTMLElement>("[data-diagnostics-toggle]")!.click());
+    const card = screen.container.querySelector<HTMLElement>(".scient-latex-diagnostics")!;
+    const message = card.querySelector<HTMLElement>(".scient-latex-diagnostic-message")!;
+    expect(message.getBoundingClientRect().width).toBeGreaterThan(
+      card.getBoundingClientRect().width / 2,
+    );
+  });
 
   // An error count already says the build failed; without one, the text says it.
   it.each([

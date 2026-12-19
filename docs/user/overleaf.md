@@ -240,7 +240,7 @@ tab says **Overleaf changed since you chose. Choose again.** and shows the
 conflicts as they are now.
 
 While a file has conflict marks, the LaTeX editor says **This file has N
-Overleaf conflicts to settle** instead of a failed build. In the Source view
+Overleaf conflicts to settle** in a band under its header row. In the Source view
 each block is highlighted, with **Use mine**, **Use Overleaf's** and **Keep
 both** above it; each is an ordinary edit, so Undo takes it back. Or edit the
 block yourself and remove the marks. Then sync. Until its marks are gone, that

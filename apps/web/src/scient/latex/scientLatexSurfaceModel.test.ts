@@ -17,12 +17,12 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   DEFAULT_LATEX_PREVIEW_MODE,
   DEFAULT_LATEX_SPLIT_FRACTION,
-  LATEX_TOOLCHAIN_MISSING_HINT,
   LATEX_TOOLCHAIN_MISSING_TITLE,
   formatLatexDiagnosticLine,
   formatLatexDiagnosticLocation,
   latexCompiledFromPath,
   latexDiagnosticPath,
+  latexHeaderMessages,
   latexSnapshotsEqual,
   latexStatusStripModel as statusStripModel,
   normalizeLatexPreviewMode,
@@ -344,9 +344,6 @@ describe("latexStatusStripModel", () => {
     expect(model.toolchainMissing).toBe(true);
     expect(model.label).toBe(LATEX_TOOLCHAIN_MISSING_TITLE);
     expect(LATEX_TOOLCHAIN_MISSING_TITLE).toBe("No LaTeX toolchain found");
-    expect(LATEX_TOOLCHAIN_MISSING_HINT).toBe(
-      "Install TeX Live, MiKTeX, or Tectonic to build PDFs.",
-    );
   });
 
   it("reports an unreachable environment without dropping the last snapshot", () => {
@@ -373,5 +370,66 @@ describe("toolchainsEqual", () => {
         unusable: [{ executable: "latexmk.exe", reason: "timed out" }],
       }),
     ).toBe(false);
+  });
+});
+
+describe("latex header messages", () => {
+  const messages = (
+    buildStatus: LatexBuildStatus,
+    overrides: Partial<Parameters<typeof latexHeaderMessages>[0]> = {},
+  ) =>
+    latexHeaderMessages({
+      status: latexStatusStripModel(buildStatus),
+      document: "found",
+      toolchainCardShown: false,
+      pdfOutdated: false,
+      rebuildBlocked: false,
+      checkingSource: false,
+      overleafConflicts: 0,
+      saveError: null,
+      navigationNotice: null,
+      ...overrides,
+    });
+
+  it("leaves an install the toolchain card shows out of the row", () => {
+    const installing = status({ toolchain: toolchain(null), installRequesting: true });
+    expect(messages(installing, { toolchainCardShown: true })).toEqual({
+      progress: null,
+      problems: [],
+    });
+  });
+
+  it("writes the build cycle's state beside Rebuild", () => {
+    expect(messages(status({ snapshot: snapshot("running") })).progress).toBe("building");
+    expect(messages(status(), { pdfOutdated: true }).progress).toBe("rebuild-required");
+    expect(messages(status(), { checkingSource: true }).progress).toBe("checking-source");
+    expect(messages(status(), { document: "finding" }).progress).toBe("finding-document");
+  });
+
+  it("says a failure by its result rather than an outdated PDF", () => {
+    expect(messages(status({ snapshot: snapshot("failed") }), { pdfOutdated: true }).progress).toBe(
+      null,
+    );
+  });
+
+  it("does not ask for a rebuild that cannot start", () => {
+    expect(messages(status(), { pdfOutdated: true, rebuildBlocked: true }).progress).toBe(null);
+  });
+
+  it("puts every problem in the band, beside a running build", () => {
+    const result = messages(status({ snapshot: snapshot("running"), error: "Failed to fetch" }), {
+      document: { none: null },
+      overleafConflicts: 2,
+      saveError: "disk full",
+      navigationNotice: { label: "Build required", message: "Not compiled yet." },
+    });
+    expect(result.progress).toBe("building");
+    expect(result.problems.map((problem) => problem.kind)).toEqual([
+      "no-document",
+      "status-unavailable",
+      "overleaf-conflicts",
+      "save-failed",
+      "navigation",
+    ]);
   });
 });
