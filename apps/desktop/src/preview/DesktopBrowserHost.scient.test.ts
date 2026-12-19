@@ -248,7 +248,8 @@ describe("DesktopBrowserHost in Scient", () => {
         return electron;
       });
       const host = yield* makeHost;
-      host.attach(key, guest.tab);
+      let windowShowing = true;
+      host.attach(key, { ...guest.tab, windowShowing: () => windowShowing });
       const replies = yield* watchReplies(host);
       const painting = yield* watchPainting(host);
       const params = { format: "jpeg", quality: 50, clip: { x: 0, y: 0, width: 9, height: 9 } };
@@ -267,6 +268,13 @@ describe("DesktopBrowserHost in Scient", () => {
       guest.answerScreenshots();
       expect((yield* Queue.take(replies)).result?.data).toBe("cdp");
       expect(asked).toHaveLength(1);
+
+      // The panel shows it, but in a window that is hidden or minimized, which draws nothing.
+      windowShowing = false;
+      yield* send(host, 4, "Page.captureScreenshot");
+      expect((yield* Queue.take(replies)).result?.data).toBe("electron");
+      expect(asked).toHaveLength(2);
+      windowShowing = true;
 
       // Without a frame from Electron, CDP takes over, and the guest stays drawn throughout.
       host.setShown(key, false);

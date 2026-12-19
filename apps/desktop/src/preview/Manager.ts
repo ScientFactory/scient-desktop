@@ -7,6 +7,7 @@ import {
 // SCIENT-FORK:START — Multi-window: every registered app window can host preview guests.
 import { disposePreviewSurface } from "../scient/multiWindow/nativePreview.ts";
 import {
+  previewOwners,
   previewOwner,
   PreviewHostWindows,
   returnPreviewFocus,
@@ -178,6 +179,16 @@ export interface PreviewTabState {
   // SCIENT-FORK:END
   updatedAt: string;
 }
+
+// SCIENT-FORK:START
+/** Whether the app window holding a guest (a native view's owner, or a webview's) is on screen. */
+const guestWindowShowing = (guest: Electron.WebContents) => {
+  const host = guest.hostWebContents;
+  if (!host || host.isDestroyed()) return false;
+  const window = previewOwners.get(host) ?? BrowserWindow.fromWebContents(host);
+  return !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized();
+};
+// SCIENT-FORK:END
 
 const ZOOM_LEVELS: ReadonlyArray<number> = [
   0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
@@ -3052,6 +3063,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           flattenScreenshot: flattenScreenshotOntoWhite,
           // SCIENT-FORK:START
           capture: (params) => captureGuestScreenshot(wc, control.debugger, params),
+          windowShowing: () => guestWindowShowing(wc),
           // SCIENT-FORK:END
         });
         // CDP cannot recover a failure that happened before it attached.

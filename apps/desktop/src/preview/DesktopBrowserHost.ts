@@ -103,6 +103,8 @@ export interface DesktopBrowserTabDebugger {
   // SCIENT-FORK:START
   /** Answers a screenshot from Electron's own capture; null leaves it to CDP. */
   readonly capture?: (params: Record<string, unknown>) => Promise<{ readonly data: string } | null>;
+  /** Whether the window holding the guest is on screen; a hidden or minimized one draws nothing. */
+  readonly windowShowing?: () => boolean;
   // SCIENT-FORK:END
 }
 
@@ -998,7 +1000,11 @@ export const make = Effect.gen(function* () {
           };
           // SCIENT-FORK:START
           const capture = tab.debuggee.capture;
-          const unseen = capture !== undefined && sessionId === undefined && !isShown(tab.key);
+          // The panel can show a tab in a window that is hidden or minimized, which draws nothing.
+          const unseen =
+            capture !== undefined &&
+            sessionId === undefined &&
+            (!isShown(tab.key) || tab.debuggee.windowShowing?.() === false);
           // SCIENT-FORK:END
           return method === "Page.captureScreenshot"
             ? takeScreenshot(
