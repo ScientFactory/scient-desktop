@@ -117,6 +117,12 @@ function parseMailtoAddress(rawUrl: string): Option.Option<string> {
 }
 
 const altMenus = new WeakMap<Electron.WebContents, ReturnType<typeof makeAltMenuTap>>();
+// SCIENT-FORK:START — each app window's quit shortcut, for the Browser pages it now shows.
+const quitShortcutHandlers = new WeakMap<
+  Electron.WebContents,
+  ReturnType<typeof makeQuitShortcutHandler>
+>();
+// SCIENT-FORK:END
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
   if (window.isDestroyed() || window.isFullScreen()) return;
   window.setWindowButtonPosition({
@@ -1055,6 +1061,9 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
+    // SCIENT-FORK:START
+    quitShortcutHandlers.set(window.webContents, quitShortcutHandler);
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — this app window's own pop-outs. Another app window's page draws its own,
     // so they outlive this page's reload, crash or close.
     const ownThreadPopouts = new Set<Electron.BrowserWindow>();
@@ -1144,7 +1153,8 @@ export const make = Effect.gen(function* () {
         if (!contents.isFocused() || contents.focusedFrame === null) {
           return;
         }
-        if (!window.isDestroyed()) quitShortcutHandler(inputEvent, input);
+        const owner = previewOwner(contents) ?? (window.isDestroyed() ? null : window.webContents);
+        if (owner) quitShortcutHandlers.get(owner)?.(inputEvent, input);
         altMenus.get(previewOwner(contents) ?? contents)?.onKey(input);
         // SCIENT-FORK:END
       });
