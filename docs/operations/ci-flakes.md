@@ -99,16 +99,6 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ### December 18, 2026
 
-- Test › `LatexVisualEditor.formatCaret.browser.test.tsx` › text typed right after a paragraph prefix stays in the block it made.
-  One Undo left part of `New ` in four runs. Web 10 kept `Ne` after a heading in
-  [the queue](https://github.com/ScientFactory/scient-desktop/actions/runs/50313754955/job/155199891059) (1).
-  Web 5 kept `N` after a bullet in [a PR](https://github.com/ScientFactory/scient-desktop/actions/runs/50318391575/job/155215875708) (2)
-  and `New` after a quote in [another PR](https://github.com/ScientFactory/scient-desktop/actions/runs/50321474501/job/155228201870) (3).
-  Web 7 kept `Ne` after a numbered list in [a PR](https://github.com/ScientFactory/scient-desktop/actions/runs/50360047786/job/155360152967) (4).
-  [Web 5](https://github.com/ScientFactory/scient-desktop/actions/runs/50321474501/job/155279290647) and [Web 7](https://github.com/ScientFactory/scient-desktop/actions/runs/50360047786/job/155371832211) passed on rerun.
-  Setting the gap between two typing transactions to 501 ms reproduced all four results.
-  At 500 ms each Undo removed the whole word. CI logged total typing time only.
-  Editors owns controlling transaction timing while keeping the two distinct Undo assertions.
 - Test › `LatexVisualEditor.experience.browser.test.tsx` › an apostrophe typed in a paragraph or list item.
   Undo left `don't` in a list in [Web 6](https://github.com/ScientFactory/scient-desktop/actions/runs/50287260063/job/155109346086) (1)
   and `do` in a paragraph in [Web 10](https://github.com/ScientFactory/scient-desktop/actions/runs/50322616373/job/155235896253) (2)
@@ -177,6 +167,21 @@ the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not e
 
 ### December 19, 2026
 
+- Test › `LatexVisualEditor.formatCaret.browser.test.tsx` › text typed right after a paragraph prefix stays in the block it made.
+  One Undo left part of `New ` in four runs. Web 10 kept `Ne` after a heading in
+  [the queue](https://github.com/ScientFactory/scient-desktop/actions/runs/50313754955/job/155199891059) (1).
+  Web 5 kept `N` after a bullet in [a PR](https://github.com/ScientFactory/scient-desktop/actions/runs/50318391575/job/155215875708) (2)
+  and `New` after a quote in [another PR](https://github.com/ScientFactory/scient-desktop/actions/runs/50321474501/job/155228201870) (3).
+  Web 7 kept `Ne` after a numbered list in [a PR](https://github.com/ScientFactory/scient-desktop/actions/runs/50360047786/job/155360152967) (4).
+  [Web 5](https://github.com/ScientFactory/scient-desktop/actions/runs/50321474501/job/155279290647) and [Web 7](https://github.com/ScientFactory/scient-desktop/actions/runs/50360047786/job/155371832211) passed on rerun.
+  Setting the gap between two typing transactions to 501 ms reproduced all four results.
+  At 500 ms each Undo removed the whole word. CI logged total typing time only.
+  On December 19 it kept `Ne` after a heading in [queue Web 7](https://github.com/ScientFactory/scient-desktop/actions/runs/50479828053/job/155759434087) (5)
+  and `N` in a bullet in [PR Web 2](https://github.com/ScientFactory/scient-desktop/actions/runs/50486191303/job/155778714348) (6).
+  The fault was in the test: Undo history starts a new step after a 500 ms pause, and the
+  runner delivered the word's keys further apart. The test now types through `typeQuickly`,
+  which gives every transaction of the burst the first key's time, so Undo steps follow only
+  the editor's own history boundaries and the two distinct Undo assertions stay.
 - Test › `mathEquationNumbers.browser.test.ts` › moves a long row's number under it only where the next row leaves room.
   Three attribute writes appeared in the idle window on December 18 in
   [cancelled PR Web 2](https://github.com/ScientFactory/scient-desktop/actions/runs/50282589559/job/155093256066) (1),
