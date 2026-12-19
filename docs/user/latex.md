@@ -129,7 +129,10 @@ becomes Cancel. In narrow panes some controls move into More, and the build
 messages give way first: Rebuild then shows the state itself, with a dot when
 the PDF is out of date (its tooltip gives the reason) and a turning icon during
 a build, which shows Cancel's cross when you point at it. A save never moves
-the other controls.
+the other controls. A problem that stops the build or asks for something (no
+document or several to compile, build status unavailable, Overleaf conflicts, a
+failed save, a missing LaTeX toolchain or its installation) is said once, in a
+band under the header row, which moves the document down until it is settled.
 
 The sidebar's **Outline** navigates document headings. Visual's page controls use
 its current browser layout; PDF's controls use the compiled PDF. Clicking a
@@ -1651,7 +1654,8 @@ fragment on its own. A single, unambiguous static dependency is enough; common
 
 If the source belongs to more than one document, or Scient cannot safely infer
 the root (for example, because an input is computed by a TeX macro or uses an
-unsupported inclusion command), choose the document in the LaTeX toolbar.
+unsupported inclusion command), choose the document in the band under the
+header row.
 Scient will not guess between possible roots.
 You can also state the root explicitly near the top of the included file:
 
@@ -1914,8 +1918,8 @@ and save. Active composition, unconverted input or a failed save can stop that
 preparation. Overleaf conflicts require a decision; ordinary local-save conflict
 handling does not authorize sync to overwrite a collaborator's changes.
 
-While this file has Overleaf conflict marks, the build status explains how many
-conflicts need settling. See [Overleaf](./overleaf.md) for linking, syncing and
+While this file has Overleaf conflict marks, the band under the header row says
+how many conflicts need settling. See [Overleaf](./overleaf.md) for linking, syncing and
 conflict resolution.
 
 ## Build and review
@@ -1984,8 +1988,8 @@ LaTeX export error, so a closed export action alone is not proof of delivery.
 
 ## Export to Word
 
-Save the source, choose the document root in the LaTeX toolbar if Scient has not
-found one, then select **Document > Export > Word** in Visual, or
+Save the source, choose the document root in the band under the header row if
+Scient has not found one, then select **Document > Export > Word** in Visual, or
 **More > Export > Word** in the other views.
 Word export waits for the same document saves and field completion as Rebuild
 PDF. Scient converts the selected LaTeX
@@ -2047,7 +2051,8 @@ document's source mapping and does not require a PDF build.
 
 The PDF keeps your place across rebuilds: your page, zoom, scroll position, and
 search query stay put while a new version comes in. The LaTeX header shows
-**Rebuild required** when the source is newer than the compiled PDF, and
+**Rebuild required** when the source is newer than the compiled PDF and a
+rebuild can start (not while a problem under the header blocks it), and
 **Previous PDF** while a rebuild is running; in a narrow header, Rebuild shows
 them with a dot and a turning icon. If the replacement cannot be
 authorized or loaded, the previous PDF stays readable and **Try again** retries

@@ -53,9 +53,6 @@ const LATEX_SPLIT_BOUNDS = {
 
 /** `msg()` strings: resolve them with `useMessages()` where they are shown. */
 export const LATEX_TOOLCHAIN_MISSING_TITLE = msg("No LaTeX toolchain found");
-export const LATEX_TOOLCHAIN_MISSING_HINT = msg(
-  "Install TeX Live, MiKTeX, or Tectonic to build PDFs.",
-);
 const LATEX_INSTALLING_LABEL = msg("Installing TinyTeX…");
 
 /** Past this many names the count says more than the list the strip can show. */
@@ -460,4 +457,72 @@ export function latexStatusStripModel(
     viewer:
       descriptor !== null ? "pdf" : state === "failed" ? "diagnostics" : busy ? "building" : "idle",
   };
+}
+
+/**
+ * The header's messages beyond the result counts, each said once. The build cycle's state comes
+ * with every save: beside Rebuild, giving way first. A problem that blocks the build or asks for
+ * an action is rare and needs a sentence: in the band under the row, beside the toolchain card.
+ */
+export interface LatexHeaderMessages {
+  readonly progress: LatexHeaderProgress | null;
+  readonly problems: ReadonlyArray<LatexHeaderProblem>;
+}
+
+export type LatexHeaderProgress =
+  | "finding-document"
+  | "building"
+  | "rebuild-required"
+  | "checking-source";
+
+export type LatexHeaderProblem =
+  | { readonly kind: "choose-document" }
+  | { readonly kind: "no-document"; readonly message: string | null }
+  | { readonly kind: "status-unavailable" }
+  | { readonly kind: "overleaf-conflicts"; readonly count: number }
+  | { readonly kind: "save-failed"; readonly message: string }
+  | { readonly kind: "navigation"; readonly label: string; readonly message: string };
+
+export function latexHeaderMessages(input: {
+  readonly status: LatexStatusStripModel;
+  /** The document to compile: found, still looked for, to choose, or none. */
+  readonly document: "found" | "finding" | "choose" | { readonly none: string | null };
+  /** The toolchain card is on screen and says the missing toolchain and its install. */
+  readonly toolchainCardShown: boolean;
+  readonly pdfOutdated: boolean;
+  /** Rebuild cannot start, so the row does not ask for it. */
+  readonly rebuildBlocked: boolean;
+  readonly checkingSource: boolean;
+  readonly overleafConflicts: number;
+  readonly saveError: string | null;
+  readonly navigationNotice: { readonly label: string; readonly message: string } | null;
+}): LatexHeaderMessages {
+  const { status } = input;
+  const problems: LatexHeaderProblem[] = [];
+  if (input.document === "choose") problems.push({ kind: "choose-document" });
+  else if (typeof input.document === "object") {
+    problems.push({ kind: "no-document", message: input.document.none });
+  }
+  if (status.offline) problems.push({ kind: "status-unavailable" });
+  if (input.overleafConflicts > 0) {
+    problems.push({ kind: "overleaf-conflicts", count: input.overleafConflicts });
+  }
+  if (input.saveError !== null) problems.push({ kind: "save-failed", message: input.saveError });
+  if (input.navigationNotice !== null)
+    problems.push({ kind: "navigation", ...input.navigationNotice });
+
+  const progress: LatexHeaderProgress | null =
+    input.document === "finding"
+      ? "finding-document"
+      : status.busy && !input.toolchainCardShown
+        ? "building"
+        : // A failure is said by its result, and the status by the band, before an outdated PDF.
+          status.busy || status.offline || status.state === "failed"
+          ? null
+          : input.pdfOutdated && !input.rebuildBlocked
+            ? "rebuild-required"
+            : input.checkingSource
+              ? "checking-source"
+              : null;
+  return { progress, problems };
 }

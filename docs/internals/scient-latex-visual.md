@@ -513,8 +513,12 @@ Queued…, Building…, Publishing… or an install, with Previous PDF; Checking
 source) give way first, to screen readers only; Rebuild then shows the state
 with a dot or a turning icon, and Cancel's cross on hover and focus. Because
 these messages give way before anything else, a save changes only them, never
-the other controls. Messages a save does not bring (a failure without an error
-count, an Overleaf conflict, a missing compiler) stay. Labels compress to their
+the other controls. `latexHeaderMessages` decides each message's kind: problems
+that block the build or ask for an action (no or several documents to compile,
+build status unavailable, Overleaf conflicts, a failed save or navigation) are
+said once in a band under the row, beside the toolchain card, which the row no
+longer repeats; they are rare, so the document moves only when one appears or
+is settled. Labels compress to their
 icons next; then zoom
 steps, arrows and sidebar yield; search gets shorter; the Split preview selector
 moves into More; search keeps its icon; then the separators, the percentage and
