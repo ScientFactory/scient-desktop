@@ -99,12 +99,6 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ### December 18, 2026
 
-- Test › `LatexVisualEditor.experience.browser.test.tsx` › an apostrophe typed in a paragraph or list item.
-  Undo left `don't` in a list in [Web 6](https://github.com/ScientFactory/scient-desktop/actions/runs/50287260063/job/155109346086) (1)
-  and `do` in a paragraph in [Web 10](https://github.com/ScientFactory/scient-desktop/actions/runs/50322616373/job/155235896253) (2)
-  and [Web 7](https://github.com/ScientFactory/scient-desktop/actions/runs/50354294329/job/155345150299) (3).
-  All three PR runs were later cancelled. A 501 ms transaction gap reproduced both results.
-  Both cases passed with 10 ms gaps. Editors owns controlling history grouping across the apostrophe.
 - Test Web 7 › Test › `LatexSourcePieceDraft.browser.test.tsx` › keeps an unapplied draft when the source changes before its paragraph.
   [One PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/50290426552/job/155128134746) exceeded 30 s.
   The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50290426552/job/155147830062) passed. Editors owns locating the stalled operation.
@@ -168,22 +162,24 @@ the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not e
 ### December 19, 2026
 
 - Test Web 12 › Test › `LatexVisualEditor.documentBoundary.browser.test.tsx` › keeps the end in view through the layout that follows opening.
-  The caret's line ended 3.28 to 3.29 px below the reading area in
+  The caret ended 3.275 to 3.295 px outside the reading area in
   [queue Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50359352892/job/155358104975) on December 18 (1),
   then on December 19 in [PR Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50475440880/job/155745759963) (2,
   [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50475440880/job/155750665255)),
   [queue Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50477809749/job/155753238122) (3) and
   [PR Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50480804347/job/155762335368) (4).
-  The reading anchor returns the held line to its offset after every layout pass, so the same
-  overshoot each time means the line was held while already cut off. While pages are laid out,
-  the scroll range can end above the caret's real line, the scroll that revealed it stops short,
-  and the end key held the line there. The key now holds the nearest offset that shows the line
-  whole (`latexBoundaryCaretTop`, unit tested with a revert check), and the anchor scrolls there
-  once layout extends the range. The browser case also pressed the key at a moment it did not
-  control and sometimes after layout had settled. It now holds the math font so no page is laid
-  out until after the key. About 200 instrumented runs on hosted runners (CPU throttling, delayed math
-  rendering, busy workers, held fonts) did not reproduce the overshoot, so the cause is inferred
-  from the failure's geometry and the code.
+  The assertion reported neither the side nor the held line, so the cause is inferred, not
+  reproduced. The reading anchor returns the held line to its offset after every layout pass,
+  so the same overshoot each time suggests the end key held the line while it was already cut
+  off: during layout the scroll range can end above the caret's real line, and the scroll that
+  reveals it stops short. The key now holds the nearest offset that shows the line whole
+  (`latexBoundaryCaretTop`, unit tested), and the anchor scrolls there once layout extends the
+  range. The browser case pressed the key at a moment it did not control, sometimes after layout
+  had settled. It now holds the math font so no page is laid out before the key, ends the scroll
+  range halfway down the last line, checks the line was cut off when the key anchored it, and
+  failed with the fix reverted. A failure now names the side, the scroll and the held line.
+  About 200 instrumented hosted runs (CPU throttling, delayed math rendering, busy workers,
+  held fonts) did not reproduce the original overshoot.
 - Test › `LatexVisualEditor.formatCaret.browser.test.tsx` › text typed right after a paragraph prefix stays in the block it made.
   One Undo left part of `New ` in four runs. Web 10 kept `Ne` after a heading in
   [the queue](https://github.com/ScientFactory/scient-desktop/actions/runs/50313754955/job/155199891059) (1).
@@ -195,10 +191,19 @@ the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not e
   At 500 ms each Undo removed the whole word. CI logged total typing time only.
   On December 19 it kept `Ne` after a heading in [queue Web 7](https://github.com/ScientFactory/scient-desktop/actions/runs/50479828053/job/155759434087) (5)
   and `N` in a bullet in [PR Web 2](https://github.com/ScientFactory/scient-desktop/actions/runs/50486191303/job/155778714348) (6).
-  The fault was in the test: Undo history starts a new step after a 500 ms pause, and the
-  runner delivered the word's keys further apart. The test now types through `typeQuickly`,
+  The cause is inferred, with strong support: the 501 ms reproduction gives the same results, and
+  queue Web 7 spent 2920 ms on 7 keys, though CI logged no per-transaction times. Undo history
+  starts a new step after a 500 ms pause. The test now types through `typeQuickly`,
   which gives every transaction of the burst the first key's time, so Undo steps follow only
   the editor's own history boundaries and the two distinct Undo assertions stay.
+- Test › `LatexVisualEditor.experience.browser.test.tsx` › an apostrophe typed in a paragraph or list item.
+  Undo left `don't` in a list in [Web 6](https://github.com/ScientFactory/scient-desktop/actions/runs/50287260063/job/155109346086) (1)
+  and `do` in a paragraph in [Web 10](https://github.com/ScientFactory/scient-desktop/actions/runs/50322616373/job/155235896253) (2)
+  and [Web 7](https://github.com/ScientFactory/scient-desktop/actions/runs/50354294329/job/155345150299) (3).
+  All three PR runs were later cancelled. A 501 ms transaction gap reproduced both results.
+  Both cases passed with 10 ms gaps. The cause is inferred from that reproduction, as for
+  `formatCaret` above. The test now types `don't ` through `typeQuickly` and keeps both Undo
+  assertions.
 - Test › `mathEquationNumbers.browser.test.ts` › moves a long row's number under it only where the next row leaves room.
   Three attribute writes appeared in the idle window on December 18 in
   [cancelled PR Web 2](https://github.com/ScientFactory/scient-desktop/actions/runs/50282589559/job/155093256066) (1),
