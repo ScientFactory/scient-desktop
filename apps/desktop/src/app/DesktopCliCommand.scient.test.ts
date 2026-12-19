@@ -53,6 +53,8 @@ const commandIn = (
     isPackaged?: boolean;
     serverRoot?: string;
     env?: NodeJS.ProcessEnv;
+    /** Turns WSL-only mode on for this distro. */
+    wslOnly?: string;
   },
   spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"],
 ) =>
@@ -71,7 +73,12 @@ const commandIn = (
       Effect.provideService(DesktopCliCommand.WindowsUserPathStore, undefined),
       Effect.provide(
         Layer.mergeAll(
-          DesktopAppSettings.layerTest(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            ...(input.wslOnly === undefined
+              ? {}
+              : { wslOnly: true, wslBackendEnabled: true, wslDistro: input.wslOnly }),
+          }),
           DesktopWslEnvironment.layerTest({ isAvailable: true }),
         ),
       ),
@@ -692,6 +699,90 @@ it.layer(NodeServices.layer)("DesktopCliCommand scient and legacy t3 shortcuts",
           });
           expect(registry.path).toBe("C:\\OtherApp");
         }
+      }),
+  );
+});
+
+it.layer(NodeServices.layer)("DesktopCliCommand scient command in WSL", (it) => {
+  it.effect.skipIf(nativePlatform === "win32")(
+    "in WSL-only mode installs scient on Scient's runtime and home and leaves T3's t3 alone",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const linuxHome = yield* fs.makeTempDirectoryScoped({ prefix: "Scient WSL home-" });
+        const localBin = path.join(linuxHome, ".local", "bin");
+        // T3 in the same distro: its own t3 first on PATH, its home, and its `current` link
+        // in the runtime parent Scient's cache shares.
+        const t3Command = path.join(localBin, "t3");
+        const t3CommandSource = "#!/bin/sh\n# Written by T3 Code\nexit 0\n";
+        yield* fs.makeDirectory(localBin, { recursive: true });
+        yield* fs.writeFileString(t3Command, t3CommandSource, { mode: 0o755 });
+        const runtimes = path.join(linuxHome, ".t3", "wsl-runtime");
+        // Reports both home variables: some CLI commands read T3CODE_HOME alone.
+        const server = Effect.fnUntraced(function* (id: string) {
+          const entry = path.join(runtimes, id, "apps/server/dist/bin.mjs");
+          yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
+          yield* fs.writeFileString(
+            entry,
+            `console.log(JSON.stringify({revision:${JSON.stringify(id)},home:process.env.SCIENT_NEXT_HOME,t3Home:process.env.T3CODE_HOME,cli:process.env.T3CODE_CLI_PATH,args:process.argv.slice(2)}));`,
+          );
+        });
+        yield* server("sha256-t3");
+        yield* fs.symlink("sha256-t3", path.join(runtimes, "current"));
+        yield* server("sha256-scient");
+        yield* fs.symlink("sha256-scient", path.join(runtimes, "scient-current"));
+        const distroEnv = {
+          HOME: linuxHome,
+          PATH: `${localBin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+          T3CODE_HOME: path.join(linuxHome, ".t3"),
+          WSL_DISTRO_NAME: "Ubuntu",
+        };
+        // Stands in for wsl.exe: the script runs in a real shell, and nothing else may be spawned.
+        const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          const { command: file, options } = command as ChildProcess.StandardCommand;
+          if (file !== "wsl.exe") return Effect.die(`spawned ${file}`);
+          return real.spawn(
+            ChildProcess.make("sh", ["-s"], { ...options, env: distroEnv, extendEnv: false }),
+          );
+        });
+        const command = yield* commandIn({ home, platform: "win32", wslOnly: "Ubuntu" }, spawner);
+        const installed = path.join(localBin, "scient");
+
+        expect(yield* command.state).toMatchObject({
+          supported: true,
+          installedPath: null,
+          wslDistro: "Ubuntu",
+        });
+        expect(yield* command.install).toEqual({
+          supported: true,
+          installedPath: installed,
+          legacyInstalled: false,
+          onPath: true,
+          launcherPath: null,
+          wslDistro: "Ubuntu",
+        });
+        const args = ["app", "my project"];
+        expect(
+          JSON.parse(
+            yield* real.string(
+              ChildProcess.make(installed, args, { env: distroEnv, extendEnv: false }),
+            ),
+          ),
+        ).toEqual({
+          revision: "sha256-scient",
+          home: path.join(linuxHome, ".scient-next"),
+          t3Home: path.join(linuxHome, ".scient-next"),
+          cli: installed,
+          args,
+        });
+
+        expect((yield* command.uninstall).installedPath).toBeNull();
+        expect(yield* fs.exists(installed)).toBe(false);
+        expect(yield* fs.readFileString(t3Command)).toBe(t3CommandSource);
+        expect(yield* fs.readLink(path.join(runtimes, "current"))).toBe("sha256-t3");
       }),
   );
 });

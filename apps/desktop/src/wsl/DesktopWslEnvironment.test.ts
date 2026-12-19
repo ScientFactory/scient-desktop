@@ -14,6 +14,9 @@ import * as NodeChildProcess from "node:child_process";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
+  // SCIENT-FORK:START — the scient command's runtime link.
+  buildWslCliRuntimeSelectScript,
+  // SCIENT-FORK:END
   buildWslRuntimeInstallScript,
   makeIsAvailable,
   makeWslServiceRegistryReader,
@@ -222,9 +225,86 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(warm.status, warm.stderr).toBe(0);
     expect(parseWslRuntimeRoot(warm.stdout)).toBe(fixture.runtimeRoot);
     // The t3 command in WSL runs whichever runtime the backend selected last.
-    const current = runShell(`set -eu\nreadlink ${sh(`${fixture.runtimeParent}/current`)}`);
-    expect(current.stdout.trim()).toBe(fixture.runtimeId);
+    // SCIENT-FORK:START — a staged tree can still fail preflight, so installing moves no link;
+    // the backend selects the scient command's tree after preflight (buildWslCliRuntimeSelectScript).
+    const current = runShell(`test ! -L ${sh(`${fixture.runtimeParent}/scient-current`)}`);
+    expect(current.status).toBe(0);
+    // SCIENT-FORK:END
   });
+
+  // SCIENT-FORK:START — the scient command follows a link only Scient moves.
+  it("points the scient command at the selected runtime and leaves T3's current link alone", () => {
+    const fixture = createFixture();
+    const linked = runShell(
+      [
+        "set -eu",
+        `mkdir -p ${sh(`${fixture.runtimeParent}/sha256-t3`)}`,
+        `ln -s sha256-t3 ${sh(`${fixture.runtimeParent}/current`)}`,
+      ].join("\n"),
+    );
+    expect(linked.status, linked.stderr).toBe(0);
+    const links = () =>
+      runShell(
+        [
+          `printf 'scient:%s\\n' "$(readlink ${sh(`${fixture.runtimeParent}/scient-current`)})"`,
+          `printf 't3:%s\\n' "$(readlink ${sh(`${fixture.runtimeParent}/current`)})"`,
+          `printf 'scratch:%s\\n' "$(ls -A ${sh(fixture.runtimeParent)} | grep -c tmp || true)"`,
+        ].join("\n"),
+      ).stdout;
+
+    expect(fixture.install().status).toBe(0);
+    expect(readField(links(), "scient")).toBe("");
+
+    // The staged runtime the backend launches, then none for the mounted fallback tree.
+    for (const [runtimeId, linked] of [
+      [fixture.runtimeId, fixture.runtimeId],
+      [null, ""],
+    ] as const) {
+      const selected = runShell(
+        [
+          `HOME=${sh(`${fixture.work}/home`)}`,
+          "export HOME",
+          buildWslCliRuntimeSelectScript(runtimeId),
+        ].join("\n"),
+      );
+      expect(selected.status, selected.stderr).toBe(0);
+      const after = links();
+      expect(readField(after, "scient")).toBe(linked);
+      expect(readField(after, "t3")).toBe("sha256-t3");
+      expect(readField(after, "scratch")).toBe("0");
+    }
+  });
+
+  it("prunes no runtime the scient command links to", () => {
+    const result = runShell(
+      [
+        "set -eu",
+        "work=$(mktemp -d)",
+        'home="$work/home"',
+        'runtime_parent="$home/.t3/wsl-runtime"',
+        'make_ready() { mkdir -p "$runtime_parent/$1/apps/server/dist"; printf ready > "$runtime_parent/$1/.t3code-wsl-runtime-ready"; }',
+        "make_ready sha256-current",
+        "make_ready sha256-previous",
+        "make_ready sha256-linked",
+        "make_ready sha256-old",
+        'touch -d "1 minute ago" "$runtime_parent/sha256-previous"',
+        'touch -d "2 minutes ago" "$runtime_parent/sha256-linked"',
+        'touch -d "3 minutes ago" "$runtime_parent/sha256-old"',
+        // Selecting sha256-current failed, so the command still runs an older runtime.
+        'ln -s sha256-linked "$runtime_parent/scient-current"',
+        `HOME="$home"`,
+        "export HOME",
+        buildWslRuntimePruneScript("sha256-current", null),
+        'test -d "$runtime_parent/sha256-linked"',
+        'test -f "$runtime_parent/scient-current/.t3code-wsl-runtime-ready"',
+        'test ! -e "$runtime_parent/sha256-old"',
+        'rm -rf "$work"',
+      ].join("\n"),
+    );
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+  });
+  // SCIENT-FORK:END
 
   // SCIENT-FORK:START scient-wsl-runtime-cache
   it("reinstalls a cache whose server entry was truncated", () => {

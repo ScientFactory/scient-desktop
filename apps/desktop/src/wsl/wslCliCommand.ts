@@ -1,3 +1,6 @@
+// SCIENT-FORK:START — the WSL command is Scient's: `scient`, Scient's home and its own runtime link.
+import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
+// SCIENT-FORK:END
 import { MARKER } from "../app/DesktopCliShim.ts";
 import { WSL_RUNTIME_CURRENT_LINK } from "./DesktopWslEnvironment.ts";
 
@@ -15,21 +18,42 @@ const PATH_MARKER = "__T3CODE_LOGIN_PATH__";
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
+// SCIENT-FORK:START — the command a WSL terminal runs. A `t3` belongs to T3 and is never read,
+// replaced or removed here.
+const COMMAND = SCIENT_DESKTOP_IDENTITY.cliCommandName;
+// SCIENT-FORK:END
+
 // The runtime folder changes with every app version, so the command follows the link the backend
 // moves at each start. It reads the same home the backend does: the login shell's T3CODE_HOME, else ~/.t3.
+// SCIENT-FORK:START — Scient: home ~/.scient-next; the link moves after preflight (selectCliRuntime).
+// SCIENT-FORK:END
 const LAUNCHER = [
   "#!/bin/sh",
   `# ${MARKER}`,
   // Lets the CLI name this launcher, not the versioned runtime, in the commands it suggests.
   'export T3CODE_CLI_PATH="$0"',
+  // SCIENT-FORK:START — Scient's home, as the desktop launcher reads it; an ambient T3CODE_HOME is T3's.
+  'export SCIENT_NEXT_HOME="${SCIENT_NEXT_HOME:-$HOME/.scient-next}"',
+  // Some commands (theme, trace) read only T3CODE_HOME, so it names Scient's home too, as in the
+  // backend's env (scientWslBackendEnv).
+  'export T3CODE_HOME="$SCIENT_NEXT_HOME"',
   // Exec the resolved folder: pruning keeps a runtime only while a process names its real path.
-  `runtime_dir=$(cd -P "\${T3CODE_HOME:-$HOME/.t3}/wsl-runtime/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null && pwd -P)`,
-  'runtime="$runtime_dir/t3"',
-  'if [ -z "$runtime_dir" ] || [ ! -x "$runtime" ]; then',
-  '  echo "Scient has not started its server in WSL yet. Open the app once to set up this command." >&2',
+  `runtime_dir=$(cd -P "$HOME/.t3/wsl-runtime/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null && pwd -P)`,
+  // Scient's runtime is the Node server tree the backend runs, not a standalone executable.
+  'runtime="$runtime_dir/apps/server/dist/bin.mjs"',
+  'if [ -z "$runtime_dir" ] || [ ! -f "$runtime" ]; then',
+  // The link is also unset while the backend runs from the mounted fallback tree.
+  '  echo "Scient has not set up its WSL server for this command. Start the app with WSL on, then try again." >&2',
+  // SCIENT-FORK:END
   "  exit 127",
   "fi",
-  'exec "$runtime" "$@"',
+  // SCIENT-FORK:START — the backend runs the server with the distro's Node too.
+  "if ! command -v node >/dev/null 2>&1; then",
+  '  echo "Scient needs Node.js on your PATH in WSL to run this command." >&2',
+  "  exit 127",
+  "fi",
+  'exec node "$runtime" "$@"',
+  // SCIENT-FORK:END
   "",
 ].join("\n");
 
@@ -59,7 +83,9 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
     '  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c <"$1")" -le 16384 ] && grep -qF -- "$marker" "$1"',
     "}",
     "installed_at() {",
-    '  for candidate in "$local_bin/t3" "$home_bin/t3"; do',
+    // SCIENT-FORK:START — Scient's command is scient.
+    `  for candidate in "$local_bin/${COMMAND}" "$home_bin/${COMMAND}"; do`,
+    // SCIENT-FORK:END
     '    if is_ours "$candidate"; then printf \'%s\\n\' "$candidate"; return 0; fi',
     "  done",
     "}",
@@ -72,8 +98,10 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
     "  IFS=:",
     "  set -f",
     "  for entry in $1; do",
-    '    if [ -n "$entry" ] && [ -f "$entry/t3" ] && [ -x "$entry/t3" ]; then',
-    "      IFS=$saved_ifs; set +f; printf '%s\\n' \"${entry%/}/t3\"; return 0",
+    // SCIENT-FORK:START — Scient's command is scient.
+    `    if [ -n "$entry" ] && [ -f "$entry/${COMMAND}" ] && [ -x "$entry/${COMMAND}" ]; then`,
+    `      IFS=$saved_ifs; set +f; printf '%s\\n' "\${entry%/}/${COMMAND}"; return 0`,
+    // SCIENT-FORK:END
     "    fi",
     "  done",
     "  IFS=$saved_ifs",
@@ -102,20 +130,24 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
           "target=$(installed_at)",
           'first=$(first_t3 "$path")',
           'if [ -n "$first" ] && [ ! "$first" -ef "$target" ] && ! is_ours "$first"; then',
-          '  fail "Another t3 at $first runs first in a new terminal. Remove it, then install again."',
+          // SCIENT-FORK:START — Scient's command is scient.
+          `  fail "Another ${COMMAND} at $first runs first in a new terminal. Remove it, then install again."`,
+          // SCIENT-FORK:END
           "fi",
-          // Prefer a folder a new terminal already searches; never replace a t3 the app did not write.
+          // SCIENT-FORK:START — Scient's command is scient.
+          // Prefer a folder a new terminal already searches; never replace a scient the app did not write.
           'if [ -z "$target" ]; then',
           '  for dir in "$local_bin" "$home_bin"; do',
-          '    if on_path "$dir" "$path" && [ ! -e "$dir/t3" ] && [ ! -L "$dir/t3" ]; then target="$dir/t3"; break; fi',
+          `    if on_path "$dir" "$path" && [ ! -e "$dir/${COMMAND}" ] && [ ! -L "$dir/${COMMAND}" ]; then target="$dir/${COMMAND}"; break; fi`,
           "  done",
           "fi",
           'if [ -z "$target" ]; then',
           '  for dir in "$local_bin" "$home_bin"; do',
-          '    if [ ! -e "$dir/t3" ] && [ ! -L "$dir/t3" ]; then target="$dir/t3"; break; fi',
+          `    if [ ! -e "$dir/${COMMAND}" ] && [ ! -L "$dir/${COMMAND}" ]; then target="$dir/${COMMAND}"; break; fi`,
           "  done",
           "fi",
-          '[ -n "$target" ] || fail "Another t3 command is already in ~/.local/bin and ~/bin."',
+          `[ -n "$target" ] || fail "Another ${COMMAND} command is already in ~/.local/bin and ~/bin."`,
+          // SCIENT-FORK:END
           'staging="$target.$$.tmp"',
           'if ! { mkdir -p "${target%/*}" &&',
           `  printf '%s' ${shellQuote(LAUNCHER)} >"$staging" &&`,
@@ -126,7 +158,9 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
         ]
       : action === "uninstall"
         ? [
-            'for candidate in "$local_bin/t3" "$home_bin/t3"; do',
+            // SCIENT-FORK:START — Scient's command is scient.
+            `for candidate in "$local_bin/${COMMAND}" "$home_bin/${COMMAND}"; do`,
+            // SCIENT-FORK:END
             '  if is_ours "$candidate"; then rm -f "$candidate" || fail "Could not remove $candidate."; fi',
             "done",
           ]

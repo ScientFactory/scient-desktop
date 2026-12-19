@@ -811,8 +811,8 @@ The current committed alignment through
 [the 2026-12-19 f887baaea9d receipt](docs/internals/t3-upstream-sync-20261219-f887baaea9d.md), Scient PR #1541.
 Literal merge `b461a8ad3836dcc8ed2ab095243dcc90d1124811` retains the 339 official commits after
 `379b2c99e45` from owned base `54e6ed7f43212693189c6808289c0f0df2725ba4`.
-T3's migrations 162–164 are 172–174 here. T3's WSL-only CLI command is held off (#1540) and its
-per-version update retry limit is recorded but not enforced (#1539).
+T3's migrations 162–164 are 172–174 here. T3's WSL-only CLI command was held off until #1540 made
+it install `scient`, and its per-version update retry limit is recorded but not enforced (#1539).
 
 The previous committed alignment through
 `379b2c99e457084c4ebec8c16f6019bd4f523009` is recorded in

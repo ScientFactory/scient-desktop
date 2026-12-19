@@ -113,6 +113,13 @@ export class DesktopWslEnvironment extends Context.Service<
     // SCIENT-FORK:START scient-wsl-runtime-cache
     readonly invalidateRuntime: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
     // SCIENT-FORK:END scient-wsl-runtime-cache
+    // SCIENT-FORK:START — points the scient command in WSL at the cached runtime a backend passed
+    // preflight with, or unlinks it (null) for the mounted tree; best effort.
+    readonly selectCliRuntime: (
+      distro: string | null,
+      runtimeId: string | null,
+    ) => Effect.Effect<void>;
+    // SCIENT-FORK:END
     readonly ensureNodePty: (
       distro: string | null,
       linuxAppRoot: string,
@@ -264,8 +271,10 @@ const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")
 const WSL_RUNTIME_READY_MARKER = ".t3code-wsl-runtime-ready";
 const WSL_RUNTIME_SELECTED_MARKER = ".t3code-wsl-runtime-selected";
 const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
-/** Under the runtime parent: a link to the runtime the backend last started, for the t3 command. */
-export const WSL_RUNTIME_CURRENT_LINK = "current";
+// SCIENT-FORK:START — Scient's own link: T3 moves `current` in the same ~/.t3/wsl-runtime parent.
+/** Under the runtime parent: a link to the tree the backend last launched, for the scient command. */
+export const WSL_RUNTIME_CURRENT_LINK = "scient-current";
+// SCIENT-FORK:END
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
@@ -314,9 +323,9 @@ export const buildWslRuntimeInstallScript = (
     "}",
     "select_runtime() {",
     `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
-    // A failed link only leaves the t3 command on the runtime before; startup goes on.
-    `  ln -sfn ${shellQuote(safeRuntimeId)} "$runtime_parent/.current.tmp.$$" &&`,
-    `    mv -Tf "$runtime_parent/.current.tmp.$$" "$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}" || true`,
+    // SCIENT-FORK:START — a staged tree can still fail its node-pty probe and fall back to the
+    // mounted tree, so the scient command's link moves only after preflight (selectCliRuntime).
+    // SCIENT-FORK:END
     "}",
     'mkdir -p "$runtime_parent"',
     `runtime_lock="$runtime_parent/.${safeRuntimeId}.install.lock"`,
@@ -438,6 +447,10 @@ export const buildWslRuntimePruneScript = (runtimeId: string, t3Home: string | n
     '  [ -d "$candidate" ] || continue',
     '  [ "$candidate" != "$current_runtime" ] || continue',
     '  [ "$candidate" != "$previous_runtime" ] || continue',
+    // SCIENT-FORK:START — keep the runtime the scient command links to, even when selecting a newer
+    // one failed.
+    `  [ ! "$candidate" -ef "$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}" ] || continue`,
+    // SCIENT-FORK:END
     '  ! runtime_in_use "$candidate" || continue',
     "  candidate_name=${candidate##*/}",
     '  candidate_lock="$runtime_parent/.${candidate_name}.install.lock"',
@@ -470,6 +483,29 @@ export const buildWslRuntimeInvalidateScript = (runtimeId: string): string => {
   ].join("\n");
 };
 // SCIENT-FORK:END scient-wsl-runtime-cache
+
+// SCIENT-FORK:START — the scient command in WSL runs a runtime in this cache, where pruning spares
+// the one it links to and any a process still runs. A null id unlinks it: the mounted fallback tree
+// lives on the Windows side, whose extraction cleanup cannot see WSL processes.
+export const buildWslCliRuntimeSelectScript = (runtimeId: string | null): string => {
+  const link = `"$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}"`;
+  const staging = `"$runtime_parent/.${WSL_RUNTIME_CURRENT_LINK}.tmp.$$"`;
+  return [
+    "set -eu",
+    runtimeParentAssignment(null),
+    ...(runtimeId === null
+      ? [`rm -f ${link}`]
+      : [
+          'mkdir -p "$runtime_parent"',
+          `if ! { ln -sfn ${shellQuote(sanitizeWslRuntimeId(runtimeId))} ${staging} &&`,
+          `  mv -Tf ${staging} ${link}; }; then`,
+          `  rm -f ${staging}`,
+          "  exit 1",
+          "fi",
+        ]),
+  ].join("\n");
+};
+// SCIENT-FORK:END
 
 const parseAbsolutePathField = (stdout: string, field: string): string | null => {
   const prefix = `${field}:`;
@@ -997,6 +1033,28 @@ const invalidateWslRuntimeImpl = Effect.fn("desktop.wsl.invalidateRuntimeImpl")(
 });
 // SCIENT-FORK:END scient-wsl-runtime-cache
 
+// SCIENT-FORK:START — see buildWslCliRuntimeSelectScript.
+const selectWslCliRuntimeImpl = Effect.fn("desktop.wsl.selectCliRuntimeImpl")(function* (
+  distro: string | null,
+  runtimeId: string | null,
+): Effect.fn.Return<void, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const result = yield* runWslShell(
+    distro,
+    buildWslCliRuntimeSelectScript(runtimeId),
+    RUNTIME_INVALIDATE_TIMEOUT,
+    { resolveNode: false },
+  );
+  if (result.transportFailure === null && result.exitCode === 0) return;
+
+  const detail = `${result.stdout}${result.stderr}`.trim().slice(-500);
+  yield* Effect.logWarning("Could not point the scient command in WSL at the backend's runtime.", {
+    distro,
+    runtimeId,
+    detail: detail || `exit ${result.exitCode}`,
+  });
+});
+// SCIENT-FORK:END
+
 const probeWslDistros: Effect.Effect<
   readonly WslDistro[],
   DesktopWslDistroListError,
@@ -1359,6 +1417,12 @@ export interface DesktopWslEnvironmentTestStub {
   // SCIENT-FORK:START scient-wsl-runtime-cache
   readonly invalidateRuntime?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
   // SCIENT-FORK:END scient-wsl-runtime-cache
+  // SCIENT-FORK:START — see buildWslCliRuntimeSelectScript.
+  readonly selectCliRuntime?: (
+    distro: string | null,
+    runtimeId: string | null,
+  ) => Effect.Effect<void>;
+  // SCIENT-FORK:END
   readonly ensureNodePty?: (
     distro: string | null,
     linuxAppRoot: string,
@@ -1414,6 +1478,13 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
         },
       ),
       // SCIENT-FORK:END scient-wsl-runtime-cache
+      // SCIENT-FORK:START — see buildWslCliRuntimeSelectScript.
+      selectCliRuntime: Effect.fn("DesktopWslEnvironment.selectCliRuntime")(
+        function (distro, runtimeId) {
+          return stub.selectCliRuntime?.(distro, runtimeId) ?? Effect.void;
+        },
+      ),
+      // SCIENT-FORK:END
       ensureNodePty: Effect.fn("DesktopWslEnvironment.ensureNodePty")(
         function (distro, linuxAppRoot, options) {
           return Effect.succeed(
@@ -1510,6 +1581,11 @@ export const layer = Layer.effect(
         return provideSpawner(invalidateWslRuntimeImpl(distro, runtimeId));
       }),
       // SCIENT-FORK:END scient-wsl-runtime-cache
+      // SCIENT-FORK:START — see buildWslCliRuntimeSelectScript.
+      selectCliRuntime: Effect.fn("desktop.wsl.selectCliRuntime")(function (distro, runtimeId) {
+        return provideSpawner(selectWslCliRuntimeImpl(distro, runtimeId));
+      }),
+      // SCIENT-FORK:END
       ensureNodePty: Effect.fn("desktop.wsl.ensureNodePty")(
         function (distro, linuxAppRoot, options) {
           return provideSpawner(ensureNodePtyImpl(distro, linuxAppRoot, options));

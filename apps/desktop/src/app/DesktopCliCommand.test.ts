@@ -132,9 +132,7 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
   return { registry, spawner };
 };
 
-// SCIENT-FORK:START — unused while the WSL-only tests that gate on it are quarantined.
-const _hasPosixShell = NodeChildProcess.spawnSync("sh", ["-c", "true"]).status === 0;
-// SCIENT-FORK:END
+const hasPosixShell = NodeChildProcess.spawnSync("sh", ["-c", "true"]).status === 0;
 
 it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
   it.effect("links the launcher onto PATH and removes only that link", () =>
@@ -356,11 +354,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(yield* Effect.promise(() => store.read())).toBe("C:\\Alpha;%USERPROFILE%\\Beta");
     }),
   );
-  // SCIENT-FORK:START — the WSL-only command is held (scientWslCliCommandEnabled in DesktopCliCommand.ts).
-
-  // quarantine: #1540 Scient holds T3's WSL-only command until wslCliCommand installs Scient's command.
-  it.effect.skip(
-    // SCIENT-FORK:END
+  it.effect.skipIf(!hasPosixShell)(
     "in WSL-only mode installs t3 in the distro, where it follows the backend's runtime",
     () =>
       Effect.gen(function* () {
@@ -369,7 +363,16 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const home = yield* fs.makeTempDirectoryScoped();
         const linuxHome = yield* fs.makeTempDirectoryScoped();
         const aliasDir = `${linuxHome}/alias`;
-        const distroPath = `${aliasDir}:${linuxHome}/.local/bin:/usr/bin:/bin`;
+        // SCIENT-FORK:START — the distro's Node, which runs Scient's server tree.
+        const nodeDir = `${linuxHome}/node/bin`;
+        yield* fs.makeDirectory(nodeDir, { recursive: true });
+        yield* fs.writeFileString(
+          `${nodeDir}/node`,
+          `#!/bin/sh\necho "$* via $T3CODE_CLI_PATH"\n`,
+          { mode: 0o755 },
+        );
+        const distroPath = `${aliasDir}:${linuxHome}/.local/bin:${nodeDir}:/usr/bin:/bin`;
+        // SCIENT-FORK:END
         const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
         for (const profile of [".profile", ".zprofile"]) {
           yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");
@@ -386,7 +389,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
           );
         });
         const command = yield* commandIn({ home, platform: "win32", wslOnly: "Ubuntu" }, spawner);
-        const installed = `${linuxHome}/.local/bin/t3`;
+        // SCIENT-FORK:START — Scient's command is named scient.
+        const installed = `${linuxHome}/.local/bin/scient`;
+        // SCIENT-FORK:END
         const runT3 = () =>
           NodeChildProcess.spawnSync(installed, ["--version"], {
             env: distroEnv,
@@ -396,6 +401,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* command.state).toEqual({
           supported: true,
           installedPath: null,
+          // SCIENT-FORK:START — Scient also reports the legacy t3 shortcut it upgrades.
+          legacyInstalled: false,
+          // SCIENT-FORK:END
           onPath: false,
           launcherPath: null,
           wslDistro: "Ubuntu",
@@ -406,53 +414,56 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
 
         // A link to the launcher earlier on PATH is the launcher, not another t3.
         yield* fs.makeDirectory(aliasDir);
-        yield* fs.symlink(installed, `${aliasDir}/t3`);
+        // SCIENT-FORK:START — Scient's command is named scient.
+        yield* fs.symlink(installed, `${aliasDir}/scient`);
+        // SCIENT-FORK:END
         expect(yield* command.state).toMatchObject({ installedPath: installed, onPath: true });
         expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
         yield* fs.remove(aliasDir, { recursive: true });
 
         // Each app version stages a new runtime and prunes old ones; the backend moves `current`.
         const runtimes = path.join(linuxHome, ".t3", "wsl-runtime");
+        // SCIENT-FORK:START — Scient's runtime is a Node server tree behind its own link.
+        const entry = path.join("apps", "server", "dist", "bin.mjs");
         for (const id of ["sha256-old", "sha256-new"]) {
-          yield* fs.makeDirectory(path.join(runtimes, id), { recursive: true });
-          yield* fs.writeFileString(
-            path.join(runtimes, id, "t3"),
-            `#!/bin/sh\necho "$0 $* via $T3CODE_CLI_PATH"\n`,
-            { mode: 0o755 },
-          );
-          yield* fs.remove(path.join(runtimes, "current")).pipe(Effect.ignore);
-          yield* fs.symlink(id, path.join(runtimes, "current"));
+          yield* fs.makeDirectory(path.dirname(path.join(runtimes, id, entry)), {
+            recursive: true,
+          });
+          yield* fs.writeFileString(path.join(runtimes, id, entry), "");
+          yield* fs.remove(path.join(runtimes, "scient-current")).pipe(Effect.ignore);
+          yield* fs.symlink(id, path.join(runtimes, "scient-current"));
         }
         yield* fs.remove(path.join(runtimes, "sha256-old"), { recursive: true });
         // Pruning spares a runtime only while a process names its real folder.
         expect(runT3().stdout).toBe(
-          `${path.join(yield* fs.realPath(runtimes), "sha256-new", "t3")} --version via ${installed}\n`,
+          `${path.join(yield* fs.realPath(runtimes), "sha256-new", entry)} --version via ${installed}\n`,
         );
 
-        const theirs = path.join(linuxHome, "bin", "t3");
+        const theirs = path.join(linuxHome, "bin", "scient");
+        // SCIENT-FORK:END
         yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
         yield* fs.writeFileString(theirs, "npm's t3\n");
         expect(yield* command.uninstall).toMatchObject({ installedPath: null, onPath: false });
         expect(yield* fs.exists(installed)).toBe(false);
         expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
         // The launcher the Windows command uses is never written in WSL-only mode.
-        expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3.cmd"))).toBe(false);
+        // SCIENT-FORK:START — Scient's launcher is scient.cmd.
+        expect(yield* fs.exists(path.join(home, ".t3", "bin", "scient.cmd"))).toBe(false);
+        // SCIENT-FORK:END
       }),
   );
-  // SCIENT-FORK:START — the WSL-only command is held (scientWslCliCommandEnabled in DesktopCliCommand.ts).
-
-  // quarantine: #1540 Scient holds T3's WSL-only command until wslCliCommand installs Scient's command.
-  it.effect.skip(
-    // SCIENT-FORK:END
+  it.effect.skipIf(!hasPosixShell)(
     "in WSL-only mode keeps the Windows launcher when WSL is off or does not answer",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped();
-        const launcher = path.join(home, ".t3", "bin", "t3.cmd");
+        // SCIENT-FORK:START — Scient's launcher is scient.cmd, and only a launcher it wrote counts.
+        const launcher = path.join(home, ".t3", "bin", "scient.cmd");
         yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
-        yield* fs.writeFileString(launcher, "");
+        yield* fs.writeFileString(launcher, `rem ${DesktopCliShim.MARKER}\r\n`);
+        // SCIENT-FORK:END
         // A distro that fails to start prints nothing.
         const real = yield* ChildProcessSpawner.ChildProcessSpawner;
         const spawned: Array<string> = [];
@@ -465,6 +476,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* failing.state).toEqual({
           supported: false,
           installedPath: null,
+          // SCIENT-FORK:START — Scient also reports the legacy t3 shortcut it upgrades.
+          legacyInstalled: false,
+          // SCIENT-FORK:END
           onPath: false,
           launcherPath: launcher,
         });
