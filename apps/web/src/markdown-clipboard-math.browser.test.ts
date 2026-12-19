@@ -1,6 +1,9 @@
 import katex from "katex";
 import { describe, expect, it } from "vite-plus/test";
-import { chatMarkdownClipboardPayload } from "./markdown-clipboard";
+import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
+import { registerScientClipboard } from "./scient/clipboard/scientClipboard";
+
+registerScientClipboard();
 
 function fixture(display = false) {
   const host = document.createElement("p");

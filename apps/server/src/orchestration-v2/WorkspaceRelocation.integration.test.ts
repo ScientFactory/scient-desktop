@@ -25,6 +25,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
@@ -39,6 +40,7 @@ const policyLayer = RuntimePolicy.layerFromProjectStore.pipe(
     }),
   ),
   Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+  Layer.provide(AgentSourceControlEnvironment.layerNone),
   Layer.provide(
     Layer.mergeAll(
       projectsLayer,

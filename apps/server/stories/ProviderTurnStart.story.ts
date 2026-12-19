@@ -379,4 +379,29 @@ describe("Regressions: Provider turn startup", () => {
       }),
     );
   });
+
+  it.effect("[#59206] Codex does not get another thread's full message as user input", () => {
+    const thread = Thread.ref("inter-thread-receiver");
+    const body = `MARKER_UPDATE_BODY ${"recognizable update text ".repeat(80)}`;
+    return Story.make({
+      name: "inter-thread-receiver",
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, body, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("inter-thread-sender"),
+        }),
+      ),
+      // Codex keeps every user message verbatim across compactions, so the body must not be one.
+      // SCIENT-FORK: the reference names Scient's thread reader.
+      Story.turnStarts(
+        thread,
+        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*scient_thread_inspect .*"itemId":"turn-item:message:/,
+      ),
+    );
+  });
 });

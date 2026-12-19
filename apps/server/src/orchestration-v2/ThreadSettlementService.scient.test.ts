@@ -162,6 +162,7 @@ const makeHarness = Effect.fn("makeScientSettlementHarness")(function* (
     Layer.mock(PullRequestService.PullRequestService)({
       subscribeMerges: PubSub.subscribe(merges).pipe(Effect.map(Stream.fromSubscription)),
       subscribeRefreshes: Stream.never,
+      pollsChecks: () => false,
     }),
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () => Effect.succeed(null),

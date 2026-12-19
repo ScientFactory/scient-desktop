@@ -27,6 +27,7 @@ import { ScientTooltip } from "../presentation/ScientTooltip";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { DIFF_SURFACE_THEME_UNSAFE_CSS, resolveDiffThemeName } from "~/lib/diffRendering";
 import { environmentPdfSource } from "~/scient/pdf/pdfSource";
 import { scientificSourceLanguageOverride } from "~/scient/presentation/sourceLanguage";
@@ -647,7 +648,10 @@ export default function EnvironmentFilePreview(props: {
         {file && props.environmentId === primaryEnvironmentId ? (
           <OpenInPicker
             environmentId={props.environmentId}
-            keybindings={props.keybindings}
+            openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
+              props.keybindings,
+              "editor.openFavorite",
+            )}
             availableEditors={props.availableEditors}
             openInCwd={file.canonicalPath}
             compact

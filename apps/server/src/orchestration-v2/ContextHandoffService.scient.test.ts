@@ -130,6 +130,7 @@ const readBounded = (scheduledTaskId?: string) => {
   return ContextHandoffService.readPortableForkItems(
     {
       getForkHistoryItems: () => Effect.die("A bounded read keeps bodies out of memory."),
+      getHandoffItems: () => Effect.die("A bounded read keeps bodies out of memory."),
       getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
       getThreadRecords: () =>
         Effect.succeed({ turnItems: [prompt("run:fresh", scheduledTaskId)] }) as never,
@@ -284,6 +285,7 @@ it.effect("portable fork references keep frozen rows and drop removed conversati
     const items = yield* ContextHandoffService.readPortableForkItems(
       {
         getForkHistoryItems: () => Effect.die("A bounded read keeps bodies out of memory."),
+        getHandoffItems: () => Effect.die("A bounded read keeps bodies out of memory."),
         getThreadRecords: () => Effect.die("A Scient fork names no run-fork ancestor."),
         getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
         getContextHistoryCandidates: (_threadId, runIds) =>
@@ -336,7 +338,8 @@ it.effect("a Scient fork resolves local copies and frozen rows together", () =>
           return Effect.succeed([frozen, imported]);
         },
         // The thread's own runless rows include the copy its history already lists.
-        getThreadRecords: () => Effect.succeed({ turnItems: [frozen, imported] }) as never,
+        getHandoffItems: () => Effect.succeed([frozen, imported]),
+        getThreadRecords: () => Effect.die("A Scient fork names no run-fork ancestor."),
         getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
       },
       source,

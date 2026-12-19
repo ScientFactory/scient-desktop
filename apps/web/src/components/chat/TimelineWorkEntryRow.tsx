@@ -1,4 +1,10 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+// SCIENT-FORK:START — Scient's trace icons ahead of the shared ones (scient/presentation/traceIcons.ts).
+import {
+  TRACE_ICON_STROKE,
+  scientWorkEntryIconName as workEntryIconName,
+} from "~/scient/presentation/traceIcons";
+// SCIENT-FORK:END
 import { workEntryPathPresentation } from "./MessagesTimeline.logic";
 import { activityIssuePolicy } from "@t3tools/client-runtime/work-log/issue-presentation";
 import { CircleXIcon } from "lucide-react";
@@ -7,7 +13,6 @@ import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-lab
 // SCIENT-FORK:START — work entry labels keep their reading order right to left.
 import { workEntryLabelDirectionProps } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:END
-import { TRACE_ICON_STROKE } from "~/scient/presentation/traceIcons";
 // SCIENT-FORK:START — Compute calls own a single work-log disclosure.
 import { ComputeToolWorkRow } from "~/scient/compute/ComputeToolActivity";
 import { isComputeRunTool } from "~/scient/compute/computeToolRunProjection";
@@ -103,10 +108,9 @@ import {
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
 import {
-  workToneIcon,
+  workToneIconClassName,
   workEntryRawCommand,
   buildToolCallExpandedBody,
-  workEntryIconName,
   sliceThoughtPreviewSource,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
@@ -520,7 +524,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         icon={
           <ToolActivityIconView
             icon={workEntry.toolIcon ?? workEntry.toolSource?.icon}
-            fallbackName={workEntryIconName(workEntry, m)}
+            fallbackName={workEntryIconName(workEntry)}
             className="size-4 text-muted-foreground"
             muted
           />
@@ -651,7 +655,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       </WorkLogRow>
     );
   }
-  const iconConfig = workToneIcon(workEntry.tone);
+  const toneIconClassName = workToneIconClassName(workEntry.tone);
   const showWarningIndicator = workEntry.sourceActivityKind === "runtime.warning";
   const showFailedIndicator =
     !showWarningIndicator && workEntryDisplayIndicatesToolFailure(workEntry);
@@ -660,9 +664,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showFailedIndicator &&
     (workEntrySignalsSevereFailure(workEntry) || !workLogEntryIsToolLike(workEntry));
   const entryIconName =
-    showWarningIndicator || showDestructiveRowStyle
-      ? "circle-alert"
-      : workEntryIconName(workEntry, m);
+    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);
   const entryToolIcon =
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
@@ -813,7 +815,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           ? failedToolIconClassName
           : workEntry.tone === "tool"
             ? "text-trace-icon"
-            : iconConfig.className,
+            : toneIconClassName,
   );
   // SCIENT-FORK:END
   const headingClass = showWarningIndicator
@@ -983,6 +985,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <TimelineRowTimestamp
               createdAt={workEntry.createdAt}
               timestampFormat={timestampFormat}
+              className="leading-6"
             />
           ) : null}
           {createdThread ? (

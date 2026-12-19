@@ -1,5 +1,11 @@
-import { scientTraceIcon, type ScientTraceIconName } from "~/scient/presentation/traceIconSet";
+// SCIENT-FORK:START — the shared icon names plus those only Scient draws
+// (scient/presentation/traceIconSet.ts), and Scient's local-image check.
+import {
+  scientTraceIcon,
+  type ScientWorkEntryIconName as WorkEntryIconName,
+} from "~/scient/presentation/traceIconSet";
 import { remoteImageAddress } from "~/scient/presentation/remoteImageAddress";
+// SCIENT-FORK:END
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { type ToolActivityIcon } from "@t3tools/contracts";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
@@ -34,32 +40,6 @@ export const failedToolIconClassName = "text-tool-error-icon/40";
 export function toolIconAcceptsTint(toolIcon: ToolActivityIcon | undefined): boolean {
   return toolIcon === undefined;
 }
-
-export type WorkEntryIconName =
-  // SCIENT-FORK:START — names only Scient draws (scient/presentation/traceIconSet.ts).
-  | ScientTraceIconName
-  // SCIENT-FORK:END
-  | "bot"
-  | "brain"
-  | "browser"
-  | "check"
-  | "list-todo"
-  | "circle-alert"
-  | "computer"
-  | "code"
-  | "device"
-  | "eye"
-  | "globe"
-  | "hammer"
-  | "message-circle"
-  | "search"
-  | "square-pen"
-  | "terminal"
-  | "pull-request"
-  | "t3-code"
-  | "wrench"
-  | "x"
-  | "zap";
 
 function BrowserAppIcon({ className }: { className: string }) {
   return (

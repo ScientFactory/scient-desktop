@@ -770,6 +770,7 @@ function OpenCommandPaletteDialog(props: {
   }
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
+  const [pendingBrowseItemValue, setPendingBrowseItemValue] = useState<string | null>(null);
   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
     null,
   );
@@ -1344,6 +1345,7 @@ function OpenCommandPaletteDialog(props: {
   const pushPaletteView = useStableCallback((view: CommandPaletteView): void => {
     viewGeneration.current += 1;
     browseNavigation.invalidate();
+    setPendingBrowseItemValue(null);
     dispatchSearch({ type: "push", view });
     highlightClearedRef.current = true;
     // SCIENT-FORK:START — browse highlight and new-folder draft share navigation resets.
@@ -1355,6 +1357,7 @@ function OpenCommandPaletteDialog(props: {
   const popView = useStableCallback((): void => {
     viewGeneration.current += 1;
     browseNavigation.invalidate();
+    setPendingBrowseItemValue(null);
     cloneLookupGeneration.current += 1;
     setIsRemoteProjectLookingUp(false);
     // SCIENT-FORK:START
@@ -1376,6 +1379,7 @@ function OpenCommandPaletteDialog(props: {
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
     browseNavigation.invalidate();
+    setPendingBrowseItemValue(null);
     clearTypedHighlight();
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
       cloneLookupGeneration.current += 1;
@@ -1410,6 +1414,18 @@ function OpenCommandPaletteDialog(props: {
       popView();
     }
   }
+
+  const runBrowseNavigation = async (
+    pendingItemValue: string | null,
+    load: () => Promise<void>,
+    commit: () => void,
+  ): Promise<void> => {
+    setPendingBrowseItemValue(pendingItemValue);
+    await browseNavigation.run(load, () => {
+      setPendingBrowseItemValue(null);
+      commit();
+    });
+  };
 
   const startAddProjectBrowse = (environmentId: EnvironmentId, driveRoot?: string): void => {
     // SCIENT-FORK:START — warm the chat code; open the picker without awaiting the prefetch
@@ -1513,10 +1529,11 @@ function OpenCommandPaletteDialog(props: {
     discoveryPending = false,
     // SCIENT-FORK:END
   ): CommandPaletteView["groups"] => {
+    const localFolderItemValue = `action:add-project:${environmentId}:local`;
     const sourceItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [
       {
         kind: "action",
-        value: `action:add-project:${environmentId}:local`,
+        value: localFolderItemValue,
         searchTerms: ["local", "folder", "directory", "browse"],
         title: gt`Open folder`,
         description: gt`Use files you already have`,
@@ -3288,7 +3305,9 @@ function OpenCommandPaletteDialog(props: {
     // SCIENT-FORK:START — the browse scope follows the folder the server resolved
     let resolvedDirectoryPath: string | null = null;
     // SCIENT-FORK:END
-    await browseNavigation.run(
+    const entry = visibleBrowseEntries.find((candidate) => candidate.name === name);
+    await runBrowseNavigation(
+      entry ? `browse:${entry.fullPath}` : null,
       async () => {
         const result = await prefetchBrowsePath(getBrowseDirectoryPath(nextQuery));
         resolvedDirectoryPath = result ? ensureBrowseDirectoryPath(result.parentPath) : null;
@@ -3315,7 +3334,8 @@ function OpenCommandPaletteDialog(props: {
     // SCIENT-FORK:START — the browse scope follows the folder the server resolved
     let resolvedDirectoryPath: string | null = null;
     // SCIENT-FORK:END
-    await browseNavigation.run(
+    await runBrowseNavigation(
+      "browse:up",
       async () => {
         const result = await prefetchBrowsePath(parentPath);
         resolvedDirectoryPath = result ? ensureBrowseDirectoryPath(result.parentPath) : null;
@@ -4228,7 +4248,10 @@ function OpenCommandPaletteDialog(props: {
           </CommandFooterAction>
         ) : null}
       </div>
-    ) : isThreadSearchPending && !isLinkedThreadSearch && !isBrowsing ? (
+    ) : isThreadSearchPending &&
+      !isLinkedThreadSearch &&
+      !isBrowsing &&
+      resultRows.rows.length > 0 ? (
       // In the footer, so the list keeps its height while message results may
       // still arrive below it.
       <span className="text-muted-foreground text-xs">
@@ -4443,6 +4466,7 @@ function OpenCommandPaletteDialog(props: {
           rows={resultRows.rows}
           listRef={resultListRef}
           highlightedItemValue={highlightedItemValue}
+          pendingItemValue={pendingBrowseItemValue}
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}
           onExecuteItem={executeItem}

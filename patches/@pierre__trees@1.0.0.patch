@@ -1,61 +1,70 @@
+diff --git a/dist/components/OverflowText.js b/dist/components/OverflowText.js
+index b986a3c8568d68901f134d391d532fdb2a7b209e..f91b7438bf5291e0471907416a271f0a489af617 100644
+--- a/dist/components/OverflowText.js
++++ b/dist/components/OverflowText.js
+@@ -55,6 +55,17 @@ const splitFirst = (contents, { splitOffset } = {}) => {
+ 	const splitIndex = splitOffset;
+ 	return [contents.slice(0, splitIndex), contents.slice(splitIndex)];
+ };
++// Letters of Hebrew, Arabic and the other right-to-left scripts.
++const RTL_SCRIPT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
++const isRtlLetter = (char) => char !== void 0 && /\p{L}/u.test(char) && RTL_SCRIPT.test(char);
++// The two segments lay out left to right, so a split inside a right-to-left run (digits after it join the run) swaps its halves.
++const splitsRtlRun = (contents, splitIndex) => {
++	let before = splitIndex - 1;
++	while (before >= 0 && !/\p{L}/u.test(contents[before])) before--;
++	let after = splitIndex;
++	while (after < contents.length && !/[\p{L}\p{N}]/u.test(contents[after])) after++;
++	return isRtlLetter(contents[before]) && after < contents.length && (isRtlLetter(contents[after]) || /\p{N}/u.test(contents[after]));
++};
+ function OverflowMarker({ children, marker, variant = "default" }) {
+ 	"use no memo";
+ 	return /* @__PURE__ */ jsx("div", {
+@@ -68,20 +79,23 @@ function OverflowMarker({ children, marker, variant = "default" }) {
+ }
+ function OverflowContent(options) {
+ 	"use no memo";
+-	const { mode, children } = options;
++	const { mode, children, dir } = options;
+ 	return /* @__PURE__ */ jsxs("div", { children: [/* @__PURE__ */ jsx("div", {
+ 		"data-truncate-content": "visible",
++		dir,
+ 		children: mode === "fruncate" ? /* @__PURE__ */ jsx("span", { children }) : children
+ 	}), /* @__PURE__ */ jsx("div", {
+ 		"data-truncate-content": "overflow",
++		dir,
+ 		"aria-hidden": true,
+ 		children: mode === "fruncate" ? /* @__PURE__ */ jsx("span", { children }) : children
+ 	})] });
+ }
+-function OverflowText({ children, mode = "truncate", marker = "…", variant = "default", ...props }) {
++function OverflowText({ children, mode = "truncate", marker = "…", variant = "default", contentDir, ...props }) {
+ 	"use no memo";
+ 	const contentNode = /* @__PURE__ */ jsx(OverflowContent, {
+ 		mode,
++		dir: contentDir,
+ 		children
+ 	}, "content");
+ 	const markerNode = /* @__PURE__ */ jsx(OverflowMarker, {
+@@ -183,6 +197,13 @@ function MiddleTruncate({ children, contents, priority = "end", split = "center"
+ 			splitIndex: typeof splitIndex === "number" ? splitIndex : void 0,
+ 			splitOffset: typeof splitOffset === "number" ? splitOffset : void 0
+ 		});
++		if (splitsRtlRun(children, firstHalfMessage.length)) return /* @__PURE__ */ jsx(Truncate, {
++			...props,
++			className,
++			style,
++			contentDir: "auto",
++			children
++		});
+ 		const firstIsLarger = firstHalfMessage.length >= secondHalfMessage.length;
+ 		const firstCanBeSimple = priority === "equal" && !firstIsLarger;
+ 		const secondCanBeSimple = priority === "equal" && firstIsLarger;
 diff --git a/dist/render/FileTreeView.js b/dist/render/FileTreeView.js
-index b4c7ee4..6c55094 100644
+index b4c7ee4..1a21a42 100644
 --- a/dist/render/FileTreeView.js
 +++ b/dist/render/FileTreeView.js
-@@ -18,6 +18,30 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
- import { jsx, jsxs } from "preact/jsx-runtime";
- //#region src/render/FileTreeView.tsx
- /** @jsxImportSource preact */
-+// SCIENT-FORK: A filename is one bidi paragraph. Splitting an RTL run into
-+// separately laid-out truncation halves changes its visible reading order.
-+function renderFileTreeLabel(name, flattened = false) {
-+	if (/[\u0590-\u08ff\uFB1D-\uFDFF\uFE70-\uFEFC\u{1E900}-\u{1E95F}]/u.test(name)) return /* @__PURE__ */ jsx("span", {
-+		"data-file-tree-bidi-label": true,
-+		dir: "auto",
-+		title: name,
-+		style: {
-+			display: "block",
-+			minWidth: 0,
-+			overflow: "hidden",
-+			textOverflow: "ellipsis",
-+			whiteSpace: "nowrap",
-+			textAlign: "left",
-+			unicodeBidi: "isolate"
-+		},
-+		children: name
-+	});
-+	return flattened ? /* @__PURE__ */ jsx(Truncate, { children: name }) : /* @__PURE__ */ jsx(MiddleTruncate, {
-+		minimumLength: 5,
-+		split: "extension",
-+		children: name
-+	});
-+}
- function formatFlattenedSegments(row, renameInput = null, dragTargetFlattenedSegmentPath = null) {
- 	"use no memo";
- 	const segments = row.flattenedSegments;
-@@ -29,7 +53,7 @@ function formatFlattenedSegments(row, renameInput = null, dragTargetFlattenedSeg
- 			return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx("span", {
- 				"data-item-flattened-subitem": segment.path,
- 				"data-item-flattened-subitem-drag-target": dragTargetFlattenedSegmentPath === segment.path ? "true" : void 0,
--				children: isLast && renameInput != null ? renameInput : /* @__PURE__ */ jsx(Truncate, { children: segment.name })
-+				children: isLast && renameInput != null ? renameInput : renderFileTreeLabel(segment.name, true)
- 			}), index < segments.length - 1 ? " / " : ""] }, segment.path);
- 		})
- 	});
-@@ -378,11 +402,7 @@ function renderFileTreeRowContent(row, resolveIcon, { actionLaneEnabled = false,
- 		}),
- 		/* @__PURE__ */ jsx("div", {
- 			"data-item-section": "content",
--			children: row.isFlattened ? formatFlattenedSegments(row, renameInput, dragTargetFlattenedSegmentPath) : renameInput ?? /* @__PURE__ */ jsx(MiddleTruncate, {
--				minimumLength: 5,
--				split: "extension",
--				children: row.name
--			})
-+			children: row.isFlattened ? formatFlattenedSegments(row, renameInput, dragTargetFlattenedSegmentPath) : renameInput ?? renderFileTreeLabel(row.name)
- 		}),
- 		decorationLaneEnabled ? /* @__PURE__ */ jsx("div", {
- 			"data-item-section": "decoration",
-@@ -421,7 +441,8 @@ function renderStyledRow(frame, row, key, options = {}) {
+@@ -421,7 +421,8 @@ function renderStyledRow(frame, row, key, options = {}) {
  		ariaLabel: labels.renameItem(getFileTreeRowAriaLabel(row)),
  		isFlattened: row.isFlattened,
  		value: renamingValue,
@@ -65,7 +74,7 @@ index b4c7ee4..6c55094 100644
  			renameView.commit();
  		},
  		onInput: (event) => {
-@@ -515,6 +536,11 @@ function renderStyledRow(frame, row, key, options = {}) {
+@@ -515,6 +516,11 @@ function renderStyledRow(frame, row, key, options = {}) {
  		children: rowContent
  	});
  }
@@ -77,7 +86,7 @@ index b4c7ee4..6c55094 100644
  function renderRangeChildren(frame, range, hiddenRowPaths) {
  	if (range.end < range.start) return [];
  	return frame.controller.getVisibleRows(range.start, range.end).filter((row) => !hiddenRowPaths.has(getFileTreeRowPath(row))).map((row, slotIndex) => renderStyledRow(frame, row, range.start + slotIndex));
-@@ -526,6 +552,30 @@ function FileTreeView({ composition, controller, gitStatusByPath, ignoredGitDire
+@@ -526,6 +532,30 @@ function FileTreeView({ composition, controller, gitStatusByPath, ignoredGitDire
  	const isScrollingRef = useRef(false);
  	const listRef = useRef(null);
  	const renameInputRef = useRef(null);
@@ -108,7 +117,7 @@ index b4c7ee4..6c55094 100644
  	const rootRef = useRef(null);
  	const scrollRef = useRef(null);
  	const searchInputRef = useRef(null);
-@@ -1773,6 +1823,7 @@ function FileTreeView({ composition, controller, gitStatusByPath, ignoredGitDire
+@@ -1773,6 +1803,7 @@ function FileTreeView({ composition, controller, gitStatusByPath, ignoredGitDire
  		onRowClick: handleRowClick,
  		openContextMenuForRow,
  		registerButton: registerRowButton,

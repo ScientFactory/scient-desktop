@@ -34,7 +34,9 @@ import {
   type ScientWordsHastOptions,
 } from "../scient/markdown/scientWordsHast";
 import { restoreScientWordsMath, scientWordsFormula } from "../scient/math/scientWordsMath";
+import { registerScientClipboard } from "../scient/clipboard/scientClipboard";
 // SCIENT-FORK:END
+import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -581,7 +583,22 @@ const windowsPath = (url: string) => {
   return /^[A-Za-z]:[\\/]/.test(path) ? path : undefined;
 };
 
-const driveFileUrl = (path: string) => `file:///${path.replaceAll("\\", "/")}`;
+const normalizeDriveSegment = (value: string) => {
+  const escaped = value.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
+  try {
+    decodeURIComponent(escaped);
+    return normalizeUri(escaped);
+  } catch {
+    return normalizeUri(value.replaceAll("%", "%25"));
+  }
+};
+
+const driveFileUrl = (path: string) =>
+  `file:///${path
+    .replaceAll("\\", "/")
+    .split(/([?#])/)
+    .map(normalizeDriveSegment)
+    .join("")}`;
 
 const isElement = (node: unknown, tagName?: string): node is Element =>
   (node as Element | undefined)?.type === "element" &&
@@ -1204,7 +1221,7 @@ function breakLines(paragraph: Element, breaks: boolean) {
 }
 
 /**
- * The wrapper copying reads (markdown-clipboard's MATH_SELECTOR): the formula's TeX, as the source
+ * The wrapper copying reads (markdownClipboard's MATH_SELECTOR): the formula's TeX, as the source
  * Words drew it from, so copying any part of a formula copies the whole of it.
  */
 // A formula wider than its block scrolls, with room for the glyphs that reach past its box; in a
@@ -1917,3 +1934,14 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   visit(parse(probe, { windowsPaths: true }));
   return definitions;
 }
+
+// Copy and paste ask Words where a bare URL ends: a trailing "?" stays outside, but "?q" joins it.
+setBareLinkMeasure((text) => {
+  const [paragraph] = markdownTree(text, { singleTilde: false }).children;
+  const link = paragraph?.type === "element" ? paragraph.children[0] : undefined;
+  return link?.type === "element" && link.tagName === "a" ? link.position?.end.offset : undefined;
+});
+
+// SCIENT-FORK:START — Scient's copy of rendered chat: direction, content and equations.
+registerScientClipboard();
+// SCIENT-FORK:END

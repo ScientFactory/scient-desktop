@@ -172,6 +172,8 @@ function layerProjectionStore(
       getProjectThreadTitles: () => Effect.succeed([]),
       getConversationFork: () => Effect.succeed(null),
       getReleasableFiles: () => Effect.succeed([]),
+      getHandoffItems: () => Effect.die("unused"),
+      sumTurnStartHistory: () => Effect.die("unused"),
       getTurnStartHistory: () => Effect.die("unused"),
       getNativeHistoryEstimates: () => Effect.die("unused native estimate"),
       getProviderSwitchHistory: () => Effect.die("unused"),

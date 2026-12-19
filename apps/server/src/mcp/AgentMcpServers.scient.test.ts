@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as AgentMcpServers from "./AgentMcpServers.ts";
 
 it.effect(
@@ -92,6 +93,11 @@ it.effect(
       );
     }).pipe(
       Effect.scoped,
-      Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+      Effect.provide(
+        AgentMcpServers.layer.pipe(
+          Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
     ),
 );

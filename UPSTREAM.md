@@ -777,6 +777,14 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`f887baaea9d1d1b05dafc788e8058f692e05e3b6` is recorded in
+[the 2026-12-19 f887baaea9d receipt](docs/internals/t3-upstream-sync-20261219-f887baaea9d.md), Scient PR #1541.
+Literal merge `b461a8ad3836dcc8ed2ab095243dcc90d1124811` retains the 339 official commits after
+`379b2c99e45` from owned base `54e6ed7f43212693189c6808289c0f0df2725ba4`.
+T3's migrations 162–164 are 172–174 here. T3's WSL-only CLI command is held off (#1540) and its
+per-version update retry limit is recorded but not enforced (#1539).
+
+The previous committed alignment through
 `379b2c99e457084c4ebec8c16f6019bd4f523009` is recorded in
 [the 2026-12-18 379b2c99e45 receipt](docs/internals/t3-upstream-sync-20261218-379b2c99e45.md), Scient PR #1483.
 Literal merge `088d75f195a0fd8515e3bd50df26087693a11a5a` retains the 492 official commits after

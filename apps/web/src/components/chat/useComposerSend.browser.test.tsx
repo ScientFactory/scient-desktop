@@ -45,7 +45,7 @@ import type { useQueuedRunEdit } from "./useQueuedRunEdit";
 import { toastManager } from "../ui/toast";
 // SCIENT-FORK: `/feedback` opens Send feedback to Scient.
 import { useFeedbackDraft } from "../../scient/feedback/feedbackStore";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { responseContextRecord, threadContextReference } from "../../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 
@@ -254,7 +254,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       currentRouteThreadKeyRef: route,
       serverProjection: null,
       hasHeldQueuedRuns: false,
-      onForkConversation: noop,
+      onForkLatest: undefined,
       captureSendReadingPosition: () => ({
         atEnd: true,
         firstMessage: false,
@@ -650,6 +650,10 @@ describe("mounted composer send admission owner", () => {
       const requestId = RuntimeRequestId.make("local-command-feedback");
       const respond = vi.fn();
       const onForkConversation = vi.fn();
+      // The fork opens once the typed command is consumed, as ChatView's `/fork` does.
+      const onForkLatest = async (consumeCommand: () => boolean) => {
+        if (consumeCommand()) onForkConversation();
+      };
       await using fixture = await setup({
         pendingApprovals: [
           {
@@ -661,7 +665,7 @@ describe("mounted composer send admission owner", () => {
           },
         ],
         onRespondToApproval: respond,
-        onForkConversation,
+        onForkLatest,
       });
       fixture.context = { ...fixture.context, prompt, shownPendingApprovalIds: [requestId] };
       fixture.input.promptRef.current = prompt;

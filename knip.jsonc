@@ -329,6 +329,15 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    // SCIENT-FORK:START
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      // T3's composer direction extension; Scient's (apps/web/src/scient/bidi) replaces it with the
+      // conversation's direction preference, so it stays exported as T3 ships it for upstream
+      // changes to merge.
+      "ignoreIssues": { "src/composerEditor/textDirection.ts": ["exports"] },
+    },
+    // SCIENT-FORK:END
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.

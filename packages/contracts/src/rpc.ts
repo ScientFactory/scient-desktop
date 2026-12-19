@@ -1488,11 +1488,14 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   // SCIENT-FORK:START — `conversationOnly` asks where the conversation alone could go. The reply
   // echoes it, so a client knows this server read it: an older one ignores the field.
   payload: Schema.Struct({ threadId: ThreadId, conversationOnly: ThreadHandoffConversationOnly }),
+  // SCIENT-FORK:END
   success: Schema.Struct({
     options: Schema.Array(ThreadHandoffOption),
+    scratch: Schema.optionalKey(Schema.Boolean),
+    // SCIENT-FORK:START
     conversationOnly: ThreadHandoffConversationOnly,
+    // SCIENT-FORK:END
   }),
-  // SCIENT-FORK:END
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 

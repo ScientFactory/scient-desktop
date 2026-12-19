@@ -5,6 +5,7 @@ import {
   isWorkspaceBrowserPreviewPath,
   isWorkspacePdfPreviewPath,
   isWorkspacePreviewEntryPath,
+  decodeFilePreviewText,
   officePreviewKind,
 } from "./filePreview.ts";
 
@@ -52,10 +53,16 @@ describe("workspace file previews", () => {
     expect(hostPreviewMimeTypeFromExtension(extension)?.toLowerCase()).toBe(mimeType.toLowerCase());
   });
 
-  // Legacy binary decks need a converter the preview does not have.
+  // Legacy binary decks need a converter the preview does not have. Like any unfamiliar type they
+  // are offered to the text viewer, whose byte check rejects the OLE container as binary.
   it.each(["deck.ppt", "deck.pps"])("leaves legacy deck %s unsupported", (name) => {
     expect(officePreviewKind({ name })).toBeNull();
-    expect(filePreviewKind({ name, mimeType: "" })).toBe("unsupported");
+    expect(filePreviewKind({ name, mimeType: "" })).toBe("text");
+    const oleHeader = new Uint8Array(512);
+    oleHeader.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0, 0x3e, 0, 3, 0]);
+    expect(() => decodeFilePreviewText(oleHeader)).toThrow(
+      expect.objectContaining({ code: "text-binary" }),
+    );
     expect(isWorkspacePreviewEntryPath(name)).toBe(false);
   });
 });

@@ -303,6 +303,10 @@ async function startApp() {
   };
   const electronArgs = devProtocolClient ? [`--t3code-dev-root=${desktopDir}`] : [];
   if (remoteDebuggingPort) electronArgs.push(`--remote-debugging-port=${remoteDebuggingPort}`);
+  // e.g. --use-mock-keychain, so a test instance never touches the login keychain.
+  electronArgs.push(
+    ...(process.env.T3CODE_DESKTOP_EXTRA_ELECTRON_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []),
+  );
   electronArgs.push(...conversationOpenArguments);
   const launchArgs = devProtocolClient
     ? electronArgs

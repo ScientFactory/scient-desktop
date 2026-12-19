@@ -50,14 +50,26 @@ vi.mock("@tanstack/react-router", async (actual) => ({
   ...(await actual<typeof import("@tanstack/react-router")>()),
   useNavigate: () => state.navigate,
 }));
-vi.mock("~/state/environments", () => ({
-  useEnvironments: () => {
-    useSyncExternalStore(subscribe, () => state.revision);
-    return { environments: state.environments };
-  },
-  useEnvironmentProviders: () => new Map(state.providers),
-  usePrimaryEnvironmentId: () => state.primary,
-}));
+vi.mock("~/state/environments", async () => {
+  const { reuseProviderUpdateCandidates } =
+    await import("~/components/ProviderUpdateLaunchNotification.logic");
+  return {
+    useEnvironments: () => {
+      useSyncExternalStore(subscribe, () => state.revision);
+      return { environments: state.environments };
+    },
+    useEnvironmentProviders: () => new Map(state.providers),
+    // T3's ProviderUpdatesAction reads its one-click targets from this hook.
+    useProviderUpdateCandidates: () =>
+      new Map(
+        [...state.providers].map(([environmentId, providers]) => [
+          environmentId,
+          reuseProviderUpdateCandidates(null, providers),
+        ]),
+      ),
+    usePrimaryEnvironmentId: () => state.primary,
+  };
+});
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: () => state.cliUpdate,
 }));

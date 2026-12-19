@@ -67,12 +67,14 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       // SCIENT-FORK: Scient sends hints with its saved words, within its own smaller term limit;
       // a repeated hint takes no term's place.
       const words = Array.from({ length: 14 }, (_, index) => `word${index}`);
+      // OpenAI and ElevenLabs reject this hint, so it must not take one of their slots.
+      const rejected = "<one two three four five six>";
       const transcribe = (pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer)) =>
         service
           .transcribe(provider, pcm, {
             ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
             speechLanguage: "en",
-            speechHints: ["Server", "T3 Code", "T3 Code", ...words],
+            speechHints: ["Server", "T3 Code", rejected, "T3 Code", ...words],
           })
           .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
       yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
@@ -111,12 +113,11 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
         ],
       );
       // SCIENT-FORK: saved words go first.
-      expect(form.getAll(fields.keyterms)).toEqual([
-        "Canonical",
-        "Server",
-        "T3 Code",
-        ...words.slice(0, 13),
-      ]);
+      expect(form.getAll(fields.keyterms)).toEqual(
+        provider === "xai"
+          ? ["Canonical", "Server", "T3 Code", rejected, ...words.slice(0, 12)]
+          : ["Canonical", "Server", "T3 Code", ...words.slice(0, 13)],
+      );
       expect(form.get(fields.language)).toBe("en");
       expect([...form.keys()].at(-1)).toBe("file");
       const wav = new DataView(

@@ -211,6 +211,7 @@ export function AssistantCitationCommentEditor({
                   size="xs"
                   disabled={submissionBlocked}
                   onPointerDown={(event) => event.preventDefault()}
+                  data-citation-save=""
                   onClick={submit}
                 />
               }

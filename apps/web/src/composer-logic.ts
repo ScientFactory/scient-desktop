@@ -1,3 +1,4 @@
+import "./composer-markdown-math";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import type {
   AssistantCitation,
@@ -5,6 +6,7 @@ import type {
   EnvironmentId,
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 // SCIENT-FORK:START — composer citations include quotes from workspace files.
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
@@ -16,7 +18,7 @@ import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/com
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
-} from "./composer-editor-mentions";
+} from "@t3tools/client-runtime/composer-editor/mentions";
 
 import {
   resolveShortcutCommand,
@@ -29,15 +31,15 @@ export {
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
-// SCIENT-FORK: "fork" reseats conversation forks in the composer slash menu.
+// SCIENT-FORK: "fork-worktree" opens Scient's fork card with New worktree switched on.
 // SCIENT-FORK: "feedback" opens "Send feedback to Scient".
 export type ComposerSlashCommand =
   | "model"
-  | "fork"
-  | "fork-worktree"
   | "side"
   | "btw"
   | "clear"
+  | "fork"
+  | "fork-worktree"
   | "feedback";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
@@ -61,16 +63,6 @@ export function formatAssistantCitationForComposer(citation: AssistantCitation, 
 
 export function formatCitationForComposer(citation: ComposerCitation, comment = "") {
   return `${serializeComposerCitation(withComposerCitationComment(citation, comment))} `;
-}
-
-export function composerRequiresModifier(
-  sendShortcut: ClientSettings["sendShortcut"] | undefined,
-  prompt: string,
-) {
-  return (
-    sendShortcut === "mod-enter" ||
-    (sendShortcut === "mod-enter-multiline" && /[\r\n]/.test(prompt))
-  );
 }
 
 export function composerSubmissionIntentForKey(input: {
@@ -298,10 +290,6 @@ export function composerStateAtPromptEnd(
     cursor,
     trigger: literalText ? null : detectComposerTrigger(text, text.length),
   };
-}
-
-export function isStandaloneForkSlashCommand(text: string): boolean {
-  return /^\/fork\s*$/i.test(text.trim());
 }
 
 /**
