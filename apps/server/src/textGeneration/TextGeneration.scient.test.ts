@@ -509,6 +509,47 @@ describe("TextGeneration.make", () => {
       expect(received?.model).toBe(astra63);
     }),
   );
+  it.effect(
+    "chooses from live discovery while a refresh that dropped the default is unpublished",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("omp");
+        const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+        const snapshot = nativeSnapshot(instanceId, "omp", {
+          models: [model("local/keyless"), model("openai/unknown-price")],
+        });
+        // The registry still holds the catalog before the refresh.
+        const published = [
+          {
+            ...snapshot,
+            models: [{ ...model("local/old"), isDefault: true }, model("local/keyless")],
+          },
+        ];
+        let received: ModelSelection | undefined;
+        const instance = makeStubInstance(
+          instanceId,
+          makeStubTextGeneration({
+            generateBranchName: (input) =>
+              Effect.sync(() => {
+                received = input.modelSelection;
+                return { branch: "generated" };
+              }),
+          }),
+          { driver: "omp", snapshot: Effect.succeed(snapshot) },
+        );
+        const settings = {
+          providerModelPreferences: {
+            [instanceId]: { hiddenModels: ["local/old"], modelOrder: [], shownModels: [] },
+          },
+        };
+        yield* (yield* makeGeneration([instance], settings, published)).generateBranchName({
+          cwd: process.cwd(),
+          message: "Feature",
+          modelSelection: createModelSelection(instanceId, "omp-default"),
+        });
+        expect(received?.model).toBe("local/keyless");
+      }),
+  );
   it.effect("trusts discovery's availability over the registry's last catalog", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("pi");

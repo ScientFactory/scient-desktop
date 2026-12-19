@@ -503,6 +503,27 @@ export function getTextGenerationModelOptionsByInstance(
   );
 }
 
+// SCIENT-FORK:START
+/**
+ * A dedicated model's first value: the default text-generation selection, or, when that resolves
+ * to no model (a native agent whose shown models the person hid), the first provider's model that
+ * `usable` accepts.
+ */
+export function dedicatedModelSeed(
+  settings: UnifiedSettings,
+  providers: ReadonlyArray<ServerProvider>,
+  defaultSelection: ModelSelection,
+  usable: (selection: ModelSelection) => boolean,
+): ModelSelection {
+  if (defaultSelection.model !== "") return defaultSelection;
+  return (
+    providers
+      .map((provider) => resolveAppModelSelectionState(settings, [provider]))
+      .find((candidate) => candidate.model !== "" && usable(candidate)) ?? defaultSelection
+  );
+}
+// SCIENT-FORK:END
+
 export function selectsPlanAgent(options: ModelSelection["options"]): boolean {
   return options?.some((option) => option.id === "agent" && option.value === "plan") ?? false;
 }

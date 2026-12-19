@@ -19,6 +19,7 @@ import {
   getDefaultProviderInstanceModel,
 } from "./providerInstances";
 import {
+  dedicatedModelSeed,
   getAppModelOptionsForInstance,
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
@@ -232,6 +233,45 @@ describe("saved choices under curated defaults", () => {
       favorites: (testCase.favorites ?? []).map((model) => ({ provider: base.instanceId, model })),
     };
     expect(resolveAppModelSelectionState(settings, [published]).model).toBe(testCase.expected);
+  });
+
+  it("seeds a dedicated model from another provider when the default shows no model", () => {
+    const scient: ServerProvider = {
+      ...provider({
+        provider: ProviderDriverKind.make("scient"),
+        instanceId: "scient",
+        models: [astra63, astra62],
+      }),
+    };
+    const published: ServerProvider = {
+      ...scient,
+      models: scient.models.map((model) => ({ ...model, hiddenByDefault: model.slug === astra62 })),
+    };
+    const muse = provider({
+      provider: ProviderDriverKind.make("muse"),
+      instanceId: "muse",
+      models: ["muse-wonder-1.0"],
+    });
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      textGenerationModelSelection: createModelSelection(
+        scient.instanceId,
+        SCIENT_DEFAULT_TEXT_GENERATION_MODEL,
+      ),
+      providerModelPreferences: {
+        [scient.instanceId]: { hiddenModels: [astra63], modelOrder: [], shownModels: [] },
+      },
+    };
+    const providers = [published, muse];
+    const defaultSelection = resolveAppModelSelectionState(settings, providers);
+    expect(defaultSelection.model).toBe("");
+    expect(dedicatedModelSeed(settings, providers, defaultSelection, () => true)).toMatchObject({
+      instanceId: muse.instanceId,
+      model: "muse-wonder-1.0",
+    });
+    // A usable default is the seed, as before.
+    const usable = createModelSelection(muse.instanceId, "muse-wonder-1.0");
+    expect(dedicatedModelSeed(settings, providers, usable, () => false)).toBe(usable);
   });
 
   it("keeps a picked model hidden only by a curated default, not one the person hid", () => {

@@ -37,8 +37,14 @@ export function settingsAutomaticModel(input: {
     driver,
     markDefaultHiddenModels(driver, input.models, input.featured),
   );
+  // A published default discovery no longer offers is a publication still pending: until it
+  // lands, the default is chosen from the live catalog as that publication will choose it.
+  const publishedStillOffered =
+    typeof input.publishedDefault === "string" &&
+    input.models.some((model) => model.slug === input.publishedDefault && !model.unavailableReason);
   const published =
-    input.publishedDefault === null
+    input.publishedDefault === null ||
+    (input.publishedDefault !== undefined && !publishedStillOffered)
       ? marked
       : marked.map(({ isDefault: _chosen, ...model }) =>
           model.slug === input.publishedDefault ? { ...model, isDefault: true } : model,
