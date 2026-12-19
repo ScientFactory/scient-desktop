@@ -12,9 +12,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
+import { isHardLinkTo } from "../scient/workspace/ProjectFolderLinks.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -263,4 +266,180 @@ it.live("keeps a worktree whose name ends in whitespace while a project lies ins
       assert.isTrue(yield* fileSystem.exists(sibling));
     }),
   ),
+);
+
+// Windows without Developer Mode refuses a symbolic link to anyone but an administrator (EPERM).
+// Only the service sees this host: Git and its processes still run on the real one.
+const layerRefusingSymlinks = Layer.mergeAll(
+  Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fileSystem): FileSystem.FileSystem => ({
+      ...fileSystem,
+      symlink: (_target, path) =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "FileSystem",
+            method: "symlink",
+            pathOrDescriptor: path,
+            cause: Object.assign(new Error("EPERM: operation not permitted, symlink"), {
+              code: "EPERM",
+            }),
+          }),
+        ),
+    })),
+  ).pipe(Layer.provide(NodeServices.layer)),
+  Layer.succeed(HostProcess.Platform, "win32"),
+);
+
+const withSymlinksRefused = <A, E>(
+  test: (
+    state: TaskFoldersTestState,
+  ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>> | Scope.Scope>,
+) => {
+  const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
+  return test(state).pipe(
+    Effect.provide(
+      layerTaskFoldersWithGit(state, undefined, layerRefusingSymlinks).pipe(
+        Layer.provideMerge(
+          GitVcsDriver.layer.pipe(
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-task-folders-" }),
+            ),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+    Effect.scoped,
+  );
+};
+
+/** A plain folder of repositories beside the agents' own folders and guidance. */
+const multiRepositoryFolder = Effect.gen(function* () {
+  const { fileSystem, path, tmp, run, repository } = yield* fixture;
+  const shop = path.join(tmp, "shop");
+  const api = yield* repository("shop/api");
+  const web = yield* repository("shop/web");
+  yield* fileSystem.makeDirectory(path.join(shop, ".claude"));
+  yield* fileSystem.makeDirectory(path.join(shop, ".scient", "skills"), { recursive: true });
+  yield* fileSystem.writeFileString(path.join(shop, ".scient", "skills", "keep.md"), "keep\n");
+  yield* fileSystem.writeFileString(path.join(shop, "AGENTS.md"), "guidance\n");
+  const originalsIntact = Effect.gen(function* () {
+    assert.isTrue(yield* fileSystem.exists(path.join(shop, ".claude")));
+    assert.equal(
+      yield* fileSystem.readFileString(path.join(shop, ".scient", "skills", "keep.md")),
+      "keep\n",
+    );
+    assert.equal(yield* fileSystem.readFileString(path.join(shop, "AGENTS.md")), "guidance\n");
+    assert.equal(yield* fileSystem.readFileString(path.join(api, "README.md")), "shop/api\n");
+  });
+  // A storage sweep's own checkout removal; outside the app, the default one cannot read Windows
+  // file identities, and the links beside the checkouts are what these tests remove.
+  const removeCheckout = (checkout: {
+    readonly repositoryPath: string;
+    readonly worktreePath: string;
+  }) =>
+    run(checkout.repositoryPath, "worktree", "remove", "--force", checkout.worktreePath).pipe(
+      Effect.as(null),
+      Effect.orDie,
+    );
+  return { fileSystem, path, shop, api, web, originalsIntact, removeCheckout };
+});
+
+it.live("links a plain project folder into a worktree when Windows refuses symbolic links", () =>
+  withSymlinksRefused((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, shop, api, web, originalsIntact, removeCheckout } =
+        yield* multiRepositoryFolder;
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api, web);
+      const { taskFolder } = yield* create("feature");
+      const projectPath = taskFolder.projectPath;
+
+      // The folders lead to the originals, and the guidance is the same file.
+      for (const name of [".claude", ".scient"])
+        assert.equal(
+          yield* fileSystem.realPath(path.join(projectPath, name)),
+          path.join(shop, name),
+        );
+      assert.isTrue(
+        yield* isHardLinkTo(path.join(projectPath, "AGENTS.md"), path.join(shop, "AGENTS.md")),
+      );
+      assert.equal(taskFolder.repositories.length, 2);
+      assert.isTrue(yield* fileSystem.exists(path.join(projectPath, "api", ".git")));
+
+      // What the child writes through a link is the project's, as with a symbolic link.
+      yield* fileSystem.writeFileString(path.join(projectPath, ".scient", "note.md"), "child\n");
+      assert.equal(
+        yield* fileSystem.readFileString(path.join(shop, ".scient", "note.md")),
+        "child\n",
+      );
+
+      // Removal unlinks; it never reaches through a link into the project.
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const { kept } = yield* taskFolders.remove({
+        root: taskFolder.root,
+        force: false,
+        forget: true,
+        projectCommands: "permitted",
+        removeCheckout,
+      });
+      assert.deepEqual(kept, []);
+      assert.isFalse(yield* fileSystem.exists(taskFolder.root));
+      yield* originalsIntact;
+      assert.equal(
+        yield* fileSystem.readFileString(path.join(shop, ".scient", "note.md")),
+        "child\n",
+      );
+    }),
+  ),
+);
+
+it.live(
+  "keeps a thread's own files beside Windows links, and a forced removal spares the project",
+  () =>
+    withSymlinksRefused((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, shop, api, originalsIntact, removeCheckout } =
+          yield* multiRepositoryFolder;
+        state.workspaceRoot = shop;
+        state.trackedFolders = tracked(api);
+        const { taskFolder } = yield* create("feature");
+        const projectPath = taskFolder.projectPath;
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        // Replaced rather than written in place, the guidance became the thread's own file.
+        yield* fileSystem.writeFileString(path.join(projectPath, "AGENTS.tmp"), "thread\n");
+        yield* fileSystem.rename(
+          path.join(projectPath, "AGENTS.tmp"),
+          path.join(projectPath, "AGENTS.md"),
+        );
+
+        const { kept } = yield* taskFolders.remove({
+          root: taskFolder.root,
+          force: false,
+          forget: false,
+          projectCommands: "permitted",
+          removeCheckout,
+        });
+        assert.deepEqual(
+          kept.map((entry) => entry.reason),
+          ["has files that exist only in this folder"],
+        );
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(projectPath, "AGENTS.md")),
+          "thread\n",
+        );
+
+        yield* taskFolders.remove({
+          root: taskFolder.root,
+          force: true,
+          forget: true,
+          projectCommands: "permitted",
+          removeCheckout,
+        });
+        assert.isFalse(yield* fileSystem.exists(taskFolder.root));
+        yield* originalsIntact;
+      }),
+    ),
 );

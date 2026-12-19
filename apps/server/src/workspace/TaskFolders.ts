@@ -51,6 +51,13 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+// SCIENT-FORK:START windows-project-folder-links
+import {
+  isHardLinkTo,
+  linkProjectEntry,
+  type ProjectFolderLinkError,
+} from "../scient/workspace/ProjectFolderLinks.ts";
+// SCIENT-FORK:END windows-project-folder-links
 import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
@@ -911,8 +918,10 @@ const make = Effect.gen(function* () {
     source: string,
     target: string,
     trackedRepositories: ReadonlyArray<string>,
-  ) => Effect.Effect<void, PlatformError.PlatformError> = Effect.fnUntraced(
-    function* (source, target, trackedRepositories) {
+    // SCIENT-FORK:START windows-project-folder-links
+  ) => Effect.Effect<void, PlatformError.PlatformError | ProjectFolderLinkError> =
+    // SCIENT-FORK:END windows-project-folder-links
+    Effect.fnUntraced(function* (source, target, trackedRepositories) {
       yield* fileSystem.makeDirectory(target, { recursive: true });
       for (const name of yield* fileSystem.readDirectory(source)) {
         const entry = path.join(source, name);
@@ -922,11 +931,12 @@ const make = Effect.gen(function* () {
         if (trackedRepositories.some((repository) => isWithinRoot(path, repository, entry))) {
           yield* linkFolder(entry, link, trackedRepositories);
         } else {
-          yield* fileSystem.symlink(entry, link);
+          // SCIENT-FORK:START windows-project-folder-links
+          yield* linkProjectEntry({ fileSystem, onWindows, source: entry, link });
+          // SCIENT-FORK:END windows-project-folder-links
         }
       }
-    },
-  );
+    });
 
   /**
    * Makes room for a worktree at `relative` inside a linked folder: a link on the way becomes a
@@ -955,11 +965,23 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  /** Unlinks links and removes the folders that leaves empty; files and checkouts stay. */
+  // SCIENT-FORK:START windows-project-folder-links
+  /** Whether a file in the project folder is Windows' hard link to its original, not a file of its own. */
+  const isOriginalFile = (file: string, original: string | undefined) =>
+    onWindows && original !== undefined ? isHardLinkTo(file, original) : Effect.succeed(false);
+  // SCIENT-FORK:END windows-project-folder-links
+
+  /**
+   * Unlinks links and removes the folders that leaves empty; files and checkouts stay. A file at
+   * the same place in `source`, the folder `target` stands in for, may be a link to it too.
+   */
   const removeLinks: (
     target: string,
+    // SCIENT-FORK:START windows-project-folder-links
+    source?: string,
+    // SCIENT-FORK:END windows-project-folder-links
   ) => Effect.Effect<boolean, PlatformError.PlatformError | RemoveEmptyDirectoryError> =
-    Effect.fnUntraced(function* (target) {
+    Effect.fnUntraced(function* (target, source) {
       if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) {
         yield* fileSystem.remove(target);
         return true;
@@ -969,23 +991,43 @@ const make = Effect.gen(function* () {
       if (yield* isRepository(target)) return false;
       let empty = true;
       for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
-        if (type === "File" || !(yield* removeLinks(path.join(target, name)))) empty = false;
+        // SCIENT-FORK:START windows-project-folder-links
+        const original = source === undefined ? undefined : path.join(source, name);
+        if (type === "File" && (yield* isOriginalFile(path.join(target, name), original))) {
+          // Removing a hard link removes only this name; the original keeps its data.
+          yield* fileSystem.remove(path.join(target, name));
+          continue;
+        }
+        if (type === "File" || !(yield* removeLinks(path.join(target, name), original)))
+          empty = false;
+        // SCIENT-FORK:END windows-project-folder-links
       }
       return empty && (yield* removeEmptyDirectory(target));
     });
 
   /** Whether `removeLinks` would leave nothing: only links and folders of links are inside. */
-  const holdsOnlyLinks: (target: string) => Effect.Effect<boolean, PlatformError.PlatformError> =
-    Effect.fnUntraced(function* (target) {
+  const holdsOnlyLinks: (
+    target: string,
+    // SCIENT-FORK:START windows-project-folder-links
+    source?: string,
+    // SCIENT-FORK:END windows-project-folder-links
+  ) => Effect.Effect<boolean, PlatformError.PlatformError> = Effect.fnUntraced(
+    function* (target, source) {
       if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return true;
       if (!(yield* exists(target))) return true;
       if ((yield* fileSystem.stat(target)).type !== "Directory") return false;
       if (yield* isRepository(target)) return false;
       for (const { name, type } of yield* fileSystem.readDirectoryEntries(target)) {
-        if (type === "File" || !(yield* holdsOnlyLinks(path.join(target, name)))) return false;
+        // SCIENT-FORK:START windows-project-folder-links
+        const original = source === undefined ? undefined : path.join(source, name);
+        if (type === "File" && (yield* isOriginalFile(path.join(target, name), original))) continue;
+        if (type === "File" || !(yield* holdsOnlyLinks(path.join(target, name), original)))
+          return false;
+        // SCIENT-FORK:END windows-project-folder-links
       }
       return true;
-    });
+    },
+  );
 
   const allocateRoot = Effect.fn("TaskFolders.allocateRoot")(function* (
     taskPlan: TaskFolderPlan,
@@ -1220,9 +1262,21 @@ const make = Effect.gen(function* () {
       }
     } else if (!projectHoldsKept) {
       // A folder that stays keeps its links: restoring relinks only a folder that is gone.
-      projectGone = yield* holdsOnlyLinks(projectPath).pipe(
+      projectGone = yield* holdsOnlyLinks(
+        projectPath,
+        // SCIENT-FORK:START windows-project-folder-links
+        taskFolder.projectRoot,
+        // SCIENT-FORK:END windows-project-folder-links
+      ).pipe(
         Effect.flatMap((onlyLinks) =>
-          onlyLinks ? removeLinks(projectPath) : Effect.succeed(false),
+          onlyLinks
+            ? removeLinks(
+                projectPath,
+                // SCIENT-FORK:START windows-project-folder-links
+                taskFolder.projectRoot,
+                // SCIENT-FORK:END windows-project-folder-links
+              )
+            : Effect.succeed(false),
         ),
         Effect.orElseSucceed(() => false),
       );
@@ -1789,7 +1843,16 @@ const make = Effect.gen(function* () {
           ? // Git may or may not have left an empty folder where the link was.
             removeEmptyDirectory(worktreePath).pipe(
               Effect.ignore,
-              Effect.andThen(fileSystem.symlink(repositoryPath, worktreePath)),
+              // SCIENT-FORK:START windows-project-folder-links
+              Effect.andThen(
+                linkProjectEntry({
+                  fileSystem,
+                  onWindows,
+                  source: repositoryPath,
+                  link: worktreePath,
+                }),
+              ),
+              // SCIENT-FORK:END windows-project-folder-links
               Effect.ignoreCause({ log: true }),
             )
           : Effect.void;
