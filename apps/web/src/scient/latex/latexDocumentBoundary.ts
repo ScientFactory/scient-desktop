@@ -26,18 +26,20 @@ export function latexDocumentBoundaryKey(
 const CARET_MARGIN = 5;
 
 /**
- * The viewport top where a boundary move holds the caret's line: the nearest that shows it whole.
- * During layout the scroll range can end above the line, so the revealing scroll stops short, and
- * holding the line there would keep it cut off through the layout that extends the range.
+ * The viewport top where a boundary move holds the caret's line: where it is when fully shown,
+ * else the nearest that shows it whole. During layout the scroll range can end above the line,
+ * and holding it where that scroll stopped would keep it cut off through the layout to come.
  */
 export function latexBoundaryCaretTop(
   caret: { readonly top: number; readonly bottom: number },
   area: { readonly top: number; readonly bottom: number },
 ): number {
-  const highest = area.top + CARET_MARGIN;
-  const lowest = area.bottom - CARET_MARGIN - (caret.bottom - caret.top);
-  if (caret.top > lowest) return Math.max(highest, lowest);
-  return Math.max(highest, caret.top);
+  if (caret.top >= area.top && caret.bottom <= area.bottom) return caret.top;
+  const height = caret.bottom - caret.top;
+  const spare = area.bottom - area.top - height;
+  if (spare < 0) return area.top;
+  const margin = Math.min(CARET_MARGIN, spare / 2);
+  return caret.top < area.top ? area.top + margin : area.bottom - margin - height;
 }
 
 /**

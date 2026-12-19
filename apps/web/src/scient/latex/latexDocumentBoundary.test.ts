@@ -36,20 +36,27 @@ describe("latexBoundaryCaretTop", () => {
   const area = { top: 36, bottom: 762 };
   const line = (top: number) => ({ top, bottom: top + 18.7 });
 
-  it("holds a caret line the reading area shows whole where it is", () => {
+  it("leaves a line the reading area shows whole where it is, even at an edge", () => {
     expect(latexBoundaryCaretTop(line(503), area)).toBe(503);
-    expect(latexBoundaryCaretTop(line(41), area)).toBe(41);
-    expect(latexBoundaryCaretTop(line(738.3), area)).toBe(738.3);
+    expect(latexBoundaryCaretTop(line(36), area)).toBe(36);
+    expect(latexBoundaryCaretTop(line(743.3), area)).toBe(743.3);
   });
 
   it("holds a line a short scroll range left cut off where it shows whole", () => {
-    // CI: the end key during opening left the last line 3.3 px below the reading area.
+    // CI: the end key during opening left the line 3.3 px outside the reading area.
     expect(latexBoundaryCaretTop(line(746.6), area)).toBeCloseTo(738.3);
     expect(latexBoundaryCaretTop(line(900), area)).toBeCloseTo(738.3);
     expect(latexBoundaryCaretTop(line(20), area)).toBe(41);
   });
 
+  it("narrows the margin so a line that barely fits still shows whole", () => {
+    const small = { top: 0, bottom: 100 };
+    expect(latexBoundaryCaretTop({ top: 1, bottom: 99 }, small)).toBe(1);
+    expect(latexBoundaryCaretTop({ top: 4, bottom: 102 }, small)).toBe(1);
+    expect(latexBoundaryCaretTop({ top: -3, bottom: 95 }, small)).toBe(1);
+  });
+
   it("shows the top of a line taller than the reading area", () => {
-    expect(latexBoundaryCaretTop({ top: 600, bottom: 1600 }, area)).toBe(41);
+    expect(latexBoundaryCaretTop({ top: 600, bottom: 1600 }, area)).toBe(36);
   });
 });
