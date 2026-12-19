@@ -1653,11 +1653,7 @@ export const make = Effect.gen(function* () {
         // Holding the reservation: an interruption or defect here gives it back too.
         if (
           options?.admitted &&
-          !(yield* options.admitted.pipe(
-            Effect.onExit((exit) =>
-              Exit.isSuccess(exit) ? Effect.void : finishUpdateAction("install"),
-            ),
-          ))
+          !(yield* options.admitted.pipe(Effect.onError(() => finishUpdateAction("install"))))
         ) {
           yield* finishUpdateAction("install");
           return { accepted: false, completed: false, failed: false };

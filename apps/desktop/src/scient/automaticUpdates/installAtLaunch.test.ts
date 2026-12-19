@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- an accepted conversation file is a real file on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- an accepted conversation file is a real file on disk.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

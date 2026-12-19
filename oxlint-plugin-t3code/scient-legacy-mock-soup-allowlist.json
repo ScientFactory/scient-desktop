@@ -29,6 +29,7 @@
   "apps/desktop/src/scient/accounts/protectedStore.test.ts",
   "apps/desktop/src/scient/accounts/sourceProfiles.test.ts",
   "apps/desktop/src/scient/answerAttention/ipc.test.ts",
+  "apps/desktop/src/scient/automaticUpdates/installAtLaunch.test.ts",
   "apps/desktop/src/scient/backgroundRunning/DesktopBackgroundRunning.test.ts",
   "apps/desktop/src/scient/computerControl/computerControlPermissions.test.ts",
   "apps/desktop/src/scient/conversationImport/conversationFileStartup.test.ts",
