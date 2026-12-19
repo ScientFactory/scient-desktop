@@ -46,6 +46,30 @@ const COPYING_GRID = (
   });
 </script>`;
 
+// A raster image that fails to load, so its error event shows when handlers would have run.
+const BROKEN_PNG = "data:image/png;base64,AAAA";
+
+// Script, frames, plugins, styles, SVG and a refresh, each of which records that it ran.
+const ATTACKS =
+  `<script>window.ran="script"</script><a href="javascript:window.ran='href'">a</a>` +
+  `<iframe srcdoc="<script>parent.ran='srcdoc'</script>"></iframe>` +
+  `<object data="data:text/html,<script>parent.ran='object'</script>"></object><embed src="data:text/html,x">` +
+  `<div style="background:url(javascript:window.ran='style');width:expression(window.ran='expression')">d</div>` +
+  `<svg onload="window.ran='svg'"><script>window.ran='svg script'</script><foreignObject><img src="${BROKEN_PNG}" onerror="window.ran='foreignObject'"></foreignObject></svg>` +
+  `<meta http-equiv="refresh" content="0;url=http://elsewhere.test/">`;
+
+/** A rich editor at `url`, optionally on a page that refuses HTML strings (Trusted Types). */
+const serveEditor = (url: string, trustedTypes: boolean) =>
+  context.route(url, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      headers: trustedTypes
+        ? { "Content-Security-Policy": "require-trusted-types-for 'script'; trusted-types 'none'" }
+        : {},
+      body: `<div contenteditable id=editor>start </div><script>window.inputs=[];editor.oninput=(e)=>inputs.push(e.inputType);addEventListener("error", () => { window.failed = true }, true)</script>`,
+    }),
+  );
+
 const pastedIn = (frame = page.mainFrame()) =>
   frame.evaluate(() => (globalThis as unknown as { pasted: Array<Record<string, string>> }).pasted);
 
@@ -64,7 +88,9 @@ describe("paste", () => {
     await frame.locator("#editor").focus();
     const formats = {
       "text/plain": "a\tb",
-      "text/html": "<table><tr><td>a</td><td>b</td></tr></table>",
+      // The page's own handler gets the markup as given, its own attributes included.
+      "text/html":
+        '<google-sheets-html-origin><table data-sheets-root="1"><tr><td data-sheets-value=\'{"1":2,"2":"a"}\'>a</td><td>b</td></tr></table>',
       [SHEETS_FORMAT]: '{"grid":[["a","b"]]}',
     };
 
@@ -83,13 +109,13 @@ describe("paste", () => {
 
     expect(
       await PageClipboard.paste(page, {
-        "text/html": '<b>bold</b> pasted<img src="data:," onerror="window.ran=1">',
+        "text/html": `<b>bold</b> pasted<img src="${BROKEN_PNG}" onerror="window.ran=1">`,
         "text/plain": "bold pasted",
       }),
     ).toEqual({ paste: "inserted", as: "html" });
 
     expect(await page.locator("#editor").innerHTML()).toBe(
-      'start<b>bold</b> pasted<img src="data:,">',
+      `start<b>bold</b> pasted<img src="${BROKEN_PNG}">`,
     );
     // Once the image has failed to load, a pasted error handler would have run.
     await page.waitForFunction("window.failed");
@@ -97,15 +123,7 @@ describe("paste", () => {
   });
 
   it("builds the HTML from elements where Trusted Types refuse HTML strings", async () => {
-    await context.route("http://tt.test/**", (route) =>
-      route.fulfill({
-        contentType: "text/html",
-        headers: {
-          "Content-Security-Policy": "require-trusted-types-for 'script'; trusted-types 'none'",
-        },
-        body: `<div contenteditable id=editor>start </div><script>window.inputs=[];editor.oninput=(e)=>inputs.push(e.inputType)</script>`,
-      }),
-    );
+    await serveEditor("http://tt.test/", true);
     await page.goto("http://tt.test/");
     await page.evaluate(
       "editor.focus(); getSelection().selectAllChildren(editor); getSelection().collapseToEnd()",
@@ -114,23 +132,50 @@ describe("paste", () => {
     expect(
       await PageClipboard.paste(page, {
         "text/html":
-          '<p><b>bold</b> <a href="https://example.com/" onclick="ran=1">link</a></p><img src="data:," onerror="window.ran=2"><script>window.ran=3</script><svg><circle r="1"></circle></svg>',
+          '<p><b>bold</b> <a href="https://example.com/" onclick="ran=1">link</a></p><table><tr><td colspan="2">c</td></tr></table>',
         "text/plain": "bold link",
       }),
     ).toEqual({ paste: "inserted", as: "nodes" });
 
-    // As a browser's own paste does, scripts and event handlers are left out.
     expect(await page.locator("#editor").innerHTML()).toBe(
-      'start <p><b>bold</b> <a href="https://example.com/">link</a></p><img src="data:,"><svg><circle r="1"></circle></svg>',
-    );
-    expect(await page.evaluate("document.querySelector('circle').namespaceURI")).toBe(
-      "http://www.w3.org/2000/svg",
+      'start <p><b>bold</b> <a href="https://example.com/">link</a></p><table><tbody><tr><td colspan="2">c</td></tr></tbody></table>',
     );
     expect(await page.evaluate("[window.ran ?? null, inputs]")).toEqual([
       null,
       ["insertFromPaste"],
     ]);
   });
+
+  it.each([
+    ["html", false],
+    ["nodes", true],
+  ] as const)(
+    "never inserts or runs pasted script, frames or styles (%s)",
+    async (path, trustedTypes) => {
+      const url = `http://${path}.test/`;
+      await serveEditor(url, trustedTypes);
+      await page.goto(url);
+      await page.evaluate("editor.focus()");
+
+      expect(
+        await PageClipboard.paste(page, {
+          "text/html": `<b>bold</b>${ATTACKS}<img src="${BROKEN_PNG}" onerror="window.ran='img'">`,
+          "text/plain": "bold",
+        }),
+      ).toEqual({ paste: "inserted", as: path });
+
+      // Once the last image has failed to load, any pasted handler or frame would have run.
+      await page.waitForFunction("window.failed");
+      expect(await page.evaluate("[window.ran ?? null, location.href]")).toEqual([null, url]);
+      expect(page.frames()).toHaveLength(1);
+      expect(
+        await page.evaluate(`[...editor.querySelectorAll("*")].flatMap((element) => [
+          element.localName,
+          ...[...element.attributes].map((attribute) => attribute.name + "=" + attribute.value),
+        ])`),
+      ).toEqual(["b", "a", "div", "img", `src=${BROKEN_PNG}`]);
+    },
+  );
 
   it("inserts only the text into a plain-text editable element", async () => {
     await page.setContent(`<div contenteditable=plaintext-only id=editor></div>`);
