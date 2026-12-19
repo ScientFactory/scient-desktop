@@ -31,6 +31,12 @@ export const ScientificComputingSettings = Schema.Struct({
   languages: Schema.Record(ComputeLanguageId, ScientificComputingLanguageSettings).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  /**
+   * Puts Scient's `python`/`python3` first on the PATH of agent processes started afterwards, so
+   * code agents run in their own shell uses the interpreter Compute chose for the project and is
+   * noted in the project's shell-run journal. Absent means off, until the owner decides the rollout.
+   */
+  agentShellPython: Schema.optionalKey(Schema.Boolean),
 }).pipe(Schema.withDecodingDefault(Effect.succeed({})));
 export type ScientificComputingSettings = typeof ScientificComputingSettings.Type;
 
@@ -63,6 +69,7 @@ export const resolveScientificComputingExecutable = (
 /** Server-settings patch for scientific-computing preferences. */
 export const ScientificComputingSettingsPatch = Schema.Struct({
   schemaVersion: Schema.optionalKey(Schema.Literal(1)),
+  agentShellPython: Schema.optionalKey(Schema.Boolean),
   languages: Schema.optionalKey(
     Schema.Record(
       ComputeLanguageId,

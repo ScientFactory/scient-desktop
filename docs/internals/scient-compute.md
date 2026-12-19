@@ -160,6 +160,9 @@ with parameters or declared inputs use an isolated runtime lifetime and record t
 runtime receives the same JSON environment variable as a linked-result run. Use
 `scient_results_run` to publish results.
 
+Code agents run in their own shell can be routed to the same interpreter and noted per project;
+see [Agent shell Python](./scient-compute-agent-shell-python.md) (off by default).
+
 Figures return to the model as MCP image content (`scientToolImages.ts`). Session runs record the
 agent actor independently of the session owner. One-shot runs store the invoking thread on their
 receipt. Older one-shot receipts may lack attribution.
