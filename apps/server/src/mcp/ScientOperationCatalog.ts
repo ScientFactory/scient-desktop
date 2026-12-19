@@ -10,6 +10,7 @@ import { operationDefinitionForTool } from "./ScientOperationTool.ts";
 import { ScientAnnotationsToolkit } from "./toolkits/annotations/tools.ts";
 import { ScientBrowserNetworkToolkit } from "./toolkits/browserNetwork/tools.ts";
 import { ScientComputeToolkit } from "./toolkits/compute/tools.ts";
+import { ScientGoogleToolkit } from "./toolkits/google/tools.ts";
 import { ScientDocumentJobsToolkit } from "./toolkits/documents/docxTrackedReplaceTool.ts";
 import {
   ScientDocumentRuntimeToolkit,
@@ -62,6 +63,7 @@ export const scientTools = [
   ...Object.values(ScientPodcastsToolkit.tools),
   ...Object.values(ScientThreadsToolkit.tools),
   ...Object.values(ScientBrowserNetworkToolkit.tools),
+  ...Object.values(ScientGoogleToolkit.tools),
 ];
 export type ScientToolName = (typeof scientTools)[number]["name"];
 
