@@ -13,6 +13,17 @@ export const DEFAULT_COMPUTE_HOST_CAPACITY = Math.max(
 );
 
 /**
+ * Who is asking for room. A person's explicit action outranks an agent's idle session; an agent
+ * never takes the session another agent is still working in. Unknown callers count as a person.
+ */
+export type ComputeCapacityRequester = "person" | "agent";
+
+/** Ends idle work to make room for the requester. It answers whether anything ended. */
+export type ComputeCapacityReclaim = (
+  requester: ComputeCapacityRequester,
+) => Effect.Effect<boolean>;
+
+/**
  * A small host admission counter shared by session and native batch execution.
  * It does not schedule work or own processes. The caller releases its lease only
  * after its process scope closes, never merely because a result is terminal.
@@ -20,9 +31,11 @@ export const DEFAULT_COMPUTE_HOST_CAPACITY = Math.max(
 export class ComputeHostCapacity extends Context.Service<
   ComputeHostCapacity,
   {
-    readonly acquire: () => Effect.Effect<Effect.Effect<void>, ComputeOperationError>;
-    /** Sets what ends idle work when the host is full. It answers whether anything ended. */
-    readonly setReclaim: (reclaim: Effect.Effect<boolean>) => Effect.Effect<void>;
+    readonly acquire: (
+      requester?: ComputeCapacityRequester,
+    ) => Effect.Effect<Effect.Effect<void>, ComputeOperationError>;
+    /** Sets what ends idle work when the host is full. */
+    readonly setReclaim: (reclaim: ComputeCapacityReclaim) => Effect.Effect<void>;
   }
 >()("t3/scient/compute/ComputeHostCapacity") {}
 
@@ -42,7 +55,7 @@ export const layer = Layer.effect(
       () => DEFAULT_COMPUTE_HOST_CAPACITY,
     );
     const leases = new Set<symbol>();
-    let reclaim: Effect.Effect<boolean> = Effect.succeed(false);
+    let reclaim: ComputeCapacityReclaim = () => Effect.succeed(false);
     const take = Effect.suspend(() => {
       if (leases.size >= limit)
         return Effect.fail(
@@ -61,10 +74,12 @@ export const layer = Layer.effect(
       );
     });
     return ComputeHostCapacity.of({
-      acquire: Effect.fn("ComputeHostCapacity.acquire")(function* () {
+      acquire: Effect.fn("ComputeHostCapacity.acquire")(function* (
+        requester: ComputeCapacityRequester = "person",
+      ) {
         return yield* take.pipe(
           Effect.catch((full) =>
-            Effect.suspend(() => reclaim).pipe(
+            Effect.suspend(() => reclaim(requester)).pipe(
               Effect.flatMap((ended) => (ended ? take : Effect.fail(full))),
             ),
           ),
