@@ -44,6 +44,8 @@
     "packages/scient-provider-runtime/src/managedOmpRuntime.ts",
     "packages/scient-provider-runtime/src/ompManifest.ts",
     "packages/shared/src/scientModel.ts",
+    "packages/shared/src/scientModelVisibility.ts",
+    "packages/shared/src/scientModelVisibility.test.ts",
     "apps/server/src/scient/providerLifecycle/CustomModelRpcHandlers.ts",
     "apps/web/src/components/ScientProviderIcons.tsx",
     "packages/client-runtime/src/scientProviderClients.ts",
@@ -105,7 +107,7 @@
     },
     {
       "path": "packages/shared/src/model.ts",
-      "anchor": "getDefaultHiddenAgentModels,",
+      "anchor": "markDefaultHiddenModels,",
       "purpose": "Share Pi and Oh My Pi native model curation defaults while preserving user visibility overrides and custom models."
     },
     {
