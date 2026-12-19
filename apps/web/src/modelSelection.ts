@@ -506,31 +506,32 @@ export function getTextGenerationModelOptionsByInstance(
 // SCIENT-FORK:START
 /**
  * A dedicated model's first value: the default text-generation selection when `usable` accepts
- * it, or else the first it accepts of each provider's default, then each provider's other listed
- * generation models. The default may be empty (a native agent whose shown models the person hid)
- * or missing from another selected environment (a curated default one of them lacks).
+ * it, else the first accepted provider default, then other listed generation model, catalog by
+ * catalog (the shown environment's first).
  */
 export function dedicatedModelSeed(
   settings: UnifiedSettings,
-  providers: ReadonlyArray<ServerProvider>,
+  catalogs: ReadonlyArray<ReadonlyArray<ServerProvider>>,
   defaultSelection: ModelSelection,
   usable: (selection: ModelSelection) => boolean,
 ): ModelSelection {
   if (defaultSelection.model !== "" && usable(defaultSelection)) return defaultSelection;
-  const providerDefaults = providers.map((provider) =>
-    resolveAppModelSelectionState(settings, [provider]),
-  );
-  const listed = [...getTextGenerationModelOptionsByInstance(settings, providers)].flatMap(
-    ([instanceId, options]) =>
-      options.flatMap((option) =>
-        option.isUnavailable ? [] : [createModelSelection(instanceId, option.slug)],
-      ),
-  );
-  return (
-    [...providerDefaults, ...listed].find(
+  for (const providers of catalogs) {
+    const providerDefaults = providers.map((provider) =>
+      resolveAppModelSelectionState(settings, [provider]),
+    );
+    const listed = [...getTextGenerationModelOptionsByInstance(settings, providers)].flatMap(
+      ([instanceId, options]) =>
+        options.flatMap((option) =>
+          option.isUnavailable ? [] : [createModelSelection(instanceId, option.slug)],
+        ),
+    );
+    const seed = [...providerDefaults, ...listed].find(
       (candidate) => candidate.model !== "" && usable(candidate),
-    ) ?? defaultSelection
-  );
+    );
+    if (seed !== undefined) return seed;
+  }
+  return defaultSelection;
 }
 // SCIENT-FORK:END
 

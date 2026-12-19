@@ -643,7 +643,19 @@ export function SourceControlWritingSettingsSection() {
                     // resolves to no model; seed the writer with another provider's instead.
                     const seed = dedicatedModelSeed(
                       settings,
-                      projectEffectiveTextGenerationProviders,
+                      [
+                        projectEffectiveTextGenerationProviders,
+                        ...[...new Set(targets.map((entry) => entry.environmentId))].flatMap(
+                          (other) =>
+                            other === environment?.environmentId
+                              ? []
+                              : [
+                                  (providersByEnvironment.get(other) ?? []).filter(
+                                    (provider) => provider.supportsTextGeneration !== false,
+                                  ),
+                                ],
+                        ),
+                      ],
                       defaultModelSelection,
                       (candidate) =>
                         writerModelDisabledReason(candidate.instanceId, candidate.model) === null,

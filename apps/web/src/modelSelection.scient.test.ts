@@ -265,7 +265,7 @@ describe("saved choices under curated defaults", () => {
     const providers = [published, muse];
     const defaultSelection = resolveAppModelSelectionState(settings, providers);
     expect(defaultSelection.model).toBe("");
-    expect(dedicatedModelSeed(settings, providers, defaultSelection, () => true)).toMatchObject({
+    expect(dedicatedModelSeed(settings, [providers], defaultSelection, () => true)).toMatchObject({
       instanceId: muse.instanceId,
       model: "muse-wonder-full-1.0",
     });
@@ -273,7 +273,7 @@ describe("saved choices under curated defaults", () => {
     expect(
       dedicatedModelSeed(
         settings,
-        providers,
+        [providers],
         defaultSelection,
         (candidate) => candidate.model === "muse-wonder-1.0",
       ),
@@ -282,8 +282,47 @@ describe("saved choices under curated defaults", () => {
     const wonder = createModelSelection(muse.instanceId, "muse-wonder-1.0");
     const full = createModelSelection(muse.instanceId, "muse-wonder-full-1.0");
     const everywhere = (candidate: { model: string }) => candidate.model === "muse-wonder-1.0";
-    expect(dedicatedModelSeed(settings, providers, wonder, everywhere)).toBe(wonder);
-    expect(dedicatedModelSeed(settings, providers, full, everywhere)).toMatchObject(wonder);
+    expect(dedicatedModelSeed(settings, [providers], wonder, everywhere)).toBe(wonder);
+    expect(dedicatedModelSeed(settings, [providers], full, everywhere)).toMatchObject(wonder);
+  });
+
+  it("seeds a dedicated model from another environment's catalog when the shown one lacks it", () => {
+    // The shown environment offers Astra 6.3, so curation hides 6.2 there; the other lacks 6.3.
+    const shown: ServerProvider = {
+      ...provider({
+        provider: ProviderDriverKind.make("scient"),
+        instanceId: "scient",
+        models: [astra62, astra63],
+      }),
+    };
+    const shownPublished: ServerProvider = {
+      ...shown,
+      models: shown.models.map((model) => ({ ...model, hiddenByDefault: model.slug === astra62 })),
+    };
+    const other = provider({
+      provider: ProviderDriverKind.make("scient"),
+      instanceId: "scient",
+      models: [astra62],
+    });
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      textGenerationModelSelection: createModelSelection(
+        shown.instanceId,
+        SCIENT_DEFAULT_TEXT_GENERATION_MODEL,
+      ),
+    };
+    const inBoth = (candidate: { model: string }) => candidate.model === astra62;
+    const defaultSelection = resolveAppModelSelectionState(settings, [shownPublished]);
+    expect(defaultSelection.model).toBe(astra63);
+    for (const catalogs of [
+      [[shownPublished], [other]],
+      [[other], [shownPublished]],
+    ]) {
+      expect(dedicatedModelSeed(settings, catalogs, defaultSelection, inBoth)).toMatchObject({
+        instanceId: shown.instanceId,
+        model: astra62,
+      });
+    }
   });
 
   it("keeps a picked model hidden only by a curated default, not one the person hid", () => {
