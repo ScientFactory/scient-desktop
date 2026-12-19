@@ -22,6 +22,7 @@ function shouldFinishDictationOnRelease(mode: "auto" | "hold" | "toggle", elapse
 
 type SpeechActions = {
   available: boolean;
+  // SCIENT-FORK: Scient's own dictation control has phases T3's state does not.
   state: { phase: string };
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -37,6 +38,7 @@ export type DictationKeyHandlers = {
 
 type ShortcutInput = {
   keybindings: ResolvedKeybindingsConfig;
+  // SCIENT-FORK: a control that is not in use registers no shortcut target.
   enabled?: boolean;
   speech: SpeechActions;
   disabled: boolean;
@@ -64,6 +66,7 @@ function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
     return phase !== "idle" && phase !== "error";
   });
   if (busy) return busy[0] === id;
+  // SCIENT-FORK: a target that cannot dictate never takes the shortcut from one that can.
   const available = entries.filter(([, read]) => read().speech.available && !read().disabled);
   const focused =
     available.find(([, read]) => read().ownsFocus?.()) ??

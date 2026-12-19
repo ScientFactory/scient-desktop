@@ -1,6 +1,6 @@
 # Voice dictation
 
-Scient desktop transcribes a short voice recording with a local model, ChatGPT, or a configured cloud speech engine. You can optionally ask the selected AI provider to correct the
+Scient desktop transcribes a voice recording of any length with a local model, ChatGPT, or a configured cloud speech engine. You can optionally ask the selected AI provider to correct the
 resulting transcript text before Scient inserts or sends it.
 
 1. Select the microphone in the chat composer.
@@ -9,7 +9,8 @@ resulting transcript text before Scient inserts or sends it.
    once. You can cancel and resume the download later.
 3. Allow microphone access if asked.
 4. While recording, choose cancel, insert the transcript, or transcribe and
-   send. `Esc` cancels and `Enter` inserts.
+   send. `Esc` cancels and `Enter` inserts the transcript so you can edit it
+   before sending.
 
 If access is blocked, select **Microphone settings** beside the microphone.
 You can also open **Settings → General → Permissions → Review access** to
@@ -65,8 +66,13 @@ The card shows where audio goes. Its keys are in **Accounts & secrets**; **Keys*
 opens them.
 
 Voice dictation is available in the desktop app. The macOS voice runtime
-requires macOS 12 or newer. A recording is limited to three minutes. If no
-speech is detected, Scient leaves the draft unchanged.
+requires macOS 12 or newer. A recording has no time limit. Scient cuts a long
+recording at pauses into pieces of up to two minutes, transcribes them in order
+and joins the text, so a sentence is never split in the middle. If no speech is
+detected, Scient leaves the draft unchanged.
+
+The microphone beside pull request, issue and diff comments uses the same
+engine as the composer, on desktop and on the web.
 
 To change models later, open **Settings → Voice & Transcription**. The page shows which model
 is recommended for your language, which model is in use, download

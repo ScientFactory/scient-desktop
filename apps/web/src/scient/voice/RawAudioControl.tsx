@@ -1,8 +1,8 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useLayoutEffect } from "react";
 import {
-  ComposerSpeechButton,
-  ComposerSpeechRecordingPill,
+  ComposerDictationLevel,
+  ComposerSpeechControls,
 } from "../../components/chat/ComposerSpeechButton";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
@@ -19,8 +19,6 @@ export function RawAudioControl(props: {
   attachAudio: (wav: Uint8Array<ArrayBuffer>) => Promise<void>;
 }) {
   const audio = useEnvironmentSpeechInput({
-    // This control draws the microphone level while recording.
-    readsLevel: true,
     environmentId: props.environmentId,
     projectId: props.projectId,
     ownerKey: props.ownerKey,
@@ -48,27 +46,25 @@ export function RawAudioControl(props: {
   const start = () => {
     if (audio.rawAudio) void audio.start();
   };
+  const { phase } = audio.state;
   return (
     <>
-      <ComposerSpeechRecordingPill
-        rawAudio
-        state={audio.state}
-        progress={null}
-        level={audio.level}
-        recordingStartedAt={audio.recordingStartedAt}
-        finishShortcutLabel={shortcutLabel}
-        cancelShortcutLabel="Esc"
-        onStart={start}
-        onStop={() => void audio.stop()}
-        onCancel={audio.cancel}
-        onSkipPostProcessing={audio.skipPostProcessing}
-      />
-      <ComposerSpeechButton
+      {phase === "recording" || phase === "transcribing" ? (
+        <ComposerDictationLevel
+          size="compact"
+          ownerKey={props.ownerKey}
+          live={phase === "recording"}
+        />
+      ) : null}
+      <ComposerSpeechControls
         rawAudio
         state={audio.state}
         shortcutLabel={shortcutLabel}
         disabled={props.disabled || !audio.available}
         onStart={start}
+        onStop={() => void audio.stop()}
+        onCancel={audio.cancel}
+        onSkipPostProcessing={audio.skipPostProcessing}
       />
     </>
   );

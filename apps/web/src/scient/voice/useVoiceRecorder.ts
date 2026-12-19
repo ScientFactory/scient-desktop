@@ -26,12 +26,8 @@ export type VoiceRecorderErrorKind =
   | "unsupported"
   | "unknown";
 
-export const MAX_RECORDING_MS = 180_000;
+// A recording has no time limit: a long one is transcribed in pieces (dictationPieces.ts).
 const WORKLET_FLUSH_TIMEOUT_MS = 500;
-
-export interface UseVoiceRecorderOptions {
-  readonly onAutoStop?: (clip: VoiceWavClip | null) => void;
-}
 
 export interface VoiceRecorderControls {
   readonly status: VoiceRecorderStatus;
@@ -81,7 +77,7 @@ export function releaseOwnedVoiceSession<T extends object>(
   if (slot.current === session) slot.current = null;
 }
 
-export function useVoiceRecorder(options?: UseVoiceRecorderOptions): VoiceRecorderControls {
+export function useVoiceRecorder(): VoiceRecorderControls {
   const [status, setStatusState] = useState<VoiceRecorderStatus>("idle");
   const [levels, setLevels] = useState<readonly number[]>([]);
   const [errorKind, setErrorKind] = useState<VoiceRecorderErrorKind | null>(null);
@@ -92,18 +88,11 @@ export function useVoiceRecorder(options?: UseVoiceRecorderOptions): VoiceRecord
   const sessionRef = useRef<VoiceAudioSession | null>(null);
   const framesRef = useRef<Float32Array[]>([]);
   const inputRateRef = useRef(VOICE_CLIP_SAMPLE_RATE_HZ);
-  const autoStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushSequenceRef = useRef(0);
   const flushResolversRef = useRef(new Map<number, () => void>());
   const finalizeInFlightRef = useRef<Promise<VoiceWavClip | null> | null>(null);
   const pendingLevelsRef = useRef<number[]>([]);
   const levelsAnimationFrameRef = useRef<number | null>(null);
-
-  const onAutoStopRef = useRef(options?.onAutoStop);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps onAutoStopRef holding the latest callback
-  useEffect(() => {
-    onAutoStopRef.current = options?.onAutoStop;
-  }, [options?.onAutoStop]);
 
   const setStatus = useStableCallback((next: VoiceRecorderStatus) => {
     statusRef.current = next;
@@ -172,10 +161,6 @@ export function useVoiceRecorder(options?: UseVoiceRecorderOptions): VoiceRecord
   );
 
   const teardownAudio = useStableCallback(async (flushFinalFrame: boolean): Promise<void> => {
-    if (autoStopTimerRef.current !== null) {
-      clearTimeout(autoStopTimerRef.current);
-      autoStopTimerRef.current = null;
-    }
     const session = sessionRef.current;
     if (session) await teardownSession(session, flushFinalFrame);
     for (const resolve of flushResolversRef.current.values()) resolve();
@@ -297,15 +282,6 @@ export function useVoiceRecorder(options?: UseVoiceRecorderOptions): VoiceRecord
       worklet.connect(gain);
       gain.connect(context.destination);
 
-      autoStopTimerRef.current = setTimeout(() => {
-        const finalization = finalize(true);
-        const generation = generationRef.current;
-        void finalization.then((clip) => {
-          if (mountedRef.current && generation === generationRef.current) {
-            onAutoStopRef.current?.(clip);
-          }
-        });
-      }, MAX_RECORDING_MS);
       setStatus("recording");
       return true;
     } catch {

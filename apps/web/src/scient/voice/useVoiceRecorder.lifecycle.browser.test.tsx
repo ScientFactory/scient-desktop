@@ -8,11 +8,7 @@ import {
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  MAX_RECORDING_MS,
-  useVoiceRecorder,
-  type VoiceRecorderControls,
-} from "./useVoiceRecorder.ts";
+import { useVoiceRecorder, type VoiceRecorderControls } from "./useVoiceRecorder.ts";
 
 const media = vi.hoisted(() => ({ stop: vi.fn() }));
 vi.mock("./voiceMedia.ts", () => ({
@@ -54,10 +50,9 @@ class FakeAudioContext {
   };
 }
 
-describe("automatic recording finalization", () => {
-  const onAutoStop = vi.fn();
+describe("recording finalization", () => {
   function Probe({ _fixture }: { _fixture: _Fixture }) {
-    const value = useVoiceRecorder({ onAutoStop });
+    const value = useVoiceRecorder();
     useLayoutEffect(() => {
       _fixture.publishRecorder(value);
     });
@@ -85,43 +80,18 @@ describe("automatic recording finalization", () => {
     vi.unstubAllGlobals();
   }
 
-  it("delivers one clip after the maximum duration and final-frame flush", async () => {
+  it("keeps recording past three minutes, with no time limit", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
-    await act(() => vi.advanceTimersByTimeAsync(MAX_RECORDING_MS + 500));
-    expect(onAutoStop).toHaveBeenCalledOnce();
-    expect(onAutoStop.mock.calls[0]?.[0]?.durationMs).toBe(10);
-    expect(media.stop).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(FakeWorklet.current.port.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "flush" }),
+    );
+    expect(media.stop).not.toHaveBeenCalled();
+    expect(_fixture.recorder.status).toBe("recording");
   });
-
-  it.each(["cancel", "unmount"])(
-    "does not deliver a clip when %s wins during the final flush",
-    async (action) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      await act(() => vi.advanceTimersByTimeAsync(MAX_RECORDING_MS));
-      expect(FakeWorklet.current.port.postMessage).toHaveBeenCalledWith({
-        type: "flush",
-        requestId: 1,
-      });
-      expect(onAutoStop).not.toHaveBeenCalled();
-      let cancellation: Promise<void> | undefined;
-      await act(async () => {
-        if (action === "cancel") cancellation = _fixture.recorder.cancel();
-        else await _fixture.root0.rerender(null);
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(500);
-        await cancellation;
-      });
-      expect(onAutoStop).not.toHaveBeenCalled();
-      expect(media.stop).toHaveBeenCalled();
-    },
-  );
 
   it("an explicit stop keeps its final frame when the control unmounts during the flush", async () => {
     await using _fixture = _createFixture();
@@ -147,12 +117,11 @@ describe("automatic recording finalization", () => {
     expect(media.stop).toHaveBeenCalledOnce();
   });
 
-  it("allows a new recording after cancelling a pending automatic stop", async () => {
+  it("allows a new recording after cancelling one", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
 
-    await act(() => vi.advanceTimersByTimeAsync(MAX_RECORDING_MS));
     let cancellation!: Promise<void>;
     await act(async () => {
       cancellation = _fixture.recorder.cancel();
@@ -163,8 +132,7 @@ describe("automatic recording finalization", () => {
     });
     await act(() => _fixture.recorder.start());
     await act(() => FakeWorklet.current.samples());
-    await act(() => vi.advanceTimersByTimeAsync(MAX_RECORDING_MS + 500));
-    expect(onAutoStop).toHaveBeenCalledOnce();
+    expect(_fixture.recorder.status).toBe("recording");
   });
 });
 

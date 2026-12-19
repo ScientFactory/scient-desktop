@@ -106,8 +106,8 @@ while you record; models with built-in long-form support transcribe when you sto
 
 Press the microphone in the composer, or `mod+shift+d` (`mod` is Command on
 macOS and Ctrl elsewhere). Press again, or the check mark, to finish; `Esc`
-discards the recording and leaves your draft unchanged. Recordings last up to
-five minutes. Text is inserted at the cursor or replaces the selection you had
+discards the recording and leaves your draft unchanged. Recordings have no
+time limit. Text is inserted at the cursor or replaces the selection you had
 when recording started, and the editor is read-only while dictation runs.
 Changes that reach the draft meanwhile, such as a cited message, are kept;
 the text then goes after your selection instead of replacing it.
@@ -118,7 +118,10 @@ Pressing Send while dictating finishes the recording and sends the draft once
 the transcript has been inserted. Cancelling also cancels that queued send. In
 the other editors, Save, Comment, Reply, Submit review, or Attach works the
 same way, and the shortcut targets the editor that has focus, or the composer
-when none does. In the desktop browser's annotation editor, the microphone and
+when none does. If you leave the editor while it records, for example by
+opening another thread, a capsule at the top of the window shows the recording.
+Hover it to see where the text will go, select it to return, or select Stop to
+finish. In the desktop browser's annotation editor, the microphone and
 the shortcut work while the page has focus; the page you are annotating never
 sees the recording, which runs in Scient itself.
 

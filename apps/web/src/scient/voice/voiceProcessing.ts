@@ -22,6 +22,7 @@ import {
   type VoiceTranscriptCorrectionClient,
 } from "./voiceTranscriptCorrectionClient.ts";
 import type { VoiceWavClip } from "./voiceWavEncoder.ts";
+import { joinDictationPieces, splitDictationClip } from "./dictationPieces.ts";
 
 /** Shown when a recording held no words, in the interface language. */
 const emptyTranscriptMessage = (m: MessageResolver) => m(msg("No speech detected"));
@@ -234,20 +235,20 @@ async function run(job: VoiceJob): Promise<void> {
   try {
     const vocabulary = input.loadVocabulary ? await input.loadVocabulary() : undefined;
     if (!job.active) return;
-    const requestId = randomUUID();
-    job.requestId = requestId;
     const applySpelling = dictationSpelling(vocabulary?.words ?? []);
-    const request: VoiceTranscribeRequest = {
+    // A recording of any length: each piece is one request, cut at a pause.
+    const pieces = splitDictationClip(clip);
+    const request = (piece: VoiceWavClip): VoiceTranscribeRequest => ({
       ...(input.engineClass !== "chatgpt" && vocabulary?.hints.length
         ? { hints: vocabulary.hints }
         : {}),
-      requestId,
-      audioBase64: clip.base64,
+      requestId: randomUUID(),
+      audioBase64: piece.base64,
       mimeType: "audio/wav",
-      sampleRateHz: clip.sampleRateHz,
-      durationMs: clip.durationMs,
+      sampleRateHz: piece.sampleRateHz,
+      durationMs: piece.durationMs,
       ...(input.language ? { language: input.language } : {}),
-    };
+    });
     const wait = input.voiceBridge.waitingForWorker;
     const waitController = new AbortController();
     const signal = AbortSignal.any([waitController.signal, job.abortController.signal]);
@@ -263,13 +264,21 @@ async function run(job: VoiceJob): Promise<void> {
       timer = setTimeout(() => void poll(), 1_000);
     };
     if (wait) timer = setTimeout(() => void poll(), 2_000);
-    const transcript = await input.voiceBridge
-      .transcribe(request, job.abortController.signal)
-      .finally(() => {
-        waitController.abort();
-        clearTimeout(timer);
-        job.waiting = false;
-      });
+    const transcribePieces = async () => {
+      const texts: string[] = [];
+      for (const piece of pieces) {
+        const next = request(piece);
+        job.requestId = next.requestId ?? null;
+        texts.push((await input.voiceBridge.transcribe(next, job.abortController.signal)).text);
+        if (!job.active) break;
+      }
+      return { text: joinDictationPieces(texts) };
+    };
+    const transcript = await transcribePieces().finally(() => {
+      waitController.abort();
+      clearTimeout(timer);
+      job.waiting = false;
+    });
     job.transcriptionDurationMs = performance.now() - startedAt;
     job.requestId = null;
     if (!job.active) return;
