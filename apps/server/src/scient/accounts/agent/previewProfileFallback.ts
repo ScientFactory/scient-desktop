@@ -23,7 +23,11 @@ import { withAccountUse } from "./accountUse.ts";
 import { previewInvoker } from "./broker.ts";
 import { findProfiles } from "./findProfiles.ts";
 import type { PersistentOpen } from "./persistentOpen.ts";
-import { classifyProfilePage, isAutomaticSignInPage } from "./profileClassification.ts";
+import {
+  classifyProfilePage,
+  isAutomaticSignInPage,
+  type ProfileResult,
+} from "./profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./profileDetection.ts";
 import { profileOpenDecision } from "./profileOpenDecision.ts";
 import {
@@ -252,56 +256,59 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
           }
         : undefined;
     // A sign-in or "Verify it's you" only the person can do: show them the tab and wait for them.
-    const waitForPerson = Effect.gen(function* () {
-      if (
-        result !== "sign-in" ||
-        scope.unattended ||
-        refusedCopy ||
-        // A job's own store is signed into through its own sign-in links, not this panel.
-        persistent.scientPersistentKey ||
-        // The agent asked for a sign-in page itself.
-        isLoginPlace(requested) ||
-        classifyProfilePage(url, {
-          finalUrl: url,
-          title: "",
-          passwordField: false,
-          deniedText: false,
-        }) === "sign-in"
-      )
-        return undefined;
-      const away =
-        !status.profileWarning &&
-        Option.match(yield* Effect.serviceOption(DesktopBrowserChannel), {
-          onNone: () => true,
-          onSome: (channel) => !channel.available,
+    /** `tried` says, unless the person then gets past it, which profiles couldn't open the page. */
+    const waitForPerson = Effect.fn("AccountsAgent.previewProfileFallback.waitForPerson")(
+      function* (tried = "") {
+        if (
+          result !== "sign-in" ||
+          scope.unattended ||
+          refusedCopy ||
+          // A job's own store is signed into through its own sign-in links, not this panel.
+          persistent.scientPersistentKey ||
+          // The agent asked for a sign-in page itself.
+          isLoginPlace(requested) ||
+          classifyProfilePage(url, {
+            finalUrl: url,
+            title: "",
+            passwordField: false,
+            deniedText: false,
+          }) === "sign-in"
+        )
+          return undefined;
+        const away =
+          !status.profileWarning &&
+          Option.match(yield* Effect.serviceOption(DesktopBrowserChannel), {
+            onNone: () => true,
+            onSome: (channel) => !channel.available,
+          });
+        yield* invoke("open", { open: true }, tabId).pipe(Effect.ignore);
+        const waited = yield* awaitPersonSignIn(invocation, {
+          tabId,
+          requestedUrl: url,
+          persistent,
+          waitMs: CALL_BUDGET_MS - ((yield* Clock.currentTimeMillis) - startedAt),
         });
-      yield* invoke("open", { open: true }, tabId).pipe(Effect.ignore);
-      const waited = yield* awaitPersonSignIn(invocation, {
-        tabId,
-        requestedUrl: url,
-        persistent,
-        waitMs: CALL_BUDGET_MS - ((yield* Clock.currentTimeMillis) - startedAt),
-      });
-      if (waited.outcome === "closed")
-        return note("The tab closed while waiting for the person to sign in.");
-      if (waited.outcome === "done")
+        if (waited.outcome === "closed")
+          return note(`${tried}The tab closed while waiting for the person to sign in.`);
+        if (waited.outcome === "done")
+          return note(
+            "The person finished signing in and the page opened. Take a fresh preview_snapshot before acting.",
+            waited.status,
+          );
         return note(
-          "The person finished signing in and the page opened. Take a fresh preview_snapshot before acting.",
+          `${tried}This page needs the person to sign in${
+            away
+              ? ": their signed-in browser isn't available on this computer, so this tab has only the sign-ins this computer holds"
+              : ""
+          }. It is shown in their browser panel. ${PERSON_SIGN_IN_PENDING}`,
           waited.status,
         );
-      return note(
-        `This page needs the person to sign in${
-          away
-            ? ": their signed-in browser isn't available on this computer, so this tab has only the sign-ins this computer holds"
-            : ""
-        }. It is shown in their browser panel. ${PERSON_SIGN_IN_PENDING}`,
-        waited.status,
-      );
-    });
+      },
+    );
     if (decision.action === "note") {
       const signedIn = yield* signInHere;
       if (signedIn) return signedIn;
-      const person = yield* waitForPerson;
+      const person = yield* waitForPerson();
       if (person) return person;
       if (selected || googleChoice)
         return note(
@@ -351,16 +358,24 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     });
     if (!(yield* stillCurrent)) return interrupted;
     const best = found.profiles.find((profile) => profile.profileId === found.best);
-    if (!best)
-      return (
-        (yield* signInHere) ??
-        refusedCopy ??
-        (yield* waitForPerson) ?? {
-          ...status,
-          accountsNote:
-            "This page needs another account; no allowed browser profile can open it. Ask the user to sign in or to allow a profile in Settings → Accounts & secrets.",
-        }
+    // Only a profile seen to open the page is switched to; otherwise the tab stays where it opened.
+    if (!best) {
+      const signedIn = (yield* signInHere) ?? refusedCopy;
+      if (signedIn) return signedIn;
+      const tried = [{ name: profileName, result }, ...found.profiles];
+      const listed = (label: string, kind: typeof ProfileResult.Type) => {
+        const names = tried.filter((profile) => profile.result === kind).map(({ name }) => name);
+        return names.length ? ` ${label}: ${names.join(", ")}.` : "";
+      };
+      const none = `No signed-in browser profile can open this page, so the tab stays in ${profileName}.${listed("Access denied", "denied")}${listed("Needs sign-in", "sign-in")}${listed("Couldn't check", "error")}${
+        found.skipped?.length ? ` Not tried: ${found.skipped.join(", ")}.` : ""
+      }`;
+      const person = yield* waitForPerson(`${none} `);
+      if (person) return person;
+      return note(
+        `${none} Ask the user to sign in with an account that has access, or to allow a profile in Settings → Accounts & secrets.`,
       );
+    }
     const { tabId: _tabId, ...openInput } = options.input ?? {};
     const opened = yield* withAccountUse(
       { ...scope, unattended: true },

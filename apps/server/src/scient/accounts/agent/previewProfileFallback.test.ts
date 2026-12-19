@@ -33,6 +33,8 @@ function browser(
   opens: (url: string, tabId: string) => boolean,
   shown: Record<string, unknown> = {},
   tabProfile = "work",
+  /** Pages refused with Google's localized "Access required" (403) instead of a sign-in. */
+  refused: (url: string, tabId: string) => boolean = () => false,
 ) {
   const urls = new Map<string, string>([["tab-work", ""]]);
   const calls: Array<{ operation: string; input: Record<string, unknown> }> = [];
@@ -62,12 +64,20 @@ function browser(
         return (
           opens(url, tabId)
             ? { finalUrl: url, title: "Docs", passwordField: false, deniedText: false, ...shown }
-            : {
-                finalUrl: "https://accounts.google.com/signin",
-                title: "Sign in",
-                passwordField: true,
-                deniedText: false,
-              }
+            : refused(url, tabId)
+              ? {
+                  finalUrl: url,
+                  title: "הגישה נדחתה",
+                  passwordField: false,
+                  deniedText: false,
+                  status: 403,
+                }
+              : {
+                  finalUrl: "https://accounts.google.com/signin",
+                  title: "Sign in",
+                  passwordField: true,
+                  deniedText: false,
+                }
         ) as A;
       }
       return (request.operation === "status" ? status(tabId) : {}) as A;
@@ -623,6 +633,40 @@ it.effect.each([
     }).pipe(Effect.scoped),
 );
 
+it.effect("never switches to a profile refused access, and says which profiles can't open it", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("home"),
+      sessions: [{ email: "home@example.com", valid: true }],
+    });
+    // Home is signed in to Google but its account has no access; Work and Main need a sign-in.
+    const fake = browser(
+      () => false,
+      {},
+      "work",
+      (_url, tabId) => tabId === "tab-home",
+    );
+    const result = yield* openThrough(
+      service,
+      fake,
+      "https://docs.google.com/spreadsheets/d/synthetic/edit",
+      true,
+    );
+    expect(result.tabId).toBe("tab-work");
+    // Every other open was a hidden check; none opened the page for the agent.
+    expect(
+      fake.calls
+        .filter(({ operation }) => operation === "open")
+        .every(({ input }) => input.open === false),
+    ).toBe(true);
+    expect(result.accountsNote).toBe(
+      "No signed-in browser profile can open this page, so the tab stays in Work. Access denied: Home. Needs sign-in: Work, Main. Ask the user to sign in with an account that has access, or to allow a profile in Settings → Accounts & secrets.",
+    );
+    expect((yield* service.snapshot).profileChoices?.threads[threadId]).toBeUndefined();
+  }).pipe(Effect.scoped),
+);
+
 it.effect("names the account unverified when the reopened page shows none", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
@@ -765,7 +809,9 @@ it.effect("returns within the wait while the person is still signing in, and mar
     const opening = yield* Effect.forkChild(openAsAgent(service, fake));
     yield* TestClock.adjust("30 seconds");
     const result = yield* Fiber.join(opening);
-    expect(result.accountsNote).toContain("This page needs the person to sign in");
+    expect(result.accountsNote).toContain(
+      "No signed-in browser profile can open this page, so the tab stays in Work. Needs sign-in: Work, Main, Home. This page needs the person to sign in",
+    );
     expect(result.accountsNote).toContain(PERSON_SIGN_IN_PENDING);
     const { personSignIns } = yield* service.signInAttempts;
     expect(personSignIns.get(personSignInKey(threadId, "tab-work"))).toEqual({
@@ -780,6 +826,6 @@ it.effect("never waits for a person in an unattended run", () =>
     const fake = signInBrowser(0);
     const result = yield* openAsAgent(service, fake, true);
     expect(fake.revealed()).toBe(false);
-    expect(result.accountsNote).toContain("no allowed browser profile can open it");
+    expect(result.accountsNote).toContain("No signed-in browser profile can open this page");
   }).pipe(Effect.scoped),
 );

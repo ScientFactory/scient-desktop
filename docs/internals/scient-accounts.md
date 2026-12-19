@@ -467,8 +467,11 @@ classification as `scient_account_find_profile`. A new tab without an explicit p
 switch to the first other Allowed profile that opens the URL, checking at most eight profiles.
 The final open preserves the caller's show flags, rechecks the grant without prompting, and
 closes the failed tab. Explicit profiles and existing tabs, including `preview_navigate`, receive
-an `accountsNote` directing the agent to profile discovery instead. No matching profile yields
-sign-in/settings guidance. Detection and discovery errors leave the normal preview status intact;
+an `accountsNote` directing the agent to profile discovery instead. A document load answering 403
+counts as access denied in any language, so Google's localized "Access required" page never
+counts as opening. Only a profile seen to open the page is switched to; when none does, the tab
+stays in its profile and the note lists which profiles were denied, need a sign-in or weren't
+tried. Detection and discovery errors leave the normal preview status intact;
 page text is never included in the note.
 
 Google pages are tried as accounts, not account numbers. A `/u/N` path counts only one browser's
