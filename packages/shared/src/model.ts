@@ -15,6 +15,7 @@ import { copySorted } from "./Array.ts";
 import { preferredReasoningLevel, resolveAutomaticModel } from "./scientModel.ts";
 export {
   applyAutomaticModelDefaults,
+  pickerVisibleModels,
   preferredReasoningLevel,
   resolveAutomaticModel,
   resolveProviderModelPreferences,

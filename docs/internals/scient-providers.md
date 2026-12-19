@@ -1133,7 +1133,8 @@ orchestration's model list. A saved selection hidden only by a default stays sel
 in its picker: global and project defaults, drafts, picks, onboarding, text generation and podcast
 writers (`preserveCuratedSelection`, `curatedSelection`). A curated driver's text-generation
 fallback prefers a model only a default hides over one the person hid, and the server's automatic
-text generation ranks the catalog with the same defaults (`TextGeneration.resolveGeneration`). A
+text generation resolves against the picker's view: curated defaults, the person's visibility,
+favorites and order (`pickerVisibleModels` in `TextGeneration.resolveGeneration`). A
 Scient Agent selection never falls back to another instance's model. A record's driver is the one
 the whole write leaves: a provider the patch adds, or the mutation `updateProviderInstance` applies
 after it (`providerInstancesAfterWrite`), so a reused id converts its old record before the

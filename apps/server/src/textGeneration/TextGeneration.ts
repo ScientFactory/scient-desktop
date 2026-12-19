@@ -13,6 +13,7 @@ import {
 import {
   type FeaturedModels,
   markDefaultHiddenModels,
+  pickerVisibleModels,
   resolveAutomaticModel,
 } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
@@ -22,7 +23,11 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 
-import type { ModelSelection, ProjectId } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProjectId,
+  ServerSettings as ServerSettingsData,
+} from "@t3tools/contracts";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -65,12 +70,18 @@ type TextGenerationOp =
   | "generatePodcastText"
   | "generateTranscriptionPostProcessing";
 
+// SCIENT-FORK: what the model picker reads; settings are absent when they can't be read.
+interface PickerView {
+  readonly featured: FeaturedModels;
+  readonly settings: Pick<ServerSettingsData, "providerModelPreferences" | "favorites"> | undefined;
+}
+
 const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function* (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
   operation: TextGenerationOp,
   selection: ModelSelection,
-  // SCIENT-FORK: the picker's curated defaults, so automatic generation matches what Settings shows.
-  featuredModels: Effect.Effect<FeaturedModels>,
+  // SCIENT-FORK: the picker's view, so automatic generation matches what Settings shows.
+  picker: Effect.Effect<PickerView>,
 ): Effect.fn.Return<
   { textGeneration: ProviderInstance["textGeneration"]; modelSelection: ModelSelection },
   TextGenerationError
@@ -92,13 +103,17 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
   // Read the catalog already owned by discovery. Metadata generation must not
   // launch another probe or silently replace an explicit model selection.
   const snapshot = yield* instance.snapshot.getSnapshot;
-  // SCIENT-FORK: rank as the registry publishes the catalog, with curated defaults marked.
-  const published = markDefaultHiddenModels(
+  // SCIENT-FORK: rank as the picker lists the catalog: curated defaults marked, then the
+  // person's visibility, favorites and order.
+  const view = yield* picker;
+  const models = pickerVisibleModels(
     instance.driverKind,
-    snapshot.models,
-    yield* featuredModels,
-  );
-  const models = published.filter((model) => {
+    markDefaultHiddenModels(instance.driverKind, snapshot.models, view.featured),
+    view.settings?.providerModelPreferences?.[instanceId],
+    (view.settings?.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === instanceId ? [favorite.model] : [],
+    ),
+  ).filter((model) => {
     // Extension-only models cannot run text generation.
     if (model.supportsTextGeneration === false) return false;
     const decoded = splitAgentModelSlug(model.slug);
@@ -142,6 +157,10 @@ export const make = Effect.gen(function* () {
     onNone: () =>
       Effect.succeed(ModelManifest.featuredModels(ModelManifest.BUNDLED_MODEL_MANIFEST)),
     onSome: (service) => Effect.map(service.current, ModelManifest.featuredModels),
+  });
+  const pickerView: Effect.Effect<PickerView> = Effect.all({
+    featured: featuredModels,
+    settings: Effect.map(Effect.option(serverSettings.getSettings), Option.getOrUndefined),
   });
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
@@ -247,7 +266,7 @@ export const make = Effect.gen(function* () {
     return yield* installationGate.execute(
       selection.instanceId,
       // SCIENT-FORK: resolve Pi/OMP/Scient automatic text-generation models after the fallback.
-      resolveGeneration(registry, operation, selection, featuredModels).pipe(
+      resolveGeneration(registry, operation, selection, pickerView).pipe(
         Effect.flatMap(({ textGeneration, modelSelection }) =>
           invoke(textGeneration, modelSelection),
         ),

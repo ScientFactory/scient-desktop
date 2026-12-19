@@ -8,7 +8,11 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
-import { createModelSelection } from "@t3tools/shared/model";
+import {
+  applyAutomaticModelDefaults,
+  createModelSelection,
+  markDefaultHiddenModels,
+} from "@t3tools/shared/model";
 import {
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
@@ -153,6 +157,51 @@ describe("saved choices under curated defaults", () => {
       resolveAppModelSelectionState(hiding(["gemini-4-neon", "gemini-4-argon"]), [antigravity])
         .model,
     ).toBe("gemini-4-neon");
+  });
+
+  // The server's automatic text generation expects these same picks (TextGeneration.scient.test.ts).
+  it.each([
+    {
+      slugs: ["openai-codex/gpt-6.2-astra", "xai-oauth/grok-4.7", "openai-codex/gpt-6.3-astra"],
+      hidden: [],
+      expected: "openai-codex/gpt-6.3-astra",
+    },
+    {
+      slugs: [
+        "openai-codex/gpt-6.2-astra",
+        "openai-codex/gpt-6.3-astra",
+        "openai-codex/gpt-6-luna",
+      ],
+      hidden: ["openai-codex/gpt-6.3-astra"],
+      expected: "openai-codex/gpt-6-luna",
+    },
+  ])("picks $expected as the automatic text-generation model", ({ slugs, hidden, expected }) => {
+    const base = provider({
+      provider: ProviderDriverKind.make("scient"),
+      instanceId: "scient",
+      models: slugs,
+    });
+    const published: ServerProvider = {
+      ...base,
+      models: applyAutomaticModelDefaults(
+        base.driver,
+        markDefaultHiddenModels(base.driver, base.models, {
+          accounts: { "openai-codex": [["gpt-6.3-astra", "gpt-6.2-astra"], "gpt-6-luna"] },
+          drivers: {},
+        }),
+      ),
+    };
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      textGenerationModelSelection: createModelSelection(
+        base.instanceId,
+        SCIENT_DEFAULT_TEXT_GENERATION_MODEL,
+      ),
+      providerModelPreferences: {
+        [base.instanceId]: { hiddenModels: hidden, modelOrder: [], shownModels: [] },
+      },
+    };
+    expect(resolveAppModelSelectionState(settings, [published]).model).toBe(expected);
   });
 
   it("keeps a picked model hidden only by a curated default, not one the person hid", () => {

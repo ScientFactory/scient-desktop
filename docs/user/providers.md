@@ -11,9 +11,10 @@ You can use an existing provider installation or, when available, let Scient
 install a qualified private copy on the machine where the project runs.
 
 Choose a [text generation model](text-generation.md) for thread titles under
-**Settings → Threads → Text generation model**. Source control can use a different model. If Scient Agent, Pi, or Oh My Pi is the automatic fallback provider, Scient uses that
-instance's discovered default model, or its first available non-legacy built-in model (a custom
-model when only custom models remain). An explicit model choice takes priority. If discovery has
+**Settings → Threads → Text generation model**. Source control can use a different model. If Scient Agent, Pi, or Oh My Pi is the automatic fallback provider, Scient uses the
+model Settings shows for it: that instance's discovered default model, or the first available
+non-legacy built-in model in its model list (a custom model when only custom models remain),
+among the models the list shows. An explicit model choice takes priority. If discovery has
 not supplied a usable model, choose one in Settings or
 refresh the provider; automatic titles keep their normal fallback. This automatic choice does
 not guarantee the lowest price.

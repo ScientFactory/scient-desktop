@@ -91,10 +91,17 @@ const noTextGenerators = Layer.mock(TextGenerators.TextGenerators)({
   runner: () => Effect.undefined,
 });
 
-const makeGeneration = (instances: ReadonlyArray<ProviderInstance>) =>
+const makeGeneration = (
+  instances: ReadonlyArray<ProviderInstance>,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) =>
   TextGeneration.make.pipe(
     Effect.provide(
-      Layer.mergeAll(ServerSettings.layerTest(), noTextGenerators, ProviderInstallationGate.layer),
+      Layer.mergeAll(
+        ServerSettings.layerTest(settings),
+        noTextGenerators,
+        ProviderInstallationGate.layer,
+      ),
     ),
     Effect.provideService(
       ProviderInstanceRegistry.ProviderInstanceRegistry,
@@ -251,7 +258,8 @@ describe("TextGeneration.make", () => {
             }),
         },
         {
-          caseTitle: `uses ${driver}'s own catalog order when no native default or price is known`,
+          // Prices don't rank; the picker's order does: agent accounts, then the catalog's order.
+          caseTitle: `uses ${driver}'s picker order when no native default or price is known`,
           run: () =>
             Effect.gen(function* () {
               const instanceId = ProviderInstanceId.make(driver);
@@ -285,7 +293,7 @@ describe("TextGeneration.make", () => {
                 message: "Automatic",
                 modelSelection: createModelSelection(instanceId, `${driver}-default`),
               });
-              expect(received).toEqual(createModelSelection(instanceId, "local/keyless"));
+              expect(received).toEqual(createModelSelection(instanceId, "openai/unknown-price"));
             }),
         },
         ...(
@@ -340,26 +348,54 @@ describe("TextGeneration.make", () => {
       ];
     }),
   )("$caseTitle", ({ run }) => run());
-  it.effect("dispatches the automatic model Settings shows under curated defaults", () =>
+  it.effect.each([
+    {
+      caseTitle: "the curated list and the picker's account order",
+      slugs: ["openai-codex/gpt-6.2-astra", "xai-oauth/grok-4.7", "openai-codex/gpt-6.3-astra"],
+      settings: {},
+      expected: "openai-codex/gpt-6.3-astra",
+    },
+    {
+      caseTitle: "the person's own hides",
+      slugs: [
+        "openai-codex/gpt-6.2-astra",
+        "openai-codex/gpt-6.3-astra",
+        "openai-codex/gpt-6-luna",
+      ],
+      settings: {
+        providerModelPreferences: {
+          [ProviderInstanceId.make("scient")]: {
+            hiddenModels: ["openai-codex/gpt-6.3-astra"],
+            modelOrder: [],
+            shownModels: [],
+          },
+        },
+      },
+      expected: "openai-codex/gpt-6-luna",
+    },
+  ])("dispatches the automatic model Settings shows, under $caseTitle", (testCase) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("scient");
-      const models = ["openai-codex/gpt-6.2-astra", "openai-codex/gpt-6.3-astra"].map((slug) => ({
+      const models = testCase.slugs.map((slug) => ({
         slug,
         name: slug,
         isCustom: false,
         capabilities: null,
       }));
       const snapshot = nativeSnapshot(instanceId, "scient", { models });
-      // What the registry publishes, and so what Settings shows as the automatic choice.
-      const shown = applyAutomaticModelDefaults(
-        snapshot.driver,
-        markDefaultHiddenModels(
-          snapshot.driver,
-          models,
-          ModelManifest.featuredModels(ModelManifest.BUNDLED_MODEL_MANIFEST),
-        ),
-      ).find((model) => model.isDefault)?.slug;
-      expect(shown).toBe("openai-codex/gpt-6.3-astra");
+      // With no saved choices, the registry's published default is what Settings shows.
+      if (Object.keys(testCase.settings).length === 0) {
+        expect(
+          applyAutomaticModelDefaults(
+            snapshot.driver,
+            markDefaultHiddenModels(
+              snapshot.driver,
+              models,
+              ModelManifest.featuredModels(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            ),
+          ).find((model) => model.isDefault)?.slug,
+        ).toBe(testCase.expected);
+      }
       let received: ModelSelection | undefined;
       const instance = makeStubInstance(
         instanceId,
@@ -372,12 +408,12 @@ describe("TextGeneration.make", () => {
         }),
         { driver: "scient", snapshot: Effect.succeed(snapshot) },
       );
-      yield* (yield* makeGeneration([instance])).generateBranchName({
+      yield* (yield* makeGeneration([instance], testCase.settings)).generateBranchName({
         cwd: process.cwd(),
         message: "Feature",
         modelSelection: createModelSelection(instanceId, "scient-default"),
       });
-      expect(received?.model).toBe(shown);
+      expect(received?.model).toBe(testCase.expected);
     }),
   );
   // regression: 7cafe52bb8 fix(server): keep thread titles tied to user intent (#10720)
