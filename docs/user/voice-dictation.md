@@ -78,7 +78,8 @@ go back, or stop it there. The transcript goes into that thread's draft.
 
 To change models later, open **Settings → Voice & Transcription**. The page shows which model
 is recommended for your language, which model is in use, download
-progress, and removal controls.
+progress, and removal controls. Until a model is downloaded, **Dictate with**
+lists **This computer: download a model…**, which takes you to the models.
 
 ## Record a session
 
