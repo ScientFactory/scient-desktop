@@ -442,6 +442,37 @@ it.effect("never looks at or signs in on a page in the person's Chrome", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect("an open that downloaded a file checks no sign-in and opens it nowhere else", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const fake = browser(() => false);
+    const url = "https://docs.google.com/spreadsheets/d/synthetic/export?format=xlsx";
+    const status = {
+      ...fake.status(),
+      url: "about:blank",
+      download: {
+        state: "saved" as const,
+        fileName: "Budget.xlsx",
+        url,
+        path: "/downloads/budget",
+        sizeBytes: 3,
+      },
+    };
+    const result = yield* previewProfileFallback(scope, status, {
+      operation: "open",
+      requestedUrl: url,
+      targetsExistingTab: false,
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service)),
+      ),
+    );
+    expect(result).toEqual(status);
+    // regression: the blank tab left behind read as a page to sign in on, in other profiles too.
+    expect(fake.calls).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a sign-in copied into Main at import is marked when a Main page shows it", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();

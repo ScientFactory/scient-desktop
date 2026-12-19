@@ -65,6 +65,8 @@ const InterruptedAction = Schema.Struct({
 const PreviewActionResult = Schema.Struct({
   ...presentationFields,
   dialog: PreviewAutomationStatus.fields.dialog,
+  // A click that starts a download returns the file.
+  download: PreviewAutomationStatus.fields.download,
 });
 // SCIENT-FORK:END
 

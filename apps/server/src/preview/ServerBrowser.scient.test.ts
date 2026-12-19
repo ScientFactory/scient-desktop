@@ -6,6 +6,8 @@ import {
 import { HUJI_TRIAL_THREAD } from "../scient/accounts/hujiTrial.ts";
 import * as NodeEvents from "node:events";
 import * as NodeVM from "node:vm";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Playwright download fakes write real files outside the Effect runtime.
+import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2828,6 +2830,158 @@ it.live("an agent asked to close waits while a person holds the tab, and needs n
           (session) => session.tabId,
         ),
       ).not.toContain(tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// Scient Browser: an action that starts a download returns the file in the same answer.
+/** A Playwright download whose file is complete once `finished` settles. */
+const fakeDownload = (
+  url: string,
+  fileName: string,
+  body: string,
+  finished: Promise<void> = Promise.resolve(),
+) => ({
+  failure: async () => {
+    await finished;
+    return null;
+  },
+  delete: async () => {},
+  saveAs: (path: string) => NodeFSP.writeFile(path, body),
+  suggestedFilename: () => fileName,
+  url: () => url,
+});
+const navigationResponse = (
+  page: ReturnType<typeof makeContext>["page"],
+  url: string,
+  contentType: string,
+) =>
+  page.emit("response", {
+    url: () => url,
+    status: () => 200,
+    request: () => ({ isNavigationRequest: () => true, method: () => "GET" }),
+    headers: () => ({ "content-type": contentType }),
+  });
+
+it.effect(
+  "an agent's new desktop tab whose first page is a download loads it from the server and returns the file",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker } = yield* ready;
+        desktopRendersNext = true;
+        const url = "https://docs.example.test/spreadsheets/d/1/export?format=csv";
+        initialNavigation = async () => {
+          const page = desktopConnections[0]!.context.page;
+          navigationResponse(page, url, "text/csv; charset=utf-8");
+          page.emit("download", fakeDownload(url, "Budget.csv", "a,b\n1,2\n"));
+          throw new Error("page.goto: Download is starting");
+        };
+
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { url, reuseExistingTab: false, open: false },
+        });
+
+        // regression: the desktop loaded the export itself, before the server could take it.
+        expect(desktopConnections[0]!.context.page.goto).toHaveBeenCalledWith(
+          url,
+          expect.anything(),
+        );
+        expect(opened.download).toEqual({
+          state: "saved",
+          fileName: "Budget.csv",
+          url,
+          path: opened.downloads?.[0]?.path,
+          sizeBytes: 8,
+          mimeType: "text/csv",
+        });
+        expect(yield* Effect.promise(() => NodeFSP.readFile(opened.download!.path!, "utf8"))).toBe(
+          "a,b\n1,2\n",
+        );
+        expect(opened.downloads).toEqual([
+          expect.objectContaining({ fileName: "Budget.csv", sizeBytes: 8, mimeType: "text/csv" }),
+        ]);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("navigating a tab to a file returns the saved file instead of an error", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const url = "https://example.test/archive/main.zip";
+      initialNavigation = async () => {
+        page.emit("download", fakeDownload(url, "main.zip", "PK"));
+        throw new Error("page.goto: Download is starting");
+      };
+
+      const navigated = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url },
+      });
+
+      expect(navigated.download).toMatchObject({
+        state: "saved",
+        fileName: "main.zip",
+        sizeBytes: 2,
+        mimeType: "application/zip",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a click whose navigation becomes a download waits for the file and returns it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const url = "https://example.test/report.pdf";
+      const saved = Promise.withResolvers<void>();
+      const navigation = {
+        url: () => url,
+        method: () => "GET",
+        isNavigationRequest: () => true,
+        frame: () => page,
+        redirectedFrom: () => null,
+        headers: () => ({}),
+        allHeaders: async () => ({}),
+        resourceType: () => "document",
+        failure: () => ({ errorText: "net::ERR_ABORTED" }),
+      };
+      Object.assign(page, {
+        mouse: {
+          // As Playwright reports it: the click's navigation is aborted when it becomes a
+          // download, and the file is saved afterwards.
+          click: async () => {
+            page.emit("request", navigation);
+            page.emit("requestfailed", navigation);
+            // The file arrives after the click returns.
+            setImmediate(() => {
+              page.emit("download", fakeDownload(url, "report.pdf", "%PDF", saved.promise));
+              setImmediate(() => saved.resolve());
+            });
+          },
+        },
+      });
+
+      const clicked = yield* broker.invoke<{ download?: unknown }>({
+        scope,
+        tabId,
+        operation: "click",
+        input: { x: 10, y: 10 },
+      });
+
+      expect(clicked?.download).toMatchObject({
+        state: "saved",
+        fileName: "report.pdf",
+        sizeBytes: 4,
+        mimeType: "application/pdf",
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );

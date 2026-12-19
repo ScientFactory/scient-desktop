@@ -4124,19 +4124,30 @@ it.effect("reports why a page failed to load while the tab shows the error page"
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("preview_open rejects a desktop navigation that failed before automation attached", () =>
+// SCIENT-FORK:START — Scient Browser: the server loads an agent's first page in a desktop tab.
+it.effect("preview_open rejects a desktop tab whose first page failed to load", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
-      const channel = yield* DesktopChannel.DesktopBrowserChannel;
       desktopRendersNext = true;
-      desktopPageUrl = "chrome-error://chromewebdata/";
       const failure = {
         ...certificateError,
         url: "https://user:secret@device.local/?token=private#fragment",
       };
-      using _failure = vi.spyOn(channel, "loadFailure").mockReturnValue(failure);
+      initialNavigation = async () => {
+        const page = desktopConnections[0]!.context.page;
+        const request = {
+          url: () => failure.url,
+          method: () => "GET",
+          isNavigationRequest: () => true,
+          frame: () => page,
+          failure: () => ({ errorText: "net::ERR_CERT_AUTHORITY_INVALID" }),
+        };
+        page.emit("request", request);
+        page.emit("requestfailed", request);
+        page.url = () => "chrome-error://chromewebdata/";
+      };
       const error = yield* broker
         .invoke<PreviewAutomationStatus>({
           scope,
@@ -4154,6 +4165,7 @@ it.effect("preview_open rejects a desktop navigation that failed before automati
     }),
   ).pipe(Effect.provide(layer)),
 );
+// SCIENT-FORK:END
 
 it.effect("a popup opens in its opener's appearance and names its opener", () =>
   Effect.scoped(

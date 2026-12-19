@@ -151,6 +151,10 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
+  // SCIENT-FORK:START — Scient Browser: an agent's navigation that downloads is the agent's.
+  /** Where the newest main-frame navigation the agent started went; a download from it is the agent's. */
+  agentNavigationUrl: string | null;
+  // SCIENT-FORK:END
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
   focusEmulated: boolean;
@@ -224,7 +228,11 @@ export class DesktopBrowserHost extends Context.Service<
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
-    readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
+    // SCIENT-FORK
+    readonly humanStartedDownload: (
+      source: Electron.WebContents,
+      item: Pick<Electron.DownloadItem, "getURLChain">,
+    ) => boolean;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
@@ -876,6 +884,8 @@ export const make = Effect.gen(function* () {
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
+      // SCIENT-FORK
+      agentNavigationUrl: null,
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -935,6 +945,12 @@ export const make = Effect.gen(function* () {
       onNavigationStarted: (event) => {
         if (!event.isMainFrame) return;
         if (!event.isSameDocument) tab.navigation++;
+        // SCIENT-FORK:START — Scient Browser: an agent's navigation that downloads is the agent's.
+        if (!event.isSameDocument) {
+          tab.agentNavigationUrl =
+            performance.now() - tab.agentInputAt <= AGENT_INPUT_WINDOW_MS ? event.url : null;
+        }
+        // SCIENT-FORK:END
         if (tab.leave === null) return;
         if (tab.leave.state === "blocked") {
           if (event.isSameDocument) return;
@@ -964,7 +980,9 @@ export const make = Effect.gen(function* () {
       const shown = shownTabs.get(id);
       if (shown !== undefined) emit({ type: "shown", ...key, shown });
     };
-    if (!debuggee.webContents.isLoadingMainFrame()) {
+    // SCIENT-FORK:START — Scient Browser: Playwright attaches only to a page that has a document.
+    if (!debuggee.webContents.isLoadingMainFrame() && debuggee.webContents.getURL() !== "") {
+      // SCIENT-FORK:END
       announce();
       return;
     }
@@ -981,14 +999,31 @@ export const make = Effect.gen(function* () {
     ) => {
       if (isMainFrame && code !== ERR_ABORTED) ready();
     };
+    // SCIENT-FORK:START — Scient Browser: Playwright attaches only to a page that has a document.
+    let blanked = false;
+    // SCIENT-FORK:END
     const ready = () => {
       if (tab.stopWaiting === null) return;
       // The manager's cleanup for a destroyed guest can still be queued behind another tab's attach.
       if (webContents.isDestroyed()) return detach(key);
+      // SCIENT-FORK:START — Scient Browser: Playwright attaches only to a page that has a document.
+      // A guest whose first navigation became a download committed none, and Playwright waits
+      // for one before it lets the server connect; an empty page gives it one.
+      if (!blanked && webContents.getURL() === "" && !webContents.isLoadingMainFrame()) {
+        blanked = true;
+        runFork(Fiber.interrupt(timeout));
+        timeout = runFork(
+          Effect.sleep(FIRST_PAGE_TIMEOUT).pipe(Effect.andThen(Effect.sync(ready))),
+        );
+        void webContents.loadURL("about:blank").catch(() => {});
+        return;
+      }
+      // SCIENT-FORK:END
       tab.stopWaiting();
       announce();
     };
-    const timeout = runFork(
+    // SCIENT-FORK: The wait starts again for the empty page a guest without a document gets.
+    let timeout = runFork(
       Effect.sleep(FIRST_PAGE_TIMEOUT).pipe(Effect.andThen(Effect.sync(ready))),
     );
     tab.stopWaiting = () => {
@@ -1057,10 +1092,20 @@ export const make = Effect.gen(function* () {
       relayFor(tab).receive(command.value.message);
     });
 
-  const humanStartedDownload = (source: Electron.WebContents) => {
+  // SCIENT-FORK:START — Scient Browser: an agent's navigation that downloads is the agent's.
+  /** A slow export reaches its file well after the agent's input that navigated to it. */
+  const humanStartedDownload: DesktopBrowserHost["Service"]["humanStartedDownload"] = (
+    source,
+    item,
+  ) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
+    return (
+      tab !== undefined &&
+      item.getURLChain()[0] !== tab.agentNavigationUrl &&
+      performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS
+    );
   };
+  // SCIENT-FORK:END
 
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);

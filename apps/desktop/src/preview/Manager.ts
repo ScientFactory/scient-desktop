@@ -4712,7 +4712,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       browserHost.placeDownload(
         source,
         item,
-        browserHost.humanStartedDownload(source)
+        // SCIENT-FORK
+        browserHost.humanStartedDownload(source, item)
           ? (savePath, fileName) =>
               copyToDownloads(savePath, fileName).pipe(
                 Effect.catch((error) =>
