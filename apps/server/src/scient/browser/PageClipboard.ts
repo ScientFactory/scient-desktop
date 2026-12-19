@@ -6,6 +6,7 @@ import type {
   PreviewAutomationPressInput,
 } from "@t3tools/contracts";
 import { constVoid } from "effect/Function";
+import { parseFragment, serialize, type DefaultTreeAdapterMap } from "parse5";
 import type { Page } from "playwright-core";
 
 import * as ServerBrowserPage from "../../preview/ServerBrowserPage.ts";
@@ -64,10 +65,114 @@ type ClipboardView = {
   } | null;
 };
 
+/** Pasted HTML parsed on the server, so a page that refuses HTML strings can still take it. */
+type PastedNode =
+  | { readonly text: string }
+  | {
+      readonly namespace: string;
+      readonly tag: string;
+      readonly attributes: ReadonlyArray<readonly [string | null, string, string]>;
+      readonly children: ReadonlyArray<PastedNode>;
+    };
+
+/** The DOM parts the node-by-node paste uses; the server compiles without DOM types. */
+type PasteDom = {
+  readonly lastChild: unknown;
+  contains(node: unknown): boolean;
+  append(...nodes: ReadonlyArray<unknown>): void;
+  setAttributeNS(namespace: string | null, name: string, value: string): void;
+};
+type PasteRange = {
+  readonly commonAncestorContainer: unknown;
+  deleteContents(): void;
+  insertNode(node: unknown): void;
+  selectNodeContents(node: unknown): void;
+  setStartAfter(node: unknown): void;
+  collapse(toStart: boolean): void;
+};
+type PasteView = {
+  readonly document: {
+    createElementNS(namespace: string, tag: string): PasteDom;
+    createTextNode(text: string): unknown;
+    createDocumentFragment(): PasteDom;
+    createRange(): PasteRange;
+  };
+  readonly InputEvent: new (
+    type: string,
+    init: { readonly bubbles: boolean; readonly inputType: string },
+  ) => unknown;
+  getComputedStyle(element: unknown): { readonly webkitUserModify?: string };
+  getSelection(): {
+    readonly rangeCount: number;
+    getRangeAt(index: number): PasteRange;
+    removeAllRanges(): void;
+    addRange(range: PasteRange): void;
+  } | null;
+};
+
+// A browser's own paste leaves these out, so pasted markup cannot run script.
+const SCRIPT_ELEMENTS = new Set(["script", "noscript"]);
+const URL_ATTRIBUTES = new Set(["href", "src", "action", "formaction", "xlink:href"]);
+
+type Parse5Parent = DefaultTreeAdapterMap["parentNode"];
+
+const childrenOf = (parent: Parse5Parent) =>
+  "content" in parent && parent.nodeName === "template" ? parent.content : parent;
+
+/** Removes what could run script, in place, as a browser's paste does. */
+const sanitize = (parent: Parse5Parent) => {
+  const holder = childrenOf(parent);
+  holder.childNodes = holder.childNodes.filter(
+    (node) => !("tagName" in node && SCRIPT_ELEMENTS.has(node.tagName)),
+  );
+  for (const node of holder.childNodes) {
+    if (!("tagName" in node)) continue;
+    node.attrs = node.attrs.filter(
+      (attribute) =>
+        !/^on/i.test(attribute.name) &&
+        !(URL_ATTRIBUTES.has(nameOf(attribute)) && /^\s*javascript:/i.test(attribute.value)),
+    );
+    sanitize(node);
+  }
+  return parent;
+};
+
+const nameOf = (attribute: { readonly name: string; readonly prefix?: string }) =>
+  attribute.prefix ? `${attribute.prefix}:${attribute.name}` : attribute.name;
+
+const pastedNodes = (parent: Parse5Parent): Array<PastedNode> =>
+  childrenOf(parent).childNodes.flatMap((node): Array<PastedNode> => {
+    if (node.nodeName === "#text" && "value" in node) return [{ text: node.value }];
+    if (!("tagName" in node)) return [];
+    return [
+      {
+        namespace: node.namespaceURI,
+        tag: node.tagName,
+        attributes: node.attrs.map(
+          (attribute) => [attribute.namespace ?? null, nameOf(attribute), attribute.value] as const,
+        ),
+        children: pastedNodes(node),
+      },
+    ];
+  });
+
+/** Pasted HTML without script, as markup and as nodes to build where markup is refused. */
+const pastedMarkup = (html: string) => {
+  const fragment = sanitize(parseFragment(html));
+  return { html: serialize(fragment), nodes: pastedNodes(fragment) };
+};
+
 // Serialized into the focused frame's main world, so it must not reference module scope.
 // Returns how the paste was taken, as a person's paste would be.
-const dispatchPaste = (formats: ReadonlyArray<readonly [string, string]>) => {
+const dispatchPaste = ({
+  formats,
+  markup,
+}: {
+  readonly formats: ReadonlyArray<readonly [string, string]>;
+  readonly markup: { readonly html: string; readonly nodes: ReadonlyArray<PastedNode> } | null;
+}): PreviewAutomationPasteResult => {
   const view = globalThis as unknown as ClipboardView;
+  const dom = globalThis as unknown as PasteView;
   const { document } = view;
   let target = document.activeElement;
   while (target?.shadowRoot?.activeElement) target = target.shadowRoot.activeElement;
@@ -80,12 +185,55 @@ const dispatchPaste = (formats: ReadonlyArray<readonly [string, string]>) => {
     cancelable: true,
     composed: true,
   });
-  if (!target.dispatchEvent(event)) return "handled" as const;
-  // A browser inserts what the page left alone; plain text keeps this clear of Trusted Types.
+  if (!target.dispatchEvent(event)) return { paste: "handled" };
+  // A browser inserts what the page left alone: HTML only into a rich editable element, the
+  // one kind that computes to read-write (plain-text ones are read-write-plaintext-only).
+  if (markup !== null && dom.getComputedStyle(target).webkitUserModify === "read-write") {
+    try {
+      if (document.execCommand("insertHTML", false, markup.html)) {
+        return { paste: "inserted", as: "html" };
+      }
+    } catch {
+      // Trusted Types refuse an HTML string; the elements are built one by one instead.
+    }
+    const build = (node: PastedNode): unknown => {
+      if ("text" in node) return dom.document.createTextNode(node.text);
+      const element = dom.document.createElementNS(node.namespace, node.tag);
+      for (const [namespace, name, value] of node.attributes) {
+        element.setAttributeNS(namespace, name, value);
+      }
+      element.append(...node.children.map(build));
+      return element;
+    };
+    const fragment = dom.document.createDocumentFragment();
+    fragment.append(...markup.nodes.map(build));
+    const last = fragment.lastChild;
+    const host = target as unknown as PasteDom;
+    const selection = dom.getSelection();
+    let range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    if (!range || !host.contains(range.commonAncestorContainer)) {
+      range = dom.document.createRange();
+      range.selectNodeContents(host);
+      range.collapse(false);
+    }
+    range.deleteContents();
+    range.insertNode(fragment);
+    if (last) {
+      range.setStartAfter(last);
+      range.collapse(true);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+    target.dispatchEvent(
+      new dom.InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }),
+    );
+    return { paste: "inserted", as: "nodes" };
+  }
+  // Plain text keeps this clear of Trusted Types.
   const text = data.getData("text/plain");
   return text !== "" && document.execCommand("insertText", false, text)
-    ? ("inserted" as const)
-    : ("ignored" as const);
+    ? { paste: "inserted", as: "text" }
+    : { paste: "ignored" };
 };
 
 // Serialized like dispatchPaste. Returns every format the page put on the clipboard, or, when
@@ -194,8 +342,14 @@ export const paste = async (
   const answer = deadlineAnswers(timeoutMs);
   const frame = await focusedFrame(page, answer);
   assertCurrent();
-  const data = Object.entries(formats ?? clipboards.get(page) ?? {});
-  return { paste: await answer(frame.evaluate(dispatchPaste, data)) };
+  const data = formats ?? clipboards.get(page) ?? {};
+  const html = data["text/html"];
+  return answer(
+    frame.evaluate(dispatchPaste, {
+      formats: Object.entries(data),
+      markup: html ? pastedMarkup(html) : null,
+    }),
+  );
 };
 
 type ClipboardShortcut = "copy" | "cut" | "paste" | "pasteText";

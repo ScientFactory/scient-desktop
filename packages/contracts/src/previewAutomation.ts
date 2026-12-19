@@ -533,6 +533,10 @@ export type PreviewAutomationPasteInput = typeof PreviewAutomationPasteInput.Typ
 
 export const PreviewAutomationPasteResult = Schema.Struct({
   paste: Schema.Literals(["handled", "inserted", "ignored"]),
+  as: Schema.optional(Schema.Literals(["html", "nodes", "text"])).annotate({
+    description:
+      "How an unhandled paste was inserted: html as the browser does, nodes built one by one where the page refuses HTML strings, or text.",
+  }),
 });
 export type PreviewAutomationPasteResult = typeof PreviewAutomationPasteResult.Type;
 

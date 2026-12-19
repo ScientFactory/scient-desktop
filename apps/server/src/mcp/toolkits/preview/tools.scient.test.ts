@@ -12,6 +12,7 @@ it("returns every field of each page action's result", () => {
     { formats: { "text/plain": "a", "application/x-app": "{}" } },
     { formats: { "text/plain": "a" }, omitted: { "text/html": 300_000 } },
     { paste: "handled" },
+    { paste: "inserted", as: "nodes" },
     { scrolled: { x: 0, y: 120 } },
     { dialog: { type: "alert", message: "Done", defaultValue: "" } },
     { selected: ["one"] },

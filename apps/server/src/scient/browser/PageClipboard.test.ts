@@ -73,6 +73,76 @@ describe("paste", () => {
     expect(await pastedIn(frame)).toEqual([formats]);
   });
 
+  it("inserts the HTML into a rich editable element the page leaves alone", async () => {
+    await page.setContent(
+      `<div contenteditable id=editor>start</div><script>addEventListener("error", () => { window.failed = true }, true)</script>`,
+    );
+    await page.evaluate(
+      "editor.focus(); getSelection().selectAllChildren(editor); getSelection().collapseToEnd()",
+    );
+
+    expect(
+      await PageClipboard.paste(page, {
+        "text/html": '<b>bold</b> pasted<img src="data:," onerror="window.ran=1">',
+        "text/plain": "bold pasted",
+      }),
+    ).toEqual({ paste: "inserted", as: "html" });
+
+    expect(await page.locator("#editor").innerHTML()).toBe(
+      'start<b>bold</b> pasted<img src="data:,">',
+    );
+    // Once the image has failed to load, a pasted error handler would have run.
+    await page.waitForFunction("window.failed");
+    expect(await page.evaluate("window.ran ?? null")).toBeNull();
+  });
+
+  it("builds the HTML from elements where Trusted Types refuse HTML strings", async () => {
+    await context.route("http://tt.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        headers: {
+          "Content-Security-Policy": "require-trusted-types-for 'script'; trusted-types 'none'",
+        },
+        body: `<div contenteditable id=editor>start </div><script>window.inputs=[];editor.oninput=(e)=>inputs.push(e.inputType)</script>`,
+      }),
+    );
+    await page.goto("http://tt.test/");
+    await page.evaluate(
+      "editor.focus(); getSelection().selectAllChildren(editor); getSelection().collapseToEnd()",
+    );
+
+    expect(
+      await PageClipboard.paste(page, {
+        "text/html":
+          '<p><b>bold</b> <a href="https://example.com/" onclick="ran=1">link</a></p><img src="data:," onerror="window.ran=2"><script>window.ran=3</script><svg><circle r="1"></circle></svg>',
+        "text/plain": "bold link",
+      }),
+    ).toEqual({ paste: "inserted", as: "nodes" });
+
+    // As a browser's own paste does, scripts and event handlers are left out.
+    expect(await page.locator("#editor").innerHTML()).toBe(
+      'start <p><b>bold</b> <a href="https://example.com/">link</a></p><img src="data:,"><svg><circle r="1"></circle></svg>',
+    );
+    expect(await page.evaluate("document.querySelector('circle').namespaceURI")).toBe(
+      "http://www.w3.org/2000/svg",
+    );
+    expect(await page.evaluate("[window.ran ?? null, inputs]")).toEqual([
+      null,
+      ["insertFromPaste"],
+    ]);
+  });
+
+  it("inserts only the text into a plain-text editable element", async () => {
+    await page.setContent(`<div contenteditable=plaintext-only id=editor></div>`);
+    await page.evaluate("editor.focus()");
+
+    expect(
+      await PageClipboard.paste(page, { "text/html": "<b>bold</b>", "text/plain": "bold" }),
+    ).toEqual({ paste: "inserted", as: "text" });
+
+    expect(await page.locator("#editor").innerHTML()).toBe("bold");
+  });
+
   it("inserts the plain text into a field the page leaves alone", async () => {
     await page.setContent(
       `<input id=field value="ab"><script>window.inputs=[];field.oninput=(e)=>inputs.push(e.inputType)</script>`,
@@ -81,7 +151,7 @@ describe("paste", () => {
 
     expect(
       await PageClipboard.paste(page, { "text/plain": "XY", "text/html": "<b>XY</b>" }),
-    ).toEqual({ paste: "inserted" });
+    ).toEqual({ paste: "inserted", as: "text" });
 
     expect(await page.locator("#field").inputValue()).toBe("aXYb");
     expect(await page.evaluate("inputs")).toEqual(["insertText"]);
