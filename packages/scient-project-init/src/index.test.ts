@@ -12,7 +12,6 @@ import {
   SCIENT_AGENTS_FILE,
   SCIENT_IDENTITY_FILE,
   SCIENT_PREVIOUS_TRANSACTION_FILE,
-  SCIENT_PROGRESS_FILE,
   SCIENT_PROJECT_FILE,
   SCIENT_TRANSACTION_FILE,
 } from "./index.ts";
@@ -53,7 +52,6 @@ describe("Scient project initialization", () => {
     expect(result.created).toEqual([
       SCIENT_PROJECT_FILE,
       SCIENT_AGENTS_FILE,
-      SCIENT_PROGRESS_FILE,
       "Inbox - My study/AGENTS.md",
       "Inbox - My study/.scient-inbox",
       SCIENT_IDENTITY_FILE,
@@ -82,7 +80,6 @@ describe("Scient project initialization", () => {
     const result = await initializeScientProject({ root });
 
     expect(result.created).toEqual([
-      SCIENT_PROGRESS_FILE,
       `Inbox - ${NodePath.basename(root)}/AGENTS.md`,
       `Inbox - ${NodePath.basename(root)}/.scient-inbox`,
       SCIENT_IDENTITY_FILE,

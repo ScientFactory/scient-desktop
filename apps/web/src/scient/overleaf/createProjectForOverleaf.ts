@@ -94,7 +94,7 @@ export async function createProjectForOverleaf(input: {
   );
   if (created._tag === "Failure") throw new Error(message(squashAtomCommandFailure(created)));
 
-  // Scient's own files (AGENTS.md, PROJECT.md, PROGRESS.md, .scient/) sit at the project's
+  // Scient's own files (AGENTS.md, PROJECT.md, .scient/) sit at the project's
   // top, outside the paper's folder; setup finishes before the link is made.
   // A folder Scient can't set up safely stays without it, as Add project leaves it.
   if (inspection.state === "ordinary" && inspection.canInitialize) {

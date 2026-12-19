@@ -137,15 +137,13 @@ To set it up now, choose **Set up a Scient project** in **Add project**.
 Scient creates only the files you're missing.
 
 - Use `PROJECT.md` for the project's purpose, context and open questions.
-- Use `PROGRESS.md` for where the work stands: current focus, next steps,
-  what you're waiting on and where to resume.
 - Use `AGENTS.md` for instructions that apply across tasks, such as which
   data files to leave untouched.
 - Scient stores the project's local identity in `.scient/project.json`.
 
-You can edit these Markdown files. Setup preserves existing copies and leaves
+You can edit both Markdown files. Setup preserves existing copies and leaves
 your software and Git settings alone. Once setup is complete, you can remove
-any of them without Scient recreating it when you reopen the folder.
+either Markdown file without Scient recreating it when you reopen the folder.
 
 In **Add project**, choose **Finish setup** to resume an interrupted setup
 when the files still match the setup record. If there's a conflict, choose
@@ -157,17 +155,19 @@ If setup fails after the folder opens, choose **Retry setup** in the notificatio
 Agents use the built-in **project-memory** skill to keep notes a later
 conversation can pick up from. Ask "Where were we?" to resume.
 
-- `PROGRESS.md` tracks where the work stands and what comes next.
+- `PROGRESS.md` tracks where the work stands: current focus, next steps,
+  what you're waiting on and where to resume.
 - `MEMORY.md` records decisions and knowledge worth keeping, such as
   using the revised survey and why.
 - `LESSONS.md` records mistakes and corrections, such as checking for
   duplicate participants before counting the cohort.
 
-The agent creates `MEMORY.md` and `LESSONS.md` only when there's something
-worth keeping. Agents treat both as working notes to check, not as your
-instructions. A lasting rule like "Always suggest edits to the abstract before
-rewriting it" belongs in `AGENTS.md`. In a Study project, each course keeps its
-own goals, deadlines and progress in its `Course.md`.
+The agent creates each file only when there's something worth keeping, such
+as after the first meaningful work. Agents treat memory and lessons as working
+notes to check, not as your instructions. A lasting rule like "Always suggest
+edits to the abstract before rewriting it" belongs in `AGENTS.md`. In a Study
+project, each course keeps its own goals, deadlines and progress in its
+`Course.md`.
 
 You can read and edit these notes yourself, or ask the agent to correct them.
 If you already keep similar notes elsewhere, your agent uses those instead.

@@ -14,7 +14,6 @@ import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts";
 import {
   SCIENT_AGENTS_FILE,
   SCIENT_MEMORY_FILES,
-  SCIENT_PROGRESS_FILE,
   SCIENT_PROJECT_FILE,
 } from "@scientfactory/project-init";
 
@@ -110,9 +109,7 @@ const BUILD_OUTPUT = [
  * the file Scient reads and writes as `AGENTS.md`.
  */
 const SCIENT_PROJECT_FILES = new Set(
-  [SCIENT_AGENTS_FILE, SCIENT_PROGRESS_FILE, SCIENT_PROJECT_FILE, ...SCIENT_MEMORY_FILES].map(
-    manuscriptCollisionKey,
-  ),
+  [SCIENT_AGENTS_FILE, SCIENT_PROJECT_FILE, ...SCIENT_MEMORY_FILES].map(manuscriptCollisionKey),
 );
 
 export type OverleafExclusionReason =

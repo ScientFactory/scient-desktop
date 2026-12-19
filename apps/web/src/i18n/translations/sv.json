@@ -7642,11 +7642,9 @@
   "9d69d2b7f981e80b": "Slutför konfigurationen",
   "45efa5af5fa7233c": "Konfigurera ett Scient-projekt",
   "8dfa4e168a42a28a": "Fortsätt bara med de oförändrade konfigurationsfilerna.",
-  "568180689d56be91": [
+  "354c8d2ee0929a1a": [
     "Skapa ",
     ["projectFile"],
-    ", ",
-    ["progressFile"],
     ", ",
     ["agentsFile"],
     ", en inkorg och en beständig lokal identitet."

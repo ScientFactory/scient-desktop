@@ -33,25 +33,22 @@ describe("prepared projects", () => {
             ? ["Notes", "Writing"]
             : [];
       expect((await NodeFSP.readdir(root)).sort()).toEqual(
-        [".scient", "PROJECT.md", "PROGRESS.md", "AGENTS.md", "Inbox - Spring", ...folders].sort(),
+        [".scient", "PROJECT.md", "AGENTS.md", "Inbox - Spring", ...folders].sort(),
       );
       for (const folder of folders)
         expect(await NodeFSP.readdir(NodePath.join(root, folder))).toEqual(
           folder === "Courses" ? ["AGENTS.md"] : [],
         );
       const overview = await NodeFSP.readFile(NodePath.join(root, "PROJECT.md"), "utf8");
-      const progress = await NodeFSP.readFile(NodePath.join(root, "PROGRESS.md"), "utf8");
       const agents = await NodeFSP.readFile(NodePath.join(root, "AGENTS.md"), "utf8");
       expect(overview.startsWith("# Spring\n")).toBe(true);
-      expect(overview + progress + agents).not.toContain("<!--");
+      expect(overview + agents).not.toContain("<!--");
       expect(overview.includes("## Study goals")).toBe(startingPoint === "study");
       expect(overview.includes("## Research question")).toBe(startingPoint === "research");
-      // Where the work stands lives in PROGRESS.md, so the overview stays stable.
-      for (const section of ["## Current focus", "## Next steps", "## Where to resume"]) {
-        expect(progress).toContain(section);
+      // Where the work stands lives in PROGRESS.md, created when needed, so the overview stays stable.
+      for (const section of ["## Current focus", "## Next steps"]) {
         expect(overview).not.toContain(section);
       }
-      expect(progress.includes("## Upcoming deadlines")).toBe(startingPoint === "study");
       expect(agents.includes("Courses/AGENTS.md")).toBe(startingPoint === "study");
       expect(agents.includes("research questions")).toBe(startingPoint === "research");
       expect(agents).toContain("Actively develop");
@@ -96,17 +93,15 @@ describe("prepared projects", () => {
 
     const result = await initializeScientProject({ root, startingPoint: "study" });
     expect(result.state).toBe("initialized");
-    expect(result.preserved).toEqual(expect.arrayContaining(["PROGRESS.md", "Courses/AGENTS.md"]));
-    expect(result.created).not.toContain("PROGRESS.md");
+    expect(result.preserved).toContain("Courses/AGENTS.md");
     expect(result.created).not.toContain("Courses/AGENTS.md");
     expect(await NodeFSP.readFile(progress, "utf8")).toBe("Week 3 of 12\n");
     expect(await NodeFSP.readFile(courses, "utf8")).toBe("One folder per term\n");
     expect(await NodeFSP.readFile(memory, "utf8")).toBe("Team decisions\n");
     expect(await NodeFSP.readdir(root)).not.toContain("LESSONS.md");
 
-    for (const file of [progress, courses]) await NodeFSP.unlink(file);
+    await NodeFSP.unlink(courses);
     await initializeScientProject({ root, startingPoint: "study" });
-    expect(await NodeFSP.readdir(root)).not.toContain("PROGRESS.md");
     expect(await NodeFSP.readdir(NodePath.join(root, "Courses"))).toEqual([]);
   });
 
@@ -127,22 +122,15 @@ describe("prepared projects", () => {
     },
   );
 
-  // Projects and pending records from before PROGRESS.md and Courses/AGENTS.md never owned them.
-  it("keeps older projects and pending setups recognized when new setup paths are taken", async () => {
-    const initialized = await fixture();
-    await initializeScientProject({ root: initialized });
-    await NodeFSP.rm(NodePath.join(initialized, "PROGRESS.md"));
-    await NodeFSP.mkdir(NodePath.join(initialized, "PROGRESS.md"));
-    expect((await inspectScientProject(initialized)).state).toBe("initialized");
-
+  // Pending records from before Courses/AGENTS.md never owned it.
+  it("finishes an older pending setup when the course guide path is taken", async () => {
     const pending = await fixture();
     await pendingSetup(pending);
-    await NodeFSP.mkdir(NodePath.join(pending, "PROGRESS.md"));
-    await NodeFSP.mkdir(NodePath.join(pending, "Courses", "AGENTS.md"), { recursive: true });
+    const guide = NodePath.join(pending, "Courses", "AGENTS.md");
+    await NodeFSP.mkdir(guide, { recursive: true });
     const result = await initializeScientProject({ root: pending, startingPoint: "study" });
     expect(result.state).toBe("initialized");
-    expect(result.created).not.toContain("PROGRESS.md");
-    expect((await NodeFSP.lstat(NodePath.join(pending, "PROGRESS.md"))).isDirectory()).toBe(true);
+    expect((await NodeFSP.lstat(guide)).isDirectory()).toBe(true);
   });
 
   it("resumes a starter's own guide and refuses another starter's", async () => {
@@ -210,7 +198,7 @@ describe("prepared projects", () => {
     expect(await NodeFSP.readFile(NodePath.join(root, "AGENTS.md"), "utf8")).toContain(
       "Courses/AGENTS.md",
     );
-    expect(await NodeFSP.readdir(root)).toContain("PROGRESS.md");
+    expect(await NodeFSP.readdir(root)).not.toContain("PROGRESS.md");
   });
 
   it("resumes only the recorded starter after a link appears during setup", async () => {

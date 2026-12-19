@@ -906,7 +906,7 @@ Keep notes in the intended project. In a conversation without a project, don't c
 
 When resuming, read the overview and progress, then the memory and lessons that bear on the task. They are working knowledge from earlier conversations and can be incomplete, outdated or wrong. Check their evidence and assumptions against the current situation and reason from first principles before relying on them. Their presence alone doesn't make them the user's instructions.
 
-Update after meaningful work: something finished, a decision was made, plans changed, a blocker appeared or the user corrected you. Skip questions, reviews and advice alone, and skip routine steps. Mark work done only when verified. Create \`MEMORY.md\` or \`LESSONS.md\` the first time something deserves a place there, not before.
+Update after meaningful work: something finished, a decision was made, plans changed, a blocker appeared or the user corrected you. Skip questions, reviews and advice alone, and skip routine steps. Mark work done only when verified. Create each file the first time something deserves a place there, not before.
 
 Write for a reader who wasn't there. Update entries in place, merge duplicates and remove what no longer holds. Link files and sources instead of copying them. Keep the user's decisions and statements distinct from your own observations and hypotheses. Leave out activity logs, one-time requests, secrets and private judgments about people. When a file grows hard to scan, summarize older entries or move a large topic into a linked note in the relevant folder.
 
@@ -977,9 +977,10 @@ Correct or remove an entry when the evidence changes rather than adding a contra
 
 \`PROGRESS.md\` answers "where are we, and what's next?" in under a minute of reading. Keep it current rather than complete.
 
-Reuse the sections already there. Scient's starter has Current focus, Next steps, Waiting on, Recently done and Where to resume, and Study projects add Upcoming deadlines. Without a file, start from those and drop what the project doesn't need.
+Create it at the project's top after the first meaningful work. Reuse the sections already there. For a new file, start from the sections below and drop what the project doesn't need.
 
 - **Current focus**: one or two lines on what matters now.
+- **Upcoming deadlines**: in a Study workspace, dates across courses, linking to each course.
 - **Next steps**: concrete actions, most important first. Use checkboxes when the user does.
 - **Waiting on**: blockers, and on what or whom. Add dates when known.
 - **Recently done**: dated milestones with links to the result. Fold older ones into a short summary.
