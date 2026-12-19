@@ -32,6 +32,8 @@ export class DesktopState extends Context.Service<
     readonly canInstallUpdates: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
+    // SCIENT-FORK: the primary backend runs in WSL, so the startup splash names it.
+    readonly wslPrimaryActive: Ref.Ref<boolean>;
   }
 >()("@t3tools/desktop/app/DesktopState") {}
 
@@ -49,6 +51,8 @@ const make = Effect.all({
   canInstallUpdates: Ref.make(false),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
+  // SCIENT-FORK: set by bootstrap before a WSL primary starts.
+  wslPrimaryActive: Ref.make(false),
 });
 
 export const layer = Layer.effect(DesktopState, make);

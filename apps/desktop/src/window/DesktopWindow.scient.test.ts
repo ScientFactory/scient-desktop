@@ -335,6 +335,29 @@ describe("candidate startup", () => {
     }),
   );
 
+  it.effect.each([
+    { wslPrimary: false, label: "Starting Scient…" },
+    { wslPrimary: true, label: "Connecting to WSL…" },
+  ])(
+    "names WSL in the early Dock-click splash only for a WSL primary ($label)",
+    ({ wslPrimary, label }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(undefined, "darwin");
+        const [splash] = harness.fakes;
+        yield* Effect.gen(function* () {
+          const state = yield* DesktopState.DesktopState;
+          yield* Ref.set(state.wslPrimaryActive, wslPrimary);
+          const windows = yield* DesktopWindow.DesktopWindow;
+          yield* windows.activate;
+          assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
+          yield* TestClock.adjust(1);
+          const html = decodeURIComponent(splash.loadURL.mock.calls[0]?.[0] ?? "");
+          assert.include(html, `<div class="label">${label}</div>`);
+          if (!wslPrimary) assert.notInclude(html, "WSL");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
   it.effect("honors a Dock click before the candidate paints", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(undefined, "darwin");
