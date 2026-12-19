@@ -10,7 +10,8 @@ import {
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { type FeaturedModels, resolveAutomaticModel } from "@t3tools/shared/model";
+import { resolveAutomaticModel } from "@t3tools/shared/model";
+import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Option from "effect/Option";
 import * as ModelManifest from "../provider/ModelManifest.ts";
@@ -70,9 +71,12 @@ type TextGenerationOp =
 
 // SCIENT-FORK: what the model picker reads; settings are absent when they can't be read.
 interface PickerView {
-  readonly featured: FeaturedModels;
-  /** The default the registry published for the snapshot's instance; `null` without one. */
-  readonly publishedDefault: (snapshot: ServerProvider) => string | undefined | null;
+  /**
+   * The catalog the registry publishes once it takes in this snapshot: merged with what it
+   * published before, as its refresh does, then published. A refresh still pending publication
+   * resolves as it will once published.
+   */
+  readonly publish: (snapshot: ServerProvider) => ServerProvider;
   readonly settings: Pick<ServerSettingsData, "providerModelPreferences" | "favorites"> | undefined;
 }
 
@@ -114,9 +118,7 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
   const view = yield* picker;
   const shown = settingsAutomaticModel({
     driver: instance.driverKind,
-    models: snapshot.models,
-    featured: view.featured,
-    publishedDefault: view.publishedDefault(snapshot),
+    models: view.publish(snapshot).models,
     preferences: view.settings?.providerModelPreferences?.[instanceId],
     favoriteSlugs: (view.settings?.favorites ?? []).flatMap((favorite) =>
       favorite.provider === instanceId ? [favorite.model] : [],
@@ -159,8 +161,8 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
-  // SCIENT-FORK:START — the registry's published defaults when the server has one, and the
-  // manifest's curated lists or the bundled ones.
+  // SCIENT-FORK:START — the registry's catalogs when the server has one, and the manifest's
+  // curated lists or the bundled ones.
   const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const pickerView: Effect.Effect<PickerView> = Effect.gen(function* () {
@@ -171,17 +173,17 @@ export const make = Effect.gen(function* () {
       ? yield* providerRegistry.value.getProviders
       : [];
     const settings = Option.getOrUndefined(yield* Effect.option(serverSettings.getSettings));
+    const publish = (provider: ServerProvider) =>
+      publishProviderSnapshot(provider, currentManifest);
     return {
-      featured: ModelManifest.featuredModels(currentManifest),
-      publishedDefault: (snapshot) => {
-        const received = providers.find(
-          (provider) =>
-            provider.instanceId === snapshot.instanceId && provider.driver === snapshot.driver,
-        )?.models;
-        return received !== undefined && received.length > 0
-          ? received.find((model) => model.isDefault)?.slug
-          : null;
-      },
+      publish: (snapshot) =>
+        publish(
+          ProviderRegistry.mergeProviderSnapshot(
+            providers.find((provider) => provider.instanceId === snapshot.instanceId),
+            snapshot,
+            publish,
+          ),
+        ),
       settings,
     };
   });

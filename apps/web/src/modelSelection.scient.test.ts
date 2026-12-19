@@ -250,7 +250,7 @@ describe("saved choices under curated defaults", () => {
     const muse = provider({
       provider: ProviderDriverKind.make("muse"),
       instanceId: "muse",
-      models: ["muse-wonder-1.0"],
+      models: ["muse-wonder-full-1.0", "muse-wonder-1.0"],
     });
     const settings: UnifiedSettings = {
       ...DEFAULT_UNIFIED_SETTINGS,
@@ -267,8 +267,17 @@ describe("saved choices under curated defaults", () => {
     expect(defaultSelection.model).toBe("");
     expect(dedicatedModelSeed(settings, providers, defaultSelection, () => true)).toMatchObject({
       instanceId: muse.instanceId,
-      model: "muse-wonder-1.0",
+      model: "muse-wonder-full-1.0",
     });
+    // Another environment lacks the provider's default; a model every one offers is the seed.
+    expect(
+      dedicatedModelSeed(
+        settings,
+        providers,
+        defaultSelection,
+        (candidate) => candidate.model === "muse-wonder-1.0",
+      ),
+    ).toMatchObject({ instanceId: muse.instanceId, model: "muse-wonder-1.0" });
     // A usable default is the seed, as before.
     const usable = createModelSelection(muse.instanceId, "muse-wonder-1.0");
     expect(dedicatedModelSeed(settings, providers, usable, () => false)).toBe(usable);

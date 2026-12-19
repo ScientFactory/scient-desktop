@@ -16,6 +16,8 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -507,6 +509,56 @@ describe("TextGeneration.make", () => {
         modelSelection: createModelSelection(instanceId, "omp-default"),
       });
       expect(received?.model).toBe(astra63);
+    }),
+  );
+  // Discovery has refreshed; the registry still holds what it published for the earlier catalog.
+  it.effect.each([
+    {
+      caseTitle: "a default curation now hides",
+      before: [astra62, "local/keyless"],
+      after: ["local/keyless", astra62, astra63],
+      hidden: [astra62],
+      expected: "local/keyless",
+    },
+    {
+      caseTitle: "recovery from an empty discovery",
+      before: [],
+      after: ["local/keyless", "openai/unknown-price"],
+      hidden: [],
+      expected: "local/keyless",
+    },
+  ] as const)("dispatches what the pending refresh will publish, after $caseTitle", (testCase) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("omp");
+      const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+      const snapshot = nativeSnapshot(instanceId, "omp", { models: testCase.after.map(model) });
+      const earlier = publishProviderSnapshot(
+        nativeSnapshot(instanceId, "omp", { models: testCase.before.map(model) }),
+        ModelManifest.BUNDLED_MODEL_MANIFEST,
+      );
+      let received: ModelSelection | undefined;
+      const instance = makeStubInstance(
+        instanceId,
+        makeStubTextGeneration({
+          generateBranchName: (input) =>
+            Effect.sync(() => {
+              received = input.modelSelection;
+              return { branch: "generated" };
+            }),
+        }),
+        { driver: "omp", snapshot: Effect.succeed(snapshot) },
+      );
+      const settings = {
+        providerModelPreferences: {
+          [instanceId]: { hiddenModels: [...testCase.hidden], modelOrder: [], shownModels: [] },
+        },
+      };
+      yield* (yield* makeGeneration([instance], settings, [earlier])).generateBranchName({
+        cwd: process.cwd(),
+        message: "Feature",
+        modelSelection: createModelSelection(instanceId, "omp-default"),
+      });
+      expect(received?.model).toBe(testCase.expected);
     }),
   );
   it.effect(
