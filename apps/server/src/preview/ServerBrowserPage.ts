@@ -3,6 +3,10 @@
 import {
   type BrowserRecordingFrameRate,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  // SCIENT-FORK:START
+  PREVIEW_AUTOMATION_MAX_TIMEOUT_STEP_CHARS,
+  PREVIEW_AUTOMATION_MAX_TIMEOUT_STEPS,
+  // SCIENT-FORK:END
   type PreviewAutomationClickInput,
   type PreviewAutomationConsoleEntry,
   type PreviewAutomationDragInput,
@@ -29,7 +33,6 @@ import { BrowserControlInterrupted } from "./SessionControl.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
-const MAX_EVALUATION_BYTES = 64_000;
 const MAX_VISIBLE_TEXT_LENGTH = 20_000;
 const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
@@ -65,11 +68,20 @@ export const toOperationError = (
   const message = cause instanceof Error ? cause.message : String(cause);
   const firstLine = message.split("\n")[0] ?? message;
   if (cause instanceof Error && cause.name === "TimeoutError") {
+    // SCIENT-FORK:START — Report where the action waited, not only its last line.
+    const steps = timeoutSteps(cause);
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationTimeoutError",
       message: withActionabilityReason(firstLine, cause),
-      detail: timeoutMs === undefined ? undefined : { timeoutMs },
+      detail:
+        timeoutMs === undefined && steps.length === 0
+          ? undefined
+          : {
+              ...(timeoutMs === undefined ? {} : { timeoutMs }),
+              ...(steps.length === 0 ? {} : { steps }),
+            },
     });
+    // SCIENT-FORK:END
   }
   if (/while parsing selector|Unknown engine|Unexpected token/i.test(message)) {
     return new ServerBrowserOperationError({
@@ -99,6 +111,29 @@ const withActionabilityReason = (message: string, cause: Error) => {
     ?.slice(2);
   return reason === undefined ? message : `${message} Playwright last saw: ${reason}.`;
 };
+
+// SCIENT-FORK:START — Playwright's call log, last lines first kept, so a timeout names the step it hung on.
+/**
+ * The last lines of the call log Playwright appends to a timeout, each cut short. Element
+ * previews in it can quote a `data:` URL, which is reduced to its media type as elsewhere.
+ */
+export const timeoutSteps = (cause: Error): ReadonlyArray<string> => {
+  const lines = NodeUtil.stripVTControlCharacters(cause.message).split("\n");
+  const start = lines.findIndex((line) => line.trim() === "Call log:");
+  if (start === -1) return [];
+  return lines
+    .slice(start + 1)
+    .map((line) => line.trim().replace(/^- ?/, "").trim())
+    .filter((line) => line !== "")
+    .slice(-PREVIEW_AUTOMATION_MAX_TIMEOUT_STEPS)
+    .map((line) => {
+      const step = line.replace(/(?<![a-z\d])data:[^\s"'<>]*/gi, withoutDataPayload);
+      return step.length > PREVIEW_AUTOMATION_MAX_TIMEOUT_STEP_CHARS
+        ? `${step.slice(0, PREVIEW_AUTOMATION_MAX_TIMEOUT_STEP_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "")}…`
+        : step;
+    });
+};
+// SCIENT-FORK:END
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TARGET_COUNT_MS = 250;
@@ -727,11 +762,22 @@ type SnapshotInput = {
   readonly actionTimeline: PreviewAutomationSnapshot["actionTimeline"];
 };
 
-/** The scale a page renders at and its viewport in device-independent pixels. */
-const renderingOf = async (input: SnapshotInput) => {
+// SCIENT-FORK:START — The CSS width too, so image pixels convert to the page's coordinates.
+type Rendering = Pick<SnapshotInput, "page" | "cdp" | "renderScale">;
+
+interface PageRendering {
+  readonly renderScale: number;
+  /** In device-independent pixels. */
+  readonly viewport: { readonly width: number; readonly height: number };
+  /** The viewport width in CSS pixels, the space input coordinates use. */
+  readonly cssWidth: number;
+}
+
+/** The scale a page renders at, its viewport in device-independent pixels, and its CSS width. */
+const renderingOf = async (input: Rendering): Promise<PageRendering> => {
   if (input.renderScale !== "display") {
     const viewport = input.page.viewportSize() ?? { width: 1280, height: 800 };
-    return { renderScale: input.renderScale, viewport };
+    return { renderScale: input.renderScale, viewport, cssWidth: viewport.width };
   }
   // The display ratio a desktop page reports includes its page zoom, and its sizes are CSS pixels.
   const page = await readPageMetrics(input.cdp);
@@ -741,8 +787,110 @@ const renderingOf = async (input: SnapshotInput) => {
       width: Math.round(page.width * page.zoom),
       height: Math.round(page.height * page.zoom),
     },
+    cssWidth: page.width,
   };
 };
+
+/** The size a snapshot image of this rendering has: its device pixels, capped in width. */
+const imageSizeOf = ({ renderScale, viewport }: PageRendering) => {
+  const device = {
+    width: Math.max(1, Math.round(viewport.width * renderScale)),
+    height: Math.max(1, Math.round(viewport.height * renderScale)),
+  };
+  return scaledSize(device, Math.min(1, MAX_SCREENSHOT_WIDTH / device.width));
+};
+
+/**
+ * Converts a point given in snapshot image pixels to the page's CSS pixels, which input takes.
+ * The image is sized as a snapshot taken now would be.
+ */
+export const fromScreenshotPixels = async <
+  A extends {
+    readonly x?: number | undefined;
+    readonly y?: number | undefined;
+    readonly coordinateSpace?: "page" | "screenshot" | undefined;
+  },
+>(
+  rendering: Rendering,
+  input: A,
+): Promise<A> => {
+  const { coordinateSpace, ...rest } = input;
+  if (coordinateSpace !== "screenshot" || input.x === undefined || input.y === undefined)
+    return rest as A;
+  const page = await renderingOf(rendering);
+  const cssPerPixel = page.cssWidth / imageSizeOf(page).width;
+  return { ...rest, x: input.x * cssPerPixel, y: input.y * cssPerPixel } as A;
+};
+
+// Leaves the snapshot time to answer with its text when the picture is late.
+const PICTURE_MARGIN_MS = 1_000;
+
+type Unavailable = {
+  readonly unavailable: { readonly reason: string; readonly failureClass: string };
+};
+type Picture = { readonly data: string; readonly full?: string | undefined } | Unavailable;
+
+const noFrames = (cause: unknown) =>
+  isServerBrowserOperationError(cause) &&
+  (cause.detail as { failureClass?: unknown } | undefined)?.failureClass === "screenshot_no_frames";
+
+const pictureLate = () =>
+  new ServerBrowserOperationError({
+    tag: "PreviewAutomationExecutionError",
+    message: "The browser did not finish the picture in time.",
+    detail: { failureClass: "screenshot_no_frames" },
+  });
+
+/**
+ * Takes the snapshot's picture without ever failing the snapshot: a picture that never comes,
+ * or comes too late, is reported as unavailable. A frameless capture is tried once more.
+ */
+const takePicture = async (
+  cdp: CDPSession,
+  scale: number,
+  deadline: number,
+  keepFull: boolean,
+): Promise<Picture> => {
+  const budget = () => deadline - PICTURE_MARGIN_MS - Date.now();
+  let failure: unknown = pictureLate();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const timeoutMs = Math.min(SCREENSHOT_TIMEOUT_MS, budget());
+    if (timeoutMs <= 0) break;
+    try {
+      const full = await captureViewport(cdp, { format: "png", timeoutMs });
+      if (scale >= 1) return { data: full };
+      // A JS dialog or busy page can hold the isolated-world shrink; it settles unread.
+      const shrunk = shrinkPng(cdp, full, scale);
+      void shrunk.catch(constVoid);
+      const late = Promise.withResolvers<undefined>();
+      const timer = setTimeout(() => late.resolve(undefined), Math.max(0, budget()));
+      const data = await Promise.race([shrunk, late.promise]).finally(() => clearTimeout(timer));
+      if (data === undefined) {
+        failure = pictureLate();
+        break;
+      }
+      return { data, full: keepFull ? full : undefined };
+    } catch (cause) {
+      failure = cause;
+      if (!noFrames(cause)) break;
+    }
+  }
+  if (noFrames(failure))
+    return {
+      unavailable: {
+        reason: (failure as ServerBrowserOperationError).message,
+        failureClass: "screenshot_no_frames",
+      },
+    };
+  const firstLine = (failure instanceof Error ? failure.message : String(failure)).split("\n")[0];
+  return {
+    unavailable: {
+      reason: `The browser could not take the picture: ${firstLine}`,
+      failureClass: "screenshot_failed",
+    },
+  };
+};
+// SCIENT-FORK:END
 
 const capture = async (
   input: SnapshotInput,
@@ -766,7 +914,9 @@ const capture = async (
       else running.set(stage, count);
     }
   };
-  const { renderScale, viewport } = await track("metrics", () => renderingOf(input));
+  // SCIENT-FORK
+  const rendering = await track("metrics", () => renderingOf(input));
+  const { renderScale, viewport } = rendering;
   // A late metrics reply must not begin a capture after viewers have resumed.
   if (Date.now() >= deadline) throw snapshotTimedOut();
   const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / (viewport.width * renderScale));
@@ -776,32 +926,22 @@ const capture = async (
   const { readers, read } = await track("frames", () => openReaders(input.page, input.cdp));
   const before = await track("frames", () => read());
   // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
-  const pageAndScreenshot = Promise.all([
-    track(
-      "page state",
-      () =>
-        input.page.evaluate(SNAPSHOT_SCRIPT) as Promise<
-          Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
-        >,
-    ),
-    // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
-    track("screenshot", () =>
-      metadataOnly
-        ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
-            data,
-            full: undefined,
-          }))
-        : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
-            scale < 1
-              ? {
-                  data: await shrinkPng(input.cdp, full, scale),
-                  full: input.fullScreenshot ? full : undefined,
-                }
-              : { data: full, full: undefined },
-          ),
-    ),
-  ]);
-  void pageAndScreenshot.catch(constVoid);
+  // SCIENT-FORK:START — Text never waits on a picture: none is taken unless asked for, and one
+  // that fails is reported beside the text. The metrics size a picture not taken.
+  const pageState = track(
+    "page state",
+    () =>
+      input.page.evaluate(SNAPSHOT_SCRIPT) as Promise<
+        Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
+      >,
+  );
+  void pageState.catch(constVoid);
+  const picture = metadataOnly
+    ? undefined
+    : track("screenshot", () =>
+        takePicture(input.cdp, scale, deadline, input.fullScreenshot === true),
+      );
+  // SCIENT-FORK:END
   // Leaves time for the second read; a frame that never loads holds the tree until then.
   const tree = await track("accessibility tree", () =>
     input.page.ariaSnapshot({
@@ -827,7 +967,11 @@ const capture = async (
     void iframe.dispose().catch(constVoid);
     if (frame && unread.includes(frame)) throw frameUnanswered();
   }
-  const [page, { full, data }] = await pageAndScreenshot;
+  // SCIENT-FORK:START
+  const page = await pageState;
+  const taken = await picture;
+  const image = taken !== undefined && "data" in taken ? taken : undefined;
+  // SCIENT-FORK:END
   if (state.generation !== generation) throw pageChanged();
   const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
@@ -849,11 +993,24 @@ const capture = async (
     consoleEntries: [...input.consoleEntries],
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
-    // Reports the size the PNG path would have shrunk to.
-    screenshot: metadataOnly
-      ? scaledSize(jpegSize(data), scale)
-      : { mimeType: "image/png" as const, data, ...pngSize(data) },
-    ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
+    // SCIENT-FORK:START — Without a picture, the size it would have; with one, its scale too.
+    ...(image === undefined
+      ? {
+          screenshot: imageSizeOf(rendering),
+          ...(taken === undefined ? {} : { imageUnavailable: (taken as Unavailable).unavailable }),
+        }
+      : {
+          screenshot: {
+            mimeType: "image/png" as const,
+            data: image.data,
+            ...pngSize(image.data),
+            cssPerPixel: rendering.cssWidth / pngSize(image.data).width,
+          },
+          ...(image.full !== undefined
+            ? { fullScreenshot: { data: image.full, ...pngSize(image.full) } }
+            : {}),
+        }),
+    // SCIENT-FORK:END
   };
 };
 
@@ -945,12 +1102,15 @@ const namedTargetTimeout = async (
         ? `The click may have happened and removed its target or navigated; check the page before retrying. No element matches ${target} after the timeout; take a fresh snapshot and use its locator.`
         : `The click may have happened; check the page before retrying. ${target} still matches an element after the timeout.`;
   const message = withActionabilityReason(reason, cause);
+  // SCIENT-FORK:START
+  const steps = timeoutSteps(cause);
   return new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
     message,
-    detail: { reason: message },
+    detail: { reason: message, ...(steps.length === 0 ? {} : { steps }) },
     cause,
   });
+  // SCIENT-FORK:END
 };
 
 const clickTarget = async (
@@ -1376,7 +1536,45 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
   if (!responsive) void cdp.send("Runtime.terminateExecution").catch(constVoid);
 };
 
-/** Terminate expired page scripts so a hung expression cannot block the tab's control queue. */
+// SCIENT-FORK:START — A script still running at the limit keeps running, and its result is kept.
+/** The parts of a CDP `Runtime.evaluate` answer read here. */
+interface EvaluateAnswer {
+  readonly result: { readonly value?: unknown; readonly description?: string | undefined };
+  readonly exceptionDetails?:
+    | {
+        readonly text: string;
+        readonly scriptId?: string | undefined;
+        readonly stackTrace?: unknown;
+        readonly exception?:
+          | { readonly className?: string | undefined; readonly description?: string | undefined }
+          | undefined;
+      }
+    | undefined;
+}
+
+/**
+ * Scripts still running after the call that started them returned, per tab session, until a
+ * call claims the result. The session ends with its tab, and so do its jobs.
+ */
+const evaluationJobs = new WeakMap<CDPSession, Map<string, Promise<EvaluateAnswer>>>();
+const MAX_EVALUATION_JOBS = 16;
+// Before the limit, how long a busy page has to answer; one that doesn't is running a script that
+// blocks it, which is stopped as before.
+const JOB_PROBE_MS = 500;
+
+/** The server browser's broker shows a timeout's `reason`; Chrome's shows its message. */
+const evaluationTimeout = (timeoutMs: number, reason: string) =>
+  new ServerBrowserOperationError({
+    tag: "PreviewAutomationTimeoutError",
+    message: `Evaluation timed out after ${timeoutMs}ms. ${reason}`,
+    detail: { timeoutMs, reason },
+  });
+
+/**
+ * Runs a page script, or waits for one still running as `jobId`. At the limit, a script that
+ * blocks the page is stopped, so it cannot hold the tab's control queue; one the page is waiting
+ * on keeps running and is answered with a job id to wait on.
+ */
 export const evaluate = async (
   cdp: CDPSession,
   input: PreviewAutomationEvaluateInput,
@@ -1384,43 +1582,86 @@ export const evaluate = async (
   // SCIENT-FORK: Recheck the original owner before retrying in console mode.
   assertCurrent: () => void = constVoid,
 ) => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const jobs = evaluationJobs.get(cdp) ?? new Map<string, Promise<EvaluateAnswer>>();
+  evaluationJobs.set(cdp, jobs);
   let timedOut = false;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
+  let evaluation: Promise<EvaluateAnswer>;
+  let jobId = input.jobId;
+  if (jobId !== undefined) {
+    const job = jobs.get(jobId);
+    if (job === undefined)
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: `No script runs as job ${JSON.stringify(jobId)} in this tab. A job's result is given once, and closing the tab ends its jobs.`,
+      });
+    evaluation = job;
+  } else {
+    const expression = input.expression ?? "";
+    const params = {
+      expression,
+      awaitPromise: input.awaitPromise ?? true,
+      returnByValue: true,
+    };
+    // The devtools console's replMode allows top-level await but returns a trailing promise unawaited,
+    // so it only retries what the page's parser rejected. A parse error has a scriptId but no stack and
+    // ran nothing; a browser-internal rejection has neither.
+    evaluation = cdp.send("Runtime.evaluate", params).then((classic) => {
+      const failure = classic.exceptionDetails;
+      const unparsed =
+        failure?.exception?.className === "SyntaxError" &&
+        failure.scriptId !== undefined &&
+        failure.stackTrace === undefined;
+      if (!unparsed || timedOut || !expression.includes("await")) return classic;
+      assertCurrent();
+      return cdp.send("Runtime.evaluate", { ...params, replMode: true });
+    });
+    void evaluation.catch(constVoid);
+  }
+  const settled = evaluation.then(
+    () => "settled" as const,
+    () => "settled" as const,
+  );
+  const probeMs = Math.min(JOB_PROBE_MS, Math.floor(timeoutMs / 2));
+  const limit = Promise.withResolvers<"limit">();
+  const timer = setTimeout(() => limit.resolve("limit"), timeoutMs - probeMs);
+  const reached = await Promise.race([settled, limit.promise]).finally(() => clearTimeout(timer));
+  if (reached === "limit") {
+    const probe = Promise.withResolvers<"blocked">();
+    const probeTimer = setTimeout(() => probe.resolve("blocked"), probeMs);
+    const answered = cdp.send("Runtime.evaluate", { expression: "0" }).then(
+      () => "responsive" as const,
+      () => "blocked" as const,
+    );
+    // The script may still finish while the page answers.
+    const state = await Promise.race([settled, answered, probe.promise]).finally(() =>
+      clearTimeout(probeTimer),
+    );
+    // A job the page was waiting on may be busy between awaits; only a new script is stopped.
+    if (state === "blocked" && jobId === undefined) {
       timedOut = true;
-      // Stops a busy script; an awaited promise is abandoned and settles unread.
+      // Stops a busy script; the call it answers settles unread.
       void cdp.send("Runtime.terminateExecution").catch(constVoid);
-      reject(
-        new ServerBrowserOperationError({
-          tag: "PreviewAutomationTimeoutError",
-          message: `Evaluation did not finish within ${timeoutMs}ms and was stopped.`,
-        }),
+      throw evaluationTimeout(
+        timeoutMs,
+        "The script kept the page busy, so it was stopped. Split the work, or await between parts, so the page can answer.",
       );
-    }, timeoutMs);
-  });
-  const params = {
-    expression: input.expression,
-    awaitPromise: input.awaitPromise ?? true,
-    returnByValue: true,
-  };
-  // The devtools console's replMode allows top-level await but returns a trailing promise unawaited,
-  // so it only retries what the page's parser rejected. A parse error has a scriptId but no stack and
-  // ran nothing; a browser-internal rejection has neither.
-  const evaluation = cdp.send("Runtime.evaluate", params).then((classic) => {
-    const failure = classic.exceptionDetails;
-    const unparsed =
-      failure?.exception?.className === "SyntaxError" &&
-      failure.scriptId !== undefined &&
-      failure.stackTrace === undefined;
-    // SCIENT-FORK:START
-    if (!unparsed || timedOut || !input.expression.includes("await")) return classic;
-    assertCurrent();
-    return cdp.send("Runtime.evaluate", { ...params, replMode: true });
-    // SCIENT-FORK:END
-  });
-  void evaluation.catch(constVoid);
-  const result = await Promise.race([evaluation, expired]).finally(() => clearTimeout(timer));
+    }
+    if (state !== "settled") {
+      if (jobId === undefined) {
+        jobId = NodeCrypto.randomUUID().slice(0, 8);
+        jobs.set(jobId, evaluation);
+        // The oldest unclaimed job gives way, so a tab cannot hold results without bound.
+        for (const old of [...jobs.keys()].slice(0, -MAX_EVALUATION_JOBS)) jobs.delete(old);
+      }
+      throw evaluationTimeout(
+        timeoutMs,
+        `The script keeps running in the page. Wait for its result with preview_evaluate({jobId: "${jobId}", timeoutMs}) on the same tab.`,
+      );
+    }
+  }
+  if (jobId !== undefined) jobs.delete(jobId);
+  const result = await evaluation;
+  // SCIENT-FORK:END
   if (result.exceptionDetails) {
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
@@ -1429,17 +1670,8 @@ export const evaluate = async (
       detail: { failureClass: "script_exception" },
     });
   }
-  const value =
-    "value" in result.result ? result.result.value : (result.result.description ?? null);
-  const actualBytes = Buffer.byteLength(JSON.stringify(value ?? null), "utf8");
-  if (actualBytes > MAX_EVALUATION_BYTES) {
-    throw new ServerBrowserOperationError({
-      tag: "PreviewAutomationResultTooLargeError",
-      message: `Evaluation result is ${actualBytes} bytes; the limit is ${MAX_EVALUATION_BYTES}.`,
-      detail: { maximumBytes: MAX_EVALUATION_BYTES },
-    });
-  }
-  return value;
+  // SCIENT-FORK: any size; the preview_evaluate tool writes a large result to a file.
+  return "value" in result.result ? result.result.value : (result.result.description ?? null);
 };
 
 export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {

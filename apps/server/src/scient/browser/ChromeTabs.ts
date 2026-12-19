@@ -220,7 +220,10 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
       await Page.click(
         page,
         {
-          ...(input as Preview.PreviewAutomationClickInput),
+          ...(await Page.fromScreenshotPixels(
+            { page, cdp, renderScale: "display" },
+            input as Preview.PreviewAutomationClickInput,
+          )),
           timeoutMs: timeout,
         },
         undefined,
@@ -250,7 +253,10 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
       await Page.hover(
         page,
         {
-          ...(input as Preview.PreviewAutomationHoverInput),
+          ...(await Page.fromScreenshotPixels(
+            { page, cdp, renderScale: "display" },
+            input as Preview.PreviewAutomationHoverInput,
+          )),
           timeoutMs: timeout,
         },
         undefined,

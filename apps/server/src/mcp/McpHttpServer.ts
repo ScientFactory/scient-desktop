@@ -972,13 +972,22 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   readonly data?: string;
                   readonly width: number;
                   readonly height: number;
+                  // SCIENT-FORK
+                  readonly cssPerPixel?: number;
                 };
                 readonly fullScreenshot?: { readonly data: string };
+                // SCIENT-FORK
+                readonly imageUnavailable?: { readonly reason: string };
               };
               const { screenshot, fullScreenshot, ...page } = snapshot;
               const includeImage = payload?.includeImage === true;
               const needsPixels = payload?.save === true || includeImage;
-              if (needsPixels && (screenshot.mimeType !== "image/png" || !screenshot.data)) {
+              if (
+                needsPixels &&
+                // SCIENT-FORK: a failed picture still answers with the page's text.
+                snapshot.imageUnavailable === undefined &&
+                (screenshot.mimeType !== "image/png" || !screenshot.data)
+              ) {
                 return yield* new OrchestratorMcpFailure({
                   code: "invalid_request",
                   message: "Preview snapshot did not contain requested PNG pixels.",
@@ -1015,6 +1024,10 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   mimeType: "image/png" as const,
                   width: screenshot.width,
                   height: screenshot.height,
+                  // SCIENT-FORK
+                  ...(screenshot.cssPerPixel === undefined
+                    ? {}
+                    : { cssPerPixel: screenshot.cssPerPixel }),
                 },
                 ...(screenshotPath === undefined ? {} : { screenshotPath }),
               };
@@ -1041,6 +1054,16 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                           text: `Snapshot text was bounded. Omitted: ${bounded.omitted.join("; ")}.`,
                         },
                       ]),
+                  // SCIENT-FORK:START
+                  ...(needsPixels && snapshot.imageUnavailable !== undefined
+                    ? [
+                        {
+                          type: "text" as const,
+                          text: `Image unavailable: ${snapshot.imageUnavailable.reason}`,
+                        },
+                      ]
+                    : []),
+                  // SCIENT-FORK:END
                   ...(includeImage && png
                     ? [{ type: "image" as const, data: png, mimeType: "image/png" as const }]
                     : []),
@@ -1617,8 +1640,15 @@ const withToolAnalytics =
           }
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
-          // SCIENT-FORK:START — Scient's tools that do work count every call
-          if (!handoff && outcome.outcome === "ok" && !SCIENT_ACTION_TOOLS.has(tool)) return;
+          // SCIENT-FORK:START — Scient's tools that do work count every call, and a call that
+          // succeeded short of its whole answer, such as a snapshot without its picture, counts too.
+          if (
+            !handoff &&
+            outcome.outcome === "ok" &&
+            outcome.failureClass === undefined &&
+            !SCIENT_ACTION_TOOLS.has(tool)
+          )
+            return;
           // SCIENT-FORK:END
           const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];
           // Only handoff tools pay for thread lookups; the rest report the

@@ -18,6 +18,7 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../../../config.ts";
 import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
+import * as FileSystem from "effect/FileSystem";
 import { TestClock } from "effect/testing";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
@@ -862,4 +863,72 @@ it.effect(
         "status",
       ]);
     }),
+);
+
+it.effect("preview_evaluate waits as long as asked and writes a large result to a file", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("evaluate");
+    const requests: PreviewAutomationInvokeInput[] = [];
+    const rows = "row\n".repeat(30_000);
+    let value: unknown = rows;
+    const dependencies = Layer.mergeAll(
+      liveThreadsLayer,
+      yield* previewServer("evaluate-"),
+      Layer.succeed(McpInvocationContext, {
+        environmentId: EnvironmentId.make("evaluate"),
+        requestNamespace: "evaluate",
+        issuedAt: 0,
+        client: undefined,
+        capabilities: new Set(["preview"] as const),
+        thread: {
+          threadId,
+          providerSessionId: "evaluate",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      }),
+      Layer.mock(PreviewAutomationBroker)({
+        invoke: <A>(request: PreviewAutomationInvokeInput) =>
+          Effect.sync(() => {
+            requests.push(request);
+            return (request.operation === "evaluate" ? value : { tabId: "work-tab" }) as A;
+          }),
+      }),
+    );
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const evaluate = (params: Parameters<typeof toolkit.handle<"preview_evaluate">>[1]) =>
+      toolkit.handle("preview_evaluate", params).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((results) => results.at(-1)?.encodedResult),
+        Effect.provide(dependencies),
+      );
+
+    const saved = (yield* evaluate({
+      tabId: "work-tab",
+      expression: "rows()",
+      timeoutMs: 300_000,
+    })) as { readonly valuePath: string; readonly valueBytes: number };
+    expect(saved).toEqual({
+      valuePath: expect.stringMatching(/browser-evaluate-[^/\\]+\.txt$/),
+      valueBytes: JSON.stringify(rows).length,
+    });
+    const written = yield* FileSystem.FileSystem.pipe(
+      Effect.flatMap((fileSystem) => fileSystem.readFileString(saved.valuePath)),
+      Effect.provide(dependencies),
+    );
+    expect(written).toBe(rows);
+    // The agent's limit is the browser's own deadline, not an input the page script sees.
+    const sent = requests.find((request) => request.operation === "evaluate");
+    expect(sent).toMatchObject({ timeoutMs: 300_000, input: { expression: "rows()" } });
+    expect(sent?.input).not.toHaveProperty("timeoutMs");
+
+    value = { rows: 3 };
+    expect(yield* evaluate({ tabId: "work-tab", expression: "count()" })).toEqual({
+      value: { rows: 3 },
+    });
+  }).pipe(Effect.scoped),
 );

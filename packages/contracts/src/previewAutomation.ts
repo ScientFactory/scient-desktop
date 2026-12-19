@@ -329,6 +329,13 @@ const PointerTargetFields = {
   locator: Schema.optional(Locator),
   x: Schema.optional(Schema.Finite),
   y: Schema.optional(Schema.Finite),
+  // SCIENT-FORK:START — Clicking where the agent looked: the server converts image pixels.
+  coordinateSpace: Schema.optional(
+    Schema.Literals(["page", "screenshot"]).annotate({
+      description: "x,y are page CSS pixels (default) or snapshot image pixels.",
+    }),
+  ),
+  // SCIENT-FORK:END
   timeoutMs: OptionalTimeoutMs,
 };
 
@@ -338,12 +345,18 @@ const singlePointerTarget = Schema.makeFilter(
     readonly locator?: string | undefined;
     readonly x?: number | undefined;
     readonly y?: number | undefined;
+    // SCIENT-FORK
+    readonly coordinateSpace?: "page" | "screenshot" | undefined;
   }) => {
     const selectorModes =
       Number(input.selector !== undefined) + Number(input.locator !== undefined);
     const hasX = input.x !== undefined;
     const hasY = input.y !== undefined;
     if (hasX !== hasY) return "Coordinates require both x and y.";
+    // SCIENT-FORK:START
+    if (input.coordinateSpace !== undefined && !hasX)
+      return "coordinateSpace applies only to x and y.";
+    // SCIENT-FORK:END
     const coordinateModes = hasX && hasY ? 1 : 0;
     return selectorModes + coordinateModes === 1 || "Provide exactly one target.";
   },
@@ -493,6 +506,8 @@ export const PreviewAutomationActInput = Schema.Struct({
   selector: Schema.optional(LegacySelector),
   x: Schema.optional(Schema.Finite),
   y: Schema.optional(Schema.Finite),
+  // SCIENT-FORK
+  coordinateSpace: PointerTargetFields.coordinateSpace,
   button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
   clickCount: Schema.optional(Schema.Int),
   text: Schema.optional(Schema.String),
@@ -509,11 +524,34 @@ export const PreviewAutomationActInput = Schema.Struct({
 });
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
 
+// SCIENT-FORK:START — Long page scripts keep running past the wait, and their result stays claimable.
+/** The longest a page script may be waited for in one call. */
+export const PREVIEW_EVALUATE_MAX_TIMEOUT_MS = 600_000;
+/** Results larger than this are written to a file and the path returned instead. */
+export const PREVIEW_EVALUATE_INLINE_MAX_BYTES = 64_000;
+
 export const PreviewAutomationEvaluateInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  expression: TrimmedNonEmptyString.check(Schema.isMaxLength(64_000)),
+  expression: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64_000))),
   awaitPromise: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
-});
+  jobId: Schema.optional(
+    Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(64)).annotate({
+      description: "Wait for an earlier script still running, instead of expression.",
+    }),
+  ),
+  timeoutMs: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThan(0))
+      .check(Schema.isLessThanOrEqualTo(PREVIEW_EVALUATE_MAX_TIMEOUT_MS))
+      .annotate({ description: "Default 15000, up to 600000." }),
+  ),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      Number(input.expression !== undefined) + Number(input.jobId !== undefined) === 1 ||
+      "Provide exactly one of expression or jobId.",
+  ),
+);
+// SCIENT-FORK:END
 export type PreviewAutomationEvaluateInput = typeof PreviewAutomationEvaluateInput.Type;
 
 export const PreviewAutomationWaitForInput = Schema.Struct({
@@ -579,12 +617,20 @@ export const PreviewAutomationSnapshot = Schema.Struct({
   consoleEntries: Schema.Array(PreviewAutomationConsoleEntry),
   networkEntries: Schema.Array(PreviewAutomationNetworkEntry),
   actionTimeline: Schema.Array(PreviewAutomationActionEvent),
+  // SCIENT-FORK:START — A failed picture leaves the page text: pixels are absent, the size stays.
   screenshot: Schema.Struct({
-    mimeType: Schema.Literal("image/png"),
-    data: Schema.String,
+    mimeType: Schema.optional(Schema.Literal("image/png")),
+    data: Schema.optional(Schema.String),
     width: Schema.Int,
     height: Schema.Int,
+    /** CSS pixels per image pixel, for clicking where the image shows something. */
+    cssPerPixel: Schema.optional(Schema.Finite),
   }),
+  /** Why a requested picture is missing. `failureClass` is a fixed reason analytics keep. */
+  imageUnavailable: Schema.optional(
+    Schema.Struct({ reason: Schema.String, failureClass: Schema.optional(Schema.String) }),
+  ),
+  // SCIENT-FORK:END
   /** The capture before `screenshot` was capped for the agent, when requested and larger. */
   fullScreenshot: Schema.optional(
     Schema.Struct({ data: Schema.String, width: Schema.Int, height: Schema.Int }),
@@ -831,6 +877,11 @@ export const PreviewAutomationTimeoutDetail = Schema.Struct({
   pendingStages: Schema.Array(PreviewAutomationSnapshotStage).check(Schema.isMaxLength(5)),
 });
 
+// SCIENT-FORK:START — The last steps Playwright logged before an action timed out.
+export const PREVIEW_AUTOMATION_MAX_TIMEOUT_STEPS = 12;
+export const PREVIEW_AUTOMATION_MAX_TIMEOUT_STEP_CHARS = 200;
+// SCIENT-FORK:END
+
 export class PreviewAutomationTimeoutError extends Schema.TaggedError<PreviewAutomationTimeoutError>()(
   "PreviewAutomationTimeoutError",
   {
@@ -838,6 +889,8 @@ export class PreviewAutomationTimeoutError extends Schema.TaggedError<PreviewAut
     ...PreviewAutomationOptionalRemoteDiagnosticFields,
     pendingStages: Schema.optional(PreviewAutomationTimeoutDetail.fields.pendingStages),
     reason: Schema.optional(Schema.String),
+    // SCIENT-FORK
+    steps: Schema.optional(Schema.Array(Schema.String)),
   },
 ) {
   override get message(): string {
@@ -846,7 +899,12 @@ export class PreviewAutomationTimeoutError extends Schema.TaggedError<PreviewAut
       ? ` Waiting for: ${this.pendingStages.join(", ")}.`
       : "";
     const reason = this.reason === undefined ? "" : ` ${this.reason}`;
-    return `${summary}${stages}${reason}`;
+    // SCIENT-FORK:START
+    const steps = this.steps?.length
+      ? `\nLast steps before the timeout:\n${this.steps.map((step) => `- ${step}`).join("\n")}`
+      : "";
+    return `${summary}${stages}${reason}${steps}`;
+    // SCIENT-FORK:END
   }
 }
 
