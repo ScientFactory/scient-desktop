@@ -1,7 +1,16 @@
 export const sampleRate = 16_000;
 export const frameSize = 512;
 
-export type WindowRule = "meetily" | "fixed" | "short";
+/** `long` keeps pauses inside a window, so a speaker-aware model hears whole exchanges. */
+export type WindowRule = "meetily" | "fixed" | "short" | "long";
+
+const windowSeconds = {
+  meetily: { cap: 28, target: 25 },
+  fixed: { cap: 28, target: 25 },
+  short: { cap: 15, target: 12 },
+  long: { cap: 300, target: 285 },
+} as const satisfies Record<WindowRule, { cap: number; target: number }>;
+
 export type Frame = { pcm: Float32Array; speech: boolean };
 export type Window = {
   id: number;
@@ -23,11 +32,11 @@ export async function* planWindows(
   const frameCount = (seconds: number) => Math.floor((seconds * sampleRate) / frameSize);
   const padding = frameCount(0.2);
   const cap = Math.min(
-    frameCount(rule === "short" ? 15 : 28),
+    frameCount(windowSeconds[rule].cap),
     Math.floor((maxAudioBytes - 44) / (2 * frameSize)),
   );
   if (cap < 1) throw new Error("WAV size limit cannot fit an audio frame.");
-  const target = Math.min(cap, frameCount(rule === "short" ? 12 : 25));
+  const target = Math.min(cap, frameCount(windowSeconds[rule].target));
 
   function take(count: number): Window | undefined {
     const selected = pending.splice(0, count);
@@ -62,6 +71,7 @@ export async function* planWindows(
     let cut = 0;
     if (
       rule !== "fixed" &&
+      rule !== "long" &&
       trailingSilence >= frameCount(2) &&
       pending.length > padding &&
       (rule !== "short" || pending.length >= frameCount(5))

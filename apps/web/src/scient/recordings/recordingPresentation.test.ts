@@ -1,5 +1,10 @@
 import { expect, it } from "vite-plus/test";
-import { captureElapsed, segmentDirection, transcriptParagraphs } from "./recordingPresentation";
+import {
+  captureElapsed,
+  segmentDirection,
+  transcriptParagraphs,
+  unnamedSpeaker,
+} from "./recordingPresentation";
 
 it("resolves each caption from its strong script and uses language for neutral captions", () => {
   expect(segmentDirection("שלום עולם", "en")).toBe("rtl");
@@ -26,6 +31,17 @@ it("groups connected cues by speaker, silence and direction while retaining sour
     speaker: "ANA BELL",
     text: "The Creative Commons license.",
   });
+});
+
+it("marks identified speakers in timed lines only where they change", () => {
+  const cues = [
+    { text: "Good morning.", start: 0, end: 2, speaker: "Dana" },
+    { text: "Shall we start?", start: 2, end: 4, speaker: "Dana" },
+    { text: "Yes.", start: 4, end: 5, speaker: "Speaker 2" },
+  ];
+  const { paragraphs } = transcriptParagraphs(cues, ["ltr", "ltr", "ltr"], true);
+  expect(paragraphs.map(({ speaker }) => speaker)).toEqual(["Dana", undefined, "Speaker 2"]);
+  expect([unnamedSpeaker("Speaker 2"), unnamedSpeaker("Dana")]).toEqual([2, undefined]);
 });
 
 it("excludes time spent paused from the microphone timer", () => {

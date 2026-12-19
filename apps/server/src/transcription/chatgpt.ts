@@ -16,6 +16,7 @@ import {
 } from "../scient/voice/CodexChatGptDictation.ts";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { RateLimited } from "./job.ts";
+import { openSpeakerRecognizer } from "./speakerRecognizer.ts";
 
 const isLanguage = Schema.is(VoiceTranscriptionLanguage);
 
@@ -84,6 +85,12 @@ export class ChatGptEngineServices extends Context.Service<
           id: ProviderInstanceId;
           signedIn: (cwd: string) => Effect.Effect<boolean | null>;
           open: (cwd: string, language: string) => ReturnType<typeof openChatGptRecognizer>;
+          /** Models of this sign-in that hear audio, so they can tell speakers apart. */
+          speakerModels: readonly string[];
+          openSpeakers: (
+            model: string,
+            language: string,
+          ) => ReturnType<typeof openSpeakerRecognizer>;
         }
       | undefined
     >;
@@ -104,10 +111,13 @@ export const layer = Layer.effect(
             );
         const open = instance?.openCodexConnection;
         if (!instance?.enabled || !open) return undefined;
+        const { models } = yield* instance.snapshot.getSnapshot;
         return {
           id: instance.instanceId,
           signedIn: (cwd) => checkChatGptSignIn(open(cwd)),
           open: (cwd, language) => openChatGptRecognizer(open(cwd), http, language),
+          speakerModels: models.flatMap((model) => (model.supportsAudioInput ? [model.slug] : [])),
+          openSpeakers: (model, language) => openSpeakerRecognizer(open, model, language),
         };
       }),
     });

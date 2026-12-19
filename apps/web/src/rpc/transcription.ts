@@ -1,5 +1,6 @@
 import type {
   ModelSelection,
+  RecordingEngineSelection,
   RecordingSessionCommand,
   RecordingSessionResult,
   RecordingSessionType,
@@ -7,6 +8,8 @@ import type {
   ThreadId,
   TranscriptionWord,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 
@@ -21,7 +24,8 @@ type Job = {
     language: string;
     engine: string;
     model: string;
-    rule?: "meetily" | "fixed" | "short";
+    rule?: "meetily" | "fixed" | "short" | "long";
+    providerInstanceId?: ProviderInstanceId;
     rangeStart?: number;
     rangeEnd?: number;
   };
@@ -36,6 +40,8 @@ export type RecordingStatus = {
   job: Job;
   created?: number;
   reviewCount?: number;
+  /** The voices a completed transcript names, in order of first word. */
+  speakers?: string[];
   duration?: number;
   modelName?: string;
   snippet?: string;
@@ -78,6 +84,9 @@ type RecordingSource = {
 };
 type Commands = {
   session: { command: RecordingSessionCommand; response: RecordingSessionResult };
+  "suggest-title": { id: string; response: { title: string | null } };
+  /** Corrects the newest transcript with the saved Correction model; Quick unless asked. */
+  correct: { id: string; mode?: "quick"; response: RecordingStatus };
   inventory: {
     language: string;
     details?: boolean;
@@ -225,8 +234,25 @@ type Commands = {
   "capture-talk": { id: string; sdpOffer: string; response: { sdpAnswer: string } };
   "capture-finish": {
     id: string;
-    lesson?: { language: string; sessionType?: RecordingSessionType };
+    lesson?: {
+      language: string;
+      sessionType?: RecordingSessionType;
+      title?: string;
+      prefer?: RecordingEngineSelection;
+    };
     response: { source?: string; transcription?: "started" | "queued" | "unavailable" };
+  };
+  "capture-discard": { id: string; response: object };
+  /** Transcribes with the saved settings; several wait their turn. */
+  "start-default": {
+    sources: readonly string[];
+    language?: string;
+    sessionType?: RecordingSessionType;
+    prefer?: RecordingEngineSelection;
+    /** Chosen for this transcription only, as for Transcribe again. */
+    engine?: RecordingEngineSelection;
+    previousId?: string;
+    response: { transcription: "started" | "queued" };
   };
   "media-register": {
     source: string;
@@ -237,6 +263,7 @@ type Commands = {
   "recording-rename": { source: string; title: string; response: { media: RecordingSource[] } };
   "recording-trash": { source: string; response: { trashed: true } };
   pause: { id: string; response: RecordingStatus };
+  cancel: { id: string; response: RecordingStatus };
   list: { includeCreated: true; query?: string; source?: string; response: RecordingStatus[] };
   status: { id: string; response: RecordingStatus };
   revision: {
@@ -272,14 +299,6 @@ export async function transcriptionCommand<Action extends keyof Commands>(
   ) as Promise<Commands[Action]["response"]>;
 }
 
-export async function consentToTranscriptionEngine(id: string) {
-  await postTranscription("/api/transcription/engines", {
-    action: "set-upload-consent",
-    id,
-    allowed: true,
-  });
-}
-
 async function postTranscription(
   endpoint: string,
   body: object,
@@ -296,9 +315,36 @@ async function postTranscription(
     body: JSON.stringify(body),
     ...(signal ? { signal } : {}),
   });
-  if (!response.ok) throw new Error(`Transcription request failed (${response.status}).`);
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => undefined);
+    const detail =
+      typeof body === "object" && body !== null
+        ? (body as { code?: unknown; message?: unknown })
+        : {};
+    throw new TranscriptionRequestError({
+      status: response.status,
+      ...(typeof detail.code === "string" ? { code: detail.code } : {}),
+      ...(typeof detail.message === "string" ? { detail: detail.message } : {}),
+    });
+  }
   return response.json();
 }
+
+/** A refused transcription request, with the server's reason when it gave one. */
+export class TranscriptionRequestError extends Schema.TaggedError<TranscriptionRequestError>()(
+  "TranscriptionRequestError",
+  {
+    status: Schema.Number,
+    code: Schema.optional(Schema.String),
+    detail: Schema.optional(Schema.String),
+  },
+) {
+  // The status stays in the message: callers tell a refusal (4xx) from a failure by it.
+  override get message(): string {
+    return `Transcription request failed (${this.status}).`;
+  }
+}
+export const isTranscriptionRequestError = Schema.is(TranscriptionRequestError);
 
 export type LessonCaptionEngine =
   | { kind: "local"; modelId: string }
@@ -321,12 +367,20 @@ export function listSessionNotes(project: string, id: string, signal: AbortSigna
   ) as Promise<RecordingNote[]>;
 }
 
-export function makeSessionNotes(project: string, id: string, version: number) {
+export function makeSessionNotes(
+  project: string,
+  id: string,
+  version: number,
+  recipe?: RecordingNoteRecipe,
+  modelSelection?: ModelSelection,
+) {
   return postTranscription("/api/transcription/notes", {
     action: "session-make",
     project,
     id,
     version,
+    ...(recipe ? { recipe } : {}),
+    ...(modelSelection ? { modelSelection } : {}),
   }) as Promise<{ threadId: string } | { needsModel: true }>;
 }
 

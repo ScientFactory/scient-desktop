@@ -692,6 +692,11 @@
       "path": "apps/web/src/scient/accounts/AccountDialog.tsx",
       "anchor": "import { extensionsInventory } from \"~/scient/extensions/extensionsState\";",
       "purpose": "The key editor names the connectors bound to the key it edits."
+    },
+    {
+      "path": "apps/server/src/transcription/speakerRecognizer.ts",
+      "anchor": "\"features.connectors\": false",
+      "purpose": "Keep connectors and MCP servers out of the Codex thread that transcribes a recording."
     }
   ]
 }

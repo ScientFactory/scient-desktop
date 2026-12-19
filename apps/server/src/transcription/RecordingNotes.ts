@@ -43,6 +43,9 @@ export const Request = Schema.Union([
     project: Schema.String,
     id: RecordingSessionId,
     version: Schema.Int,
+    /** Absent writes the notes the session's type calls for. */
+    recipe: Schema.optionalKey(Recipe),
+    modelSelection: Schema.optionalKey(ModelSelection),
   }),
   Schema.Struct({
     action: Schema.Literal("session-list"),
@@ -258,11 +261,11 @@ export const execute = Effect.fn("RecordingNotes.execute")(function* (input: typ
       });
     const snapshot = sessionResult.snapshot;
     if (!snapshot) return yield* unavailable();
-    const { modelSelection, runtimeMode } = yield* notesModel(owner);
+    const { modelSelection, runtimeMode } = yield* notesModel(owner, input.modelSelection);
     if (!modelSelection) return { needsModel: true as const };
     const id = NodeCrypto.randomUUID();
     const threadId = ThreadId.make(id);
-    const recipe = session.type === "lecture" ? "lesson" : session.type;
+    const recipe = input.recipe ?? (session.type === "lecture" ? "lesson" : session.type);
     const manifestPath = NodePath.join(directory, `notes-${id}.json`);
     const output = NodePath.posix.join(relative, `notes-${id}.md`);
     yield* Effect.tryPromise({

@@ -1356,7 +1356,6 @@
   "src/scient/recordings/RecordingCapture.browser.test.tsx": 6.745,
   "src/scient/recordings/RecordingPlayer.browser.test.tsx": 1.84,
   "src/scient/recordings/recordingPresentation.test.ts": 0.009,
-  "src/scient/recordings/TranscribeDialog.defaults.scient.browser.test.tsx": 0.649,
   "src/scient/recordings/transcriptExport.test.ts": 0.012,
   "src/scient/references/ReferenceCheckDialog.browser.test.tsx": 0.69,
   "src/scient/releaseNotes/model.test.ts": 0.049,

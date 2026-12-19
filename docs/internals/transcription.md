@@ -94,6 +94,41 @@ Audio, linked source documents, and transcript revisions are never concatenated.
 A chat or notes run gets a separate context manifest and copies of its selected
 transcript versions. Citation URLs address the context, recording ID, and source time.
 
+`name-speaker` stores a name for one voice of one recording in the session's
+`speakers` list, keyed by recording ID and the transcript's own label. The
+transcript files are not rewritten; the page shows the name, and a snapshot
+writes it into its copied evidence. Imported meeting transcripts keep the
+speaker as a "Name:" prefix, which the page and the snapshot treat the same
+way. Combine, Split and remove-part carry names with their recording.
+`select-revision` without a revision follows the newest transcript again; the
+client sends it after it starts a transcription or correction of that part.
+
+One page, `RecordingView`, shows a recording or a session, live text while it
+transcribes, and a cited snapshot read-only. `suggest-title` asks the thread
+title generator for a name from the start of a completed transcript and saves
+the answer as `title-suggestion.json` in the revision, so the text model is
+asked once per transcript.
+
+`list` with `includeCreated` names the voices of each completed transcript as
+`speakers`, in order of their first words, with "Name:" prefixes read for
+imported transcripts. Like the review count, the facts are parsed once per
+version of `transcript.json` (keyed by size and modification time). The Sessions
+list maps them through the session's names and shows the names, or a count when
+every voice is unnamed.
+
+The page's one notes screen lists the session's notes, those of the sessions it
+was combined from and those of each part's transcript, each file once. With a
+session it makes notes through `session-make`, which reads every part and the
+selected material; `recipe` and `modelSelection` are optional there and default
+to the session type's notes and the project's notes model. A page without a
+session uses the per-revision `make`. Material uses the Podcasts source picker;
+uploads are copied into the project first, since material references project
+files.
+
+A local diarization step ("Find speakers", see the speaker spike notes) is not
+built. It would add labels to a transcript without them as a new revision, and
+the names above then work unchanged.
+
 ### Lessons
 
 A microphone capture can be a lesson. `capture-start` takes the capture `id`
@@ -113,11 +148,22 @@ waiting one. `capture-caption` saves each result by window index under the
 capture directory and rewrites `captions.md` there. Captions are provisional
 and are deleted with the capture.
 
-`capture-finish` with `lesson: { language }` publishes the recording, then
-starts a normal transcription job with the recording default, as
-`transcription: "started"`, or `"queued"` behind the running job. The job is
-marked `lesson` in `job.json`. It uses Quick correction when the default is
-Thorough, because nobody is there to approve an estimate. When it completes, the server makes notes with
+`capture-finish` with `lesson: { language, sessionType?, title?, prefer? }`
+saves the type and title to the capture session, publishes the recording (the
+title becomes its readable name), then starts a job through the same path as
+`start-default`, as `transcription: "started"`, or `"queued"` behind the running
+job. `capture-discard` ends a capture and deletes its directory.
+
+`start-default` transcribes up to 20 sources with the saved
+`recordingDefaults`, in order. With no explicit `engine`,
+`resolveDefaultEngine` tries the saved engine (`engines[language]`, then
+`engines.auto`); for a meeting or interview with none saved, a ChatGPT model
+that labels speakers; then the window's dictation engine, passed as `prefer`
+because dictation settings live in the window; then a ready local model; then a
+signed-in ChatGPT. When none is ready it fails with `model-unavailable`, and the
+page offers one choice. `previousId` with one source reruns that job. The job is
+marked `lesson` in `job.json` when it came from a capture. It uses Quick
+correction when the default is Thorough, because nobody is there to approve an estimate. When it completes, the server makes notes with
 the `lesson` recipe, which reads the whole transcript section by section. A
 nonempty project notes recipe replaces the built-in lesson instruction. The
 direct `notes.md` generator skips lesson jobs. Finishing keeps every saved
@@ -144,10 +190,14 @@ so notes stay visible when the user switches transcript versions. Ask drafts sto
 selection. Local jobs use the `local` engine and take an installed speech
 catalog model ID or an absolute path to a local GGUF. ChatGPT jobs use
 `chatgpt` for both engine and model and use the configured Codex instance.
+To identify speakers, pass one of the instance's models that accept audio as
+`model`; `scient_transcription_engines` lists them as `chatgpt.speakerModels`.
 Pass `providerInstanceId` to select an instance. Otherwise the server uses the
 first enabled Codex instance. The OpenAI engine uses `gpt-transcribe`, and the
-xAI engine uses `grok-voice-transcribe-2.0`. The OpenRouter engine uses a
-configured transcription model and requests zero data retention.
+xAI engine uses `grok-voice-transcribe-2.0` with `diarize=true`: consecutive
+words of one voice become a segment labelled "Speaker N". The numbers hold within
+one request window. The OpenRouter engine uses a configured transcription model
+and requests zero data retention.
 
 Both decode passes start at the beginning. The first counts planned windows.
 The second streams PCM again and recognizes only unfinished speech windows.
@@ -159,6 +209,18 @@ version, so a reinstalled copy still resumes.
 Silero gates all window rules. Local jobs default to `meetily` unless the model
 name identifies Cohere, which defaults to `fixed` at 28 seconds. Text-only
 providers can explicitly request `short` for finer window-level timestamps.
+Models that identify speakers use `long`, up to five minutes with pauses kept.
+
+`speakerRecognizer.ts` transcribes each long window in its own ephemeral Codex
+thread, with the user's MCP servers, plugins, apps, hooks and web search off.
+The model hears every window separately, so `speakers.ts` sends it up to ten
+seconds of each voice already heard, taken from that person's longest turns
+without overlap. A resumed job rebuilds those samples from the source. Segments
+carry the person's name when the recording makes it clear, otherwise
+`Speaker 1`, `Speaker 2` and so on, which the window shows in the interface
+language. A transcript that stops well before its window ends is requested once
+more, then its last segment is marked `needsReview`. Reaching the plan's usage
+limit pauses the job, and **Resume** continues it.
 
 Each revision has a directory under `Transcripts/`. `results.jsonl` is the
 synced checkpoint ledger. It stores sample mappings and text for completed

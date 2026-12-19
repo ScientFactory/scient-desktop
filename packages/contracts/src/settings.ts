@@ -763,6 +763,8 @@ export const ClientSettingsSchema = Schema.Struct({
   voiceDictationEngine: VoiceDictationEngine.pipe(
     Schema.withDecodingDefault(Effect.succeed("auto" as const)),
   ),
+  /** The microphone sessions record from; empty follows the dictation order. */
+  recordingMicrophone: Schema.optionalKey(Schema.String),
   // SCIENT-FORK:END
   // Superseded by voiceMicrophones; read only to seed an empty order.
   voiceMicrophone: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -1700,7 +1702,12 @@ export const CloudSpeechCredentials = Schema.Struct({
 export const RecordingEngineSelection = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("local"), modelId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("cloud"), engineId: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("chatgpt"), instanceId: ProviderInstanceId }),
+  Schema.Struct({
+    kind: Schema.Literal("chatgpt"),
+    instanceId: ProviderInstanceId,
+    /** A model of this sign-in that hears audio and names speakers; absent is Transcribe. */
+    model: Schema.optionalKey(Schema.String),
+  }),
 ]);
 export type RecordingEngineSelection = typeof RecordingEngineSelection.Type;
 
@@ -1709,6 +1716,10 @@ export const RecordingDefaults = Schema.Struct({
   models: Schema.Record(Schema.String, Schema.String),
   correction: Schema.Literals(["off", "quick", "thorough"]),
   notify: Schema.Boolean,
+  /** The language recordings are transcribed in; absent detects it. */
+  language: Schema.optionalKey(Schema.String),
+  /** Saved Words are left out of recognition; absent uses them. */
+  skipWords: Schema.optionalKey(Schema.Boolean),
 });
 export const DEFAULT_RECORDING_DEFAULTS: typeof RecordingDefaults.Type = {
   models: {},

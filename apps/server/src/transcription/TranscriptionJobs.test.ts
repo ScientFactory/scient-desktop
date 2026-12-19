@@ -200,6 +200,22 @@ it.effect("leaves empty projects untouched and isolates corrupt revisions from v
     expect(
       yield* jobs.execute({ action: "list", project, includeCreated: true, query: "QUANTUM" }),
     ).toMatchObject([{ job: { id }, snippet: "A longer lesson about quantum coherence." }]);
+    // The list names the voices of a finished transcript, in order of their first words.
+    yield* Effect.promise(() =>
+      NodeFSP.writeFile(
+        NodePath.join(revisionPath, "transcript.json"),
+        JSON.stringify({
+          segments: [
+            { text: "Welcome to the seminar.", speaker: "Speaker 1" },
+            { text: "Thanks for having me.", speaker: "Dana" },
+            { text: "Let us begin.", speaker: "Speaker 1" },
+          ],
+        }),
+      ),
+    );
+    expect(yield* jobs.execute({ action: "list", project, includeCreated: true })).toMatchObject([
+      { job: { id }, speakers: ["Speaker 1", "Dana"] },
+    ]);
     const recording = NodePath.join(project, "added.wav");
     yield* Effect.promise(() => NodeFSP.writeFile(recording, "media"));
     yield* jobs.execute({ action: "media-register", project, source: recording });
@@ -478,7 +494,7 @@ it.effect("creates a new correction revision and preserves the completed parent"
     const transcript = JSON.stringify({
       segments: [
         { id: "0-0", start: 0, end: 1, text: "One  two.", textRaw: " One  two.", confidence: 0.4 },
-        { id: "0-1", start: 1, end: 2, text: "End.", textRaw: "End." },
+        { id: "0-1", start: 1, end: 2, text: "End.", textRaw: "End.", speaker: "Dana" },
       ],
       reviewItems: [
         { segmentId: "0-0", before: "One  two.", after: "One  three.", reason: "Number change" },
@@ -586,6 +602,11 @@ it.effect("creates a new correction revision and preserves the completed parent"
         expect.objectContaining({ revision: id, index: 1, decision: "rejected" }),
       ]),
     });
+    expect(
+      yield* Effect.promise(() =>
+        NodeFSP.readFile(NodePath.join(NodePath.dirname(file), "transcript.md"), "utf8"),
+      ),
+    ).toBe("[0:00:00] One  three.\n\n[0:00:01] Dana: End.\n");
     expect(
       yield* Effect.promise(() =>
         NodeFSP.readFile(NodePath.join(directory, "transcript.json"), "utf8"),
@@ -1065,36 +1086,34 @@ it.effect("accepts into each scope and resolves recording Words through a later 
   }),
 );
 
-it.effect(
-  "reports unavailable recording defaults without falling back to installed local models",
-  () =>
-    Effect.gen(function* () {
-      const jobs = yield* Jobs.TranscriptionJobs;
-      for (const language of ["auto", "en", "he"]) {
-        const result = yield* jobs
-          .startScoped("/project", { source: "audio.wav", language }, 0)
-          .pipe(Effect.result);
-        expect(result._tag === "Failure" && result.failure.code).toBe("model-unavailable");
-        expect(result._tag === "Failure" && result.failure.detail).toContain("needs attention");
-      }
-    }).pipe(
-      Effect.provide(
-        layerFor(new Set([large]), true, undefined, undefined, undefined, () => ({
-          ...DEFAULT_SERVER_SETTINGS,
-          transcription: { agentsMayUseCloudEngines: true },
-          recordingDefaults: {
-            models: {},
-            engines: {
-              auto: { kind: "cloud", engineId: "missing-binding" },
-              en: { kind: "chatgpt", instanceId: ProviderInstanceId.make("unavailable") },
-              he: { kind: "local", modelId: ivrit },
-            },
-            correction: "off",
-            notify: true,
+it.effect("falls back to an installed local model when the saved recording engine can't run", () =>
+  Effect.gen(function* () {
+    const jobs = yield* Jobs.TranscriptionJobs;
+    for (const language of ["auto", "en", "he"]) {
+      const result = yield* jobs
+        .startScoped("/project", { source: "audio.wav", language }, 0)
+        .pipe(Effect.result);
+      // The job may still fail on the synthetic file, but never for want of an engine.
+      expect(result._tag === "Failure" && result.failure.code).not.toBe("model-unavailable");
+    }
+  }).pipe(
+    Effect.provide(
+      layerFor(new Set([large]), true, undefined, undefined, undefined, () => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        transcription: { agentsMayUseCloudEngines: true },
+        recordingDefaults: {
+          models: {},
+          engines: {
+            auto: { kind: "cloud", engineId: "missing-binding" },
+            en: { kind: "chatgpt", instanceId: ProviderInstanceId.make("unavailable") },
+            he: { kind: "local", modelId: ivrit },
           },
-        })),
-      ),
+          correction: "off",
+          notify: true,
+        },
+      })),
     ),
+  ),
 );
 
 it.effect("imports a standalone Hebrew transcript as a completed recording without media", () =>
@@ -1119,6 +1138,32 @@ it.effect("imports a standalone Hebrew transcript as a completed recording witho
     const transcript = yield* jobs.execute({ action: "revision", project, id: result.job.id });
     expect(transcript).toMatchObject({ segments: [{ start: 12, end: 19, text: "שלום לכולם" }] });
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reports that no engine is ready when nothing can transcribe", () =>
+  Effect.gen(function* () {
+    const jobs = yield* Jobs.TranscriptionJobs;
+    const result = yield* jobs
+      .startScoped("/project", { source: "audio.wav", language: "en" }, 0)
+      .pipe(Effect.result);
+    expect(result._tag === "Failure" && result.failure.code).toBe("model-unavailable");
+    expect(result._tag === "Failure" && result.failure.detail).toBe(
+      "No transcription engine is ready.",
+    );
+  }).pipe(
+    Effect.provide(
+      layerFor(new Set(), true, undefined, undefined, undefined, () => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        transcription: { agentsMayUseCloudEngines: true },
+        recordingDefaults: {
+          models: {},
+          engines: { en: { kind: "local", modelId: ivrit } },
+          correction: "off",
+          notify: true,
+        },
+      })),
+    ),
+  ),
 );
 
 it.effect("checks an agent's cloud key for the agent and its project", () => {

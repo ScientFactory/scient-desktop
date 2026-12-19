@@ -1,6 +1,4 @@
-import { recordingEngineForLanguage } from "../recordings/recordingEngineForLanguage";
 import { toastManager } from "../../components/ui/toast";
-import type { RecordingEngineSelection } from "@t3tools/contracts";
 import { useCloudRecordingChoices } from "./cloudDictation";
 import { useChatGptDictation } from "./chatGptDictation";
 import { TranscriptionSelect } from "./TranscriptionSelect";
@@ -11,8 +9,9 @@ import {
   DEFAULT_RECORDING_DEFAULTS,
   VOICE_TRANSCRIPTION_LANGUAGE_CODES,
 } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { useOptionalSettingsScope } from "../../components/settings/SettingsScopeContext";
@@ -21,13 +20,39 @@ import {
   useUpdateScopedSettings,
 } from "../../components/settings/useScopedSettings";
 import { CleanupModelRow, type useVoiceModels } from "../../components/settings/VoiceSettingsPanel";
+import { Button } from "../../components/ui/button";
+import {
+  Select,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectPopup,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "../../components/ui/select";
 import { Switch } from "../../components/ui/switch";
 import { ProjectRecordingStorage } from "../transcription/WordsPanel";
-import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import {
+  updateClientSettings,
+  useClientSettings,
+  useEnvironmentSettings,
+  useUpdateEnvironmentSettings,
+} from "../../hooks/useSettings";
+import { listBrowserMicrophones, type BrowserMicrophone } from "../../speech/browserMicrophones";
 import { useEnvironmentScope } from "../../state/session";
+import {
+  engineKey,
+  transcribingChatGpt,
+  useRecordingEngineGroups,
+} from "../recordings/recordingEngines";
 
 const selectClass = "max-w-full rounded border border-border bg-background p-2 text-sm";
 
+/**
+ * How sessions are recorded and transcribed, set once and used by Record, Add and Transcribe.
+ * "Automatic" lets the session type choose: speakers for meetings and interviews.
+ */
 export function RecordingDefaultsSettings({
   prepared,
   catalog,
@@ -36,7 +61,6 @@ export function RecordingDefaultsSettings({
   catalog: ReturnType<typeof useVoiceModels>;
 }) {
   const gt = useGT();
-  const [language, setLanguage] = useState("auto");
   const environmentId = prepared.environmentId;
   const defaults =
     useEnvironmentSettings(environmentId, (settings) => settings.recordingDefaults) ??
@@ -46,57 +70,37 @@ export function RecordingDefaultsSettings({
   const context = useOptionalSettingsScope();
   const { choices, choose } = useCloudRecordingChoices(environmentId);
   const { connection } = useChatGptDictation(environmentId);
-  const eligible = catalog.models.filter((model) =>
-    language === "auto"
-      ? model.supportsLanguageDetection && model.languages.length > 1
-      : model.languages.includes(language),
-  );
+  const language = defaults.language ?? "auto";
+  const groups = useRecordingEngineGroups({
+    chatgpt: transcribingChatGpt(connection.signedIn),
+    local: catalog.models
+      .filter(
+        (model) =>
+          model.state === "installed" &&
+          (language === "auto"
+            ? model.supportsLanguageDetection && model.languages.length > 1
+            : model.languages.includes(language)),
+      )
+      .map((model) => ({ id: model.id, name: model.name })),
+    cloud: choices
+      .filter((choice) => !choice.reconnect && !choice.needsModel)
+      .map((choice) => ({
+        id: choice.id,
+        model: choice.model,
+        account:
+          choice.origin && URL.canParse(choice.origin)
+            ? new URL(choice.origin).host
+            : (choice.provider ?? gt`Cloud`),
+      })),
+  });
+  const options = groups.flatMap((group) => group.options);
+  const saved = defaults.engines?.[language] ?? defaults.engines?.auto;
+  const value = saved ? engineKey(saved) : "";
+  const missing = Boolean(value) && !options.some((option) => option.key === value);
   const labels = { off: gt`Off`, quick: gt`Quick`, thorough: gt`Thorough` };
 
-  const selected = recordingEngineForLanguage(defaults, language);
-  const routeKey = (route: RecordingEngineSelection) => {
-    switch (route.kind) {
-      case "local":
-        return `local:${route.modelId}`;
-      case "cloud":
-        return `cloud:${route.engineId}`;
-      case "chatgpt":
-        return `chatgpt:${route.instanceId}`;
-    }
-  };
-  const value = selected ? routeKey(selected) : "";
-  const routes = new Map<string, RecordingEngineSelection>();
-  const options = [
-    {
-      value: "",
-      label: gt`Recommended engine`,
-      disabled: false,
-    },
-  ];
-  const add = (route: RecordingEngineSelection, label: string) => {
-    const key = routeKey(route);
-    routes.set(key, route);
-    options.push({ value: key, label, disabled: false });
-  };
-  for (const model of eligible) {
-    if (model.state === "installed") add({ kind: "local", modelId: model.id }, model.name);
-  }
-  for (const choice of choices) {
-    if (!choice.reconnect && !choice.needsModel) {
-      add({ kind: "cloud", engineId: choice.id }, `${choice.model} · ${choice.origin}`);
-    }
-  }
-  for (const provider of connection.signedIn.filter((entry) => entry.driver === "codex")) {
-    add(
-      { kind: "chatgpt", instanceId: provider.instanceId },
-      `ChatGPT · ${provider.displayName ?? provider.instanceId} · OpenAI`,
-    );
-  }
-  const needsAttention = Boolean(value) && !routes.has(value);
-  if (needsAttention)
-    options.push({ value, label: gt`Current default needs attention`, disabled: true });
-  const saveSelection = async (key: string) => {
-    const route = routes.get(key);
+  const saveEngine = async (key: string) => {
+    const route = options.find((option) => option.key === key)?.selection;
     if (route?.kind === "cloud") {
       const choice = choices.find((entry) => entry.id === route.engineId);
       if (!choice) return;
@@ -107,50 +111,85 @@ export function RecordingDefaultsSettings({
       if (result._tag !== "Success") {
         toastManager.add({
           type: "error",
-          title: gt`Could not select this recording engine`,
+          title: gt`Could not select this engine`,
           description: gt`Check its connection in Cloud engines.`,
         });
         return;
       }
     }
-    const engines = { ...defaults.engines };
-    const models = { ...defaults.models };
-    delete models[language];
-    if (route) engines[language] = route;
-    else delete engines[language];
-    update({ recordingDefaults: { ...defaults, models, engines } });
+    // One engine for every recording; the language row decides what it listens for.
+    update({
+      recordingDefaults: { ...defaults, models: {}, engines: route ? { auto: route } : {} },
+    });
   };
 
   return (
     <SettingsSection id="recordings-defaults" title={gt`Recordings`}>
       <SettingsRow
         id="recording-transcription-engine"
-        title={gt`Default engine`}
-        description={gt`Used when an agent starts a transcription. Choose a language or use automatic detection.`}
+        title={gt`Transcribe with`}
         control={
-          <div className="flex flex-wrap justify-end gap-2">
-            <VoiceLanguagePicker
-              label={gt`Recording language`}
-              value={language}
-              languages={VOICE_TRANSCRIPTION_LANGUAGE_CODES}
-              special={{ value: "auto", label: gt`Automatic detection` }}
-              onChange={setLanguage}
-            />
-            <TranscriptionSelect
-              label={gt`Recording engine`}
-              value={value}
-              options={options}
-              disabled={!canWrite}
-              onChange={(key) => void saveSelection(key)}
-            />
-          </div>
+          <Select
+            value={value}
+            disabled={!canWrite}
+            onValueChange={(next) => {
+              if (next !== null) void saveEngine(next);
+            }}
+          >
+            <SelectTrigger size="sm" width="content" aria-label={gt`Transcribe with`}>
+              <SelectValue>
+                {missing
+                  ? gt`Unavailable`
+                  : value
+                    ? (() => {
+                        const group = groups.find((entry) =>
+                          entry.options.some((option) => option.key === value),
+                        );
+                        const option = group?.options.find((entry) => entry.key === value);
+                        return group && option ? `${group.label} · ${option.label}` : "";
+                      })()
+                    : gt`Automatic`}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup alignItemWithTrigger={false}>
+              <SelectItem value="">{gt`Automatic`}</SelectItem>
+              {groups.map((group) => (
+                <SelectGroup key={group.key}>
+                  <SelectSeparator />
+                  <SelectGroupLabel>{group.label}</SelectGroupLabel>
+                  {group.options.map((option) => (
+                    <SelectItem key={option.key} value={option.key}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ))}
+            </SelectPopup>
+          </Select>
         }
       />
       <SettingsRow
-        title={gt`Correction default`}
+        id="recording-language"
+        title={gt`Language`}
+        control={
+          <VoiceLanguagePicker
+            label={gt`Recording language`}
+            value={language}
+            languages={VOICE_TRANSCRIPTION_LANGUAGE_CODES}
+            special={{ value: "auto", label: gt`Automatic` }}
+            onChange={(next) => {
+              const { language: _previous, ...rest } = defaults;
+              update({ recordingDefaults: next === "auto" ? rest : { ...rest, language: next } });
+            }}
+          />
+        }
+      />
+      <SettingsRow
+        id="recording-correction"
+        title={gt`Correction`}
         control={
           <TranscriptionSelect
-            label={gt`Correction default`}
+            label={gt`Correction`}
             value={defaults.correction}
             disabled={!canWrite}
             options={Object.entries(labels).map(([value, label]) => ({
@@ -161,11 +200,30 @@ export function RecordingDefaultsSettings({
           />
         }
       />
-      {/* Speaker labels stay hidden until an engine supports diarization. */}
       {context && defaults.correction !== "off" ? <CleanupModelRow recordings /> : null}
+      <RecordingMicrophoneRow />
       <SettingsRow
-        title={gt`When a transcription finishes`}
-        description={gt`Notify me`}
+        id="recording-words"
+        title={gt`Words`}
+        control={
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="ghost" render={<Link to="/settings/transcription" />}>
+              {gt`Edit`}
+            </Button>
+            <Switch
+              aria-label={gt`Use Words`}
+              checked={!defaults.skipWords}
+              disabled={!canWrite}
+              onCheckedChange={(checked) => {
+                const { skipWords: _previous, ...rest } = defaults;
+                update({ recordingDefaults: checked ? rest : { ...rest, skipWords: true } });
+              }}
+            />
+          </div>
+        }
+      />
+      <SettingsRow
+        title={gt`Notify when done`}
         control={
           <Switch
             aria-label={gt`Notify when a transcription finishes`}
@@ -186,6 +244,45 @@ export function RecordingDefaultsSettings({
         />
       ) : null}
     </SettingsSection>
+  );
+}
+
+/** The microphone sessions record from, kept on this device. */
+function RecordingMicrophoneRow() {
+  const gt = useGT();
+  const selected = useClientSettings((settings) => settings.recordingMicrophone) ?? "";
+  const [microphones, setMicrophones] = useState<readonly BrowserMicrophone[]>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the browser's device inventory once for the picker.
+  useEffect(() => {
+    let current = true;
+    void listBrowserMicrophones()
+      .then((list) => {
+        if (current) setMicrophones(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, []);
+  return (
+    <SettingsRow
+      id="recording-microphone"
+      title={gt`Microphone`}
+      devicePreference
+      control={
+        <TranscriptionSelect
+          label={gt`Recording microphone`}
+          value={selected}
+          options={[
+            { value: "", label: gt`Same as dictation` },
+            ...microphones
+              .filter((item) => item.deviceId && item.deviceId !== "default")
+              .map((item) => ({ value: item.deviceId, label: item.label })),
+          ]}
+          onChange={(recordingMicrophone) => void updateClientSettings({ recordingMicrophone })}
+        />
+      }
+    />
   );
 }
 

@@ -18,7 +18,9 @@ import * as Jobs from "./TranscriptionJobs.ts";
 import * as Cloud from "./CloudEngines.ts";
 import * as Notes from "./RecordingNotes.ts";
 
-const decode = Schema.decodeUnknownEffect(Schema.Union([Jobs.Request, Jobs.BatchStartRequest]));
+const decode = Schema.decodeUnknownEffect(
+  Schema.Union([Jobs.Request, Jobs.BatchStartRequest, Jobs.DefaultStartRequest]),
+);
 function jobErrorResponse(error: Jobs.TranscriptionError) {
   const status = {
     busy: 409,
@@ -98,7 +100,9 @@ export const layer = Layer.unwrap(
           const result =
             input.action === "start-batch"
               ? yield* jobs.enqueue(input).pipe(Effect.result)
-              : yield* jobs.execute(input).pipe(Effect.result);
+              : input.action === "start-default"
+                ? yield* jobs.startDefault(input).pipe(Effect.result)
+                : yield* jobs.execute(input).pipe(Effect.result);
           return result._tag === "Failure"
             ? jobErrorResponse(result.failure)
             : HttpServerResponse.jsonUnsafe(result.success);
