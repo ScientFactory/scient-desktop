@@ -1867,6 +1867,13 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:START — Scient Browser: a desktop page's pop-up is attached as this tab.
     const popupId = desktopPopups.get(tabKey(snapshot.threadId, snapshot.tabId));
     desktopPopups.delete(tabKey(snapshot.threadId, snapshot.tabId));
+    // Its window is this tab's from here: a setup that fails, attached or not, closes it too.
+    if (popupId !== undefined)
+      opened.push(() =>
+        runPromise(
+          desktopChannel.closeWindow({ threadId: snapshot.threadId, tabId: snapshot.tabId }),
+        ),
+      );
     const desktop =
       adopted === undefined &&
       (popupId === undefined

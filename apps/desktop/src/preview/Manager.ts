@@ -1401,14 +1401,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         debugger: control.debugger,
         cookiesCleared: () => runPromise(browserSession.cookiesCleared(popup.session)),
         flattenScreenshot: flattenScreenshotOntoWhite,
-        close: () => {
-          if (!window.isDestroyed()) window.close();
-        },
       });
     });
-    const withdraw = browserHost.offerPopup(opener, url, (adopted) =>
-      runFork(adopt(adopted).pipe(Effect.ignore)),
-    );
+    const withdraw = browserHost.offerPopup(opener, url, {
+      adopt: (adopted) => runFork(adopt(adopted).pipe(Effect.ignore)),
+      close: () => {
+        if (!window.isDestroyed()) window.close();
+      },
+    });
     window.on("show", syncShown);
     window.on("hide", syncShown);
     window.on("minimize", syncShown);

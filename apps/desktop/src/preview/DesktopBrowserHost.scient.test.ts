@@ -33,9 +33,9 @@ const makePopup = () => {
       debugger: Object.assign(new NodeEvents.EventEmitter(), {
         sendCommand: async () => ({}),
       }) as unknown as Electron.Debugger,
-      close: () => {
-        closes += 1;
-      },
+    },
+    close: () => {
+      closes += 1;
     },
     closes: () => closes,
   };
@@ -59,9 +59,10 @@ describe("DesktopBrowserHost pop-ups", () => {
       const reader = yield* takeEvents(host, 2).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
 
-      host.offerPopup(opener, "https://accounts.example.test/consent", (key) =>
-        host.attach(key, popup.debuggee),
-      );
+      host.offerPopup(opener, "https://accounts.example.test/consent", {
+        adopt: (key) => host.attach(key, popup.debuggee),
+        close: popup.close,
+      });
       yield* host.handleCommandLine(
         encodeJson({ type: "adoptPopup", ...popupTab, popupId: "popup-1" }),
       );
@@ -84,10 +85,16 @@ describe("DesktopBrowserHost pop-ups", () => {
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.make;
       const adopted: Array<string> = [];
-      const withdraw = host.offerPopup(opener, "https://closed.example.test/", (key) => {
-        adopted.push(key.tabId);
+      const withdraw = host.offerPopup(opener, "https://closed.example.test/", {
+        adopt: (key) => {
+          adopted.push(key.tabId);
+        },
+        close: () => {},
       });
-      host.offerPopup(opener, "https://waiting.example.test/", () => {});
+      host.offerPopup(opener, "https://waiting.example.test/", {
+        adopt: () => {},
+        close: () => {},
+      });
       withdraw();
 
       yield* host.handleCommandLine(
@@ -97,6 +104,31 @@ describe("DesktopBrowserHost pop-ups", () => {
       yield* settle;
       expect(yield* takeEvents(host, 1)).toEqual([
         { type: "popup", ...opener, popupId: "popup-2", url: "https://waiting.example.test/" },
+      ]);
+    }),
+  );
+
+  // The server closes a tab whose setup failed after it named it; its window goes with it.
+  it.effect("closes a named pop-up's window before it attaches, and offers it no more", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      const popup = makePopup();
+      host.offerPopup(opener, "https://accounts.example.test/consent", {
+        adopt: () => {},
+        close: popup.close,
+      });
+      yield* host.handleCommandLine(
+        encodeJson({ type: "adoptPopup", ...popupTab, popupId: "popup-1" }),
+      );
+      yield* host.handleCommandLine(encodeJson({ type: "close", ...popupTab }));
+      expect(popup.closes()).toBe(1);
+      // A new backend is not offered a pop-up already named for a tab.
+      yield* settle;
+      const reader = yield* takeEvents(host, 1).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      host.offerPopup(opener, "https://next.example.test/", { adopt: () => {}, close: () => {} });
+      expect(yield* Fiber.join(reader)).toEqual([
+        { type: "popup", ...opener, popupId: "popup-2", url: "https://next.example.test/" },
       ]);
     }),
   );

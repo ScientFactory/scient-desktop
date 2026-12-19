@@ -82,9 +82,7 @@ export interface DesktopBrowserTabDebugger {
   readonly annotating?: () => boolean;
   /** Paints a base64 PNG's transparent pixels white. */
   readonly flattenScreenshot?: (pngBase64: string) => string;
-  // SCIENT-FORK:START — Scient Browser: a pop-up tab is its own window, which the server closes.
-  /** Closes the tab's own window, for a tab that has one. */
-  readonly close?: () => void;
+  // SCIENT-FORK:START
   /** Answers a screenshot from Electron's own capture; null leaves it to CDP. */
   readonly capture?: (params: Record<string, unknown>) => Promise<{ readonly data: string } | null>;
   // SCIENT-FORK:END
@@ -272,12 +270,16 @@ export class DesktopBrowserHost extends Context.Service<
     // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
     /**
      * Tells the server the opener's page opened a pop-up. `adopt` runs once the server names
-     * its tab; the returned function withdraws the offer when the pop-up closes first.
+     * its tab, and `close` whenever the server closes that tab, attached yet or not. The
+     * returned function forgets the pop-up once its window is gone.
      */
     readonly offerPopup: (
       opener: DesktopBrowserTabKey,
       url: string,
-      adopt: (key: DesktopBrowserTabKey) => void,
+      popup: {
+        readonly adopt: (key: DesktopBrowserTabKey) => void;
+        readonly close: () => void;
+      },
     ) => () => void;
     // SCIENT-FORK:END
     readonly placeDownload: (
@@ -1246,19 +1248,21 @@ export const make = Effect.gen(function* () {
   };
 
   // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
-  /** Pop-ups the server has not named a tab for yet, by the id their offer carries. */
+  /** Open pop-up windows, by the id their offer carries; `tab` once the server names one. */
   const popups = new Map<
     string,
     {
       readonly opener: DesktopBrowserTabKey;
       readonly url: string;
       readonly adopt: (key: DesktopBrowserTabKey) => void;
+      readonly close: () => void;
+      tab?: string;
     }
   >();
   let popupSequence = 0;
-  const offerPopup: DesktopBrowserHost["Service"]["offerPopup"] = (opener, url, adopt) => {
+  const offerPopup: DesktopBrowserHost["Service"]["offerPopup"] = (opener, url, popup) => {
     const popupId = `popup-${++popupSequence}`;
-    popups.set(popupId, { opener, url, adopt });
+    popups.set(popupId, { opener, url, ...popup });
     emit({ type: "popup", ...opener, popupId, url });
     return () => popups.delete(popupId);
   };
@@ -1281,19 +1285,21 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
       if (command.value.type === "adoptPopup") {
         const popup = popups.get(command.value.popupId);
-        popups.delete(command.value.popupId);
-        popup?.adopt({ threadId: command.value.threadId, tabId: command.value.tabId });
+        if (!popup || popup.tab !== undefined) return;
+        popup.tab = keyOf(command.value);
+        popup.adopt({ threadId: command.value.threadId, tabId: command.value.tabId });
+        return;
+      }
+      // A pop-up tab is its own window, which the server closes: also one whose setup failed
+      // before it attached, so no window outlives its tab.
+      if (command.value.type === "close") {
+        const id = keyOf(command.value);
+        for (const popup of popups.values()) if (popup.tab === id) popup.close();
         return;
       }
       // SCIENT-FORK:END
       const tab = tabs.get(keyOf(command.value));
       if (!tab) return;
-      // SCIENT-FORK:START — Scient Browser: a pop-up tab is its own window, which the server closes.
-      if (command.value.type === "close") {
-        tab.debuggee.close?.();
-        return;
-      }
-      // SCIENT-FORK:END
       if (command.value.type === "pointer") {
         const { threadId, tabId, phase, x, y } = command.value;
         runFork(PubSub.publish(pointers, { key: { threadId, tabId }, phase, x, y }));
@@ -1368,7 +1374,7 @@ export const make = Effect.gen(function* () {
     return announceTabs.pipe(
       Effect.andThen(
         Effect.forEach(
-          [...popups],
+          [...popups].filter(([, popup]) => popup.tab === undefined),
           ([popupId, { opener, url }]) =>
             PubSub.publish(outbox, { type: "popup", ...opener, popupId, url }),
           { discard: true },

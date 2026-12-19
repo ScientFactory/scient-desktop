@@ -576,6 +576,8 @@ let onDesktopRelease: (tabId: string) => void = () => {};
 let desktopPopupSubscribed = Promise.withResolvers<void>();
 const adoptedPopups: Array<{ tabId: string; popupId: string }> = [];
 const closedWindows: Array<string> = [];
+/** Whether the desktop attaches a pop-up it was asked to adopt. */
+let popupsAttach = true;
 const browserHostReady = Effect.promise(() =>
   Promise.all([managerEventsSubscribed.promise, automationHostReady.promise]),
 );
@@ -760,7 +762,7 @@ const dependencies = Layer.mergeAll(
     adoptPopup: (key, popupId) =>
       Effect.sync(() => {
         adoptedPopups.push({ tabId: key.tabId, popupId });
-        desktopTabs.add(key.tabId);
+        if (popupsAttach) desktopTabs.add(key.tabId);
       }),
     closeWindow: (key) =>
       Effect.sync(() => {
@@ -838,6 +840,7 @@ beforeEach(() => {
   desktopPopupSubscribed = Promise.withResolvers<void>();
   adoptedPopups.length = 0;
   closedWindows.length = 0;
+  popupsAttach = true;
   onDesktopRelease = () => {};
   onDesktopAttachHandled = () => {};
 });
@@ -3149,6 +3152,45 @@ it.live("a desktop page's pop-up window becomes a tab the agent that caused it d
       // Closing the tab closes its window.
       yield* broker.invoke<void>({ scope, tabId: popupTabId, operation: "close", input: {} });
       yield* Effect.promise(() => expect.poll(() => closedWindows).toEqual([popup.tabId]));
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// A pop-up's window is its tab's once the server takes it on, so a setup that fails closes it.
+it.live.each([
+  {
+    failure: "never attaches",
+    fail: () => {
+      popupsAttach = false;
+    },
+  },
+  {
+    failure: "fails after attaching",
+    fail: () => {
+      desktopConnectionGate = Promise.withResolvers<void>();
+      desktopConnectionGate.reject(new Error("The connection dropped."));
+      desktopConnectionGate.promise.catch(() => {});
+    },
+  },
+])("a desktop pop-up whose tab $failure leaves no window behind", ({ fail }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => desktopPopupSubscribed.promise);
+      fail();
+      desktopDetaches.emit("popup", {
+        opener: { threadId: scope.threadId, tabId },
+        popupId: "popup-1",
+        url: "https://accounts.example.test/consent",
+      });
+      const popup = yield* openedPopupOf(events, tabId);
+      yield* nextManagerEvent(events, (event) =>
+        event.type === "closed" && event.tabId === popup.tabId ? event : undefined,
+      );
+      expect(closedWindows).toEqual([popup.tabId]);
     }),
   ).pipe(Effect.provide(layer)),
 );
