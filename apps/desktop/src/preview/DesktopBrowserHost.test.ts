@@ -1109,15 +1109,27 @@ describe("DesktopBrowserHost", () => {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee({ answer: () => ({}) });
       host.attach(key, debuggee.tab);
+      host.personInput(debuggee.tab.webContents);
+      // The person's export takes a while; meanwhile Playwright reads the page.
       yield* TestClock.adjust("1 minute");
       yield* agentCommand(host, 1, "Runtime.evaluate", { expression: "document.title" });
       yield* settle;
-      // An agent-only tab that a script of the agent's makes download is the agent's.
+      // regression: a read after the person had been idle 5 s made their slow export the agent's.
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
+
+      // A script an acting action of the agent's runs makes the download the agent's, however
+      // recently the person used the page.
+      yield* agentCommand(host, 2, "Runtime.callFunctionOn", {
+        functionDeclaration: "() => document.querySelector('a').click()",
+        scientActs: true,
+      });
+      yield* settle;
+      // regression: right after the person's input, the agent's script download was copied to theirs.
       expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
 
       host.personInput(debuggee.tab.webContents);
       // Playwright reads the page again just after the person's click.
-      yield* agentCommand(host, 2, "Runtime.callFunctionOn", { functionDeclaration: "() => 1" });
+      yield* agentCommand(host, 3, "Runtime.callFunctionOn", { functionDeclaration: "() => 1" });
       yield* settle;
       // regression: any recent script made the person's export the agent's.
       expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);

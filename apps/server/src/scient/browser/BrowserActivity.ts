@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- CDP input uses Unix seconds. DOM events use the document's monotonic time origin.
-import { DESKTOP_INPUT_DEADLINE_PARAM } from "@t3tools/contracts";
+import { DESKTOP_AGENT_ACTS_PARAM, DESKTOP_INPUT_DEADLINE_PARAM } from "@t3tools/contracts";
 import type { CDPSession, Frame, Page } from "playwright-core";
 import type { HumanControl } from "./HumanControl.ts";
 
@@ -129,6 +129,8 @@ export class BrowserActivity {
   private action: () => unknown = () => undefined;
   /** When, in epoch milliseconds, the running agent action gives up. */
   private deadline: () => number | undefined = () => undefined;
+  /** Whether an agent action that can change the page runs now, rather than a read. */
+  private acts: () => boolean = () => false;
   /** CDP sessions of a person's streamed views. */
   private readonly personSessions = new Set<string>();
 
@@ -162,6 +164,22 @@ export class BrowserActivity {
   async forward(
     raw: string,
   ): Promise<{ message: string } | { rejected: string } | { reply: string }> {
+    // A script an acting agent action runs can start a download the agent owns; Playwright's
+    // reads never carry the mark, so they never claim the person's download.
+    if (this.acts() && /"method"\s*:\s*"Runtime\.(?:evaluate|callFunctionOn)"/.test(raw)) {
+      const command = JSON.parse(raw) as {
+        sessionId?: string;
+        params?: Record<string, unknown>;
+      };
+      if (command.sessionId !== undefined && this.personSessions.has(command.sessionId))
+        return { message: raw };
+      return {
+        message: JSON.stringify({
+          ...command,
+          params: { ...command.params, [DESKTOP_AGENT_ACTS_PARAM]: true },
+        }),
+      };
+    }
     if (
       !/"method"\s*:\s*"(?:Input\.|Page\.navigate"|DOM\.setFileInputFiles"|Scient\.personSession")/.test(
         raw,
@@ -260,6 +278,8 @@ export class BrowserActivity {
       action?: () => unknown;
       /** When, in epoch milliseconds, the running agent action gives up. */
       deadline?: () => number | undefined;
+      /** Whether an agent action that can change the page runs now. */
+      acts?: () => boolean;
     } = {},
   ) {
     signal.throwIfAborted();
@@ -268,6 +288,7 @@ export class BrowserActivity {
     if (options.acceptsInput) this.acceptsInput = options.acceptsInput;
     if (options.action) this.action = options.action;
     if (options.deadline) this.deadline = options.deadline;
+    if (options.acts) this.acts = options.acts;
     const received = ({ name, payload }: { name: string; payload: string }) => {
       if (name !== BINDING || signal.aborted) return;
       let detail: unknown;

@@ -2,6 +2,7 @@
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
   // SCIENT-FORK
+  DESKTOP_AGENT_ACTS_PARAM,
   DESKTOP_INPUT_DEADLINE_PARAM,
   DesktopBrowserCommand,
   DesktopBrowserEvent,
@@ -62,8 +63,17 @@ const PERSON_INPUT_HOLD_MS = 750;
 const AGENT_ECHO_MS = 250;
 /** Past this the person has likely changed what the agent was working on. */
 const PERSON_LONG_USE_MS = 10_000;
-/** A screenshot from Electron's capture, when it has no deadline of its own. */
-const GUEST_CAPTURE_TIMEOUT = "2 seconds";
+/**
+ * Electron's capture of a cold guest (just attached, or just changed process) can reject or stall
+ * for a moment, so it is tried a few times; together they stay inside the server's 3 s wait.
+ */
+const GUEST_CAPTURE_ATTEMPTS = 3;
+const GUEST_CAPTURE_ATTEMPT_TIMEOUT = "800 millis";
+const GUEST_CAPTURE_RETRY_DELAY = "100 millis";
+const NO_FRAMES_MESSAGE =
+  "The browser is not producing screenshot frames. For a desktop tab, show or restore the Scient window and try again.";
+const SCREENSHOT_TURN_ENDED_MESSAGE =
+  "The agent's turn ended before this screenshot was taken, so nobody waits for it.";
 const PERSON_USED_TAB_MESSAGE =
   "The person used this tab for 10 seconds while this input waited, so it was not sent. Read the page with preview_snapshot before acting again, and keep their edits.";
 const ACTION_EXPIRED_MESSAGE =
@@ -160,6 +170,15 @@ const watchFrameDetach =
 
 type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 
+// SCIENT-FORK:START
+/** The agent's input belongs to its turn and its action, which can end while it waits. */
+interface AgentInputLease {
+  readonly epoch: number;
+  /** When, by the host's clock, the action that sent it gives up. */
+  readonly deadline: number;
+}
+// SCIENT-FORK:END
+
 interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
@@ -179,10 +198,8 @@ interface AttachedTab {
   // SCIENT-FORK:START — Scient Browser: a download belongs to whoever last acted on the page.
   /** Where the newest main-frame navigation the agent started went; a download from it is the agent's. */
   agentNavigationUrl: string | null;
-  /** When the agent's last press, key or navigation reached the page. */
+  /** When the agent's last press, key, navigation or acting script reached the page. */
   agentActedAt: number;
-  /** When the agent last ran a script in the page; Playwright's own reads count too. */
-  agentScriptAt: number;
   /** When the person last pressed or typed in the page, at this window or through a viewer. */
   personActedAt: number;
   // SCIENT-FORK:END
@@ -612,9 +629,9 @@ export const make = Effect.gen(function* () {
 
   // SCIENT-FORK:START
   /**
-   * A guest nobody looks at draws too slowly for CDP's capture, which waits on its next frame.
-   * Electron's capture draws one at once once the client has the guest drawn inside the window.
-   * Painting holds through a fallback to CDP, so the client never parks the guest twice.
+   * An unseen guest is captured by Electron, which draws a frame at once. Only what Electron cannot
+   * encode goes to CDP: a guest with no frame has none for CDP either, and an unanswered CDP capture
+   * would hold every later screenshot. Painting holds through a CDP fallback (no double parking).
    */
   const captureUnseen = async (
     tab: AttachedTab,
@@ -629,13 +646,30 @@ export const make = Effect.gen(function* () {
     try {
       if (!drawnTabs.has(keyOf(tab.key))) await whenDrawn(tab);
       if (!current()) throw new Error("The page this screenshot was for has moved on.");
-      const shot = await runPromise(
-        Effect.promise(() => capture(params).catch(() => null)).pipe(
-          Effect.timeoutOption(GUEST_CAPTURE_TIMEOUT),
-          Effect.map(Option.getOrNull),
+      // Each attempt yields the shot, "cdp" for what Electron cannot encode, or nothing.
+      const attempt = Effect.promise(() =>
+        capture(params).then(
+          (shot) => shot ?? ("cdp" as const),
+          () => undefined,
         ),
+      ).pipe(
+        Effect.timeoutOption(GUEST_CAPTURE_ATTEMPT_TIMEOUT),
+        Effect.map(Option.getOrUndefined),
       );
-      return shot !== null && current() ? shot : await viaCdp();
+      const shot = await runPromise(
+        Effect.gen(function* () {
+          for (let left = GUEST_CAPTURE_ATTEMPTS; left > 0 && current(); left--) {
+            const taken = yield* attempt;
+            if (taken !== undefined) return taken;
+            if (left > 1) yield* Effect.sleep(GUEST_CAPTURE_RETRY_DELAY);
+          }
+          return undefined;
+        }),
+      );
+      if (!current()) throw new Error("The page this screenshot was for has moved on.");
+      if (shot === "cdp") return await viaCdp();
+      if (shot === undefined) throw new Error(NO_FRAMES_MESSAGE);
+      return shot;
     } finally {
       tab.capturing.delete(sent);
       syncPainting(tab);
@@ -659,9 +693,9 @@ export const make = Effect.gen(function* () {
         for (;;) {
           if (tab.agentInputEpoch !== epoch) return TURN_ENDED_MESSAGE;
           const at = yield* Clock.currentTimeMillis;
+          if (at >= deadline) return ACTION_EXPIRED_MESSAGE;
           const left = tab.personUntil - at;
           if (left <= 0) return null;
-          if (at >= deadline) return ACTION_EXPIRED_MESSAGE;
           const waited = at - start;
           if (waited >= PERSON_LONG_USE_MS) return PERSON_USED_TAB_MESSAGE;
           yield* Effect.sleep(Math.min(left, PERSON_LONG_USE_MS - waited, deadline - at));
@@ -678,14 +712,19 @@ export const make = Effect.gen(function* () {
     tab: AttachedTab,
     params: Record<string, unknown>,
     live: () => boolean,
-    deadline: number,
+    { epoch, deadline }: AgentInputLease,
   ) => {
-    const epoch = tab.agentInputEpoch;
     const admitted = tab.agentInputGate.then(() =>
       INPUT_COMPLETIONS.has(params["type"]) ? undefined : waitForPerson(tab, live, epoch, deadline),
     );
     tab.agentInputGate = admitted.catch(() => {});
     return admitted;
+  };
+
+  /** Input that starts something is refused once its turn has ended or its action gave up. */
+  const assertAgentInputLease = (tab: AttachedTab, { epoch, deadline }: AgentInputLease) => {
+    if (tab.agentInputEpoch !== epoch) throw new Error(TURN_ENDED_MESSAGE);
+    if (now() >= deadline) throw new Error(ACTION_EXPIRED_MESSAGE);
   };
 
   /** While the agent's input is out, the guest's reports of trusted input are its echo. */
@@ -792,6 +831,8 @@ export const make = Effect.gen(function* () {
       owner?: string,
       // SCIENT-FORK: the page the input was aimed at, read before it waited for the person.
       navigation = tab.navigation,
+      // SCIENT-FORK: the agent's turn and action it belongs to, checked again right before it goes.
+      lease?: AgentInputLease,
     ) => {
       // A press can wait for host composition while the document or the requesting session
       // changes. Its release still belongs to the delivered press, so only presses check the page.
@@ -811,6 +852,8 @@ export const make = Effect.gen(function* () {
             "The preview changed before it took this input. Check the page before retrying.",
           );
         }
+        // SCIENT-FORK
+        if (lease && press && method.startsWith("Input.")) assertAgentInputLease(tab, lease);
       };
       checkInput();
       if (sessionId === undefined) {
@@ -877,6 +920,14 @@ export const make = Effect.gen(function* () {
           // The server's deadline for the action; Chromium never sees it.
           const inputDeadline = params[DESKTOP_INPUT_DEADLINE_PARAM];
           delete params[DESKTOP_INPUT_DEADLINE_PARAM];
+          const lease: AgentInputLease | undefined =
+            agentSession && method.startsWith("Input.")
+              ? {
+                  epoch: tab.agentInputEpoch,
+                  deadline:
+                    typeof inputDeadline === "number" ? inputDeadline : Number.POSITIVE_INFINITY,
+                }
+              : undefined;
           // SCIENT-FORK:END
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
           if (AGENT_INPUT_METHOD.test(method)) {
@@ -890,24 +941,29 @@ export const make = Effect.gen(function* () {
             }
           }
           // SCIENT-FORK:START — Scient Browser: a download belongs to whoever last acted on the page.
-          if (agentSession && method === "Page.navigate") tab.agentActedAt = now();
-          if (agentSession && method.startsWith("Runtime.") && AGENT_INPUT_METHOD.test(method))
-            tab.agentScriptAt = now();
+          // A script counts only when the server says an action that can change the page sent it:
+          // Playwright reads the page with scripts all the time.
+          const acts = params[DESKTOP_AGENT_ACTS_PARAM] === true;
+          delete params[DESKTOP_AGENT_ACTS_PARAM];
+          if (
+            agentSession &&
+            (method === "Page.navigate" || (acts && method.startsWith("Runtime.")))
+          )
+            tab.agentActedAt = now();
           // SCIENT-FORK:END
           // SCIENT-FORK:START — An agent looking at the tab keeps it drawn for the turn too.
           if (agentSession && method === "Page.captureScreenshot") tab.agentUsed = true;
           syncPainting(tab);
           // SCIENT-FORK:END
           // SCIENT-FORK:START — The agent's input goes in order, each held while the person acts.
-          const admitted =
-            agentSession && method.startsWith("Input.")
-              ? admitAgentInput(
-                  tab,
-                  params,
-                  () => tab.relay === relay && (owner === undefined || !detachedOwners.has(owner)),
-                  typeof inputDeadline === "number" ? inputDeadline : Number.POSITIVE_INFINITY,
-                )
-              : null;
+          const admitted = lease
+            ? admitAgentInput(
+                tab,
+                params,
+                () => tab.relay === relay && (owner === undefined || !detachedOwners.has(owner)),
+                lease,
+              )
+            : null;
           // SCIENT-FORK:END
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
           const forward = (current?: () => boolean) => {
@@ -915,7 +971,7 @@ export const make = Effect.gen(function* () {
             const sendUnlessStale = () =>
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
-                : send(method, params, sessionId, received, owner, navigation);
+                : send(method, params, sessionId, received, owner, navigation, lease);
             const run = () =>
               current === undefined || stale()
                 ? sendUnlessStale()
@@ -944,6 +1000,10 @@ export const make = Effect.gen(function* () {
                 relay,
                 () => owner === undefined || !detachedOwners.has(owner),
                 (current, held) => {
+                  // SCIENT-FORK: the agent's turn ended while this waited; drawing for it would
+                  // only keep a tab painted for nobody.
+                  if (!held && agentSession)
+                    return Promise.reject(new Error(SCREENSHOT_TURN_ENDED_MESSAGE));
                   const viaCdp = () =>
                     held
                       ? holdFocus(tab, owner, sessionId, () => forward(current))
@@ -1114,7 +1174,6 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK:START
       agentNavigationUrl: null,
       agentActedAt: Number.NEGATIVE_INFINITY,
-      agentScriptAt: Number.NEGATIVE_INFINITY,
       personActedAt: Number.NEGATIVE_INFINITY,
       // SCIENT-FORK:END
       agentLedAt: Number.NEGATIVE_INFINITY,
@@ -1387,16 +1446,12 @@ export const make = Effect.gen(function* () {
   };
 
   /**
-   * Whether the page now follows the agent rather than the person: the agent's press, key or
-   * navigation came after the person's last one, no older than `pressedWithin`. Playwright reads
-   * the page with scripts all the time, so a recent script counts only once the person has been
-   * idle a while, and never makes the person's own click the agent's.
+   * Whether the page now follows the agent rather than the person: the agent's press, key,
+   * navigation or acting script came after the person's last one, no older than `pressedWithin`.
+   * Reading the page never counts, so it never makes the person's own click the agent's.
    */
   const agentLed = (tab: AttachedTab, at: number, pressedWithin: number) =>
-    (tab.agentActedAt > tab.personActedAt && at - tab.agentActedAt <= pressedWithin) ||
-    (tab.agentScriptAt > tab.personActedAt &&
-      at - tab.personActedAt > AGENT_INPUT_WINDOW_MS &&
-      at - tab.agentScriptAt <= AGENT_INPUT_WINDOW_MS);
+    tab.agentActedAt > tab.personActedAt && at - tab.agentActedAt <= pressedWithin;
 
   const personActed = (tab: AttachedTab, at: number) => {
     tab.personActedAt = at;

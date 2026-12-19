@@ -145,16 +145,19 @@ type Host = DesktopBrowserHost.DesktopBrowserHost["Service"];
 type Capture = NonNullable<DesktopBrowserHost.DesktopBrowserTabDebugger["capture"]>;
 
 /** Commands the debugger answers at once; screenshots wait for `answerScreenshots`. */
-const makeGuest = (capture?: Capture) => {
+const makeGuest = (capture?: Capture, options: { readonly deferFocus?: boolean } = {}) => {
   const received: Array<{ readonly method: string; readonly params: unknown }> = [];
   const screenshots: Array<() => void> = [];
+  const focusChanges: Array<() => void> = [];
   let electronCaptures = 0;
   const debuggee = Object.assign(new NodeEvents.EventEmitter(), {
     sendCommand: (method: string, params?: Record<string, unknown>) => {
       const { promise, resolve } = Promise.withResolvers<unknown>();
       if (method === "Target.getTargetInfo") resolve({ targetInfo: { targetId: "GUEST" } });
-      else if (method === "Emulation.setFocusEmulationEnabled") resolve({});
-      else {
+      else if (method === "Emulation.setFocusEmulationEnabled") {
+        if (options.deferFocus) focusChanges.push(() => resolve({}));
+        else resolve({});
+      } else {
         received.push({ method, params });
         if (method === "Page.captureScreenshot") screenshots.push(() => resolve({ data: "cdp" }));
         else resolve({});
@@ -183,6 +186,8 @@ const makeGuest = (capture?: Capture) => {
     methods: () => received.map((entry) => entry.method),
     received,
     answerScreenshots: () => screenshots.splice(0).forEach((answer) => answer()),
+    /** Lets focus emulation changes the guest has not confirmed settle. */
+    settleFocus: () => focusChanges.splice(0).forEach((settled) => settled()),
     /** Electron captures of the guest, prods included. */
     electronCaptures: () => electronCaptures,
   };
@@ -407,11 +412,127 @@ describe("DesktopBrowserHost in Scient", () => {
         yield* TestClock.adjust("10 seconds");
         expect(dragged()).toEqual([]);
 
-        // Delivered input never carries the deadline to Chromium.
+        // Delivered input never carries the deadline to Chromium, nor a script its acting mark.
         yield* send(host, 4, "Input.dispatchDragEvent", { ...drag, scientDeadline: 1e15 });
         expect(yield* Queue.take(replies)).toMatchObject({ id: 4 });
         expect(dragged()).toEqual([{ method: "Input.dispatchDragEvent", params: drag }]);
+        yield* send(host, 5, "Runtime.evaluate", { expression: "1", scientActs: true });
+        expect(yield* Queue.take(replies)).toMatchObject({ id: 5 });
+        expect(guest.received.at(-1)).toEqual({
+          method: "Runtime.evaluate",
+          params: { expression: "1" },
+        });
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses input that waited on focus past its turn's end or its action's deadline", () =>
+    Effect.gen(function* () {
+      const press = { type: "mousePressed", x: 1, y: 1, button: "left", clickCount: 1 };
+      // Each tab's guest has not confirmed focus yet when the agent's first press arrives.
+      const fresh = Effect.gen(function* () {
+        const guest = makeGuest(undefined, { deferFocus: true });
+        const host = yield* makeHost;
+        host.attach(key, guest.tab);
+        const replies = yield* watchReplies(host);
+        yield* turn(host, true);
+        return { guest, host, replies };
+      });
+      const pressed = (guest: ReturnType<typeof makeGuest>) =>
+        guest.received.filter((entry) => entry.method === "Input.dispatchMouseEvent");
+
+      // Nobody holds the tab, but the turn ends while the press waits on focus.
+      const ended = yield* fresh;
+      yield* send(ended.host, 1, "Input.dispatchMouseEvent", press);
+      yield* settle;
+      yield* turn(ended.host, false);
+      ended.guest.settleFocus();
+      expect((yield* Queue.take(ended.replies)).error?.message).toContain("turn ended");
+      expect(pressed(ended.guest)).toEqual([]);
+
+      // The same wait outlasting the action's deadline.
+      const late = yield* fresh;
+      yield* send(late.host, 2, "Input.dispatchMouseEvent", { ...press, scientDeadline: 100 });
+      yield* settle;
+      yield* TestClock.adjust("200 millis");
+      late.guest.settleFocus();
+      expect((yield* Queue.take(late.replies)).error?.message).toContain("ran out of time");
+
+      // An action that already gave up when its input arrives sends nothing, held or not.
+      yield* send(late.host, 3, "Input.dispatchMouseEvent", { ...press, scientDeadline: 100 });
+      expect((yield* Queue.take(late.replies)).error?.message).toContain("ran out of time");
+      expect(pressed(late.guest)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "retries Electron's capture of a cold guest and never strands the next one on CDP",
+    () =>
+      Effect.gen(function* () {
+        // A guest that just started or changed process rejects, or has no frame, for a moment.
+        let failures = 2;
+        let stalls = false;
+        const guest = makeGuest(async () => {
+          if (stalls) return new Promise<never>(() => {});
+          if (failures-- > 0) throw new Error("UnknownVizError");
+          return { data: "electron" };
+        });
+        const host = yield* makeHost;
+        host.attach(key, guest.tab);
+        const replies = yield* watchReplies(host);
+
+        yield* send(host, 1, "Page.captureScreenshot");
+        yield* settle;
+        yield* TestClock.adjust("1 second");
+        expect((yield* Queue.take(replies)).result?.data).toBe("electron");
+
+        // One that never yields a frame fails quickly instead of waiting on CDP, which a guest that
+        // draws nothing never answers, so the next screenshot still gets its turn.
+        stalls = true;
+        yield* send(host, 2, "Page.captureScreenshot");
+        yield* settle;
+        yield* TestClock.adjust("5 seconds");
+        expect((yield* Queue.take(replies)).error?.message).toContain(
+          "not producing screenshot frames",
+        );
+        expect(guest.methods()).not.toContain("Page.captureScreenshot");
+        stalls = false;
+        yield* send(host, 3, "Page.captureScreenshot");
+        expect((yield* Queue.take(replies)).result?.data).toBe("electron");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("a screenshot the agent's ended turn left queued is dropped, not drawn for", () =>
+    Effect.gen(function* () {
+      const guest = makeGuest(async () => null);
+      const host = yield* makeHost;
+      host.attach(key, guest.tab);
+      const replies = yield* watchReplies(host);
+      const painting = yield* watchPainting(host);
+      yield* turn(host, true);
+      yield* send(host, 1, "Page.captureScreenshot");
+      yield* settle;
+      yield* send(host, 2, "Page.captureScreenshot");
+      yield* settle;
+      yield* turn(host, false);
+      expect(painting).toEqual([true, false]);
+
+      // The first one's answer lets the queued one go, but nobody waits for it now.
+      guest.answerScreenshots();
+      expect((yield* Queue.take(replies)).id).toBe(1);
+      expect((yield* Queue.take(replies)).error?.message).toContain("turn ended");
+      expect(painting).toEqual([true, false]);
+      expect(guest.methods().filter((method) => method === "Page.captureScreenshot")).toHaveLength(
+        1,
+      );
+
+      // A screenshot asked for now draws while it is taken, and stops once it is answered.
+      yield* send(host, 3, "Page.captureScreenshot");
+      yield* settle;
+      expect(painting).toEqual([true, false, true]);
+      guest.answerScreenshots();
+      expect((yield* Queue.take(replies)).id).toBe(3);
+      expect(painting).toEqual([true, false, true, false]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("stops drawing and prodding a tab whose turn ended on an unanswered capture", () =>

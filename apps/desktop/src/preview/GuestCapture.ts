@@ -29,10 +29,9 @@ const isClip = (value: unknown): value is Clip => {
 };
 
 /**
- * Answers `Page.captureScreenshot` like CDP: base64 PNG or JPEG of the viewport, or of a clip in
- * page coordinates at its scale. A guest the window does not show paints too slowly for CDP's
- * capture, which waits on its next frame; Electron's capture draws one at once. Null leaves the
- * request to CDP: a format Electron cannot encode, a clip past the viewport, or no frame.
+ * Answers `Page.captureScreenshot` like CDP (PNG or JPEG of the viewport or a page clip), drawing a
+ * frame at once where CDP would wait on one. Null leaves the request to CDP: a format Electron
+ * cannot encode, or a clip past the viewport. A guest with no frame yet rejects, to be retried.
  */
 export const captureGuestScreenshot = async (
   webContents: Electron.WebContents,
@@ -70,7 +69,7 @@ export const captureGuestScreenshot = async (
     scale = typeof clip.scale === "number" && clip.scale > 0 ? clip.scale : 1;
   }
   let image = await (rect ? webContents.capturePage(rect) : webContents.capturePage());
-  if (image.isEmpty()) return null;
+  if (image.isEmpty()) throw new Error("The guest has no frame to capture yet.");
   if (scale !== 1) {
     const size = image.getSize();
     image = image.resize({

@@ -320,6 +320,40 @@ it("tells the desktop the agent action's deadline, and never holds the person's 
   }
 });
 
+it("marks the agent's page scripts as acting only while an action that can change the page runs", async () => {
+  const { human } = tab();
+  const activity = new BrowserActivity();
+  const stop = new AbortController();
+  const cdp = {
+    on: () => ({ off: () => {} }),
+    send: async () => undefined,
+  } as unknown as CDPSession;
+  const page = { frames: () => [], on: () => {}, off: () => {} } as unknown as Page;
+  let acting = false;
+  await activity.watch(page, cdp, human, stop.signal, { acts: () => acting });
+  try {
+    const script = async (id: number, sessionId: string, method = "Runtime.evaluate") => {
+      const sent = await activity.forward(
+        JSON.stringify({ id, sessionId, method, params: { expression: "1" } }),
+      );
+      if (!("message" in sent)) throw new Error("The script was not sent.");
+      return JSON.parse(sent.message).params as Record<string, unknown>;
+    };
+    // Playwright reads the page all the time; a read never claims the person's download.
+    expect(await script(1, "page")).not.toHaveProperty("scientActs");
+    acting = true;
+    expect(await script(2, "page")).toMatchObject({ scientActs: true });
+    expect(await script(3, "page", "Runtime.callFunctionOn")).toMatchObject({ scientActs: true });
+    // The person's own view is never the agent's, even during an action.
+    await activity.forward(
+      JSON.stringify({ id: 4, sessionId: "viewer", method: PERSON_SESSION_METHOD }),
+    );
+    expect(await script(5, "viewer")).not.toHaveProperty("scientActs");
+  } finally {
+    stop.abort();
+  }
+});
+
 it("refuses held input after a long use, and drops it once its action has ended", async () => {
   const page = await holding();
   try {

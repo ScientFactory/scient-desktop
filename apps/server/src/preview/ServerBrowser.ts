@@ -2055,6 +2055,7 @@ const make = Effect.gen(function* () {
         onInterrupt: () => broadcastControl(tab),
         action: () => tab.guardInput,
         deadline: () => tab.inputDeadline,
+        acts: () => tab.agentOperating,
       },
     );
     // SCIENT-FORK:END

@@ -72,7 +72,10 @@ describe("captureGuestScreenshot", () => {
     ).toBeNull();
     expect(await captureGuestScreenshot(webContents, debuggee, { format: "webp" })).toBeNull();
     expect(capturePage).not.toHaveBeenCalled();
+    // A guest with no frame yet is not CDP's to answer: it would wait on the same missing frame.
     const blank = guest(image(0, 0, true));
-    expect(await captureGuestScreenshot(blank.webContents, blank.debuggee, {})).toBeNull();
+    await expect(captureGuestScreenshot(blank.webContents, blank.debuggee, {})).rejects.toThrow(
+      "no frame",
+    );
   });
 });

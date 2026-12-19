@@ -1781,14 +1781,11 @@ describe("PreviewManager", () => {
         const mainWebContents = Object.assign(makeTestHostWebContents(), {
           setBackgroundThrottling: windowThrottling,
         });
+        // SCIENT-FORK:START — A screenshot of a hidden tab comes from Electron's capture.
+        const capture = Promise.withResolvers<TestCapturedPreviewImage>();
         const contents = Object.assign(
-          makeTestPreviewWebContents(
-            async () => {
-              throw new Error("unused");
-            },
-            42,
-            mainWebContents,
-          ),
+          makeTestPreviewWebContents(() => capture.promise, 42, mainWebContents),
+          // SCIENT-FORK:END
           {
             isDevToolsOpened: () => false,
             getUserAgent: () => "Electron",
@@ -1851,7 +1848,8 @@ describe("PreviewManager", () => {
         expect(windowThrottling.mock.calls).toEqual([[false]]);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
         yield* manager.setCaptureDrawn("tab_1", true);
-        screenshot.resolve({ data: "" });
+        // SCIENT-FORK: Electron's capture answers once the client draws the guest.
+        capture.resolve({ ...makeStillImage(), isEmpty: () => false } as TestCapturedPreviewImage);
         expect(yield* Queue.take(capturing)).toBe(false);
         expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);

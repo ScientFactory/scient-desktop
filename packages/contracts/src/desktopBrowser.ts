@@ -75,4 +75,10 @@ export type DesktopBrowserCommand = typeof DesktopBrowserCommand.Type;
  * it, and never sends input it held for the person past it.
  */
 export const DESKTOP_INPUT_DEADLINE_PARAM = "scientDeadline";
+/**
+ * A param the server adds to the agent's relayed page scripts while an action that can change
+ * the page runs, so a download they start is the agent's. Reads never carry it. The desktop
+ * removes it before Chromium sees it.
+ */
+export const DESKTOP_AGENT_ACTS_PARAM = "scientActs";
 // SCIENT-FORK:END
