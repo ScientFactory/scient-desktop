@@ -396,10 +396,11 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     const current = yield* invoke<PreviewAutomationStatus>("status", {}, opened.tabId).pipe(
       Effect.orElseSucceed(() => opened),
     );
-    // The opened page's own account button outranks what discovery saw in its check.
+    // Only the opened page's own account button confirms the account: what discovery saw in its
+    // check, or asked for, is unverified here unless this page shows it.
     const google = best.account ?? best.unverifiedAccount;
-    const shown = google && (Option.getOrUndefined(there)?.identity ?? best.account);
-    const unverified = shown ? undefined : best.unverifiedAccount;
+    const shown = google && Option.getOrUndefined(there)?.identity;
+    const unverified = shown ? undefined : google;
     return {
       ...current,
       accountsNote: shown

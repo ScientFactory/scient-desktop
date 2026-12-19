@@ -623,6 +623,32 @@ it.effect.each([
     }).pipe(Effect.scoped),
 );
 
+it.effect("names the account unverified when the reopened page shows none", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("home"),
+      sessions: [{ email: "home@example.com", valid: true }],
+    });
+    // Discovery's check showed Home's account; the tab opened for the agent shows none.
+    let looks = 0;
+    const fake = browser((url) => url.includes("authuser=home%40example.com"), {
+      get identity() {
+        return ++looks === 1 ? "home@example.com" : undefined;
+      },
+    });
+    const result = yield* openThrough(
+      service,
+      fake,
+      "https://docs.google.com/document/d/synthetic/edit",
+    );
+    expect(looks).toBe(2);
+    expect(result.accountsNote).toBe(
+      `Opened in Home, asking Google for home@example.com${UNVERIFIED} Work showed a sign-in page.`,
+    );
+  }).pipe(Effect.scoped),
+);
+
 it.effect("says which Google account a page opened as", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
