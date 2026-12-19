@@ -1,7 +1,7 @@
 import { TranscriptionSelect } from "./TranscriptionSelect";
 import { VoiceLanguagePicker } from "./VoiceLanguagePicker";
 import { CloudDictationSettings } from "./cloudDictation";
-import { DictationChoices } from "./DictationChoices";
+import { DictationChoices, SpeechModelsSection } from "./DictationChoices";
 import { DictationInputSettings } from "../../components/settings/DictationInputSettings";
 import { ReadAloudSettingsSection } from "../../components/settings/ReadAloudSettingsSection";
 import { useAtomValue } from "@effect/atom-react";
@@ -167,14 +167,14 @@ export function ScientVoiceSettingsPanel(): ReactNode {
   };
 
   const speechModels = prepared && (
-    <SettingsSection id="voice-models" title={gt`Speech models`} variant="plain">
+    <SpeechModelsSection>
       <DictationEngineCatalog
         catalog={catalog}
         prepared={prepared}
         language={languagePreference}
         selectionPending={engineSelectionPending}
       />
-    </SettingsSection>
+    </SpeechModelsSection>
   );
   if (!client && !prepared && !environmentId) {
     return (

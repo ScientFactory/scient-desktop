@@ -1,4 +1,5 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { VOICE_AUDIO_GRANT_STORAGE_KEY } from "@t3tools/client-runtime/voice-input";
 import { EnvironmentId, type EnvironmentSpeechStatus } from "@t3tools/contracts";
 import { type ReactNode, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -7,9 +8,13 @@ import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import type { useVoiceModels } from "../../components/settings/VoiceSettingsPanel";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
-import { DictationChoices } from "./DictationChoices";
+import { DictationChoices, SpeechModelsSection } from "./DictationChoices";
 
-const server = vi.hoisted(() => ({ selected: "model-a" }));
+const server = vi.hoisted(() => ({
+  selected: "model-a",
+  // The environment on the machine this browser runs on; null when the primary is remote.
+  host: "environment-local" as string | null,
+}));
 
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
@@ -27,6 +32,13 @@ vi.mock("./cloudDictation", () => ({
   useCloudRecordingChoices: () => ({ choices: [], choose: vi.fn(), loading: false }),
 }));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+vi.mock("../../state/clientHostEnvironment", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    clientHostEnvironmentAtom: (environmentId: string | null) =>
+      Atom.make(environmentId !== null && environmentId === server.host),
+  };
+});
 // A plain row: the real one reads settings scopes from a live environment.
 vi.mock("../../components/settings/settingsLayout", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../components/settings/settingsLayout")>()),
@@ -76,16 +88,25 @@ function Choices({ models = INSTALLED }: { readonly models?: readonly object[] }
   );
 }
 
-/** The chosen destination, removed when the test ends. */
-function chosenLocalDestination(): Disposable {
-  chooseAudioDestination({ kind: "environment", environmentId: LOCAL });
+/** Undoes what a test saved or changed on the fake server. */
+function cleanUp(): Disposable {
   return {
     [Symbol.dispose]() {
       window.localStorage.clear();
       server.selected = "model-a";
+      server.host = LOCAL;
     },
   };
 }
+
+/** The chosen destination, removed when the test ends. */
+function chosenLocalDestination(): Disposable {
+  chooseAudioDestination({ kind: "environment", environmentId: LOCAL });
+  return cleanUp();
+}
+
+const AVAILABLE_ONLY = [{ id: "model-a", name: "Model A", state: "available" }];
+const DOWNLOAD_ENTRY = "This computer: download a model…";
 
 it("shows the local model just chosen, not the one selected before", async () => {
   using _destination = chosenLocalDestination();
@@ -101,21 +122,37 @@ it("shows the local model just chosen, not the one selected before", async () =>
 });
 
 it("offers this computer with a model download while no local model is installed", async () => {
-  using _destination = chosenLocalDestination();
+  using _cleanUp = cleanUp();
   await using _screen = await render(
     <>
-      <Choices models={[{ id: "model-a", name: "Model A", state: "available" }]} />
-      <section id="voice-models" tabIndex={-1} aria-label="Speech models" />
+      <Choices models={AVAILABLE_ONLY} />
+      <SpeechModelsSection>
+        <p>Model A</p>
+      </SpeechModelsSection>
     </>,
   );
   const menu = page.getByRole("combobox", { name: "Dictate with" });
+  const savedChoice = window.localStorage.getItem(VOICE_AUDIO_GRANT_STORAGE_KEY);
 
   await menu.click();
   await expect.element(page.getByRole("option", { name: "Model A" })).not.toBeInTheDocument();
-  await page.getByRole("option", { name: "This computer: download a model…" }).click();
+  await page.getByRole("option", { name: DOWNLOAD_ENTRY }).click();
 
   await expect.element(page.getByRole("region", { name: "Speech models" })).toHaveFocus();
+  await expect.element(menu).toHaveTextContent("Automatic");
+  expect(window.localStorage.getItem(VOICE_AUDIO_GRANT_STORAGE_KEY)).toBe(savedChoice);
   expect(server.selected).toBe("model-a");
+});
+
+it("does not offer this computer's download when the primary environment is another machine", async () => {
+  using _cleanUp = cleanUp();
+  server.host = null;
+  await using _screen = await render(<Choices models={AVAILABLE_ONLY} />);
+
+  await page.getByRole("combobox", { name: "Dictate with" }).click();
+
+  await expect.element(page.getByRole("option", { name: "Automatic" })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: DOWNLOAD_ENTRY })).not.toBeInTheDocument();
 });
 
 it("lists installed models instead of the download entry", async () => {
@@ -125,7 +162,5 @@ it("lists installed models instead of the download entry", async () => {
   await page.getByRole("combobox", { name: "Dictate with" }).click();
 
   await expect.element(page.getByRole("option", { name: "Model B" })).toBeVisible();
-  await expect
-    .element(page.getByRole("option", { name: "This computer: download a model…" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("option", { name: DOWNLOAD_ENTRY })).not.toBeInTheDocument();
 });

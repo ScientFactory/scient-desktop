@@ -6,11 +6,16 @@ import {
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { selectEnvironmentSpeechModel } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { CloudVoiceConfiguration } from "../../components/settings/CloudVoiceConfiguration";
 import type { useVoiceModels } from "../../components/settings/VoiceSettingsPanel";
-import { SettingsRow, scrollToSettingsTarget } from "../../components/settings/settingsLayout";
+import {
+  SettingsRow,
+  SettingsSection,
+  scrollToSettingsTarget,
+} from "../../components/settings/settingsLayout";
 import { toastManager } from "../../components/ui/toast";
 import { andFinally } from "../../lib/compilerSafe";
 import { useAppleSpeechLocales } from "../../speech/appleSpeech";
@@ -21,6 +26,7 @@ import {
   resetAudioDestination,
   useAudioChoice,
 } from "../../speech/voiceConsent";
+import { clientHostEnvironmentAtom } from "../../state/clientHostEnvironment";
 import { useEnvironments } from "../../state/environments";
 import { TranscriptionSelect } from "./TranscriptionSelect";
 import { useCloudRecordingChoices } from "./cloudDictation";
@@ -29,6 +35,18 @@ import { useCloudRecordingChoices } from "./cloudDictation";
 const T3_CLOUD_PROVIDERS = ["elevenlabs", "openrouter"] as const satisfies CloudSpeechProvider[];
 // Not a destination: it takes the person to the page's Speech models section.
 const DOWNLOAD_LOCAL_MODEL = "local-download";
+const SPEECH_MODELS_SECTION_ID = "voice-models";
+
+/** The page's Speech models section, where the download entry below leads. */
+export function SpeechModelsSection({ children }: { readonly children: ReactNode }) {
+  const gt = useGT();
+  const title = gt`Speech models`;
+  return (
+    <SettingsSection id={SPEECH_MODELS_SECTION_ID} title={title} aria-label={title} variant="plain">
+      {children}
+    </SettingsSection>
+  );
+}
 
 /** Where dictation goes: the same audio grant the microphone buttons read. */
 export function DictationChoices({
@@ -59,8 +77,13 @@ export function DictationChoices({
   const t3Cloud =
     environment?.serverConfig?.environment.capabilities.cloudVoiceTranscription === true;
   const localModels = catalog.models.filter((model) => model.state === "installed");
-  // Without an installed model, local dictation would not be listed at all.
+  const localIsThisComputer = useAtomValue(
+    clientHostEnvironmentAtom(localPrepared?.environmentId ?? null),
+  );
+  // Without an installed model, local dictation would not be listed at all. A browser whose
+  // primary environment is another machine is not offered it, as the mic's chooser does not.
   const offerLocalDownload =
+    localIsThisComputer &&
     localPrepared !== null &&
     catalog.status?.supported === true &&
     catalog.models.length > 0 &&
@@ -128,8 +151,8 @@ export function DictationChoices({
   const selectEngine = (next: string) => {
     setPendingCloud(null);
     if (next === DOWNLOAD_LOCAL_MODEL) {
-      if (scrollToSettingsTarget("voice-models"))
-        focusTargetRef.current = document.getElementById("voice-models");
+      if (scrollToSettingsTarget(SPEECH_MODELS_SECTION_ID))
+        focusTargetRef.current = document.getElementById(SPEECH_MODELS_SECTION_ID);
       return;
     }
     if (next === "auto") return resetAudioDestination();
