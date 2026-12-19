@@ -220,6 +220,7 @@ function makeSession(
   const events = new NodeEvents.EventEmitter();
   return {
     on: vi.fn((name: string, callback: (...args: unknown[]) => void) => events.on(name, callback)),
+    off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
@@ -568,6 +569,9 @@ let automationHostReady = Promise.withResolvers<void>();
 let desktopDetachSubscribed = Promise.withResolvers<void>();
 let desktopAttachSubscribed = Promise.withResolvers<void>();
 let onDesktopRelease: (tabId: string) => void = () => {};
+let desktopPopupSubscribed = Promise.withResolvers<void>();
+const adoptedPopups: Array<{ tabId: string; popupId: string }> = [];
+const closedWindows: Array<string> = [];
 const browserHostReady = Effect.promise(() =>
   Promise.all([managerEventsSubscribed.promise, automationHostReady.promise]),
 );
@@ -733,6 +737,27 @@ const dependencies = Layer.mergeAll(
         desktopViewerSizeOffers.emit("offer");
       }),
     turn: (threadId, active) => Effect.sync(() => desktopTurns.emit("turn", threadId, active)),
+    popups: Stream.callback<DesktopChannel.DesktopPopup>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const onPopup = (popup: DesktopChannel.DesktopPopup) => Queue.offerUnsafe(queue, popup);
+          desktopDetaches.on("popup", onPopup);
+          desktopPopupSubscribed.resolve();
+          return onPopup;
+        }),
+        (onPopup) => Effect.sync(() => desktopDetaches.off("popup", onPopup)),
+      ),
+    ),
+    // The desktop attaches the waiting window as the named tab.
+    adoptPopup: (key, popupId) =>
+      Effect.sync(() => {
+        adoptedPopups.push({ tabId: key.tabId, popupId });
+        desktopTabs.add(key.tabId);
+      }),
+    closeWindow: (key) =>
+      Effect.sync(() => {
+        closedWindows.push(key.tabId);
+      }),
   }),
   PreviewAgentActivity.layer,
 ).pipe(
@@ -801,6 +826,9 @@ beforeEach(() => {
   automationHostReady = Promise.withResolvers<void>();
   desktopDetachSubscribed = Promise.withResolvers<void>();
   desktopAttachSubscribed = Promise.withResolvers<void>();
+  desktopPopupSubscribed = Promise.withResolvers<void>();
+  adoptedPopups.length = 0;
+  closedWindows.length = 0;
   onDesktopRelease = () => {};
   onDesktopAttachHandled = () => {};
 });
@@ -2828,6 +2856,178 @@ it.live("an agent asked to close waits while a person holds the tab, and needs n
           (session) => session.tabId,
         ),
       ).not.toContain(tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// An agent reaches any of its thread's tabs, as the person can; only a person using one holds it.
+it.live("another agent of the thread acts in an agent's tab and in the person's own tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const other = { ...scope, providerSessionId: "agent-b" };
+      yield* broker.invoke({
+        scope: other,
+        tabId,
+        operation: "navigate",
+        input: { url: "https://example.test/next" },
+      });
+      expect(contexts[0]!.page.url()).toBe("https://example.test/next");
+      expect(
+        yield* broker.invoke({
+          scope: other,
+          tabId,
+          operation: "evaluate",
+          input: { expression: "read()" },
+        }),
+      ).toBe("evaluated");
+      // Acting takes nothing over: the tab stays its opener's, for cleanup and limits.
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: other,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.control).toMatchObject({ owner: "agent", ownedByCaller: false });
+
+      const manager = yield* Manager.PreviewManager;
+      const persons = yield* manager.open({ threadId: scope.threadId, runtime: "server" });
+      expect(
+        yield* broker.invoke({
+          scope: other,
+          tabId: PreviewTabId.make(persons.tabId),
+          operation: "evaluate",
+          input: { expression: "read()" },
+        }),
+      ).toBe("evaluated");
+
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      expect(
+        yield* broker
+          .invoke<void>({
+            scope: other,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "read()" },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "humanControl" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+/** The first event of the tabs' events that `pick` answers. */
+const nextManagerEvent = <A>(
+  events: PubSub.Subscription<PreviewEvent>,
+  pick: (event: PreviewEvent) => A | undefined,
+) =>
+  Stream.fromSubscription(events).pipe(
+    Stream.map(pick),
+    Stream.filter((picked) => picked !== undefined),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
+const openedPopupOf = (events: PubSub.Subscription<PreviewEvent>, openerTabId: string) =>
+  nextManagerEvent(events, (event) =>
+    event.type === "opened" && event.snapshot.openerTabId === openerTabId
+      ? event.snapshot
+      : undefined,
+  );
+
+it.live("a desktop page's pop-up window becomes a tab the agent that caused it drives", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => desktopPopupSubscribed.promise);
+      desktopDetaches.emit("popup", {
+        opener: { threadId: scope.threadId, tabId },
+        popupId: "popup-1",
+        url: "https://accounts.example.test/consent",
+      });
+      const popup = yield* openedPopupOf(events, tabId);
+      const opener = (yield* manager.list({ threadId: scope.threadId })).sessions.find(
+        (session) => session.tabId === tabId,
+      );
+      // Its own window draws it, so clients stream it; it stays behind the page that opened it.
+      expect(popup).toMatchObject({
+        headless: true,
+        reveal: false,
+        automationOwner: opener?.automationOwner,
+      });
+      const popupTabId = PreviewTabId.make(popup.tabId);
+      expect(
+        yield* broker.invoke({
+          scope,
+          tabId: popupTabId,
+          operation: "evaluate",
+          input: { expression: "allow()" },
+        }),
+      ).toBe("evaluated");
+      // The desktop attached the waiting window itself, not a new page.
+      expect(adoptedPopups).toEqual([{ tabId: popup.tabId, popupId: "popup-1" }]);
+      expect(desktopConnections.map(({ endpoint }) => endpoint)).toContain(
+        `ws://desktop/${popup.tabId}`,
+      );
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toContainEqual(
+        expect.objectContaining({
+          tabId: popup.tabId,
+          openerTabId: tabId,
+          owner: "agent",
+          ownedByCaller: true,
+        }),
+      );
+      // Closing the tab closes its window.
+      yield* broker.invoke<void>({ scope, tabId: popupTabId, operation: "close", input: {} });
+      yield* Effect.promise(() => expect.poll(() => closedWindows).toEqual([popup.tabId]));
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("the person's pop-up becomes a tab too, and leaves when its window closes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      desktopRendersNext = true;
+      const persons = yield* manager.open({ threadId: scope.threadId, runtime: "server" });
+      const personsTab = PreviewTabId.make(persons.tabId);
+      yield* broker.invoke({ scope, tabId: personsTab, operation: "status", input: {} });
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => desktopPopupSubscribed.promise);
+      desktopDetaches.emit("popup", {
+        opener: { threadId: scope.threadId, tabId: persons.tabId },
+        popupId: "popup-2",
+        url: "https://accounts.example.test/sign-in",
+      });
+      const popup = yield* openedPopupOf(events, persons.tabId);
+      expect(popup.automationOwner).toBeUndefined();
+      expect(
+        yield* broker.invoke({
+          scope,
+          tabId: PreviewTabId.make(popup.tabId),
+          operation: "evaluate",
+          input: { expression: "fill()" },
+        }),
+      ).toBe("evaluated");
+      // The page closed its own window once the flow reported back.
+      yield* Effect.promise(() => desktopDetachReady.promise);
+      desktopDetaches.emit("detach", { threadId: scope.threadId, tabId: popup.tabId });
+      // Its session closes, so clients go back to the page that opened it.
+      yield* nextManagerEvent(events, (event) =>
+        event.type === "closed" && event.tabId === popup.tabId ? event : undefined,
+      );
+      // Its window is already gone.
+      expect(closedWindows).toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
 );

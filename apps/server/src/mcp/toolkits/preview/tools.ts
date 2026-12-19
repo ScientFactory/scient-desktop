@@ -99,7 +99,7 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
 const PreviewStatusTool = Tool.make("preview_status", {
   // SCIENT-FORK:START — Prefer Scient and use shared Chrome tabs when relevant.
   description:
-    "Scient tabs and profiles by default. Act on yours or unclaimed. On control.intervention use preview_snapshot, then resume from user edits. Use browser=chrome without asking again if requested or a shared sign-in or tab helps. preview_open(url, profileId) creates, preview_open(tabId) borrows.",
+    "Scient tabs and profiles by default. Act in any thread tab. On control.intervention use preview_snapshot, then resume from user edits. Use browser=chrome without asking again if requested or a shared sign-in or tab helps. preview_open(url, profileId) creates, preview_open(tabId) borrows.",
   parameters: Schema.Struct({
     ...PreviewAutomationTabTargetInput.fields,
     browser: Schema.optional(Schema.Literal("chrome")),
@@ -189,8 +189,9 @@ const PreviewSetAppearanceTool = safeBrowserTool(
 // Not read-only: save=true writes the screenshot to disk.
 export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
+    // SCIENT-FORK: agents act in any of the thread's tabs.
     description:
-      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; on your own or an unclaimed tab, `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
+      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
       includeImage: Schema.optional(
@@ -238,8 +239,9 @@ export const PreviewEvaluateResult = Schema.Struct({
 
 const PreviewEvaluateTool = browserTool(
   Tool.make("preview_evaluate", {
+    // SCIENT-FORK: agents act in any of the thread's tabs.
     description:
-      "Run JavaScript in the page. It can change page state. Returns `{value}`, up to 64 KB. Needs your tab, or an unclaimed one. To read a tab the user drives, use `preview_snapshot`. Page tools write only on user request. Show results with `html_render`, never page tools.",
+      "Run JavaScript in the page. It can change page state. Returns `{value}`, up to 64 KB. To read a tab the user drives, use `preview_snapshot`. Page tools write only on user request. Show results with `html_render`, never page tools.",
     parameters: PreviewAutomationEvaluateInput,
     // SCIENT-FORK
     success: Schema.Union([InterruptedAction, PreviewEvaluateResult]),

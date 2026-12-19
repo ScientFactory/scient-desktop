@@ -973,6 +973,12 @@ const make = Effect.gen(function* () {
     string,
     { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
   >();
+  // SCIENT-FORK:START — Scient Browser: a desktop page's pop-up keeps its own window.
+  /** Pop-ups waiting to be attached, by the tab opened for each. */
+  const desktopPopups = new Map<string, string>();
+  /** Tabs whose pop-up window is open, which closes with the tab's session. */
+  const popupWindows = new Set<string>();
+  // SCIENT-FORK:END
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
@@ -1697,6 +1703,50 @@ const make = Effect.gen(function* () {
         )
       : Promise.resolve(false);
 
+  // SCIENT-FORK:START — Scient Browser: a desktop page's pop-up is attached as the tab opened for it.
+  const attachDesktopPopup = async (snapshot: PreviewSessionSnapshot, popupId: string) => {
+    const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
+    await runPromise(desktopChannel.adoptPopup(key, popupId));
+    if (!(await runPromise(desktopChannel.awaitAttached(key, DESKTOP_ATTACH_TIMEOUT))))
+      throw new Error("The pop-up closed before it opened.");
+    return true;
+  };
+
+  /** A pop-up window an automated tab's page opened becomes a tab of the opener's thread and agent. */
+  const adoptDesktopPopup = async ({
+    opener: key,
+    popupId,
+    url,
+  }: DesktopBrowserChannel.DesktopPopup) => {
+    const openerKey = tabKey(key.threadId, key.tabId);
+    const opener =
+      tabs.get(openerKey) ?? (await pendingTabs.get(openerKey)?.promise?.catch(constVoid));
+    // A window no tab knows stays the person's own window, as before.
+    if (!opener || opener.closing || signInElsewhere(opener)) return;
+    const bound = tabBindingOf(opener);
+    await runPromise(
+      openTab({
+        threadId: opener.threadId,
+        ...(/^https?:/i.test(url) ? { url } : {}),
+        runtime: "server",
+        // Its own window draws it; clients stream it rather than draw another copy.
+        headless: true,
+        ...(opener.profileId === undefined ? {} : { profileId: opener.profileId }),
+        colorScheme: opener.colorScheme,
+        openerTabId: opener.tabId,
+        reveal: false,
+        ...(opener.control.agentId === null ? {} : { automationOwner: opener.control.agentId }),
+        // A keyed task's pop-up is its task's too.
+        ...(bound === undefined ? {} : { binding: bound }),
+        beforePublish: (snapshot) =>
+          desktopPopups.set(tabKey(snapshot.threadId, snapshot.tabId), popupId),
+      }),
+    ).catch((cause: unknown) =>
+      runFork(Effect.logWarning("a desktop pop-up could not become a tab", { cause })),
+    );
+  };
+  // SCIENT-FORK:END
+
   const connectDesktop = async (snapshot: PreviewSessionSnapshot) => {
     const scope = await runPromise(Scope.make());
     try {
@@ -1760,10 +1810,17 @@ const make = Effect.gen(function* () {
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
+    // SCIENT-FORK:START — Scient Browser: a desktop page's pop-up is attached as this tab.
+    const popupId = desktopPopups.get(tabKey(snapshot.threadId, snapshot.tabId));
+    desktopPopups.delete(tabKey(snapshot.threadId, snapshot.tabId));
     const desktop =
-      adopted === undefined && (await desktopRenders(snapshot))
+      adopted === undefined &&
+      (popupId === undefined
+        ? await desktopRenders(snapshot)
+        : await attachDesktopPopup(snapshot, popupId))
         ? await connectDesktop(snapshot)
         : null;
+    // SCIENT-FORK:END
     if (desktop) opened.push(desktop.close);
     // Attaching over CDP emulates a light scheme; a tab on System follows the desktop's.
     if (desktop) await desktop.page.emulateMedia({ colorScheme: null });
@@ -1858,7 +1915,10 @@ const make = Effect.gen(function* () {
       desktop: desktop === null ? null : { close: desktop.close },
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
-      openerTabId: adopted?.openerTabId,
+      // SCIENT-FORK:START — Scient Browser: a desktop page's pop-up keeps its own window.
+      openerTabId:
+        adopted?.openerTabId ?? (popupId === undefined ? undefined : snapshot.openerTabId),
+      // SCIENT-FORK:END
       downloads: [],
       fileChooser: null,
       dialog: null,
@@ -2193,6 +2253,8 @@ const make = Effect.gen(function* () {
     page.on("crash", () =>
       isolatedSignIns.has(tab.threadId) ? dropTab(tab, true) : reopenCrashedTab(tab),
     );
+    // SCIENT-FORK: a pop-up's window closes with its session from here on.
+    if (popupId !== undefined) popupWindows.add(key);
     tabs.set(key, tab);
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
@@ -2981,11 +3043,11 @@ const make = Effect.gen(function* () {
   };
 
   // SCIENT-FORK:START — A temporary viewer can hand a tab back only after finishing input.
-  const intervention = (tab: ServerTab, agentSessionId?: string) => {
+  // Any agent of the thread may act in the tab, so any is told.
+  const intervention = (tab: ServerTab) => {
     const viewer = tab.temporaryViewer;
     if (
       !tab.human.paused ||
-      !tab.control.agentMayAct(agentSessionId ?? "") ||
       tab.privateSignIn?.() ||
       tab.dialog ||
       tab.fileChooser ||
@@ -3079,7 +3141,7 @@ const make = Effect.gen(function* () {
         ownedByCaller: tab.control.agentId === agentSessionId,
         generation: tab.control.generation,
         // SCIENT-FORK
-        intervention: intervention(tab, agentSessionId),
+        intervention: intervention(tab),
       },
       dialog: dialogStatus(tab),
       fileChooser: tab.fileChooser
@@ -3590,6 +3652,13 @@ const make = Effect.gen(function* () {
     );
   };
 
+  // SCIENT-FORK:START — any agent of the thread acts in any of its tabs, as the person can: its
+  // own, another session's, unclaimed or the person's. Who opened a tab decides only its cleanup
+  // and limits, so an agent acts there in the opener's name. Only a person using it holds it.
+  const actingAgent = (tab: ServerTab, agentSessionId: string) =>
+    tab.control.agentId ?? agentSessionId;
+  // SCIENT-FORK:END
+
   const requireTab = async (request: PreviewAutomationRequest) => {
     if (!request.agentSessionId)
       throw new BrowserControlInterrupted({
@@ -3617,15 +3686,16 @@ const make = Effect.gen(function* () {
       });
     }
     if (
-      !READ_OPERATIONS.has(request.operation) &&
-      // SCIENT-FORK:START — the thread's agent may close any of its tabs when asked, as the person can.
+      // SCIENT-FORK:START — any agent of the thread acts in any of its tabs, as the person can,
+      // and closes one when asked. Scient's own cleanup closes only its own tabs.
+      request.operation === "close" &&
       !agentAskedToClose(request) &&
       // SCIENT-FORK:END
       !tab.control.agentMayAct(request.agentSessionId)
     )
       throw new BrowserControlInterrupted({
-        message:
-          "This tab belongs to another agent session. You can read it, but open your own tab to act.",
+        // SCIENT-FORK: only a close is refused now.
+        message: "This tab belongs to another agent session.",
         reason: "agentMismatch",
       });
     // SCIENT-FORK:START — Scient Browser: a keyed request acts only in a tab of its bound store.
@@ -3734,7 +3804,7 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK: Wait only for the interrupted tool, never inside the tab queue.
         if (current && asRecord(input)?.waitForQuiet === true)
           await current.human.waitForQuiet(
-            () => intervention(current, request.agentSessionId) === "waiting",
+            () => intervention(current) === "waiting",
             deadlineMs - 1000,
           );
         return statusWithTitle(current, request.agentSessionId);
@@ -3848,13 +3918,12 @@ const make = Effect.gen(function* () {
           existing !== undefined &&
           onlyReads(request) &&
           tab.temporaryViewer !== null &&
-          tab.control.controller === tab.temporaryViewer.id &&
-          tab.control.agentMayAct(agentSessionId);
+          tab.control.controller === tab.temporaryViewer.id;
         const agentOffPrivateHistory = <A>(run: () => Promise<A>, deadline: number) =>
           offPrivateHistory(tab, request, () =>
             joinsPerson
               ? tab.control.observe(run)
-              : tab.control.agent(agentSessionId, run, deadline),
+              : tab.control.agent(actingAgent(tab, agentSessionId), run, deadline),
           );
         return agentOffPrivateHistory(
           // SCIENT-FORK:END
@@ -3940,10 +4009,10 @@ const make = Effect.gen(function* () {
               "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
             reason: "tabRequired",
           });
+        // SCIENT-FORK: any agent of the thread may stop a recording in any of its tabs.
         const recordings = [...tabs.values()].filter(
           (candidate) =>
             candidate.threadId === request.threadId &&
-            candidate.control.agentMayAct(request.agentSessionId ?? "") &&
             (candidate.recording || candidate.recordingStart),
         );
         const targetTabId =
@@ -3962,7 +4031,9 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK:START — Scient Accounts: nothing from a tab where a code Scient typed may show.
         bindingForRequest(tab, request);
         return offPrivateHistory(tab, request, () =>
-          tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab)),
+          tab.control.agent(actingAgent(tab, request.agentSessionId ?? ""), () =>
+            stopRecording(tab),
+          ),
         );
         // SCIENT-FORK:END
       }
@@ -4017,7 +4088,7 @@ const make = Effect.gen(function* () {
       });
     const assertCurrent = writeGuard(tab, request);
     const resume = request.operation === "snapshot" && asRecord(input)?.resumeAfterGesture === true;
-    if (resume && !tab.control.agentCanActNow(request.agentSessionId!))
+    if (resume && !tab.control.agentCanActNow(actingAgent(tab, request.agentSessionId!)))
       throw new BrowserControlInterrupted();
     // SCIENT-FORK:END
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
@@ -4074,7 +4145,8 @@ const make = Effect.gen(function* () {
       });
       // SCIENT-FORK:END
     }
-    const agentSessionId = request.agentSessionId!;
+    // SCIENT-FORK: any agent of the thread acts in the tab.
+    const agentSessionId = actingAgent(tab, request.agentSessionId!);
 
     // SCIENT-FORK: Let the trusted sign-in engine observe a challenge during handoff.
     if (
@@ -4495,6 +4567,10 @@ const make = Effect.gen(function* () {
       }
       const key = tabKey(event.threadId, event.tabId);
       const tab = tabs.get(key);
+      // SCIENT-FORK:START — Scient Browser: a pop-up's window closes with its session.
+      if (event.type === "closed" && popupWindows.delete(key))
+        runFork(desktopChannel.closeWindow({ threadId: event.threadId, tabId: event.tabId }));
+      // SCIENT-FORK:END
       if (event.type === "closed" && !tab && pendingTabs.has(key)) closedPendingTabs.add(key);
       if (!tab) return;
       if (event.type === "closed") {
@@ -5420,11 +5496,21 @@ const make = Effect.gen(function* () {
     Stream.runForEach((key) =>
       Effect.sync(() => {
         const tab = tabs.get(tabKey(key.threadId, key.tabId));
-        if (tab?.desktop) dropTab(tab, false);
+        // SCIENT-FORK: a pop-up whose window closed is gone, so its tab closes too.
+        if (tab?.desktop) dropTab(tab, popupWindows.delete(tabKey(key.threadId, key.tabId)));
       }),
     ),
     Effect.forkScoped,
   );
+  // SCIENT-FORK:START — Scient Browser: a desktop page's pop-up window becomes a tab agents can drive.
+  yield* desktopChannel.popups.pipe(
+    Stream.mapEffect((popup) => Effect.promise(() => adoptDesktopPopup(popup)), {
+      concurrency: "unbounded",
+    }),
+    Stream.runDrain,
+    Effect.forkScoped,
+  );
+  // SCIENT-FORK:END
   // The desktop keeps the tabs an agent uses focused until its turn ends, not just per command.
   yield* Stream.fromSubscription(agentTurns).pipe(
     Stream.runForEach((change) => desktopChannel.turn(change.threadId, change.active)),
