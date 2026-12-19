@@ -12,6 +12,8 @@ import {
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
+  type VoiceCancelTranscriptionRequest,
+  type VoiceTranscribeRequest,
   voiceLanguageRequestFields,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -23,7 +25,17 @@ import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { useEnvironmentProviders } from "../../state/environments.ts";
 import { useAtomCommand } from "../../state/use-atom-command.ts";
 import { scientAgentChatGptSignedIn } from "../liveVoice/liveVoiceAvailability.ts";
-import type { VoiceJobTranscriber } from "./voiceProcessing.ts";
+import { LastingDictationError } from "./dictationPieces";
+
+/** Sends one recording to a dictation engine. */
+export interface VoiceJobTranscriber {
+  readonly transcribe: (
+    request: VoiceTranscribeRequest,
+    signal?: AbortSignal,
+  ) => Promise<{ readonly text: string }>;
+  readonly waitingForWorker?: (signal: AbortSignal) => Promise<boolean>;
+  readonly cancelTranscriptionRequest?: (request: VoiceCancelTranscriptionRequest) => Promise<void>;
+}
 
 export const SIGN_IN_TO_DICTATE_MESSAGE = new ChatGptDictationError({ reason: "signed-out" })
   .message;
@@ -36,6 +48,12 @@ export const dictationCommand = createEnvironmentRpcCommand(connectionAtomRuntim
   label: "environment-data:voice:dictate",
   tag: WS_METHODS.voiceDictate,
   concurrency: { mode: "parallel" },
+});
+
+/** The environment's Accounts engines, with whether each can still dictate. */
+export const cloudDictationChoicesCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:voice:cloud-choices",
+  tag: WS_METHODS.voiceCloudChoices,
 });
 
 function signedInToChatGpt(provider: ServerProvider): boolean {
@@ -68,12 +86,41 @@ export function chatGptDictationUnavailableMessage(
     : SIGN_IN_TO_DICTATE_MESSAGE;
 }
 
-async function failureMessage(cause: Cause.Cause<unknown>): Promise<string> {
+/** Refusals that sending the same audio again cannot change: sign-in, key, quota, language, audio. */
+const LASTING_REFUSALS = new Set<string>([
+  "signed-out",
+  "update-required",
+  "invalid-audio",
+  "model-not-found",
+  "unsupported-language",
+  "consent-required",
+  "key-rejected",
+  "rate-limited",
+]);
+
+function lastingRefusal(error: Error): boolean {
+  const { _tag: tag, reason } = error as { readonly _tag?: unknown; readonly reason?: unknown };
+  if (tag === "EnvironmentAuthorizationError") return true;
+  return (
+    (tag === "DictationError" || tag === "ChatGptDictationError") &&
+    typeof reason === "string" &&
+    LASTING_REFUSALS.has(reason)
+  );
+}
+
+async function failure(cause: Cause.Cause<unknown>): Promise<Error> {
   for (const reason of cause.reasons) {
-    if (reason._tag === "Fail" && reason.error instanceof Error && reason.error.message)
-      return reason.error.message;
+    if (reason._tag === "Fail" && reason.error instanceof Error && reason.error.message) {
+      if (!lastingRefusal(reason.error)) return new Error(reason.error.message);
+      // The refusal's reason is kept, so a sign-in the engine reports reads like one seen before.
+      const refusal = (reason.error as { readonly reason?: unknown }).reason;
+      return new LastingDictationError({
+        message: reason.error.message,
+        ...(typeof refusal === "string" ? { reason: refusal } : {}),
+      });
+    }
   }
-  return (await getMessages())(msg("Dictation isn't responding. Try again."));
+  return new Error((await getMessages())(msg("Dictation isn't responding. Try again.")));
 }
 
 export function makeDictationTranscriber<E>(
@@ -107,7 +154,7 @@ export function makeDictationTranscriber<E>(
         },
       };
       const result = signal ? await run(target, { signal }) : await run(target);
-      if (result._tag === "Failure") throw new Error(await failureMessage(result.cause));
+      if (result._tag === "Failure") throw await failure(result.cause);
       return { text: result.value.text };
     },
   };
@@ -155,6 +202,80 @@ export function resolveChatGptConnection(
       toSignIn !== undefined && !signedInToChatGpt(toSignIn) && !agentTooOldToDictate(toSignIn)
         ? toSignIn
         : undefined,
+  };
+}
+
+/** Whether this provider's ChatGPT sign-in is still being checked. */
+function chatGptSignInUnknown(provider: ServerProvider): boolean {
+  if (provider.probePending === true) return true;
+  return provider.driver === "codex"
+    ? provider.auth.status === "unknown"
+    : provider.installed && scientAgentChatGptSignedIn(provider) === undefined;
+}
+
+/**
+ * Why no connection is ready yet: a sign-in still being checked (providers not listed yet count),
+ * or a connection pinned in Transcription settings that is gone.
+ */
+export function chatGptDictationWait(
+  providers: readonly ServerProvider[] | undefined,
+  pinned: ProviderInstanceId | null,
+  connection: ReturnType<typeof resolveChatGptConnection>,
+): "pending" | "pin-missing" | null {
+  if (connection.ready) return null;
+  if (providers === undefined) return "pending";
+  if (pinned && !connection.selected) return "pin-missing";
+  const unknown = connection.selected
+    ? chatGptSignInUnknown(connection.selected)
+    : connection.choices.some(chatGptSignInUnknown);
+  return unknown ? "pending" : null;
+}
+
+/** The ChatGPT connections a dictation may use, frozen when the mic is pressed. */
+export type ChatGptDictationTarget = {
+  /**
+   * The pinned connection, the one ready then, or every one automatic could pick then. Null while
+   * the providers were not listed yet: the first listing seen then decides them.
+   */
+  readonly eligible: readonly ProviderInstanceId[] | null;
+  /** The chat's provider, which automatic prefers among them. */
+  readonly active: ProviderInstanceId | null;
+};
+
+/** The connections automatic could pick from now: every enabled Scient Agent and Codex. */
+export function chatGptDictationChoices(
+  providers: readonly ServerProvider[],
+): readonly ProviderInstanceId[] {
+  return resolveChatGptConnection(providers).choices.map((provider) => provider.instanceId);
+}
+
+/**
+ * Whether one of the connections a dictation may use can send now. It never looks past them: a
+ * connection added or pinned later is not one of them.
+ */
+export function chatGptDictationReadiness(
+  providers: readonly ServerProvider[] | undefined,
+  target: ChatGptDictationTarget,
+):
+  | { readonly kind: "ready"; readonly instanceId: ProviderInstanceId }
+  | { readonly kind: "pending" }
+  | {
+      readonly kind: "signed-out";
+      readonly message: string;
+      readonly reason: "signed-out" | "update-required";
+    } {
+  const eligible = target.eligible;
+  if (providers === undefined || eligible === null) return { kind: "pending" };
+  const usable = providers.filter((provider) => eligible.includes(provider.instanceId));
+  const connection = resolveChatGptConnection(usable, null, target.active ?? undefined);
+  if (connection.ready && connection.selected)
+    return { kind: "ready", instanceId: connection.selected.instanceId };
+  if (connection.choices.some(chatGptSignInUnknown)) return { kind: "pending" };
+  const message = chatGptDictationUnavailableMessage(usable);
+  return {
+    kind: "signed-out",
+    message,
+    reason: message === UPDATE_TO_DICTATE_MESSAGE ? "update-required" : "signed-out",
   };
 }
 

@@ -121,17 +121,26 @@ export function useRecordScientAnalytics() {
   };
 }
 
-/** Bind a committed dictation to its original connection and consent context. */
-export function useBeginVoiceAnalytics(explicitEnvironmentId?: EnvironmentId) {
-  const primary = usePrimaryEnvironmentId();
-  const environmentId = explicitEnvironmentId ?? primary;
-  const prepared = usePreparedConnection(environmentId);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- primes the imperative analytics consent cache when the bound connection changes
-  useEffect(() => {
-    if (Option.isSome(prepared)) gate.prime(prepared.value);
-  }, [prepared]);
-  return () => {
-    const connection = environmentId === null ? null : readPreparedConnection(environmentId);
+/** Binds one transcription's events to the connection and consent context it began on. */
+export function beginVoiceAnalytics(
+  environmentId: EnvironmentId,
+): (event: ScientAnalyticsUiEvent) => void {
+  try {
+    const connection = readPreparedConnection(environmentId);
     return connection === null ? () => {} : gate.beginVoiceOperation(connection);
-  };
+  } catch {
+    return () => {};
+  }
+}
+
+/** A recording event, which no transcription covers; the gate checks consent for it. */
+export function recordVoiceRecordingAnalytics(
+  environmentId: EnvironmentId,
+  event: ScientAnalyticsUiEvent,
+): void {
+  try {
+    recordScientAnalytics(readPreparedConnection(environmentId), event);
+  } catch {
+    // Analytics never interrupts the work it measures.
+  }
 }

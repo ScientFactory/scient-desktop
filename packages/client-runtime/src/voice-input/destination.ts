@@ -1,5 +1,8 @@
 import { VoiceTranscriptionDestination } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+// SCIENT-FORK:START — ChatGPT and Accounts cloud engines are destinations in the same grant.
+import { ScientDictationDestination } from "./scientDictationDestination.ts";
+// SCIENT-FORK:END
 
 /** Where this device's microphone audio may go: the consent grant every web client stores. */
 export const VOICE_AUDIO_GRANT_STORAGE_KEY = "t3code:voice-audio-grant:v1";
@@ -12,6 +15,9 @@ export const voiceAudioGrantSavedKey = (id: string) =>
 export const AudioDestination = Schema.Union([
   VoiceTranscriptionDestination,
   Schema.Struct({ kind: Schema.Literal("device") }),
+  // SCIENT-FORK:START
+  ScientDictationDestination,
+  // SCIENT-FORK:END
 ]);
 export type AudioDestination = typeof AudioDestination.Type;
 

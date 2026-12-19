@@ -1,15 +1,24 @@
 import {
+  ChatGptDictationError,
+  DictationError,
+  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderConnectionAccount,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  chatGptDictationReadiness,
   chatGptDictationUnavailableMessage,
+  chatGptDictationWait,
+  makeDictationTranscriber,
   resolveChatGptConnection,
 } from "./chatGptDictation.ts";
+import { LastingDictationError, needsChatGptSignIn } from "./dictationPieces.ts";
 
 const scientAgent = (
   id: string,
@@ -55,6 +64,96 @@ const automaticInstance = (providers: readonly ServerProvider[]) => {
   const { ready, selected } = resolveChatGptConnection(providers);
   return ready ? (selected?.instanceId ?? null) : null;
 };
+
+describe("a ChatGPT sign-in that is not ready", () => {
+  const wait = (providers: readonly ServerProvider[] | undefined, pinned: string | null = null) => {
+    const pin = pinned === null ? null : ProviderInstanceId.make(pinned);
+    return chatGptDictationWait(providers, pin, resolveChatGptConnection(providers ?? [], pin));
+  };
+  const checking = (provider: ServerProvider): ServerProvider => ({
+    ...provider,
+    probePending: true,
+  });
+
+  it("is still being checked until its providers and their sign-ins are known", () => {
+    expect(wait(undefined)).toBe("pending");
+    expect(wait([checking(codex("codex", undefined))])).toBe("pending");
+    expect(wait([{ ...codex("codex", undefined), auth: { status: "unknown" } }])).toBe("pending");
+    const { connection: _accounts, ...unlisted } = scientAgent("agent", []);
+    expect(wait([unlisted])).toBe("pending");
+  });
+
+  it("is signed out once every sign-in is known, and ready needs no wait", () => {
+    expect(wait([])).toBeNull();
+    expect(wait([codex("codex", undefined), scientAgent("agent", [])])).toBeNull();
+    expect(wait([codex("codex", "chatgpt")])).toBeNull();
+  });
+
+  it("names a pinned connection that is gone, apart from one that is signed out", () => {
+    expect(wait([codex("codex", "chatgpt")], "removed")).toBe("pin-missing");
+    expect(wait([codex("codex", undefined)], "codex")).toBeNull();
+    expect(wait([checking(codex("codex", undefined))], "codex")).toBe("pending");
+  });
+});
+
+describe("the ChatGPT connections a dictation was started for", () => {
+  const readiness = (
+    providers: readonly ServerProvider[] | undefined,
+    eligible: readonly string[] | null,
+  ) =>
+    chatGptDictationReadiness(providers, {
+      eligible: eligible === null ? null : eligible.map((id) => ProviderInstanceId.make(id)),
+      active: null,
+    });
+  const unknown = (id: string): ServerProvider => ({
+    ...codex(id, undefined),
+    auth: { status: "unknown" },
+  });
+  const signedOut = { kind: "signed-out", reason: "signed-out" };
+
+  it("sends only to the pinned connection, once its own sign-in is ready", () => {
+    expect(readiness(undefined, ["a"])).toEqual({ kind: "pending" });
+    expect(readiness([unknown("a"), codex("b", "chatgpt")], ["a"])).toEqual({ kind: "pending" });
+    expect(readiness([codex("a", "chatgpt"), codex("b", "chatgpt")], ["a"])).toEqual({
+      kind: "ready",
+      instanceId: "a",
+    });
+    expect(readiness([codex("a", undefined), codex("b", "chatgpt")], ["a"])).toEqual({
+      ...signedOut,
+      message: chatGptDictationUnavailableMessage([]),
+    });
+    expect(readiness([codex("b", "chatgpt")], ["a"])).toMatchObject(signedOut);
+  });
+
+  it("picks among the connections automatic could choose at the press, never one added later", () => {
+    expect(readiness([unknown("a"), unknown("b")], ["a", "b"])).toEqual({ kind: "pending" });
+    expect(readiness([unknown("a"), codex("b", "chatgpt")], ["a", "b"])).toEqual({
+      kind: "ready",
+      instanceId: "b",
+    });
+    // A and B were replaced by C, which is signed in.
+    expect(readiness([codex("c", "chatgpt")], ["a", "b"])).toMatchObject(signedOut);
+    expect(readiness([unknown("a"), codex("c", "chatgpt")], ["a", "b"])).toEqual({
+      kind: "pending",
+    });
+    expect(readiness([codex("a", undefined), codex("b", undefined)], ["a", "b"])).toMatchObject(
+      signedOut,
+    );
+    // Not listed yet at the press: nothing can be chosen until they are.
+    expect(readiness([codex("c", "chatgpt")], null)).toEqual({ kind: "pending" });
+  });
+
+  it("asks for an update when the only connection signed in is too old to dictate", () => {
+    const old: ServerProvider = {
+      ...scientAgent("agent", [{ id: "openai-codex", connected: true }]),
+      version: "0.1.8",
+    };
+    expect(readiness([old], ["agent"])).toMatchObject({
+      kind: "signed-out",
+      reason: "update-required",
+    });
+  });
+});
 
 describe("automatic ChatGPT dictation", () => {
   it("picks the enabled Scient Agent signed in to ChatGPT", () => {
@@ -147,5 +246,44 @@ describe("ChatGPT dictation repair", () => {
       version: "0.0.1",
     };
     expect(resolveChatGptConnection([outdated]).signInNeeded).toBeUndefined();
+  });
+});
+
+describe("dictation refusals", () => {
+  const refusing = (error: Error) =>
+    makeDictationTranscriber(
+      async () => AsyncResult.failure(Cause.fail(error)),
+      EnvironmentId.make("environment-local"),
+      { kind: "chatgpt", instanceId: ProviderInstanceId.make("codex") },
+    ).transcribe({ audioBase64: "", mimeType: "audio/wav", sampleRateHz: 16_000, durationMs: 0 });
+
+  it.each([
+    new DictationError({ reason: "rate-limited" }),
+    new DictationError({ reason: "key-rejected" }),
+    new ChatGptDictationError({ reason: "signed-out" }),
+  ])("marks $reason as lasting, so the audio is not sent again on its own", async (error) => {
+    await expect(refusing(error)).rejects.toBeInstanceOf(LastingDictationError);
+    await expect(refusing(error)).rejects.toThrow(error.message);
+  });
+
+  it("keeps a sign-in refusal's reason, so it reads like a sign-out seen before sending", async () => {
+    const signedOut = await refusing(new ChatGptDictationError({ reason: "signed-out" })).catch(
+      (caught: unknown) => caught,
+    );
+    expect(needsChatGptSignIn(signedOut)).toBe(true);
+    const keyRejected = await refusing(new DictationError({ reason: "key-rejected" })).catch(
+      (caught: unknown) => caught,
+    );
+    expect(needsChatGptSignIn(keyRejected)).toBe(false);
+  });
+
+  it.each([
+    new DictationError({ reason: "cloud-unavailable" }),
+    new ChatGptDictationError({ reason: "unavailable" }),
+  ])("lets $reason be tried again", async (error) => {
+    const failure = await refusing(error).catch((caught: unknown) => caught);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(LastingDictationError);
+    expect((failure as Error).message).toBe(error.message);
   });
 });

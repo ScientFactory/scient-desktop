@@ -704,6 +704,10 @@ function voiceProperties(input: Readonly<Record<string, unknown>>) {
         "cancelled",
       ]),
     })),
+    // A Retry of a failed dictation, or the heard text kept from one: never a whole transcription.
+    ...whenPresent(input, "recovery", (value) => ({
+      recovery: closedCategory(value, ["retry", "partial"]),
+    })),
   };
 }
 const OWNER_SOURCES = new Set(["connect", "openai", "claude", "device"]);

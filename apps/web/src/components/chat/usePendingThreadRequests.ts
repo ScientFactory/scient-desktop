@@ -50,6 +50,9 @@ import {
 import {
   changeQuestionAttachmentPreparation,
   hasActiveVoiceInputForQuestionRequest,
+  // SCIENT-FORK:START
+  markPendingUserInputSubmitted,
+  // SCIENT-FORK:END
   moveDraftAttachments,
   questionAttachmentDraftId,
   setQuestionAttachmentsAside,
@@ -498,6 +501,9 @@ export function usePendingThreadRequests(input: {
         return;
       }
       if (questionDrafts.some(({ target }) => notifyIfDraftWorkPending(target, m))) return;
+      // SCIENT-FORK:START — what a failed dictation keeps from now on goes to the thread's draft.
+      markPendingUserInputSubmitted(environmentId, activeThreadId, requestId, true);
+      // SCIENT-FORK:END
       const result = await respondToThreadUserInput({
         environmentId,
         input: {
@@ -515,6 +521,10 @@ export function usePendingThreadRequests(input: {
         setRequestResponseError(requestId, m(msg("Your response could not be sent. Try again.")));
         // SCIENT-FORK:END
       }
+      // SCIENT-FORK:START
+      if (result._tag === "Failure")
+        markPendingUserInputSubmitted(environmentId, activeThreadId, requestId, false);
+      // SCIENT-FORK:END
       return result;
     };
     return prepareAndRespond().finally(() => {

@@ -457,7 +457,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     !isEditingQueuedMessage &&
     !isSendHeld
   ) {
-    return renderStopGenerationButton();
+    return (
+      <>
+        {children}
+        {renderStopGenerationButton()}
+      </>
+    );
   }
 
   const showResume = canResume && !hasSendableContent && !isEditingQueuedMessage;

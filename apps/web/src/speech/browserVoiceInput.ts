@@ -29,10 +29,11 @@ import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
 import { messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
-
+// SCIENT-FORK:START — the project's Words are read when recording starts, then spell the text.
 type RecordingOptions = SpeechTranscriptionOptions & {
   readonly applySpelling?: (text: string) => string;
 };
+// SCIENT-FORK:END
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
@@ -42,9 +43,11 @@ export function createBrowserVoiceInputPlatform(input: {
   /** The exact OpenRouter model the grant names; required with that provider. */
   readonly cloudModel?: CloudSpeechModelId | undefined;
   readonly hasAudioConsent: () => boolean;
+  // SCIENT-FORK:START
   readonly getTranscriptionOptions: (
     signal: AbortSignal,
   ) => RecordingOptions | Promise<RecordingOptions>;
+  // SCIENT-FORK:END
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
   readonly getStreamingEnabled: () => boolean;
   /** False when the recording's editor shows no live transcript. */
@@ -56,9 +59,11 @@ export function createBrowserVoiceInputPlatform(input: {
 }) {
   return createBrowserPcmCapture(input, async (options, canStream, recording) => {
     const onStatus = input.getStatusListener?.();
+    // SCIENT-FORK:START
     const { applySpelling = (text: string) => text, ...recordingOptions } =
       await input.getTranscriptionOptions(options.signal);
     throwIfVoiceTranscriptionAborted(options.signal);
+    // SCIENT-FORK:END
     const streamingEnabled = input.getStreamingEnabled();
     const transcribeRecording = async (
       uri: string,
@@ -90,7 +95,9 @@ export function createBrowserVoiceInputPlatform(input: {
           { signal: transcriptionSignal },
         );
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
+        // SCIENT-FORK:START
         return applySpelling(result.text);
+        // SCIENT-FORK:END
       } catch (cause) {
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
         if (isVoiceTranscriptionError(cause)) throw cause;
@@ -155,6 +162,7 @@ export function createBrowserVoiceInputPlatform(input: {
     if (!canStream()) return batch;
     const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
     if (!canStream()) return batch;
+    // SCIENT-FORK:START — the streamed transcript is spelled with the Words too.
     const streaming = openSpeechStream({
       url,
       canSend: input.hasAudioConsent,
@@ -165,13 +173,16 @@ export function createBrowserVoiceInputPlatform(input: {
       onText: input.onText,
       onError: (error) => input.onError(messageFromError(error)),
     });
+    // SCIENT-FORK:END
     return {
       locale: nativeStreaming ? language : batchLocale,
       transcribe: transcribeRecording,
+      // SCIENT-FORK:START
       streaming: {
         ...streaming,
         finish: () => streaming.finish().then(applySpelling),
       },
+      // SCIENT-FORK:END
     };
   });
 }
@@ -191,17 +202,21 @@ async function waitForAppleSpeech<T>(request: Promise<T>, signal: AbortSignal): 
 /** Records like the environment path, then transcribes in the desktop main process; audio stays on this Mac. */
 export function createAppleSpeechVoiceInputPlatform(input: {
   readonly hasAudioConsent: () => boolean;
+  // SCIENT-FORK:START
   readonly getTranscriptionOptions: (
     signal: AbortSignal,
   ) => RecordingOptions | Promise<RecordingOptions>;
+  // SCIENT-FORK:END
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
   readonly onError: (failure: VoiceInputFailure) => void;
 }) {
   return createBrowserPcmCapture(input, async ({ signal }) => {
     const appleSpeech = window.desktopBridge?.appleSpeech;
+    // SCIENT-FORK:START — the Words are hints for Apple Speech, then spell its text.
     const { speechLanguage, speechHints, applySpelling } =
       await input.getTranscriptionOptions(signal);
+    // SCIENT-FORK:END
     // The packaged app pins `navigator.language` to en-US, so "auto" asks the OS.
     const system = window.desktopBridge?.getPreferredSystemLanguages?.() ?? [];
     if (!appleSpeech) throw new Error("Apple Speech is not available.");
@@ -237,6 +252,7 @@ export function createAppleSpeechVoiceInputPlatform(input: {
             code: "cancelled",
             ...translatableMessage(msg("Voice transcription was cancelled.")),
           });
+        // SCIENT-FORK:START
         const result = await waitForAppleSpeech(
           appleSpeech.transcribe({
             locale,
@@ -245,9 +261,12 @@ export function createAppleSpeechVoiceInputPlatform(input: {
           }),
           transcriptionSignal,
         );
+        // SCIENT-FORK:END
         throwIfVoiceTranscriptionAborted(transcriptionSignal);
         if (!result.ok) throw new Error("Apple Speech could not transcribe.");
+        // SCIENT-FORK:START
         return applySpelling?.(result.value) ?? result.value;
+        // SCIENT-FORK:END
       },
     };
   });

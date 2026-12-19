@@ -71,3 +71,8 @@ export {
   removeSpeechSynthesisModel,
   startSpeechSynthesis,
 } from "./environment.ts";
+// SCIENT-FORK:START — a failed dictation's heard text lands in its draft the way a transcript does;
+// ChatGPT and Accounts engines are destinations in T3's audio grant.
+export { resolveTranscriptCommit } from "./controller.ts";
+export type { ScientDictationDestination } from "./scientDictationDestination.ts";
+// SCIENT-FORK:END
