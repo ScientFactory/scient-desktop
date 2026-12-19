@@ -1,22 +1,11 @@
-// SCIENT-OWNED: Scient's dictation destinations beside T3's environment, cloud and device ones.
-// They live in T3's audio grant, so one choice drives every dictated field and the grant still
-// binds each recording to the act of consent that chose it.
-import { EnvironmentId, type ProviderInstanceId } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+// SCIENT-OWNED: what Scient's dictation destinations need in the web client. The destinations
+// themselves (ChatGPT and Accounts engines) live in T3's audio grant, in client-runtime.
+import type { ScientDictationDestination } from "@t3tools/client-runtime/voice-input";
+import type { ProviderInstanceId } from "@t3tools/contracts";
 
 import type { ChatGptDictationTarget } from "./chatGptDictation";
 
-export const ScientDictationDestination = Schema.Union([
-  // ChatGPT through a provider's ChatGPT sign-in on this environment (Scient Agent or Codex).
-  Schema.Struct({ kind: Schema.Literal("chatgpt"), environmentId: EnvironmentId }),
-  // A cloud speech engine whose key is in Accounts on this environment.
-  Schema.Struct({
-    kind: Schema.Literal("engine"),
-    environmentId: EnvironmentId,
-    engineId: Schema.String,
-  }),
-]);
-export type ScientDictationDestination = typeof ScientDictationDestination.Type;
+export type { ScientDictationDestination };
 
 export function isScientDictationDestination(destination: {
   readonly kind: string;

@@ -18,7 +18,7 @@ import {
   isProviderDriverKind,
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
-import { normalizeSelectionOptions } from "@t3tools/shared/model";
+import { normalizeSelectionOptions, resolveHiddenModels } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 // SCIENT-FORK:START — Scient provider names and order
@@ -480,7 +480,17 @@ function computeModelOptions(
         }
       : undefined;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
-    const hiddenModels = new Set(preferences?.hiddenModels ?? []);
+    // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on or starred.
+    const hiddenModels = new Set(
+      resolveHiddenModels(
+        provider.driver,
+        provider.models,
+        preferences,
+        (config?.settings?.favorites ?? []).flatMap((favorite) =>
+          favorite.provider === provider.instanceId ? [favorite.model] : [],
+        ),
+      ),
+    );
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const models = provider.models.filter(
       (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
@@ -537,6 +547,7 @@ function computeModelOptions(
       });
     } else if (
       // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
+      // SCIENT-FORK: a saved choice hidden only by Scient's curated default keeps its row.
       model?.isCustom ||
       !config?.settings?.providerModelPreferences?.[
         fallbackModelSelection.instanceId

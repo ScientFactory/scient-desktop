@@ -18,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import type { FeaturedModels } from "@t3tools/shared/model"; // SCIENT-FORK
 import { ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
@@ -73,6 +74,12 @@ const ManifestProviderCatalog = Schema.Struct({
   models: Schema.Array(ManifestProviderModel),
 });
 
+// SCIENT-FORK
+const FeaturedModelLists = Schema.Record(
+  TrimmedNonEmptyString,
+  Schema.Array(Schema.Union([TrimmedNonEmptyString, Schema.Array(TrimmedNonEmptyString)])),
+);
+
 const ModelManifestEnvelopeSchema = Schema.Struct({
   version: Schema.Literal(1),
   /** Older disk caches must not override bundled manifests; absent dates rank below any dated bundle. */
@@ -80,6 +87,11 @@ const ModelManifestEnvelopeSchema = Schema.Struct({
   compatibility: Schema.optional(Schema.Array(ProviderCompatibilityPolicy)),
   currentModels: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   providers: Schema.optional(Schema.Record(Schema.String, ManifestProviderCatalog)),
+  // SCIENT-FORK:START — the models each Scient Agent account, and each standalone driver, shows
+  // by default. A nested list names alternatives: the first one offered is shown.
+  agentFeaturedModels: Schema.optional(FeaturedModelLists),
+  driverFeaturedModels: Schema.optional(FeaturedModelLists),
+  // SCIENT-FORK:END
 });
 
 const hasValidProviderCatalogReferences = (
@@ -128,6 +140,14 @@ export const providerCompatibility = (
     driver,
     version,
   });
+
+// SCIENT-FORK:START
+/** A fetched or cached manifest from before featured lists keeps the bundled ones. */
+export const featuredModels = (manifest: ModelManifestData): FeaturedModels => ({
+  accounts: manifest.agentFeaturedModels ?? BUNDLED_MODEL_MANIFEST.agentFeaturedModels ?? {},
+  drivers: manifest.driverFeaturedModels ?? BUNDLED_MODEL_MANIFEST.driverFeaturedModels ?? {},
+});
+// SCIENT-FORK:END
 
 function manifestUpdatedAtMs(manifest: ModelManifestData): number {
   if (manifest.updatedAt === undefined) return 0;

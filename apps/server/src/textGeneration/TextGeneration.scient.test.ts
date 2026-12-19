@@ -15,6 +15,9 @@ import { createModelSelection } from "@t3tools/shared/model";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -41,7 +44,7 @@ const makeStubInstance = (
   instanceId: ProviderInstanceId,
   textGeneration: TextGeneration.TextGeneration["Service"],
   options?: {
-    driver: "scient";
+    driver: "scient" | "omp" | "pi";
     snapshot: Effect.Effect<ServerProvider>;
     enabled?: boolean;
   },
@@ -86,10 +89,24 @@ const noTextGenerators = Layer.mock(TextGenerators.TextGenerators)({
   runner: () => Effect.undefined,
 });
 
-const makeGeneration = (instances: ReadonlyArray<ProviderInstance>) =>
+const makeGeneration = (
+  instances: ReadonlyArray<ProviderInstance>,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+  // The catalogs the registry published to clients, when the test has a registry.
+  published?: ReadonlyArray<ServerProvider>,
+) =>
   TextGeneration.make.pipe(
     Effect.provide(
-      Layer.mergeAll(ServerSettings.layerTest(), noTextGenerators, ProviderInstallationGate.layer),
+      Layer.mergeAll(
+        ServerSettings.layerTest(settings),
+        noTextGenerators,
+        ProviderInstallationGate.layer,
+        published === undefined
+          ? Layer.empty
+          : Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(published),
+            }),
+      ),
     ),
     Effect.provideService(
       ProviderInstanceRegistry.ProviderInstanceRegistry,
@@ -104,7 +121,7 @@ const makeGeneration = (instances: ReadonlyArray<ProviderInstance>) =>
 
 const nativeSnapshot = (
   instanceId: ProviderInstanceId,
-  driver: "scient",
+  driver: "scient" | "omp" | "pi",
   overrides: Partial<ServerProvider> = {},
 ): ServerProvider => ({
   instanceId,
@@ -246,7 +263,8 @@ describe("TextGeneration.make", () => {
             }),
         },
         {
-          caseTitle: `uses ${driver}'s own catalog order when no native default or price is known`,
+          // Prices don't rank; the picker's order does: agent accounts, then the catalog's order.
+          caseTitle: `uses ${driver}'s picker order when no native default or price is known`,
           run: () =>
             Effect.gen(function* () {
               const instanceId = ProviderInstanceId.make(driver);
@@ -280,7 +298,7 @@ describe("TextGeneration.make", () => {
                 message: "Automatic",
                 modelSelection: createModelSelection(instanceId, `${driver}-default`),
               });
-              expect(received).toEqual(createModelSelection(instanceId, "local/keyless"));
+              expect(received).toEqual(createModelSelection(instanceId, "openai/unknown-price"));
             }),
         },
         ...(
@@ -335,6 +353,299 @@ describe("TextGeneration.make", () => {
       ];
     }),
   )("$caseTitle", ({ run }) => run());
+  // The web resolver picks the same models for the same cases (modelSelection.scient.test.ts).
+  const astra62 = "openai-codex/gpt-6.2-astra";
+  const astra63 = "openai-codex/gpt-6.3-astra";
+  const luna = "openai-codex/gpt-6-luna";
+  it.effect.each([
+    {
+      caseTitle: "the curated list and the picker's account order",
+      driver: "scient",
+      slugs: [astra62, "xai-oauth/grok-4.7", astra63],
+      expected: astra63,
+    },
+    {
+      caseTitle: "the person's own hides",
+      driver: "scient",
+      slugs: [astra62, astra63, luna],
+      record: { hiddenModels: [astra63], modelOrder: [], shownModels: [] },
+      expected: luna,
+    },
+    {
+      caseTitle: "a model the person turned back on",
+      driver: "scient",
+      slugs: [astra62, astra63, luna],
+      record: { hiddenModels: [astra63], modelOrder: [], shownModels: [astra62] },
+      expected: astra62,
+    },
+    {
+      caseTitle: "a starred model",
+      driver: "scient",
+      slugs: [astra62, astra63, luna],
+      record: { hiddenModels: [astra63], modelOrder: [], shownModels: [] },
+      favorites: [astra62],
+      expected: astra62,
+    },
+    {
+      caseTitle: "the published default over a saved order",
+      driver: "scient",
+      slugs: [astra63, luna],
+      record: { hiddenModels: [], modelOrder: [luna, astra63], shownModels: [] },
+      expected: astra63,
+    },
+    {
+      caseTitle: "Oh My Pi's catalog default over account order",
+      driver: "omp",
+      slugs: ["local/keyless", "openai/unknown-price"],
+      expected: "local/keyless",
+    },
+    {
+      caseTitle: "the saved order once the person hid the shown default",
+      driver: "omp",
+      slugs: [astra62, astra63, "openai/unknown-price", "local/keyless"],
+      record: {
+        hiddenModels: [astra63],
+        modelOrder: ["local/keyless", "openai/unknown-price"],
+        shownModels: [],
+      },
+      expected: "local/keyless",
+    },
+    {
+      // Settings shows Pi's synthetic row; dispatch keeps main's catalog order behind it.
+      caseTitle: "Pi's synthetic default row",
+      driver: "pi",
+      slugs: ["default", "local/keyless", "openai/unknown-price"],
+      expected: "local/keyless",
+    },
+    {
+      caseTitle: "a model discovery reports unavailable",
+      driver: "pi",
+      slugs: ["default", "local/keyless", "openai/unknown-price"],
+      unavailable: ["local/keyless"],
+      expected: "openai/unknown-price",
+    },
+  ] as const)("dispatches the automatic model Settings shows, under $caseTitle", (testCase) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make(testCase.driver);
+      const unavailable: ReadonlyArray<string> =
+        "unavailable" in testCase ? testCase.unavailable : [];
+      const snapshot = nativeSnapshot(instanceId, testCase.driver, {
+        models: testCase.slugs.map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+          ...(unavailable.includes(slug) ? { unavailableReason: "No longer listed." } : {}),
+        })),
+      });
+      let received: ModelSelection | undefined;
+      const instance = makeStubInstance(
+        instanceId,
+        makeStubTextGeneration({
+          generateBranchName: (input) =>
+            Effect.sync(() => {
+              received = input.modelSelection;
+              return { branch: "generated" };
+            }),
+        }),
+        { driver: testCase.driver, snapshot: Effect.succeed(snapshot) },
+      );
+      const settings = {
+        ...("record" in testCase
+          ? { providerModelPreferences: { [instanceId]: testCase.record } }
+          : {}),
+        ...("favorites" in testCase
+          ? {
+              favorites: testCase.favorites.map((model) => ({ provider: instanceId, model })),
+            }
+          : {}),
+      };
+      yield* (yield* makeGeneration([instance], settings)).generateBranchName({
+        cwd: process.cwd(),
+        message: "Feature",
+        modelSelection: createModelSelection(instanceId, `${testCase.driver}-default`),
+      });
+      expect(received?.model).toBe(testCase.expected);
+    }),
+  );
+  it.effect("dispatches the default the registry kept across a refresh", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("omp");
+      const model = (slug: string, isDefault?: boolean) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+        ...(isDefault ? { isDefault } : {}),
+      });
+      // Discovery now lists Luna too; the registry kept the default it had published.
+      const snapshot = nativeSnapshot(instanceId, "omp", {
+        models: [model(astra62), model(luna), model(astra63)],
+      });
+      const published = [
+        {
+          ...snapshot,
+          models: [model(astra62), model(luna), model(astra63, true)].map((entry) => ({
+            ...entry,
+            hiddenByDefault: entry.slug === astra62,
+          })),
+        },
+      ];
+      let received: ModelSelection | undefined;
+      const instance = makeStubInstance(
+        instanceId,
+        makeStubTextGeneration({
+          generateBranchName: (input) =>
+            Effect.sync(() => {
+              received = input.modelSelection;
+              return { branch: "generated" };
+            }),
+        }),
+        { driver: "omp", snapshot: Effect.succeed(snapshot) },
+      );
+      yield* (yield* makeGeneration([instance], {}, published)).generateBranchName({
+        cwd: process.cwd(),
+        message: "Feature",
+        modelSelection: createModelSelection(instanceId, "omp-default"),
+      });
+      expect(received?.model).toBe(astra63);
+    }),
+  );
+  // Discovery has refreshed; the registry still holds what it published for the earlier catalog.
+  it.effect.each([
+    {
+      caseTitle: "a default curation now hides",
+      before: [astra62, "local/keyless"],
+      after: ["local/keyless", astra62, astra63],
+      hidden: [astra62],
+      expected: "local/keyless",
+    },
+    {
+      caseTitle: "recovery from an empty discovery",
+      before: [],
+      after: ["local/keyless", "openai/unknown-price"],
+      hidden: [],
+      expected: "local/keyless",
+    },
+  ] as const)("dispatches what the pending refresh will publish, after $caseTitle", (testCase) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("omp");
+      const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+      const snapshot = nativeSnapshot(instanceId, "omp", { models: testCase.after.map(model) });
+      const earlier = publishProviderSnapshot(
+        nativeSnapshot(instanceId, "omp", { models: testCase.before.map(model) }),
+        ModelManifest.BUNDLED_MODEL_MANIFEST,
+      );
+      let received: ModelSelection | undefined;
+      const instance = makeStubInstance(
+        instanceId,
+        makeStubTextGeneration({
+          generateBranchName: (input) =>
+            Effect.sync(() => {
+              received = input.modelSelection;
+              return { branch: "generated" };
+            }),
+        }),
+        { driver: "omp", snapshot: Effect.succeed(snapshot) },
+      );
+      const settings = {
+        providerModelPreferences: {
+          [instanceId]: { hiddenModels: [...testCase.hidden], modelOrder: [], shownModels: [] },
+        },
+      };
+      yield* (yield* makeGeneration([instance], settings, [earlier])).generateBranchName({
+        cwd: process.cwd(),
+        message: "Feature",
+        modelSelection: createModelSelection(instanceId, "omp-default"),
+      });
+      expect(received?.model).toBe(testCase.expected);
+    }),
+  );
+  it.effect(
+    "chooses from live discovery while a refresh that dropped the default is unpublished",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("omp");
+        const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+        const snapshot = nativeSnapshot(instanceId, "omp", {
+          models: [model("local/keyless"), model("openai/unknown-price")],
+        });
+        // The registry still holds the catalog before the refresh.
+        const published = [
+          {
+            ...snapshot,
+            models: [{ ...model("local/old"), isDefault: true }, model("local/keyless")],
+          },
+        ];
+        let received: ModelSelection | undefined;
+        const instance = makeStubInstance(
+          instanceId,
+          makeStubTextGeneration({
+            generateBranchName: (input) =>
+              Effect.sync(() => {
+                received = input.modelSelection;
+                return { branch: "generated" };
+              }),
+          }),
+          { driver: "omp", snapshot: Effect.succeed(snapshot) },
+        );
+        const settings = {
+          providerModelPreferences: {
+            [instanceId]: { hiddenModels: ["local/old"], modelOrder: [], shownModels: [] },
+          },
+        };
+        yield* (yield* makeGeneration([instance], settings, published)).generateBranchName({
+          cwd: process.cwd(),
+          message: "Feature",
+          modelSelection: createModelSelection(instanceId, "omp-default"),
+        });
+        expect(received?.model).toBe("local/keyless");
+      }),
+  );
+  it.effect("trusts discovery's availability over the registry's last catalog", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("pi");
+      const model = (slug: string, unavailableReason?: string) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+        ...(unavailableReason ? { unavailableReason } : {}),
+      });
+      // Discovery dropped the local model; the registry hasn't published that refresh yet.
+      const snapshot = nativeSnapshot(instanceId, "pi", {
+        models: [model("default"), model("local/keyless", "No longer listed."), model("openai/x")],
+      });
+      const published = [
+        {
+          ...snapshot,
+          models: [
+            { ...model("default"), isDefault: true },
+            model("local/keyless"),
+            model("openai/x"),
+          ],
+        },
+      ];
+      let received: ModelSelection | undefined;
+      const instance = makeStubInstance(
+        instanceId,
+        makeStubTextGeneration({
+          generateBranchName: (input) =>
+            Effect.sync(() => {
+              received = input.modelSelection;
+              return { branch: "generated" };
+            }),
+        }),
+        { driver: "pi", snapshot: Effect.succeed(snapshot) },
+      );
+      yield* (yield* makeGeneration([instance], {}, published)).generateBranchName({
+        cwd: process.cwd(),
+        message: "Feature",
+        modelSelection: createModelSelection(instanceId, "pi-default"),
+      });
+      expect(received?.model).toBe("openai/x");
+    }),
+  );
   // regression: 7cafe52bb8 fix(server): keep thread titles tied to user intent (#10720)
   it.effect("retains supplied subject context in the provider prompt", () =>
     Effect.gen(function* () {

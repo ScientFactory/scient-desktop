@@ -53,6 +53,13 @@ const css = compiledCss.replace(
 if (css === compiledCss || /@layer properties\s*\{\s*@supports\b/.test(css)) {
   throw new Error("Tailwind @property fallback was not unwrapped; update the pattern above.");
 }
+// rem follows the annotated page's root font size, so the card would shrink or grow per site.
+const remLength = /\d*\.?\d+rem\b/.exec(css);
+if (remLength) {
+  throw new Error(
+    `${remLength[0]} in the annotation styles; give it a px value in Annotation.css.`,
+  );
+}
 const encodedCss = `'${css
   .replaceAll("\\", "\\\\")
   .replaceAll("'", "\\'")

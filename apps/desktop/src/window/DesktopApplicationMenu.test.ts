@@ -101,6 +101,10 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     download: Effect.die("unexpected download"),
     install: Effect.die("unexpected install"),
     installPrepared: () => Effect.die("unexpected installPrepared"),
+    // SCIENT-FORK:START — no automatic installation in this test.
+    noteAutomaticInstallSkipped: () => Effect.void,
+    installReadyUpdateAtLaunch: () => Effect.succeed("none"),
+    // SCIENT-FORK:END
   } satisfies DesktopUpdates.DesktopUpdates["Service"]);
 
 const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>

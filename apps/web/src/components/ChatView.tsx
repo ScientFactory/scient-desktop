@@ -1,3 +1,7 @@
+import {
+  composerRequiresModifier,
+  composerShortcutEmpty,
+} from "@t3tools/client-runtime/composer-shortcut-context";
 import { scientRecordingsSurface } from "~/scient/rightPanel/surfaces";
 import { projectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { useComposerCitations } from "./chat/useComposerCitations";
@@ -111,7 +115,6 @@ import {
 import {
   deriveAvailableRevertTurnCounts,
   hasThreadStartCheckpoint,
-  deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
@@ -213,6 +216,7 @@ import {
   deriveLatestThreadRun,
   presentProviderStarting,
   pendingProviderStartup,
+  deriveThreadPendingBackgroundTasks,
   deriveThreadStructureRuntime,
   limitRecoveryOwnsSnooze,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -231,8 +235,10 @@ import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
   isCompleteTurnItemRow,
+  resolveThreadSyncPhase,
   shouldShowLoadEarlierControl,
   type CodexFeedbackSubmission,
+  resolveLatestForkTarget,
 } from "@t3tools/client-runtime/state/threads";
 import {
   parseScopedThreadKey,
@@ -283,7 +289,6 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
-import { composerRequiresModifier } from "../composer-logic";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
   derivePhase,
@@ -413,7 +418,7 @@ import {
   DraftId,
 } from "../composerDraftStore";
 import { type TerminalContextDraft } from "../lib/terminalContext";
-import { collectInlineContextIds } from "../lib/composerContextReferences";
+import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
@@ -427,6 +432,7 @@ import {
 } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
   resolveProviderMentionSkillsForCwd,
@@ -438,7 +444,7 @@ import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../s
 import {
   type EnvironmentPresentation,
   useEnvironment,
-  useEnvironmentProviders,
+  useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
   usePrimaryEnvironment,
 } from "../state/environments";
@@ -455,6 +461,7 @@ import {
   useThreadStatus,
   useThreadHistory,
   useDescendantSubagentShells,
+  useSubagentChildShellsComplete,
   useQuietThreadShell,
   useQuietThreadShellSelector,
   useReopenedRemoteTasks,
@@ -536,7 +543,6 @@ import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
-import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
@@ -828,7 +834,7 @@ function ChatViewContent(props: ChatViewProps) {
   const computeSessionCommands = useComputeSessionCommands();
   // SCIENT-FORK:END
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const primaryEnvironment = usePrimaryEnvironment();
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
@@ -2181,6 +2187,7 @@ function ChatViewContent(props: ChatViewProps) {
     clearFor: clearUsageLimitsFor,
   } = useUsageLimitsPanel({
     environmentId,
+    providerEnvironmentId,
     threadKey: routeThreadKey,
     panelKey: usageLimitsKey,
     providerInstanceId: activeProviderInstanceId,
@@ -3090,6 +3097,7 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const subagentsOwnerRef = isServerThread && !embedded ? activeThreadRef : null;
   const rawChildSubagentShells = useDescendantSubagentShells(subagentsOwnerRef);
+  const subagentChildShellsComplete = useSubagentChildShellsComplete(subagentsOwnerRef);
   const childSubagentShells = filterNonRolledBackSubagentShells(
     rawChildSubagentShells,
     rolledBackOnlyChildThreadIds,
@@ -3111,6 +3119,7 @@ function ChatViewContent(props: ChatViewProps) {
         currentThreadId: activeThreadId,
         projection: serverProjection,
         shells: childSubagentShells,
+        childShellsComplete: subagentChildShellsComplete,
       }));
   // Built only from hook outputs that keep their identity, so the compiler reuses the map and
   // timeline rows skip a render each time this view does.
@@ -3886,11 +3895,9 @@ function ChatViewContent(props: ChatViewProps) {
     });
   };
   // While a question, approval or queued edit owns the composer, its text belongs to that, not the next send.
-  const freshSessionCommandAvailable =
-    freshSessionAvailable &&
-    activePendingApproval === null &&
-    pendingUserInputs.length === 0 &&
-    !queuedRunEdit.isEditing;
+  const canRunThreadCommand =
+    activePendingApproval === null && pendingUserInputs.length === 0 && !queuedRunEdit.isEditing;
+  const freshSessionCommandAvailable = freshSessionAvailable && canRunThreadCommand;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
   const cancelHeldSendStable = useStableCallback(() => {
@@ -4153,17 +4160,17 @@ function ChatViewContent(props: ChatViewProps) {
         isInSideChatPane(activeElement) === embedded,
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running" || phase === "connecting",
-      // A queued-message edit, question answer, active dictation, or resolving attachment owns the composer.
-      composerEmpty:
-        !queuedRunEdit.isEditing &&
-        pendingUserInputs.length === 0 &&
-        !composerDraftHasNonPromptContent(
+      composerEmpty: composerShortcutEmpty({
+        editingQueuedMessage: queuedRunEdit.isEditing,
+        pendingQuestion: pendingUserInputs.length > 0,
+        hasNonPromptContent: composerDraftHasNonPromptContent(
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-        ) &&
-        countPreparingComposerImages(composerDraftTargetKey) === 0 &&
-        !pendingDraftWork.has(composerDraftTargetKey) &&
-        !(composerRef.current?.isVoiceInputActive() ?? false) &&
-        promptRef.current.trim().length === 0,
+        ),
+        preparingImages: countPreparingComposerImages(composerDraftTargetKey) > 0,
+        pendingDraftWork: pendingDraftWork.has(composerDraftTargetKey),
+        dictating: composerRef.current?.isVoiceInputActive() ?? false,
+        prompt: promptRef.current,
+      }),
       composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, promptRef.current),
       isWeb: !isElectron,
       isDesktop: isElectron,
@@ -4449,6 +4456,67 @@ function ChatViewContent(props: ChatViewProps) {
     projectTracksFolders: (activeProject?.trackedFolders?.length ?? 0) > 0,
     // SCIENT-FORK:END
   });
+  const forkEnabled = Boolean(
+    activeThread &&
+    canRunThreadCommand &&
+    canOperateThread &&
+    !embedded &&
+    !activeEnvironmentUnavailable,
+  );
+  const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
+    forkEnabled ? routeThreadDetailRef : null,
+  );
+  const canStillFork = useStableCallback(
+    (draftKey: string) => forkEnabled && composerDraftTargetKey === draftKey,
+  );
+  const forkTarget = useAtomValue(forkTargetAtom);
+  // SCIENT-FORK:START — Scient forks by message, so an imported conversation, or a fork, forks
+  // from its latest reply before its first native turn, though that reply has no run.
+  const frozenReplyForkableAtom = environmentThreadDetails.frozenReplyForkableAtom(
+    forkEnabled ? routeThreadDetailRef : null,
+  );
+  const frozenReplyForkable = useAtomValue(frozenReplyForkableAtom);
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — while the agent works, `/fork` opens Scient's card for the running turn
+  // with its work so far; a shown approval does not hold it back.
+  const scientRunningTurnForkable = Boolean(
+    activeThread &&
+    activeRunningTurnId !== null &&
+    pendingUserInputs.length === 0 &&
+    !queuedRunEdit.isEditing &&
+    canOperateThread &&
+    !embedded &&
+    !activeEnvironmentUnavailable,
+  );
+  // SCIENT-FORK:END
+  const forkLatest = useStableCallback(async (consumeCommand: () => boolean) => {
+    // SCIENT-FORK:START
+    if (scientRunningTurnForkable) {
+      if (consumeCommand()) onForkConversation();
+      return;
+    }
+    // SCIENT-FORK:END
+    const target = await resolveLatestForkTarget(
+      appAtomRegistry,
+      forkTargetAtom,
+      threadEnvironment.loadEarlierHistory,
+    );
+    if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
+    if (
+      // SCIENT-FORK:START — the loaded history's latest reply may be a frozen one.
+      (!target && !appAtomRegistry.get(frozenReplyForkableAtom)) ||
+      // SCIENT-FORK:END
+      !canStillFork(composerDraftTargetKey)
+    )
+      toastManager.add({ type: "info", title: messages(FORK_UNAVAILABLE) });
+    // SCIENT-FORK:START — Scient's fork card for the latest response (scient/fork).
+    else if (consumeCommand()) onForkConversation();
+    // SCIENT-FORK:END
+  });
+  // SCIENT-FORK:START
+  const onForkLatest =
+    forkTarget || frozenReplyForkable || scientRunningTurnForkable ? forkLatest : undefined;
+  // SCIENT-FORK:END
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
@@ -4483,7 +4551,6 @@ function ChatViewContent(props: ChatViewProps) {
   const { onSend } = useComposerSend({
     serverProjection,
     hasHeldQueuedRuns,
-    onForkConversation,
     captureSendReadingPosition,
     frameSubmittedMessage,
     environmentId,
@@ -4525,6 +4592,7 @@ function ChatViewContent(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
+    onForkLatest,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -5636,6 +5704,7 @@ function ChatViewContent(props: ChatViewProps) {
                                 onToggleKeepFullHistory={toggleKeepFullHistoryStable}
                                 sideChatAvailable={sideChat.available}
                                 sideChatDisabledReason={sideChatDisabledReason}
+                                onForkLatest={onForkLatest}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }
@@ -5940,7 +6009,6 @@ function ChatViewContent(props: ChatViewProps) {
                   usage={{
                     providerInstanceId: activeProviderInstanceId,
                     model: activeUsageModel,
-                    providers: providerStatuses,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
                   }}
@@ -5989,7 +6057,12 @@ function ChatViewContent(props: ChatViewProps) {
             threadRef={activeThreadRef}
             sheet={shouldUsePlanSidebarSheet}
             workspaceLayoutElement={workspaceLayoutElement}
-            widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}
+            // `undefined` selects the hook's single app-wide key.
+            widthStorageKey={
+              settings.sharedPanelWidth
+                ? undefined
+                : `t3code:preview-panel-width:${activeThreadKey}`
+            }
             sheetAnimationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
             onCloseSheet={closePreviewPanelStable}
             open={rightPanelOpen}

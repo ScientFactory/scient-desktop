@@ -18,6 +18,8 @@ export class DesktopState extends Context.Service<
   {
     readonly backendReady: Ref.Ref<boolean>;
     readonly quitting: Ref.Ref<boolean>;
+    // A plain quit destroyed every window and waits on shutdown; no restart or install owns the exit.
+    readonly quitClosedWindows: Ref.Ref<boolean>;
     // SCIENT-FORK: installed at IPC setup, before the app can accept updates.
     readonly updateOnQuit: Ref.Ref<
       (
@@ -38,6 +40,7 @@ export class DesktopState extends Context.Service<
 const make = Effect.all({
   backendReady: Ref.make(false),
   quitting: Ref.make(false),
+  quitClosedWindows: Ref.make(false),
   // SCIENT-FORK:START — before setup, Quit proceeds normally.
   updateOnQuit: Ref.make<
     (confirmed: boolean) => Effect.Effect<"proceed" | "handled" | "cancel" | "confirm" | "unsaved">

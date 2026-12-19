@@ -200,7 +200,7 @@ const requestRecordingCaptureExpression = (tabId: string): string =>
   `globalThis[${JSON.stringify(DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER)}]?.(${JSON.stringify(tabId)}) === true`;
 const DEFAULT_ANNOTATION_THEME: DesktopPreviewAnnotationTheme = {
   colorScheme: "light",
-  radius: "0.625rem",
+  radius: "10px",
   background: "white",
   foreground: "oklch(0.269 0 0)",
   popover: "white",

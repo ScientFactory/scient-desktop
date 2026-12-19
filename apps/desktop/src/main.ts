@@ -246,6 +246,10 @@ const layerDesktopWindow = DesktopWindow.layer.pipe(
   Layer.provideMerge(DesktopInstallTiming.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   Layer.provideMerge(DesktopBackgroundFacts.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — the startup splash reads WSL availability; the backend pool shares this
+  // memoized layer, so availability is probed once.
+  Layer.provideMerge(DesktopWslEnvironment.layer),
+  // SCIENT-FORK:END
   Layer.provideMerge(layerDesktopShellEnvironment),
   Layer.provideMerge(layerDesktopServerExposure),
   Layer.provideMerge(layerDesktopPreview),
@@ -259,10 +263,19 @@ const layerDesktopAppActivation = DesktopAppActivation.layer.pipe(
   Layer.provide(layerDesktopWindow),
 );
 
+const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      DesktopWslEnvironment.WslServiceRegistry,
+      DesktopWslEnvironment.makeWslServiceRegistryReader(() => import("koffi")),
+    ),
+  ),
+);
+
 const layerDesktopBackend = DesktopBackendPool.layer.pipe(
   Layer.provideMerge(DesktopAppIdentity.layer),
   Layer.provideMerge(DesktopBackendConfiguration.layer),
-  Layer.provideMerge(DesktopWslEnvironment.layer),
+  Layer.provideMerge(layerDesktopWslEnvironment),
   Layer.provideMerge(DesktopWslServerTree.layer),
   Layer.provideMerge(layerDesktopWindow),
 );
@@ -291,7 +304,14 @@ const layerDesktopApplication = Layer.mergeAll(
   DesktopWebLinks.layer,
   DesktopApplicationMenu.layer,
   DesktopLinuxUrlHandler.layer,
-  DesktopCliCommand.layer,
+  DesktopCliCommand.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        DesktopCliCommand.WindowsUserPathStore,
+        DesktopCliCommand.makeWindowsUserPathStore(() => import("koffi")),
+      ),
+    ),
+  ),
 ).pipe(
   Layer.provideMerge(DesktopCustomFrontend.layer),
   Layer.provideMerge(layerDesktopSnapShot),

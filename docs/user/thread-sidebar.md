@@ -530,6 +530,12 @@ When you open, check out or link a pull request in a thread, merging or closing 
 settle the thread. This also applies to pull requests in the same stack. Unlink an
 unrelated pull request to keep it from settling your work.
 
+An agent that starts a separate thread to review a pull request can mark that pull request as the
+thread's review. Merging or closing it can then settle the review thread, even when the review
+runs in its own worktree. A forked thread keeps the pull request link but not the review mark.
+Asking for a review in an existing thread, or an agent linking a pull request for context, does
+not mark it.
+
 ## Resize or hide the sidebar
 
 On web and desktop, drag the sidebar's right edge to resize it. Continue left past its minimum
@@ -567,6 +573,16 @@ rail above **Settings**; see [Update Scient](updating.md).
 The rail is on by default. Turn off **Settings → Labs → Sidebar icon rail** to put these buttons
 back in a row at the bottom of the sidebar. **Accounts & secrets** has no button there; open it
 from **Settings**. Each device keeps its own choice.
+
+## Filter the thread list
+
+On web and desktop, **Projects** beside Search limits the sidebar to the projects you check. With
+more than one environment, it also lists your environments under **All environments**: uncheck one
+to hide its threads, drafts, and search results, and check **All environments** to show everything
+again. Each device keeps its own choices, and a newly connected environment shows by default. If
+you hide every environment that holds the project you picked, the filter returns to **All
+projects**; when you uncheck every environment, Scient keeps that project and picks it again once
+you show an environment that holds it. A dot on **Projects** shows while environments are hidden.
 
 ## Find threads
 

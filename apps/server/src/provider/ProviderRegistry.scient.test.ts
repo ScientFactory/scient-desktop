@@ -25,14 +25,22 @@ import {
 } from "@t3tools/contracts";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import {
+  applyAutomaticModelDefaults,
+  createModelCapabilities,
+  markDefaultHiddenModels,
+} from "@t3tools/shared/model";
 import { checkClaudeProviderStatus } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { mergeProviderSnapshot, layer as ProviderRegistryLive } from "./ProviderRegistry.ts";
+import {
+  mergeProviderSnapshot,
+  upsertProviderWorkspaceSnapshot,
+  layer as ProviderRegistryLive,
+} from "./ProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
@@ -242,6 +250,66 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
             models: [{ ...previous.models[0]!, capabilities: null }],
           }).models[0]?.capabilities,
           null,
+        );
+      });
+
+      it("keeps folder catalogs when an unchanged refresh differs only by what publishing derives", () => {
+        const model = (slug: string, isDefault?: boolean) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+          ...(isDefault ? { isDefault } : {}),
+        });
+        // Antigravity reports Argon as its default; the curated list hides it, so publishing
+        // marks it hidden and moves the default to a shown model.
+        const refreshed: ServerProvider = {
+          driver: ProviderDriverKind.make("antigravity"),
+          instanceId: ProviderInstanceId.make("antigravity"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          version: "1.6.1",
+          checkedAt: "2026-12-19T00:00:00.000Z",
+          models: [model("gemini-4-argon", true), model("gemini-4-neon")],
+          slashCommands: [],
+          skills: [],
+        };
+        const publish = (provider: ServerProvider): ServerProvider => ({
+          ...provider,
+          models: applyAutomaticModelDefaults(
+            provider.driver,
+            markDefaultHiddenModels(
+              provider.driver,
+              provider.models,
+              ModelManifest.featuredModels(ModelManifest.BUNDLED_MODEL_MANIFEST),
+            ),
+          ),
+        });
+        const published = upsertProviderWorkspaceSnapshot(
+          publish(refreshed),
+          "/project",
+          refreshed,
+        );
+        assert.strictEqual(published.models[0]?.hiddenByDefault, true);
+        assert.strictEqual(published.models[0]?.isDefault, undefined);
+        const pending = (provider: ServerProvider) =>
+          provider.workspaceSnapshots?.map(({ cwd, modelsPending }) => ({ cwd, modelsPending }));
+        assert.deepStrictEqual(
+          pending(mergeProviderSnapshot(published, refreshed, publish)),
+          pending(published),
+        );
+        // A real catalog change still rescans the folder.
+        assert.deepStrictEqual(
+          pending(
+            mergeProviderSnapshot(
+              published,
+              { ...refreshed, models: [...refreshed.models, model("gemini-helium")] },
+              publish,
+            ),
+          ),
+          [{ cwd: "/project", modelsPending: true }],
         );
       });
 

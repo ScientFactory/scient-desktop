@@ -27,7 +27,11 @@ import { toastManager } from "./ui/toast";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { environmentFileLinkResolution } from "../scient/fileOpening/environmentFileState";
-import { selectSelectedRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
+import {
+  hostRightPanel,
+  selectSelectedRightPanelSurface,
+  useRightPanelStore,
+} from "../rightPanelStore";
 
 const { workspaceSearch, filesystemMetadata, resolveFileLink } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
@@ -134,6 +138,17 @@ vi.mock(import("../state/session"), async (original) => {
         : actual.usePreparedConnection(id)) as typeof actual.usePreparedConnection,
   };
 });
+const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+vi.mock(import("../state/entities"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    readThreadShell: ((ref: { threadId: string }) => {
+      const worktreePath = threadWorktrees.get(ref.threadId);
+      return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
+    }) as never,
+  };
+});
 vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
@@ -165,6 +180,7 @@ function setup() {
   );
   htmlOpening.defaults.mockReset().mockResolvedValue(getBrowserDefaults());
   htmlOpening.editor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  threadWorktrees.clear();
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
   resolveFileLink
@@ -277,5 +293,26 @@ describe("ChatMarkdown environment-owned file opening", () => {
     expect(external).not.toHaveBeenCalled();
     expect(htmlOpening.editor).not.toHaveBeenCalled();
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe("ChatMarkdown workspace file opens", () => {
+  // regression: #59716, a side chat's panel is its parent's, which reads relative paths elsewhere
+  it("opens a side chat's own file under the side chat's folder in the parent's panel", async () => {
+    setup();
+    const parentThread = { ...fileOpeningThread, threadId: ThreadId.make("parent-thread") };
+    const sideThread = { ...fileOpeningThread, threadId: ThreadId.make("side-thread") };
+    threadWorktrees.set(parentThread.threadId, "/repo-parent");
+    threadWorktrees.set(sideThread.threadId, "/scratch/side");
+    using _hosted = { [Symbol.dispose]: hostRightPanel(sideThread, parentThread) };
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("[example](/scratch/side/example.txt:10)", {
+      cwd: "/scratch/side",
+      threadRef: sideThread,
+    });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/example.txt", 10]);
   });
 });

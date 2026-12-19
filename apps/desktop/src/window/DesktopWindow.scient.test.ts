@@ -43,7 +43,10 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { QUIT_SHORTCUT_CHANNEL } from "../ipc/channels.ts";
+import { previewOwners } from "../scient/multiWindow/previewHostWindows.ts";
 
 const MAIN_BOUNDS = { x: 100, y: 80, width: 1280, height: 840 };
 
@@ -134,6 +137,12 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
     if (call === undefined) throw new Error(`no ${event} listener`);
     return call[1] as (...args: never[]) => void;
   };
+  /** Every listener for `event`, in registration order, as Electron calls them. */
+  const emitContents = (event: string, ...args: readonly unknown[]) => {
+    for (const [name, listener] of webContents.on.mock.calls as [string, unknown][]) {
+      if (name === event) (listener as (...args: readonly unknown[]) => void)(...args);
+    }
+  };
   return {
     window: window as unknown as Electron.BrowserWindow,
     loadURL: window.loadURL,
@@ -144,6 +153,7 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
     openDevTools: webContents.openDevTools,
     listener,
     contentsListener,
+    emitContents,
     firstFocus: () => {
       const call = window.once.mock.calls.find(([name]) => name === "focus");
       if (!call) throw new Error("no focus listener");
@@ -152,11 +162,16 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
   };
 }
 
-const layerDesktopEnvironment = (quietPlatform?: NodeJS.Platform) =>
+// The text a startup splash data URL shows.
+function splashLabel(url: string): string | undefined {
+  return /<div class="label">(.*?)<\/div>/.exec(decodeURIComponent(url))?.[1];
+}
+
+const layerDesktopEnvironment = (quietPlatform?: NodeJS.Platform, platform?: NodeJS.Platform) =>
   DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/dist-electron",
     homeDirectory: "/Users/alice",
-    platform: quietPlatform ?? "darwin",
+    platform: quietPlatform ?? platform ?? "darwin",
     processArch: "arm64",
     appVersion: "1.2.3",
     appPath: "/repo",
@@ -179,6 +194,8 @@ const layerDesktopEnvironment = (quietPlatform?: NodeJS.Platform) =>
 const makeHarness = Effect.fnUntraced(function* (
   settings: DesktopAppSettings.DesktopSettings = DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
   quietPlatform?: NodeJS.Platform,
+  // A launch that isn't quiet, on this platform, with WSL available or not (as main.ts provides).
+  host: { readonly platform?: NodeJS.Platform; readonly wslAvailable?: boolean } = {},
 ) {
   const session = makeFakeSession();
   const fakes = [
@@ -228,7 +245,8 @@ const makeHarness = Effect.fnUntraced(function* (
           recordMetrics: () => Effect.void,
           shutdown: Effect.void,
         }),
-        layerDesktopEnvironment(quietPlatform),
+        layerDesktopEnvironment(quietPlatform, host.platform),
+        DesktopWslEnvironment.layerTest({ isAvailable: host.wslAvailable ?? false }),
         settingsLayer,
         Layer.mock(DesktopClientSettings.DesktopClientSettings)({ get: Effect.succeedNone }),
         DesktopState.layer,
@@ -253,6 +271,7 @@ const makeHarness = Effect.fnUntraced(function* (
         Layer.mock(PreviewManager.PreviewManager)({
           getBrowserSession: () => Effect.succeed({} as Electron.Session),
           setMainWindow: () => Effect.void,
+          prepareWebview: () => Effect.void,
           isBrowserPartition: (partition) => partition.startsWith("persist:scient-next-preview-"),
         }),
       ),
@@ -331,6 +350,52 @@ describe("candidate startup", () => {
         assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
         yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
         assert.equal((yield* Ref.get(harness.createdOptions)).length, 2);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("says Starting Scient, not WSL, for a Dock click before the backend is ready", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, "darwin");
+      const [splash] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.activate;
+        assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
+        yield* TestClock.adjust(1);
+        const labels = splash.loadURL.mock.calls.map(([url]) => splashLabel(url));
+        assert.deepEqual(labels, ["Starting Scient…"]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("stops naming WSL once the primary falls back to Windows", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(
+        {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          wslBackendEnabled: true,
+          wslOnly: true,
+        },
+        undefined,
+        { platform: "win32", wslAvailable: true },
+      );
+      const [splash] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.showConnectingSplash;
+        yield* TestClock.adjust(1);
+        assert.deepEqual(
+          splash.loadURL.mock.calls.map(([url]) => splashLabel(url)),
+          ["Connecting to WSL…"],
+        );
+        // What the backend pool applies when the WSL preflight fails before the backend is ready.
+        yield* (yield* DesktopAppSettings.DesktopAppSettings).applyWslWindowsFallbackInMemory;
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(
+          splash.loadURL.mock.calls.map(([url]) => splashLabel(url)),
+          ["Connecting to WSL…", "Starting Scient…"],
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -484,6 +549,70 @@ describe("DesktopWindow browser tabs", () => {
           partition: "persist:scient-next-preview-test",
         });
         assert.equal(webPreferences.enableBlinkFeatures, "PasswordReveal");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("sends a moved tab's quit shortcut to the window that now shows it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const [main, added] = harness.fakes;
+
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        assert.isTrue(yield* windows.openNewWindow());
+
+        // A Browser page attaches in the frame its first window hosts (nativePreview.ts).
+        const frame = {} as Electron.WebContents;
+        previewOwners.set(frame, main.window);
+        const guestListeners = new Map<string, (...args: never[]) => void>();
+        const guest = {
+          focusedFrame: {},
+          hostWebContents: frame,
+          isFocused: () => true,
+          on: (name: string, listener: (...args: never[]) => void) => {
+            guestListeners.set(name, listener);
+          },
+        };
+        main.emitContents("did-attach-webview", {}, guest);
+        const guestBeforeInput = guestListeners.get("before-input-event") as
+          | ((event: { preventDefault: () => void }, input: Record<string, unknown>) => void)
+          | undefined;
+        assert.isDefined(guestBeforeInput);
+
+        // The tab moves to the other window, then its first window closes.
+        previewOwners.set(frame, added.window);
+        vi.mocked(main.window.isDestroyed).mockReturnValue(true);
+        main.listener("closed")();
+
+        const event = { preventDefault: vi.fn() };
+        guestBeforeInput!(event, {
+          type: "keyDown",
+          key: "q",
+          code: "KeyQ",
+          meta: true,
+          control: false,
+          alt: false,
+          shift: false,
+          isAutoRepeat: false,
+        });
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.equal(event.preventDefault.mock.calls.length, 1);
+        assert.deepEqual(
+          vi
+            .mocked(added.window.webContents.send)
+            .mock.calls.filter(([channel]) => channel === QUIT_SHORTCUT_CHANNEL),
+          [[QUIT_SHORTCUT_CHANNEL, { state: "down", mode: "hold" }]],
+        );
+        assert.deepEqual(
+          vi
+            .mocked(main.window.webContents.send)
+            .mock.calls.filter(([channel]) => channel === QUIT_SHORTCUT_CHANNEL),
+          [],
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   );

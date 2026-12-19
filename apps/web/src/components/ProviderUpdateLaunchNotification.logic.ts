@@ -16,6 +16,7 @@ import {
 import { getLocale, mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
+import { reuseProvidersIgnoringCheckedAt } from "../state/serverProviders.logic";
 
 export type ProviderUpdateCandidate = ServerProvider & {
   readonly versionAdvisory: NonNullable<ServerProvider["versionAdvisory"]> & {
@@ -142,6 +143,8 @@ export function isProviderUpdateActive(provider: Pick<ServerProvider, "updateSta
   return provider.updateState?.status === "queued" || provider.updateState?.status === "running";
 }
 
+// SCIENT-FORK: exported for Scient's Other updates list and browser update notice, which list
+// every update candidate, including ones T3's one-click picker skips.
 export function collectProviderUpdateCandidates(
   providers: ReadonlyArray<ServerProvider>,
 ): ProviderUpdateCandidate[] {
@@ -197,6 +200,17 @@ export function canOneClickUpdateProviderCandidate(
   return (
     !isProviderUpdateActive(candidate) && hasOneClickUpdateProviderCandidate(candidate, providers)
   );
+}
+
+/** Picks targets from fresh check times, then keeps `previous` while only check times change. */
+export function reuseProviderUpdateCandidates(
+  previous: ReadonlyArray<ProviderUpdateCandidate> | null,
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<ProviderUpdateCandidate> {
+  const candidates = collectProviderUpdateCandidates(providers).filter((candidate) =>
+    canOneClickUpdateProviderCandidate(candidate, providers),
+  );
+  return reuseProvidersIgnoringCheckedAt(previous, candidates);
 }
 
 function formatProviderList(

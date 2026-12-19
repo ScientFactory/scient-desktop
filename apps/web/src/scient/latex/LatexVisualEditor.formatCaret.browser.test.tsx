@@ -6,7 +6,13 @@ import { userEvent } from "vitest/browser";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
-import { article, mountVisual, position, type MountedVisual } from "./latexVisualBrowser.testkit";
+import {
+  article,
+  mountVisual,
+  position,
+  typeQuickly,
+  type MountedVisual,
+} from "./latexVisualBrowser.testkit";
 
 const EQUATION = "\\begin{equation}\n  a = b\n\\end{equation}";
 const TABLE = "\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}";
@@ -61,7 +67,8 @@ describe("text typed right after a paragraph prefix stays in the block it made",
     const around = (text: string) => `${above}${text}${below}`;
     await using visual = await mount(around("Old words."));
     select(visual, "Old");
-    await userEvent.keyboard(`${"{Enter}".repeat(enters)}${keys}New `);
+    // At any runner speed one Undo takes the whole word: only the conversion splits the steps.
+    await typeQuickly(`${"{Enter}".repeat(enters)}${keys}New `);
     await settled(visual, around(wrap("New Old words.")), "New ", "Old words.");
     // Undo takes back the word, then the conversion alone: the typed prefix is text again.
     await undo();

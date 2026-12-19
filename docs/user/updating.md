@@ -22,6 +22,15 @@ Move the pointer or press a key during the 30-second notice to postpone it.
 Scient waits if it detects running or queued work, an active remote session
 or a recent WhatsApp conversation, or if it cannot check the local server.
 
+If Scient closes another way, for example when the computer shuts down or
+Scient is force-quit, the next time it opens it installs the update it had
+already downloaded before anything else starts, then reopens. Nothing is
+running and no work is open at that moment. If Scient cannot confirm the
+update within a few seconds, for example while offline, it opens as usual.
+It tries this once for each update, and not when Scient was opened with a
+file or link, which it opens first. Quitting while it installs leaves
+Scient closed.
+
 Turn the setting off to keep background downloads and choose when to install.
 You can always restart manually:
 

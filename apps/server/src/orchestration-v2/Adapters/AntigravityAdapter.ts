@@ -72,6 +72,10 @@ import {
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityPromptFailure,
+  diagnoseAntigravityExit,
+} from "../../provider/acp/AntigravityPromptFailure.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 // SCIENT-FORK:START Scient ACP application bridge
 import { scientAntigravityBridge } from "./ScientAcpApplicationBridge.ts";
@@ -261,6 +265,15 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const prompt: typeof runtime.prompt = (...args) =>
+        runtime.prompt(...args).pipe(
+          Effect.catchTags({
+            AcpProcessExitedError: (error) =>
+              diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
+                Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              ),
+          }),
+        );
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
@@ -315,7 +328,7 @@ export function makeAntigravityAcpAdapterFlavor(
         ) {
           if (startupDone || profileDirectory === undefined || profileMcpLogFile === undefined) {
             reads.reset();
-            return yield* runtime.prompt(payload, promptOptions).pipe(
+            return yield* prompt(payload, promptOptions).pipe(
               // SCIENT-FORK: see releaseHeldText.
               Effect.ensuring(releaseHeldText),
             );
@@ -354,7 +367,7 @@ export function makeAntigravityAcpAdapterFlavor(
               reads.reset();
               const first = startupDone ? undefined : yield* Deferred.make<void>();
               startupActivity = first;
-              const sending = yield* runtime.prompt(payload, { ...promptOptions, dispatched }).pipe(
+              const sending = yield* prompt(payload, { ...promptOptions, dispatched }).pipe(
                 // SCIENT-FORK: see releaseHeldText.
                 Effect.ensuring(releaseHeldText),
                 Effect.forkChild({ startImmediately: true }),
@@ -633,6 +646,7 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
+    promptFailure: antigravityPromptFailure,
     checksVersionAtHandshake: true,
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
     promptInactivityTimeout: "15 minutes",

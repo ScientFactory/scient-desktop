@@ -178,6 +178,7 @@ describe("DesktopLifecycle", () => {
 
           const state = yield* DesktopState.DesktopState;
           assert.isTrue(yield* Ref.get(state.quitting));
+          assert.isFalse(yield* Ref.get(state.quitClosedWindows));
         }),
       ).pipe(Effect.provide(layer));
     },
@@ -209,6 +210,8 @@ describe("DesktopLifecycle", () => {
         markComplete: Deferred.succeed(allowShutdown, undefined).pipe(Effect.asVoid),
         awaitComplete: Deferred.await(allowShutdown),
         isComplete: Deferred.isDone(allowShutdown),
+        // SCIENT-FORK: startup reads whether shutdown was requested.
+        isRequested: Deferred.isDone(shutdownRequested),
       });
 
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
@@ -244,6 +247,7 @@ describe("DesktopLifecycle", () => {
           yield* Deferred.await(quitRequested);
 
           assert.deepEqual(eventsBeforeCleanup, ["flush", "destroy", "request"]);
+          assert.isTrue(yield* Ref.get((yield* DesktopState.DesktopState).quitClosedWindows));
           assert.deepEqual(events, ["flush", "destroy", "request", "quit"]);
         }),
       ).pipe(Effect.provide(layer));

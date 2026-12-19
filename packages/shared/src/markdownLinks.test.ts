@@ -10,6 +10,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
+  isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
@@ -350,6 +351,14 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     // SCIENT-FORK: an explicit Markdown destination accepts any filename punctuation.
     expect(parseMarkdownFileLink(text)?.path).toBe(text);
   });
+
+  it.each(["127.0.0.1:4176", "10.0.0.5:22", "example.com:8080", "api.example.dev:443"])(
+    "leaves the host and port %s as inline code",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
+    },
+  );
 
   it("matches nested dotfiles and positioned dotfiles or build files in inline code", () => {
     expect(

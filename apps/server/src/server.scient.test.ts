@@ -13,7 +13,8 @@ import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "./config.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
-import { layerAnalytics } from "./server.ts";
+import { DesktopTelemetryReceiver } from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
+import { layerAnalytics, layerDesktopTelemetryReceiver } from "./server.ts";
 import { AnalyticsService } from "./telemetry/AnalyticsService.ts";
 import {
   ScientAnalyticsAvailability,
@@ -105,5 +106,38 @@ it.effect(
       ]);
       assert.deepEqual(scient.ingested, ["app.update.summary"]);
       assert.isTrue(available);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "the desktop telemetry receiver brings the runtime's analytics wherever it is built first",
+  () =>
+    Effect.gen(function* () {
+      scient.recorded.length = 0;
+      // The external launcher builds the receiver outside the runtime's analytics. Built alone,
+      // the receiver must still start the analytics its desktop facts go to.
+      yield* Effect.service(DesktopTelemetryReceiver).pipe(
+        Effect.provide(
+          layerDesktopTelemetryReceiver.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                ServerConfig.ServerConfig.layerTest(process.cwd(), {
+                  prefix: "scient-receiver-analytics-",
+                }),
+                ConfigProvider.layer(
+                  ConfigProvider.fromUnknown({ SCIENT_ANALYTICS_ENABLED: "true" }),
+                ),
+                Layer.succeed(HostProcess.Platform, "linux"),
+                Layer.succeed(HostProcess.Architecture, "arm64"),
+              ),
+            ),
+          ),
+        ),
+        Effect.scoped,
+      );
+      assert.deepEqual(
+        scient.recorded.filter((name) => name === "app.session.started"),
+        ["app.session.started"],
+      );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

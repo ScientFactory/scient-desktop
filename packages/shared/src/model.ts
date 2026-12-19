@@ -15,12 +15,18 @@ import { copySorted } from "./Array.ts";
 import { preferredReasoningLevel, resolveAutomaticModel } from "./scientModel.ts";
 export {
   applyAutomaticModelDefaults,
-  getDefaultHiddenAgentModels,
   preferredReasoningLevel,
   resolveAutomaticModel,
   resolveProviderModelPreferences,
   sortAgentModelsByAccount,
 } from "./scientModel.ts";
+export {
+  type FeaturedModels,
+  hasCuratedModelDefaults,
+  markDefaultHiddenModels,
+  migrateLegacyModelPreferences,
+  resolveHiddenModels,
+} from "./scientModelVisibility.ts";
 // SCIENT-FORK:END
 
 const DEFAULT_PROVIDER_DRIVER_KIND = ProviderDriverKind.make("codex");

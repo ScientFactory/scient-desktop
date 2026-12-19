@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
-} from "~/markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 
 const directionMarking = vi.hoisted(() => ({ calls: 0 }));
 vi.mock("./clipboardDirection", async (importOriginal) => {

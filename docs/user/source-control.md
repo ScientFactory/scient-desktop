@@ -90,6 +90,18 @@ If `gh` is signed in to several accounts or hosts, expand **GitHub** in the same
 the account each host uses or turn a host off. A saved token or `GH_TOKEN` takes precedence
 over that choice; a host turned off stays off either way.
 
+With several `gh` logins on a host, you can also pick a login for a repository owner, such as your
+company's organization, under **GitHub** in the same place, and for one repository in a project's
+**Source control** settings. A repository's choice comes first, then its owner's, then the host's
+account, then the active `gh` login. A login `gh` no longer holds falls through to the next one.
+
+The choice also applies to agents. Codex, Claude, Antigravity, OpenCode, Pi, Muse, Kiro and ACP
+registry agents get the chosen login's token as `GH_TOKEN` on github.com and GHE.com, so `gh` in
+their session acts as that account. Cursor and external OpenCode servers keep their own
+credentials, and on GitHub Enterprise Server agents keep `gh`'s own login. Update the server and
+every connected app before using these choices: an older app can drop them when it changes a
+host's account.
+
 Older GitHub and Bitbucket settings migrate into the shared host configuration. Existing
 host and token choices, including explicitly cleared tokens, take precedence; missing
 legacy entries are adopted independently. Adopted credentials are copied to their new
@@ -256,6 +268,8 @@ Open **Settings → Source Control & Issues**, expand **Bitbucket**, and enter o
 - **Access token**: a token created in the settings of one repository, project, or workspace. It
   can only reach what it was created for. Give it read and write access to repositories and pull
   requests. A read-only token can show pull requests but cannot open, comment on, or merge them.
+  For agents to read the logs of a failed pipeline, also give it read access to Pipelines; to run
+  the pipeline again, give it write access too.
   To publish new repositories, use a workspace access token and also give it the
   `repository:admin` scope. A repository or project access token cannot publish.
 - **Atlassian account email** and **API token**: an Atlassian API token for your account. It can
@@ -263,9 +277,11 @@ Open **Settings → Source Control & Issues**, expand **Bitbucket**, and enter o
   Atlassian's token page with the Bitbucket app, every scope Scient uses, and a 30-day expiry
   already selected. You can change the expiry before you create the token. The scopes are
   `read:user`, `read:workspace`, `read:repository`, `write:repository`, `admin:repository`,
-  `read:pullrequest`, and `write:pullrequest`, each ending in `:bitbucket`. `admin:repository` is
-  only needed to publish new repositories. Use the same scopes for a token you set in an
-  environment variable.
+  `read:pullrequest`, `write:pullrequest`, `read:pipeline` and `write:pipeline`, each ending in
+  `:bitbucket`. `admin:repository` is only needed to publish new repositories. `read:pipeline` lets
+  agents read the logs of a failed pipeline, and `write:pipeline` lets them run it again; a token
+  created without them keeps working for everything else. Use the same scopes for a token you set
+  in an environment variable.
 
 A field saves when you leave it, and applies right away. The access token wins when both are saved.
 Credentials are saved on the environment's server, so select a remote environment to configure
@@ -562,7 +578,9 @@ when requested. Settling a thread refreshes its open and closed reviews once; af
 review is terminal. An open or unsynced link keeps it active.
 
 Ask the agent to watch, monitor, or babysit a pull request and it calls `watch_pull_request`. While
-the thread is active, the server checks the pull request every two minutes and wakes the agent when a
+the thread is active, the server checks the pull request every two minutes. On hosts such as Forgejo
+that report check results but send no live updates, it also checks running checks every 30 seconds.
+It wakes the agent when a
 check fails or waits for a maintainer's approval, the required checks pass, the other checks finish after a failure, someone else comments or reviews, or the branch starts to
 conflict. On github.com it also wakes the agent, with GitHub's reason, when the merge queue drops
 the pull request without merging it. Threads in a project that watch the same pull request share one check. On GitHub, a check

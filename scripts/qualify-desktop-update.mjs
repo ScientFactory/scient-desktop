@@ -388,15 +388,143 @@ function invalidSignatureFixture(target, root) {
   ]);
 }
 
-function serveFeed(root, port, corrupt, overrides, tlsDir) {
-  const tls = {
-    cert: NodeFS.readFileSync(NodePath.join(tlsDir, "feed-cert.pem")),
-    key: NodeFS.readFileSync(NodePath.join(tlsDir, "feed-key.pem")),
+// The installed generic provider recognizes S3-style URLs as single-range, like Scient’s mirror.
+// Only the path changes. Both feeds stay on the disposable runner’s loopback HTTPS origin.
+const singleRangeFeed = "/s3.amazonaws.com/";
+
+export function prepareMacUpdateCache(executable, source, mode, caches) {
+  const config = parseYaml(
+    NodeFS.readFileSync(NodePath.resolve(executable, "../../Resources/app-update.yml"), "utf8"),
+  );
+  NodeAssert.equal(typeof config.updaterCacheDirName, "string");
+  NodeAssert.match(config.updaterCacheDirName, /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
+  const dir = NodePath.join(caches, config.updaterCacheDirName);
+  // Exclusive creation: a local or previous run's cache must never be inspected or overwritten.
+  NodeFS.mkdirSync(dir);
+  const cachedZip = NodePath.join(dir, "update.zip");
+  if (mode === "differential") {
+    NodeFS.copyFileSync(source.filename, cachedZip, NodeFS.constants.COPYFILE_EXCL);
+    NodeFS.copyFileSync(
+      source.filename + ".blockmap",
+      NodePath.join(dir, "current.blockmap"),
+      NodeFS.constants.COPYFILE_EXCL,
+    );
+  }
+  return cachedZip;
+}
+
+function serveMacUpdatePayload(request, response, target, requests) {
+  const size = target.file.size;
+  const range = request.headers.range;
+  const match = typeof range === "string" && /^bytes=(\d+)-(\d+)$/.exec(range);
+  const start = match ? Number(match[1]) : 0;
+  const end = match ? Number(match[2]) : size - 1;
+  const refuse = (status, headers) => {
+    requests.push({
+      status,
+      start: null,
+      end: null,
+      bytes: 0,
+      startedAt: performance.now(),
+      finishedAt: null,
+    });
+    response.writeHead(status, headers).end();
   };
-  const server = NodeHttps.createServer(tls, (request, response) => {
-    const name = new URL(request.url, "http://127.0.0.1").pathname.slice(1);
+  if (request.method !== "GET") {
+    refuse(405, { Allow: "GET" });
+    return;
+  }
+  if (
+    range !== undefined &&
+    (!match ||
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      end < start ||
+      end >= size)
+  ) {
+    refuse(416, { "Content-Range": `bytes */${size}` });
+    return;
+  }
+  const receipt = {
+    status: match ? 206 : 200,
+    start,
+    end,
+    bytes: 0,
+    startedAt: performance.now(),
+    finishedAt: null,
+  };
+  requests.push(receipt);
+  response.writeHead(receipt.status, {
+    "Accept-Ranges": "bytes",
+    "Content-Length": end - start + 1,
+    "Cache-Control": "no-store",
+    ...(match ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {}),
+  });
+  const stream = NodeFS.createReadStream(target.filename, { start, end });
+  response.once("close", () => stream.destroy());
+  response.once("finish", () => {
+    receipt.finishedAt = performance.now();
+  });
+  stream.on("data", (chunk) => {
+    receipt.bytes += chunk.length;
+  });
+  stream.on("error", (error) => response.destroy(error)).pipe(response);
+}
+
+export function verifyMacUpdateTransfer(mode, target, cachedZip, requests) {
+  NodeAssert.ok(requests.length > 0, "No target ZIP was requested");
+  // Status, range and body bytes of every target ZIP request, so a failed gate shows what happened.
+  const seen = requests
+    .map((r) => `${r.status} ${r.start === null ? "-" : `${r.start}-${r.end}`} ${r.bytes}B`)
+    .join(", ");
+  for (const transfer of requests) {
+    NodeAssert.ok(
+      transfer.finishedAt !== null && transfer.bytes === transfer.end - transfer.start + 1,
+      `An incomplete target ZIP transfer cannot qualify: ${seen}`,
+    );
+  }
+  const bytes = requests.reduce((sum, r) => sum + r.bytes, 0);
+  if (mode === "differential") {
+    NodeAssert.ok(
+      requests.every((r) => r.status === 206) && bytes < target.file.size,
+      `The cached-source upgrade must reuse old bytes and complete without a full download: ${seen}`,
+    );
+  } else {
+    NodeAssert.ok(
+      requests.length === 1 && requests[0].status === 200 && bytes === target.file.size,
+      `The empty-cache upgrade must fetch the complete target ZIP: ${seen}`,
+    );
+  }
+  const sha512 = digestFile(cachedZip, "sha512", "base64");
+  NodeAssert.equal(
+    sha512,
+    target.file.sha512,
+    "The installed updater must cache the exact target ZIP",
+  );
+  return {
+    mode,
+    bytes,
+    requests: requests.length,
+    // Concurrent ranges can finish out of order.
+    elapsedMs:
+      Math.max(...requests.map((r) => r.finishedAt)) -
+      Math.min(...requests.map((r) => r.startedAt)),
+    ranges: requests.map(({ status, start, end, bytes }) => ({ status, start, end, bytes })),
+    sha512,
+  };
+}
+
+export function createQualificationFeedHandler(root, corrupt, overrides, macTransfer) {
+  const prefix = macTransfer?.mode === "differential" ? singleRangeFeed : "/";
+  return (request, response) => {
+    const pathname = new URL(request.url, "http://127.0.0.1").pathname;
+    const name = pathname.startsWith(prefix) ? pathname.slice(prefix.length) : "";
     if (name !== NodePath.basename(name) || !name || name.includes("%") || name.includes("\\")) {
       response.writeHead(404).end();
+      return;
+    }
+    if (macTransfer && name === macTransfer.target.file.url) {
+      serveMacUpdatePayload(request, response, macTransfer.target, macTransfer.requests);
       return;
     }
     const override = overrides.get(name);
@@ -429,7 +557,18 @@ function serveFeed(root, port, corrupt, overrides, tlsDir) {
       NodeFS.createReadStream(filename)
         .on("error", () => response.destroy())
         .pipe(response);
-  });
+  };
+}
+
+function serveFeed(root, port, corrupt, overrides, tlsDir, macTransfer) {
+  const tls = {
+    cert: NodeFS.readFileSync(NodePath.join(tlsDir, "feed-cert.pem")),
+    key: NodeFS.readFileSync(NodePath.join(tlsDir, "feed-key.pem")),
+  };
+  const server = NodeHttps.createServer(
+    tls,
+    createQualificationFeedHandler(root, corrupt, overrides, macTransfer),
+  );
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => resolve(server));
@@ -1165,12 +1304,21 @@ async function qualify(options) {
     "Qualification requires a newer 0.0.N rehearsal target, not swapped or publishing runs",
   );
   windowsSignature = options["windows-signature"];
+  NodeAssert.ok(options.scenario !== "differential-upgrade" || platform === "darwin");
+  const macTransfer =
+    platform === "darwin" && ["upgrade", "differential-upgrade"].includes(options.scenario)
+      ? {
+          mode: options.scenario === "differential-upgrade" ? "differential" : "full",
+          target,
+          requests: [],
+        }
+      : undefined;
   const policy = JSON.parse(NodeFS.readFileSync(policyPaths[platform], "utf8"));
   const port = Number(options.port);
   NodeAssert.ok(Number.isInteger(port) && port > 0 && port < 65536);
   NodeAssert.equal(
     policy.limits?.updates?.feedUrl,
-    `https://127.0.0.1:${port}`,
+    `https://127.0.0.1:${port}${macTransfer?.mode === "differential" ? singleRangeFeed : ""}`,
     "Install the isolated loopback managed policy before launching; the native relaunch must keep it",
   );
   const root = NodeFS.mkdtempSync(NodePath.join(process.env.RUNNER_TEMP, "scient-native-upgrade-"));
@@ -1198,7 +1346,22 @@ async function qualify(options) {
     options.scenario === "preparation-recovery" ? invalidSignatureFixture(target, root) : new Map();
   const evidence = NodePath.dirname(NodePath.resolve(options.output));
   NodeFS.mkdirSync(evidence, { recursive: true });
-  const server = await serveFeed(targetRoot, port, corrupt, overrides, options["tls-dir"]);
+  const cachedZip =
+    macTransfer &&
+    prepareMacUpdateCache(
+      executable,
+      source,
+      macTransfer.mode,
+      NodePath.join(NodeOS.homedir(), "Library", "Caches"),
+    );
+  const server = await serveFeed(
+    targetRoot,
+    port,
+    corrupt,
+    overrides,
+    options["tls-dir"],
+    macTransfer,
+  );
   let app;
   let relaunched;
   let stopRecording;
@@ -1310,6 +1473,9 @@ async function qualify(options) {
       (state) =>
         state.status === "downloaded" && state.downloadedVersion === target.manifest.version,
     );
+    const macDownload =
+      macTransfer &&
+      verifyMacUpdateTransfer(macTransfer.mode, target, cachedZip, macTransfer.requests);
     await page.screenshot({ path: NodePath.join(evidence, "before-restart.png") });
     let recoveredPreparationAttempt;
     if (options.scenario === "preparation-recovery") {
@@ -1608,6 +1774,7 @@ async function qualify(options) {
           targetVersion: target.manifest.version,
           sourceSha512: source.file.sha512,
           targetSha512: target.file.sha512,
+          ...(macDownload && { download: macDownload }),
           signatures:
             platform === "linux"
               ? "manifest-sha512"
@@ -1680,13 +1847,14 @@ if (
   });
   NodeAssert.ok(
     values.source && values.target && values.output && values["source-sha"] && values["target-sha"],
-    "Usage: node scripts/qualify-desktop-update.mjs --source <source-release-dir> --source-sha <commit> --target <target-release-dir> --target-sha <commit> --output <receipt.json> --tls-dir <feed-certificate-dir> [--windows-signature required|optional] [--scenario upgrade|ordinary-quit|automatic-quit|checksum-recovery|preparation-recovery]",
+    "Usage: node scripts/qualify-desktop-update.mjs --source <source-release-dir> --source-sha <commit> --target <target-release-dir> --target-sha <commit> --output <receipt.json> --tls-dir <feed-certificate-dir> [--windows-signature required|optional] [--scenario upgrade|differential-upgrade|ordinary-quit|automatic-quit|checksum-recovery|preparation-recovery]",
   );
   verifyHandoff(NodePath.resolve(values.source), values["source-sha"]);
   verifyHandoff(NodePath.resolve(values.target), values["target-sha"]);
   NodeAssert.ok(
     [
       "upgrade",
+      "differential-upgrade",
       "ordinary-quit",
       "automatic-quit",
       "checksum-recovery",

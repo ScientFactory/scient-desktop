@@ -23,7 +23,7 @@ import {
 // SCIENT-FORK:END
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
-import { isTerminalLinkActivation } from "./terminal-links";
+import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
 
 export interface MarkdownFileLinkMeta {
   filePath: string;

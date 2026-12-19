@@ -137,11 +137,17 @@ export function cachedTestTasks(
     throw new Error("Invalid cached test package directory");
   }
   // SCIENT-FORK:END
+  const owners = new Map<string, string>();
   const owningDirectory = (file: string) => {
     if (packageDir !== undefined) return NodePath.resolve(root, packageDir);
-    let directory = NodePath.dirname(NodePath.join(root, file));
-    while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
-      directory = NodePath.dirname(directory);
+    const folder = NodePath.dirname(NodePath.join(root, file));
+    let directory = owners.get(folder);
+    if (directory === undefined) {
+      directory = folder;
+      while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
+        directory = NodePath.dirname(directory);
+      }
+      owners.set(folder, directory);
     }
     return directory;
   };

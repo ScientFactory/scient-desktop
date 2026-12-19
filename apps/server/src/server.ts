@@ -59,6 +59,7 @@ import {
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
 import { pointServicePathAtRuntime, resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
+import { claimLoopback, needsLoopbackClaim } from "./loopbackClaim.ts";
 import { fixPath } from "./os-jank.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
@@ -422,8 +423,23 @@ const layerServerEnvironment = ServerEnvironment.layer.pipe(
 const layerNativeTelemetry = NativeTelemetryClient.layer.pipe(
   Layer.provide(ResourceMonitorBinary.layer),
 );
-const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
+// SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer. One reference,
+// so every build site below shares one analytics runtime.
+/** The analytics the server composes; T3's PostHog layer is never built. */
+export const layerAnalytics = ScientAnalytics.layer satisfies Layer.Layer<
+  AnalyticsService.AnalyticsService,
+  unknown,
+  unknown
+>;
+const layerScientAnalytics = layerAnalytics.pipe(Layer.provide(ManagedPolicy.layer));
+// SCIENT-FORK:END
+/** @internal Exported for the analytics composition test. */
+export const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
   Layer.provideMerge(layerServerSettings),
+  // SCIENT-FORK: the receiver reads analytics once, when built, and its first build site (the
+  // external launcher) sits outside the runtime's analytics. Without this it falls back to the
+  // never-sent ingest, so desktop-journaled facts and app.health terminations are dropped.
+  Layer.provide(layerScientAnalytics),
 );
 
 // The launcher reads the receiver optionally, so the dependency has to be provided by hand.
@@ -516,7 +532,8 @@ const layerHttpServer = Layer.unwrap(
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
-    return NodeHttpServer.layer(
+    let httpServer: NodeHttp.Server | undefined;
+    const layerListen = NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
           exemptLongUploadsFromRequestTimeout(
@@ -527,6 +544,7 @@ const layerHttpServer = Layer.unwrap(
         if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
         }
+        httpServer = server;
         return server;
       },
       {
@@ -539,7 +557,13 @@ const layerHttpServer = Layer.unwrap(
         // `threshold` when context takeover is disabled).
         websocket: { perMessageDeflate: true },
       },
-    ).pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
+    );
+    const layerServe = needsLoopbackClaim(yield* HostProcess.Platform, bindHost)
+      ? Layer.effectDiscard(Effect.suspend(() => claimLoopback(httpServer!))).pipe(
+          Layer.provideMerge(layerListen),
+        )
+      : layerListen;
+    return layerServe.pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
   }),
 ).pipe(
   Layer.provide(ManagedPolicy.layer),
@@ -1094,15 +1118,6 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-// SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer
-/** The analytics the server composes; T3's PostHog layer is never built. */
-export const layerAnalytics = ScientAnalytics.layer satisfies Layer.Layer<
-  AnalyticsService.AnalyticsService,
-  unknown,
-  unknown
->;
-// SCIENT-FORK:END
-
 const layerRuntimeBaseDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
@@ -1115,11 +1130,11 @@ const layerRuntimeBaseDependencies = layerRuntimeCoreDependencies.pipe(
   // SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer; credential
   // lifecycles (sign-ins, connectors, keys) share one ledger above it.
   Layer.provideMerge(CredentialAnalytics.layer),
-  Layer.provideMerge(layerAnalytics.pipe(Layer.provide(ManagedPolicy.layer))),
+  Layer.provideMerge(layerScientAnalytics),
   // SCIENT-FORK:END
   Layer.provideMerge(GeneratedDocumentStore.layer.pipe(Layer.provide(layerServerEnvironment))),
   Layer.provideMerge(layerExternalLauncher),
-  Layer.provideMerge(RemoteOpenTargets.layer),
+  Layer.provideMerge(RemoteOpenTargets.layer.pipe(Layer.provide(ProcessRunner.layer))),
   Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
@@ -1731,7 +1746,7 @@ const layerMakeServer = Layer.unwrap(
           Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
         ),
       ),
-      Layer.provideMerge(AgentMcpServers.layer),
+      Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
       Layer.provide(layerActivation),

@@ -11,9 +11,10 @@ You can use an existing provider installation or, when available, let Scient
 install a qualified private copy on the machine where the project runs.
 
 Choose a [text generation model](text-generation.md) for thread titles under
-**Settings → Threads → Text generation model**. Source control can use a different model. If Scient Agent, Pi, or Oh My Pi is the automatic fallback provider, Scient uses that
-instance's discovered default model, or its first available non-legacy built-in model (a custom
-model when only custom models remain). An explicit model choice takes priority. If discovery has
+**Settings → Threads → Text generation model**. Source control can use a different model. If Scient Agent, Pi, or Oh My Pi is the automatic fallback provider, Scient uses the
+model Settings shows for it: that instance's discovered default model, or the first available
+non-legacy built-in model in its model list (a custom model when only custom models remain),
+among the models the list shows. An explicit model choice takes priority. If discovery has
 not supplied a usable model, choose one in Settings or
 refresh the provider; automatic titles keep their normal fallback. This automatic choice does
 not guarantee the lowest price.
@@ -185,33 +186,43 @@ usable model. Scient keeps those states separate and reports the provider's actu
 
 ## Model visibility and subscription defaults
 
-Scient hides a known set of older or non-preferred subscription models by default, using
-exact model IDs rather than an allowlist or a family-prefix rule. Newly discovered IDs are
-visible automatically. Hidden models remain available to show again in **Settings > Providers >
-Models**. Your saved visibility, ordering, favorites, and custom models take priority over
-these defaults; this policy does not rewrite existing conversations, explicit model choices,
-or your global default.
+For each subscription Scient Agent connects, and for the standalone Antigravity provider, the
+model picker starts with a short list of current models. Every other model starts hidden,
+including models the provider adds later, until Scient adds them to the list. Scient updates
+these lists without an app release. Hidden models stay in **Settings > Providers > Models**,
+where you can turn any of them on, and a model you star always shows. If a provider renames its
+models so that none on the list remain, the picker falls back to the earlier hidden list and
+never hides every model. Other Scient Agent accounts, API keys and custom models show all their
+models; the Antigravity account of Pi and Oh My Pi keeps its earlier hidden list.
 
-The current subscription choices are:
+| Subscription    | Shown by default                                                   | Preferred implicit default |
+| --------------- | ------------------------------------------------------------------ | -------------------------- |
+| ChatGPT (Codex) | GPT-6.3 Astra, GPT-6.1 Sol, GPT-6.2 Sol, GPT-6 Luna, GPT-6.1 Terra | GPT-6.1 Sol                |
+| Claude          | Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5                         | Opus 5.5                   |
+| Antigravity     | Claude Opus 5.5, Gemini Helium, Gemini 4 Neon                      | Gemini Helium              |
+| Google AI Ultra | Gemini Helium, Gemini 4 Neon                                       | The plan's default         |
+| Grok            | Grok 4.7                                                           | The plan's default         |
+| Muse Code       | Ember 1.0, Ember 1.1, Wonder 1.0, Wonder Full 1.0                  | Wonder Full 1.0            |
 
-| Subscription | Visible current choices                                                                              | Preferred implicit default |
-| ------------ | ---------------------------------------------------------------------------------------------------- | -------------------------- |
-| OpenAI       | Sol 6.1 (`gpt-6.1-sol`), Terra 6.1 (`gpt-6.1-terra`), Astra 6 (`gpt-6-astra`), Luna 6 (`gpt-6-luna`) | Sol 6.1                    |
-| Anthropic    | Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2                                                           | Opus 5.5                   |
-| Antigravity  | Gemini 4 Argon, Gemini 4 Hydrogen, Claude Opus 5.5                                                   | Gemini 4 Hydrogen          |
-| Muse Code    | Wonder 1.0, Wonder Full 1.0, Ember 1.0                                                               | Wonder Full 1.0            |
+Only the newest Astra shows. While an older Scient Agent lacks GPT-6.3 Astra or Gemini Helium,
+the picker shows the newest Astra it has, and Gemini 4 Hydrogen in Helium's place.
 
-These are preferences, not a promise of account access. An implicit subscription selection
-uses the preferred model only when the provider actually offers it and it is eligible;
-it does not substitute whichever model happens to appear first in the catalog. Standalone
-Antigravity and Muse Code use the same preferred choices when offered. Scient Agent does not
-offer Antigravity accounts.
+Scient saves only the models you turn on or off yourself, so later changes to these lists
+still reach you while your own choices stay. Settings saved before December 2026 listed every
+hidden model; Scient converts them once. It keeps every model you hid that Scient never hid
+itself; a model both hid follows the new lists. Older settings can't show whether you turned on
+any other model, so those follow the new lists too; star the model or turn it on again in
+**Settings > Providers > Models**. Existing conversations and the models you saved for new chats,
+drafts, text generation and podcasts stay as they are, even when the new list hides them.
+Returning to a Scient version from before December 2026 forgets the models you turned on, and
+updating again converts your settings once more.
 
-Older current OpenAI and Anthropic models are hidden by default. Antigravity also hides
-Gemini 3.8 Flash, Claude Sonnet 5.5, GPT-OSS 120B Medium, and the CLI catalog's Gemini 4 Carbon;
-Muse hides Spark, contributor variants, and AssetGen models. These rules apply to the known
-exact IDs, not future versions with similar names. For quota fallback and explicit recovery,
-see [Usage and limits](./usage.md#subscription-quota-fallback).
+These are preferences, not a promise of account access. An implicit selection uses a model
+the picker shows, preferring the one in the table, only when the provider offers it. Scient
+Agent doesn't offer Antigravity sign-ins; use the standalone Antigravity provider. The
+standalone Muse Code provider keeps its own hidden list: Spark, contributor variants and
+AssetGen models. For quota fallback and explicit recovery, see
+[Usage and limits](./usage.md#subscription-quota-fallback).
 
 ## Disabled, remote, and unsupported providers
 

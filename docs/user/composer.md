@@ -574,8 +574,13 @@ If a provider has not picked up a change to skills, plugins or MCP servers, use 
 session** in the command palette on web and desktop. The conversation continues,
 and your next message starts the agent again with the new setup.
 
-Provider commands must start the message to run. Scient commands such as
-`/model` and skill mentions work on any line.
+Provider commands must start the message to run. `/model` and skill mentions work on any line.
+
+Send `/fork` on its own, or pick it from the slash menu, to open the fork card for the latest
+completed response. While the agent is working, `/fork` forks the running turn with its work so
+far. Pick `/fork-worktree` from the slash menu to open the same card with **New worktree**
+switched on. Both are offered once the conversation has a completed response or a running turn,
+and not while a question or an edit of a queued message is open. See [Continue with another provider](#continue-with-another-provider).
 
 Send `/compact` in an existing conversation to reduce context usage when the
 provider supports it.

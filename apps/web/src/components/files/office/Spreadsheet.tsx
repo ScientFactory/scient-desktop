@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react"; // SCIENT-FORK
@@ -51,6 +52,7 @@ import { CellQuoteActions, type CellQuotable } from "~/scient/office/cellQuote";
 import { tableText } from "~/scient/dataTable/dataGridModel";
 // SCIENT-FORK:END
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
+import { isPressMove } from "~/lib/pressPointer";
 
 const isSupersededError = Schema.is(SupersededError);
 
@@ -376,6 +378,7 @@ function SpreadsheetGrid(props: {
       | {
           axis: "row" | "column";
           pointerId: number;
+          pointerType: string;
           index: number;
           start: number;
           edge: number;
@@ -661,6 +664,7 @@ function SpreadsheetGrid(props: {
           return {
             axis,
             pointerId: event.pointerId,
+            pointerType: event.pointerType,
             index: indices?.[i - 1] ?? start + i - 1,
             start: axis === "column" ? event.clientX : event.clientY,
             delta: 0,
@@ -715,7 +719,7 @@ function SpreadsheetGrid(props: {
     };
     const pointerMove = (event: PointerEvent) => {
       if (resizing) {
-        if (event.pointerId !== resizing.pointerId) return;
+        if (!isPressMove(resizing, event)) return;
         const point = resizing.axis === "column" ? event.clientX : event.clientY;
         resizing.delta = Math.round(point - resizing.start);
         schedule();
@@ -915,7 +919,7 @@ function SpreadsheetGrid(props: {
         event.preventDefault();
         return;
       }
-      if (command && !event.shiftKey && event.key.toLowerCase() === "c") {
+      if (command && !event.shiftKey && resolveEventKeys(event).has("c")) {
         event.preventDefault();
         copy();
         return;

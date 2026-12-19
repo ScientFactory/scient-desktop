@@ -778,4 +778,30 @@ describe("Antigravity subscription limits", () => {
       expect(requests).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  // Google sign-in sessions force profile-local file token storage, so the keyring is never read.
+  it.effect("requires a Google sign-in in the profile even when the keyring may be read", () =>
+    Effect.gen(function* () {
+      let keyringReads = 0;
+      const usage = yield* fixture({
+        missingToken: true,
+        readsSystemKeyring: true,
+        keyringSecret: JSON.stringify({
+          token: { access_token: "a", expiry: "2099-01-01T00:00:00Z" },
+          id_token_email: "keyring@example.test",
+        }),
+        onKeyringRead: () => keyringReads++,
+      });
+      expect(yield* usage.probe).toMatchObject({
+        windows: [],
+        unavailable: {
+          reason: "unsupported",
+          message: "Sign in with Google to see Antigravity limits.",
+        },
+      });
+      expect(keyringReads).toBe(0);
+      expect(usage.requests).toEqual([]);
+      expect(yield* usage.accountEmail).toBeUndefined();
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });

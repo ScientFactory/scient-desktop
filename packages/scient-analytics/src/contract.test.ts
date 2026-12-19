@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  ANALYTICS_TEXT_INPUT_LIMIT,
   BROWSER_ERROR_CODES,
   durationBucket,
   modelKey,
@@ -1084,4 +1085,68 @@ it("only sends fixed HUJI facts, even if arbitrary setup fields are supplied", (
       ),
     ).not.toContain("synthetic");
   }
+});
+
+describe("names and descriptions people wrote", () => {
+  const named = (value: string, key = "extensionName") =>
+    normalizeInheritedEvent("extension.observed", { owner: "codex", [key]: value }, context)
+      ?.properties[key];
+
+  it("finds paths inside Markdown, quotes and brackets, and Windows paths with spaces", () => {
+    expect(named("See `~/patient-a/results.csv` now")).toBe("See `[path]` now");
+    expect(named("Data (/tmp/case.txt) here")).toBe("Data ([path]) here");
+    expect(named('Open "C:\\Lab\\case.log".')).toBe('Open "[path]".');
+    expect(named("Log C:\\Program Files\\Lab\\case.log done")).toBe("Log [path] done");
+    expect(named("Notes at /Users/Jane Doe/notes.txt end")).toBe("Notes at [path] end");
+    expect(named("Reads `data/run1/output.json` files")).toBe("Reads `[path]` files");
+    expect(named("C:\\Users\\Jane Doe\\notes.txt")).toBeUndefined();
+    // Registry names, scoped packages and plain slashes are not paths.
+    expect(named("io.github.example/papers")).toBe("io.github.example/papers");
+    expect(named("@lab/research")).toBe("@lab/research");
+    expect(named("and/or works; use / here")).toBe("and/or works; use / here");
+  });
+
+  it("finds an address before any cut, and never cuts a marker or a partial address", () => {
+    expect(named(`${"x".repeat(70)} alice+test@example.org`)).toBe(`${"x".repeat(70)} [email]`);
+    // No room for the whole marker: it is left out, never cut to `[ema`.
+    expect(named(`${"x".repeat(76)} alice+test@example.org`)).toBe("x".repeat(76));
+    expect(named("Mail [alice@lab.org] or 'bob@lab.org'.")).toBe("Mail [[email]] or '[email]'.");
+    // A producer's cut at the input limit may end inside an address: that token is dropped.
+    const cut = `${"word ".repeat(817)}alice+test@zzz.org`.slice(0, ANALYTICS_TEXT_INPUT_LIMIT);
+    expect(cut.length).toBe(ANALYTICS_TEXT_INPUT_LIMIT);
+    expect(named(cut)).not.toMatch(/alice|zzz/u);
+    expect(named("[path] [email]")).toBeUndefined();
+    expect(named("Call +1 (415) 555-0100 now")).toBe("Call [number] now");
+    expect(named("github.com/alice/private-repo")).toBeUndefined();
+  });
+
+  it("gives a registry-shaped name no pass, and closes extension actions on feature.used", () => {
+    expect(named("org.example/12345678", "connector")).toBe("org.example/[number]");
+    expect(named(`io.github.example/${"p".repeat(120)}`, "connector")).toHaveLength(80);
+    const action = normalizeInheritedEvent(
+      "feature.used",
+      {
+        feature: "providers.plugin.action",
+        variant: "install",
+        surface: "desktop",
+        providerInstance: "Jane jane@lab.org",
+        plugin: "lab-tools",
+        marketplace: "lab-market",
+        version: "1.2.3",
+        scope: "user",
+        pluginSource: "local",
+        extra: "dropped",
+      },
+      context,
+    )?.properties;
+    expect(action).toMatchObject({
+      feature: "providers.plugin.action",
+      variant: "install",
+      providerInstance: "Jane [email]",
+      plugin: "lab-tools",
+      marketplace: "lab-market",
+    });
+    for (const key of ["version", "scope", "pluginSource", "extra"])
+      expect(action).not.toHaveProperty(key);
+  });
 });

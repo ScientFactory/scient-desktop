@@ -1,9 +1,13 @@
 // SCIENT-OWNED: what T3's speech hook needs to dictate with ChatGPT: which sign-in transcribes, and
 // whether a first dictation should offer ChatGPT beside this computer.
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 
 import { useClientSettings } from "../../hooks/useSettings";
-import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
+import { useEnvironmentProviders } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
 import {
   chatGptDictationChoices,
   chatGptDictationUnavailableMessage,
@@ -12,11 +16,17 @@ import {
 } from "./chatGptDictation";
 import type { ScientDictationContext } from "./dictationDestination";
 
+const NO_PRESENTATION = Atom.make<EnvironmentPresentation | null>(null);
+
 /** True when the environment can run Scient dictation (`voice.dictate`). */
 export function useScientDictationSupported(environmentId: EnvironmentId | null): boolean {
-  return (
-    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.catalogDictation !==
-    undefined
+  // Selects one capability, so unrelated server config updates do not re-render the mic (as T3's).
+  return useAtomValue(
+    environmentId === null
+      ? NO_PRESENTATION
+      : environmentPresentations.presentationAtom(environmentId),
+    (presentation) =>
+      presentation?.serverConfig?.environment.capabilities.catalogDictation !== undefined,
   );
 }
 

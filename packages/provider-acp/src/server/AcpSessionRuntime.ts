@@ -169,9 +169,11 @@ export interface AcpSessionRuntimeOptions {
     readonly title?: string;
     readonly version: string;
   };
+  /** A function picks the method from the negotiated agent's advertised `authMethods`. */
   readonly authMethodId?:
     | string
     | ((initializeResult: EffectAcpSchema.InitializeResponse) => string | undefined)
+    // SCIENT-FORK: Droid's passive mode passes undefined explicitly.
     | undefined;
   /** Authenticate before opening: Antigravity selects its credential source from the method. */
   readonly authenticateEagerly?: boolean;
@@ -2544,16 +2546,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
+    const configuredAuthMethodId = (
+      typeof options.authMethodId === "function"
+        ? options.authMethodId(initializeResult)
+        : options.authMethodId
+    )?.trim();
 
     const authenticateAfterRequired = Effect.fn("AcpSessionRuntime.authenticateAfterRequired")(
       function* (
         authRequiredError: EffectAcpErrors.AcpError,
       ): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
-        const resolvedAuthMethodId =
-          typeof options.authMethodId === "function"
-            ? options.authMethodId(initializeResult)
-            : options.authMethodId;
-        const configuredAuthMethodId = resolvedAuthMethodId?.trim();
         const authMethod = selectAcpAgentAuthMethod(
           initializeResult.authMethods,
           configuredAuthMethodId,
@@ -2656,12 +2658,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     if (options.authenticateEagerly === true) {
       // The configured method is authoritative here: Antigravity accepts
       // methods (API key, Vertex) it does not list in `initialize`.
-      const eagerAuthMethodId =
-        typeof options.authMethodId === "function"
-          ? options.authMethodId(initializeResult)
-          : options.authMethodId;
       const authenticatePayload = {
-        methodId: eagerAuthMethodId ?? "",
+        methodId: configuredAuthMethodId ?? "",
         ...(options.authenticateMeta ? { _meta: options.authenticateMeta } : {}),
       } satisfies EffectAcpSchema.AuthenticateRequest;
       yield* runLoggedRequest(

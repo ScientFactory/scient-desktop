@@ -12,6 +12,7 @@ import {
 import {
   type CustomModelDefinition,
   createModelSelection,
+  hasCuratedModelDefaults,
   normalizeCustomModelSlug,
   readCustomModelEntries,
   resolveAutomaticModel,
@@ -136,9 +137,29 @@ function readInstanceModelPreferences(
     driver,
     models,
     preferences?.hiddenModels ? preferences : undefined,
+    (settings.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === instanceId ? [favorite.model] : [],
+    ),
   );
   // SCIENT-FORK:END
 }
+
+// SCIENT-FORK:START
+/**
+ * A saved or selected model hidden only by Scient's curated default stays selectable, so a
+ * curation change never replaces an explicit choice; one the person hid does not.
+ */
+function curatedOnlyHiddenSelection(
+  settings: UnifiedSettings,
+  instanceId: ProviderInstanceId,
+  selectedModel: string | null | undefined,
+): string | null {
+  if (!selectedModel) return null;
+  const preferences = settings.providerModelPreferences?.[instanceId];
+  // A record without `shownModels` lists every hidden model as the person's choice.
+  return preferences?.hiddenModels.includes(selectedModel) ? null : selectedModel;
+}
+// SCIENT-FORK:END
 
 function applyInstanceModelPreferences(
   options: ReadonlyArray<AppModelOption>,
@@ -236,7 +257,11 @@ export function getAppModelOptionsForInstance(
   entry: ProviderInstanceEntry,
   selectedModel?: string | null,
   // A started thread keeps a model the user hid after picking it; hiding only affects new choices.
-  listOptions?: { readonly keepHiddenSelection?: boolean },
+  listOptions?: {
+    readonly keepHiddenSelection?: boolean;
+    // SCIENT-FORK: a saved choice keeps its model listed when only Scient's curated default hides it.
+    readonly curatedSelection?: string | null | undefined;
+  },
 ): AppModelOption[] {
   const options: AppModelOption[] = entry.models
     .filter((model) => !model.isCustom && !model.unavailableReason)
@@ -276,7 +301,9 @@ export function getAppModelOptionsForInstance(
     applyInstanceModelPreferences(
       options,
       preferences,
-      listOptions?.keepHiddenSelection ? selectedModel : null,
+      listOptions?.keepHiddenSelection
+        ? selectedModel
+        : curatedOnlyHiddenSelection(settings, entry.instanceId, listOptions?.curatedSelection), // SCIENT-FORK
     ),
     entry.models,
     entry.driverKind,
@@ -315,6 +342,8 @@ export function resolveAppModelSelectionForInstance(
   resolutionOptions?: {
     readonly preserveUnavailableSelection?: boolean;
     readonly preserveHiddenSelection?: boolean;
+    // SCIENT-FORK: keep a saved choice that Scient's curated default alone hides.
+    readonly preserveCuratedSelection?: boolean;
   },
 ): string | null {
   const entry = deriveProviderInstanceEntries(providers).find(
@@ -327,7 +356,11 @@ export function resolveAppModelSelectionForInstance(
     resolutionOptions?.preserveUnavailableSelection || resolutionOptions?.preserveHiddenSelection
       ? selectedModel
       : null,
-    { keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true },
+    {
+      keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true,
+      // SCIENT-FORK
+      curatedSelection: resolutionOptions?.preserveCuratedSelection ? selectedModel : null,
+    },
   );
   const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
   if (resolvedSelection) {
@@ -373,7 +406,7 @@ export function resolveEffectiveDefaultModelSelection(
     settings,
     providers,
     selection.model,
-    { preserveUnavailableSelection: true },
+    { preserveUnavailableSelection: true, preserveCuratedSelection: true }, // SCIENT-FORK
   );
   return model === null || model === selection.model ? selection : { ...selection, model };
 }
@@ -424,6 +457,8 @@ export function getCustomModelOptionsByInstance(
         settings,
         entry,
         entry.instanceId === selectedInstanceId ? selectedModel : null,
+        // SCIENT-FORK: a saved choice stays listed when only a curated default hides it.
+        { curatedSelection: entry.instanceId === selectedInstanceId ? selectedModel : null },
       ),
     );
   }
@@ -434,6 +469,7 @@ function getTextGenerationModelOptionsForInstance(
   settings: UnifiedSettings,
   entry: ProviderInstanceEntry,
   selectedModel?: string | null,
+  curatedSelection?: string | null, // SCIENT-FORK
 ): AppModelOption[] {
   const unsupported = new Set(
     entry.models
@@ -441,9 +477,9 @@ function getTextGenerationModelOptionsForInstance(
       .map((model) => model.slug),
   );
   // Filter after custom entries are rebuilt so a display-name override cannot restore a model.
-  return getAppModelOptionsForInstance(settings, entry, selectedModel).filter(
-    (option) => !unsupported.has(option.slug),
-  );
+  return getAppModelOptionsForInstance(settings, entry, selectedModel, {
+    curatedSelection, // SCIENT-FORK
+  }).filter((option) => !unsupported.has(option.slug));
 }
 
 export function getTextGenerationModelOptionsByInstance(
@@ -461,10 +497,45 @@ export function getTextGenerationModelOptionsByInstance(
         settings,
         entry,
         entry.instanceId === selectedInstanceId ? selectedModel : null,
+        entry.instanceId === selectedInstanceId ? selectedModel : null, // SCIENT-FORK
       ),
     ]),
   );
 }
+
+// SCIENT-FORK:START
+/**
+ * A dedicated model's first value: the default text-generation selection when `usable` accepts
+ * it, else the first accepted provider default, then other listed generation model, environment
+ * by environment with its own settings (the shown environment's first).
+ */
+export function dedicatedModelSeed(
+  catalogs: ReadonlyArray<{
+    readonly settings: UnifiedSettings;
+    readonly providers: ReadonlyArray<ServerProvider>;
+  }>,
+  defaultSelection: ModelSelection,
+  usable: (selection: ModelSelection) => boolean,
+): ModelSelection {
+  if (defaultSelection.model !== "" && usable(defaultSelection)) return defaultSelection;
+  for (const { settings, providers } of catalogs) {
+    const providerDefaults = providers.map((provider) =>
+      resolveAppModelSelectionState(settings, [provider]),
+    );
+    const listed = [...getTextGenerationModelOptionsByInstance(settings, providers)].flatMap(
+      ([instanceId, options]) =>
+        options.flatMap((option) =>
+          option.isUnavailable ? [] : [createModelSelection(instanceId, option.slug)],
+        ),
+    );
+    const seed = [...providerDefaults, ...listed].find(
+      (candidate) => candidate.model !== "" && usable(candidate),
+    );
+    if (seed !== undefined) return seed;
+  }
+  return defaultSelection;
+}
+// SCIENT-FORK:END
 
 export function selectsPlanAgent(options: ModelSelection["options"]): boolean {
   return options?.some((option) => option.id === "agent" && option.value === "plan") ?? false;
@@ -496,7 +567,16 @@ export function resolveAppModelSelectionState(
   if (entry) {
     const selectedModel = selectedEntry ? selection.model : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
-    const options = getTextGenerationModelOptionsForInstance(settings, entry);
+    // SCIENT-FORK: a saved model hidden only by a curated default stays selected.
+    const options = getTextGenerationModelOptionsForInstance(settings, entry, null, selectedModel);
+    // SCIENT-FORK:START — the catalog fallback prefers models the person didn't hide.
+    const personHidden = hasCuratedModelDefaults(entry.driverKind)
+      ? (settings.providerModelPreferences?.[entry.instanceId]?.hiddenModels ?? [])
+      : [];
+    const rawCandidates = entry.models.filter(
+      (model) => model.supportsTextGeneration !== false && !model.unavailableReason,
+    );
+    // SCIENT-FORK:END
     const model =
       resolveSelectableModel(entry.driverKind, selectedModel, options) ??
       resolveSelectableModel(
@@ -510,12 +590,12 @@ export function resolveAppModelSelectionState(
       options.find((option) => option.isDefault)?.slug ??
       options[0]?.slug ??
       // SCIENT-FORK:START — an unavailable model is never picked, and a native agent picks only
-      // from the models it shows, so one its curated defaults hide is never chosen.
+      // from the models it shows, so one its curated defaults hide is never chosen. Another
+      // curated driver prefers a model only its defaults hide over one the person hid.
       (entry.driverKind === "pi" || entry.driverKind === "omp" || entry.driverKind === "scient"
         ? undefined
-        : entry.models.find(
-            (model) => model.supportsTextGeneration !== false && !model.unavailableReason,
-          )?.slug) ??
+        : (rawCandidates.find((model) => !personHidden.includes(model.slug)) ?? rawCandidates[0])
+            ?.slug) ??
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Native agent automatic markers are resolved from a discovered
       // catalog. Do not render one as a selectable native model before discovery succeeds.

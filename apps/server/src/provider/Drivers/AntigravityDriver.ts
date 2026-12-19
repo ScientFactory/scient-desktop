@@ -675,7 +675,7 @@ export const AntigravityDriver: ScientProviderDriver<
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       const logFile =
-        profileMcpLogFile === undefined || profileMcpNames.length === 0
+        profileMcpLogFile === undefined
           ? undefined
           : yield* fileSystem
               .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
@@ -994,6 +994,14 @@ export const AntigravityDriver: ScientProviderDriver<
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
+      // SCIENT-FORK: which runtime the last check resolved, for a failed sign-in's analytics.
+      runtimeFacts: () =>
+        activeObservation === undefined
+          ? undefined
+          : {
+              runtimeSource: activeObservation.executable.source,
+              runtimeVersionKnown: activeObservation.executable.version !== null,
+            },
     });
 
     // Health checks must not open an ACP session; PATH agy only runs a cached --version / acp --help probe.

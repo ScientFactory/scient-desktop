@@ -302,3 +302,36 @@ it.effect.each(["current", "target"] as const)(
       ),
     ),
 );
+
+it.effect.each([
+  { name: "a thread with no folder yet", from: null, to: "/project" },
+  { name: "a thread moving between folders", from: "/first", to: "/second" },
+] as const)("reads no workspace paths for $name without a session to keep", ({ from, to }) => {
+  const lookups: Array<string> = [];
+  return Effect.gen(function* () {
+    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+    const current = aliasProjection();
+    const result = yield* service.plan({
+      projection: {
+        ...current,
+        thread: { ...current.thread, worktreePath: from },
+        providerSessions: [],
+      },
+      targetThread: { ...current.thread, worktreePath: to },
+      targetModelSelection: current.thread.modelSelection,
+    });
+    assert.deepEqual(result.releaseProviderSessionIds, []);
+    assert.deepEqual(lookups, []);
+  }).pipe(
+    Effect.provide(
+      layerAliasTest(
+        { [currentInstanceId]: { continuationKey: "codex:account:primary" } },
+        undefined,
+        (path) => {
+          lookups.push(path);
+          return Effect.succeed(path);
+        },
+      ),
+    ),
+  );
+});

@@ -162,7 +162,7 @@ describe("retryFailedUpdateRunServers", () => {
     });
     setUpdateEverythingRun(() => ({
       localVersion: null,
-      phase: "servers",
+      phase: "updating",
       restartAt: null,
       machines: [...serverVersions.keys()].map(failedMachine),
     }));

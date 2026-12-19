@@ -39,6 +39,15 @@ export {
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
+export {
+  activeAudioChoice,
+  AudioChoice,
+  AudioDestination,
+  AudioGrant,
+  pendingAudioGrant,
+  VOICE_AUDIO_GRANT_STORAGE_KEY,
+  voiceAudioGrantSavedKey,
+} from "./destination.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,
@@ -62,6 +71,8 @@ export {
   removeSpeechSynthesisModel,
   startSpeechSynthesis,
 } from "./environment.ts";
-// SCIENT-FORK:START — a failed dictation's heard text lands in its draft the way a transcript does.
+// SCIENT-FORK:START — a failed dictation's heard text lands in its draft the way a transcript does;
+// ChatGPT and Accounts engines are destinations in T3's audio grant.
 export { resolveTranscriptCommit } from "./controller.ts";
+export type { ScientDictationDestination } from "./scientDictationDestination.ts";
 // SCIENT-FORK:END

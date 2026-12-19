@@ -45,6 +45,7 @@ import { layerFromAdaptersEffect as makeLayerEffect } from "./ProviderAdapterReg
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 
 const driver = ProviderDriverKind.make("pi");
 const instanceId = ProviderInstanceId.make("pi-initiated-fixture");
@@ -113,6 +114,7 @@ const withInitiatedWork = <A, E, R>(
           }),
         ),
         Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+        Layer.provide(AgentSourceControlEnvironment.layerNone),
         Layer.provide(
           Layer.mergeAll(
             projectsLayer,

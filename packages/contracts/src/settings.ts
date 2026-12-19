@@ -465,6 +465,11 @@ export const ModelFavorites = Schema.Array(ModelFavorite);
 export const ProviderModelPreference = Schema.Struct({
   hiddenModels: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   modelOrder: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  // SCIENT-FORK:START — models the person turned on against Scient's curated default. Its
+  // presence marks a record that stores only the person's changes: `hiddenModels` then holds
+  // only models they turned off. Records without it predate that and list every hidden model.
+  shownModels: Schema.optionalKey(Schema.Array(Schema.String)),
+  // SCIENT-FORK:END
 });
 export const ProviderModelPreferences = Schema.Record(ProviderInstanceId, ProviderModelPreference);
 export type ModelPreferences = {
@@ -646,6 +651,7 @@ export const ClientSettingsSchema = Schema.Struct({
   persistComposerContextStrip: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  sharedPanelWidth: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 
   favorites: ModelFavorites.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   providerModelPreferences: ProviderModelPreferences.pipe(
@@ -809,6 +815,7 @@ export const ClientSettingsSchema = Schema.Struct({
   snapShotFlash: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   snapShotAnimations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   wordWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  broadcastMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2640,6 +2647,7 @@ export const ServerSettingsPatch = Schema.Struct({
         ...ModelFavorite.fields,
         hidden: Schema.Boolean,
         // Initialize only an absent instance record; a concurrent saved choice always wins.
+        // SCIENT-FORK: read only by servers that predate change-only records; newer ones ignore it.
         initialPreferences: Schema.optionalKey(ProviderModelPreference),
       }),
     ),

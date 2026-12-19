@@ -82,7 +82,11 @@ const isDesktopWslDistroListError = Schema.is(DesktopWslDistroListError);
 export class DesktopWslEnvironment extends Context.Service<
   DesktopWslEnvironment,
   {
+    // The startup check, read synchronously: it decides which primary this launch runs.
     readonly isAvailable: Effect.Effect<boolean>;
+    // WSL can be uninstalled or installed while Desktop runs, and wsl.exe without WSL opens a
+    // Windows install prompt. Ask this, which never runs wsl.exe, before anything that does.
+    readonly recheckAvailability: Effect.Effect<boolean>;
     // UX-only best effort; health checks need probeDistros to distinguish failures from an empty installation.
     readonly listDistros: Effect.Effect<readonly WslDistro[]>;
     readonly probeDistros: Effect.Effect<readonly WslDistro[], DesktopWslDistroListError>;
@@ -109,6 +113,13 @@ export class DesktopWslEnvironment extends Context.Service<
     // SCIENT-FORK:START scient-wsl-runtime-cache
     readonly invalidateRuntime: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
     // SCIENT-FORK:END scient-wsl-runtime-cache
+    // SCIENT-FORK:START — points the scient command in WSL at the cached runtime a backend passed
+    // preflight with, or unlinks it (null) for the mounted tree; best effort.
+    readonly selectCliRuntime: (
+      distro: string | null,
+      runtimeId: string | null,
+    ) => Effect.Effect<void>;
+    // SCIENT-FORK:END
     readonly ensureNodePty: (
       distro: string | null,
       linuxAppRoot: string,
@@ -260,6 +271,10 @@ const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")
 const WSL_RUNTIME_READY_MARKER = ".t3code-wsl-runtime-ready";
 const WSL_RUNTIME_SELECTED_MARKER = ".t3code-wsl-runtime-selected";
 const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
+// SCIENT-FORK:START — Scient's own link: T3 moves `current` in the same ~/.t3/wsl-runtime parent.
+/** Under the runtime parent: a link to the tree the backend last launched, for the scient command. */
+export const WSL_RUNTIME_CURRENT_LINK = "scient-current";
+// SCIENT-FORK:END
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
@@ -306,13 +321,19 @@ export const buildWslRuntimeInstallScript = (
     '    [ -n "$recorded_entry_digest" ] &&',
     '    [ "$recorded_entry_digest" = "$(runtime_server_entry_digest "$runtime_root")" ]',
     "}",
+    "select_runtime() {",
+    `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    // SCIENT-FORK:START — a staged tree can still fail its node-pty probe and fall back to the
+    // mounted tree, so the scient command's link moves only after preflight (selectCliRuntime).
+    // SCIENT-FORK:END
+    "}",
     'mkdir -p "$runtime_parent"',
     `runtime_lock="$runtime_parent/.${safeRuntimeId}.install.lock"`,
     "trap 'exit 1' HUP INT TERM",
     'exec 9> "$runtime_lock"',
     "flock -x 9",
     "if runtime_is_ready; then",
-    `  touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    "  select_runtime",
     `  printf 'runtimeRoot:%s\\n' "$runtime_root"`,
     "  exit 0",
     "fi",
@@ -389,7 +410,7 @@ export const buildWslRuntimeInstallScript = (
     `  printf 'Could not promote WSL runtime cache at %s\\n' "$runtime_root" >&2`,
     "  exit 1",
     "fi",
-    `touch "$runtime_root/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    "select_runtime",
     `printf 'runtimeRoot:%s\\n' "$runtime_root"`,
   ].join("\n");
 };
@@ -426,6 +447,10 @@ export const buildWslRuntimePruneScript = (runtimeId: string, t3Home: string | n
     '  [ -d "$candidate" ] || continue',
     '  [ "$candidate" != "$current_runtime" ] || continue',
     '  [ "$candidate" != "$previous_runtime" ] || continue',
+    // SCIENT-FORK:START — keep the runtime the scient command links to, even when selecting a newer
+    // one failed.
+    `  [ ! "$candidate" -ef "$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}" ] || continue`,
+    // SCIENT-FORK:END
     '  ! runtime_in_use "$candidate" || continue',
     "  candidate_name=${candidate##*/}",
     '  candidate_lock="$runtime_parent/.${candidate_name}.install.lock"',
@@ -458,6 +483,29 @@ export const buildWslRuntimeInvalidateScript = (runtimeId: string): string => {
   ].join("\n");
 };
 // SCIENT-FORK:END scient-wsl-runtime-cache
+
+// SCIENT-FORK:START — the scient command in WSL runs a runtime in this cache, where pruning spares
+// the one it links to and any a process still runs. A null id unlinks it: the mounted fallback tree
+// lives on the Windows side, whose extraction cleanup cannot see WSL processes.
+export const buildWslCliRuntimeSelectScript = (runtimeId: string | null): string => {
+  const link = `"$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}"`;
+  const staging = `"$runtime_parent/.${WSL_RUNTIME_CURRENT_LINK}.tmp.$$"`;
+  return [
+    "set -eu",
+    runtimeParentAssignment(null),
+    ...(runtimeId === null
+      ? [`rm -f ${link}`]
+      : [
+          'mkdir -p "$runtime_parent"',
+          `if ! { ln -sfn ${shellQuote(sanitizeWslRuntimeId(runtimeId))} ${staging} &&`,
+          `  mv -Tf ${staging} ${link}; }; then`,
+          `  rm -f ${staging}`,
+          "  exit 1",
+          "fi",
+        ]),
+  ].join("\n");
+};
+// SCIENT-FORK:END
 
 const parseAbsolutePathField = (stdout: string, field: string): string | null => {
   const prefix = `${field}:`;
@@ -985,6 +1033,28 @@ const invalidateWslRuntimeImpl = Effect.fn("desktop.wsl.invalidateRuntimeImpl")(
 });
 // SCIENT-FORK:END scient-wsl-runtime-cache
 
+// SCIENT-FORK:START — see buildWslCliRuntimeSelectScript.
+const selectWslCliRuntimeImpl = Effect.fn("desktop.wsl.selectCliRuntimeImpl")(function* (
+  distro: string | null,
+  runtimeId: string | null,
+): Effect.fn.Return<void, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const result = yield* runWslShell(
+    distro,
+    buildWslCliRuntimeSelectScript(runtimeId),
+    RUNTIME_INVALIDATE_TIMEOUT,
+    { resolveNode: false },
+  );
+  if (result.transportFailure === null && result.exitCode === 0) return;
+
+  const detail = `${result.stdout}${result.stderr}`.trim().slice(-500);
+  yield* Effect.logWarning("Could not point the scient command in WSL at the backend's runtime.", {
+    distro,
+    runtimeId,
+    detail: detail || `exit ${result.exitCode}`,
+  });
+});
+// SCIENT-FORK:END
+
 const probeWslDistros: Effect.Effect<
   readonly WslDistro[],
   DesktopWslDistroListError,
@@ -1152,17 +1222,77 @@ const getUserHomeImpl = (
     Effect.orElseSucceed(() => Option.none<string>()),
   );
 
+const HKEY_LOCAL_MACHINE = -0x7ffffffe;
+const KEY_READ = 0x20019;
+const ERROR_SUCCESS = 0;
+
 // Store/MSI WSL registers WSLService and inbox WSL registers LxssManager; either key means installed.
-const WSL_SERVICE_KEYS = [
-  "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WSLService",
-  "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LxssManager",
+const WSL_SERVICE_SUBKEYS = [
+  "SYSTEM\\CurrentControlSet\\Services\\WSLService",
+  "SYSTEM\\CurrentControlSet\\Services\\LxssManager",
 ] as const;
-// Always present; when reg.exe cannot read it (e.g. "Prevent access to registry editing tools"),
+// Always present; when the Services root cannot be read (e.g. policy or permissions),
 // a failed service query says nothing about WSL, so fall back to trusting wsl.exe.
-const SERVICES_ROOT_KEY = "HKLM\\SYSTEM\\CurrentControlSet\\Services";
+const SERVICES_ROOT_SUBKEY = "SYSTEM\\CurrentControlSet\\Services";
+const WSL_SERVICE_KEYS = WSL_SERVICE_SUBKEYS.map((subKey) => `HKLM\\${subKey}`);
+const SERVICES_ROOT_KEY = `HKLM\\${SERVICES_ROOT_SUBKEY}`;
 const SERVICE_QUERY_TIMEOUT = Duration.seconds(5);
 
-const wslServiceRegistered = Effect.scoped(
+type KoffiModule = Pick<typeof import("koffi"), "load" | "out" | "pointer">;
+
+export type WslServiceRegistryReader = () => Promise<boolean>;
+
+export function makeWslServiceRegistryReader(
+  loadKoffi: () => Promise<KoffiModule>,
+): WslServiceRegistryReader {
+  const read = async () => {
+    const koffi = await loadKoffi();
+    const advapi32 = koffi.load("advapi32.dll");
+    const regOpenKeyExW = advapi32.func("__stdcall", "RegOpenKeyExW", "int32", [
+      "intptr_t",
+      "str16",
+      "uint32",
+      "uint32",
+      koffi.out(koffi.pointer("void *")),
+    ]);
+    const regCloseKey = advapi32.func("__stdcall", "RegCloseKey", "int32", ["void *"]);
+    const canOpenKey = async (subKey: string) => {
+      const handleOut: [unknown] = [null];
+      const status = await new Promise<number>((resolve, reject) => {
+        regOpenKeyExW.async(
+          HKEY_LOCAL_MACHINE,
+          subKey,
+          0,
+          KEY_READ,
+          handleOut,
+          (error: Error | null, code: number) => (error ? reject(error) : resolve(code)),
+        );
+      });
+      if (status !== ERROR_SUCCESS) return false;
+      regCloseKey(handleOut[0]);
+      return true;
+    };
+    if (!(await canOpenKey(SERVICES_ROOT_SUBKEY))) return true;
+    for (const subKey of WSL_SERVICE_SUBKEYS) {
+      if (await canOpenKey(subKey)) return true;
+    }
+    return false;
+  };
+  // The timeout can stop waiting, but it cannot cancel a native call. Bound outstanding reads.
+  let pending: Promise<boolean> | undefined;
+  return () =>
+    (pending ??= read().finally(() => {
+      pending = undefined;
+    }));
+}
+
+/** Reads the WSL service keys in-process; desktop main provides the koffi reader. */
+export const WslServiceRegistry = Context.Reference<WslServiceRegistryReader | undefined>(
+  "@t3tools/desktop/wsl/DesktopWslEnvironment/WslServiceRegistry",
+  { defaultValue: () => undefined },
+);
+
+const wslServiceRegisteredWithRegExe = Effect.scoped(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const [rootReadable, ...servicesFound] = yield* Effect.forEach(
@@ -1191,6 +1321,23 @@ const wslServiceRegistered = Effect.scoped(
   Effect.map(Option.getOrElse(() => false)),
   Effect.orElseSucceed(() => false),
 );
+
+const wslServiceRegistered = Effect.gen(function* () {
+  const readRegistry = yield* WslServiceRegistry;
+  if (readRegistry !== undefined) {
+    const nativeResult = yield* Effect.tryPromise({
+      try: readRegistry,
+      catch: () => "RegistryReadFailed" as const,
+    }).pipe(
+      Effect.timeoutOption(SERVICE_QUERY_TIMEOUT),
+      Effect.orElseSucceed(() => Option.none<boolean>()),
+    );
+    if (Option.isSome(nativeResult)) {
+      return nativeResult.value;
+    }
+  }
+  return yield* wslServiceRegisteredWithRegExe;
+});
 
 // SCIENT-FORK:START — read explicit slim-package WSL capability metadata from packaged package.json.
 const WslPackageMetadata = Schema.Struct({
@@ -1250,6 +1397,8 @@ export const makeIsAvailable = Effect.fn("DesktopWslEnvironment.makeIsAvailable"
 
 export interface DesktopWslEnvironmentTestStub {
   readonly isAvailable?: boolean;
+  // Defaults to isAvailable.
+  readonly recheckAvailability?: () => boolean;
   readonly distros?: ReadonlyArray<WslDistro>;
   readonly distroListError?: DesktopWslDistroListError;
   readonly windowsToWslPath?: (distro: string | null, windowsPath: string) => Option.Option<string>;
@@ -1268,6 +1417,12 @@ export interface DesktopWslEnvironmentTestStub {
   // SCIENT-FORK:START scient-wsl-runtime-cache
   readonly invalidateRuntime?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
   // SCIENT-FORK:END scient-wsl-runtime-cache
+  // SCIENT-FORK:START — see buildWslCliRuntimeSelectScript.
+  readonly selectCliRuntime?: (
+    distro: string | null,
+    runtimeId: string | null,
+  ) => Effect.Effect<void>;
+  // SCIENT-FORK:END
   readonly ensureNodePty?: (
     distro: string | null,
     linuxAppRoot: string,
@@ -1282,6 +1437,9 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
     DesktopWslEnvironment,
     DesktopWslEnvironment.of({
       isAvailable: Effect.succeed(stub.isAvailable ?? false),
+      recheckAvailability: Effect.sync(
+        () => stub.recheckAvailability?.() ?? stub.isAvailable ?? false,
+      ),
       listDistros: probeDistros.pipe(Effect.orElseSucceed(() => [])),
       probeDistros,
       preWarm: Effect.fn("DesktopWslEnvironment.preWarm")(function () {
@@ -1320,6 +1478,13 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
         },
       ),
       // SCIENT-FORK:END scient-wsl-runtime-cache
+      // SCIENT-FORK:START — see buildWslCliRuntimeSelectScript.
+      selectCliRuntime: Effect.fn("DesktopWslEnvironment.selectCliRuntime")(
+        function (distro, runtimeId) {
+          return stub.selectCliRuntime?.(distro, runtimeId) ?? Effect.void;
+        },
+      ),
+      // SCIENT-FORK:END
       ensureNodePty: Effect.fn("DesktopWslEnvironment.ensureNodePty")(
         function (distro, linuxAppRoot, options) {
           return Effect.succeed(
@@ -1349,8 +1514,7 @@ export const layer = Layer.effect(
     ): Effect.Effect<A, E> =>
       effect.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-    // Cache availability so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
-    const wslAvailable = yield* makeIsAvailable(environment.platform, windir, {
+    const recheckAvailability = makeIsAvailable(environment.platform, windir, {
       isPackaged: environment.isPackaged,
       appRoot: environment.appRoot,
     }).pipe(
@@ -1363,7 +1527,8 @@ export const layer = Layer.effect(
       ),
       Effect.withSpan("desktop.wsl.isAvailable"),
     );
-    const isAvailable = Effect.succeed(wslAvailable);
+    // Cache availability so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
+    const isAvailable = Effect.succeed(yield* recheckAvailability);
 
     const windowsToWslPath = (distro: string | null, windowsPath: string) =>
       provideSpawner(windowsToWslPathImpl(distro, windowsPath)).pipe(
@@ -1389,6 +1554,7 @@ export const layer = Layer.effect(
 
     return DesktopWslEnvironment.of({
       isAvailable,
+      recheckAvailability,
       listDistros: probeDistros.pipe(
         Effect.orElseSucceed(() => []),
         Effect.withSpan("desktop.wsl.listDistros"),
@@ -1415,6 +1581,11 @@ export const layer = Layer.effect(
         return provideSpawner(invalidateWslRuntimeImpl(distro, runtimeId));
       }),
       // SCIENT-FORK:END scient-wsl-runtime-cache
+      // SCIENT-FORK:START — see buildWslCliRuntimeSelectScript.
+      selectCliRuntime: Effect.fn("desktop.wsl.selectCliRuntime")(function (distro, runtimeId) {
+        return provideSpawner(selectWslCliRuntimeImpl(distro, runtimeId));
+      }),
+      // SCIENT-FORK:END
       ensureNodePty: Effect.fn("desktop.wsl.ensureNodePty")(
         function (distro, linuxAppRoot, options) {
           return provideSpawner(ensureNodePtyImpl(distro, linuxAppRoot, options));

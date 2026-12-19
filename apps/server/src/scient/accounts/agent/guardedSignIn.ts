@@ -106,6 +106,7 @@ import { needsYou, personTimeLeft } from "./cardAllowance.ts";
 import {
   accountCredential,
   renewalOutcome,
+  renewalStop,
   renewalTrigger,
   renewalTwoFactor,
   signInSignal,
@@ -1803,13 +1804,17 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     sawCodeBox,
     signedIn: result.outcome === "signed-in",
   });
+  const outcome = renewalOutcome(
+    result.outcome,
+    factor,
+    attemptCause("message" in result ? result.message : undefined, switchedOff),
+  );
   yield* recordRenewal(account, {
     trigger: renewalTrigger(caller),
-    outcome: renewalOutcome(
-      result.outcome,
-      factor,
-      attemptCause("message" in result ? result.message : undefined, switchedOff),
-    ),
+    outcome,
+    ...(outcome === "failed"
+      ? { stopReason: renewalStop(factor, "message" in result ? result.message : undefined) }
+      : {}),
     ...(twoFactor === undefined ? {} : { twoFactor }),
     ...(delivered === undefined || codeStepAt === undefined
       ? {}

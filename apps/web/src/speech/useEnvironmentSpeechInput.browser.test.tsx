@@ -87,35 +87,39 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
-// SCIENT-FORK:START — Scient's voice modules also read the host-environment atom.
 vi.mock("../state/clientHostEnvironment", async () => {
   const { Atom } = await import("effect/reactivity");
-  return {
-    clientHostEnvironmentAtom: Atom.family(() => Atom.make(false)),
-    useIsClientHostEnvironment: () => false,
-  };
+  return { clientHostEnvironmentAtom: Atom.family(() => Atom.make(false)) };
 });
-// SCIENT-FORK:END
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
   // SCIENT-FORK:START — no ChatGPT sign-in to offer.
   useEnvironmentProviders: () => new Map(),
   // SCIENT-FORK:END
-  useEnvironment: (environmentId: string | null) =>
-    environmentId && mocks.connected.has(environmentId)
-      ? {
-          environmentId,
-          serverConfig: {
-            environment: {
-              capabilities: {
-                voiceTranscription: mocks.voiceCapable.has(environmentId),
-                cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
-              },
-            },
-          },
-        }
-      : null,
 }));
+vi.mock("../state/presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentPresentations: {
+      presentationAtom: (environmentId: string) =>
+        Atom.make(
+          mocks.connected.has(environmentId)
+            ? {
+                entry: { target: { label: environmentId } },
+                serverConfig: {
+                  environment: {
+                    capabilities: {
+                      voiceTranscription: mocks.voiceCapable.has(environmentId),
+                      cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
+                    },
+                  },
+                },
+              }
+            : null,
+        ),
+    },
+  };
+});
 vi.mock("../hooks/useSettings", () => ({
   updateClientSettings: vi.fn(),
   getClientSettings: () => ({ ...DEFAULT_CLIENT_SETTINGS, ...mocks.settings }),

@@ -115,6 +115,7 @@ import {
   touchCapture,
 } from "./RecordingCapture.ts";
 import { connectLessonTalk, LessonTalkError, lessonInstructions } from "./lessonTalk.ts";
+import { makeTranscriptionJobRecorder } from "../telemetry/TranscriptionAnalytics.ts"; // SCIENT-FORK
 
 const isLessonTalkError = Schema.is(LessonTalkError);
 import {
@@ -646,6 +647,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.ensuring(Scope.close(jobsScope, Exit.void))),
   );
 
+  const recordJob = yield* makeTranscriptionJobRecorder; // SCIENT-FORK: jobs' context lacks analytics
   const holdContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof acquireTranscriptionHold>>>();
   const run = Effect.runPromiseWith(holdContext);
@@ -663,6 +665,46 @@ const make = Effect.gen(function* () {
       ),
       { signal },
     );
+  // SCIENT-FORK:START — one outcome for each accepted start that failed before its job existed.
+  /** How far a start got: past its input checks, and whether it was preparing the decoder. */
+  interface StartProgress {
+    accepted: boolean;
+    preparingDecoder: boolean;
+  }
+  /**
+   * Records a start that failed before its job existed. A start refused for its input sends
+   * nothing; one that failed preparing FFmpeg, its download or its first run, is `tool-unavailable`.
+   */
+  const recordFailedStart = (
+    error: unknown,
+    start: StartProgress & {
+      readonly engine: string;
+      readonly startedAt: number;
+      readonly signal: AbortSignal;
+      readonly byAgent: boolean;
+      readonly lesson: boolean;
+      readonly subtitleMode?: string | undefined;
+    },
+  ) => {
+    const failureCode =
+      start.preparingDecoder && !start.signal.aborted
+        ? "tool-unavailable"
+        : jobFailure(error, undefined).code;
+    if (!start.accepted || failureCode === "invalid-input") return Promise.resolve();
+    return run(
+      recordJob({
+        stage: start.signal.aborted ? "canceled" : "failed",
+        engine: start.engine,
+        failureCode,
+        startedAt: start.startedAt,
+        byAgent: start.byAgent,
+        lesson: start.lesson,
+        subtitleMode: start.subtitleMode,
+        beforeJob: true,
+      }),
+    );
+  };
+  // SCIENT-FORK:END
   const captureGate = Semaphore.makeUnsafe(1);
   const sessionGate = Semaphore.makeUnsafe(1);
   const recordingSessions = makeRecordingSessions();
@@ -2178,6 +2220,11 @@ const make = Effect.gen(function* () {
           active = current;
           const signal = controller.signal;
           current.source = NodePath.resolve(requestedSource);
+          // SCIENT-FORK:START — a subtitle job's or import's outcome, as a transcription job's.
+          const engine = imported ? "import" : "subtitles";
+          const startedAt = await run(Clock.currentTimeMillis);
+          const start: StartProgress = { accepted: false, preparingDecoder: false };
+          // SCIENT-FORK:END
           try {
             const source = await NodeFSP.realpath(requestedSource);
             current.source = source;
@@ -2186,11 +2233,14 @@ const make = Effect.gen(function* () {
             const previous = imported?.previousId ? await status(imported.previousId) : undefined;
             if (previous && previous.job.source !== source)
               throw invalid("The previous transcript belongs to a different recording.");
+            start.accepted = true; // SCIENT-FORK
             // A transcript file on its own is parsed without FFmpeg, so nothing is downloaded.
+            start.preparingDecoder = !standalone; // SCIENT-FORK
             const ffmpeg = standalone ? "" : await ensureFfmpeg(signal);
             const decoder = standalone
               ? ""
               : (await runMediaTool(ffmpeg, ["-version"], { signal })).stdout.trim();
+            start.preparingDecoder = false; // SCIENT-FORK
             const fingerprinted = await fingerprint(source);
             const standaloneTranscript =
               standalone && "file" in selection
@@ -2264,6 +2314,18 @@ const make = Effect.gen(function* () {
                   }
                   await atomicWrite(NodePath.join(directory, "state.json"), JSON.stringify(state));
                   current.status = { ...current.status, job, state };
+                  // SCIENT-FORK:START — every finished subtitle job's or import's outcome.
+                  await run(
+                    recordJob({
+                      stage: state.stage,
+                      engine,
+                      failureCode: state.stage === "failed" ? state.error?.code : undefined,
+                      startedAt,
+                      byAgent: agent,
+                      lesson: false,
+                    }),
+                  );
+                  // SCIENT-FORK:END
                 });
               }),
             );
@@ -2279,6 +2341,14 @@ const make = Effect.gen(function* () {
             return current.status;
           } catch (error) {
             active = undefined;
+            await recordFailedStart(error, {
+              ...start,
+              engine,
+              startedAt,
+              signal,
+              byAgent: agent,
+              lesson: false,
+            }); // SCIENT-FORK
             throw error;
           }
         }
@@ -2422,6 +2492,10 @@ const make = Effect.gen(function* () {
         const current: Active = { root, controller };
         active = current;
         const signal = controller.signal;
+        // SCIENT-FORK:START — a start's wall time, from before its decoder is prepared.
+        const startedAt = await run(Clock.currentTimeMillis);
+        const start: StartProgress = { accepted: false, preparingDecoder: false };
+        // SCIENT-FORK:END
         try {
           const userSettings = await readSettings();
           const acceleration = userSettings.speechAcceleration;
@@ -2466,9 +2540,12 @@ const make = Effect.gen(function* () {
           }
           if (!(await NodeFSP.stat(source)).isFile())
             throw invalid("Expected a regular audio file.");
+          start.accepted = true; // SCIENT-FORK
           const inputFingerprint = await fingerprint(source);
+          start.preparingDecoder = true; // SCIENT-FORK
           const ffmpeg = await ensureFfmpeg(signal);
           const { stdout } = await runMediaTool(ffmpeg, ["-version"], { signal });
+          start.preparingDecoder = false; // SCIENT-FORK
           const catalog = input.engine === "local" ? getTranscriptionModel(input.model) : undefined;
           if (opts?.scoped && input.engine === "local" && !catalog)
             throw invalid("Select a local model from scient_transcription_engines.");
@@ -2827,6 +2904,21 @@ const make = Effect.gen(function* () {
                 }
                 await atomicWrite(NodePath.join(directory, "state.json"), JSON.stringify(state));
                 update(state);
+                // SCIENT-FORK:START — every finished job's outcome, by closed codes only.
+                if (state.stage !== "paused")
+                  await run(
+                    recordJob({
+                      stage: state.stage,
+                      engine: input.engine,
+                      failureCode: state.stage === "failed" ? state.error?.code : undefined,
+                      startedAt,
+                      resumed: Boolean(resume),
+                      byAgent: agent,
+                      lesson: job.lesson === true,
+                      subtitleMode: input.subtitleMode,
+                    }),
+                  );
+                // SCIENT-FORK:END
                 if (
                   state.stage === "completed" ||
                   state.stage === "failed" ||
@@ -2864,6 +2956,18 @@ const make = Effect.gen(function* () {
           return { job, state: initial };
         } catch (error) {
           active = undefined;
+          // SCIENT-FORK:START — a start that failed before its job existed (no FFmpeg, no model,
+          // no engine) is an outcome too; a job's own end is recorded when it ends.
+          await recordFailedStart(error, {
+            ...start,
+            engine: input.engine,
+            startedAt,
+            signal,
+            byAgent: agent,
+            lesson: opts?.lesson === true,
+            subtitleMode: input.subtitleMode,
+          });
+          // SCIENT-FORK:END
           throw error;
         }
       },

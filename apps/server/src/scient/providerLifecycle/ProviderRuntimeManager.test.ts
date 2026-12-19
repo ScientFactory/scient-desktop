@@ -200,6 +200,7 @@ function makeHarness(
       refreshUsageLimits: () => Effect.void,
       refreshInstance: () => SubscriptionRef.get(providersRef),
       refreshWorkspaceSnapshot: () => SubscriptionRef.get(providersRef),
+      rescanWorkspace: () => Effect.void,
       refreshInstanceStrict: () => SubscriptionRef.get(providersRef),
       refreshInstanceAfterAccountChange: () => SubscriptionRef.get(providersRef),
       readFreshInstance: () => Effect.die("Runtime changes never read fresh account state."),

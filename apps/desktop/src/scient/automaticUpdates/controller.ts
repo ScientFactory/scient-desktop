@@ -16,6 +16,7 @@ import { makeIpcMethod, makeSyncIpcMethod } from "../../ipc/DesktopIpc.ts";
 import { DesktopAppSettings } from "../../settings/DesktopAppSettings.ts";
 import { DesktopUpdates } from "../../updates/DesktopUpdates.ts";
 import { makeRestartCheck } from "../quitGuard/quitGuard.ts";
+import type { InstallSkipReason } from "../updateOutcomes/DesktopUpdateOutcomes.ts";
 
 export const getAutomaticUpdates = makeSyncIpcMethod({
   channel: GET_AUTOMATIC_UPDATES,
@@ -106,21 +107,30 @@ export const startAutomaticUpdates = Effect.fn("desktop.automaticUpdates.start")
       confirmed ? Effect.succeed(true) : safe,
     );
     if (preparedNativeInstall !== "none") return preparedNativeInstall;
+    // Records why this Quit leaves a downloaded update; nothing when none is downloaded.
+    const skipped = (reason: InstallSkipReason) =>
+      updates.noteAutomaticInstallSkipped(reason).pipe(
+        Effect.andThen(updates.isInstallActive),
+        // A manual install may have started while the backend was checking for work.
+        Effect.map((installing) => (installing ? ("cancel" as const) : ("proceed" as const))),
+      );
     // Confirmation permits stopping work, never starting a new update over it.
-    if (confirmed) return "proceed" as const;
-    const version = candidate(yield* updates.getState);
-    if (
-      !version ||
-      !(yield* enabled) ||
-      (yield* updates.isActionActive) ||
-      !(yield* updates.canAutomaticallyInstall) ||
-      !(yield* safe)
-    ) {
-      // A manual install may have started while the backend was checking for work.
-      return (yield* updates.isInstallActive) ? ("cancel" as const) : ("proceed" as const);
+    if (confirmed) {
+      yield* updates.noteAutomaticInstallSkipped("quit-confirmed");
+      return "proceed" as const;
     }
+    const version = candidate(yield* updates.getState);
+    if (!version) return yield* skipped("not-installable");
+    if (!(yield* enabled)) return yield* skipped("automatic-off");
+    if (yield* updates.isActionActive) return yield* skipped("update-busy");
+    if (!(yield* updates.canAutomaticallyInstall)) return yield* skipped("not-installable");
+    if (!(yield* safe)) return yield* skipped("work-running");
     const result = yield* updates.installPrepared(version, { automatic: { reason: "quit", safe } });
-    if (result.quitFallback) return result.quitFallback;
+    if (result.quitFallback) {
+      // A veto asks the person next; their confirmed Quit records the skip.
+      if (result.quitFallback === "unsaved") yield* updates.noteAutomaticInstallSkipped("unsaved");
+      return result.quitFallback;
+    }
     if (result.failed || !result.accepted) {
       return (yield* updates.isInstallActive) ? ("cancel" as const) : ("proceed" as const);
     }

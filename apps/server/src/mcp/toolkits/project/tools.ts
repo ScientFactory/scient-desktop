@@ -191,13 +191,18 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("scient_thread_launch", {
   ...shared,
   description:
-    "New top-level thread. Inherits project, model and mode limits. Outside, pass projectId or scratch. Reuse clientRequestId on retry. Then use scient_thread_inspect or scient_thread_wait. Cite link verbatim.",
+    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `scient_thread_list`. Follow: `scient_thread_inspect`/`scient_thread_wait`. Cite `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
         description: "Fresh folder. Excludes projectId and workspaceStrategy.",
+      }),
+    ),
+    reviewPullRequest: Schema.optional(
+      Schema.String.annotate({
+        description: "Dedicated review thread's PR URL; it settles on merge.",
       }),
     ),
     title: TrimmedNonEmptyString,
@@ -208,7 +213,7 @@ const ThreadLaunchTool = Tool.make("scient_thread_launch", {
     workspaceStrategy: Schema.optional(
       ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "Default root = project checkout. existing_worktree binds worktreePath. worktree excludes uncommitted edits. Honor requested baseRef (default branch if omitted). Independent: remote/branch with startFromOrigin true or local default without remote. Stacked/unpublished: local base, false.",
+          "worktree: from baseRef. Honor a requested base; else independent work: remote/branch (e.g. origin/main), startFromOrigin true; no remote: local default. Stacked/unpublished: local base, startFromOrigin false. existing_worktree: bind worktreePath. root (default): project checkout, not yours. Uncommitted edits not copied.",
       }),
     ),
     message: Schema.optional(
@@ -269,6 +274,7 @@ const ThreadImportTool = Tool.make("scient_thread_import", {
     ThreadImportService.ThreadImportService,
     ProviderRegistry.ProviderRegistry,
     HandoffImport.HandoffImport,
+    ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
   ],

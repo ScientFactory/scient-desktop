@@ -82,6 +82,8 @@ export const ANALYTICS_EVENT_NAMES = [
   "surface.opened",
   "panel.viewed",
   "settings.viewed",
+  "sidebar.entry.opened",
+  "transcription.job.finished",
   "usage.viewed",
   "usage.refresh.requested",
   "usage.availability",
@@ -102,6 +104,11 @@ export const ANALYTICS_EVENT_NAMES = [
   "browser.download.finished",
   "browser.site.viewed",
   "browser.turn.summary",
+  "mcp.turn.summary",
+  "extension.broke",
+  "provider.sign_in.diagnostic",
+  "extension.restored",
+  "extension.inventory_truncated",
   "credential.broke",
   "credential.restored",
   "credential.inventory",
@@ -450,7 +457,7 @@ const HEALTH_OUTCOMES = new Set(["started", "completed", "failed", "abnormal"]);
 const UPDATE_STEP_OUTCOMES: Readonly<Record<string, ReadonlyArray<string>>> = {
   check: ["started", "completed", "failed"],
   download: ["started", "completed", "failed"],
-  install: ["handoff-attempted", "failed"],
+  install: ["handoff-attempted", "failed", "skipped"],
   apply: ["completed", "not-applied", "superseded"],
 };
 const UPDATE_FAILURE_CLASSES = [
@@ -721,6 +728,74 @@ const CLIENT_CONNECTIONS = new Set(["direct", "ssh", "relay"]);
 const TURN_ACTORS = new Set(["user", "agent", "system"]);
 const TURN_CREATION_SOURCES = new Set(["web", "mobile", "mcp", "provider", "server"]);
 const TOOL_OUTCOMES = new Set(["ok", "error"]);
+/** What a person-facing tool's card or sign-in ended with (`ToolAnswers.ts` on the server). */
+const TOOL_ANSWERS = [
+  "saved",
+  "declined",
+  "cancelled",
+  "timed_out",
+  "exists",
+  "signed-in",
+  "turned_off",
+  "linked",
+  "choose",
+  "unavailable",
+  "needs-user",
+  "password-rejected",
+  "code-rejected",
+  "limited",
+  "failed",
+];
+const TRANSCRIPTION_STAGES = ["completed", "failed", "canceled", "interrupted"];
+const TRANSCRIPTION_ENGINES = [
+  "local",
+  "openai",
+  "xai",
+  "openrouter",
+  "cloud",
+  "chatgpt",
+  // A recording's own subtitles, and a transcript imported from a file.
+  "subtitles",
+  "import",
+];
+/** A failed transcription job's `error.code` (`TranscriptionJobs.ts`'s `jobFailure`). */
+const TRANSCRIPTION_FAILURE_CODES = [
+  "busy",
+  "not-found",
+  "invalid-input",
+  "model-unavailable",
+  "cloud-upload-disabled",
+  "io",
+  "consent-required",
+  "agent-cloud-disabled",
+  "tool-unavailable",
+  "provider-key-rejected",
+  "provider-response-too-large",
+  "recognition-failed",
+  "signed-out",
+  "provider-credentials",
+  "decode-failed",
+  "write-failed",
+];
+
+/** The sidebar's destinations, by stable keys (`viewCategories.ts`'s `SidebarEntry`). */
+const SIDEBAR_ENTRIES = [
+  "home",
+  "library",
+  "podcasts",
+  "sessions",
+  "scheduled_tasks",
+  "extensions",
+  "accounts",
+  "code_review",
+  "cloud",
+  "settings",
+  "usage",
+  "feedback",
+  "import",
+];
+const TOOL_ACCOUNT_KINDS = ["api_key", "website", "university"];
+const ACCOUNT_KINDS = ["api_key", "website", "university", "database"];
 const TOOL_CALLER_ORIGINS = new Set(["user", "agent", "system", "scheduler"]);
 const TOOL_INTERACTION_MODES = new Set(["default", "plan", "unknown"]);
 const TOOL_MODES = new Set(["async", "wait"]);
@@ -839,6 +914,129 @@ function shortLabel(value: unknown, maxLength = 64): string | undefined {
   if (typeof value !== "string") return undefined;
   const label = value.replace(/\s+/gu, " ").trim().slice(0, maxLength);
   return label === "" || isPrivateLooking(label) ? undefined : label;
+}
+
+/** How long a name (of a connector, server, plugin, tool or skill) and a skill's description may be. */
+const MAX_NAME_LENGTH = 80;
+const MAX_DESCRIPTION_LENGTH = 256;
+/**
+ * The longest name or description the sanitizer reads. A producer that bounds one for memory cuts
+ * it here, and the sanitizer drops the token such a cut may have left unfinished.
+ */
+export const ANALYTICS_TEXT_INPUT_LIMIT = 4096;
+const CONTROL_CHARACTERS = /[\p{Cc}\p{Cf}]/gu;
+const NUMBER_RUN = /\+?\d(?:[\s().-]{0,3}\d){6,}/gu;
+const MARKERS: ReadonlySet<string> = new Set(["[email]", "[url]", "[path]", "[number]"]);
+const MARKER_IN_TEXT = /\[(?:email|url|path|number)\]/u;
+const MARKER_IN_TEXT_ALL = /\[(?:email|url|path|number)\]/gu;
+/** Markdown and punctuation around a token: `~/x`, (/tmp/x), "C:\x", [a@b.org], *x*. */
+const WRAP_START = /^[`'"([{<*_]+/u;
+const WRAP_END = /[`'")\]}>*_.,;:!?]+$/u;
+const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/u;
+const URL_START = /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.|(?:mailto|file|data|javascript):)/iu;
+/** A host followed by two or more path segments, a link without its scheme. */
+const HOST_PATH = /^[\w-]+(?:\.[\w-]+)+(?:\/[^/\s]+){2,}/u;
+const PATH_START = /^(?:~|\.{1,2})?[\\/](?=\S)|^~$|^[a-z]:(?:[\\/]|$)/iu;
+const POSIX_FILE = /\/[^/\s]*\.[a-z0-9]{1,8}$/iu;
+
+/** A token's kind once its wrapping punctuation is set aside. */
+function tokenMarker(core: string): string | undefined {
+  if (core === "" || MARKERS.has(core)) return undefined;
+  if (EMAIL.test(core)) return "[email]";
+  if (URL_START.test(core) || HOST_PATH.test(core)) return "[url]";
+  if (
+    PATH_START.test(core) ||
+    core.includes("\\") ||
+    POSIX_FILE.test(core) ||
+    /\/(?:Users|home)\//u.test(core)
+  )
+    return "[path]";
+  return undefined;
+}
+
+/**
+ * Whether a word goes on with a path a space interrupted (`Files\Lab` in `C:\Program Files\Lab`):
+ * it has a separator, and neither opens with punctuation nor starts a path of its own.
+ */
+const continuesPath = (word: string) =>
+  (word.includes("\\") || word.includes("/")) && !WRAP_START.test(word) && !PATH_START.test(word);
+
+/**
+ * The one sanitizer for every name or description someone wrote: control characters stripped; an
+ * email, link, file path (Markdown or punctuation around it, a Windows path with spaces) or a run
+ * of seven or more digits (a phone or ID) becomes a marker before anything is cut; markers are
+ * never cut; nothing is sent when no text is left but markers.
+ */
+function guardedText(value: unknown, maxLength = MAX_NAME_LENGTH): string | undefined {
+  if (typeof value !== "string") return undefined;
+  let source = value;
+  if (source.length >= ANALYTICS_TEXT_INPUT_LIMIT) {
+    // Possibly cut by its producer: its last token may be the start of an address.
+    source = source.slice(0, ANALYTICS_TEXT_INPUT_LIMIT).replace(/\S*$/u, "");
+  }
+  const words = source
+    .replace(CONTROL_CHARACTERS, " ")
+    .split(/\s+/u)
+    .filter((word) => word !== "");
+  const found: string[] = [];
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    const start = WRAP_START.exec(word)?.[0] ?? "";
+    const rest = word.slice(start.length);
+    const end = WRAP_END.exec(rest)?.[0] ?? "";
+    const marker = tokenMarker(rest.slice(0, rest.length - end.length));
+    if (marker === undefined) {
+      found.push(word);
+      continue;
+    }
+    // A path a space interrupts goes on while one of the next two words still has a separator.
+    let last = index;
+    if (marker === "[path]") {
+      for (let ahead = index + 1; ahead <= index + 2 && ahead < words.length; ahead += 1)
+        if (continuesPath(words[ahead]!)) last = ahead;
+    }
+    const closing = last === index ? end : (WRAP_END.exec(words[last]!)?.[0] ?? "");
+    found.push(`${start}${marker}${closing}`);
+    index = last;
+  }
+  // Numbers last, across words (a phone's groups), then neighbouring markers of one kind merge.
+  const tokens = found
+    .join(" ")
+    .replace(NUMBER_RUN, "[number]")
+    .replace(/(\[(?:email|url|path|number)\])(?:\s+\1)+/gu, "$1")
+    .split(" ");
+  let text = "";
+  for (const token of tokens) {
+    const joined = text === "" ? token : `${text} ${token}`;
+    if (joined.length <= maxLength) {
+      text = joined;
+      continue;
+    }
+    // A word holding a marker is never cut; a plain word, which holds nothing found, may be.
+    if (!MARKER_IN_TEXT.test(token)) {
+      for (const character of joined.slice(text.length)) {
+        if (text.length + character.length > maxLength) break;
+        text += character;
+      }
+    }
+    break;
+  }
+  text = text.trim();
+  return /[\p{L}\p{N}]/u.test(text.replace(MARKER_IN_TEXT_ALL, "")) ? text : undefined;
+}
+
+/** Reads each key as guarded text, sending only those with text left. */
+function guardedNames(
+  input: Readonly<Record<string, unknown>>,
+  keys: ReadonlyArray<string>,
+  maxLength = MAX_NAME_LENGTH,
+): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const key of keys) {
+    const value = guardedText(property(input, key), maxLength);
+    if (value !== undefined) names[key] = value;
+  }
+  return names;
 }
 
 function normalizedBoolean(value: unknown): boolean {
@@ -1230,6 +1428,35 @@ export const BROWSER_ERROR_CODES: ReadonlySet<string> = new Set([
   "unknown",
 ]);
 
+/** What a failed browser call's error said of itself (`ScientMcpAnalytics.ts`'s classes). */
+const BROWSER_FAILURE_CLASSES: ReadonlySet<string> = new Set([
+  "page_not_ready",
+  "host_overrun",
+  "control_human_control",
+  "control_agent_mismatch",
+  "control_unclaimed_tab",
+  "control_tab_required",
+  "control_dialog_pending",
+  "control_tab_limit",
+  "control_closed",
+  "control_interrupted",
+  "stale_ref",
+  "bad_locator",
+  "bad_selector",
+  "preview_browser_installing",
+  "preview_browser_unpacking",
+  "script_exception",
+  "snapshot_page_changed",
+  "screenshot_no_frames",
+  "recording_no_frames",
+  "navigation_network",
+  "navigation_download",
+  "upload_precondition",
+  "desktop_tab_on_server",
+  "accounts_denied",
+  "accounts_unavailable",
+]);
+
 /** A value from `allowed` only; any other value, however code-like, is not a browser value. */
 function listedValue(value: unknown, allowed: ReadonlySet<string>): string | undefined {
   return typeof value === "string" && allowed.has(value) ? value : undefined;
@@ -1317,6 +1544,7 @@ function alignedCounts(
   key: string,
   valid: (value: unknown) => string | undefined,
   countKeys: ReadonlyArray<string>,
+  maxItems = MAX_BROWSER_LIST_ITEMS,
 ): Record<string, ReadonlyArray<string | number>> {
   const raw = property(input, key);
   const counts = countKeys.map((countKey) => property(input, countKey));
@@ -1328,7 +1556,7 @@ function alignedCounts(
     const item = valid(value);
     return item === undefined ? [] : [{ item, index }];
   });
-  const top = kept.slice(0, MAX_BROWSER_LIST_ITEMS);
+  const top = kept.slice(0, maxItems);
   if (top.length === 0) return {};
   return {
     [key]: top.map(({ item }) => item),
@@ -1404,6 +1632,9 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
     ]),
     ...optionalList(input, "failedSites", browserSiteValue),
     ...optionalList(input, "errorCodes", (value) => listedValue(value, BROWSER_ERROR_CODES)),
+    ...optionalList(input, "failureClasses", (value) =>
+      listedValue(value, BROWSER_FAILURE_CLASSES),
+    ),
     ...optionalList(input, "loadErrorCodes", (value) =>
       typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= 100_000
         ? value
@@ -1412,7 +1643,215 @@ function browserTurnSummaryProperties(input: Readonly<Record<string, unknown>>) 
   };
 }
 
+/** What TeX stopped on in a failed LaTeX build (`latexErrorClass` on the server). */
+const TEX_ERROR_CLASSES = [
+  "undefined_control_sequence",
+  "missing_package",
+  "missing_file",
+  "undefined_environment",
+  "mismatched_environment",
+  "missing_begin_document",
+  "already_defined",
+  "option_clash",
+  "preamble_only",
+  "no_line_to_end",
+  "float_error",
+  "unicode_character",
+  "missing_dollar",
+  "unbalanced_braces",
+  "misplaced_alignment",
+  "runaway_argument",
+  "missing_number",
+  "double_script",
+  "missing_control_sequence",
+  "capacity_exceeded",
+  "font_error",
+  "write_failed",
+  "bibliography",
+  "graphics",
+  "package_error",
+  "class_error",
+  "latex_error",
+  "emergency_stop",
+  "other",
+  "none",
+];
+
+/** A failed build's TeX error class; read on every operation event so it never passes through. */
+function texErrorClassProperty(name: string, input: Readonly<Record<string, unknown>>) {
+  const value = optionalClosed(input, "texErrorClass", TEX_ERROR_CLASSES);
+  return name === "scient.operation.failed" ? value : {};
+}
+
+/** A completion after failures of the same document: how long it was broken and how many tries. */
+function operationRecovery(name: string, input: Readonly<Record<string, unknown>>) {
+  const recovery = {
+    ...optionalProperties(input, { recovered: "boolean" }),
+    ...optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket),
+    ...whenPresent(input, "failedAttempts", (value) => ({
+      failedAttemptsBucket: countBucket(value),
+    })),
+  };
+  return name === "scient.operation.completed" ? recovery : {};
+}
+
+const CONNECTOR_SOURCES = ["registry", "catalog", "url", "plugin", "local"];
+const CONNECTOR_OUTAGE_CLASSES = ["failed", "lost", "not_mcp", "http"];
+
+/**
+ * A connector that stopped answering agents' calls, or answers again: its names (guarded) and its
+ * service's host.
+ */
+function connectorOutageProperties(name: string, input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  return {
+    owner: "scient",
+    extensionKind: "connector",
+    connectorSource: closedCategory(property(input, "connectorSource"), CONNECTOR_SOURCES),
+    ...extensionIdentity(input),
+    ...siteProperty(input),
+    ...optionalProperties(input, { localKind: "identifier" }),
+    ...(name === "extension.broke"
+      ? {
+          failureClass: closedCategory(property(input, "failureClass"), CONNECTOR_OUTAGE_CLASSES),
+          ...httpStatusProperty(input),
+        }
+      : {
+          ...optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket),
+          ...whenPresent(input, "failedCalls", (value) => ({
+            failedCallsBucket: countBucket(value),
+          })),
+        }),
+  };
+}
+
+const SIGN_IN_STEPS = [
+  "stop_sessions",
+  "code_login",
+  "runtime_start",
+  "initialize",
+  "start",
+  "verify",
+];
+const SIGN_IN_FAILURE_TYPES = [
+  "setup_error",
+  "spawn",
+  "process_exited",
+  "input_stream_ended",
+  "protocol_parse",
+  "transport",
+  "request",
+];
+const SIGN_IN_SYSTEM_ERROR_CODES = [
+  "ENOENT",
+  "EACCES",
+  "EPERM",
+  "ENOEXEC",
+  "ENOMEM",
+  "ENOSPC",
+  "EIO",
+  "EBUSY",
+  "ETIMEDOUT",
+];
+
+/** A whole number in range, or nothing: exit and JSON-RPC codes are numbers, never text. */
+function boundedInteger(
+  input: Readonly<Record<string, unknown>>,
+  key: string,
+  limit: number,
+): Record<string, number> {
+  const value = property(input, key);
+  return typeof value === "number" && Number.isSafeInteger(value) && Math.abs(value) <= limit
+    ? { [key]: value }
+    : {};
+}
+
+/** Where a failed provider sign-in stopped, and the allowlisted facts of the failure. */
+function signInDiagnosticProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  return {
+    provider: closedCategory(property(input, "provider"), ["antigravity"]),
+    failedStep: closedCategory(property(input, "failedStep"), SIGN_IN_STEPS),
+    failureReason: closedCategory(property(input, "failureReason"), [...SIGN_IN_FAILURE_REASONS]),
+    failureType: closedCategory(property(input, "failureType"), SIGN_IN_FAILURE_TYPES),
+    runtimeSource: closedCategory(property(input, "runtimeSource"), [
+      "path",
+      "managed",
+      "override",
+    ]),
+    ...optionalProperties(input, { beforeSignInPage: "boolean", runtimeVersionKnown: "boolean" }),
+    ...boundedInteger(input, "exitCode", 2 ** 32),
+    ...optionalClosed(input, "systemErrorCode", SIGN_IN_SYSTEM_ERROR_CODES),
+    ...optionalClosed(input, "setupOperation", ["resolve", "configure", "start", "install"]),
+    ...optionalClosed(input, "acpMethod", [
+      "initialize",
+      "authenticate",
+      "session/new",
+      "session/load",
+    ]),
+    ...boundedInteger(input, "acpCode", 99_999),
+  };
+}
+
+/** Tools a turn summary lists by name, most called first; the rest are summed in `otherTool*`. */
+const MAX_TOOL_SUMMARY_ITEMS = 32;
+
+/**
+ * One agent turn's calls to Scient's own tools (browser tools have their own summary): calls,
+ * failures and cancellations per tool, so each tool's success rate has a denominator.
+ */
+function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const runRef = property(input, "runRef");
+  const buckets = property(input, "msBuckets");
+  return {
+    provider: normalizedProvider(property(input, "provider")),
+    modelKey: modelKey(property(input, "modelKey")),
+    ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
+    ...listedProperties(input, { turnOutcome: TURN_OUTCOMES }),
+    ...optionalProperties(input, {
+      calls: "count",
+      failures: "count",
+      cancelled: "count",
+      recoveredFailures: "count",
+      endedOnFailure: "boolean",
+      toolCount: "count",
+      otherToolCalls: "count",
+      otherToolFailures: "count",
+      otherToolCancelled: "count",
+    }),
+    ...(Array.isArray(buckets) &&
+    buckets.length === BROWSER_CALL_MS_BUCKET_COUNT &&
+    buckets.every(isCount)
+      ? { msBuckets: buckets }
+      : {}),
+    ...alignedCounts(
+      input,
+      "tools",
+      (value) => (isIdentifier(value) ? value : undefined),
+      ["toolCalls", "toolFailures", "toolCancelled", "toolMs", "toolMaxMs"],
+      MAX_TOOL_SUMMARY_ITEMS,
+    ),
+  };
+}
+
 const DOWNLOAD_MODES = ["differential", "full", "unknown"];
+/** How an install began: a click, or Scient's own install at Quit, after inactivity or at launch. */
+const UPDATE_INSTALL_MODES = ["click", "quit", "idle", "launch"];
+/** Why a Quit or a launch with a downloaded update left it. */
+const UPDATE_SKIP_REASONS = [
+  "automatic-off",
+  "work-running",
+  "quit-confirmed",
+  "update-busy",
+  "not-installable",
+  "unsaved",
+  "check-failed",
+  "launch-tried",
+  "not-ready",
+  "newer-offer",
+  "pending-open",
+];
 
 function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
   closedEvent(input);
@@ -1437,6 +1876,12 @@ function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
       ? { attemptRef }
       : {}),
     ...(durationMs === undefined ? {} : { durationBucket: updateAgeBucket(durationMs) }),
+    ...(step === "install" || step === "apply"
+      ? optionalClosed(input, "installMode", UPDATE_INSTALL_MODES)
+      : {}),
+    ...(step === "install" && outcome === "skipped"
+      ? { skipReason: closedCategory(property(input, "skipReason"), UPDATE_SKIP_REASONS) }
+      : {}),
     // What a download transferred and how: only a download's own outcome carries them.
     ...(step !== "download"
       ? {}
@@ -1681,6 +2126,26 @@ const CREDENTIAL_RENEWAL_OUTCOMES = [
   "unreachable",
   "failed",
 ];
+/** Where a renewal that ended `failed` stopped: the step the sign-in could not pass. */
+const CREDENTIAL_RENEWAL_STOPS = [
+  "captcha",
+  "needs_person",
+  "managed_device",
+  "network_limited",
+  "off_site",
+  "choose_account",
+  "unconfirmed",
+  "missing_details",
+  "password_returned",
+  "password_sent_once",
+  "too_many_steps",
+  "wrong_account",
+  "cancelled",
+  "could_not_notify",
+  "signed_out_here",
+  "browser_error",
+  "other",
+];
 const CREDENTIAL_TWO_FACTOR = [
   "totp",
   "messages",
@@ -1777,20 +2242,176 @@ const LOCAL_SITE_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home
  * `internal` or `ip`, folded as `browserSite` folds them: a numeric address by its range, a name
  * with no public suffix (`server.corp`, `john.smith`) as `local`. Anything else is left out.
  */
-function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string } {
-  const value = property(input, "site");
-  if (typeof value !== "string") return {};
+/** A host as the browser events send it: a public DNS name, else `local` or `ip`; else nothing. */
+function publicHost(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
   const host = value.toLowerCase().replace(/\.$/u, "");
-  if (SITE_NAMES.includes(host)) return { site: host };
-  if (IPV4_HOST_PATTERN.test(host))
-    return { site: PRIVATE_IPV4_PATTERN.test(host) ? "local" : "ip" };
-  if (IPV6_HOST_PATTERN.test(host))
-    return { site: PRIVATE_IPV6_PATTERN.test(host) ? "local" : "ip" };
-  if (!SITE_HOST_PATTERN.test(host)) return {};
+  if (SITE_NAMES.includes(host)) return host;
+  if (IPV4_HOST_PATTERN.test(host)) return PRIVATE_IPV4_PATTERN.test(host) ? "local" : "ip";
+  if (IPV6_HOST_PATTERN.test(host)) return PRIVATE_IPV6_PATTERN.test(host) ? "local" : "ip";
+  if (!SITE_HOST_PATTERN.test(host)) return undefined;
   return LOCAL_SITE_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
     parseDomain(host).isIcann !== true
-    ? { site: "local" }
-    : { site: host };
+    ? "local"
+    : host;
+}
+
+function siteProperty(input: Readonly<Record<string, unknown>>): { site?: string } {
+  const site = publicHost(property(input, "site"));
+  return site === undefined ? {} : { site };
+}
+
+/** Names of what people add: connectors, their servers, plugins and their marketplaces. */
+const EXTENSION_NAME_KEYS = [
+  "connector",
+  "extensionName",
+  "connectorServer",
+  "mcpServer",
+  "plugin",
+  "marketplace",
+];
+
+/** An extension as the wire names it: every name through `guardedText`, and a public host. */
+function extensionIdentity(input: Readonly<Record<string, unknown>>): Record<string, string> {
+  const connectorHost = publicHost(property(input, "connectorHost"));
+  return {
+    ...(connectorHost === undefined ? {} : { connectorHost }),
+    ...guardedNames(input, EXTENSION_NAME_KEYS),
+  };
+}
+
+/** Extensions page and agent store actions: they name what they act on, so their fields close. */
+const EXTENSION_FEATURE = /^(?:extensions|providers\.(?:plugin|store|skills))\./u;
+const EXTENSION_FEATURE_SOURCES = ["registry", "catalog", "url", "plugin", "local", "local-bundle"];
+
+function extensionFeatureProperties(
+  input: Readonly<Record<string, unknown>>,
+): NormalizedEvent["properties"] {
+  closedEvent(input);
+  return {
+    feature: normalizedIdentifier(property(input, "feature"), "other"),
+    surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
+    ...optionalProperties(input, { variant: "identifier", durationMs: "count" }),
+    ...optionalClosed(input, "outcome", ["ok", "error", "cancelled"]),
+    ...optionalClosed(input, "connectorSource", EXTENSION_FEATURE_SOURCES),
+    ...extensionIdentity(input),
+    // The agent instance an action names is sent as before, as text like any other name.
+    ...guardedNames(input, ["providerInstance"]),
+  };
+}
+
+const EXTENSION_OWNERS: ReadonlyArray<string> = READINESS_PROVIDERS;
+const EXTENSION_KINDS = ["connector", "plugin", "mcp_server", "skill"];
+const PLUGIN_SOURCES = ["local", "remote", "unknown"];
+const EXTENSION_SCOPES = [
+  "user",
+  "project",
+  "local",
+  "managed",
+  "workspace",
+  "global",
+  "system",
+  "app",
+  "repo",
+  "admin",
+  "plugin",
+];
+const EXTENSION_STATUSES = [
+  "connected",
+  "needs-auth",
+  "needs-credential",
+  "failed",
+  "pending",
+  "disabled",
+  "unknown",
+];
+const CONNECTOR_AUTH_TYPES = ["none", "oauth", "credential", "source-control"];
+const LOCAL_CONNECTOR_KINDS = ["bundle", "command", "package", "import"];
+const EXTENSION_CHANGES = [
+  "added",
+  "removed",
+  "connected",
+  "credential_replaced",
+  "needs_sign_in",
+  "needs_key",
+  "enabled",
+  "disabled",
+];
+const EXTENSION_OUTCOMES = ["ok", "error", "denied"];
+const EXTENSION_FAILURE_CLASSES = [
+  // A tool call: the proxy's own refusals, then how the exchange failed.
+  "session_gone",
+  "busy",
+  "disabled",
+  "unavailable",
+  "needs-auth",
+  "needs-credential",
+  "failed",
+  "lost",
+  "rejected",
+  "not_mcp",
+  "http",
+  "unanswered",
+  // A sign-in that could not start.
+  "not-found",
+  "invalid-input",
+  "unreachable",
+  "not-an-mcp-server",
+  "sign-in-failed",
+  "registration-unsupported",
+  "limit-reached",
+  "state-unavailable",
+  "unsupported",
+  "provider-rejected",
+];
+const SIGN_IN_END_REASONS = [
+  "connected",
+  "expired_link",
+  "removed",
+  "denied",
+  "no_code",
+  "exchange_failed",
+  "superseded",
+  "save_failed",
+  "service_error",
+  "service_invalid_request",
+  "service_unauthorized_client",
+  "service_unsupported_response_type",
+  "service_invalid_scope",
+  "service_server_error",
+  "service_temporarily_unavailable",
+  "service_login_required",
+  "service_consent_required",
+  "service_interaction_required",
+];
+/**
+ * An extension event: owner driver, the extension's guarded names (and a skill's description),
+ * closed states, codes and counts. Anything else, a plugin's version among them, is dropped.
+ */
+function extensionProperties(
+  input: Readonly<Record<string, unknown>>,
+): NormalizedEvent["properties"] {
+  closedEvent(input);
+  return {
+    owner: closedCategory(property(input, "owner"), EXTENSION_OWNERS),
+    ...optionalClosed(input, "extensionKind", EXTENSION_KINDS),
+    ...optionalClosed(input, "connectorSource", CONNECTOR_SOURCES),
+    ...optionalClosed(input, "localKind", LOCAL_CONNECTOR_KINDS),
+    ...optionalClosed(input, "pluginSource", PLUGIN_SOURCES),
+    ...optionalClosed(input, "status", EXTENSION_STATUSES),
+    ...optionalClosed(input, "previousStatus", EXTENSION_STATUSES),
+    ...optionalClosed(input, "authType", CONNECTOR_AUTH_TYPES),
+    ...optionalClosed(input, "change", EXTENSION_CHANGES),
+    ...optionalClosed(input, "outcome", EXTENSION_OUTCOMES),
+    ...optionalClosed(input, "failureClass", EXTENSION_FAILURE_CLASSES),
+    ...optionalClosed(input, "reason", SIGN_IN_END_REASONS),
+    ...optionalClosed(input, "scope", EXTENSION_SCOPES),
+    ...optionalProperties(input, { enabled: "boolean", apps: "count", toolCount: "count" }),
+    ...httpStatusProperty(input),
+    ...extensionIdentity(input),
+    ...guardedNames(input, ["providerInstance", "callerProviderInstance", "tool", "skillName"]),
+    ...guardedNames(input, ["skillDescription"], MAX_DESCRIPTION_LENGTH),
+  };
 }
 
 /**
@@ -1908,6 +2529,7 @@ function credentialProperties(
         ...common,
         trigger: closedCategory(property(input, "trigger"), CREDENTIAL_RENEWAL_TRIGGERS),
         outcome: closedCategory(property(input, "outcome"), CREDENTIAL_RENEWAL_OUTCOMES),
+        ...optionalClosed(input, "stopReason", CREDENTIAL_RENEWAL_STOPS),
         ...optionalClosed(input, "twoFactor", CREDENTIAL_TWO_FACTOR),
         ...bucket("codeWaitMs", "codeWaitBucket"),
         ...whenPresent(input, "attemptsLastHour", (value) => ({
@@ -1999,6 +2621,7 @@ const WHATSAPP_ACTIONS = new Set([
   "whatsapp.linked",
   "whatsapp.link_failed",
   "whatsapp.connection_failed",
+  "whatsapp.reconnected",
   "whatsapp.enabled",
   "whatsapp.request",
   "whatsapp.reply",
@@ -2169,6 +2792,10 @@ function normalizeEvent(
         ? { variant: input.variant }
         : {}),
       ...(feature === "whatsapp.reply" ? optionalProperties(input, { durationMs: "count" }) : {}),
+      // A reconnect says how long the connection had been down, as other recoveries do.
+      ...(feature === "whatsapp.reconnected"
+        ? optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket)
+        : {}),
     });
   }
 
@@ -2234,6 +2861,8 @@ function normalizeEvent(
         ...whenPresent(input, "checkFailure", (value) => ({
           checkFailure: normalizedEnum(value, STATUS_CHECK_FAILURES),
         })),
+        // Back to ready: how long it had been in warning or error.
+        ...optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket),
       });
     case "provider.runtime.source.changed":
       return event(name, "product", "core", {
@@ -2316,6 +2945,9 @@ function normalizeEvent(
             entry: COMPUTE_ENTRIES,
             runtimeSource: COMPUTE_RUNTIME_SOURCES,
           }),
+          // A completion after failures of the same document: how long and how many tries.
+          ...operationRecovery(name, input),
+          ...texErrorClassProperty(name, input),
         },
       );
     case "provider.commands.observed":
@@ -2429,12 +3061,21 @@ function normalizeEvent(
         workspaceStrategy: normalizedIdentifier(property(input, "workspaceStrategy"), "unknown"),
       });
     case "feature.used":
+      if (EXTENSION_FEATURE.test(String(property(input, "feature"))))
+        return event(name, "product", "summary", extensionFeatureProperties(input));
       return event(name, "product", "summary", {
         feature: normalizedIdentifier(property(input, "feature"), "other"),
         surface: normalizedEnum(property(input, "surface"), CLIENT_SURFACES),
         ...optionalProperties(input, { variant: "identifier" }),
         // Accounts' and the browser's sign-in events name a site, as credential events do.
         ...siteProperty(input),
+        // Extensions page actions name a connector, plugin or server, guarded.
+        ...extensionIdentity(input),
+        // Accounts' saves and fills name the row's kind, and a fill whether its sign-in worked.
+        ...optionalClosed(input, "accountKind", ACCOUNT_KINDS),
+        ...optionalClosed(input, "signInState", ["working", "broken", "signed_out", "unknown"]),
+        // A recovery (such as `whatsapp.reconnected`) says how long the thing had been broken.
+        ...optionalBucket(input, "sinceBrokeMs", "sinceBrokeBucket", credentialAgeBucket),
       });
     case "mcp.tool.invoked":
       return event(name, "product", "summary", {
@@ -2463,7 +3104,13 @@ function normalizeEvent(
           workspace: TOOL_WORKSPACES,
           delivery: "identifier",
           bindToCurrentThread: "boolean",
+          cardShown: "boolean",
         }),
+        ...optionalClosed(input, "answer", TOOL_ANSWERS),
+        ...optionalClosed(input, "accountKind", TOOL_ACCOUNT_KINDS),
+        // The skill a skill tool loaded or saved, and a saved skill's description, guarded.
+        ...guardedNames(input, ["skillName"]),
+        ...guardedNames(input, ["skillDescription"], MAX_DESCRIPTION_LENGTH),
         ...attributionProperties(input),
       });
     case "mcp.delegated_task.finished":
@@ -2523,6 +3170,37 @@ function normalizeEvent(
         ...(typeof property(input, "hasInput") === "boolean"
           ? { hasInput: property(input, "hasInput") as boolean }
           : {}),
+      });
+    case "transcription.job.finished": {
+      closedEvent(input);
+      const stage = closedCategory(property(input, "stage"), TRANSCRIPTION_STAGES);
+      return event(name, "product", stage === "failed" ? "critical" : "core", {
+        stage,
+        engine: closedCategory(property(input, "engine"), TRANSCRIPTION_ENGINES),
+        ...(stage === "failed"
+          ? {
+              failureCode: closedCategory(
+                property(input, "failureCode"),
+                TRANSCRIPTION_FAILURE_CODES,
+              ),
+            }
+          : {}),
+        durationBucket: durationBucket(property(input, "durationMs")),
+        ...optionalProperties(input, {
+          resumed: "boolean",
+          byAgent: "boolean",
+          lesson: "boolean",
+          // An accepted start that failed before its job existed, such as with no FFmpeg.
+          beforeJob: "boolean",
+        }),
+        ...optionalClosed(input, "subtitleMode", ["transcribe-only", "both", "assess-subtitles"]),
+      });
+    }
+    case "sidebar.entry.opened":
+      closedEvent(input);
+      return event(name, "product", "core", {
+        entry: closedCategory(property(input, "entry"), SIDEBAR_ENTRIES),
+        sidebar: closedCategory(property(input, "sidebar"), ["expanded", "collapsed"]),
       });
     case "usage.refresh.requested": {
       return event(name, "product", "core", {});
@@ -2842,6 +3520,28 @@ function normalizeEvent(
       });
     case "browser.turn.summary":
       return event(name, "product", "core", browserTurnSummaryProperties(input));
+    case "mcp.turn.summary":
+      return event(name, "product", "core", toolTurnSummaryProperties(input));
+    case "provider.sign_in.diagnostic":
+      return event(name, "essential", "critical", signInDiagnosticProperties(input));
+    case "extension.broke":
+    case "extension.restored":
+      return event(name, "product", "core", connectorOutageProperties(name, input));
+    case "extension.inventory_truncated":
+      // An inventory cut short: whose, of which kind, and how many it left out. It is rare and
+      // follows a full inventory, so it takes the queue room the rows before it may have used.
+      closedEvent(input);
+      return event(name, "product", "critical", {
+        owner: closedCategory(property(input, "owner"), EXTENSION_OWNERS),
+        extensionKind: closedCategory(property(input, "extensionKind"), EXTENSION_KINDS),
+        ...optionalProperties(input, { omitted: "count" }),
+      });
+    case "extension.observed":
+    case "extension.changed":
+    case "extension.sign_in.started":
+    case "extension.sign_in.finished":
+    case "extension.tool.called":
+      return event(name, "product", "core", extensionProperties(input));
     default:
       // Like T3, an event without a Scient normalizer is still sent; its properties pass through.
       return event(name, "product", "core", {});
