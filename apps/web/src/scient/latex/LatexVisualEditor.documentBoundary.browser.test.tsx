@@ -14,7 +14,7 @@ import "./scient-latex.css";
 import { pagedLayoutSettled } from "./latexPagedGeometry";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 import { article, caretAfter, mountVisual } from "./latexVisualBrowser.testkit";
-import { stubLatexReadingFonts } from "./latexVisualTestOwner";
+import { holdLatexReadingFonts, stubLatexReadingFonts } from "./latexVisualTestOwner";
 
 /** Inline formulas render after the text: the page grows under a reader who has already moved. */
 const paragraph = (k: number) =>
@@ -97,7 +97,8 @@ describe("document start and end keys", () => {
   });
 
   it("keeps the end in view through the layout that follows opening", async () => {
-    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    // No page is laid out until the fonts are released: the key lands before all of it.
+    using fonts = holdLatexReadingFonts();
     await using visual = await mountVisual(
       "browser-document-boundary-open",
       paper(40, paragraph(999)),
@@ -107,9 +108,10 @@ describe("document start and end keys", () => {
     );
     const { editor } = visual;
     editor.view.focus();
-    // Pressed while pages are still being laid out, as a reader does right after opening.
-    expect(pagedLayoutSettled(editor.view)).toBe(false);
     await boundaryKey("end");
+    expect(editor.state.selection.head).toBe(textEdge(editor, "end"));
+    expect(pagedLayoutSettled(editor.view)).toBe(false);
+    fonts.release();
     // Settled pages and drawn formulas: nothing is left to move the caret's line.
     await expect
       .poll(

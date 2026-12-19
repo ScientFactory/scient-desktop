@@ -167,6 +167,23 @@ the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not e
 
 ### December 19, 2026
 
+- Test Web 12 › Test › `LatexVisualEditor.documentBoundary.browser.test.tsx` › keeps the end in view through the layout that follows opening.
+  The caret's line ended 3.28 to 3.29 px below the reading area in
+  [queue Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50359352892/job/155358104975) on December 18 (1),
+  then on December 19 in [PR Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50475440880/job/155745759963) (2,
+  [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50475440880/job/155750665255)),
+  [queue Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50477809749/job/155753238122) (3) and
+  [PR Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50480804347/job/155762335368) (4).
+  The reading anchor returns the held line to its offset after every layout pass, so the same
+  overshoot each time means the line was held while already cut off. While pages are laid out,
+  the scroll range can end above the caret's real line, the scroll that revealed it stops short,
+  and the end key held the line there. The key now holds the nearest offset that shows the line
+  whole (`latexBoundaryCaretTop`, unit tested with a revert check), and the anchor scrolls there
+  once layout extends the range. The browser case also pressed the key at a moment it did not
+  control and sometimes after layout had settled. It now holds the math font so no page is laid
+  out until after the key. About 200 instrumented runs on hosted runners (CPU throttling, delayed math
+  rendering, busy workers, held fonts) did not reproduce the overshoot, so the cause is inferred
+  from the failure's geometry and the code.
 - Test › `LatexVisualEditor.formatCaret.browser.test.tsx` › text typed right after a paragraph prefix stays in the block it made.
   One Undo left part of `New ` in four runs. Web 10 kept `Ne` after a heading in
   [the queue](https://github.com/ScientFactory/scient-desktop/actions/runs/50313754955/job/155199891059) (1).
