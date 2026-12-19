@@ -4354,7 +4354,11 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         const generation = tab.control.generation;
-        tab.agentOperating = !READ_OPERATIONS.has(request.operation) && !signInRead;
+        // SCIENT-FORK: Scient's own evaluations only read; the agent's own script may act.
+        tab.agentOperating =
+          !READ_OPERATIONS.has(request.operation) &&
+          !signInRead &&
+          (request.operation !== "evaluate" || request.scientAgentScript === true);
         // SCIENT-FORK:START
         const input = keepInterruption(assertCurrent);
         tab.guardInput = input.check;

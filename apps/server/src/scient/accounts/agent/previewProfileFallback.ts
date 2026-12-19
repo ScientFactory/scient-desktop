@@ -393,18 +393,31 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       }),
     );
     if (!opened.tabId) return status;
-    yield* remember(best.profileId, best.openUrl ?? url);
     // The page that opened is evidence for the profile it opened in.
     const there = yield* invoke<unknown>(
       "evaluate",
       { expression: profileDetectionScript },
       opened.tabId,
     ).pipe(Effect.flatMap(decodeDetection), Effect.option);
-    if (
-      Option.isSome(there) &&
-      there.value.signOutLink &&
-      classifyProfilePage(url, there.value) === "opens"
-    )
+    const reopened = Option.match(there, {
+      onNone: () => "error" as const,
+      onSome: (page) => classifyProfilePage(url, page),
+    });
+    // Only a page seen to open in the new tab switches to it: else the agent keeps its tab.
+    if (reopened !== "opens") {
+      yield* invoke("close", {}, opened.tabId).pipe(Effect.ignore);
+      const shownThere =
+        reopened === "error"
+          ? "a page that couldn't be checked"
+          : reopened === "denied"
+            ? "access denied"
+            : "a sign-in page";
+      return note(
+        `${best.name} passed the check but showed ${shownThere} when opened, so the tab stays in ${profileName}, which showed ${decision.problem}.`,
+      );
+    }
+    yield* remember(best.profileId, best.openUrl ?? url);
+    if (Option.isSome(there) && there.value.signOutLink)
       yield* pageSignedIn(best.profileId, there.value).pipe(Effect.ignore, Effect.forkDetach);
     if (yield* stillCurrent)
       yield* invoke("close", {}, tabId).pipe(Effect.orElseSucceed(() => undefined));

@@ -67,6 +67,11 @@ export interface PreviewAutomationInvokeInput {
   readonly chromeLifetime?: AbortController;
   /** Only Accounts may drive a private sign-in. Never read from tool arguments. */
   readonly guardedSignIn?: true;
+  /**
+   * The agent's own page script (preview_evaluate): a download it starts is the agent's.
+   * Scient's own evaluations leave it out, so they never claim the person's download.
+   */
+  readonly agentScript?: true;
   // SCIENT-FORK:END
   readonly operation: PreviewAutomationOperation;
   readonly input: unknown;
@@ -779,6 +784,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
               ? { scientSignIn: true as const }
               : {}),
+            ...(input.agentScript ? { scientAgentScript: true as const } : {}),
             // SCIENT-FORK:END
             operation: input.operation,
             input: input.input,

@@ -149,6 +149,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       },
       scope,
       operation,
+      // SCIENT-FORK: only the agent's own script can claim a download as the agent's.
+      ...(operation === "evaluate" ? { agentScript: true as const } : {}),
       input: {
         ...(input as object),
         ...persistent,

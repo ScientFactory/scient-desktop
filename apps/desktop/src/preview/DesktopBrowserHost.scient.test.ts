@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { DesktopBrowserEvent } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -498,6 +499,30 @@ describe("DesktopBrowserHost in Scient", () => {
         stalls = false;
         yield* send(host, 3, "Page.captureScreenshot");
         expect((yield* Queue.take(replies)).result?.data).toBe("electron");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a cold guest's capture answers within the server's screenshot wait, draw included",
+    () =>
+      Effect.gen(function* () {
+        // Nothing draws the guest and every Electron capture stalls.
+        const guest = makeGuest(() => new Promise<never>(() => {}));
+        const host = yield* makeHost;
+        host.setCaptureDrawn(key, false);
+        host.attach(key, guest.tab);
+        const replies = yield* watchReplies(host);
+        yield* send(host, 1, "Page.captureScreenshot");
+        yield* settle;
+        // The server gives a screenshot 3 s; the answer comes before then, with time to arrive.
+        for (let waited = 0; waited < 2_600; waited += 100) {
+          yield* TestClock.adjust("100 millis");
+          yield* settle;
+        }
+        const reply = yield* Queue.poll(replies);
+        expect(Option.getOrUndefined(reply)?.error?.message).toContain(
+          "not producing screenshot frames",
+        );
       }).pipe(Effect.scoped),
   );
 

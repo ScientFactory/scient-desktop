@@ -65,11 +65,13 @@ const AGENT_ECHO_MS = 250;
 const PERSON_LONG_USE_MS = 10_000;
 /**
  * Electron's capture of a cold guest (just attached, or just changed process) can reject or stall
- * for a moment, so it is tried a few times; together they stay inside the server's 3 s wait.
+ * for a moment, so it is tried a few times. The draw wait and every attempt share one budget that
+ * answers inside the server's 3 s screenshot wait, with time for the answer to reach it.
  */
 const GUEST_CAPTURE_ATTEMPTS = 3;
-const GUEST_CAPTURE_ATTEMPT_TIMEOUT = "800 millis";
-const GUEST_CAPTURE_RETRY_DELAY = "100 millis";
+const GUEST_CAPTURE_BUDGET_MS = 2_600;
+const GUEST_CAPTURE_ATTEMPT_TIMEOUT_MS = 800;
+const GUEST_CAPTURE_RETRY_DELAY_MS = 100;
 const NO_FRAMES_MESSAGE =
   "The browser is not producing screenshot frames. For a desktop tab, show or restore the Scient window and try again.";
 const SCREENSHOT_TURN_ENDED_MESSAGE =
@@ -644,24 +646,28 @@ export const make = Effect.gen(function* () {
     tab.capturing.add(sent);
     syncPainting(tab);
     try {
+      const endsAt = (await runPromise(Clock.currentTimeMillis)) + GUEST_CAPTURE_BUDGET_MS;
       if (!drawnTabs.has(keyOf(tab.key))) await whenDrawn(tab);
       if (!current()) throw new Error("The page this screenshot was for has moved on.");
       // Each attempt yields the shot, "cdp" for what Electron cannot encode, or nothing.
-      const attempt = Effect.promise(() =>
-        capture(params).then(
-          (shot) => shot ?? ("cdp" as const),
-          () => undefined,
-        ),
-      ).pipe(
-        Effect.timeoutOption(GUEST_CAPTURE_ATTEMPT_TIMEOUT),
-        Effect.map(Option.getOrUndefined),
-      );
+      const attempt = (timeoutMs: number) =>
+        Effect.promise(() =>
+          capture(params).then(
+            (shot) => shot ?? ("cdp" as const),
+            () => undefined,
+          ),
+        ).pipe(Effect.timeoutOption(timeoutMs), Effect.map(Option.getOrUndefined));
       const shot = await runPromise(
         Effect.gen(function* () {
           for (let left = GUEST_CAPTURE_ATTEMPTS; left > 0 && current(); left--) {
-            const taken = yield* attempt;
+            const remaining = endsAt - (yield* Clock.currentTimeMillis);
+            if (remaining <= 0) break;
+            const taken = yield* attempt(Math.min(GUEST_CAPTURE_ATTEMPT_TIMEOUT_MS, remaining));
             if (taken !== undefined) return taken;
-            if (left > 1) yield* Effect.sleep(GUEST_CAPTURE_RETRY_DELAY);
+            // A retry goes only with time left after its delay.
+            if (left === 1) break;
+            if (endsAt - (yield* Clock.currentTimeMillis) <= GUEST_CAPTURE_RETRY_DELAY_MS) break;
+            yield* Effect.sleep(GUEST_CAPTURE_RETRY_DELAY_MS);
           }
           return undefined;
         }),

@@ -37,7 +37,7 @@ function browser(
   refused: (url: string, tabId: string) => boolean = () => false,
 ) {
   const urls = new Map<string, string>([["tab-work", ""]]);
-  const calls: Array<{ operation: string; input: Record<string, unknown> }> = [];
+  const calls: Array<{ operation: string; input: Record<string, unknown>; tabId?: string }> = [];
   const status = (tabId = "tab-work"): PreviewAutomationStatus => ({
     available: true,
     visible: true,
@@ -51,8 +51,8 @@ function browser(
   const invoke = <A>(request: { operation: string; input: unknown; tabId?: string }) =>
     Effect.sync(() => {
       const input = (request.input ?? {}) as Record<string, unknown>;
-      calls.push({ operation: request.operation, input });
       const tabId = request.tabId ?? "tab-work";
+      calls.push({ operation: request.operation, input, tabId });
       if (request.operation === "open") {
         const opened = `tab-${String(input.profileId)}`;
         urls.set(opened, String(input.url));
@@ -663,6 +663,27 @@ it.effect("never switches to a profile refused access, and says which profiles c
     expect(result.accountsNote).toBe(
       "No signed-in browser profile can open this page, so the tab stays in Work. Access denied: Home. Needs sign-in: Work, Main. Ask the user to sign in with an account that has access, or to allow a profile in Settings → Accounts & secrets.",
     );
+    expect((yield* service.snapshot).profileChoices?.threads[threadId]).toBeUndefined();
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps the original tab when the page reopened in the found profile fails", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    // Home's hidden check opens the page; the tab then opened for the agent asks to sign in.
+    let homeLooks = 0;
+    const fake = browser((_url, tabId) => tabId === "tab-home" && ++homeLooks === 1);
+    const url = "https://www.overleaf.com/project";
+    const result = yield* openThrough(service, fake, url);
+    expect(homeLooks).toBe(2);
+    expect(result.tabId).toBe("tab-work");
+    expect(result.accountsNote).toBe(
+      "Home passed the check but showed a sign-in page when opened, so the tab stays in Work, which showed a sign-in page.",
+    );
+    const closed = fake.calls.filter(({ operation }) => operation === "close");
+    expect(closed.map(({ tabId }) => tabId)).not.toContain("tab-work");
+    expect(closed.at(-1)?.tabId).toBe("tab-home");
+    // Nothing is remembered for the thread and site from a page that didn't open.
     expect((yield* service.snapshot).profileChoices?.threads[threadId]).toBeUndefined();
   }).pipe(Effect.scoped),
 );

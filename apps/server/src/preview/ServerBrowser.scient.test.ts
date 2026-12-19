@@ -1501,6 +1501,43 @@ it.live("a person whose press meets the agent's key in the window holds it until
   ).pipe(Effect.provide(layer)),
 );
 
+it.live("only the agent's own page script claims a download, never Scient's inspection", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      const session = desktopConnections[0]!.context.sessions[0]!;
+      const send = session.send.getMockImplementation()!;
+      const marked: Array<boolean> = [];
+      session.send.mockImplementation(async (method, input) => {
+        if (method === "Runtime.evaluate" && (input as { expression?: string }).expression) {
+          // As the desktop's transport forwards Playwright's frame.
+          const sent = await desktopActivity!.forward(
+            JSON.stringify({ id: 1, sessionId: "page", method, params: input }),
+          );
+          marked.push("message" in sent && JSON.parse(sent.message).params.scientActs === true);
+        }
+        return send(method, input);
+      });
+      // Scient's own profile inspection runs in the agent's turn, yet only reads the page.
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "document.title" },
+      });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "document.title" },
+        agentScript: true,
+      });
+      expect(marked).toEqual([false, true]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a user-initiated paper or account check waits for the person's edits to pause", () =>
   Effect.scoped(
     Effect.gen(function* () {

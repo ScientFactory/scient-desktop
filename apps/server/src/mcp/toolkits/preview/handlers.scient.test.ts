@@ -928,6 +928,11 @@ it.effect("preview_evaluate waits as long as asked and writes a large result to 
     const sent = requests.find((request) => request.operation === "evaluate");
     expect(sent).toMatchObject({ timeoutMs: 300_000, input: { expression: "rows()" } });
     expect(sent?.input).not.toHaveProperty("timeoutMs");
+    // Only the agent's own script can claim a download as the agent's; the page cannot set it.
+    expect(sent?.agentScript).toBe(true);
+    expect(requests.filter((request) => request.operation !== "evaluate")).not.toContainEqual(
+      expect.objectContaining({ agentScript: true }),
+    );
 
     value = { rows: 3 };
     expect(yield* evaluate({ tabId: "work-tab", expression: "count()" })).toEqual({
