@@ -8147,9 +8147,11 @@
   "9d69d2b7f981e80b": "Finish setup",
   "45efa5af5fa7233c": "Set up a Scient project",
   "8dfa4e168a42a28a": "Continue only the unchanged setup files.",
-  "354c8d2ee0929a1a": [
+  "568180689d56be91": [
     "Create ",
     ["projectFile"],
+    ", ",
+    ["progressFile"],
     ", ",
     ["agentsFile"],
     ", an Inbox, and a durable local identity."

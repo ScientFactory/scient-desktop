@@ -7813,9 +7813,11 @@
   "9d69d2b7f981e80b": "Concluir configuração",
   "45efa5af5fa7233c": "Configurar um projeto Scient",
   "8dfa4e168a42a28a": "Continuar apenas com os arquivos de configuração inalterados.",
-  "354c8d2ee0929a1a": [
+  "568180689d56be91": [
     "Criar ",
     ["projectFile"],
+    ", ",
+    ["progressFile"],
     ", ",
     ["agentsFile"],
     ", uma caixa de entrada e uma identidade local durável."

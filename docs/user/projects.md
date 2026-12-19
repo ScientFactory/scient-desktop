@@ -38,7 +38,8 @@ to choose a project or add one before sending.
 Select **New project**, type a name and press Enter. Scient creates a folder
 under **Scient Projects** in your home folder. Use **Change location** to
 save it elsewhere. **General** includes the usual Scient project files.
-**Study** adds a Courses folder. **Research** adds Notes and Writing folders.
+**Study** adds a Courses folder with instructions for adding courses. **Research**
+adds Notes and Writing folders.
 
 Select **Choose a folder** to use files already on your computer. Under
 **More options**, **Google Drive** opens a local synced folder. If Scient
@@ -135,14 +136,16 @@ work with files and run commands. To set up the folder later, open its
 To set it up now, choose **Set up a Scient project** in **Add project**.
 Scient creates only the files you're missing.
 
-- Use `PROJECT.md` for the project's purpose, current focus, decisions and open questions.
+- Use `PROJECT.md` for the project's purpose, context and open questions.
+- Use `PROGRESS.md` for where the work stands: current focus, next steps,
+  what you're waiting on and where to resume.
 - Use `AGENTS.md` for instructions that apply across tasks, such as which
   data files to leave untouched.
 - Scient stores the project's local identity in `.scient/project.json`.
 
-You can edit both Markdown files. Setup preserves existing copies and leaves
+You can edit these Markdown files. Setup preserves existing copies and leaves
 your software and Git settings alone. Once setup is complete, you can remove
-either Markdown file without Scient recreating it when you reopen the folder.
+any of them without Scient recreating it when you reopen the folder.
 
 In **Add project**, choose **Finish setup** to resume an interrupted setup
 when the files still match the setup record. If there's a conflict, choose
@@ -151,16 +154,21 @@ If setup fails after the folder opens, choose **Retry setup** in the notificatio
 
 ## What carries over to the next conversation
 
-The starter instructions ask your agent to keep useful context in the project.
-For example, a decision to use the revised survey and the reason for it go in
-`PROJECT.md`. A rule like “Always suggest edits to the abstract before rewriting
-it” belongs in `AGENTS.md`. A grading rule for one course stays in that course's
-notes. A request to shorten one paragraph applies just this once.
+Agents use the built-in **project-memory** skill to keep notes a later
+conversation can pick up from. Ask "Where were we?" to resume.
 
-You can read and edit these notes yourself. Ask the agent to correct an old
-rule or explain what it changed. Anyone who can read the folder can read
-the notes, so keep private details out.
+- `PROGRESS.md` tracks where the work stands and what comes next.
+- `MEMORY.md` records decisions and knowledge worth keeping, such as
+  using the revised survey and why.
+- `LESSONS.md` records mistakes and corrections, such as checking for
+  duplicate participants before counting the cohort.
 
-Setup leaves existing documents alone. It creates no separate memory or
-lessons files. If you already keep these notes, you can link them from your
-project overview and ask your agent to use them when organizing your materials.
+The agent creates `MEMORY.md` and `LESSONS.md` only when there's something
+worth keeping. Agents treat both as working notes to check, not as your
+instructions. A lasting rule like "Always suggest edits to the abstract before
+rewriting it" belongs in `AGENTS.md`. In a Study project, each course keeps its
+own goals, deadlines and progress in its `Course.md`.
+
+You can read and edit these notes yourself, or ask the agent to correct them.
+If you already keep similar notes elsewhere, your agent uses those instead.
+Anyone who can read the folder can read the notes, so keep private details out.

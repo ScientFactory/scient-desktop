@@ -9,14 +9,17 @@ import {
   inboxGuidance,
   isStartingPoint,
   renderAgentsTemplate,
+  renderProgressTemplate,
   renderProjectTemplate,
   starterFolders,
+  starterGuides,
   type StartingPoint,
 } from "./templates.ts";
 
 export const SCIENT_INBOX_MARKER = ".scient-inbox";
 export const SCIENT_PROJECT_FILE = "PROJECT.md";
 export const SCIENT_AGENTS_FILE = "AGENTS.md";
+export const SCIENT_PROGRESS_FILE = "PROGRESS.md";
 export const SCIENT_IDENTITY_FILE = ".scient/project.json";
 export const SCIENT_TRANSACTION_FILE = ".scient/project-init.json";
 export const SCIENT_PREVIOUS_TRANSACTION_FILE = ".scient/init-transaction.json";
@@ -103,7 +106,8 @@ async function snapshotPath(filePath: string): Promise<KnownPathSnapshot> {
     if (value.isDirectory()) return { kind: "directory" };
     return { kind: "other" };
   } catch (error) {
-    if (isNodeError(error, "ENOENT")) return { kind: "missing" };
+    // ENOTDIR: a file stands where a parent folder belongs, which the folder check reports.
+    if (isNodeError(error, "ENOENT") || isNodeError(error, "ENOTDIR")) return { kind: "missing" };
     throw error;
   }
 }
@@ -189,7 +193,14 @@ function parseTransaction(content: string): ProjectInitializationTransaction | n
       return null;
     }
     const inbox = (candidate.identity as ScientProjectIdentity).inboxFolder;
-    const allowed = new Set([SCIENT_PROJECT_FILE, SCIENT_AGENTS_FILE]);
+    const allowed = new Set([
+      SCIENT_PROJECT_FILE,
+      SCIENT_AGENTS_FILE,
+      SCIENT_PROGRESS_FILE,
+      ...starterGuides(candidate.startingPoint as StartingPoint | undefined).map(
+        (guide) => guide.path,
+      ),
+    ]);
     if (inbox !== undefined) {
       const base = inboxName(candidate.title);
       if (
@@ -254,11 +265,17 @@ async function inspectResolvedRoot(
   root: string,
   requestedStarter?: StartingPoint,
 ): Promise<ScientProjectInspection> {
-  const [projectFile, agentsFile, metadataDirectory] = await Promise.all([
+  const [projectFile, agentsFile, progressFile, metadataDirectory] = await Promise.all([
     snapshotPath(NodePath.join(root, SCIENT_PROJECT_FILE)),
     snapshotPath(NodePath.join(root, SCIENT_AGENTS_FILE)),
+    snapshotPath(NodePath.join(root, SCIENT_PROGRESS_FILE)),
     snapshotPath(NodePath.join(root, ".scient")),
   ]);
+  const guideFiles = await Promise.all(
+    starterGuides(requestedStarter).map(
+      async ({ path }) => [path, await snapshotPath(NodePath.join(root, path))] as const,
+    ),
+  );
   const [identityFile, transactionFile, previousTransactionFile] =
     metadataDirectory.kind === "directory"
       ? await Promise.all([
@@ -270,6 +287,8 @@ async function inspectResolvedRoot(
   const knownPaths = [
     [SCIENT_PROJECT_FILE, projectFile],
     [SCIENT_AGENTS_FILE, agentsFile],
+    [SCIENT_PROGRESS_FILE, progressFile],
+    ...guideFiles,
     [SCIENT_IDENTITY_FILE, identityFile],
     [SCIENT_TRANSACTION_FILE, transactionFile],
     [SCIENT_PREVIOUS_TRANSACTION_FILE, previousTransactionFile],
@@ -477,6 +496,8 @@ async function initializeResolvedRoot(
   const candidateFiles = [
     { path: SCIENT_PROJECT_FILE, content: renderProjectTemplate(title, startingPoint) },
     { path: SCIENT_AGENTS_FILE, content: renderAgentsTemplate(startingPoint) },
+    { path: SCIENT_PROGRESS_FILE, content: renderProgressTemplate(startingPoint) },
+    ...starterGuides(startingPoint),
   ];
   if (identity.inboxFolder) {
     candidateFiles.push(

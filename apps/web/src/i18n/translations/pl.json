@@ -8808,9 +8808,11 @@
   "9d69d2b7f981e80b": "Zakończ konfigurację",
   "45efa5af5fa7233c": "Skonfiguruj projekt Scient",
   "8dfa4e168a42a28a": "Kontynuuj tylko z niezmienionymi plikami konfiguracji.",
-  "354c8d2ee0929a1a": [
+  "568180689d56be91": [
     "Utwórz ",
     ["projectFile"],
+    ", ",
+    ["progressFile"],
     ", ",
     ["agentsFile"],
     ", skrzynkę odbiorczą i trwałą lokalną tożsamość."

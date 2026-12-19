@@ -7957,8 +7957,10 @@
   "9d69d2b7f981e80b": "Einrichtung abschließen",
   "45efa5af5fa7233c": "Scient-Projekt einrichten",
   "8dfa4e168a42a28a": "Nur die unveränderten Einrichtungsdateien fortsetzen.",
-  "354c8d2ee0929a1a": [
+  "568180689d56be91": [
     ["projectFile"],
+    ", ",
+    ["progressFile"],
     ", ",
     ["agentsFile"],
     ", einen Eingang und eine dauerhafte lokale Identität erstellen."

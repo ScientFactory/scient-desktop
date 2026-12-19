@@ -7761,9 +7761,11 @@
   "9d69d2b7f981e80b": "Terminer la configuration",
   "45efa5af5fa7233c": "Configurer un projet Scient",
   "8dfa4e168a42a28a": "Ne reprendre que les fichiers de configuration non modifiés.",
-  "354c8d2ee0929a1a": [
+  "568180689d56be91": [
     "Créer ",
     ["projectFile"],
+    ", ",
+    ["progressFile"],
     ", ",
     ["agentsFile"],
     ", une boîte de réception et une identité locale durable."
