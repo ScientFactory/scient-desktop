@@ -110,16 +110,39 @@ describe("prepared projects", () => {
     expect(await NodeFSP.readdir(NodePath.join(root, "Courses"))).toEqual([]);
   });
 
-  it("leaves the folder untouched when Courses is a file", async () => {
-    const root = await fixture();
-    await NodeFSP.writeFile(NodePath.join(root, "Courses"), "Keep this.");
-    const result = await initializeScientProject({ root, startingPoint: "study" });
-    expect(result).toMatchObject({
-      state: "conflicting",
-      created: [],
-      issues: [{ path: "Courses" }],
-    });
-    expect(await NodeFSP.readdir(root)).toEqual(["Courses"]);
+  it.each(["file", "looping link"])(
+    "leaves the folder untouched when Courses is a %s",
+    async (kind) => {
+      const root = await fixture();
+      const courses = NodePath.join(root, "Courses");
+      if (kind === "file") await NodeFSP.writeFile(courses, "Keep this.");
+      else await NodeFSP.symlink(courses, courses);
+      const result = await initializeScientProject({ root, startingPoint: "study" });
+      expect(result).toMatchObject({
+        state: "conflicting",
+        created: [],
+        issues: [{ path: "Courses" }],
+      });
+      expect(await NodeFSP.readdir(root)).toEqual(["Courses"]);
+    },
+  );
+
+  // Projects and pending records from before PROGRESS.md and Courses/AGENTS.md never owned them.
+  it("keeps older projects and pending setups recognized when new setup paths are taken", async () => {
+    const initialized = await fixture();
+    await initializeScientProject({ root: initialized });
+    await NodeFSP.rm(NodePath.join(initialized, "PROGRESS.md"));
+    await NodeFSP.mkdir(NodePath.join(initialized, "PROGRESS.md"));
+    expect((await inspectScientProject(initialized)).state).toBe("initialized");
+
+    const pending = await fixture();
+    await pendingSetup(pending);
+    await NodeFSP.mkdir(NodePath.join(pending, "PROGRESS.md"));
+    await NodeFSP.mkdir(NodePath.join(pending, "Courses", "AGENTS.md"), { recursive: true });
+    const result = await initializeScientProject({ root: pending, startingPoint: "study" });
+    expect(result.state).toBe("initialized");
+    expect(result.created).not.toContain("PROGRESS.md");
+    expect((await NodeFSP.lstat(NodePath.join(pending, "PROGRESS.md"))).isDirectory()).toBe(true);
   });
 
   it("resumes a starter's own guide and refuses another starter's", async () => {

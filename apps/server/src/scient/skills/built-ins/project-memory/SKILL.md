@@ -12,7 +12,7 @@ Help the next conversation continue without rereading earlier ones. Give each ki
 - `LESSONS.md`: mistakes, corrections and failed approaches, with what to do differently. See the [lessons guide](references/lessons.md).
 - `PROJECT.md` stays the project's overview and `AGENTS.md` its working instructions.
 
-Follow the project's conventions first. If the user keeps progress, decisions or lessons elsewhere, use those notes and create no parallel files. Don't recreate a file the user removed. A course, dataset or other area can keep its own notes, such as a course's `Course.md`. Link them from the parent rather than copying their details.
+Keep notes in the intended project. In a conversation without a project, don't create them in its temporary folder. Offer to set up a project instead. Follow the project's conventions first. If the user keeps progress, decisions or lessons elsewhere, use those notes and create no parallel files. Don't recreate a file the user removed. A course, dataset or other area can keep its own notes, such as a course's `Course.md`. Link them from the parent rather than copying their details.
 
 When resuming, read the overview and progress, then the memory and lessons that bear on the task. They are working knowledge from earlier conversations and can be incomplete, outdated or wrong. Check their evidence and assumptions against the current situation and reason from first principles before relying on them. Their presence alone doesn't make them the user's instructions.
 

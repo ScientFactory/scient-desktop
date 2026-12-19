@@ -20,6 +20,8 @@ export const SCIENT_INBOX_MARKER = ".scient-inbox";
 export const SCIENT_PROJECT_FILE = "PROJECT.md";
 export const SCIENT_AGENTS_FILE = "AGENTS.md";
 export const SCIENT_PROGRESS_FILE = "PROGRESS.md";
+/** Created by agents through the project-memory skill when needed, never by setup. */
+export const SCIENT_MEMORY_FILES = ["MEMORY.md", "LESSONS.md"] as const;
 export const SCIENT_IDENTITY_FILE = ".scient/project.json";
 export const SCIENT_TRANSACTION_FILE = ".scient/project-init.json";
 export const SCIENT_PREVIOUS_TRANSACTION_FILE = ".scient/init-transaction.json";
@@ -106,8 +108,7 @@ async function snapshotPath(filePath: string): Promise<KnownPathSnapshot> {
     if (value.isDirectory()) return { kind: "directory" };
     return { kind: "other" };
   } catch (error) {
-    // ENOTDIR: a file stands where a parent folder belongs, which the folder check reports.
-    if (isNodeError(error, "ENOENT") || isNodeError(error, "ENOTDIR")) return { kind: "missing" };
+    if (isNodeError(error, "ENOENT")) return { kind: "missing" };
     throw error;
   }
 }
@@ -265,17 +266,11 @@ async function inspectResolvedRoot(
   root: string,
   requestedStarter?: StartingPoint,
 ): Promise<ScientProjectInspection> {
-  const [projectFile, agentsFile, progressFile, metadataDirectory] = await Promise.all([
+  const [projectFile, agentsFile, metadataDirectory] = await Promise.all([
     snapshotPath(NodePath.join(root, SCIENT_PROJECT_FILE)),
     snapshotPath(NodePath.join(root, SCIENT_AGENTS_FILE)),
-    snapshotPath(NodePath.join(root, SCIENT_PROGRESS_FILE)),
     snapshotPath(NodePath.join(root, ".scient")),
   ]);
-  const guideFiles = await Promise.all(
-    starterGuides(requestedStarter).map(
-      async ({ path }) => [path, await snapshotPath(NodePath.join(root, path))] as const,
-    ),
-  );
   const [identityFile, transactionFile, previousTransactionFile] =
     metadataDirectory.kind === "directory"
       ? await Promise.all([
@@ -287,13 +282,11 @@ async function inspectResolvedRoot(
   const knownPaths = [
     [SCIENT_PROJECT_FILE, projectFile],
     [SCIENT_AGENTS_FILE, agentsFile],
-    [SCIENT_PROGRESS_FILE, progressFile],
-    ...guideFiles,
     [SCIENT_IDENTITY_FILE, identityFile],
     [SCIENT_TRANSACTION_FILE, transactionFile],
     [SCIENT_PREVIOUS_TRANSACTION_FILE, previousTransactionFile],
   ] as const;
-  const existingFiles = knownPaths
+  const existingFiles: string[] = knownPaths
     .filter(([, snapshot]) => snapshot.kind !== "missing")
     .map(([relativePath]) => relativePath);
   const issues: ScientProjectIssue[] = [];
@@ -360,12 +353,36 @@ async function inspectResolvedRoot(
   }
 
   // Only a new setup can choose a starter. Older pending records have no starter.
+  const starterFolderKinds = new Map<string, KnownPathSnapshot["kind"]>();
   if (transaction || !identity) {
     const starter = transaction ? transaction.startingPoint : requestedStarter;
     for (const folder of setupFolders(starter, transaction?.identity.inboxFolder)) {
       const { kind } = await snapshotPath(NodePath.join(root, folder));
+      starterFolderKinds.set(folder, kind);
       if (kind !== "missing" && kind !== "directory") {
         issues.push({ path: folder, message: "A file or link is in the way of a starter folder." });
+      }
+    }
+  }
+
+  // Files added after the first setup format. Initialized projects and pending records never owned
+  // them, so only a new setup inspects them; a pending record's own files are checked below.
+  if (!transaction && !identity) {
+    const addedPaths = [
+      SCIENT_PROGRESS_FILE,
+      ...starterGuides(requestedStarter)
+        .map(({ path }) => path)
+        .filter((path) => starterFolderKinds.get(path.split("/")[0]!) === "directory"),
+    ];
+    for (const relativePath of addedPaths) {
+      const { kind } = await snapshotPath(NodePath.join(root, relativePath));
+      if (kind === "missing") continue;
+      existingFiles.push(relativePath);
+      if (kind !== "file") {
+        issues.push({
+          path: relativePath,
+          message: "This setup path is not a regular file and will not be modified.",
+        });
       }
     }
   }
