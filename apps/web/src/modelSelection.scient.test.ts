@@ -278,9 +278,12 @@ describe("saved choices under curated defaults", () => {
         (candidate) => candidate.model === "muse-wonder-1.0",
       ),
     ).toMatchObject({ instanceId: muse.instanceId, model: "muse-wonder-1.0" });
-    // A usable default is the seed, as before.
-    const usable = createModelSelection(muse.instanceId, "muse-wonder-1.0");
-    expect(dedicatedModelSeed(settings, providers, usable, () => false)).toBe(usable);
+    // A usable default is the seed, as before; one another environment lacks gives way.
+    const wonder = createModelSelection(muse.instanceId, "muse-wonder-1.0");
+    const full = createModelSelection(muse.instanceId, "muse-wonder-full-1.0");
+    const everywhere = (candidate: { model: string }) => candidate.model === "muse-wonder-1.0";
+    expect(dedicatedModelSeed(settings, providers, wonder, everywhere)).toBe(wonder);
+    expect(dedicatedModelSeed(settings, providers, full, everywhere)).toMatchObject(wonder);
   });
 
   it("keeps a picked model hidden only by a curated default, not one the person hid", () => {
