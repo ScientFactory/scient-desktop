@@ -248,6 +248,7 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
       await select(sheet, selection);
       return true;
     },
+    // Each filtered column's hidden values and condition, with the condition's arguments.
     filterRead: async ({ sheet, row, columns }) => {
       const found = [];
       for (const column of columns) {
@@ -257,12 +258,17 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
         const box = await until(() => [...document.querySelectorAll(".waffle-filterbox-container")].find(shown), 3000);
         if (!box) fail("The filter menu of " + ref + " did not open.");
         const condition = label(box.querySelector(".waffle-conditionalformat-condition-type-select .goog-flat-menu-button-caption") || document.createElement("i"));
+        const args = [...box.querySelectorAll(".waffle-conditionalformat-arg1, .waffle-conditionalformat-arg2")]
+          .filter(shown)
+          .map((input) => input.value)
+          .filter((value) => value !== "");
         const hidden = [...box.querySelectorAll(".goog-option[aria-label]:not(.goog-submenu)")]
           .filter((option) => option.getAttribute("aria-checked") === "false")
           .map((option) => option.getAttribute("aria-label"));
         click(button(box, "Cancel"));
         await until(() => !shown(box), 1500);
-        if (hidden.length > 0 || (condition && condition !== "None")) found.push({ column, condition: condition === "None" ? "" : condition, hidden });
+        if (hidden.length > 0 || (condition && condition !== "None"))
+          found.push({ column, condition: condition === "None" ? "" : condition, args, hidden });
       }
       return found;
     },
@@ -282,7 +288,10 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
         if (!box) fail("The filter menu of " + column.column + row + " did not open.");
         for (const value of column.hidden) {
           const option = [...box.querySelectorAll(".goog-option[aria-label]:not(.goog-submenu)")].find((candidate) => candidate.getAttribute("aria-label") === value);
-          if (!option) continue;
+          if (!option) {
+            unrestored.push(column.column + ": " + value + " (no longer a value in the column)");
+            continue;
+          }
           if (option.getAttribute("aria-checked") === "true") click(option);
           if (option.getAttribute("aria-checked") !== "false") unrestored.push(column.column + ": " + value);
         }

@@ -4,8 +4,8 @@ import {
   cellRef,
   columnName,
   numberRuns,
-  parseCell,
   rangeRef,
+  shiftFormula,
   toR1C1,
   type CellAddress,
   type RangeAddress,
@@ -88,8 +88,10 @@ export function shownValue(cell: Cell | undefined): ShownValue {
 const normalizeFormula = (formula: string) =>
   formula
     .replace(/^=/, "")
-    .replace(/"(?:[^"]|"")*"|[^"]+/g, (part) =>
-      part.startsWith('"') ? part : part.replaceAll(/\s+/g, "").toUpperCase(),
+    .replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|[^"']+/g, (part) =>
+      part.startsWith('"') || part.startsWith("'")
+        ? part
+        : part.replaceAll(/\s+/g, "").toUpperCase(),
     );
 
 export function holds(cell: Cell | undefined, value: WriteValue): boolean {
@@ -127,9 +129,13 @@ export function planWrite(sheet: Worksheet, request: WriteRequest): SheetPlan {
   if (headers.size === 0)
     throw new SheetPlanError({ message: `Row ${headerRow} of ${sheet.name} is empty.` });
   const column = (name: string) => {
-    const found =
-      headers.get(name.trim()) ??
-      [...headers].find(([text]) => text.toLowerCase() === name.trim().toLowerCase())?.[1];
+    const wanted = name.trim();
+    const loose = [...headers].filter(([text]) => text.toLowerCase() === wanted.toLowerCase());
+    if (!headers.has(wanted) && loose.length > 1)
+      throw new SheetPlanError({
+        message: `Column "${name}" matches ${loose.map(([text, cols]) => `"${text}" (${cols.map(columnName).join(", ")})`).join(" and ")} in row ${headerRow}; use the exact header.`,
+      });
+    const found = headers.get(wanted) ?? loose[0]?.[1];
     if (!found)
       throw new SheetPlanError({
         message: `No column "${name}" in row ${headerRow} of ${sheet.name}. Headers: ${[...headers.keys()].map((text) => `"${text}"`).join(", ")}.`,
@@ -172,6 +178,13 @@ export function planWrite(sheet: Worksheet, request: WriteRequest): SheetPlan {
       col: column(name),
       value,
     }));
+    for (const [index, target] of targets.entries()) {
+      const same = targets.findIndex((other) => other.col === target.col);
+      if (same !== index)
+        throw new SheetPlanError({
+          message: `"${targets[same]!.name}" and "${target.name}" for key "${key}" are both column ${columnName(target.col)}.`,
+        });
+    }
     const matches = rowsByKey.get(key) ?? [];
     if (matches.length > 1)
       throw new SheetPlanError({
@@ -382,12 +395,6 @@ const sameCell = (left: Cell | undefined, right: Cell | undefined) =>
   (left?.value ?? null) === (right?.value ?? null) && left?.formula === right?.formula;
 
 export interface ReadComparison {
-  /** Target cells that don't hold what was written. */
-  readonly mismatches: ReadonlyArray<{
-    readonly cell: string;
-    readonly expected: WriteValue;
-    readonly actual: ShownValue;
-  }>;
   /** Cells outside the target that changed. */
   readonly outside: ReadonlyArray<CellChange>;
   /** Tabs, hidden rows or columns, or filters that changed. */
@@ -395,19 +402,18 @@ export interface ReadComparison {
 }
 
 /**
- * Compares two reads of the same file: the target cells against what was written, and every
- * other cell, row, column and filter against how it was before.
+ * Compares two reads of the same file: every cell outside the target, and every row, column and
+ * filter, against how it was before. The target itself is checked by key with `verifyByKey`.
  */
 export function compareReads(
   before: Workbook,
   after: Workbook,
   target: {
     readonly sheet: string;
-    readonly cells: ReadonlyMap<string, WriteValue>;
+    readonly cells: ReadonlySet<string>;
     readonly filter?: RangeAddress | null;
   },
 ): ReadComparison {
-  const mismatches: Array<{ cell: string; expected: WriteValue; actual: ShownValue }> = [];
   const outside: CellChange[] = [];
   const structure: string[] = [];
   const names = (workbook: Workbook) => workbook.sheets.map((sheet) => sheet.name);
@@ -437,13 +443,6 @@ export function compareReads(
           });
       }
     }
-    if (isTarget)
-      for (const [ref, value] of target.cells) {
-        const at = parseCell(ref)!;
-        const cell = cellAt(sheet, at.row, at.col);
-        if (!holds(cell, value))
-          mismatches.push({ cell: ref, expected: value, actual: shownValue(cell) });
-      }
     const hiddenColumns = (worksheet: Worksheet) =>
       [...worksheet.hiddenColumns]
         .toSorted((a, b) => a - b)
@@ -471,7 +470,9 @@ export function compareReads(
         `${sheet.name}: hidden rows changed from [${numberRuns(previous.hiddenRows)}] to [${numberRuns(sheet.hiddenRows)}].`,
       );
   }
-  return { mismatches, outside, structure };
+  if (!after.sheets.some((sheet) => sheet.name === target.sheet))
+    structure.push(`Tab ${target.sheet} is gone.`);
+  return { outside, structure };
 }
 
 /** What a read returns for one tab. Dates read as ISO text. */
@@ -514,5 +515,233 @@ export function describeSheet(sheet: Worksheet, withCells: boolean) {
         }
       : {}),
     ...(withCells ? { values, ...(Object.keys(formulas).length > 0 ? { formulas } : {}) } : {}),
+  };
+}
+
+export interface AppendedRow {
+  readonly row: number;
+  readonly key: string;
+  /** Every table cell of the new row: given values, else the template's formula, else empty. */
+  readonly cells: ReadonlyArray<{
+    readonly row: number;
+    readonly col: number;
+    readonly cell: string;
+    readonly column: string | null;
+    readonly value: WriteValue;
+    readonly given: boolean;
+  }>;
+}
+
+/** The full content of each new row. An explicit null clears even where the template has a formula. */
+export function appendedRows(sheet: Worksheet, plan: SheetPlan): AppendedRow[] {
+  const headerText = new Map<number, string>();
+  for (const [col, cell] of sheet.cells.get(plan.headerRow) ?? []) {
+    const text = cellText(cell).trim();
+    if (text !== "") headerText.set(col, text);
+  }
+  return plan.added.map((row) => {
+    const given = new Map(row.cells.map((cell) => [cell.col, cell.after]));
+    const cells = [];
+    for (let col = plan.tableColumns.left; col <= plan.tableColumns.right; col++) {
+      const template =
+        plan.templateRow === undefined ? undefined : cellAt(sheet, plan.templateRow, col);
+      const value: WriteValue = given.has(col)
+        ? given.get(col)!
+        : template?.formula !== undefined
+          ? { formula: shiftFormula(template.formula, row.row - plan.templateRow!, 0) }
+          : null;
+      cells.push({
+        row: row.row,
+        col,
+        cell: cellRef(row.row, col),
+        column: headerText.get(col) ?? null,
+        value,
+        given: given.has(col),
+      });
+    }
+    return { row: row.row, key: row.key, cells };
+  });
+}
+
+export interface PageBlock {
+  readonly target: string;
+  readonly html: string;
+  readonly text: string;
+  readonly scratch?: string;
+}
+
+const pageBlock = (block: Block, scratch?: RangeAddress): PageBlock => {
+  const clip = sheetClipboard(block);
+  return {
+    target: rangeRef(block),
+    html: clip.html,
+    text: clip.text,
+    ...(scratch ? { scratch: rangeRef(scratch) } : {}),
+  };
+};
+
+/** Each block's page arguments as sent, so splits can be judged by their real size. */
+const sentSize = (block: Block) => JSON.stringify(pageBlock(block, block)).length;
+
+/** Splits a rectangle by rows, then by columns, until each part fits one call. */
+export function splitBlock(block: Block, limit: number): Block[] {
+  if (sentSize(block) <= limit) return [block];
+  const height = block.bottom - block.top + 1;
+  const width = block.right - block.left + 1;
+  if (height > 1) {
+    const half = Math.floor(height / 2);
+    return [
+      ...splitBlock(
+        { ...block, bottom: block.top + half - 1, values: block.values.slice(0, half) },
+        limit,
+      ),
+      ...splitBlock({ ...block, top: block.top + half, values: block.values.slice(half) }, limit),
+    ];
+  }
+  if (width > 1) {
+    const half = Math.floor(width / 2);
+    return [
+      ...splitBlock(
+        { ...block, right: block.left + half - 1, values: [block.values[0]!.slice(0, half)] },
+        limit,
+      ),
+      ...splitBlock(
+        { ...block, left: block.left + half, values: [block.values[0]!.slice(half)] },
+        limit,
+      ),
+    ];
+  }
+  throw new SheetPlanError({
+    message: `The value for ${rangeRef(block)} is too long to paste in one step (${sentSize(block)} characters sent, ${limit} allowed).`,
+  });
+}
+
+export interface PageWrite {
+  /** Calls to make in order; each fits one page script. */
+  readonly calls: ReadonlyArray<ReadonlyArray<PageBlock>>;
+  /** The scratch area to clear afterwards. */
+  readonly scratch?: RangeAddress;
+  /** Every column the write pastes into. */
+  readonly columns: ReadonlyArray<number>;
+}
+
+/**
+ * Everything the write will paste, split and packed so each call fits `limit` characters of
+ * arguments. Built before the sheet is touched: a value too large fails here, not halfway.
+ */
+export function pageWrites(
+  sheet: Worksheet,
+  plan: SheetPlan,
+  appended: ReadonlyArray<AppendedRow>,
+  limit: number,
+  maxBlocksPerCall = 30,
+): PageWrite {
+  const split = (blocks: ReadonlyArray<Block>) =>
+    blocks.flatMap((block) => splitBlock(block, limit));
+  const changes = (formulas: boolean) =>
+    plan.changes
+      .filter((change) => isFormula(change.after) === formulas)
+      .map((change) => ({ row: change.row, col: change.col, value: change.after }));
+  // Exact values go through a scratch area and "Paste values only", which keeps each cell's
+  // formatting; formulas are pasted in place. New rows are pasted whole.
+  const valueBlocks = split(groupBlocks(changes(false)));
+  const formulaBlocks = split(groupBlocks(changes(true)));
+  const newBlocks = split(groupBlocks(appended.flatMap((row) => row.cells)));
+  const { areas, bounds } = scratchAreas(sheet, valueBlocks);
+  const blocks = [
+    ...valueBlocks.map((block, index) => pageBlock(block, areas[index])),
+    ...formulaBlocks.map((block) => pageBlock(block)),
+    ...newBlocks.map((block) => pageBlock(block)),
+  ];
+  const calls: PageBlock[][] = [];
+  let current: PageBlock[] = [];
+  let used = 0;
+  for (const block of blocks) {
+    const cost = JSON.stringify(block).length + 1;
+    if (current.length > 0 && (used + cost > limit || current.length >= maxBlocksPerCall)) {
+      calls.push(current);
+      current = [];
+      used = 0;
+    }
+    current.push(block);
+    used += cost;
+  }
+  if (current.length > 0) calls.push(current);
+  const columns = new Set<number>();
+  for (const block of [...valueBlocks, ...formulaBlocks, ...newBlocks])
+    for (let col = block.left; col <= block.right; col++) columns.add(col);
+  return {
+    calls,
+    ...(bounds ? { scratch: bounds } : {}),
+    columns: [...columns].toSorted((a, b) => a - b),
+  };
+}
+
+/** Where each planned cell goes, to tell whether the sheet moved between two reads. */
+export const planAddresses = (plan: SheetPlan) =>
+  [
+    ...plan.changes.map((change) => `${change.key}@${change.cell}`),
+    ...plan.added.map((row) => `${row.key}@${row.row}+`),
+  ].join(",");
+
+export interface KeyMismatch {
+  readonly key: string;
+  readonly column: string;
+  readonly cell: string;
+  readonly expected: WriteValue;
+  readonly actual: ShownValue;
+}
+
+export interface KeyCheck {
+  readonly mismatches: ReadonlyArray<KeyMismatch>;
+  readonly problems: ReadonlyArray<string>;
+}
+
+/**
+ * Checks a write by meaning: in a fresh read, each key's row holds what was written under each
+ * header, wherever the row is now. A missing tab, header or key is a problem, never a pass.
+ */
+export function verifyByKey(
+  after: Workbook,
+  sheetName: string,
+  request: WriteRequest,
+  headerRow: number,
+  appended: ReadonlyArray<AppendedRow>,
+): KeyCheck {
+  const sheet = after.sheets.find((candidate) => candidate.name === sheetName);
+  if (!sheet)
+    return { mismatches: [], problems: [`Tab ${sheetName} is not in the sheet any more.`] };
+  const extra = new Map(
+    appended.map((row) => [
+      row.key,
+      Object.fromEntries(
+        row.cells
+          .filter((cell) => !cell.given && cell.column !== null)
+          .map((cell) => [cell.column!, cell.value]),
+      ),
+    ]),
+  );
+  let plan: SheetPlan;
+  try {
+    plan = planWrite(sheet, {
+      keyColumn: request.keyColumn,
+      headerRow,
+      rows: request.rows.map((row) => ({
+        key: row.key,
+        values: { ...extra.get(row.key.trim()), ...row.values },
+      })),
+    });
+  } catch (error) {
+    return { mismatches: [], problems: [error instanceof Error ? error.message : String(error)] };
+  }
+  return {
+    mismatches: plan.changes.map(({ key, column, cell, after: expected, before: actual }) => ({
+      key,
+      column,
+      cell,
+      expected,
+      actual,
+    })),
+    problems: [],
   };
 }

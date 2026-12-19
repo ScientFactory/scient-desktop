@@ -1,34 +1,41 @@
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 
-import { columnName, rangeRef, shiftFormula, type RangeAddress } from "./a1.ts";
+import { columnName, rangeRef, type RangeAddress } from "./a1.ts";
 import {
   anchorTail,
   checkInsertion,
+  contentLines,
   htmlTextLines,
   markdownLines,
+  occurrences,
   readDocDiscussion,
+  replaceOccurrence,
   textExportLines,
+  type DocComment,
+  type DocReply,
+  type DocSuggestion,
 } from "./docDiscussion.ts";
 import { PAGE_ARGUMENT_BUDGET, type PageOperation } from "./pageScripts.ts";
 import {
+  appendedRows,
   compareReads,
   describeSheet,
-  groupBlocks,
+  pageWrites,
+  planAddresses,
   planWrite,
-  scratchAreas,
-  sheetClipboard,
-  SheetPlanError,
-  type Block,
+  verifyByKey,
+  type KeyCheck,
   type ReadComparison,
   type WriteRequest,
-  type WriteValue,
 } from "./sheetPlan.ts";
 import { GoogleToolError } from "./GoogleToolError.ts";
-import { cellAt, readXlsx } from "./xlsx.ts";
+import { readXlsx, type Worksheet } from "./xlsx.ts";
 
 /** One Google editor tab, driven through page operations and real key presses. */
 export interface GooglePage {
@@ -77,9 +84,10 @@ const attempt = <A>(work: () => Promise<A>, what: string) =>
 export const openFile = Effect.fn("GoogleTools.openFile")(function* (page: GooglePage) {
   const info = yield* page.call<PageInfo>("info");
   const url = new URL(info.url);
-  const match = /^(.*\/(spreadsheets|document|presentation)\/d\/([A-Za-z0-9_-]+))/.exec(
-    url.pathname,
-  );
+  const match =
+    /^(.*?\/(spreadsheets|document|presentation)(?:\/u\/\d+)?\/d\/([A-Za-z0-9_-]+))/.exec(
+      url.pathname,
+    );
   if (url.hostname !== "docs.google.com" || !match)
     return yield* failure(
       `The tab shows ${info.url}, not a Google Docs, Sheets or Slides file. Open the file with preview_open first.`,
@@ -162,33 +170,15 @@ export const readSheet = Effect.fn("GoogleTools.readSheet")(function* (
   };
 });
 
-/** Splits page work into calls that fit one evaluate expression. */
-function batches<T>(items: ReadonlyArray<T>, size: (item: T) => number, maxItems = 30): T[][] {
-  const out: T[][] = [];
-  let current: T[] = [];
-  let used = 0;
-  for (const item of items) {
-    const cost = size(item);
-    if (
-      current.length > 0 &&
-      (used + cost > PAGE_ARGUMENT_BUDGET - 2_000 || current.length >= maxItems)
-    ) {
-      out.push(current);
-      current = [];
-      used = 0;
-    }
-    if (cost > PAGE_ARGUMENT_BUDGET - 2_000)
-      throw new SheetPlanError({
-        message: "One block of cells is too large for one paste; write fewer rows per call.",
-      });
-    current.push(item);
-    used += cost;
-  }
-  if (current.length > 0) out.push(current);
-  return out;
+interface FilterColumn {
+  readonly column: string;
+  readonly condition: string;
+  readonly args?: ReadonlyArray<string>;
+  readonly hidden: ReadonlyArray<string>;
 }
 
-const isFormula = (value: WriteValue) => typeof value === "object" && value !== null;
+/** Room for one call's arguments besides its blocks: sheet name, clear range, JSON framing. */
+const CALL_OVERHEAD = 2_000;
 
 export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
   page: GooglePage,
@@ -208,8 +198,16 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
     return yield* failure(
       `No tab named ${sheetName}. Tabs: ${before.sheets.map((candidate) => candidate.name).join(", ")}.`,
     );
-  const plan = yield* Effect.try({
-    try: () => planWrite(sheet, input),
+  const planned = (worksheet: Worksheet) =>
+    Effect.try({
+      try: () => planWrite(worksheet, input),
+      catch: (cause) => failure(cause instanceof Error ? cause.message : String(cause)),
+    });
+  const plan = yield* planned(sheet);
+  const appended = appendedRows(sheet, plan);
+  // Everything to paste is split and packed now, so a value too large stops the write here.
+  const writes = yield* Effect.try({
+    try: () => pageWrites(sheet, plan, appended, PAGE_ARGUMENT_BUDGET - CALL_OVERHEAD),
     catch: (cause) => failure(cause instanceof Error ? cause.message : String(cause)),
   });
 
@@ -238,65 +236,29 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
       before: was,
       after,
     })),
-    ...(plan.added.length > 0
+    ...(appended.length > 0
       ? {
-          added: plan.added.map((row) => ({
+          added: appended.map((row) => ({
             row: row.row,
             key: row.key,
             ...(plan.templateRow ? { formattedLike: plan.templateRow } : {}),
+            cells: Object.fromEntries(
+              row.cells
+                .filter((cell) => cell.value !== null || cell.given)
+                .map((cell) => [cell.cell, cell.value]),
+            ),
           })),
         }
       : {}),
     unchanged: plan.unchanged,
     ...(resetFilter
       ? {
-          filter: `The filter on ${rangeRef(filter!)} ${hiddenTargets.length > 0 ? `hides target rows ${hiddenTargets.join(", ")}` : "does not cover the new rows"}; the write turns it off and back on${filterAfter !== filter ? ` over ${rangeRef(filterAfter!)}` : ""} with the same hidden values.`,
+          filter: `The filter on ${rangeRef(filter!)} ${hiddenTargets.length > 0 ? `hides target rows ${hiddenTargets.join(", ")}` : "does not cover the new rows"}; the write turns it off and back on${filterAfter !== filter ? ` over ${rangeRef(filterAfter!)}` : ""} with the same hidden values. A filter by condition stops the write before any change.`,
         }
       : {}),
   };
   if (input.dryRun || (plan.changes.length === 0 && plan.added.length === 0))
     return { ...summary, written: false };
-
-  const quoted = (block: Block) => {
-    const clip = sheetClipboard(block);
-    return { target: rangeRef(block), html: clip.html, text: clip.text };
-  };
-  // Exact values go through a scratch area and "Paste values only", which keeps each cell's
-  // formatting; formulas are pasted in place. New rows are pasted whole, then formatted
-  // like the template row.
-  const valueBlocks = groupBlocks(
-    plan.changes
-      .filter((change) => !isFormula(change.after))
-      .map((change) => ({ ...change, value: change.after })),
-  );
-  const formulaBlocks = groupBlocks(
-    plan.changes
-      .filter((change) => isFormula(change.after))
-      .map((change) => ({ ...change, value: change.after })),
-  );
-  const { areas, bounds } = scratchAreas(sheet, valueBlocks);
-  const expected = new Map<string, WriteValue>();
-  for (const change of plan.changes) expected.set(change.cell, change.after);
-  const newCells: Array<{ row: number; col: number; value: WriteValue }> = [];
-  for (const row of plan.added) {
-    const given = new Map(row.cells.map((cell) => [cell.col, cell.after]));
-    for (let col = plan.tableColumns.left; col <= plan.tableColumns.right; col++) {
-      const template = plan.templateRow ? cellAt(sheet, plan.templateRow, col) : undefined;
-      const value: WriteValue =
-        given.get(col) ??
-        (template?.formula !== undefined
-          ? { formula: shiftFormula(template.formula, row.row - plan.templateRow!, 0) }
-          : null);
-      newCells.push({ row: row.row, col, value });
-      expected.set(`${columnName(col)}${row.row}`, value);
-    }
-  }
-  const newBlocks = groupBlocks(newCells);
-  const pageBlocks = [
-    ...valueBlocks.map((block, index) => ({ ...quoted(block), scratch: rangeRef(areas[index]!) })),
-    ...formulaBlocks.map(quoted),
-    ...newBlocks.map(quoted),
-  ];
 
   const timing: Record<string, number> = {};
   const timed = Effect.fn("GoogleTools.timed")(function* <A, E>(
@@ -309,48 +271,87 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
     return value;
   });
 
-  type FilterColumn = { column: string; condition: string; hidden: ReadonlyArray<string> };
-  let criteria: ReadonlyArray<FilterColumn> = [];
-  let filterRemoved = false;
-  let unrestored: ReadonlyArray<string> = [];
+  // What the write has changed so far, so cleanup undoes exactly that, however the write ends.
+  // Each flag is set before the step that may change the sheet: a step that fails halfway still
+  // gets undone, and undoing a step that didn't happen is harmless.
+  const state = {
+    shownColumns: [] as number[],
+    filterRemoved: false,
+    scratchUsed: false,
+    criteria: [] as ReadonlyArray<FilterColumn>,
+  };
+  const unrestored: string[] = [];
+  const columnLetters = Array.from(
+    { length: filter ? filter.right - filter.left + 1 : 0 },
+    (_, index) => columnName(filter!.left + index),
+  );
   const restoreFilter = Effect.gen(function* () {
-    if (!filterRemoved) return;
+    if (!state.filterRemoved) return;
+    const wanted = state.criteria.filter((column) => column.hidden.length > 0);
     const restored = yield* page.call<{ unrestored: string[] }>(
       "filterCreate",
-      {
-        sheet: sheetName,
-        range: rangeRef(filterAfter!),
-        row: filter!.top,
-        columns: criteria.filter((column) => column.hidden.length > 0),
-      },
+      { sheet: sheetName, range: rangeRef(filterAfter!), row: filter!.top, columns: wanted },
       60_000,
     );
-    filterRemoved = false;
-    unrestored = [
-      ...restored.unrestored,
-      ...criteria
-        .filter((column) => column.condition !== "")
-        .map((column) => `${column.column}: condition "${column.condition}"`),
-    ];
+    state.filterRemoved = false;
+    unrestored.push(...restored.unrestored);
+    // Read the filter back: every value hidden before is hidden again.
+    const now = yield* page.call<FilterColumn[]>(
+      "filterRead",
+      { sheet: sheetName, row: filter!.top, columns: columnLetters },
+      60_000,
+    );
+    for (const column of wanted) {
+      const hiddenNow = new Set(now.find((other) => other.column === column.column)?.hidden ?? []);
+      for (const value of column.hidden)
+        if (
+          !hiddenNow.has(value) &&
+          !restored.unrestored.some((line) => line.startsWith(`${column.column}: ${value}`))
+        )
+          unrestored.push(`${column.column}: ${value}`);
+    }
   });
-  // Columns a person hid stay reachable only while shown: show those the write touches, then
-  // hide them again.
-  const touched = new Set<number>();
-  for (const block of [...valueBlocks, ...formulaBlocks, ...newBlocks])
-    for (let col = block.left; col <= block.right; col++) touched.add(col);
+  const clearScratch = Effect.gen(function* () {
+    if (!state.scratchUsed || !writes.scratch) return;
+    yield* page.call("sheetWrite", {
+      sheet: sheetName,
+      blocks: [],
+      clear: rangeRef(writes.scratch),
+    });
+    state.scratchUsed = false;
+  });
+  const rehide = Effect.gen(function* () {
+    if (state.shownColumns.length === 0) return;
+    yield* page.call("columnsHide", {
+      sheet: sheetName,
+      columns: state.shownColumns.map(columnName),
+    });
+    state.shownColumns = [];
+  });
+  const cleanup = Effect.all(
+    [
+      clearScratch.pipe(Effect.ignore),
+      timed("filterCreate", restoreFilter).pipe(Effect.ignore),
+      timed("hideColumns", rehide).pipe(Effect.ignore),
+      file.sheet
+        ? page
+            .call("sheetRestoreView", { sheet: file.sheet.active, selection: file.sheet.selection })
+            .pipe(Effect.ignore)
+        : Effect.void,
+    ],
+    { discard: true },
+  );
+
+  // Columns a person hid stay reachable only while shown.
+  const touched = new Set(writes.columns);
   if (resetFilter) for (let col = filter!.left; col <= filter!.right; col++) touched.add(col);
   const hiddenTouched = [...touched]
     .filter((col) => sheet.hiddenColumns.has(col))
     .toSorted((a, b) => a - b);
-  let shownColumns: number[] = [];
-  let scratchUsed = false;
-  const rehide = Effect.gen(function* () {
-    if (shownColumns.length === 0) return;
-    yield* page.call("columnsHide", { sheet: sheetName, columns: shownColumns.map(columnName) });
-    shownColumns = [];
-  });
+
   const write = Effect.gen(function* () {
     if (hiddenTouched.length > 0) {
+      state.shownColumns = hiddenTouched;
       yield* timed(
         "showColumns",
         page.call("columnsShow", {
@@ -360,20 +361,30 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
           ),
         }),
       );
-      shownColumns = hiddenTouched;
     }
     if (resetFilter) {
-      const columns = Array.from({ length: filter!.right - filter!.left + 1 }, (_, index) =>
-        columnName(filter!.left + index),
-      );
-      criteria = yield* timed(
+      state.criteria = yield* timed(
         "filterRead",
         page.call<FilterColumn[]>(
           "filterRead",
-          { sheet: sheetName, row: filter!.top, columns },
+          { sheet: sheetName, row: filter!.top, columns: columnLetters },
           60_000,
         ),
       );
+      // A condition can't be rebuilt from the menu reliably, so leave such a filter as it is.
+      const conditions = state.criteria.filter((column) => column.condition !== "");
+      if (conditions.length > 0)
+        return yield* failure(
+          `Nothing was written: the filter on ${rangeRef(filter!)} hides target rows and filters by condition (${conditions
+            .map(
+              (column) =>
+                `${column.column}: ${column.condition}${column.args?.length ? ` ${column.args.join(", ")}` : ""}`,
+            )
+            .join(
+              "; ",
+            )}), which the tool can't put back after turning the filter off. Ask the person, then remove or change the filter (google_menu "Remove filter") and write again.`,
+        );
+      state.filterRemoved = true;
       yield* timed(
         "filterRemove",
         page.call("filterRemove", {
@@ -381,25 +392,36 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
           cell: `${columnName(filter!.left)}${filter!.top}`,
         }),
       );
-      filterRemoved = true;
     }
-    const groups = batches(pageBlocks, (block) => block.html.length + block.text.length + 200);
-    for (const [index, group] of groups.entries()) {
-      scratchUsed ||= group.some((block) => "scratch" in block);
+    // Steps above took time: make sure every key and header is still where the plan put it.
+    if (hiddenTouched.length > 0 || resetFilter) {
+      const now = (yield* readWorkbook(page, file)).sheets.find(
+        (candidate) => candidate.name === sheetName,
+      );
+      const replanned = now ? yield* planned(now) : undefined;
+      if (!replanned || planAddresses(replanned) !== planAddresses(plan))
+        return yield* failure(
+          "Nothing was written: the sheet changed while the write was being prepared (rows moved, or the tab or a header changed). Read it again and retry.",
+        );
+    }
+    for (const [index, blocks] of writes.calls.entries()) {
+      if (blocks.some((block) => block.scratch !== undefined)) state.scratchUsed = true;
       yield* timed(
         "paste",
         page.call(
           "sheetWrite",
           {
             sheet: sheetName,
-            blocks: group,
-            ...(index === groups.length - 1 && bounds ? { clear: rangeRef(bounds) } : {}),
+            blocks,
+            ...(index === writes.calls.length - 1 && writes.scratch
+              ? { clear: rangeRef(writes.scratch) }
+              : {}),
           },
           60_000,
         ),
       );
     }
-    scratchUsed = false;
+    state.scratchUsed = false;
     if (plan.templateRow && plan.added.length > 0)
       yield* timed(
         "formatNewRows",
@@ -417,49 +439,51 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
           }),
         }),
       );
-    yield* timed("filterCreate", restoreFilter);
-    yield* timed("hideColumns", rehide);
   });
-  // A failed step still clears the scratch area and puts the filter and hidden columns back.
-  const failedWith = yield* write.pipe(
-    Effect.as(undefined),
-    Effect.catch((error: GoogleToolError) =>
-      Effect.gen(function* () {
-        if (scratchUsed && bounds)
-          yield* page
-            .call("sheetWrite", { sheet: sheetName, blocks: [], clear: rangeRef(bounds) })
-            .pipe(Effect.ignore);
-        yield* restoreFilter.pipe(Effect.ignore);
-        yield* rehide.pipe(Effect.ignore);
-        return error.message;
-      }),
-    ),
-  );
-  if (file.sheet)
-    yield* page
-      .call("sheetRestoreView", { sheet: file.sheet.active, selection: file.sheet.selection })
-      .pipe(Effect.ignore);
+  // Cleanup runs however the write ends: failure, defect or interruption.
+  const exit = yield* Effect.exit(write.pipe(Effect.ensuring(cleanup)));
+  const failedWith = Exit.isFailure(exit)
+    ? (Cause.prettyErrors(exit.cause)[0]?.message ?? "The write stopped.")
+    : undefined;
+  const nothingWritten = failedWith?.startsWith("Nothing was written") === true;
 
-  // Sheets saves a moment after the edit; read back until the target matches or tries run out.
+  // Sheets saves a moment after the edit; read back until every key holds its values.
+  const targetCells = new Set([
+    ...plan.changes.map((change) => change.cell),
+    ...appended.flatMap((row) => row.cells.map((cell) => cell.cell)),
+  ]);
   let comparison: ReadComparison | undefined;
+  let verified: KeyCheck | undefined;
   const readStarted = yield* Clock.currentTimeMillis;
   for (let tries = 0; tries < READ_BACK_TRIES; tries++) {
     yield* Effect.sleep(page.readBackPauseMs ?? READ_BACK_PAUSE_MS);
-    comparison = compareReads(before, yield* readWorkbook(page, file), {
+    const after = yield* readWorkbook(page, file);
+    comparison = compareReads(before, after, {
       sheet: sheetName,
-      cells: expected,
-      filter: filterAfter ?? null,
+      cells: targetCells,
+      filter: nothingWritten ? (filter ?? null) : (filterAfter ?? null),
     });
+    verified = verifyByKey(after, sheetName, input, plan.headerRow, appended);
     // After a failure one read shows where things stand; waiting won't fix the target.
-    if (comparison.mismatches.length === 0 || failedWith !== undefined) break;
+    if (
+      (verified.mismatches.length === 0 && verified.problems.length === 0) ||
+      failedWith !== undefined
+    )
+      break;
   }
   timing.readBack = (yield* Clock.currentTimeMillis) - readStarted;
-  const { mismatches, outside, structure } = comparison!;
+  const { outside, structure } = comparison!;
+  const { mismatches, problems } = verified!;
   return {
     ...summary,
-    written: failedWith === undefined && mismatches.length === 0,
+    written:
+      failedWith === undefined &&
+      mismatches.length === 0 &&
+      problems.length === 0 &&
+      !structure.some((line) => line.startsWith(`Tab ${sheetName} `)),
     ...(failedWith ? { error: failedWith } : {}),
-    ...(mismatches.length > 0
+    ...(problems.length > 0 && !nothingWritten ? { problems } : {}),
+    ...(mismatches.length > 0 && !nothingWritten
       ? { mismatches: mismatches.slice(0, 50), mismatchCount: mismatches.length }
       : {}),
     ...(outside.length > 0
@@ -522,7 +546,7 @@ export const readDoc = Effect.fn("GoogleTools.readDoc")(function* (page: GoogleP
   return {
     ...head,
     ...body,
-    comments: discussion.comments,
+    comments: discussion.comments.map(({ at: _at, ...comment }) => comment),
     suggestions: discussion.suggestions,
     ...(discussion.suggestions.length > 0
       ? {
@@ -615,101 +639,195 @@ export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
       inserted.every((line) => lines.some((candidate) => candidate.includes(line)));
     let after = yield* readUntil(page, readLines, landed);
     let check = checkInsertion(before, after, anchor.tail, inserted);
-    // Content ending in a list or table leaves the paragraph Enter made; the cursor sits just
-    // before it, so a forward delete joins it back.
-    if (check.trailingBlank && !input.suggest) {
-      yield* page.press("Delete");
-      const length = after.length;
-      after = yield* readUntil(page, readLines, (lines) => lines.length < length);
-      check = checkInsertion(before, after, anchor.tail, inserted);
+    // Content ending in a list or table leaves the paragraph Enter made. Only once the new text
+    // is verified in place, put the cursor at the end of its last paragraph, found again by a
+    // unique tail, and join the empty paragraph with a forward delete.
+    let blankLeft = check.trailingBlank && !input.suggest;
+    if (blankLeft && check.problems.length === 0) {
+      const last = contentLines([check.added.at(-1)!]).at(-1);
+      const unique = last !== undefined && occurrences(contentLines(after).join("\n"), last) === 1;
+      const found = unique
+        ? yield* page.call<{ count: number }>("docFind", { text: last })
+        : undefined;
+      if (found?.count === 1) {
+        yield* page.press("ArrowRight");
+        yield* page.press("Delete");
+        const length = after.length;
+        after = yield* readUntil(page, readLines, (lines) => lines.length < length);
+        check = checkInsertion(before, after, anchor.tail, inserted);
+        blankLeft = check.trailingBlank;
+      }
     }
     return {
       inserted: check.problems.length === 0,
       after: anchor.paragraph,
       addedLines: check.added.slice(0, 40),
       ...(check.problems.length > 0 ? { problems: check.problems } : {}),
+      ...(blankLeft ? { note: "An empty paragraph follows the new text." } : {}),
       ...(input.suggest ? { suggested: true } : {}),
       ms: (yield* Clock.currentTimeMillis) - started,
     };
   }
 
+  const occurrence = input.occurrence ?? 1;
+  const suggestionKey = (suggestion: DocSuggestion) =>
+    [
+      suggestion.kind,
+      suggestion.author,
+      suggestion.date,
+      suggestion.text,
+      suggestion.replaces,
+      suggestion.after,
+    ].join("\u0000");
+  const commentKey = (comment: DocReply) =>
+    [comment.author, comment.date, comment.text].join("\u0000");
+
   if (input.action === "replace") {
     const text = input.text ?? "";
-    const result = yield* inMode(
-      page.call<{ count: number; replaced: number }>("docReplace", {
-        text: input.find,
-        replacement: text,
-        occurrence: input.occurrence,
-        all: input.all,
-      }),
-    );
-    if (result.replaced === 0)
-      return yield* failure(
-        result.count === 0
-          ? `"${input.find}" is not in the document.`
-          : `Match ${input.occurrence ?? 1} of ${result.count} was not found.`,
-      );
     if (input.suggest) {
-      const discussion = yield* readUntil(page, readDiscussion(page, file), (read) =>
-        read.suggestions.some(
-          (suggestion) => suggestion.text === text || suggestion.replaces === input.find,
-        ),
+      const previous = new Set((yield* readDiscussion(page, file)).suggestions.map(suggestionKey));
+      const result = yield* inMode(
+        page.call<{ count: number; replaced: number }>("docReplace", {
+          text: input.find,
+          replacement: text,
+          occurrence: input.occurrence,
+          all: input.all,
+        }),
       );
-      const found = discussion.suggestions.filter(
-        (suggestion) => suggestion.text === text || suggestion.replaces === input.find,
+      if (result.replaced === 0)
+        return yield* failure(
+          result.count === 0
+            ? `"${input.find}" is not in the document.`
+            : `Match ${occurrence} of ${result.count} was not found.`,
+        );
+      // Only suggestions this edit created count, and they must replace exactly `find`.
+      const fresh = (read: { suggestions: ReadonlyArray<DocSuggestion> }) =>
+        read.suggestions.filter(
+          (suggestion) =>
+            !previous.has(suggestionKey(suggestion)) &&
+            (text === ""
+              ? suggestion.kind === "delete" && suggestion.text === input.find
+              : suggestion.kind === "replace" &&
+                suggestion.text === text &&
+                suggestion.replaces === input.find),
+        );
+      const discussion = yield* readUntil(
+        page,
+        readDiscussion(page, file),
+        (read) => fresh(read).length >= result.replaced,
       );
+      const found = fresh(discussion);
       return {
         replaced: result.replaced,
         matches: result.count,
-        suggested: found.length > 0,
+        suggested: found.length === result.replaced,
         suggestions: found,
         ms: (yield* Clock.currentTimeMillis) - started,
       };
     }
-    const markdown = yield* readUntil(
-      page,
-      readMarkdown(page, file),
-      (read) => text === "" || read.includes(text),
+    const readBody = readText(page, file).pipe(
+      Effect.map((raw) => textExportLines(raw).join("\n")),
     );
+    const body = yield* readBody;
+    const expected = replaceOccurrence(body, input.find, text, input.all ? "all" : occurrence);
+    if (expected === body)
+      return yield* failure(
+        occurrences(body, input.find) === 0
+          ? `"${input.find}" is not in the document.`
+          : `Match ${occurrence} of ${occurrences(body, input.find)} was not found.`,
+      );
+    const result = yield* page.call<{ count: number; replaced: number }>("docReplace", {
+      text: input.find,
+      replacement: text,
+      occurrence: input.occurrence,
+      all: input.all,
+    });
+    if (result.replaced === 0)
+      return yield* failure(
+        result.count === 0
+          ? `"${input.find}" is not in the document.`
+          : `Match ${occurrence} of ${result.count} was not found.`,
+      );
+    // The whole document must read as before with exactly the requested matches replaced.
+    const now = yield* readUntil(page, readBody, (read) => read === expected);
     return {
       replaced: result.replaced,
       matches: result.count,
-      verified: text === "" || markdown.includes(text),
+      verified: now === expected,
+      ...(now === expected
+        ? {}
+        : {
+            note: "The document does not read as expected after the replacement; read it again with google_doc_read.",
+          }),
       ms: (yield* Clock.currentTimeMillis) - started,
     };
   }
 
   if (input.action === "comment") {
     const text = yield* needs("text");
-    const found = yield* page.call<{ count: number }>("docFind", {
+    const previous = new Set((yield* readDiscussion(page, file)).comments.map(commentKey));
+    const found = yield* page.call<{ count: number; current: number }>("docFind", {
       text: input.find,
       occurrence: input.occurrence,
     });
     if (found.count === 0) return yield* failure(`"${input.find}" is not in the document.`);
+    if (found.current !== occurrence)
+      return yield* failure(
+        `"${input.find}" occurs ${found.count} times; match ${occurrence} could not be selected, so nothing was commented.`,
+      );
     yield* page.call("docComment", { text });
-    const discussion = yield* readUntil(page, readDiscussion(page, file), (read) =>
-      read.comments.some((comment) => comment.text === text),
+    const fresh = (read: { comments: ReadonlyArray<DocComment> }) =>
+      read.comments.filter(
+        (comment) => comment.text === text && !previous.has(commentKey(comment)),
+      );
+    const discussion = yield* readUntil(
+      page,
+      readDiscussion(page, file),
+      (read) => fresh(read).length > 0,
     );
-    const posted = discussion.comments.find((comment) => comment.text === text);
+    const posted = fresh(discussion)[0];
+    // The anchor must be the requested match: its text, and the right number of matches before it.
+    const anchoredAt =
+      posted?.at === undefined
+        ? undefined
+        : occurrences(discussion.body.slice(0, posted.at), input.find) + 1;
+    const placed =
+      posted?.quote === input.find && (anchoredAt === undefined || anchoredAt === occurrence);
     return {
-      commented: posted !== undefined,
-      quote: posted?.quote ?? input.find,
+      commented: posted !== undefined && placed,
+      quote: posted?.quote ?? null,
+      ...(anchoredAt === undefined ? {} : { occurrence: anchoredAt }),
       matches: found.count,
+      ...(posted && !placed
+        ? {
+            note: `The comment was posted on "${posted.quote}"${anchoredAt ? ` (match ${anchoredAt})` : ""}, not match ${occurrence} of "${input.find}".`,
+          }
+        : {}),
       ms: (yield* Clock.currentTimeMillis) - started,
     };
   }
 
   const text = yield* needs("text");
+  const open = (yield* readDiscussion(page, file)).comments.filter(
+    (comment) => !comment.resolved && comment.text.includes(input.find),
+  );
+  if (open.length !== 1)
+    return yield* failure(
+      open.length === 0
+        ? `No open comment reads "${input.find}".`
+        : `${open.length} open comments read "${input.find}"; quote more of the one to reply to.`,
+    );
+  const target = open[0]!;
+  const repliesBefore = target.replies.filter((reply) => reply.text === text).length;
   yield* page.call("docReply", { comment: input.find, text });
-  const discussion = yield* readUntil(page, readDiscussion(page, file), (read) =>
-    read.comments.some((comment) => comment.replies.some((reply) => reply.text === text)),
-  );
-  const thread = discussion.comments.find((comment) =>
-    comment.replies.some((reply) => reply.text === text),
-  );
+  const thread = (read: { comments: ReadonlyArray<DocComment> }) =>
+    read.comments.find((comment) => commentKey(comment) === commentKey(target));
+  const replied = (read: { comments: ReadonlyArray<DocComment> }) =>
+    (thread(read)?.replies.filter((reply) => reply.text === text).length ?? 0) > repliesBefore;
+  const discussion = yield* readUntil(page, readDiscussion(page, file), replied);
   return {
-    replied: thread !== undefined,
-    comment: thread?.text ?? input.find,
+    replied: replied(discussion),
+    comment: target.text,
     ms: (yield* Clock.currentTimeMillis) - started,
   };
 });

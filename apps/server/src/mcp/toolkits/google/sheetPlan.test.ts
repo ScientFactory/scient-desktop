@@ -3,9 +3,13 @@ import * as Yazl from "yazl";
 
 import { columnIndex, columnName, numberRuns, parseRange, shiftFormula, toR1C1 } from "./a1.ts";
 import {
+  appendedRows,
   compareReads,
   groupBlocks,
+  pageWrites,
   planWrite,
+  splitBlock,
+  verifyByKey,
   scratchAreas,
   sheetClipboard,
   SheetPlanError,
@@ -187,7 +191,7 @@ describe("blocks, clipboard and scratch", () => {
 });
 
 describe("compareReads", () => {
-  it("reports target mismatches, outside changes and a filter left off", () => {
+  it("reports outside changes, a filter left off and a vanished tab", () => {
     const before = {
       sheets: [
         sheet(
@@ -209,13 +213,113 @@ describe("compareReads", () => {
         ]),
       ],
     };
-    const result = compareReads(before, after, {
-      sheet: "Sheet1",
-      cells: new Map([["B2", "y"]]),
-    });
-    expect(result.mismatches).toEqual([{ cell: "B2", expected: "y", actual: "x" }]);
+    const result = compareReads(before, after, { sheet: "Sheet1", cells: new Set(["B2"]) });
     expect(result.outside).toEqual([{ sheet: "Sheet1", cell: "B3", before: "b", after: "c" }]);
     expect(result.structure).toEqual(["Sheet1: filter is on none, expected A1:B3."]);
+    const gone = compareReads(
+      before,
+      { sheets: [{ ...after.sheets[0]!, name: "Other" }] },
+      {
+        sheet: "Sheet1",
+        cells: new Set(["B2"]),
+      },
+    );
+    expect(gone.structure).toContain("Tab Sheet1 is gone.");
+  });
+});
+
+describe("review fixes", () => {
+  it("refuses a header that matches several columns only by case, and two names for one column", () => {
+    const cased = sheet([
+      ["Key", "Status", "STATUS"],
+      ["R1", "a", "b"],
+    ]);
+    expect(() =>
+      planWrite(cased, { keyColumn: "Key", rows: [{ key: "R1", values: { status: "x" } }] }),
+    ).toThrow(/matches "Status" \(B\) and "STATUS" \(C\)/);
+    expect(
+      planWrite(cased, { keyColumn: "Key", rows: [{ key: "R1", values: { STATUS: "x" } }] })
+        .changes[0]!.cell,
+    ).toBe("C2");
+    const single = sheet([
+      ["Key", "Status"],
+      ["R1", "a"],
+    ]);
+    expect(() =>
+      planWrite(single, {
+        keyColumn: "Key",
+        rows: [{ key: "R1", values: { Status: "x", status: "y" } }],
+      }),
+    ).toThrow(/both column B/);
+  });
+
+  it("keeps an explicit null in a new row where the template has a formula", () => {
+    const table = sheet([
+      ["Key", "V", "W"],
+      ["R1", { value: 2, formula: "=LEN(A2)" }, { value: 3, formula: "=LEN(A2)+1" }],
+    ]);
+    const plan = planWrite(table, {
+      keyColumn: "Key",
+      addMissing: true,
+      rows: [{ key: "R2", values: { V: null } }],
+    });
+    expect(appendedRows(table, plan)[0]!.cells.map((cell) => [cell.cell, cell.value])).toEqual([
+      ["A3", "R2"],
+      ["B3", null],
+      ["C3", { formula: "=LEN(A3)+1" }],
+    ]);
+  });
+
+  it("splits a block that is too large for one call, and packs calls under the limit", () => {
+    const rows = [["Key", "Code"], ...Array.from({ length: 500 }, (_, i) => [`R${i}`, "x"])];
+    const table = sheet(rows);
+    const plan = planWrite(table, {
+      keyColumn: "Key",
+      rows: Array.from({ length: 500 }, (_, i) => ({ key: `R${i}`, values: { Code: "007" } })),
+    });
+    const limit = 20_000;
+    const writes = pageWrites(table, plan, [], limit);
+    expect(writes.calls.length).toBeGreaterThan(1);
+    for (const call of writes.calls)
+      expect(JSON.stringify(call).length).toBeLessThanOrEqual(limit + 2);
+    const targets = writes.calls.flat().map((block) => block.target);
+    expect(targets[0]).toMatch(/^B2:B\d+$/);
+    expect(targets.at(-1)).toMatch(/:B501$/);
+    expect(() =>
+      splitBlock({ top: 1, left: 0, bottom: 1, right: 0, values: [["x".repeat(30_000)]] }, limit),
+    ).toThrow(/too long to paste/);
+  });
+
+  it("verifies by key: a sorted sheet or a vanished tab fails even if the address holds the value", () => {
+    const request = { keyColumn: "Key", rows: [{ key: "R1", values: { V: "done" } }] };
+    const sorted = {
+      sheets: [
+        sheet([
+          ["Key", "V"],
+          ["R2", "done"],
+          ["R1", "open"],
+        ]),
+      ],
+    };
+    expect(verifyByKey(sorted, "Sheet1", request, 1, []).mismatches).toEqual([
+      { key: "R1", column: "V", cell: "B3", expected: "done", actual: "open" },
+    ]);
+    const renamed = { sheets: [{ ...sorted.sheets[0]!, name: "Old" }] };
+    expect(verifyByKey(renamed, "Sheet1", request, 1, []).problems).toEqual([
+      "Tab Sheet1 is not in the sheet any more.",
+    ]);
+  });
+
+  it("compares formulas without merging quoted sheet names", () => {
+    const table = sheet([
+      ["Key", "V"],
+      ["R1", { value: 1, formula: "='AB'!C3" }],
+    ]);
+    const plan = planWrite(table, {
+      keyColumn: "Key",
+      rows: [{ key: "R1", values: { V: { formula: "='A B'!C3" } } }],
+    });
+    expect(plan.changes).toHaveLength(1);
   });
 });
 

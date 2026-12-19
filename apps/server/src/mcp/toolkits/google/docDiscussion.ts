@@ -11,6 +11,8 @@ export interface DocReply {
 export interface DocComment extends DocReply {
   /** The text the comment is anchored to. */
   readonly quote: string;
+  /** Where the anchor starts in `body`. */
+  readonly at?: number;
   readonly resolved?: boolean;
   readonly replies: ReadonlyArray<DocReply>;
 }
@@ -97,6 +99,8 @@ export async function readDocDiscussion(bytes: Uint8Array) {
     });
 
   const quotes = new Map<string, string>();
+  const anchors = new Map<string, number>();
+  let body = "";
   const open = new Set<string>();
   const suggestions: Array<DocSuggestion & { paragraph: number }> = [];
   let change: { kind: "insert" | "delete"; author: string; date?: string; text: string } | null =
@@ -111,6 +115,7 @@ export async function readDocDiscussion(bytes: Uint8Array) {
         const id = String(attributes["w:id"]);
         open.add(id);
         quotes.set(id, "");
+        anchors.set(id, body.length);
       } else if (tag === "commentRangeEnd") open.delete(String(attributes["w:id"]));
       else if ((tag === "ins" || tag === "del") && attributes["w:author"] !== undefined) {
         const date = attributes["w:date"];
@@ -124,6 +129,7 @@ export async function readDocDiscussion(bytes: Uint8Array) {
     },
     text(text) {
       if (textTag === null) return;
+      if (textTag === "t") body += text;
       if (change) change.text += text;
       else if (textTag === "t") paragraph += text;
       if (textTag === "t") for (const id of open) quotes.set(id, quotes.get(id)! + text);
@@ -141,7 +147,10 @@ export async function readDocDiscussion(bytes: Uint8Array) {
           suggestions.push({ ...finished, after: paragraph.slice(-60), paragraph: paragraphIndex });
         return;
       }
-      if (tag === "p") paragraphIndex++;
+      if (tag === "p") {
+        paragraphIndex++;
+        body += "\n";
+      }
     },
   });
   // A deletion followed by an insertion from the same person at the same moment is one replacement.
@@ -183,13 +192,14 @@ export async function readDocDiscussion(bytes: Uint8Array) {
     const created: DocComment & { replies: DocReply[] } = {
       ...reply,
       quote: quotes.get(id) ?? "",
+      ...(anchors.has(id) ? { at: anchors.get(id)! } : {}),
       ...(lastPara !== undefined && done.has(lastPara) ? { resolved: true } : {}),
       replies: [],
     };
     threads.push(created);
     for (const paraId of comment.paraIds) byPara.set(paraId, created);
   }
-  return { comments: threads, suggestions: merged };
+  return { comments: threads, suggestions: merged, body };
 }
 
 /** Paragraph text from a Markdown export, without Markdown marks, one entry per non-blank line. */
@@ -227,16 +237,47 @@ export function anchorTail(lines: ReadonlyArray<string>, anchor: string, occurre
   return { paragraph, tail: paragraph.trim(), ambiguous: count(paragraph.trim()) > 1 };
 }
 
-/** Paragraphs of a plain-text export, without the `[a]` comment markers. */
+/** Non-overlapping occurrences of `needle` in `text`. */
+export const occurrences = (text: string, needle: string) =>
+  needle === "" ? 0 : text.split(needle).length - 1;
+
+/**
+ * Body paragraphs of a plain-text export. The export ends with the comments, each line starting
+ * with its `[a]` marker; those lines and the markers in the body are left out.
+ */
 export function textExportLines(text: string): string[] {
-  return text.split(/\r?\n/).map((line) => line.replaceAll(/\[[a-z]{1,3}\]/g, "").trimEnd());
+  const lines = text.split(/\r?\n/);
+  const comments = lines.findIndex((line) => /^\[[a-z]{1,3}\]/.test(line));
+  return (comments < 0 ? lines : lines.slice(0, comments)).map((line) =>
+    line.replaceAll(/\[[a-z]{1,3}\]/g, "").trimEnd(),
+  );
 }
+
+/** The text of `text` with match `occurrence` (1-based) of `find`, or every match, replaced. */
+export function replaceOccurrence(
+  text: string,
+  find: string,
+  replacement: string,
+  occurrence: number | "all",
+): string {
+  if (occurrence === "all") return text.split(find).join(replacement);
+  const parts = text.split(find);
+  if (occurrence > parts.length - 1) return text;
+  return parts.slice(0, occurrence).join(find) + replacement + parts.slice(occurrence).join(find);
+}
+
+/** Paragraph text as the editor shows it, without list bullets or table tabs, one cell per entry. */
+export const contentLines = (lines: ReadonlyArray<string>) =>
+  lines
+    .flatMap((line) => line.split(/\t| \| /))
+    .map((line) => line.trim().replace(/^(?:[*•◦▪-]|\d+[.)]|[a-z][.)])\s+/, ""))
+    .filter((line) => line !== "");
 
 /**
  * Checks an insertion between two plain-text exports: every earlier paragraph is still there in
- * order, the new ones sit in one place right after the paragraph ending in `anchorTail`, and
- * each line of the inserted text is among them. `trailingBlank` flags an empty paragraph left
- * after the new content, which a forward delete removes.
+ * order, the new paragraphs sit in one place right after the paragraph ending in `anchorTail`,
+ * and they hold exactly the inserted lines, in order, once. `trailingBlank` flags an empty
+ * paragraph left after the new content, which a forward delete removes.
  */
 export function checkInsertion(
   before: ReadonlyArray<string>,
@@ -269,9 +310,12 @@ export function checkInsertion(
     }
     if (!part.removed) index += part.count ?? part.value.length;
   }
-  for (const line of insertedLines)
-    if (!added.some((candidate) => candidate.includes(line)))
-      problems.push(`${JSON.stringify(line)} is not among the new paragraphs.`);
+  const got = contentLines(added);
+  const wanted = contentLines(insertedLines);
+  if (got.join("\u0000") !== wanted.join("\u0000"))
+    problems.push(
+      `The new paragraphs read ${JSON.stringify(got.slice(0, 12))}, not the inserted ${JSON.stringify(wanted.slice(0, 12))}.`,
+    );
   return {
     added: added.filter((line) => line.trim() !== ""),
     problems,

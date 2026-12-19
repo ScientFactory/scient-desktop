@@ -41,6 +41,7 @@ describe("readDocDiscussion", () => {
         date: "C0",
         text: "Check numbers",
         quote: "Results",
+        at: 6,
         resolved: true,
         replies: [{ author: "Bo", text: "Done" }],
       },

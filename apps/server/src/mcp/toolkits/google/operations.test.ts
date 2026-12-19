@@ -4,8 +4,15 @@ import * as Schema from "effect/Schema";
 import * as Yazl from "yazl";
 
 import { GoogleToolError } from "./GoogleToolError.ts";
-import { editDoc, nameVersion, runMenu, writeSheet, type GooglePage } from "./operations.ts";
-import type { PageOperation } from "./pageScripts.ts";
+import {
+  editDoc,
+  nameVersion,
+  readDoc,
+  runMenu,
+  writeSheet,
+  type GooglePage,
+} from "./operations.ts";
+import { PAGE_ARGUMENT_BUDGET, type PageOperation } from "./pageScripts.ts";
 
 const zip = async (files: Record<string, string>) => {
   const file = new Yazl.ZipFile();
@@ -17,7 +24,9 @@ const zip = async (files: Record<string, string>) => {
 };
 
 const cellXml = (ref: string, value: string) =>
-  `<c r="${ref}" t="inlineStr"><is><t>${value}</t></is></c>`;
+  value.startsWith("=")
+    ? `<c r="${ref}"><f>${value.slice(1)}</f><v>0</v></c>`
+    : `<c r="${ref}" t="inlineStr"><is><t>${value}</t></is></c>`;
 const xlsx = (
   rows: ReadonlyArray<ReadonlyArray<string>>,
   sheetExtra = "",
@@ -41,6 +50,7 @@ const xlsx = (
   });
 
 const isToolError = Schema.is(GoogleToolError);
+const DIE = Symbol("die");
 
 /** A page that answers each operation from a script and records what it was asked. */
 const fakePage = (
@@ -48,20 +58,26 @@ const fakePage = (
 ) => {
   const log: Array<{ op: PageOperation | "press"; args: unknown }> = [];
   const page: GooglePage = {
-    call: <A>(op: PageOperation, args?: unknown) => {
-      log.push({ op, args });
-      const value = answer(
-        op,
-        (args ?? {}) as Record<string, unknown>,
-        log.filter((entry) => entry.op === op).length,
-      );
-      return isToolError(value) ? Effect.fail(value) : Effect.succeed(value as A);
-    },
+    call: <A>(op: PageOperation, args?: unknown) =>
+      Effect.suspend(() => {
+        log.push({ op, args });
+        const value = answer(
+          op,
+          (args ?? {}) as Record<string, unknown>,
+          log.filter((entry) => entry.op === op).length,
+        );
+        return value === DIE
+          ? Effect.die(new Error("page crashed"))
+          : isToolError(value)
+            ? Effect.fail(value)
+            : Effect.succeed(value as A);
+      }),
     press: (key) => Effect.sync(() => void log.push({ op: "press", args: key })),
     save: (name) => Effect.succeed(`/tmp/${name}`),
     readBackPauseMs: 0,
   };
-  return { page, log };
+  const ops = () => log.map((entry) => entry.op).filter((op) => op !== "download");
+  return { page, log, ops };
 };
 
 const sheetInfo = {
@@ -69,163 +85,395 @@ const sheetInfo = {
   title: "Plan - Google Sheets",
   sheet: { active: "Data", selection: "A1" },
 };
+const filter = '<autoFilter ref="A1:B3"/>';
+const write = (values: Record<string, unknown>, extra: object = {}) => ({
+  keyColumn: "Key",
+  rows: [{ key: "R1", values: values as Record<string, string> }],
+  ...extra,
+});
+/** Answers sheet operations; `downloads` picks the workbook for each export in turn. */
+const sheetPage = (
+  downloads: (call: number) => string,
+  overrides: (op: PageOperation, args: Record<string, unknown>, calls: number) => unknown = () =>
+    undefined,
+) =>
+  fakePage((op, args, calls) => {
+    const special = overrides(op, args, calls);
+    if (special !== undefined) return special;
+    if (op === "info") return sheetInfo;
+    if (op === "download") return { bytes: 1, data: downloads(calls) };
+    if (op === "filterRead") return [{ column: "B", condition: "", hidden: ["open"] }];
+    if (op === "filterCreate") return { unrestored: [] };
+    return true;
+  });
 
 describe("writeSheet", () => {
-  it.effect("dry run plans from a live read and touches nothing", () =>
+  it.effect("dry run plans from a live read, lists new rows in full, and touches nothing", () =>
     Effect.gen(function* () {
       const workbook = yield* Effect.promise(() =>
         xlsx([
-          ["Key", "Status"],
-          ["R1", "open"],
+          ["Key", "Status", "Len"],
+          ["R1", "open", "=LEN(A2)"],
         ]),
       );
-      const { page, log } = fakePage((op) =>
-        op === "info" ? sheetInfo : { bytes: 1, data: workbook },
+      const { page, ops, log } = sheetPage(() => workbook);
+      const result = yield* writeSheet(
+        page,
+        write(
+          { Status: "done" },
+          {
+            dryRun: true,
+            addMissing: true,
+            rows: [
+              { key: "R1", values: { Status: "done" } },
+              { key: "R2", values: { Len: null } },
+              { key: "R3", values: {} },
+            ],
+          },
+        ),
       );
-      const result = yield* writeSheet(page, {
-        keyColumn: "Key",
-        rows: [{ key: "R1", values: { Status: "done" } }],
-        dryRun: true,
-      });
       expect(result).toMatchObject({
         written: false,
         changes: [{ cell: "B2", before: "open", after: "done" }],
+        added: [
+          { row: 3, key: "R2", cells: { A3: "R2", C3: null } },
+          { row: 4, key: "R3", cells: { A4: "R3", C4: { formula: "=LEN(A4)" } } },
+        ],
       });
-      expect(log.map((entry) => entry.op)).toEqual(["info", "download"]);
+      expect(ops()).toEqual(["info"]);
       expect(log[1]!.args).toMatchObject({ path: "/spreadsheets/d/abc/export?format=xlsx" });
     }),
   );
 
-  it.effect(
-    "stages values, turns a filter that hides a target off and back on, then verifies",
-    () =>
-      Effect.gen(function* () {
-        const filter = '<autoFilter ref="A1:B3"/>';
-        const before = yield* Effect.promise(() =>
-          xlsx(
-            [
-              ["Key", "Status"],
-              ["R1", "open"],
-              ["R2", "x"],
-            ],
-            filter,
-            [2],
-          ),
-        );
-        const after = yield* Effect.promise(() =>
-          xlsx(
-            [
-              ["Key", "Status"],
-              ["R1", "done"],
-              ["R2", "x"],
-            ],
-            filter,
-            [2],
-          ),
-        );
-        const { page, log } = fakePage((op, _args, calls) =>
-          op === "info"
-            ? sheetInfo
-            : op === "download"
-              ? { bytes: 1, data: calls === 1 ? before : after }
-              : op === "filterRead"
-                ? [{ column: "B", condition: "", hidden: ["open"] }]
-                : op === "filterCreate"
-                  ? { unrestored: [] }
-                  : true,
-        );
-        const result = yield* writeSheet(page, {
-          keyColumn: "Key",
-          rows: [{ key: "R1", values: { Status: "done" } }],
-        });
-        expect(result).toMatchObject({ written: true });
-        expect(result).not.toHaveProperty("mismatches");
-        expect(log.map((entry) => entry.op).filter((op) => op !== "download")).toEqual([
-          "info",
-          "filterRead",
-          "filterRemove",
-          "sheetWrite",
-          "filterCreate",
-          "sheetRestoreView",
-        ]);
-        expect(log.find((entry) => entry.op === "sheetWrite")!.args).toMatchObject({
-          sheet: "Data",
-          blocks: [{ target: "B2", scratch: "D1" }],
-          clear: "D1",
-        });
-        expect(log.find((entry) => entry.op === "filterCreate")!.args).toMatchObject({
-          range: "A1:B3",
-          columns: [{ column: "B", hidden: ["open"] }],
-        });
-      }),
-  );
-
-  it.effect("clears the scratch area and restores the filter when a step fails", () =>
+  it.effect("turns a filter hiding a target off and back on, checks it, then verifies by key", () =>
     Effect.gen(function* () {
-      const filter = '<autoFilter ref="A1:B3"/>';
-      const workbook = yield* Effect.promise(() =>
+      const before = yield* Effect.promise(() =>
         xlsx(
           [
             ["Key", "Status"],
             ["R1", "open"],
+            ["R2", "x"],
           ],
           filter,
           [2],
         ),
       );
-      const { page, log } = fakePage((op, args) =>
-        op === "info"
-          ? sheetInfo
-          : op === "download"
-            ? { bytes: 1, data: workbook }
-            : op === "filterRead"
-              ? []
-              : op === "filterCreate"
-                ? { unrestored: [] }
-                : op === "sheetWrite" && (args.blocks as unknown[]).length > 0
-                  ? new GoogleToolError({ message: "Selecting B2 selected B3 instead" })
-                  : true,
+      const after = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "done"],
+            ["R2", "x"],
+          ],
+          filter,
+          [2],
+        ),
       );
+      const { page, log, ops } = sheetPage((call) => (call <= 2 ? before : after));
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result).toMatchObject({ written: true });
+      expect(result).not.toHaveProperty("mismatches");
+      expect(result).not.toHaveProperty("filterNotRestored");
+      expect(ops()).toEqual([
+        "info",
+        "filterRead",
+        "filterRemove",
+        "sheetWrite",
+        "filterCreate",
+        "filterRead",
+        "sheetRestoreView",
+      ]);
+      expect(log.find((entry) => entry.op === "sheetWrite")!.args).toMatchObject({
+        sheet: "Data",
+        blocks: [{ target: "B2", scratch: "D1" }],
+        clear: "D1",
+      });
+      expect(log.find((entry) => entry.op === "filterCreate")!.args).toMatchObject({
+        range: "A1:B3",
+        columns: [{ column: "B", hidden: ["open"] }],
+      });
+    }),
+  );
+
+  it.effect("reports filter values that did not come back", () =>
+    Effect.gen(function* () {
+      const before = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "open"],
+            ["R2", "x"],
+          ],
+          filter,
+          [2],
+        ),
+      );
+      const after = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "done"],
+            ["R2", "x"],
+          ],
+          filter,
+          [2],
+        ),
+      );
+      const { page } = sheetPage(
+        (call) => (call <= 2 ? before : after),
+        (op, _args, calls) => (op === "filterRead" && calls === 2 ? [] : undefined),
+      );
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result).toMatchObject({ filterNotRestored: ["B: open"] });
+    }),
+  );
+
+  it.effect("stops before any change when the filter uses a condition", () =>
+    Effect.gen(function* () {
+      const before = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "5"],
+            ["R2", "20"],
+          ],
+          filter,
+          [2],
+        ),
+      );
+      const { page, ops } = sheetPage(
+        () => before,
+        (op) =>
+          op === "filterRead"
+            ? [{ column: "B", condition: "Greater than", args: ["10"], hidden: [] }]
+            : undefined,
+      );
+      const result = yield* writeSheet(page, write({ Status: "50" }));
+      expect(result).toMatchObject({ written: false });
+      expect(result).toMatchObject({
+        error: expect.stringMatching(/^Nothing was written.*B: Greater than 10/),
+      });
+      expect(ops()).not.toContain("filterRemove");
+      expect(ops()).not.toContain("sheetWrite");
+      expect(ops()).not.toContain("filterCreate");
+    }),
+  );
+
+  it.effect("splits a long column into calls that fit, and restores the filter", () =>
+    Effect.gen(function* () {
+      const keys = Array.from({ length: 500 }, (_, i) => `R${i}`);
+      const big = '<autoFilter ref="A1:B501"/>';
+      const before = yield* Effect.promise(() =>
+        xlsx([["Key", "Code"], ...keys.map((key) => [key, "x"])], big, [2]),
+      );
+      const after = yield* Effect.promise(() =>
+        xlsx([["Key", "Code"], ...keys.map((key) => [key, "007"])], big, [2]),
+      );
+      const { page, log, ops } = sheetPage((call) => (call <= 2 ? before : after));
       const result = yield* writeSheet(page, {
         keyColumn: "Key",
-        rows: [{ key: "R1", values: { Status: "done" } }],
+        rows: keys.map((key) => ({ key, values: { Code: "007" } })),
       });
-      expect(result).toMatchObject({ written: false, error: "Selecting B2 selected B3 instead" });
-      const after = log.slice(log.findIndex((entry) => entry.op === "sheetWrite"));
-      expect(after.map((entry) => entry.op).filter((op) => op !== "download")).toEqual([
+      expect(result).toMatchObject({ written: true });
+      const calls = log.filter((entry) => entry.op === "sheetWrite");
+      expect(calls.length).toBeGreaterThan(1);
+      for (const call of calls)
+        expect(JSON.stringify(call.args).length).toBeLessThanOrEqual(PAGE_ARGUMENT_BUDGET);
+      expect(ops()).toContain("filterCreate");
+    }),
+  );
+
+  it.effect("clears the scratch area and restores the filter when a step dies", () =>
+    Effect.gen(function* () {
+      const workbook = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "open"],
+            ["R2", "x"],
+          ],
+          filter,
+          [2],
+        ),
+      );
+      const { page, log, ops } = sheetPage(
+        () => workbook,
+        (op, args) =>
+          op === "sheetWrite" && (args.blocks as unknown[]).length > 0 ? DIE : undefined,
+      );
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result).toMatchObject({ written: false, error: "page crashed" });
+      const rest = ops().slice(ops().indexOf("sheetWrite"));
+      expect(rest).toEqual([
         "sheetWrite",
         "sheetWrite",
         "filterCreate",
+        "filterRead",
         "sheetRestoreView",
       ]);
-      expect(after[1]!.args).toMatchObject({ blocks: [], clear: "D1" });
+      expect(log.filter((entry) => entry.op === "sheetWrite")[1]!.args).toMatchObject({
+        blocks: [],
+        clear: "D1",
+      });
+    }),
+  );
+
+  it.effect("does not paste when rows moved while the write was prepared", () =>
+    Effect.gen(function* () {
+      const before = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "open"],
+            ["R2", "x"],
+          ],
+          filter,
+          [2],
+        ),
+      );
+      const sorted = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R2", "x"],
+            ["R1", "open"],
+          ],
+          filter,
+          [3],
+        ),
+      );
+      const { page, ops } = sheetPage((call) => (call === 1 ? before : sorted));
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result).toMatchObject({ written: false });
+      expect(result).toMatchObject({
+        error: expect.stringMatching(/^Nothing was written: the sheet changed/),
+      });
+      expect(ops()).not.toContain("sheetWrite");
+      expect(ops()).toContain("filterCreate");
+    }),
+  );
+
+  it.effect("checks the written record by key, not by address", () =>
+    Effect.gen(function* () {
+      const before = yield* Effect.promise(() =>
+        xlsx([
+          ["Key", "Status"],
+          ["R1", "open"],
+          ["R2", "x"],
+        ]),
+      );
+      // Someone sorted: B2 holds the value, but it is R2's row now.
+      const sorted = yield* Effect.promise(() =>
+        xlsx([
+          ["Key", "Status"],
+          ["R2", "done"],
+          ["R1", "open"],
+        ]),
+      );
+      const { page } = sheetPage((call) => (call === 1 ? before : sorted));
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result).toMatchObject({
+        written: false,
+        mismatches: [{ key: "R1", column: "Status", cell: "B3", expected: "done", actual: "open" }],
+      });
+    }),
+  );
+
+  it.effect("fails the check when the target tab is gone", () =>
+    Effect.gen(function* () {
+      const before = yield* Effect.promise(() =>
+        xlsx([
+          ["Key", "Status"],
+          ["R1", "open"],
+        ]),
+      );
+      const renamed = yield* Effect.promise(() =>
+        xlsx([
+          ["Key", "Status"],
+          ["R1", "done"],
+        ]),
+      );
+      const { page } = sheetPage(
+        (call) => (call === 1 ? before : renamed),
+        (op) =>
+          op === "info" ? { ...sheetInfo, sheet: { active: "Data", selection: "A1" } } : undefined,
+      );
+      // The second export has a different tab name.
+      const other = yield* Effect.promise(() =>
+        zip({
+          "xl/workbook.xml":
+            '<workbook xmlns:r="r"><sheets><sheet name="Moved" r:id="rId1"/></sheets></workbook>',
+          "xl/_rels/workbook.xml.rels":
+            '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+          "xl/worksheets/sheet1.xml": "<worksheet><sheetData/></worksheet>",
+        }),
+      );
+      const moved = sheetPage((call) => (call === 1 ? before : other));
+      expect(yield* writeSheet(moved.page, write({ Status: "done" }))).toMatchObject({
+        written: false,
+        problems: ["Tab Data is not in the sheet any more."],
+      });
+      expect(yield* writeSheet(page, write({ Status: "done" }))).toMatchObject({ written: true });
     }),
   );
 });
 
-describe("editDoc", () => {
-  const docInfo = {
-    url: "https://docs.google.com/document/d/doc1/edit?tab=t.0",
-    title: "Notes - Google Docs",
-  };
+const docInfo = {
+  url: "https://docs.google.com/document/d/doc1/edit?tab=t.0",
+  title: "Notes - Google Docs",
+};
+const docx = (
+  paragraphs: string,
+  comments: ReadonlyArray<{
+    id: number;
+    text: string;
+    date: string;
+    para: string;
+    parent?: string;
+  }>,
+) =>
+  zip({
+    "word/document.xml": `<w:document><w:body>${paragraphs}</w:body></w:document>`,
+    "word/comments.xml": `<w:comments>${comments
+      .map(
+        (comment) =>
+          `<w:comment w:id="${comment.id}" w:author="Ann" w:date="${comment.date}"><w:p w14:paraId="${comment.para}"><w:r><w:t>${comment.text}</w:t></w:r></w:p></w:comment>`,
+      )
+      .join("")}</w:comments>`,
+    "word/commentsExtended.xml": `<w15:commentsEx>${comments
+      .map(
+        (comment) =>
+          `<w15:commentEx w15:paraId="${comment.para}"${comment.parent ? ` w15:paraIdParent="${comment.parent}"` : ""}/>`,
+      )
+      .join("")}</w15:commentsEx>`,
+  });
+const text64 = (text: string) => Buffer.from(text).toString("base64");
+const docPage = (
+  answer: (op: PageOperation, args: Record<string, unknown>, calls: number) => unknown,
+) =>
+  fakePage((op, args, calls) => {
+    const special = answer(op, args, calls);
+    if (special !== undefined) return special;
+    if (op === "info") return docInfo;
+    if (op === "docFind") return { count: 1, current: 1 };
+    if (op === "docReplace") return { count: 1, replaced: 1 };
+    return true;
+  });
 
+describe("editDoc", () => {
   it.effect(
-    "inserts after the anchor paragraph with real keys and joins a leftover empty paragraph",
+    "inserts after the anchor with real keys and joins a leftover paragraph at the found end",
     () =>
       Effect.gen(function* () {
         const texts = [
           "Intro\r\nAnchor line\r\nEnd",
-          "Intro\r\nAnchor line\r\nNew\r\n* item\r\n\r\nEnd",
+          "Intro\r\nAnchor line\r\nNew\r\n* item\r\n\r\nEnd\r\n[a]A comment",
           "Intro\r\nAnchor line\r\nNew\r\n* item\r\nEnd",
         ];
-        const { page, log } = fakePage((op, _args, calls) =>
-          op === "info"
-            ? docInfo
-            : op === "download"
-              ? { bytes: 1, data: Buffer.from(texts[Math.min(calls - 1, 2)]!).toString("base64") }
-              : op === "docFind"
-                ? { count: 1, current: 1 }
-                : true,
+        const { page, log } = docPage((op, _args, calls) =>
+          op === "download"
+            ? { bytes: 1, data: text64(texts[Math.min(calls - 1, 2)]!) }
+            : undefined,
         );
         const result = yield* editDoc(page, {
           action: "insert",
@@ -233,6 +481,7 @@ describe("editDoc", () => {
           html: "<p>New</p><ul><li>item</li></ul>",
         });
         expect(result).toMatchObject({ inserted: true, addedLines: ["New", "* item"] });
+        expect(result).not.toHaveProperty("note");
         expect(log.find((entry) => entry.op === "download")!.args).toMatchObject({
           path: "/document/d/doc1/export?format=txt&tab=t.0",
         });
@@ -244,9 +493,94 @@ describe("editDoc", () => {
           ["press", "ArrowRight"],
           ["press", "Enter"],
           ["docPaste", { html: "<p>New</p><ul><li>item</li></ul>", text: "New\nitem" }],
+          ["docFind", { text: "item" }],
+          ["press", "ArrowRight"],
           ["press", "Delete"],
         ]);
       }),
+  );
+
+  it.effect("rejects a doubled insertion and sends no Delete", () =>
+    Effect.gen(function* () {
+      const texts = [
+        "Intro\r\nAnchor line\r\nEnd",
+        "Intro\r\nAnchor line\r\nNew\r\nNew\r\n\r\nEnd",
+      ];
+      const { page, log } = docPage((op, _args, calls) =>
+        op === "download" ? { bytes: 1, data: text64(texts[Math.min(calls - 1, 1)]!) } : undefined,
+      );
+      const result = yield* editDoc(page, { action: "insert", find: "Anchor", html: "<p>New</p>" });
+      expect(result).toMatchObject({ inserted: false });
+      expect(log.filter((entry) => entry.op === "press").map((entry) => entry.args)).toEqual([
+        "ArrowRight",
+        "Enter",
+      ]);
+    }),
+  );
+
+  it.effect("a replace that left the document unchanged is not verified", () =>
+    Effect.gen(function* () {
+      const { page } = docPage((op) =>
+        op === "download" ? { bytes: 1, data: text64("A B") } : undefined,
+      );
+      const result = yield* editDoc(page, { action: "replace", find: "A", text: "B" });
+      expect(result).toMatchObject({ replaced: 1, verified: false });
+    }),
+  );
+
+  it.effect("does not comment when the requested match can't be selected", () =>
+    Effect.gen(function* () {
+      const bytes = yield* Effect.promise(() => docx("<w:p><w:r><w:t>Hello</w:t></w:r></w:p>", []));
+      const { page, ops } = docPage((op) =>
+        op === "download" ? { bytes: 1, data: bytes } : undefined,
+      );
+      const result = yield* Effect.flip(
+        editDoc(page, { action: "comment", find: "Hello", occurrence: 2, text: "Note" }),
+      );
+      expect(result.message).toMatch(/match 2 could not be selected/);
+      expect(ops()).not.toContain("docComment");
+    }),
+  );
+
+  it.effect("a reply that lands on another thread is not reported as posted", () =>
+    Effect.gen(function* () {
+      const body = "<w:p><w:r><w:t>Hello</w:t></w:r></w:p>";
+      const roots = [
+        { id: 0, text: "Check A", date: "D0", para: "P0" },
+        { id: 1, text: "Check B", date: "D1", para: "P1" },
+      ];
+      const before = yield* Effect.promise(() => docx(body, roots));
+      const wrong = yield* Effect.promise(() =>
+        docx(body, [...roots, { id: 2, text: "Done", date: "D2", para: "P2", parent: "P1" }]),
+      );
+      const { page } = docPage((op, _args, calls) =>
+        op === "download" ? { bytes: 1, data: calls === 1 ? before : wrong } : undefined,
+      );
+      expect(
+        yield* editDoc(page, { action: "reply", find: "Check A", text: "Done" }),
+      ).toMatchObject({
+        replied: false,
+      });
+    }),
+  );
+
+  it.effect("keeps the account index in export paths", () =>
+    Effect.gen(function* () {
+      const bytes = yield* Effect.promise(() => docx("<w:p><w:r><w:t>Hi</w:t></w:r></w:p>", []));
+      const { page, log } = docPage((op, args) =>
+        op === "info"
+          ? { ...docInfo, url: "https://docs.google.com/document/u/1/d/doc1/edit" }
+          : op === "download"
+            ? { bytes: 1, data: String(args.path).includes("docx") ? bytes : text64("Hi") }
+            : undefined,
+      );
+      yield* readDoc(page);
+      expect(log.filter((entry) => entry.op === "download").map((entry) => entry.args)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: "/document/u/1/d/doc1/export?format=md" }),
+        ]),
+      );
+    }),
   );
 });
 
