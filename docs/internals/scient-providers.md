@@ -1109,6 +1109,26 @@ and Antigravity model families stay in the manifest as explicit legacy entries; 
 Low/Medium/High variants inherit their base family's status. Droid's **More models** grouping is a
 separate provider-specific curation policy.
 
+### Curated picker defaults
+
+`agentFeaturedModels` lists, per Scient Agent account (`openai-codex`, `anthropic`, …), the model
+IDs the picker shows by default; a nested list names alternatives, of which the first the account
+offers is shown, so a successor can replace its predecessor before every agent has it. A fetched
+or cached manifest without the section keeps the bundled one. `ProviderRegistry` marks every model
+of a curated driver with `hiddenByDefault` (`markDefaultHiddenModels` in
+`packages/shared/src/scientModelVisibility.ts`): agent accounts without a list, and an account whose
+list matches none of its models, hide nothing. The standalone Antigravity and Muse drivers keep
+fixed hidden lists in that file. Other drivers carry no flag; clients that see none on a curated
+driver (an older server) apply the bundled lists.
+
+Records of curated drivers store only the person's changes: `hiddenModels` turned off and
+`shownModels` turned on. `resolveHiddenModels` combines them with the defaults for every client
+and for orchestration's model list. A curated record without `shownModels` predates this and lists
+every hidden model; the server converts it once on load or import (`migrateLegacyModelPreferences`),
+dropping entries that may have been defaults, including the October 2026 allowlist era, and keeping
+defaults the record's order shows the person had turned on, plus favorites. Other drivers keep
+T3's record shape.
+
 ## Attachment access
 
 The server stores uploaded attachments outside the project workspace. Scient's composer accepts

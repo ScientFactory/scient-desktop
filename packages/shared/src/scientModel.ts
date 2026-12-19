@@ -1,6 +1,7 @@
 /**
- * Scient model defaults: native agent account ordering and curated picker
- * visibility, the product reasoning default, and automatic model selection.
+ * Scient model defaults: native agent account ordering, saved picker
+ * preferences, the product reasoning default, and automatic model selection.
+ * Curated visibility lives in `scientModelVisibility.ts`.
  */
 import {
   DEFAULT_MODEL_BY_PROVIDER,
@@ -11,72 +12,17 @@ import {
 } from "@t3tools/contracts";
 
 import { codexModelFamily, type SelectableModelOption } from "./model.ts";
+import { isAgentModelDriver, resolveHiddenModels } from "./scientModelVisibility.ts";
 
-const HIDDEN_SUBSCRIPTION_MODELS: Readonly<Record<string, readonly string[]>> = {
-  "openai-codex": ["gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-sol"],
-  anthropic: [
-    "claude-fable-5",
-    "claude-fable-5-1",
-    "claude-mythos-5",
-    "claude-mythos-5-1",
-    "claude-mythos-5-2",
-    "claude-opus-4-5",
-    "claude-opus-4-5-20251101",
-    "claude-opus-4-6",
-    "claude-opus-4-7",
-    "claude-opus-4-8",
-    "claude-opus-5",
-    "claude-sonnet-4-5",
-    "claude-sonnet-4-5-20250929",
-    "claude-sonnet-4-6",
-    "claude-sonnet-5",
-    "claude-haiku-4-5",
-    "claude-haiku-4-5-20251001",
-  ],
-  "google-antigravity": [
-    "gemini-3-flash",
-    "gemini-3.8-flash",
-    "gemini-3.1-pro",
-    "claude-opus-4-5",
-    "claude-opus-4-6",
-    "claude-sonnet-5-5",
-    "gpt-oss-120b-medium",
-  ],
-  "antigravity-cli": [
-    "gemini-4-carbon",
-    "gemini-3.8-flash",
-    "claude-sonnet-5-5",
-    "gpt-oss-120b-medium",
-  ],
-  "muse-code": [
-    "muse-spark-1.1",
-    "muse-spark-1.2",
-    "muse-spark-1.3",
-    "muse-wonder-1.0-contributor",
-    "muse-wonder-full-1.0-contributor",
-    "muse-spark-1.2-contributor",
-    "muse-spark-1.3-contributor",
-    "assetgen-nano-1.0",
-    "assetgen-pro-1.0",
-  ],
-};
-
-const HIDDEN_AGENT_MODELS = new Set(
-  Object.entries(HIDDEN_SUBSCRIPTION_MODELS).flatMap(([account, ids]) =>
-    ids.map((id) => `${account}/${id}`),
-  ),
-);
-const HIDDEN_ANTIGRAVITY_MODELS = new Set([
-  ...(HIDDEN_SUBSCRIPTION_MODELS["google-antigravity"] ?? []),
-  ...(HIDDEN_SUBSCRIPTION_MODELS["antigravity-cli"] ?? []),
-]);
-const HIDDEN_MUSE_MODELS = new Set(HIDDEN_SUBSCRIPTION_MODELS["muse-code"]);
-
+// Gemini Helium replaces Gemini 4 Hydrogen; Hydrogen remains the pick while an older agent lacks Helium.
 const PREFERRED_SUBSCRIPTION_MODELS: Readonly<Record<string, readonly string[]>> = {
   "openai-codex": ["openai-codex/gpt-6.1-sol"],
   anthropic: ["anthropic/claude-opus-5-5"],
-  "google-antigravity": ["google-antigravity/gemini-4-hydrogen"],
-  "antigravity-cli": ["antigravity-cli/gemini-4-hydrogen"],
+  "google-antigravity": [
+    "google-antigravity/gemini-helium",
+    "google-antigravity/gemini-4-hydrogen",
+  ],
+  "antigravity-cli": ["antigravity-cli/gemini-helium", "antigravity-cli/gemini-4-hydrogen"],
   "muse-code": ["muse-code/muse-wonder-full-1.0"],
 };
 
@@ -106,39 +52,37 @@ export function sortAgentModelsByAccount<T extends { readonly slug: string }>(
   return [...models].sort((a, b) => rank(a) - rank(b));
 }
 
-/** Curated picker defaults for native agent catalogs, independent of account access. */
-export function getDefaultHiddenAgentModels(
+/**
+ * The person's choices over Scient's curated defaults: `hiddenModels` lists every hidden model,
+ * and agent catalogs use the default account order until the person reorders them. Unchanged
+ * saved preferences keep their identity.
+ */
+export function resolveProviderModelPreferences<
+  P extends {
+    readonly hiddenModels: ReadonlyArray<string>;
+    readonly modelOrder: ReadonlyArray<string>;
+    readonly shownModels?: ReadonlyArray<string> | undefined;
+  },
+>(
   driver: string,
-  models: ReadonlyArray<{ readonly slug: string; readonly isCustom?: boolean }>,
-): string[] {
-  const hidden =
-    driver === "pi" || driver === "omp" || driver === "scient"
-      ? HIDDEN_AGENT_MODELS
-      : driver === "antigravity"
-        ? HIDDEN_ANTIGRAVITY_MODELS
-        : driver === "muse"
-          ? HIDDEN_MUSE_MODELS
-          : undefined;
-  return models
-    .filter((model) => !model.isCustom && hidden?.has(model.slug))
-    .map((model) => model.slug);
-}
-
-/** Saved visibility wins; use the default account order until the user reorders models. */
-export function resolveProviderModelPreferences(
-  driver: string,
-  models: ReadonlyArray<{ readonly slug: string; readonly isCustom?: boolean }>,
-  preferences:
-    | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
-    | undefined,
+  models: ReadonlyArray<{
+    readonly slug: string;
+    readonly isCustom?: boolean | undefined;
+    readonly hiddenByDefault?: boolean | undefined;
+  }>,
+  preferences: P | undefined,
 ) {
-  const agent = driver === "pi" || driver === "omp" || driver === "scient";
-  if (preferences !== undefined && (!agent || preferences.modelOrder.length > 0))
+  const hiddenModels = resolveHiddenModels(driver, models, preferences);
+  const sortByAccount = isAgentModelDriver(driver) && !preferences?.modelOrder.length;
+  if (preferences !== undefined && !sortByAccount && hiddenModels === preferences.hiddenModels) {
     return preferences;
+  }
   return {
     ...preferences,
-    hiddenModels: preferences?.hiddenModels ?? getDefaultHiddenAgentModels(driver, models),
-    modelOrder: agent ? sortAgentModelsByAccount(driver, models).map((model) => model.slug) : [],
+    hiddenModels,
+    modelOrder: sortByAccount
+      ? sortAgentModelsByAccount(driver, models).map((model) => model.slug)
+      : (preferences?.modelOrder ?? []),
   };
 }
 
@@ -163,7 +107,12 @@ export function preferredReasoningLevel(
 
 const PREFERRED_ACCOUNT_MODELS: Readonly<Record<string, ReadonlyArray<string>>> = {
   cursor: ["grok-4.7-high", "cursor-grok-4.7-high", "grok-4.7", "cursor-grok-4.7"],
-  "google-antigravity": ["gemini-4-hydrogen", "gemini-3.8-flash-high", "gemini-3.8-flash"],
+  "google-antigravity": [
+    "gemini-helium",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash-high",
+    "gemini-3.8-flash",
+  ],
   "muse-code": ["muse-wonder-full-1.0"],
 };
 
@@ -220,11 +169,15 @@ export function resolveAutomaticModel(
       isDefault?: boolean | undefined;
       isCustom?: boolean | undefined;
       isLegacy?: boolean | undefined;
+      hiddenByDefault?: boolean | undefined;
       capabilities?: ModelCapabilities | null | undefined;
     }
   >,
 ): string | undefined {
-  const available = models.filter((model) => !model.isLegacy && !model.unavailableReason);
+  const usable = models.filter((model) => !model.isLegacy && !model.unavailableReason);
+  // A new selection should be one the picker shows by default, when any is usable.
+  const shown = usable.filter((model) => !model.hiddenByDefault);
+  const available = shown.length > 0 ? shown : usable;
   const builtIns = available.filter((model) => !model.isCustom);
   const preferences =
     driver === "codex"

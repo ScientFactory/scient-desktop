@@ -14,22 +14,36 @@ describe("server.updateSettings payload encoding", () => {
   const ordinaryPatches = [
     ["empty patch", {}],
     [
-      "model visibility with curated seed",
+      "model visibility",
       {
         setModelsHidden: [
-          {
-            provider: ProviderInstanceId.make("pi_remote"),
-            model: "synthetic",
-            hidden: true,
-            initialPreferences: {
-              hiddenModels: ["unsaved-hidden"],
-              modelOrder: ["first", "synthetic"],
-            },
-          },
+          { provider: ProviderInstanceId.make("pi_remote"), model: "synthetic", hidden: true },
         ],
       },
     ],
   ] as const satisfies ReadonlyArray<readonly [string, ServerSettingsPatch]>;
+
+  it("accepts an older client's curated seed and drops it", () => {
+    const change = { provider: ProviderInstanceId.make("pi_remote"), model: "m", hidden: false };
+    const seed = { hiddenModels: ["unsaved-hidden"], modelOrder: ["first"] };
+    expect(
+      decode({
+        patch: {
+          setModelsHidden: [{ ...change, initialPreferences: seed }],
+          setProviderModelOrder: {
+            provider: change.provider,
+            modelOrder: [],
+            initialPreferences: seed,
+          },
+        },
+      }),
+    ).toEqual({
+      patch: {
+        setModelsHidden: [change],
+        setProviderModelOrder: { provider: change.provider, modelOrder: [] },
+      },
+    });
+  });
 
   it.each(ordinaryPatches)("encodes %s without the legacy providers field", (_name, patch) => {
     const request = { patch };

@@ -1601,8 +1601,6 @@ function ProviderInstanceRow({
             provider: instanceId,
             model,
             hidden: hidden.has(model),
-            // SCIENT-FORK: preserve catalog defaults on the first preference write.
-            initialPreferences: resolvedModelPreferences,
           })),
         });
       }}
@@ -1620,13 +1618,7 @@ function ProviderInstanceRow({
       }}
       onModelOrderChange={(nextOrder) => {
         void actions.updateModelPreferences({
-          // SCIENT-FORK:START - preserve catalog defaults on the first order write.
-          setProviderModelOrder: {
-            provider: instanceId,
-            modelOrder: nextOrder,
-            initialPreferences: resolvedModelPreferences,
-          },
-          // SCIENT-FORK:END
+          setProviderModelOrder: { provider: instanceId, modelOrder: nextOrder },
         });
       }}
       onInstallRecommended={

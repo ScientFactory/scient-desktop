@@ -465,6 +465,11 @@ export const ModelFavorites = Schema.Array(ModelFavorite);
 export const ProviderModelPreference = Schema.Struct({
   hiddenModels: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   modelOrder: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  // SCIENT-FORK:START — models the person turned on against Scient's curated default. Its
+  // presence marks a record that stores only the person's changes: `hiddenModels` then holds
+  // only models they turned off. Records without it predate that and list every hidden model.
+  shownModels: Schema.optionalKey(Schema.Array(Schema.String)),
+  // SCIENT-FORK:END
 });
 export const ProviderModelPreferences = Schema.Record(ProviderInstanceId, ProviderModelPreference);
 export type ModelPreferences = {
@@ -2641,8 +2646,6 @@ export const ServerSettingsPatch = Schema.Struct({
       Schema.Struct({
         ...ModelFavorite.fields,
         hidden: Schema.Boolean,
-        // Initialize only an absent instance record; a concurrent saved choice always wins.
-        initialPreferences: Schema.optionalKey(ProviderModelPreference),
       }),
     ),
   ),
@@ -2650,7 +2653,6 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({
       provider: ProviderInstanceId,
       modelOrder: Schema.Array(TrimmedString),
-      initialPreferences: Schema.optionalKey(ProviderModelPreference),
     }),
   ),
   favorites: Schema.optionalKey(ModelFavorites),

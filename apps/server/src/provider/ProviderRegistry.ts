@@ -32,7 +32,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { applyAutomaticModelDefaults } from "@t3tools/shared/model";
+import { applyAutomaticModelDefaults, markDefaultHiddenModels } from "@t3tools/shared/model";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
@@ -889,7 +889,18 @@ export const layer = Layer.effect(
       manifest: ModelManifest.ModelManifestData,
     ) =>
       applyProviderCompatibility(
-        { ...provider, models: applyAutomaticModelDefaults(provider.driver, provider.models) },
+        {
+          ...provider,
+          models: applyAutomaticModelDefaults(
+            provider.driver,
+            // SCIENT-FORK: every published model carries Scient's curated picker default.
+            markDefaultHiddenModels(
+              provider.driver,
+              provider.models,
+              ModelManifest.agentFeaturedModels(manifest),
+            ),
+          ),
+        },
         manifest.compatibility,
         ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
       );

@@ -1,6 +1,7 @@
 import type * as Redacted from "effect/Redacted";
 import { LEGACY_WORDS_TRANSITION_ENABLED } from "@t3tools/contracts";
 import { mergeLegacySpeechWords } from "@t3tools/shared/serverSettings";
+import { migrateLegacyModelPreferences } from "@t3tools/shared/model"; // SCIENT-FORK
 /** External settings edits require scoped directory watches and serialized persistence.
  * @module ServerSettings
  */
@@ -1608,11 +1609,15 @@ const make = Effect.gen(function* () {
         migrateLegacyProviderSettings(settings, legacyProviders ?? {}, providerHistory),
       ),
     );
-    // SCIENT-FORK:START — the one-time switch-on runs only on a readable settings file, and
+    // SCIENT-FORK:START — model visibility records saved as complete hidden lists become the
+    // person's changes once, so later curated defaults reach them.
+    const visibilityMigrated = migrateLegacyModelPreferences(providerFolded);
+    const visibilityChanged = settingsFileTrusted && visibilityMigrated !== providerFolded;
+    // The one-time switch-on runs only on a readable settings file, and
     // rewrites it only when it removed a stored "off".
     const continuation = settingsFileTrusted
-      ? turnOnThreadContinuation(providerFolded, managed.defaults)
-      : { settings: providerFolded, changed: false };
+      ? turnOnThreadContinuation(visibilityMigrated, managed.defaults)
+      : { settings: visibilityMigrated, changed: false };
     const loaded = continuation.settings;
     // SCIENT-FORK:END
     const folded = settingsFileTrusted
@@ -1674,6 +1679,7 @@ const make = Effect.gen(function* () {
     if (
       migrated !== loaded ||
       continuation.changed || // SCIENT-FORK
+      visibilityChanged || // SCIENT-FORK
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {

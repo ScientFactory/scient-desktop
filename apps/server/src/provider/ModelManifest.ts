@@ -18,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import type { FeaturedAgentModels } from "@t3tools/shared/model"; // SCIENT-FORK
 import { ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
@@ -80,6 +81,15 @@ const ModelManifestEnvelopeSchema = Schema.Struct({
   compatibility: Schema.optional(Schema.Array(ProviderCompatibilityPolicy)),
   currentModels: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   providers: Schema.optional(Schema.Record(Schema.String, ManifestProviderCatalog)),
+  // SCIENT-FORK:START — the models each agent account shows by default, by model ID without
+  // the account. A nested list names alternatives: the first one the account offers is shown.
+  agentFeaturedModels: Schema.optional(
+    Schema.Record(
+      TrimmedNonEmptyString,
+      Schema.Array(Schema.Union([TrimmedNonEmptyString, Schema.Array(TrimmedNonEmptyString)])),
+    ),
+  ),
+  // SCIENT-FORK:END
 });
 
 const hasValidProviderCatalogReferences = (
@@ -128,6 +138,12 @@ export const providerCompatibility = (
     driver,
     version,
   });
+
+// SCIENT-FORK:START
+/** A fetched or cached manifest from before featured lists keeps the bundled ones. */
+export const agentFeaturedModels = (manifest: ModelManifestData): FeaturedAgentModels =>
+  manifest.agentFeaturedModels ?? BUNDLED_MODEL_MANIFEST.agentFeaturedModels ?? {};
+// SCIENT-FORK:END
 
 function manifestUpdatedAtMs(manifest: ModelManifestData): number {
   if (manifest.updatedAt === undefined) return 0;

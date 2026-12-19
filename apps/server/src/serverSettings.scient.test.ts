@@ -1847,61 +1847,81 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings 
   );
 });
 
-it.effect(
-  "serializes concurrent first visibility and order edits without dropping curated defaults",
-  () =>
-    Effect.gen(function* () {
-      const service = yield* ServerSettingsModule.ServerSettingsService;
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const provider = ProviderInstanceId.make("scient-personal");
-      const initialPreferences = {
-        hiddenModels: ["curated-hidden"],
-        modelOrder: ["default-first"],
-      };
-      yield* Effect.all(
-        [
-          service.updateSettings({
-            setModelsHidden: [{ provider, model: "first-added", hidden: true, initialPreferences }],
-          }),
-          service.updateSettings({
-            setModelsHidden: [
-              { provider, model: "second-added", hidden: true, initialPreferences },
-            ],
-          }),
-          service.updateSettings({
-            setProviderModelOrder: { provider, modelOrder: ["user-first"], initialPreferences },
-          }),
-        ],
-        { concurrency: "unbounded" },
-      );
-      const settings = yield* service.getSettings;
-      assert.deepEqual(settings.providerModelPreferences?.[provider]?.hiddenModels.toSorted(), [
-        "curated-hidden",
-        "first-added",
-        "second-added",
-      ]);
-      assert.deepEqual(settings.providerModelPreferences?.[provider]?.modelOrder, ["user-first"]);
-      const persisted = JSON.parse(yield* fs.readFileString(config.settingsPath));
-      assert.deepEqual(
-        persisted.providerModelPreferences[provider],
-        settings.providerModelPreferences?.[provider],
-      );
-      yield* service.updateSettings({
-        providerModelPreferences: { [provider]: { hiddenModels: [], modelOrder: [] } },
-      });
-      const stale = yield* service.updateSettings({
-        setProviderModelOrder: { provider, modelOrder: [], initialPreferences },
-      });
-      assert.deepEqual(stale.providerModelPreferences?.[provider], {
-        hiddenModels: [],
-        modelOrder: [],
-      });
-    }).pipe(
-      Effect.provide(
-        makeServerSettingsLayer().pipe(
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        ),
+it.effect("migrates a saved complete hidden list once and persists the person's changes", () =>
+  Effect.gen(function* () {
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const scient = ProviderInstanceId.make("scient");
+    const codex = ProviderInstanceId.make("codex");
+    yield* fs.writeFileString(
+      config.settingsPath,
+      JSON.stringify({
+        providerModelPreferences: {
+          [scient]: {
+            hiddenModels: ["openai-codex/gpt-5.6-sol", "openrouter/qwen/qwen4-max"],
+            modelOrder: ["openai-codex/gpt-5.6-sol", "openai-codex/gpt-6-sol"],
+          },
+          [codex]: { hiddenModels: ["gpt-6-luna"], modelOrder: [] },
+        },
+      }),
+    );
+    const expected = {
+      [scient]: {
+        hiddenModels: ["openrouter/qwen/qwen4-max"],
+        modelOrder: ["openai-codex/gpt-5.6-sol", "openai-codex/gpt-6-sol"],
+        shownModels: ["openai-codex/gpt-6-sol"],
+      },
+      [codex]: { hiddenModels: ["gpt-6-luna"], modelOrder: [] },
+    };
+    assert.deepEqual((yield* service.getSettings).providerModelPreferences, expected);
+    const persisted = JSON.parse(yield* fs.readFileString(config.settingsPath));
+    assert.deepEqual(persisted.providerModelPreferences, expected);
+  }).pipe(
+    Effect.provide(
+      makeServerSettingsLayer().pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
+  ),
+);
+
+it.effect("serializes concurrent first visibility and order edits as the person's changes", () =>
+  Effect.gen(function* () {
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const provider = ProviderInstanceId.make("scient");
+    yield* Effect.all(
+      [
+        service.updateSettings({
+          setModelsHidden: [{ provider, model: "anthropic/claude-sonnet-5-5", hidden: true }],
+        }),
+        service.updateSettings({
+          setModelsHidden: [{ provider, model: "openai-codex/gpt-6.2-astra", hidden: false }],
+        }),
+        service.updateSettings({
+          setProviderModelOrder: { provider, modelOrder: ["user-first"] },
+        }),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const settings = yield* service.getSettings;
+    assert.deepEqual(settings.providerModelPreferences?.[provider], {
+      hiddenModels: ["anthropic/claude-sonnet-5-5"],
+      modelOrder: ["user-first"],
+      shownModels: ["openai-codex/gpt-6.2-astra"],
+    });
+    const persisted = JSON.parse(yield* fs.readFileString(config.settingsPath));
+    assert.deepEqual(
+      persisted.providerModelPreferences[provider],
+      settings.providerModelPreferences?.[provider],
+    );
+  }).pipe(
+    Effect.provide(
+      makeServerSettingsLayer().pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
 );

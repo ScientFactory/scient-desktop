@@ -35,6 +35,13 @@ import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
+// SCIENT-FORK:START
+import {
+  hasCuratedModelDefaults,
+  migrateLegacyModelPreferences,
+  preferenceInstanceDriver,
+} from "./scientModelVisibility.ts";
+// SCIENT-FORK:END
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -616,34 +623,47 @@ export function applyServerSettingsPatch(
       },
       [...(initialFavorites ?? [])],
     ) ?? initialFavorites;
-  const initialModelPreferences =
-    providerModelPreferences ??
-    current.providerModelPreferences ??
-    migrateModelPreferences?.providerModelPreferences ??
-    null;
+  // SCIENT-FORK:START — records of drivers with curated defaults store only the person's
+  // changes; convert an older complete list (saved, or an older client's import) first.
+  const initialModelPreferences = migrateLegacyModelPreferences({
+    providerModelPreferences:
+      providerModelPreferences ??
+      current.providerModelPreferences ??
+      migrateModelPreferences?.providerModelPreferences ??
+      null,
+    favorites: initialFavorites,
+    providerInstances: current.providerInstances,
+  }).providerModelPreferences;
+  const emptyModelPreference = (provider: ProviderInstanceId) =>
+    hasCuratedModelDefaults(preferenceInstanceDriver(current.providerInstances, provider))
+      ? { hiddenModels: [], modelOrder: [], shownModels: [] }
+      : { hiddenModels: [], modelOrder: [] };
+  // SCIENT-FORK:END
   let nextModelPreferences = initialModelPreferences;
   if (setModelsHidden?.length) {
     const updated = { ...initialModelPreferences };
     for (const change of setModelsHidden) {
-      const preferences = (Object.hasOwn(updated, change.provider)
-        ? updated[change.provider]
-        : undefined) ??
-        change.initialPreferences ?? {
-          hiddenModels: [],
-          modelOrder: [],
-        };
+      const preferences =
+        (Object.hasOwn(updated, change.provider) ? updated[change.provider] : undefined) ??
+        emptyModelPreference(change.provider); // SCIENT-FORK
       const hiddenModels = preferences.hiddenModels.filter((model) => model !== change.model);
       if (change.hidden) hiddenModels.push(change.model);
-      updated[change.provider] = { ...preferences, hiddenModels };
+      // SCIENT-FORK:START — turning a model on overrides its curated default.
+      const shownModels = preferences.shownModels?.filter((model) => model !== change.model);
+      if (shownModels !== undefined && !change.hidden) shownModels.push(change.model);
+      updated[change.provider] = {
+        ...preferences,
+        hiddenModels,
+        ...(shownModels === undefined ? {} : { shownModels }),
+      };
+      // SCIENT-FORK:END
     }
     nextModelPreferences = updated;
   }
   if (setProviderModelOrder) {
-    const preferences = nextModelPreferences?.[setProviderModelOrder.provider] ??
-      setProviderModelOrder.initialPreferences ?? {
-        hiddenModels: [],
-        modelOrder: [],
-      };
+    const preferences =
+      nextModelPreferences?.[setProviderModelOrder.provider] ??
+      emptyModelPreference(setProviderModelOrder.provider); // SCIENT-FORK
     nextModelPreferences = {
       ...nextModelPreferences,
       [setProviderModelOrder.provider]: {

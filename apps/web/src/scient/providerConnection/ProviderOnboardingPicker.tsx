@@ -11,8 +11,8 @@ import type {
 } from "@t3tools/contracts";
 import {
   createModelSelection,
-  getDefaultHiddenAgentModels,
   resolveAutomaticModel,
+  resolveHiddenModels,
   resolveSelectableModel,
   sortAgentModelsByAccount,
 } from "@t3tools/shared/model";
@@ -80,7 +80,7 @@ export function readyProviderDefaultModel(
   hiddenModels?: ReadonlyArray<string>,
 ): string | null {
   if (!entry || !isProviderInstancePickerReady(entry) || entry.models.length === 0) return null;
-  const hidden = hiddenModels ?? getDefaultHiddenAgentModels(entry.driverKind, entry.models);
+  const hidden = hiddenModels ?? resolveHiddenModels(entry.driverKind, entry.models, undefined);
   const models = entry.models.filter((model) => model.isCustom || !hidden.includes(model.slug));
   return (
     resolveAutomaticModel(
@@ -96,7 +96,7 @@ export function readyProviderModelSelection(
   hiddenModels?: ReadonlyArray<string>,
 ): ModelSelection | null {
   const hidden =
-    hiddenModels ?? (entry ? getDefaultHiddenAgentModels(entry.driverKind, entry.models) : []);
+    hiddenModels ?? (entry ? resolveHiddenModels(entry.driverKind, entry.models, undefined) : []);
   const defaultModel = readyProviderDefaultModel(entry, hidden);
   if (!entry || !defaultModel) return null;
   if (saved?.instanceId === entry.instanceId && entry.driverKind !== "antigravity") {
@@ -213,7 +213,13 @@ export function ProviderOnboardingPicker(props: {
     selectedEntry,
     (selectedEntry ? props.preferredSelections?.[selectedEntry.instanceId] : undefined) ??
       props.fallbackSelection,
-    selectedEntry ? props.modelPreferences?.[selectedEntry.instanceId]?.hiddenModels : undefined,
+    selectedEntry
+      ? resolveHiddenModels(
+          selectedEntry.driverKind,
+          selectedEntry.models,
+          props.modelPreferences?.[selectedEntry.instanceId],
+        )
+      : undefined,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the ready provider selection to the host selection path and closes the picker
   useEffect(() => {

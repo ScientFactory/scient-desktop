@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-17T10:46:45Z",
+  "updatedAt": "2026-12-19T12:45:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -313,6 +313,20 @@
       ]
     }
   ],
+  "agentFeaturedModels": {
+    "openai-codex": [
+      ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra"],
+      "gpt-6.1-sol",
+      "gpt-6.2-sol",
+      "gpt-6-luna",
+      "gpt-6.1-terra"
+    ],
+    "anthropic": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+    "antigravity-cli": ["claude-opus-5-5", ["gemini-helium", "gemini-4-hydrogen"], "gemini-4-neon"],
+    "google-ai-ultra": [["gemini-helium", "gemini-4-hydrogen"], "gemini-4-neon"],
+    "xai-oauth": ["grok-4.7"],
+    "muse-code": ["muse-ember-1.0", "muse-ember-1.1", "muse-wonder-1.0", "muse-wonder-full-1.0"]
+  },
   "currentModels": {
     "codex": [
       "gpt-6.3-astra",

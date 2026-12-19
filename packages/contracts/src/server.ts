@@ -126,6 +126,11 @@ export const ServerProviderModel = Schema.Struct({
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   supportsAudioInput: Schema.optional(Schema.Boolean),
   capabilities: Schema.NullOr(ModelCapabilities),
+  // SCIENT-FORK:START — Scient's curated picker default, set by the server on every model of a
+  // driver whose defaults Scient curates. Absent means none, or an older server: clients then
+  // apply their own bundled defaults.
+  hiddenByDefault: Schema.optional(Schema.Boolean),
+  // SCIENT-FORK:END
 });
 export type ServerProviderModel = typeof ServerProviderModel.Type;
 
