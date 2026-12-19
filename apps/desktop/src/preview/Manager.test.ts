@@ -3079,6 +3079,17 @@ describe("PreviewManager", () => {
           params: { type: "mousePressed", x: 10, y: 20, button: "left" },
           sessionId: "t3-preview-page",
         });
+        // SCIENT-FORK:START — The agent's press counts once it reaches the page.
+        yield* Effect.promise(() =>
+          vi.waitFor(() =>
+            expect(debuggee.sendCommand).toHaveBeenCalledWith(
+              "Input.dispatchMouseEvent",
+              expect.anything(),
+              undefined,
+            ),
+          ),
+        );
+        // SCIENT-FORK:END
         const agents = download("agent-report");
         expect(agents.setSavePath).toHaveBeenCalledWith("/srv/downloads/agent-report");
         expect(agents.once).not.toHaveBeenCalled();

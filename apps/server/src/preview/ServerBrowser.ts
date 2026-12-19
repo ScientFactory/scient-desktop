@@ -2442,7 +2442,10 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
     const fileName = download.suggestedFilename().slice(0, 255) || "download";
     const url = ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048);
-    const started = tab.actionDownloads.begin({ url, fileName }, download.url());
+    const started = tab.actionDownloads.begin({ url, fileName }, download.url(), {
+      navigation,
+      personAt: tab.human.lastInputAt,
+    });
     // SCIENT-FORK:END
     // SCIENT-FORK:START — Scient analytics: how the download ended.
     let ended: BrowserDownloadOutcome = "failed";
@@ -3321,6 +3324,8 @@ const make = Effect.gen(function* () {
   ) => {
     tab.pendingInitialRequestUrl = null;
     const startedAt = performance.now();
+    // SCIENT-FORK: A download is this navigation's only if it ended one begun from here.
+    const startGeneration = tab.navigationGeneration;
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
     await leaveBusyPage(tab, tab.cdp, timeout / 2);
     // SCIENT-FORK: The busy-page check can outlive an ownership change.
@@ -3351,7 +3356,7 @@ const make = Effect.gen(function* () {
         const message = cause instanceof Error ? cause.message : String(cause);
         const downloaded = message.includes("Download is starting")
           ? await tab.actionDownloads.after(
-              startedAt,
+              { since: startedAt, navigation: startGeneration },
               startedAt + timeout - DOWNLOAD_ANSWER_MARGIN_MS,
               () => true,
             )
@@ -4103,8 +4108,9 @@ const make = Effect.gen(function* () {
                   // Playwright rejects downloads too; their tab must survive to save the file.
                   if (cause instanceof Error && cause.message.includes("Download is starting")) {
                     // SCIENT-FORK:START — Scient Browser: an open that downloads returns the file.
+                    // Every navigation of a tab the open made is the open's.
                     download = await tab.actionDownloads.after(
-                      openedAt,
+                      { since: openedAt, navigation: 0 },
                       deadlineMs - DOWNLOAD_ANSWER_MARGIN_MS,
                       () => true,
                     );
@@ -4590,7 +4596,7 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
         // A navigation the click started may still turn out to be a download.
         const download = await tab.actionDownloads.after(
-          clickedAt,
+          { since: clickedAt, navigation: generation },
           deadlineMs - DOWNLOAD_ANSWER_MARGIN_MS,
           () =>
             tab.navigationGeneration > generation &&

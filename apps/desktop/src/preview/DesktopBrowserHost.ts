@@ -170,9 +170,15 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
-  // SCIENT-FORK:START — Scient Browser: an agent's navigation that downloads is the agent's.
+  // SCIENT-FORK:START — Scient Browser: a download belongs to whoever last acted on the page.
   /** Where the newest main-frame navigation the agent started went; a download from it is the agent's. */
   agentNavigationUrl: string | null;
+  /** When the agent's last press, key or navigation reached the page. */
+  agentActedAt: number;
+  /** When the agent last ran a script in the page; Playwright's own reads count too. */
+  agentScriptAt: number;
+  /** When the person last pressed or typed in the page, at this window or through a viewer. */
+  personActedAt: number;
   // SCIENT-FORK:END
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
@@ -849,8 +855,15 @@ export const make = Effect.gen(function* () {
               tab.agentLedAt = performance.now();
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
+              // SCIENT-FORK
+              personActed(tab, now());
             }
           }
+          // SCIENT-FORK:START — Scient Browser: a download belongs to whoever last acted on the page.
+          if (agentSession && method === "Page.navigate") tab.agentActedAt = now();
+          if (agentSession && method.startsWith("Runtime.") && AGENT_INPUT_METHOD.test(method))
+            tab.agentScriptAt = now();
+          // SCIENT-FORK:END
           // SCIENT-FORK:START — An agent looking at the tab keeps it drawn for the turn too.
           if (agentSession && method === "Page.captureScreenshot") tab.agentUsed = true;
           syncPainting(tab);
@@ -881,7 +894,13 @@ export const make = Effect.gen(function* () {
               const change = tab.focusChange;
               return change === null ? run() : change.then(run);
             };
-            return admitted ? admitted.then(() => countAgentInput(tab, go)) : go();
+            return admitted
+              ? admitted.then(() => {
+                  // Held while the person acts, the press counts once it reaches the page.
+                  if (!POINTER_TRAVEL.has(params["type"])) tab.agentActedAt = now();
+                  return countAgentInput(tab, go);
+                })
+              : go();
             // SCIENT-FORK:END
           };
           // SCIENT-FORK:START
@@ -1061,8 +1080,12 @@ export const make = Effect.gen(function* () {
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
-      // SCIENT-FORK
+      // SCIENT-FORK:START
       agentNavigationUrl: null,
+      agentActedAt: Number.NEGATIVE_INFINITY,
+      agentScriptAt: Number.NEGATIVE_INFINITY,
+      personActedAt: Number.NEGATIVE_INFINITY,
+      // SCIENT-FORK:END
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -1124,8 +1147,7 @@ export const make = Effect.gen(function* () {
         if (!event.isSameDocument) tab.navigation++;
         // SCIENT-FORK:START — Scient Browser: an agent's navigation that downloads is the agent's.
         if (!event.isSameDocument) {
-          tab.agentNavigationUrl =
-            performance.now() - tab.agentInputAt <= AGENT_INPUT_WINDOW_MS ? event.url : null;
+          tab.agentNavigationUrl = agentLed(tab, now(), AGENT_INPUT_WINDOW_MS) ? event.url : null;
         }
         // SCIENT-FORK:END
         if (tab.leave === null) return;
@@ -1327,8 +1349,27 @@ export const make = Effect.gen(function* () {
     return (
       tab !== undefined &&
       item.getURLChain()[0] !== tab.agentNavigationUrl &&
-      performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS
+      // The agent's press can start a file long after it, such as an export being generated.
+      !agentLed(tab, now(), Number.POSITIVE_INFINITY)
     );
+  };
+
+  /**
+   * Whether the page now follows the agent rather than the person: the agent's press, key or
+   * navigation came after the person's last one, no older than `pressedWithin`. Playwright reads
+   * the page with scripts all the time, so a recent script counts only once the person has been
+   * idle a while, and never makes the person's own click the agent's.
+   */
+  const agentLed = (tab: AttachedTab, at: number, pressedWithin: number) =>
+    (tab.agentActedAt > tab.personActedAt && at - tab.agentActedAt <= pressedWithin) ||
+    (tab.agentScriptAt > tab.personActedAt &&
+      at - tab.personActedAt > AGENT_INPUT_WINDOW_MS &&
+      at - tab.agentScriptAt <= AGENT_INPUT_WINDOW_MS);
+
+  const personActed = (tab: AttachedTab, at: number) => {
+    tab.personActedAt = at;
+    // Whatever the agent's navigation leads to from here follows the person's input.
+    tab.agentNavigationUrl = null;
   };
   // SCIENT-FORK:END
 
@@ -1340,6 +1381,7 @@ export const make = Effect.gen(function* () {
     // Trusted events include the agent's own, which arrive while or just after it sends them.
     if (tab.agentInputs > 0 || at - tab.agentInputSettledAt < AGENT_ECHO_MS) return;
     tab.personUntil = at + PERSON_INPUT_HOLD_MS;
+    personActed(tab, at);
   };
   // SCIENT-FORK:END
 

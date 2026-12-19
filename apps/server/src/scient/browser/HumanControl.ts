@@ -64,6 +64,8 @@ export class HumanControl {
   private usedFor = 0;
   /** The page changed while the person used it. */
   private moved = false;
+  /** When the person last pressed, typed or composed in the tab. */
+  private inputAt = Number.NEGATIVE_INFINITY;
 
   constructor(control: SessionControl, now: () => number = () => performance.now()) {
     this.control = control;
@@ -72,6 +74,10 @@ export class HumanControl {
 
   get usedByPerson() {
     return this.revision !== 0;
+  }
+
+  get lastInputAt() {
+    return this.inputAt;
   }
 
   get paused() {
@@ -170,6 +176,7 @@ export class HumanControl {
     this.left = false;
     this.changingDocument = false;
     this.active = true;
+    this.inputAt = this.now();
     this.changed(state);
     return began;
   }

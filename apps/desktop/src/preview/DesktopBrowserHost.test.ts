@@ -8,8 +8,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
-// SCIENT-FORK
-import { vi } from "vite-plus/test";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
@@ -1048,48 +1046,89 @@ describe("DesktopBrowserHost", () => {
             id: 2,
             method: "Input.dispatchMouseEvent",
             params: { type: "mousePressed", x: 1, y: 1 },
+            // SCIENT-FORK: Sent to the page, as Playwright sends it.
+            sessionId: "t3-preview-page",
           }),
         }),
       );
-      // SCIENT-FORK
+      // SCIENT-FORK:START — The press counts once it reaches the page.
+      yield* settle;
       expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
+      // SCIENT-FORK:END
     }),
   );
 
   // SCIENT-FORK:START — Scient Browser: an agent's download is never the person's.
+  /** Sends a page command as the agent's Playwright connection does. */
+  const agentCommand = (
+    host: DesktopBrowserHost.DesktopBrowserHost["Service"],
+    id: number,
+    method: string,
+    params: Record<string, unknown> = {},
+  ) =>
+    host.handleCommandLine(
+      encodeJson({
+        type: "cdp",
+        ...key,
+        message: encodeJson({ id, method, params, sessionId: "t3-preview-page" }),
+      }),
+    );
+
   it.effect(
-    "keeps a download the agent's navigation reached long after its input the agent's",
+    "keeps a file the agent's action started the agent's until the person acts on the page",
     () =>
       Effect.gen(function* () {
         const host = yield* makeDrawnHost;
         const debuggee = makeDebuggee();
         host.attach(key, debuggee.tab);
         const exportUrl = "https://docs.example.test/export?format=xlsx";
-        yield* host.handleCommandLine(
-          encodeJson({
-            type: "cdp",
-            ...key,
-            message: encodeJson({ id: 1, method: "Page.navigate", params: { url: exportUrl } }),
-          }),
-        );
+        const exportDownload = { getURLChain: () => [exportUrl] };
+        yield* agentCommand(host, 1, "Page.navigate", { url: exportUrl });
         debuggee.tab.webContents.emit("did-start-navigation", {
           isMainFrame: true,
           isSameDocument: false,
           url: exportUrl,
         });
+        yield* settle;
         // The export is generated for a while before its file starts downloading.
-        const later = 1e12;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => vi.spyOn(performance, "now").mockReturnValue(later)),
-          (spy) => Effect.sync(() => spy.mockRestore()),
-        );
+        yield* TestClock.adjust("1 minute");
+        expect(host.humanStartedDownload(debuggee.tab.webContents, exportDownload)).toBe(false);
+        // regression: a file the page made late, after the agent's press, went to Downloads.
+        expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
 
-        // regression: past the agent's input window, it was copied into the person's Downloads.
-        expect(
-          host.humanStartedDownload(debuggee.tab.webContents, { getURLChain: () => [exportUrl] }),
-        ).toBe(false);
+        // The person presses in the page: what follows is theirs, even the agent's export.
+        host.personInput(debuggee.tab.webContents);
         expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
-      }).pipe(Effect.scoped),
+        // regression: the agent's navigation still claimed the person's later export.
+        expect(host.humanStartedDownload(debuggee.tab.webContents, exportDownload)).toBe(true);
+      }),
+  );
+
+  it.effect("never makes the person's click the agent's because the agent read the page", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ answer: () => ({}) });
+      host.attach(key, debuggee.tab);
+      yield* TestClock.adjust("1 minute");
+      yield* agentCommand(host, 1, "Runtime.evaluate", { expression: "document.title" });
+      yield* settle;
+      // An agent-only tab that a script of the agent's makes download is the agent's.
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
+
+      host.personInput(debuggee.tab.webContents);
+      // Playwright reads the page again just after the person's click.
+      yield* agentCommand(host, 2, "Runtime.callFunctionOn", { functionDeclaration: "() => 1" });
+      yield* settle;
+      // regression: any recent script made the person's export the agent's.
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
+      // A navigation the person's click started is no navigation of the agent's either.
+      debuggee.tab.webContents.emit("did-start-navigation", {
+        isMainFrame: true,
+        isSameDocument: false,
+        url: linkDownload.getURLChain()[0],
+      });
+      expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
+    }),
   );
 
   it.effect(

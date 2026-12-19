@@ -18,7 +18,21 @@ export interface SavedDownload {
   readonly url: string;
 }
 
-interface StartedDownload {
+/** What led to a download, which tells an action whether the file is its own. */
+export interface DownloadOrigin {
+  /** The main-frame navigation the download ended, or null for a file a link or script saved. */
+  readonly navigation: number | null;
+  /** When the person last used the tab before the download began. */
+  readonly personAt: number;
+}
+
+/** The action waiting for a download: when it began, and the navigation the tab was on then. */
+export interface DownloadAction {
+  readonly since: number;
+  readonly navigation: number;
+}
+
+interface StartedDownload extends DownloadOrigin {
   readonly at: number;
   readonly url: string;
   readonly fileName: string;
@@ -59,9 +73,11 @@ export class ActionDownloads {
   begin(
     { url, fileName }: { readonly url: string; readonly fileName: string },
     responseUrl: string,
+    origin: DownloadOrigin,
   ) {
     const extension = /\.[a-z0-9-]+$/i.exec(fileName)?.[0];
     const download: StartedDownload = {
+      ...origin,
       at: this.now(),
       url,
       fileName,
@@ -93,17 +109,22 @@ export class ActionDownloads {
   }
 
   /**
-   * The first download that started at or after `since`. While `mayStart` holds, such as while
-   * the action's navigation can still turn into a download, this waits up to
-   * DOWNLOAD_START_WAIT_MS for one to begin; one begun gets up to DOWNLOAD_SAVE_WAIT_MS to be
-   * saved. Neither wait passes `deadline`.
+   * The first download the action started: begun after it with no use by the person between, and
+   * from a navigation the action started if it ended one. Waits up to DOWNLOAD_START_WAIT_MS while
+   * `mayStart` holds, then DOWNLOAD_SAVE_WAIT_MS for the file; never past `deadline`.
    */
   async after(
-    since: number,
+    action: DownloadAction,
     deadline: number,
     mayStart: () => boolean,
   ): Promise<PreviewAutomationDownload | undefined> {
-    const first = () => this.started.find((download) => download.at >= since);
+    const first = () =>
+      this.started.find(
+        (download) =>
+          download.at >= action.since &&
+          download.personAt < action.since &&
+          (download.navigation === null || download.navigation > action.navigation),
+      );
     await this.until(
       () => first() !== undefined || !mayStart(),
       Math.min(this.now() + DOWNLOAD_START_WAIT_MS, deadline),
