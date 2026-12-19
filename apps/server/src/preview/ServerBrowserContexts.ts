@@ -183,8 +183,36 @@ export class ServerBrowserContexts {
     return this.options.fs ?? NodeFSP;
   }
 
-  private async launchOptions() {
+  // SCIENT-FORK:START — Scient Browser: an update never changes the browser under a running task.
+  /** Chrome processes Scient started that are still open, and the executable they run. */
+  private running = 0;
+  private runningExecutable: string | undefined;
+
+  private async currentExecutable() {
+    if (this.running > 0 && this.runningExecutable !== undefined) return this.runningExecutable;
     const executable = await this.options.executable();
+    // Launches that resolved concurrently while nothing ran keep the first answer.
+    if (this.running > 0 && this.runningExecutable !== undefined) return this.runningExecutable;
+    return executable;
+  }
+
+  /** Counts a launched Chrome until `ends` reports it closed. */
+  private track(executable: string, ends: (end: () => void) => void) {
+    this.running++;
+    this.runningExecutable = executable;
+    let ended = false;
+    ends(() => {
+      if (ended) return;
+      ended = true;
+      this.running--;
+      if (this.running === 0) this.runningExecutable = undefined;
+    });
+  }
+  // SCIENT-FORK:END
+
+  private async launchOptions() {
+    // SCIENT-FORK: Scient Browser: the executable already running while any Chrome is open.
+    const executable = await this.currentExecutable();
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent(this.options.chrome);
@@ -234,6 +262,8 @@ export class ServerBrowserContexts {
         ],
       }),
     );
+    // SCIENT-FORK: Scient Browser: an update never changes the browser under a running task.
+    this.track(executable, (end) => browser.on("disconnected", end));
     try {
       const context = await browser.newContext({
         acceptDownloads: false,
@@ -258,6 +288,8 @@ export class ServerBrowserContexts {
           chromium.launch({ ...options, executablePath }),
         );
         stubWorkerBadges(browser);
+        // SCIENT-FORK: Scient Browser: an update never changes the browser under a running task.
+        this.track(executable, (end) => browser.on("disconnected", end));
         browser.on("disconnected", () => {
           if (this.browser === launched) this.browser = undefined;
         });
@@ -366,6 +398,8 @@ export class ServerBrowserContexts {
     // SCIENT-FORK:START — Scient Accounts: the profile a page in this context belongs to (6o).
     this.profileContexts.set(context, profileId);
     // SCIENT-FORK:END
+    // SCIENT-FORK: Scient Browser: an update never changes the browser under a running task.
+    this.track(executable, (end) => context.on("close", end));
     stubWorkerBadges(context);
     // SCIENT-FORK:START — Scient Accounts: a profile's sign-ins survive a server restart.
     // Nothing is kept while a copy holds the profile, or once it is quarantined (round 6m).
