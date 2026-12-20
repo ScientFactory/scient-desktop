@@ -795,6 +795,9 @@ describe("the LaTeX surface on a document session", () => {
     expect(row.textContent).not.toContain("Installing TinyTeX");
     expect(row.textContent).not.toContain("No LaTeX toolchain found");
     expect(row.querySelector(".scient-latex-build-action")!.hasAttribute("data-busy")).toBe(false);
+    // A wait turns, as the app's other waits do.
+    const wait = screen.container.querySelector(".scient-latex-tools-notice svg")!;
+    expect(getComputedStyle(wait).animationName).toBe("spin");
   });
 
   // A first build may fetch packages for minutes: the band says so at any width, the row
@@ -826,6 +829,8 @@ describe("the LaTeX surface on a document session", () => {
     const band = screen.container.querySelector<HTMLElement>(".scient-latex-problems")!;
     expect(band.textContent).toContain("First build: installing LaTeX packages");
     expect(band.textContent).toContain("amsmath, geometry");
+    // A wait turns, as the app's other waits do.
+    expect(getComputedStyle(band.querySelector("svg")!).animationName).toBe("spin");
     const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
     expect(row.textContent).not.toContain("installing");
     expect(row.querySelector(".scient-latex-build-action")!.hasAttribute("data-busy")).toBe(true);

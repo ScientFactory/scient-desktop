@@ -35,6 +35,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
+import { Spinner } from "~/components/ui/spinner";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -2211,10 +2212,12 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
                 else that line holds. */}
             <span className="scient-latex-problem-mark">
               {problem.kind === "first-build-install" ? (
-                // A wait, not a problem: the toolchain card's install icon.
-                <LoaderCircle
-                  className="scient-latex-problem-icon"
-                  data-wait=""
+                // A wait, not a problem: it turns, as the toolchain card's install does.
+                <Spinner
+                  size="sm"
+                  tone="muted"
+                  role={undefined}
+                  aria-label={undefined}
                   aria-hidden="true"
                 />
               ) : (
