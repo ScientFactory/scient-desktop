@@ -1040,6 +1040,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
     };
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
+    // SCIENT-FORK:START — a frozen fork may still be discarded after the native clone succeeds.
+    // Keep it outside event routing until the destination actually starts on that native id.
+    const preparedForks = new Map<OrchestrationV2ProviderThread["id"], ThreadState>();
+    // SCIENT-FORK:END
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
@@ -4643,9 +4647,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         readonly permissions?: ReadonlyArray<Rule> | undefined;
       },
       directory: string,
+      prepareFork = false,
     ) => {
       providerThread = withReportedModel(providerThread, native.model);
-      const existing = threads.get(native.id);
+      const existing = prepareFork ? undefined : threads.get(native.id);
       if (existing !== undefined) {
         existing.providerThread = providerThread;
         existing.model = native.model;
@@ -4660,7 +4665,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       state.agent = native.agent ?? state.agent;
       state.title = native.title;
       state.rules = native.permissions;
-      threads.set(native.id, state);
+      if (!prepareFork) threads.set(native.id, state);
       return state;
     };
 
@@ -5633,6 +5638,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           : undefined,
       ensureThread: Effect.fn("OpenCode2Adapter.ensureThread")(
         function* (threadInput) {
+          if (threadInput.existingProviderThread !== undefined)
+            preparedForks.delete(threadInput.existingProviderThread.id);
           if (threadInput.existingProviderThread?.nativeThreadRef != null) {
             return yield* runtime.resumeThread({
               providerThread: threadInput.existingProviderThread,
@@ -5723,6 +5730,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             updatedAt: yield* DateTime.now,
           };
           const cwd = threadInput.runtimePolicy?.cwd;
+          preparedForks.delete(providerThread.id);
           const loaded = threads.has(sessionId);
           const state = register(providerThread, native, cwd ?? native.location.directory);
           if (!loaded) yield* stopLeftoverRequests(state);
@@ -5782,6 +5790,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           const started = yield* exclusive(turnInput.providerThread)(
             Effect.gen(function* () {
               const sessionId = yield* sessionIdOf(turnInput.providerThread);
+              // SCIENT-FORK:START — accept only the clone selected for this app row.
+              const prepared = preparedForks.get(turnInput.providerThread.id);
+              if (prepared?.sessionId === sessionId) {
+                preparedForks.delete(turnInput.providerThread.id);
+                threads.set(sessionId, prepared);
+              }
+              // SCIENT-FORK:END
               const state = threads.get(sessionId);
               if (state === undefined) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -5796,6 +5811,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                   reason: "previous_turn_active",
                 });
               }
+              // SCIENT-FORK:START — orchestration finalizes lineage and handoffs after loading.
+              // Install them before turn setup can receive native updates for the destination.
+              if (state.providerThread.id === turnInput.providerThread.id) {
+                state.providerThread = {
+                  ...state.providerThread,
+                  handoffIds: turnInput.providerThread.handoffIds,
+                  forkedFrom: turnInput.providerThread.forkedFrom,
+                };
+              }
+              // SCIENT-FORK:END
               if (isContinuation(turnInput)) return yield* runWake(state, turnInput);
               const afterUnsettled = state.unsettled;
               let stillStopping = false;
@@ -6234,6 +6259,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       }),
       unloadThread: Effect.fn("OpenCode2Adapter.unloadThread")(function* ({ providerThread }) {
         const nativeId = providerThread.nativeThreadRef?.nativeId;
+        if (preparedForks.get(providerThread.id)?.sessionId === nativeId)
+          preparedForks.delete(providerThread.id);
         const state = nativeId == null ? undefined : threads.get(nativeId);
         if (
           nativeId == null ||
@@ -6447,7 +6474,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           });
           const createdAt = yield* DateTime.now;
           const providerThread: OrchestrationV2ProviderThread = {
-            id: idAllocator.derive.providerThread({ driver, nativeThreadId: forked.id }),
+            id:
+              forkInput.targetProviderThreadId ??
+              idAllocator.derive.providerThread({ driver, nativeThreadId: forked.id }),
             driver,
             providerInstanceId: instanceId,
             providerSessionId: input.providerSessionId,
@@ -6470,7 +6499,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           };
           // Forks inherit source worktrees and skip initial resume; relocate to the destination now.
           const cwd = forkInput.runtimePolicy?.cwd;
-          const state = register(providerThread, forked, cwd ?? forked.location.directory);
+          const state = register(
+            providerThread,
+            forked,
+            cwd ?? forked.location.directory,
+            forkInput.targetProviderThreadId !== undefined,
+          );
           yield* writeRules(state, forkInput.runtimePolicy ?? state.policy);
           if (cwd != null && forked.location.directory !== cwd) {
             yield* client.session.move({
@@ -6478,6 +6512,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               directory: AbsolutePath.make(cwd),
             });
           }
+          if (forkInput.targetProviderThreadId !== undefined)
+            preparedForks.set(providerThread.id, state);
           return state.providerThread;
         },
         (effect, forkInput) =>

@@ -775,6 +775,9 @@ export interface ProviderAdapterRollbackThreadInput {
 }
 
 export interface ProviderAdapterForkThreadInput {
+  // SCIENT-FORK:START — the destination row exists before the native clone does.
+  readonly targetProviderThreadId?: ProviderThreadId;
+  // SCIENT-FORK:END
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;

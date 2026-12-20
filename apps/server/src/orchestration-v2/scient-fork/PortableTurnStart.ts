@@ -158,6 +158,7 @@ export const startFrozenConversationFork = Effect.fn(
         sourceProviderTurns: decisionSource.providerTurns,
         providerTurnId: frozen.providerTurnId,
         targetThreadId: input.threadId,
+        targetProviderThreadId: providerThread.id,
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
       }),

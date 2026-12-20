@@ -805,6 +805,7 @@ const runForkWithFailingNativeSource = (
   const modelSelection = { instanceId, model: "test-model" };
   const started = Deferred.makeUnsafe<ProviderAdapter.ProviderAdapterTurnInput>();
   let forkCalls = 0;
+  let forkOwner: ProviderThreadId | undefined;
   // The fallback asks for a fresh native session after a clone attempt.
   let forcedNewThreads = 0;
   const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
@@ -853,8 +854,9 @@ const runForkWithFailingNativeSource = (
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () => Effect.die("unused"),
           rollbackThread: () => Effect.die("unused"),
-          forkThread: ({ sourceProviderThread, targetThreadId }) =>
-            ++forkCalls <= forkFailures
+          forkThread: ({ sourceProviderThread, targetThreadId, targetProviderThreadId }) => {
+            forkOwner = targetProviderThreadId;
+            return ++forkCalls <= forkFailures
               ? Effect.fail(
                   new ProviderAdapter.ProviderAdapterForkThreadError({
                     driver,
@@ -865,10 +867,12 @@ const runForkWithFailingNativeSource = (
                 )
               : Effect.succeed({
                   ...sourceProviderThread,
+                  id: targetProviderThreadId ?? sourceProviderThread.id,
                   appThreadId: targetThreadId,
                   nativeThreadRef: { driver, nativeId: "native-forked", strength: "strong" },
                   updatedAt: now,
-                }),
+                });
+          },
         } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   };
@@ -1068,7 +1072,9 @@ const runForkWithFailingNativeSource = (
       [],
     );
     assert.equal(projection.runs[0]?.status, "running");
-    return { projection, turn: yield* Deferred.await(started), forkCalls, forcedNewThreads };
+    const turn = yield* Deferred.await(started);
+    if (forkCalls > 0) assert.equal(forkOwner, turn.providerThread.id);
+    return { projection, turn, forkCalls, forcedNewThreads };
   }).pipe(
     Effect.provide(
       ProviderReplayHarness.layerWithRegistry(

@@ -1238,6 +1238,8 @@ const getNativeThreadId = Effect.fn("CodexAdapter.getNativeThreadId")(function* 
 });
 
 function providerThreadFromCodexThread(input: {
+  // SCIENT-FORK: the app may already own this row, including on native recovery.
+  readonly providerThreadId: ProviderThreadId | undefined;
   readonly appThreadId: ThreadId | null;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly ownerNodeId: OrchestrationV2ProviderThread["ownerNodeId"];
@@ -1252,10 +1254,12 @@ function providerThreadFromCodexThread(input: {
   readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
 }): OrchestrationV2ProviderThread {
   return {
-    id: input.idAllocator.derive.providerThread({
-      driver: CODEX_PROVIDER,
-      nativeThreadId: input.thread.id,
-    }),
+    id:
+      input.providerThreadId ??
+      input.idAllocator.derive.providerThread({
+        driver: CODEX_PROVIDER,
+        nativeThreadId: input.thread.id,
+      }),
     driver: CODEX_PROVIDER,
     providerInstanceId: input.providerInstanceId,
     providerSessionId: input.providerSessionId,
@@ -2901,6 +2905,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           new Map<ProviderThreadId, Extract<OrchestrationV2TurnItem, { type: "error" }>>(),
         );
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
+        // SCIENT-FORK: startup can precede both the first turn and the MCP registry attachment.
+        const appThreadByNativeThread = new Map<
+          string,
+          { readonly threadId: ThreadId; readonly providerThreadId: ProviderThreadId } | null
+        >();
         // Codex reports MCP startup on thread start, usually before the turn context exists.
         const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
         // Per native thread: its status attachment and the server names Scient delivered, whose
@@ -2923,6 +2932,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           providerThreadId: ProviderThreadId,
           mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
         ) {
+          appThreadByNativeThread.set(nativeThreadId, { threadId: appThreadId, providerThreadId });
           const managed = codexManagedMcpServerNames(mcpSession);
           const pendingFailures = pendingMcpStartup.get(nativeThreadId);
           if (pendingFailures !== undefined) {
@@ -3437,7 +3447,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Every Codex thread shares this session, so a phase names the one thread it describes.
         // Once a turn opens Codex may answer without its servers, so only a thread still
         // starting counts its MCP servers.
-        const appThreadByNativeThread = new Map<string, ThreadId>();
         const startingMcpServers = new Map<string, Set<string>>();
         const resumingThreads = new Set<ThreadId>();
         let reportedStartupPhase:
@@ -3447,7 +3456,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const resuming = [...resumingThreads].at(-1);
           if (resuming !== undefined) return { phase: "resume", threadId: resuming };
           for (const nativeThreadId of [...startingMcpServers.keys()].reverse()) {
-            const threadId = appThreadByNativeThread.get(nativeThreadId);
+            const threadId = appThreadByNativeThread.get(nativeThreadId)?.threadId;
             if (threadId !== undefined) return { phase: "mcp", threadId };
           }
           return undefined;
@@ -3626,9 +3635,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           const failures = pendingMcpStartup.get(nativeThreadId);
           if (failures === undefined) return;
-          const root = rootProviderThreads.get(nativeThreadId);
-          const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
-          if (threadId === undefined) return;
+          const owner = appThreadByNativeThread.get(nativeThreadId);
+          if (owner == null) return;
+          const { threadId, providerThreadId } = owner;
           pendingMcpStartup.delete(nativeThreadId);
           for (const [name, needsAuth] of failures) {
             if (needsAuth === null) {
@@ -3636,9 +3645,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               continue;
             }
             const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
-            const providerThreadId =
-              root?.id ??
-              idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
             yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, {
               // Codex splits config override keys on every dot.
               canDisable: !name.includes("."),
@@ -3646,6 +3652,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
           }
         });
+
+        // SCIENT-FORK:START — sign-in actions must target the same row as the native status
+        // attachment, even when startup finishes before thread/start or thread/fork returns.
+        const bindNewThread = Effect.fnUntraced(function* (
+          nativeId: string,
+          threadId: ThreadId,
+          providerThread: OrchestrationV2ProviderThread,
+          mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
+          replacing = false,
+        ) {
+          if (replacing) {
+            for (const [previous, owner] of appThreadByNativeThread) {
+              if (previous === nativeId || owner?.providerThreadId !== providerThread.id) continue;
+              // Keep the native id for Windows shell tracking, but ignore its late MCP reports.
+              appThreadByNativeThread.set(previous, null);
+              pendingMcpStartup.delete(previous);
+              startingMcpServers.delete(previous);
+              yield* unbindCodexThreadMcp(previous);
+            }
+          }
+          yield* bindCodexThreadMcp(nativeId, threadId, providerThread.id, mcpSession);
+          yield* reportStartupPhase();
+          yield* reportMcpStartup(nativeId);
+          return providerThread;
+        });
+        // SCIENT-FORK:END
 
         const releaseGoalUpdates = (nativeThreadId: string) =>
           Effect.suspend(() => {
@@ -6631,7 +6663,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("mcpServer/startupStatus/updated", (payload) =>
           Effect.gen(function* () {
-            if (payload.threadId == null) return;
+            if (payload.threadId == null || appThreadByNativeThread.get(payload.threadId) === null)
+              return;
             if ((yield* Ref.get(subagentThreads)).has(payload.threadId)) return;
             const starting = startingMcpServers.get(payload.threadId) ?? new Set<string>();
             if (payload.status === "starting") starting.add(payload.name);
@@ -9729,9 +9762,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ) {
             // A turn writes the rollout a "no rollout found" archive did not find.
             archivedThreads.delete(threadId);
-            // A thread can reach its first turn without ensureThread or resumeThread, like a fork.
+            // A thread can reach its first turn without an earlier load on this runtime.
             if (!appThreadByNativeThread.has(threadId)) {
-              appThreadByNativeThread.set(threadId, turnInput.threadId);
+              appThreadByNativeThread.set(threadId, {
+                threadId: turnInput.threadId,
+                providerThreadId: turnInput.providerThread.id,
+              });
               yield* reportStartupPhase();
             }
             const mcpSession =
@@ -10494,8 +10530,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         backgroundCompaction,
                         input.configureMcp !== false && mcpSession !== undefined,
                       );
-                      appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                       const providerThread = providerThreadFromCodexThread({
+                        providerThreadId: threadInput.existingProviderThread?.id,
                         appThreadId: threadInput.threadId,
                         idAllocator,
                         ownerNodeId: null,
@@ -10503,17 +10539,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         providerInstanceId: adapterOptions.instanceId,
                         thread: response.thread,
                       });
-                      return reportStartupPhase().pipe(
-                        Effect.andThen(
-                          bindCodexThreadMcp(
-                            response.thread.id,
-                            threadInput.threadId,
-                            providerThread.id,
-                            input.configureMcp === false ? undefined : mcpSession,
-                          ),
-                        ),
-                        Effect.andThen(reportMcpStartup(response.thread.id)),
-                        Effect.as(providerThread),
+                      return bindNewThread(
+                        response.thread.id,
+                        threadInput.threadId,
+                        providerThread,
+                        input.configureMcp === false ? undefined : mcpSession,
+                        threadInput.forceNewNativeThread,
                       );
                     }),
                   ),
@@ -10533,7 +10564,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* rejectIfRetired;
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
-              if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const mcpSession =
                 input.configureMcp === false ? undefined : yield* readMcpSession(appThreadId);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
@@ -12050,6 +12080,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 )).thread;
               }
               const forkedProviderThread = providerThreadFromCodexThread({
+                providerThreadId: threadInput.targetProviderThreadId,
                 appThreadId: threadInput.targetThreadId,
                 idAllocator,
                 ownerNodeId: threadInput.ownerNodeId ?? null,
@@ -12063,13 +12094,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     : { providerTurnId: threadInput.providerTurnId }),
                 },
               });
-              yield* bindCodexThreadMcp(
+              return yield* bindNewThread(
                 forkedThread.id,
                 threadInput.targetThreadId,
-                forkedProviderThread.id,
+                forkedProviderThread,
                 forkMcpSession,
               );
-              return forkedProviderThread;
             },
             (effect, threadInput) =>
               effect.pipe(
