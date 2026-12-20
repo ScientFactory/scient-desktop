@@ -4663,11 +4663,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-toolbar[data-fit~="status"] .scient-latex-chip-icon {
   display: block;
 }
-/* The build's state messages give way first, to screen readers only, and
-   Rebuild shows the state: a dot when the PDF is out of date (its tooltip gives
-   the reason), its icon turning during a build, Cancel's cross again when
-   pointed at or focused. While the messages show, Rebuild shows only what a
-   click does. */
+/* The build's state messages give way first, to screen readers only; Rebuild
+   then shows a dot when the PDF is out of date (its tooltip gives the reason).
+   At every width Rebuild turns during a build, and shows Cancel's cross, with
+   its word while the labels show, where the pointer or focus is. */
 .scient-latex-toolbar[data-fit~="messages"] [data-build-message] {
   position: absolute;
   width: 1px;
@@ -4677,25 +4676,21 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   white-space: nowrap;
 }
 .scient-latex-build-spinner,
-.scient-latex-toolbar[data-fit~="messages"]
-  .scient-latex-build-action[data-busy]
-  .scient-latex-build-icon {
+.scient-latex-build-cancel-icon,
+.scient-latex-build-cancel-label,
+.scient-latex-build-action[data-busy] .scient-latex-build-icon,
+.scient-latex-build-action[data-cancel]:is(:hover, :focus-visible)
+  :is(.scient-latex-build-icon, .scient-latex-build-spinner, .scient-latex-build-label) {
   display: none;
 }
-.scient-latex-toolbar[data-fit~="messages"]
-  .scient-latex-build-action[data-busy]
-  .scient-latex-build-spinner {
+.scient-latex-build-action[data-busy] .scient-latex-build-spinner,
+.scient-latex-build-action[data-cancel]:is(:hover, :focus-visible) .scient-latex-build-cancel-icon {
   display: block;
 }
-.scient-latex-toolbar[data-fit~="messages"]
+.scient-latex-toolbar:not([data-fit~="status"])
   .scient-latex-build-action[data-cancel]:is(:hover, :focus-visible)
-  .scient-latex-build-icon {
-  display: block;
-}
-.scient-latex-toolbar[data-fit~="messages"]
-  .scient-latex-build-action[data-cancel]:is(:hover, :focus-visible)
-  .scient-latex-build-spinner {
-  display: none;
+  .scient-latex-build-cancel-label {
+  display: inline;
 }
 .scient-latex-toolbar[data-fit~="messages"] .scient-latex-build-action[data-outdated]::after {
   content: "";

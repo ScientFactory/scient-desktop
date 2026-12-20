@@ -511,7 +511,8 @@ does not horizontally scroll; its fit measures each group against the row's
 content edge, padding excluded. The messages a save brings (Rebuild required;
 Queued…, Building…, Publishing… or an install, with Previous PDF; Checking PDF
 source) give way first, to screen readers only; Rebuild then shows the state
-with a dot or a turning icon, and Cancel's cross on hover and focus. Because
+with a dot. At every width Rebuild's icon turns during a build and shows
+Cancel's cross, with its word while labels show, on hover and focus. Because
 these messages give way before anything else, a save changes only them, never
 the other controls. `latexHeaderMessages` decides each message's kind: problems
 that block the build or ask for an action (no or several documents to compile,

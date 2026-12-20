@@ -124,11 +124,11 @@ zoom controls. At the right end: the build messages, Rebuild and More. Source
 shows the view switch, the build messages, Rebuild and More in the same places.
 A longer build message moves nothing else, and selecting a count opens the
 messages under it, at the right. While a build runs, the messages say so
-(Building…, with Previous PDF while the last PDF stays on screen) and Rebuild
-becomes Cancel. In narrow panes some controls move into More, and the build
+(Building…, with Previous PDF while the last PDF stays on screen) and Rebuild's
+icon turns; pointing at Rebuild or reaching it with the keyboard shows its
+cross, with the word Cancel when the header has room. In narrow panes some controls move into More, and the build
 messages give way first: Rebuild then shows the state itself, with a dot when
-the PDF is out of date (its tooltip gives the reason) and a turning icon during
-a build, which shows Cancel's cross when you point at it. A save never moves
+the PDF is out of date (its tooltip gives the reason). A save never moves
 the other controls. A problem that stops the build or asks for something (no
 document or several to compile, build status unavailable, Overleaf conflicts, a
 failed save, a missing LaTeX toolchain or its installation) is said once, in a
@@ -1925,7 +1925,8 @@ conflict resolution.
 ## Build and review
 
 Choose **Rebuild PDF** to build after the current source has been saved. When a
-build can be cancelled, that header action becomes **Cancel**. It requests
+build can be cancelled, pointing at that header action, or reaching it with the
+keyboard, shows a cross, and **Cancel** when the header has room. It requests
 cancellation; it does not delete the last successful PDF or promise an immediate
 stop.
 **Settings → Documents → LaTeX → PDF compilation** offers **Auto-compile**, **On save**,
