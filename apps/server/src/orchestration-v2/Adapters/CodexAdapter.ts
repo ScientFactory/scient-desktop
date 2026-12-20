@@ -1238,8 +1238,9 @@ const getNativeThreadId = Effect.fn("CodexAdapter.getNativeThreadId")(function* 
 });
 
 function providerThreadFromCodexThread(input: {
-  // SCIENT-FORK: the app may already own this row, including on native recovery.
+  // SCIENT-FORK:START — the app may already own this row, including on native recovery.
   readonly providerThreadId: ProviderThreadId | undefined;
+  // SCIENT-FORK:END
   readonly appThreadId: ThreadId | null;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly ownerNodeId: OrchestrationV2ProviderThread["ownerNodeId"];
@@ -1254,12 +1255,14 @@ function providerThreadFromCodexThread(input: {
   readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
 }): OrchestrationV2ProviderThread {
   return {
+    // SCIENT-FORK:START — retain an allocated app row across native replacement.
     id:
       input.providerThreadId ??
       input.idAllocator.derive.providerThread({
         driver: CODEX_PROVIDER,
         nativeThreadId: input.thread.id,
       }),
+    // SCIENT-FORK:END
     driver: CODEX_PROVIDER,
     providerInstanceId: input.providerInstanceId,
     providerSessionId: input.providerSessionId,
@@ -2905,11 +2908,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           new Map<ProviderThreadId, Extract<OrchestrationV2TurnItem, { type: "error" }>>(),
         );
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
-        // SCIENT-FORK: startup can precede both the first turn and the MCP registry attachment.
+        // SCIENT-FORK:START — startup can precede both the first turn and the MCP registry attachment.
         const appThreadByNativeThread = new Map<
           string,
           { readonly threadId: ThreadId; readonly providerThreadId: ProviderThreadId } | null
         >();
+        // SCIENT-FORK:END
         // Codex reports MCP startup on thread start, usually before the turn context exists.
         const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
         // Per native thread: its status attachment and the server names Scient delivered, whose
@@ -2932,7 +2936,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           providerThreadId: ProviderThreadId,
           mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
         ) {
+          // SCIENT-FORK:START — record the app owner even when the status registry is absent.
           appThreadByNativeThread.set(nativeThreadId, { threadId: appThreadId, providerThreadId });
+          // SCIENT-FORK:END
           const managed = codexManagedMcpServerNames(mcpSession);
           const pendingFailures = pendingMcpStartup.get(nativeThreadId);
           if (pendingFailures !== undefined) {
@@ -3456,7 +3462,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const resuming = [...resumingThreads].at(-1);
           if (resuming !== undefined) return { phase: "resume", threadId: resuming };
           for (const nativeThreadId of [...startingMcpServers.keys()].reverse()) {
+            // SCIENT-FORK:START — ignore superseded startup owners.
             const threadId = appThreadByNativeThread.get(nativeThreadId)?.threadId;
+            // SCIENT-FORK:END
             if (threadId !== undefined) return { phase: "mcp", threadId };
           }
           return undefined;
@@ -3635,9 +3643,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           const failures = pendingMcpStartup.get(nativeThreadId);
           if (failures === undefined) return;
+          // SCIENT-FORK:START — sign-in and status must refer to the same app row.
           const owner = appThreadByNativeThread.get(nativeThreadId);
           if (owner == null) return;
           const { threadId, providerThreadId } = owner;
+          // SCIENT-FORK:END
           pendingMcpStartup.delete(nativeThreadId);
           for (const [name, needsAuth] of failures) {
             if (needsAuth === null) {
@@ -6663,8 +6673,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("mcpServer/startupStatus/updated", (payload) =>
           Effect.gen(function* () {
+            // SCIENT-FORK:START — ignore late reports from a superseded native thread.
             if (payload.threadId == null || appThreadByNativeThread.get(payload.threadId) === null)
               return;
+            // SCIENT-FORK:END
             if ((yield* Ref.get(subagentThreads)).has(payload.threadId)) return;
             const starting = startingMcpServers.get(payload.threadId) ?? new Set<string>();
             if (payload.status === "starting") starting.add(payload.name);
@@ -9762,7 +9774,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ) {
             // A turn writes the rollout a "no rollout found" archive did not find.
             archivedThreads.delete(threadId);
-            // A thread can reach its first turn without an earlier load on this runtime.
+            // SCIENT-FORK:START — a first turn without an earlier load also establishes ownership.
             if (!appThreadByNativeThread.has(threadId)) {
               appThreadByNativeThread.set(threadId, {
                 threadId: turnInput.threadId,
@@ -9770,6 +9782,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
               yield* reportStartupPhase();
             }
+            // SCIENT-FORK:END
             const mcpSession =
               input.configureMcp === false
                 ? undefined
@@ -10531,7 +10544,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         input.configureMcp !== false && mcpSession !== undefined,
                       );
                       const providerThread = providerThreadFromCodexThread({
+                        // SCIENT-FORK:START — use the allocated row on start and recovery.
                         providerThreadId: threadInput.existingProviderThread?.id,
+                        // SCIENT-FORK:END
                         appThreadId: threadInput.threadId,
                         idAllocator,
                         ownerNodeId: null,
@@ -10539,6 +10554,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         providerInstanceId: adapterOptions.instanceId,
                         thread: response.thread,
                       });
+                      // SCIENT-FORK:START — bind startup reports before returning the new thread.
                       return bindNewThread(
                         response.thread.id,
                         threadInput.threadId,
@@ -10546,6 +10562,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         input.configureMcp === false ? undefined : mcpSession,
                         threadInput.forceNewNativeThread,
                       );
+                      // SCIENT-FORK:END
                     }),
                   ),
               ),
@@ -12080,7 +12097,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 )).thread;
               }
               const forkedProviderThread = providerThreadFromCodexThread({
+                // SCIENT-FORK:START — use the fork destination row.
                 providerThreadId: threadInput.targetProviderThreadId,
+                // SCIENT-FORK:END
                 appThreadId: threadInput.targetThreadId,
                 idAllocator,
                 ownerNodeId: threadInput.ownerNodeId ?? null,
@@ -12094,12 +12113,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     : { providerTurnId: threadInput.providerTurnId }),
                 },
               });
+              // SCIENT-FORK:START — a retry can replace a successful fork on the same row.
               return yield* bindNewThread(
                 forkedThread.id,
                 threadInput.targetThreadId,
                 forkedProviderThread,
                 forkMcpSession,
+                threadInput.targetProviderThreadId !== undefined,
               );
+              // SCIENT-FORK:END
             },
             (effect, threadInput) =>
               effect.pipe(

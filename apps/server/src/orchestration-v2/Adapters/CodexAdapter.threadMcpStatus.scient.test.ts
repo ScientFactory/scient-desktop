@@ -116,32 +116,41 @@ describe("CodexAdapter thread MCP status", () => {
 
   it.effect("binds a fork's early native MCP status and sign-in to the destination row", () =>
     Effect.gen(function* () {
+      const previous = "superseded-native";
       const fork = "fork-native";
+      const expectFork = (id: number): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "expect_outbound",
+        label: "thread/fork",
+        frame: {
+          id,
+          method: "thread/fork",
+          params: {
+            threadId: nativeThreadId,
+            excludeTurns: true,
+            config: CODEX_THREAD_CONFIG,
+          },
+        },
+      });
       const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "unused" });
       const next = codexReplayPreamble({
         nativeThreadId: fork,
         nativeTurnId,
         prompt: "unused",
-        startRequestId: 3,
+        startRequestId: 4,
       });
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario: "codex-mcp-fork",
           entries: [
             ...preamble.slice(0, 5),
-            {
-              type: "expect_outbound",
-              label: "thread/fork",
-              frame: {
-                id: 3,
-                method: "thread/fork",
-                params: {
-                  threadId: nativeThreadId,
-                  excludeTurns: true,
-                  config: CODEX_THREAD_CONFIG,
-                },
-              },
-            },
+            expectFork(3),
+            ...codexReplayPreamble({
+              nativeThreadId: previous,
+              nativeTurnId,
+              prompt: "unused",
+              startRequestId: 3,
+            }).slice(4, 5),
+            expectFork(4),
             startupStatus(
               "fork-failure",
               "login_mcp",
@@ -152,9 +161,20 @@ describe("CodexAdapter thread MCP status", () => {
             ...next.slice(4, 5),
             {
               type: "expect_outbound",
+              label: "unsubscribe previous fork",
+              frame: { id: 5, method: "thread/unsubscribe", params: { threadId: previous } },
+            },
+            startupStatus("stale-fork-ready", "login_mcp", "ready", null, previous),
+            {
+              type: "emit_inbound",
+              label: "unsubscribed",
+              frame: { id: 5, result: { status: "notLoaded" } },
+            },
+            {
+              type: "expect_outbound",
               label: "thread/resume",
               frame: {
-                id: 4,
+                id: 6,
                 method: "thread/resume",
                 params: { threadId: fork, excludeTurns: true, config: CODEX_THREAD_CONFIG },
               },
@@ -169,22 +189,31 @@ describe("CodexAdapter thread MCP status", () => {
             {
               type: "emit_inbound",
               label: "thread/resume",
-              frame: { id: 4, result: { thread: { id: fork, updatedAt: 1782622440 } } },
+              frame: { id: 6, result: { thread: { id: fork, updatedAt: 1782622440 } } },
             },
           ],
         }),
       );
       const targetThreadId = ThreadId.make("fork-destination");
       const targetProviderThreadId = ProviderThreadId.make("app-fork-row");
-      const forked = yield* harness.runtime.forkThread({
+      const input = {
         sourceProviderThread: harness.providerThread,
         targetThreadId,
         targetProviderThreadId,
-      });
+      };
+      const superseded = yield* harness.runtime.forkThread(input);
+      assert.equal(superseded.id, targetProviderThreadId);
+      assert.equal(superseded.nativeThreadRef?.nativeId, previous);
+      const forked = yield* harness.runtime.forkThread(input);
+      assert.equal(forked.nativeThreadRef?.nativeId, fork);
       assert.equal(forked.id, targetProviderThreadId);
       assert.equal(forked.forkedFrom?.providerThreadId, harness.providerThread.id);
       const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
+      yield* harness.runtime.unloadThread!({ providerThread: superseded });
       const snapshot = yield* registry.snapshot(targetThreadId);
+      assert.isTrue(snapshot.sessionActive);
+      assert.isTrue((yield* registry.snapshot(harness.threadId)).sessionActive);
+      assert.equal(snapshot.servers[0]?.status, "needs-sign-in");
       assert.equal(snapshot.servers[0]?.providerThreadId, targetProviderThreadId);
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       assert.deepEqual((yield* sessions.startupFailures)[0]?.signIn, {
