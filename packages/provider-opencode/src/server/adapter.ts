@@ -1420,6 +1420,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         let nativeStreamFailure: OrchestrationV2ProviderFailure | null = null;
         const turnStartPermit = yield* Semaphore.make(1);
         const threads = new Map<string, OpenCodeThreadState>();
+        // SCIENT-FORK:START — a rejected fork must never route events to the destination.
+        const preparedForks = new Map<OrchestrationV2ProviderThread["id"], OpenCodeSession>();
+        // SCIENT-FORK:END
         const variantCache: OpenCodeRuntime.OpenCodeVariantCache = new Map();
         // OpenCode reads its config once per server; undefined until read.
         let compactionConfig: { readonly value: OpenCodeCompactionConfig | undefined } | undefined;
@@ -3749,6 +3752,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           providerThread: OrchestrationV2ProviderThread,
           appThread: OrchestrationV2AppThread | null,
         ): OpenCodeThreadState => {
+          // SCIENT-FORK:START — an ensure or real resume supersedes any provisional fork.
+          preparedForks.delete(providerThread.id);
+          // SCIENT-FORK:END
           const existing = threads.get(nativeSession.id);
           if (existing !== undefined) {
             existing.providerThread = providerThread;
@@ -4774,6 +4780,30 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             ),
         );
 
+        // SCIENT-FORK:START — selected forks also need relocation before the first prompt.
+        const ensureSessionDirectory = Effect.fnUntraced(function* (
+          nativeSession: OpenCodeSession,
+        ) {
+          const sessionId = nativeSession.id;
+          // OpenCode 1.x runs a session, and publishes its events, in the directory it lives
+          // in, so a session left behind by a worktree handoff must follow this client.
+          if (nativeSession.directory !== cwd) {
+            const paths = yield* sdkCall("path.get", {}, () => client.path.get());
+            const directory = unwrapData("path.get", paths).directory;
+            if (nativeSession.directory !== directory) {
+              const body = { sessionID: sessionId, destination: { directory } };
+              // SDK 1.15 has no binding for this route (later ones: experimental.controlPlane.moveSession).
+              yield* sdkCall("session.move", body, () =>
+                client["client"].post({
+                  url: "/experimental/control-plane/move-session",
+                  body,
+                }),
+              );
+            }
+          }
+        });
+        // SCIENT-FORK:END
+
         const runtimeSession: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: options.instanceId,
           driver: OPENCODE_PROVIDER,
@@ -4846,22 +4876,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 client.session.get({ sessionID: sessionId }),
               );
               const nativeSession = unwrapData("session.get", response);
-              // OpenCode 1.x runs a session, and publishes its events, in the directory it lives
-              // in, so a session left behind by a worktree handoff must follow this client.
-              if (nativeSession.directory !== cwd) {
-                const paths = yield* sdkCall("path.get", {}, () => client.path.get());
-                const directory = unwrapData("path.get", paths).directory;
-                if (nativeSession.directory !== directory) {
-                  const body = { sessionID: sessionId, destination: { directory } };
-                  // SDK 1.15 has no binding for this route (later ones: experimental.controlPlane.moveSession).
-                  yield* sdkCall("session.move", body, () =>
-                    client["client"].post({
-                      url: "/experimental/control-plane/move-session",
-                      body,
-                    }),
-                  );
-                }
-              }
+              // SCIENT-FORK:START — selected forks and resumed sessions follow the same client.
+              yield* ensureSessionDirectory(nativeSession);
+              // SCIENT-FORK:END
               const resumedAt = yield* DateTime.now;
               const providerThread = {
                 ...threadInput.providerThread,
@@ -4906,6 +4923,15 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 );
               }
               const sessionId = nativeThreadId(turnInput.providerThread);
+              // SCIENT-FORK:START — publish only the selected clone, with the finalized handoffs.
+              const prepared = preparedForks.get(turnInput.providerThread.id);
+              if (prepared?.id === sessionId) {
+                yield* ensureSessionDirectory(prepared);
+                if (preparedForks.get(turnInput.providerThread.id) === prepared) {
+                  registerThread(prepared, turnInput.providerThread, turnInput.appThread);
+                }
+              }
+              // SCIENT-FORK:END
               const state = threads.get(sessionId);
               if (state === undefined) {
                 return yield* protocolError(`OpenCode session ${sessionId} is not registered`);
@@ -4928,6 +4954,16 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   `OpenCode model '${turnInput.modelSelection.model}' must use provider/model format`,
                 );
               }
+              // SCIENT-FORK:START — a portable fallback gets its handoff after session creation.
+              if (state.providerThread.id === turnInput.providerThread.id) {
+                state.providerThread = {
+                  ...state.providerThread,
+                  handoffIds: turnInput.providerThread.handoffIds,
+                  forkedFrom: turnInput.providerThread.forkedFrom,
+                };
+              }
+              // SCIENT-FORK:END
+
               // SCIENT-FORK:START — native conversations persist their original rules across
               // process replacement. Install this turn's captured authority before prompting,
               // and before a continuation admits the wake OpenCode already runs; the whole
@@ -5648,6 +5684,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 },
                 now: forkedAt,
               });
+              // SCIENT-FORK:START — orchestration may still discard this clone before turn start.
+              if (forkInput.targetProviderThreadId !== undefined) {
+                preparedForks.set(forkInput.targetProviderThreadId, nativeSession);
+                return { ...providerThread, id: forkInput.targetProviderThreadId };
+              }
+              // SCIENT-FORK:END
               registerThread(nativeSession, providerThread, null);
               return providerThread;
             },

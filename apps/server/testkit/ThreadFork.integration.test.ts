@@ -1,7 +1,6 @@
 import * as Layer from "effect/Layer";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { materializeCodexOwnerReload } from "./CodexReplayOwnerReload.ts";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -295,7 +294,7 @@ describe("orchestration V2 thread fork", () => {
         ),
       );
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
-        materializeReplayTranscriptWorkspace(materializeCodexOwnerReload(rawTranscript, 2), cwd),
+        materializeReplayTranscriptWorkspace(rawTranscript, cwd),
       );
 
       const materialized = yield* Effect.gen(function* () {

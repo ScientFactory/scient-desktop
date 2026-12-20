@@ -125,8 +125,13 @@ export const make = (input: {
         threadId: ThreadId,
         at: DateTime.Utc,
         forkedFrom: OrchestrationV2ProviderThread["forkedFrom"],
+        // SCIENT-FORK:START — accept the app row like the native adapters.
+        providerThreadId?: ProviderThreadId,
+        // SCIENT-FORK:END
       ): OrchestrationV2ProviderThread => ({
-        id: providerThreadIdOf(threadId),
+        // SCIENT-FORK:START — derive an id only for a new row.
+        id: providerThreadId ?? providerThreadIdOf(threadId),
+        // SCIENT-FORK:END
         driver,
         providerInstanceId: instanceId,
         providerSessionId: session.providerSessionId,
@@ -206,11 +211,16 @@ export const make = (input: {
         ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({
           threadId,
           forceNewNativeThread,
+          // SCIENT-FORK:START — accept an existing app row.
+          existingProviderThread,
+          // SCIENT-FORK:END
         }) {
           if (input.config.scriptEnsureThread) {
             yield* calls.suspend("ensureThread", { ...base, threadId });
           }
-          const thread = newProviderThread(threadId, now, null);
+          // SCIENT-FORK:START — retain the row on replacement.
+          const thread = newProviderThread(threadId, now, null, existingProviderThread?.id);
+          // SCIENT-FORK:END
           return forceNewNativeThread === true && thread.nativeThreadRef !== null
             ? {
                 ...thread,
@@ -348,13 +358,22 @@ export const make = (input: {
             )?.ordinal,
             sourceTurnOrdinals: (fork.sourceProviderTurns ?? []).map((turn) => turn.ordinal),
           });
+          // SCIENT-FORK:START — use the allocated fork destination unless the story supplies a result.
           return (
             forked ??
-            newProviderThread(fork.targetThreadId, forkedAt, {
-              providerThreadId: fork.sourceProviderThread.id,
-              ...(fork.providerTurnId === undefined ? {} : { providerTurnId: fork.providerTurnId }),
-            })
+            newProviderThread(
+              fork.targetThreadId,
+              forkedAt,
+              {
+                providerThreadId: fork.sourceProviderThread.id,
+                ...(fork.providerTurnId === undefined
+                  ? {}
+                  : { providerTurnId: fork.providerTurnId }),
+              },
+              fork.targetProviderThreadId,
+            )
           );
+          // SCIENT-FORK:END
         }),
       };
     }),

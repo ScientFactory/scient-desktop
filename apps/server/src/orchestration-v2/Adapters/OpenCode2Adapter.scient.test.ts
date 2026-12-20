@@ -8,6 +8,10 @@ import * as NodeCrypto from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ConnectorId,
+  ContextHandoffId,
+  NodeId,
+  RunAttemptId,
+  RunId,
   EnvironmentId,
   ProviderInstanceId,
   ProviderSessionId,
@@ -500,6 +504,113 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
       if (forked._tag === "Success") assert.equal(forked.success.nativeThreadRef?.nativeId, FORK);
       else assert.equal(forked.failure._tag, "ProviderAdapterProtocolError");
     }),
+  );
+
+  it.effect.each([false, true])(
+    "publishes only the accepted fork row (portable fallback: %s)",
+    (fallback) =>
+      Effect.gen(function* () {
+        const clone = "ses_f1484db83ffeLGtrRCFimo1H0e";
+        const accepted = fallback ? "ses_f248ca2deffeJcwCnRQtb0YFNX" : clone;
+        const targetThreadId = ThreadId.make("thread:opencode2-adapter:fork");
+        const id = ProviderThreadId.make("destination-row");
+        const harness = yield* openHarness([
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests,
+          ...reqData("session.fork", { sessionID: SESSION }, sessionInfo({ id: clone })),
+          ...req("session.update", { sessionID: clone, permissions: "<any>" }),
+          ...(fallback
+            ? reqData(
+                "session.create",
+                {
+                  location: { directory: WORK },
+                  model: { providerID: "opencode", id: "big-pickle" },
+                  permissions: "<any>",
+                },
+                sessionInfo({ id: accepted }),
+              )
+            : []),
+          ...req("session.instructions.entry.put", {
+            sessionID: accepted,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          out("session.prompt", { sessionID: accepted, id: PROMPT_ID, text: "<any>" }),
+          reply("session.prompt", { data: promptBody({ sessionID: accepted }) }),
+          ev("session.model.selected", {
+            sessionID: clone,
+            model: { ...defaultModel, id: "changed" },
+          }),
+          ev("session.execution.succeeded", { sessionID: accepted }),
+        ]);
+        const thread = yield* harness.ensureThread({
+          threadId,
+          existingProviderThread: baseProviderThread(yield* DateTime.now),
+        });
+        const sourceProviderThread = thread.currentProviderThread();
+        const forked = yield* harness.session.forkThread({
+          sourceProviderThread,
+          targetThreadId,
+          targetProviderThreadId: id,
+          runtimePolicy: policy(),
+        });
+        assert.equal(forked.id, id);
+        assert.equal(forked.nativeThreadRef?.nativeId, clone);
+        const loaded = fallback
+          ? yield* harness.session.ensureThread({
+              threadId: targetThreadId,
+              existingProviderThread: { ...forked, nativeThreadRef: null, forkedFrom: null },
+              forceNewNativeThread: true,
+              modelSelection: bigPickle,
+              runtimePolicy: policy(),
+            })
+          : forked;
+        const row = {
+          ...loaded,
+          handoffIds: [ContextHandoffId.make("accepted-handoff")],
+          forkedFrom: fallback
+            ? null
+            : {
+                providerThreadId: sourceProviderThread.id,
+                providerTurnId: ProviderTurnId.make("cut"),
+              },
+        };
+        yield* harness.session.startTurn({
+          appThread: { ...thread.appThread, id: targetThreadId, activeProviderThreadId: id },
+          threadId: targetThreadId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+          runId: RunId.make("fork-run"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("fork-attempt"),
+          rootNodeId: NodeId.make("fork-node"),
+          providerThread: row,
+          message: AdapterHarness.turnMessage("hi"),
+        });
+        const terminal = yield* harness.awaitEventOf("turn.terminal");
+        assert.equal(terminal.providerThreadId, id);
+        assert.equal(terminal.status, "completed");
+        const updates = harness.eventsOf("provider_thread.updated").map((e) => e.providerThread);
+        assert.isTrue(updates.some((update) => update.id === id && update.status === "active"));
+        assert.equal(
+          updates.some(
+            (update) => update.nativeMetadata?.modelSelection?.model === "opencode/changed",
+          ),
+          !fallback,
+        );
+        for (const update of updates) {
+          if (update.nativeThreadRef?.nativeId === SESSION) {
+            assert.equal(update.id, sourceProviderThread.id);
+            continue;
+          }
+          assert.equal(update.id, id);
+          assert.equal(update.nativeThreadRef?.nativeId, accepted);
+          assert.deepEqual(update.handoffIds, row.handoffIds);
+          assert.deepEqual(update.forkedFrom, row.forkedFrom);
+        }
+      }),
   );
 
   // Native projects stay apart inside one pooled server.

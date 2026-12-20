@@ -2783,6 +2783,7 @@ export const layer: Layer.Layer<
                 sourceProviderThread,
                 // SCIENT-FORK:START — one rule drops rolled-back turns here and in frozen forks.
                 sourceProviderTurns: providerTurnsOutsideRolledBackRuns(sourceProjection),
+                targetProviderThreadId: providerThread.id,
                 // SCIENT-FORK:END
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,

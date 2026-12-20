@@ -22,7 +22,6 @@ import { ClaudeOrchestratorReplayHarness } from "../src/orchestration-v2/Adapter
 import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { provideDeterministicTestRuntime } from "./DeterministicRuntime.ts";
-import { materializeCodexOwnerReload } from "./CodexReplayOwnerReload.ts";
 import {
   CODEX_MODEL_SELECTION,
   THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
@@ -477,10 +476,7 @@ describe("orchestration V2 merge-back provider replay", () => {
                 {
                   ...scenario,
                   transcript: yield* CodexOrchestratorReplayHarness.decodeTranscript(
-                    materializeReplayTranscriptWorkspace(
-                      materializeCodexOwnerReload(transcript, 4),
-                      cwd,
-                    ),
+                    materializeReplayTranscriptWorkspace(transcript, cwd),
                   ),
                 },
                 CodexHistoryReplayHarness,
