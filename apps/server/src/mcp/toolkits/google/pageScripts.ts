@@ -146,35 +146,43 @@ const PAGE_RUNTIME = String.raw`async (op, args, deadline) => {
     });
     if (matchCase && !matchCase.checked) click(matchCase);
     setInput(dialog.querySelector("input[aria-label=Find]"), text);
-    await until(() => matchStatus(dialog).count > 0, 1500);
+    // Docs updates the counter asynchronously and can initially show the prior search.
+    await wait(200);
+    await until(() => matchStatus(dialog).current > 0, 1500);
     const status = matchStatus(dialog);
     if (expectedCount !== undefined && status.count !== expectedCount) {
       await closeDialog(dialog);
       fail("The editor found " + status.count + " matches but the export had " + expectedCount + ". Check pending suggestions and case. Nothing was replaced.");
     }
     const wanted = occurrence || 1;
-    if (all || wanted > status.count) return { dialog, count: status.count };
-    const next = button(dialog, "Next");
-    const steps = (wanted - status.current + status.count) % status.count;
-    // The counter can show "1 of 1" while the caret is still in the previous
-    // paragraph. Navigate even for that first match to select it in the document.
-    // With many matches, move back once instead of circling the entire document.
-    if (steps === 0) {
-      click(next);
+    if (all || wanted > status.count || status.current === 0) return { dialog, count: status.count };
+    const move = async (direction, expected) => {
+      const control = button(dialog, direction);
+      if (control) click(control);
       await wait(80);
-      if (status.count > 1) {
-        const previous = button(dialog, "Previous");
-        if (!previous || matchStatus(dialog).current !== (wanted % status.count) + 1) {
-          await closeDialog(dialog);
-          fail("Could not select the requested match in the editor.");
-        }
-        click(previous);
-        await wait(80);
+      const selected = control && await until(() => {
+        const live = matchStatus(dialog);
+        return live.count === status.count && live.current === expected;
+      }, 900);
+      if (!selected) {
+        const current = matchStatus(dialog).current;
+        await closeDialog(dialog);
+        fail("Docs showed match " + current + " after " + direction + " instead of " + expected + ". No edit was sent.");
       }
-    }
-    for (let step = 0; step < steps; step++) {
-      click(next);
-      await wait(80);
+    };
+    // "1 of 1" can describe a highlight while the caret is still in the previous
+    // paragraph. Explicitly select the match, even when its number already shows.
+    let current = status.current;
+    if (current === wanted) {
+      await move("Next", current % status.count + 1);
+      if (status.count > 1) await move("Previous", wanted);
+    } else {
+      const forward = (wanted - current + status.count) % status.count;
+      const next = forward <= status.count - forward;
+      for (let step = 0; step < Math.min(forward, status.count - forward); step++) {
+        current = next ? current % status.count + 1 : current === 1 ? status.count : current - 1;
+        await move(next ? "Next" : "Previous", current);
+      }
     }
     return { dialog, count: status.count, current: matchStatus(dialog).current };
   };

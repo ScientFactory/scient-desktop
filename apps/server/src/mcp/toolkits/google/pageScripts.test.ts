@@ -8,9 +8,12 @@ const replace = async (
   expectedCount: number,
   all = false,
   selectOnly = false,
+  delay = 0,
 ) => {
   let now = 0;
   let current = 1;
+  let changedAt = 0;
+  let shown = 1;
   const clicks: string[] = [];
   class Input {
     set value(_text: string) {}
@@ -22,13 +25,15 @@ const replace = async (
     dispatchEvent(event: Event) {
       if (event.type !== "click") return;
       clicks.push(textContent);
+      changedAt = now + delay;
       if (textContent === "Previous") current = current === 1 ? count : current - 1;
       if (textContent === "Next") current = (current % count) + 1;
     },
   });
   const dialog = {
     get textContent() {
-      return current + " of " + count;
+      if (now >= changedAt) shown = current;
+      return shown + " of " + count;
     },
     querySelector: (selector: string) =>
       selector.includes("Close") ? button("Close") : new Input(),
@@ -52,7 +57,7 @@ const replace = async (
   const expression = pageCall(
     selectOnly ? "docFind" : "docReplace",
     { text: "foo", replacement: "bar", occurrence, all, expectedCount },
-    1000,
+    1500,
   );
   const result = await new Function(...Object.keys(env), "return " + expression)(
     ...Object.values(env),
@@ -61,7 +66,7 @@ const replace = async (
 };
 
 it("stops before Replace if a long search exhausts its budget", async () => {
-  const { result, clicks } = await replace(500, 500, 500);
+  const { result, clicks } = await replace(500, 250, 500);
   expect(clicks).not.toContain("Replace");
   expect(result.error).toMatch(/time|deadline/i);
 });
@@ -84,4 +89,16 @@ it("actively selects the only match before closing Find for an insert or comment
   const { result, clicks } = await replace(1, 1, 1, false, true);
   expect(result.ok).toEqual({ current: 1, count: 1 });
   expect(clicks).toEqual(["Next", "Close"]);
+});
+
+it("waits for Docs to display the next match before navigating again", async () => {
+  const { result, clicks } = await replace(240, 1, 240, false, false, 160);
+  expect(result.ok).toEqual({ count: 240, replaced: 1 });
+  expect(clicks).toEqual(["Next", "Previous", "Replace", "Close"]);
+});
+
+it("can reach the last match without crossing the whole document", async () => {
+  const { result, clicks } = await replace(500, 500, 500);
+  expect(result.ok.replaced).toBe(1);
+  expect(clicks).toEqual(["Previous", "Replace", "Close"]);
 });
