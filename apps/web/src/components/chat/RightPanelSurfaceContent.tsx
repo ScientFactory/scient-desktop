@@ -42,6 +42,7 @@ import {
 } from "./rightPanelSurfacePreload";
 // SCIENT-FORK:START — the file panel props Scient adds, and its document shelf parking.
 import type { ScientFilePanelProps } from "../../scient/fileSurfaces/scientFilePanelProps";
+import { useLastWorkspacePdf } from "../../scient/documentShelf/useLastWorkspacePdf";
 import { ShelfParked } from "../../scient/documentShelf/ScientDocumentShelf";
 // SCIENT-FORK:END
 
@@ -150,13 +151,21 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   });
   const activeFile = surface?.kind === "files" || surface?.kind === "file" ? surface : null;
   const keptWorkspace = keptSurfaces.filter((candidate) => !isAttachmentSurface(candidate));
+  // SCIENT-FORK:START — keep the shelf available without consuming an Office slot.
+  const workspacePdf = useLastWorkspacePdf(
+    scope,
+    files.projectName === null ? undefined : files.workspaceRoot,
+    props.surfaces,
+    surface,
+  );
+  // SCIENT-FORK:END
   // Workspace file tabs share one panel, which shows the selected one or else the last document.
   const workspaceSurface =
     files.projectName === null || !files.workspaceRoot
       ? null
       : activeFile && !isAttachmentSurface(activeFile)
         ? activeFile
-        : (keptWorkspace[0] ?? null);
+        : (keptWorkspace[0] ?? workspacePdf); // SCIENT-FORK
   const keptAttachments = keptSurfaces.filter(isAttachmentSurface);
   const attachmentSurfaces =
     activeFile && isAttachmentSurface(activeFile) && !keptIds.includes(activeFile.id)

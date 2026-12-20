@@ -232,6 +232,7 @@ import { ScientFileRevisionBoundary } from "~/scient/fileSurfaces/ScientFileRevi
 import {
   ScientDocumentShelf,
   ShelfItem,
+  useShelfParked,
   useChangesWhileShown,
 } from "~/scient/documentShelf/ScientDocumentShelf"; // SCIENT-FORK
 import { ScientFileVersionHistory } from "~/scient/fileSurfaces/ScientFileVersionHistory";
@@ -2233,6 +2234,7 @@ function FilePreviewPanelContent({
   // SCIENT-FORK:START — one switch, the tab strip's Files button, serves every tab and
   // every kind of file, PDFs included
   const [explorerOpen] = usePanelFilesOpen();
+  const shelfParked = useShelfParked();
   const effectiveExplorerOpen = isFolder || explorerOpen;
   // SCIENT-FORK:END
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
@@ -3369,6 +3371,7 @@ function FilePreviewPanelContent({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* SCIENT-FORK: the shelf keeps the views of documents left recently. */}
         <ScientDocumentShelf
+          scope={threadRef.threadId} // SCIENT-FORK
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
           // While a file this panel saves is being renamed, it takes no edits:
           // a save started now would go to the name that is going away.
@@ -3864,7 +3867,10 @@ function FilePreviewPanelContent({
             )
           ) : null}
         </ScientDocumentShelf>
-        {showExplorer ? (
+        {/* SCIENT-FORK:START — Keep the reader's width while parked without running a second file tree. */}
+        {showExplorer && shelfParked ? (
+          <FileExplorerPane resizable>{null}</FileExplorerPane>
+        ) : /* SCIENT-FORK:END */ showExplorer ? (
           <FileExplorerPane resizable={Boolean(previewPath)}>
             <div
               className="contents"
