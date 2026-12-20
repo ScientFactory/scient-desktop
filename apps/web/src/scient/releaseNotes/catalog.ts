@@ -9,6 +9,58 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.43",
+    publishedAt: "2026-12-20",
+    format: "paragraphs",
+    headline: "Work directly in Google Docs and Sheets",
+    highlights: [
+      {
+        id: "google-docs-sheets-0643",
+        title: "Edit Google Docs and Sheets with your agent",
+        description:
+          "Ask your agent to revise a document, suggest changes, respond to comments or update a spreadsheet. Scient can read formulas, work across sheets and update individual cells while preserving formatting.\n\nIt works through your signed-in Scient browser, including university accounts, without requiring a separate Google integration.",
+      },
+      {
+        id: "whatsapp-0643",
+        title: "A much more capable WhatsApp assistant",
+        description:
+          "Send several files together, forward messages, share videos or ask Scient to catch up on a group discussion. When you tag Scient, it can now understand the conversation leading up to your request.\n\nYour agent can also create polls, check votes, react to messages, send voice notes and manage your chats.",
+      },
+      {
+        id: "browser-0643",
+        title: "Keep working while your agent browses",
+        description:
+          "Your agent can work in background tabs while you do something else. If you step in to help, it waits and continues automatically when you’re done.\n\nScient also reuses your existing sign-ins more reliably, including for scheduled tasks. You can even finish a sign-in from another device.",
+      },
+      {
+        id: "large-files-0643",
+        title: "Send larger files between computers",
+        description:
+          "Attach datasets, videos and other files up to 2 GB each over Scient Connect. If part of an upload fails, Scient retries that part without starting over.",
+      },
+      {
+        id: "papers-0643",
+        title: "Pick up where you left off",
+        description:
+          "Switch between a PDF, your Library and other tabs without waiting for your paper to reload. When downloading several papers, Scient can continue with the others while one waits for you to sign in.",
+      },
+      {
+        id: "conversations-0643",
+        title: "Faster, more reliable conversations",
+        description:
+          "Long conversations open more efficiently and use less memory. Follow-up messages avoid unnecessary loading, and a slow conversation no longer holds up others.\n\nYour unsent drafts also survive more interruptions, including moving a conversation between computers.",
+      },
+      {
+        id: "models-0643",
+        title: "A simpler model picker",
+        description:
+          "Scient now shows a shorter selection of models tailored to your subscription. You can still choose which additional models appear.",
+      },
+    ],
+    alsoIncluded:
+      "Better Hebrew and right-to-left support, improved equation recognition in document attachments, more reliable dictation and transcription, smaller Mac updates, easier university sign-in, and fixes to the LaTeX editor, keyboard navigation and message sending.",
+  },
+  {
     version: "0.6.42",
     publishedAt: "2026-12-17",
     format: "paragraphs",
