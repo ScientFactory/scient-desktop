@@ -1845,31 +1845,36 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       <button
         type="button"
         className="scient-latex-action scient-latex-build-action"
-        // Read by the header's CSS once the build messages have given way: Rebuild then shows the
-        // build turning, or a dot when the PDF is out of date.
+        // Read by the header's CSS: Rebuild turns during a build, shows Cancel where the pointer
+        // or focus is, and, once the build messages have given way, a dot when the PDF is out of
+        // date.
         data-busy={(status.busy && !toolchainCardShown) || undefined}
         data-cancel={status.canCancel || undefined}
         data-outdated={headerMessages.progress === "rebuild-required" || undefined}
-        aria-label={status.canCancel ? gt`Cancel PDF build` : gt`Rebuild PDF`}
+        // During a build the name starts with the word on screen, then says what a click does.
+        aria-label={status.canCancel ? `${gt`Rebuild`}: ${gt`Cancel PDF build`}` : gt`Rebuild PDF`}
         disabled={target === null || (!status.canCancel && rebuildBlocked)}
         onClick={() => {
           if (status.canCancel && target) cancelLatexBuild(target);
           else void saveAndBuild(true);
         }}
       >
-        {status.canCancel ? (
-          <X className="scient-latex-build-icon size-3.5" aria-hidden="true" />
-        ) : (
-          // After a failure too: the build messages show the failure.
-          <RotateCw className="scient-latex-build-icon size-3.5" aria-hidden="true" />
-        )}
+        {/* After a failure too: the build messages show the failure. */}
+        <RotateCw className="scient-latex-build-icon size-3.5" aria-hidden="true" />
         {status.busy ? (
           <LoaderCircle
             className="scient-latex-build-spinner size-3.5 animate-spin"
             aria-hidden="true"
           />
         ) : null}
-        <span>{status.canCancel ? gt`Cancel` : gt`Rebuild`}</span>
+        <span className="scient-latex-build-label">{gt`Rebuild`}</span>
+        {/* During a build, what a click does shows where the pointer or focus is. */}
+        {status.canCancel ? (
+          <>
+            <X className="scient-latex-build-cancel-icon size-3.5" aria-hidden="true" />
+            <span className="scient-latex-build-cancel-label">{gt`Cancel`}</span>
+          </>
+        ) : null}
       </button>
     </ScientTooltip>
   );

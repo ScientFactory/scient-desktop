@@ -16,6 +16,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { latexOwnedSourcePatch } from "./latexSourceEditPlan";
 import type { LatexProjectVisualEditor } from "./LatexProjectVisualEditor";
 
@@ -26,6 +27,7 @@ vi.mock("~/scient/analytics/client", () => ({
 }));
 
 const {
+  cancelLatexBuild,
   notifyLatexBindingChange,
   requestLatexRebuild,
   requestManagedLatexInstall,
@@ -39,6 +41,7 @@ const {
   sync,
   reader,
 } = vi.hoisted(() => ({
+  cancelLatexBuild: vi.fn(),
   notifyLatexBindingChange: vi.fn(),
   requestLatexRebuild: vi.fn(),
   requestManagedLatexInstall: vi.fn(),
@@ -242,7 +245,7 @@ vi.mock("./latexBuildStore", () => ({
   requestLatexRebuild,
   startWatchingLatexBuild: () => () => {},
   notifyLatexBindingChange,
-  cancelLatexBuild: () => {},
+  cancelLatexBuild,
   requestManagedLatexInstall,
 }));
 
@@ -452,6 +455,7 @@ describe("the LaTeX surface on a document session", () => {
     build.installRequesting = false;
     requestManagedLatexInstall.mockReset();
     requestLatexRebuild.mockReset();
+    cancelLatexBuild.mockReset();
     sourcePane.props = null;
     exportDialog.savedRevision = null;
     exportMenu.props = null;
@@ -886,7 +890,7 @@ describe("the LaTeX surface on a document session", () => {
   });
 
   // At each save a build starts: its state messages give way first, so a build changes
-  // nothing else in the row, and once they have given way Rebuild shows the build turning.
+  // nothing else in the row, and Rebuild shows the build turning at every width.
   it("changes only the build's messages when a build starts, at every width", async () => {
     await using screen = await setup();
     visual.hosts = true;
@@ -951,22 +955,86 @@ describe("the LaTeX surface on a document session", () => {
       const label = running.row.querySelector<HTMLElement>("[data-build-message]")!;
       expect(label.textContent).toBe("Building…");
       const rebuild = running.row.querySelector(".scient-latex-build-action")!;
-      const spinner = rebuild.querySelector(".scient-latex-build-spinner")!;
+      // At every width Rebuild turns and keeps its name; Cancel waits for the pointer.
+      expect(shown(rebuild.querySelector(".scient-latex-build-spinner"))).toBe(true);
+      expect(shown(rebuild.querySelector(".scient-latex-build-icon"))).toBe(false);
+      expect(shown(rebuild.querySelector(".scient-latex-build-cancel-icon"))).toBe(false);
+      expect(shown(rebuild.querySelector(".scient-latex-build-cancel-label"))).toBe(false);
+      expect(shown(rebuild.querySelector(".scient-latex-build-label"))).toBe(
+        !running.steps.includes("status"),
+      );
       if (running.messages) {
-        // Left to screen readers; Rebuild turns.
+        // Left to screen readers.
         gaveWay++;
         expect(label.getBoundingClientRect().width).toBeLessThanOrEqual(1);
-        expect(shown(spinner)).toBe(true);
       } else {
-        // Written in the row; Rebuild shows only what a click does.
         written++;
         expect(shown(label)).toBe(true);
-        expect(shown(spinner)).toBe(false);
       }
     }
     expect(gaveWay).toBeGreaterThan(0);
     expect(written).toBeGreaterThan(0);
     expect(moved).toEqual({});
+  });
+
+  // During a build, Rebuild shows what a click does where the pointer is: the cross alone, with
+  // the word while the labels show. Its resting icons give way even when the build turns
+  // nowhere, as while the toolchain card speaks for the build.
+  it("shows Cancel under the pointer during a build, and cancels on click", async () => {
+    await using screen = await setup();
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    build.snapshot = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "running",
+      diagnostics: [],
+      descriptor: null,
+      failureSummary: null,
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      visualSourceRevisions: {},
+    };
+    const shown = (element: Element | null) =>
+      element !== null && element.getBoundingClientRect().width > 1;
+    for (const [view, width, labels] of [
+      ["source", 1000, true],
+      ["visual", 300, false],
+    ] as const) {
+      screen.container.style.width = `${width}px`;
+      await mount(screen, view);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      expect(row.dataset.fit!.split(" ").includes("status")).toBe(!labels);
+      const rebuild = row.querySelector<HTMLElement>(".scient-latex-build-action")!;
+      // Its name starts with the word on screen, so a voice command that says it finds it.
+      expect(rebuild.getAttribute("aria-label")).toBe("Rebuild: Cancel PDF build");
+      for (const busy of [true, false]) {
+        if (!busy) delete rebuild.dataset.busy;
+        await userEvent.hover(rebuild);
+        expect(shown(rebuild.querySelector(".scient-latex-build-cancel-icon"))).toBe(true);
+        expect(shown(rebuild.querySelector(".scient-latex-build-cancel-label"))).toBe(labels);
+        for (const resting of [
+          ".scient-latex-build-icon",
+          ".scient-latex-build-spinner",
+          ".scient-latex-build-label",
+        ])
+          expect(shown(rebuild.querySelector(resting)), `${width} ${busy} ${resting}`).toBe(false);
+        await userEvent.unhover(rebuild);
+      }
+    }
+    const rebuild = screen.container.querySelector<HTMLElement>(".scient-latex-build-action")!;
+    await act(async () => rebuild.click());
+    expect(cancelLatexBuild).toHaveBeenCalledTimes(1);
+    expect(requestLatexRebuild).not.toHaveBeenCalled();
   });
 
   // When even a reduced row must wrap, Rebuild and More stay together at its end.
