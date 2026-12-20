@@ -100,31 +100,14 @@ describe("a shelf parked behind another tab", () => {
     expect(log.slice(4)).toEqual(["mount", "show"]);
   });
 
-  it("leaves what it shows outside a shelf item mounted, as the panel keeps it", async () => {
+  it("unmounts what it shows outside the shelf, such as an attachment preview", async () => {
     await using screen = await render(panel(false, <p>attachment</p>));
-    const view = screen.getByText("attachment").element();
     await screen.rerender(panel(true, <p>attachment</p>));
-    expect(view.isConnected).toBe(true);
+    await expect.element(screen.getByText("attachment")).not.toBeInTheDocument();
     await screen.rerender(panel(false, <p>attachment</p>));
-    expect(screen.getByText("attachment").element()).toBe(view);
+    await expect.element(screen.getByText("attachment")).toBeVisible();
   });
 });
-
-/** A one-paragraph Word document reading "Kept report". */
-async function wordFile(name: string) {
-  const archive = new JSZip();
-  archive.file(
-    "word/document.xml",
-    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Kept report</w:t></w:r></w:p></w:body></w:document>',
-  );
-  archive.file(
-    "_rels/.rels",
-    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
-  );
-  archive.file("[Content_Types].xml", "<Types></Types>");
-  const blob = await archive.generateAsync({ type: "blob" });
-  return new File([blob], name, { type: "application/octet-stream" });
-}
 
 // The Office viewer's own answers: an opened document parks in the document cache; a
 // password-protected one is never kept, so its unlocked content does not outlive the panel.
@@ -150,7 +133,18 @@ describe("an Office document in a parked shelf", () => {
   );
 
   it("keeps an opened document drawn while parked and shows it again without reopening", async () => {
-    const file = await wordFile("kept.docx");
+    const archive = new JSZip();
+    archive.file(
+      "word/document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Kept report</w:t></w:r></w:p></w:body></w:document>',
+    );
+    archive.file(
+      "_rels/.rels",
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    );
+    archive.file("[Content_Types].xml", "<Types></Types>");
+    const blob = await archive.generateAsync({ type: "blob" });
+    const file = new File([blob], "kept.docx", { type: "application/octet-stream" });
     await using screen = await render(shelved(false, file));
     // The first Office preview loads the lazy viewer chain and the Word engine.
     await vi.waitFor(() => expect(screen.container.textContent).toContain("Kept report"), {
@@ -185,36 +179,4 @@ describe("an Office document in a parked shelf", () => {
     await screen.rerender(shelved(false, file));
     await expect.element(screen.getByLabelText("File password")).toBeVisible();
   });
-});
-
-// An uploaded attachment's preview is the panel body itself, not a shelf item (FilePreviewPanel):
-// the right panel keeps its Office viewer mounted behind another tab, as upstream does.
-it("keeps an attachment's Office viewer, and its place, behind another tab", async () => {
-  const file = await wordFile("attached.docx");
-  const attached = (parked: boolean) => (
-    <div style={{ position: "relative", width: 480, height: 600, display: "flex" }}>
-      <ShelfParked parked={parked}>
-        <ScientDocumentShelf className="flex min-w-0 flex-1 flex-col">
-          <AttachmentFilePreview
-            name={file.name}
-            mimeType="application/octet-stream"
-            file={file}
-            sizeBytes={file.size}
-          />
-        </ScientDocumentShelf>
-      </ShelfParked>
-    </div>
-  );
-  await using screen = await render(attached(false));
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("Kept report"), {
-    timeout: 30_000,
-  });
-  const view = screen.getByText("Kept report").element();
-
-  await screen.rerender(attached(true));
-  expect(view.isConnected).toBe(true);
-
-  await screen.rerender(attached(false));
-  await expect.element(screen.getByText("Kept report")).toBeVisible();
-  expect(screen.getByText("Kept report").element()).toBe(view);
 });
