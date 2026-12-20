@@ -797,6 +797,40 @@ describe("the LaTeX surface on a document session", () => {
     expect(row.querySelector(".scient-latex-build-action")!.hasAttribute("data-busy")).toBe(false);
   });
 
+  // A first build may fetch packages for minutes: the band says so at any width, the row
+  // shows the build turning.
+  it("says a first build's package install in the band under the row", async () => {
+    await using screen = await setup();
+    screen.container.style.width = "400px";
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    build.snapshot = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "running",
+      diagnostics: [],
+      descriptor: null,
+      failureSummary: null,
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      installingPackages: ["amsmath", "geometry"],
+      visualSourceRevisions: {},
+    };
+    await mount(screen, "source");
+    const band = screen.container.querySelector<HTMLElement>(".scient-latex-problems")!;
+    expect(band.textContent).toContain("First build: installing LaTeX packages");
+    expect(band.textContent).toContain("amsmath, geometry");
+    const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+    expect(row.textContent).not.toContain("installing");
+    expect(row.querySelector(".scient-latex-build-action")!.hasAttribute("data-busy")).toBe(true);
+  });
+
   // More holds the document's commands in every view, so it is always shown.
   it("shows More with the document's commands in Visual when every control fits", async () => {
     await using screen = await setup();

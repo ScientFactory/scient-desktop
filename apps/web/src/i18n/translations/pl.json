@@ -31981,9 +31981,9 @@
   "22cf74b9bb13079a": ["Podgląd podzielony: ", ["mode"]],
   "4c43e45cea232c94": "Widok dokumentu",
   "ad353a1db8bf4916": "Wyszukiwanie dokumentu",
-  "e6de9458fa36e7be": "Wybierz dokument do kompilacji",
   "cf9db2cc9c882b31": "Nie znaleziono dokumentu do kompilacji",
   "756cc50489dc986e": [["status"], " · Poprzedni PDF"],
+  "6b0b236741971672": "Sprawdzanie źródła PDF",
   "0784b8513fecb30b": [
     [
       "count",
@@ -32031,7 +32031,6 @@
       }
     ]
   ],
-  "e0eae022391a3cdb": [["label"], ": ", ["message"]],
   "3d7bbc303ccd2dd1": "Więcej działań",
   "90e97666af20d9d8": "Komunikaty kompilacji",
   "9060708839de962f": "Kompilacja nie powiodła się bez diagnostyki kompilatora. Sprawdź narzędzia LaTeX i przebuduj.",
@@ -32043,10 +32042,7 @@
   "ecbace0988d04291": "Wybierz Przebuduj PDF, aby utworzyć złożony dokument lokalną instalacją TeX.",
   "70ecbe028585bdad": "Komunikaty kompilacji",
   "880fcf69f33d19c8": "Sprawdź wpisy bibliografii",
-  "bedb5b6e645c757a": "Stan kompilacji niedostępny",
   "39c0255aa5f67a91": "Kompilacja nie powiodła się · Pokaż szczegóły",
-  "9c7810b746c9388f": "Wymagana przebudowa",
-  "484b0b712c89b447": "Sprawdzanie źródła PDF",
   "77fd4606dcd75091": [
     "Skompilowano z ",
     {
@@ -32054,6 +32050,7 @@
       "v": "v"
     }
   ],
+  "3cf9a2b956fdfed2": "Wybierz dokument do kompilacji",
   "be4453b240f760dd": "Zapis nie powiódł się",
   "ff018970417afef3": "Lokalnej kopii odzyskiwania nie udało się zapisać. Zostaw dokument otwarty, aż zapis w obszarze roboczym się powiedzie.",
   "0003f29a84aef790": "Algorytmu nie można edytować.",
@@ -32242,7 +32239,6 @@
   "ba67a7713244bfe2": "Podział",
   "af880212ddb2538a": "Wizualny",
   "31fd8dc3c2f208d5": "Nie znaleziono zestawu narzędzi LaTeX",
-  "4cd37e6e1e7e76e6": "Zainstaluj TeX Live, MiKTeX lub Tectonic, aby budować pliki PDF.",
   "11558aea3a434bb2": "Instalowanie TinyTeX…",
   "de4aa17786854707": ["Instalowanie pakietów LaTeX: ", ["packages"], "…"],
   "6c61538f322b7b2a": [

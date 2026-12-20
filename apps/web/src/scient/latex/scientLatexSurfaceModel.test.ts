@@ -416,6 +416,35 @@ describe("latex header messages", () => {
     expect(messages(status(), { pdfOutdated: true, rebuildBlocked: true }).progress).toBe(null);
   });
 
+  // A first build may fetch packages for minutes; the row's progress gives way first, so the
+  // band says why it waits. A later build's fetch takes seconds and stays progress.
+  it("says a first build's package install in the band, a later one beside Rebuild", () => {
+    const first = messages(
+      status({ snapshot: snapshot("running", { installingPackages: ["amsmath"] }) }),
+    );
+    expect(first.progress).toBe("building");
+    expect(first.problems).toEqual([
+      {
+        kind: "first-build-install",
+        message: "First build: installing LaTeX packages (this can take a few minutes): amsmath",
+      },
+    ]);
+    const later = status({
+      snapshot: snapshot("running", {
+        installingPackages: ["amsmath"],
+        descriptor: generatedDescriptor(),
+      }),
+    });
+    expect(messages(later).problems).toEqual([]);
+    expect(latexStatusStripModel(later).label).toBe("Installing LaTeX packages: amsmath…");
+    // Said once: the row's progress for a first build is the build's own state.
+    expect(
+      latexStatusStripModel(
+        status({ snapshot: snapshot("running", { installingPackages: ["amsmath"] }) }),
+      ).label,
+    ).toBe("Building…");
+  });
+
   it("puts every problem in the band, beside a running build", () => {
     const result = messages(status({ snapshot: snapshot("running"), error: "Failed to fetch" }), {
       document: { none: null },

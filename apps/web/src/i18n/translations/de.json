@@ -30133,9 +30133,9 @@
   "22cf74b9bb13079a": ["Geteilte Vorschau: ", ["mode"]],
   "4c43e45cea232c94": "Dokumentansicht",
   "ad353a1db8bf4916": "Dokument wird gesucht",
-  "e6de9458fa36e7be": "Wähle das zu kompilierende Dokument",
   "cf9db2cc9c882b31": "Kein kompilierendes Dokument gefunden",
   "756cc50489dc986e": [["status"], " · Vorheriges PDF"],
+  "6b0b236741971672": "PDF-Quelle wird geprüft",
   "0784b8513fecb30b": [
     [
       "count",
@@ -30172,7 +30172,6 @@
       }
     ]
   ],
-  "e0eae022391a3cdb": [["label"], ": ", ["message"]],
   "3d7bbc303ccd2dd1": "Weitere Aktionen",
   "90e97666af20d9d8": "Build-Meldungen",
   "9060708839de962f": "Der Build ist ohne Compiler-Diagnosen fehlgeschlagen. Prüfe die LaTeX-Toolchain und erstelle neu.",
@@ -30184,10 +30183,7 @@
   "ecbace0988d04291": "Wähle „PDF neu erstellen“, um das gesetzte Dokument mit deiner lokalen TeX-Installation zu erstellen.",
   "70ecbe028585bdad": "Build-Meldungen",
   "880fcf69f33d19c8": "Verweise prüfen",
-  "bedb5b6e645c757a": "Build-Status nicht verfügbar",
   "39c0255aa5f67a91": "Build fehlgeschlagen · Details anzeigen",
-  "9c7810b746c9388f": "Neu-Build erforderlich",
-  "484b0b712c89b447": "PDF-Quelle wird geprüft",
   "77fd4606dcd75091": [
     "Kompiliert aus ",
     {
@@ -30195,6 +30191,7 @@
       "v": "v"
     }
   ],
+  "3cf9a2b956fdfed2": "Wähle das zu kompilierende Dokument",
   "be4453b240f760dd": "Speichern fehlgeschlagen",
   "ff018970417afef3": "Die lokale Wiederherstellungskopie konnte nicht gespeichert werden. Lass dieses Dokument geöffnet, bis das Speichern im Arbeitsbereich gelingt.",
   "0003f29a84aef790": "Der Algorithmus ist nicht bearbeitbar.",
@@ -30383,7 +30380,6 @@
   "ba67a7713244bfe2": "Nebeneinander",
   "af880212ddb2538a": "Visuell",
   "31fd8dc3c2f208d5": "Keine LaTeX-Toolchain gefunden",
-  "4cd37e6e1e7e76e6": "Installiere TeX Live, MiKTeX oder Tectonic, um PDFs zu erstellen.",
   "11558aea3a434bb2": "TinyTeX wird installiert…",
   "de4aa17786854707": ["LaTeX-Pakete werden installiert: ", ["packages"], "…"],
   "6c61538f322b7b2a": [

@@ -2199,8 +2199,9 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
         : null}
     </div>
   );
-  // Problems that block the build or ask for an action, said once, under the row: rare, so the
-  // document below moves only when one appears or is settled, never at a save.
+  // Problems that block the build or ask for an action, and a first build's wait of minutes,
+  // said once, under the row: rare, so the document below moves only when one appears or is
+  // settled, never at a save.
   const problemBand =
     headerMessages.problems.length === 0 ? null : (
       <div className="scient-latex-problems" role="status" aria-live="polite">
@@ -2209,7 +2210,16 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
             {/* Sits on the first line's baseline, so the icon stays level with the text whatever
                 else that line holds. */}
             <span className="scient-latex-problem-mark">
-              <TriangleAlert className="scient-latex-problem-icon" aria-hidden="true" />
+              {problem.kind === "first-build-install" ? (
+                // A wait, not a problem: the toolchain card's install icon.
+                <LoaderCircle
+                  className="scient-latex-problem-icon"
+                  data-wait=""
+                  aria-hidden="true"
+                />
+              ) : (
+                <TriangleAlert className="scient-latex-problem-icon" aria-hidden="true" />
+              )}
             </span>
             <div className="scient-latex-problem-body">
               {problem.kind === "choose-document" ? (
@@ -2250,6 +2260,7 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
                       : problem.kind === "overleaf-conflicts"
                         ? gt`${plural({ count: problem.count }, { "=1": "This file has 1 Overleaf conflict to settle", other: part`This file has ${{ count: problem.count }} Overleaf conflicts to settle` })}`
                         : null}
+                  {problem.kind === "first-build-install" ? problem.message : null}
                   {problem.kind === "save-failed" || problem.kind === "navigation" ? (
                     <>
                       <strong>
