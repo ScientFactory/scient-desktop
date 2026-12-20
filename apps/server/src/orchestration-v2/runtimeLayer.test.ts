@@ -1396,11 +1396,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         rollbackThread.mock.calls[1]![0].providerThreadTurns.map((turn) => turn.id),
         [ProviderTurnId.make("non-git-resent-turn")],
       );
-      // SCIENT-FORK: a local build gives the case its own database; a fresh layer alone shares
-      // this block's, and the rerun Scient migrations then break the next case.
-    }).pipe(
-      Effect.provide(Layer.merge(Layer.fresh(layerTest), NodeServices.layer), { local: true }),
-    ),
+    }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerTest), NodeServices.layer))),
   );
 
   it.effect("rejects non-ready rollback targets before persisting events or effects", () =>
@@ -2792,9 +2788,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           runtimeRequests.find((request) => request.id === requestId)?.status,
           "pending",
         );
-        // SCIENT-FORK: a local build gives each case its own database; the rerun Scient
-        // migrations break a case that shares one.
-      }).pipe(Effect.provide(Layer.fresh(layerTest), { local: true })),
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("sends an idle thread's async answer and its files to the selected provider", () =>
@@ -10523,9 +10517,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* restart;
       assert.include(yield* thread.runFor("first"), { status: "queued", queueHeld: true });
       assert.isTrue(Option.isNone(yield* claim));
-      // SCIENT-FORK: a local build gives the case its own database; a fresh layer alone shares
-      // this block's, and the rerun Scient migrations then break the next case.
-    }).pipe(Effect.provide(Layer.fresh(layerTest), { local: true })),
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect.each([
