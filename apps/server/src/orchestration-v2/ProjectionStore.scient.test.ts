@@ -557,3 +557,26 @@ it.effect("pages packed history by expanded bytes for turn start and provider sw
     expect([startPages, pages()]).toEqual([3, 3]);
   }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
 );
+
+it.effect("reads history estimates on a reader and sees pending items inside a write", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:estimate");
+    const id = TurnItemId.make("item:estimate");
+    yield* store.apply(threadCreatedEvent("event:estimate", makeThread(threadId, NOW)));
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* store.apply(
+          turnItemUpdatedEvent("event:estimate:item", makeDynamicToolItem(threadId, id, NOW)),
+        );
+        const pending = yield* store.getNativeHistoryEstimates(threadId);
+        expect(pending.map((item) => item.id)).toEqual([id]);
+      }),
+    );
+    const { queries, trace } = traceSqlRouting();
+    const committed = yield* store.getNativeHistoryEstimates(threadId).pipe(trace);
+    expect(committed.map((item) => item.id)).toEqual([id]);
+    expect(new Set(queries.map((query) => query.connection))).toEqual(new Set(["reader"]));
+  }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
+);

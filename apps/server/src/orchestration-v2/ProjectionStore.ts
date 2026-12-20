@@ -268,18 +268,6 @@ import {
 } from "./scient-fork/ForkHistory.ts";
 // SCIENT-FORK:END
 
-// SCIENT-FORK:START
-/** Item types turn-start history always carries (matching `getTurnStartHistory`'s query). */
-const TURN_START_HISTORY_TYPES: ReadonlySet<string> = new Set([
-  "user_message",
-  "assistant_message",
-  "command_execution",
-  "error",
-  "run_interrupt_result",
-  "file_change",
-  "proposed_plan",
-]);
-// SCIENT-FORK:END
 import { routineSpan } from "@t3tools/shared/observability";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
@@ -522,6 +510,10 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 const HANDOFF_HISTORY_ITEM_TYPES_LIST = `(${HANDOFF_HISTORY_ITEM_TYPES.map((type) => `'${type}'`).join(",")})`;
+
+// SCIENT-FORK:START — frozen history follows the same base filter as local history.
+const TURN_START_HISTORY_TYPES: ReadonlySet<string> = new Set(HANDOFF_HISTORY_ITEM_TYPES);
+// SCIENT-FORK:END
 
 // Fork visibility and coverage still need item identities, including items with no historical message.
 function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
@@ -14999,6 +14991,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getNativeHistoryEstimates: (threadId) =>
         readNativeHistoryEstimates(sql, threadId).pipe(
           sql.withTransaction,
+          NodeSqliteClient.readOnly,
           Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
         ),
       // SCIENT-FORK:START
