@@ -78,6 +78,13 @@ upstream push URL is `DISABLED`.
   reports no capability, the gate turns any saved mode into off, and the CLI command stays
   unregistered. Scient conversation forks still refuse a deleted source. Scient's queue/steer and
   frozen fork semantics are unchanged.
+- **Protected boundaries.** Agent feedback sends agent-written reports to the T3 team, so it is a
+  telemetry boundary (principle 6), not an agent-access preference. It has been held off since
+  T3 #35871 ([product analytics](./scient-product-analytics.md)); T3's new default does not
+  activate it, and turning it on is left to the owner. The range loosens no other agent limit and
+  Scient adds none. T3 Connect changes (#60582, #60656, #59612, #59528, #60164) are fixes to the
+  live relay path and activate nothing new; `infra/relay` gains no migration, variable or secret.
+  Release, signing and publication remain separate.
 - **Storage.** T3 migrations 165–169 are 175–179 here, bodies unchanged; 175 and 178 are long
   migrations. T3's edit to its migration 149 applies to Scient's 158.
 - **Tests.** T3 tests that meet Scient behaviour carry marked edits: Scient's thread tool name in
@@ -91,7 +98,8 @@ upstream push URL is `DISABLED`.
   MCP gateway sign-in error). Hebrew has 158 new translations. The agent-feedback brand allowlist
   entries follow the moved rows.
 - **Translation catalogs.** The catalog merge log lists no key changed on both sides and no
-  terminology warning; each catalog kept two keys T3 deleted, which regeneration then dropped.
+  terminology warning. Each web catalog kept four keys T3 deleted and each mobile catalog two;
+  regeneration then dropped them all.
 - **Replaced T3 areas.** No incoming commit touches the replaced PDF viewer paths.
 
 ### Help pages
