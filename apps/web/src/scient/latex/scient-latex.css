@@ -4038,9 +4038,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   height: 14px;
   color: var(--warning);
 }
-.scient-latex-problem-icon[data-wait] {
-  color: var(--muted-foreground);
-}
 .scient-latex-problem-body {
   display: flex;
   flex: 1 1 0;
