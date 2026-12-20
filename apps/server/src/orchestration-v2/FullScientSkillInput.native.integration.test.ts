@@ -93,12 +93,6 @@ const decodeFrame = Schema.decodeUnknownEffect(
   ),
 );
 const decodeTurnStart = Schema.decodeUnknownEffect(CodexSchema.V2TurnStartParams);
-const decodeResume = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    threadId: Schema.String,
-    excludeTurns: Schema.Boolean,
-  }),
-);
 const decodeSettings = Schema.decodeEffect(CodexSettings);
 
 const skillRegistryLayer = McpSessionRegistry.layer.pipe(
@@ -209,12 +203,6 @@ const runConjunction = () =>
               };
               break;
             case "thread/start":
-            case "thread/resume":
-              if (frame.method === "thread/resume") {
-                const resumed = yield* decodeResume(frame.params);
-                assert.equal(resumed.threadId, nativeThread);
-                assert.isTrue(resumed.excludeTurns);
-              }
               result = {
                 thread: {
                   id: nativeThread,
@@ -607,8 +595,6 @@ const runConjunction = () =>
           "thread/name/set",
           "config/read",
           "turn/start",
-          "config/read",
-          "thread/resume",
           "config/read",
           "turn/start",
         ]);
