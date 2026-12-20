@@ -95,6 +95,7 @@ import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
+  withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
 import { CODEX_SUBSCRIPTION_SHARING_UNAVAILABLE } from "../../scient/providerLifecycle/codexSubscriptionSharingPolicy.ts";
 
@@ -281,15 +282,16 @@ export const CodexDriver: ScientProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
-    const processEnv = yield* withVendorCliInstallPath(
+    const instanceEnv = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
-    const environmentHome = processEnv.CODEX_HOME;
+    const environmentHome = instanceEnv.CODEX_HOME;
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()
         ? { ...config, homePath: environmentHome }
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
+    const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     yield* materializeCodexShadowHome(homeLayout).pipe(

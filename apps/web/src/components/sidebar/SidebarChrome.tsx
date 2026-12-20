@@ -12,12 +12,13 @@ import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 // SCIENT-FORK:START — the utility actions moved to scient/sidebar/useSidebarUtilityActions.
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useRouter } from "@tanstack/react-router";
 // SCIENT-FORK:END
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import { isHomeDraftOpen } from "../../homeDraft";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -243,6 +244,7 @@ function SidebarBrand({
   // SCIENT-FORK:END
 }) {
   const gt = useGT();
+  const router = useRouter();
   return (
     <Link
       aria-label={gt`${{ name: APP_BASE_NAME }} home`}
@@ -254,6 +256,12 @@ function SidebarBrand({
       // SCIENT-FORK:START — a mark keeps its order right to left.
       data-brand-lockup=""
       // SCIENT-FORK:END
+      onClick={(event) => {
+        // Modified clicks open another tab or window.
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        // Home would replace itself with this same draft, leaving a duplicate Back stop.
+        if (isHomeDraftOpen(router)) event.preventDefault();
+      }}
       to="/"
     >
       <ScientSymbol className="size-4" />

@@ -216,6 +216,9 @@ const make = Effect.gen(function* () {
         () => new ThreadWorkspaceError({ reason: "Thread not found." }),
       ),
     );
+    if (thread.lineage.sideChat) {
+      return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
+    }
     const project = yield* projects
       .getById(thread.projectId)
       .pipe(Effect.mapError(fail("Could not read the thread's project.")));
@@ -255,6 +258,9 @@ const make = Effect.gen(function* () {
     const moveSet = new Map<ThreadId, OrchestrationV2ThreadShell>();
     if (isScratch) moveSet.set(thread.id, thread);
     for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
+      // SCIENT-FORK:START — a physical relocation moves the whole folder, side chats included.
+      if (candidate.lineage.sideChat && !input.destination) continue;
+      // SCIENT-FORK:END
       if (yield* managedFolders.isScratchProject(candidate.projectId)) {
         moveSet.set(candidate.id, candidate);
       } else if (input.destination) {
@@ -389,6 +395,9 @@ const make = Effect.gen(function* () {
         return yield* new ThreadWorkspaceError({
           reason: "This thread cannot change workspace.",
         });
+      }
+      if (thread.lineage.sideChat && (target.type === "project" || target.type === "scratch")) {
+        return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
       }
       const blocker = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"], {

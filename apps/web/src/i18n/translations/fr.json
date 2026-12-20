@@ -6532,6 +6532,7 @@
   "68a6002c522ab033": ["Lecture d’un fichier +", ["count"], " autres"],
   "27b24e3e8eaada60": ["Lecture de ", ["path"], " +", ["count"], " autres"],
   "1eda8f0046341481": ["Lecture de ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (partiel)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -8022,6 +8023,7 @@
   "f1f3d81d2a97f0ed": "Initialisation...",
   "463a465f7da99e88": "Initialiser Git",
   "f138b297bd462725": "Options des actions Git",
+  "2f138fe15b316411": "Chargement des totaux",
   "52a49c91029053f0": "Dossier",
   "49ab62abc64e7594": "Branche par défaut",
   "105f99a4e5b6c362": "Fichiers",
@@ -8706,6 +8708,7 @@
   "abfca5724188e907": "En cours",
   "6392f9e0f61ae70c": "Pas encore de projet",
   "19df05d390e2c3ae": "Afficher tous les projets",
+  "2c9a9539e606d4fd": "Aucun fil dans les environnements sélectionnés",
   "fcccda9338704a7e": "Aucun fil de projet pour l’instant",
   "5a1318ba39deca58": [
     {
@@ -9788,6 +9791,17 @@
   "94a54b6af4ff09a7": "Échec de l’annulation de la clôture",
   "54604e3f4e62f601": ["Désépingler le groupe « ", ["name"], " » ?"],
   "a7c968e6e1d16e87": "Les fils du groupe seront retirés de votre section des épinglés.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Désépingler ", ["count"], " fil ?"],
+        "other": ["Désépingler ", ["count"], " fils ?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Ces fils seront retirés de votre section des épinglés.",
   "d1b05dce314d9c1e": "Désépingler le fil « ce fil » ?",
   "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
   "6695b76e97426e7a": "Le fil sera retiré de votre section des épinglés.",
@@ -11145,28 +11159,9 @@
   "af6bc7ae73374c91": "Chargement de l’historique du travail",
   "015a485547489ae6": "Pas encore de messages",
   "70267e0b78c1df51": "Envoyez un message pour démarrer la conversation.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexte compacté de ",
+  "34cd7ecdba15034c": "Contexte compacté",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -11179,7 +11174,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokens"
+    " tokens)"
   ],
   "5e304d3afa0b58f1": "Interrompu par une réorientation",
   "a060187e70ab99ff": "Nouveau modèle",
@@ -12280,6 +12275,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "En attente d’une nouvelle tentative",
   "46119b67f9a0235a": ["Reprise ", ["time"]],
   "d476966d0432c477": ["Réinitialisé ", ["time"]],
   "48ccf4190b671dc7": ["Réinitialisation ", ["time"]],
@@ -13942,6 +13938,7 @@
   "924699a1eb7a361b": "Le décodage d’image n’est pas disponible.",
   "6040bfe66c32b5d2": "Échec de la requête sur l’espace de travail.",
   "ba30c99f384b47e2": ["'", ["path"], "' n’existe pas."],
+  "fd0322cdd77dacec": "Préparation du téléchargement du fichier…",
   "5b1c5de444b1e917": "Impossible de télécharger le fichier",
   "d88085587af1a1db": "Un renommage de ce fichier n’est pas terminé.",
   "d498e8e9a32fe62b": "Impossible de joindre le serveur.",
@@ -15140,6 +15137,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ fichiers"],
   "f192df1431dc553d": ["vus dans ", ["app"]],
   "b220feac2662ad6e": "vus",
   "5ed25b84783d8069": "Ces coches sont conservées ici, pas sur l’hôte",
@@ -19094,6 +19092,7 @@
   "f8c163a469780599": "Le raccourci clavier n’a pas été supprimé.",
   "28f13cd88751c485": "Ajouter un raccourci clavier",
   "0d1271defa812dae": "Ouvrir keybindings.json",
+  "7baeba88b961ec4c": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
   "8de7b50fdbf0c0e6": "Sections de raccourcis",
   "dd09792ba30d5597": "Général",
   "21665c89e98e2eeb": [
@@ -20820,7 +20819,7 @@
     " pour gérer ses fournisseurs de secrets."
   ],
   "13d4f258e93f1dc1": "Connectez un environnement pour gérer les fournisseurs de secrets lus par ses variables de fournisseur.",
-  "88466f5a03be2419": "Paramètre propre à l’environnement. Sélectionnez un environnement pour le modifier.",
+  "613ad09677b05c45": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
   "086f5a6d6476d383": [
     "Supprimer ",
     {
@@ -23033,7 +23032,6 @@
   "ddc3377ea8cd893d": "Valeur intégrée par défaut",
   "ee3a7b625ec7399d": "Cette connexion n’est pas autorisée à modifier les paramètres de l’environnement principal.",
   "68449937bfdab97c": "Reconnectez l’environnement sélectionné pour modifier ce paramètre.",
-  "2e31de228d8d4aa6": "Paramètre propre à l’environnement. Sélectionnez un environnement pour le modifier.",
   "ef28651b439c7ef2": "Enregistré sur cet appareil. Sélectionnez Tous les projets pour le modifier.",
   "1ae0f59f32d82ff4": "Rétablir la valeur par défaut",
   "2275c11955885196": "Sélectionnez un projet pour choisir l’un de ses checkouts.",
@@ -38026,6 +38024,8 @@
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
+  "8077d6efcae6cf94": "Chargement des tickets",
+  "cd87cdd348f8dc82": "Impossible de charger les tickets",
   "01a07a3e26c3af43": "Make default",
   "2a6bcae74800747a": "Create a new assistant",
   "87ff2a59e13f8485": "Notifications",

@@ -91,6 +91,11 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [172, "LegacyCommandReceiptsIndex"],
       [173, "ThreadMessageCjkSearch"],
       [174, "ProviderThreadNativeIdIndex"],
+      [175, "ProviderTurnUsageIndex"],
+      [176, "PendingMergeBackTransferIndex"],
+      [177, "RemoteDelegatedTaskIndex"],
+      [178, "TurnPlanningIndexes"],
+      [179, "LiveWindowReadIndexes"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

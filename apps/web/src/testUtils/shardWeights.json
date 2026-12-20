@@ -176,7 +176,6 @@
   "src/components/chat/ThreadServersPanel.browser.test.tsx": 0.531,
   "src/components/chat/ThreadSubagentsPanel.scient.browser.test.tsx": 3.909,
   "src/components/chat/timelineMinimapItems.test.ts": 0.064,
-  "src/components/chat/timelineMinimapWheel.browser.test.ts": 0.04,
   "src/components/chat/timelineReadingStorage.test.ts": 0.931,
   "src/components/chat/timelineScrollAnchoring.test.tsx": 0.002,
   "src/components/chat/timelineScrollTarget.test.ts": 0.017,

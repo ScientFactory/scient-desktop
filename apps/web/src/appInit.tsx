@@ -41,8 +41,10 @@ import { applyPanelTabWindowRequest } from "./scient/multiWindow/panelTabWindow"
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
+  subscribeMovedComposerDrafts,
   useComposerDraftStore,
 } from "./composerDraftStore";
+import { environmentCatalog } from "./connection/catalog";
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
@@ -76,7 +78,11 @@ import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { setI18nLanguage, startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
-import { environmentThreadShells, threadEnvironment } from "./state/threads";
+import {
+  environmentThreadShells,
+  installIdleThreadPages,
+  threadEnvironment,
+} from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
 import { projectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 
@@ -358,6 +364,13 @@ export function startAppServices(): AppRouter {
     shellStateAtom: environmentShell.stateAtom,
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   });
+  subscribeMovedComposerDrafts({
+    registry: appAtomRegistry,
+    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    catalogValueAtom: environmentCatalog.catalogValueAtom,
+  });
+  installIdleThreadPages();
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
   startThreadVisitedMigration(appAtomRegistry);

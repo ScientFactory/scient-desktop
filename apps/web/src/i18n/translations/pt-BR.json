@@ -6509,6 +6509,7 @@
   "68a6002c522ab033": ["Leu um arquivo e mais ", ["count"]],
   "27b24e3e8eaada60": ["Leu ", ["path"], " e mais ", ["count"]],
   "1eda8f0046341481": ["Leu ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (parcial)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -7975,6 +7976,7 @@
   "f1f3d81d2a97f0ed": "Inicializando...",
   "463a465f7da99e88": "Inicializar Git",
   "f138b297bd462725": "Opções de ações do Git",
+  "2f138fe15b316411": "Carregando totais",
   "52a49c91029053f0": "Pasta",
   "49ab62abc64e7594": "Branch padrão",
   "105f99a4e5b6c362": "Arquivos",
@@ -8659,6 +8661,7 @@
   "abfca5724188e907": "Trabalhando",
   "6392f9e0f61ae70c": "Nenhum projeto ainda",
   "19df05d390e2c3ae": "Mostrar todos os projetos",
+  "2c9a9539e606d4fd": "Nenhuma thread nos ambientes selecionados",
   "fcccda9338704a7e": "Nenhuma thread de projeto ainda",
   "5a1318ba39deca58": [
     {
@@ -9771,6 +9774,17 @@
   "94a54b6af4ff09a7": "Falha ao desfazer a conclusão",
   "54604e3f4e62f601": ["Desafixar o grupo \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "As threads do grupo sairão da seção de fixadas.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Desafixar ", ["count"], " thread?"],
+        "other": ["Desafixar ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Essas threads sairão da seção de fixadas.",
   "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
   "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
@@ -11114,28 +11128,9 @@
   "af6bc7ae73374c91": "Carregando o histórico de trabalho",
   "015a485547489ae6": "Nenhuma mensagem ainda",
   "70267e0b78c1df51": "Envie uma mensagem para iniciar a conversa.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexto compactado de ",
+  "34cd7ecdba15034c": "Contexto compactado",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -11148,7 +11143,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokens"
+    " tokens)"
   ],
   "5e304d3afa0b58f1": "Interrompido por um redirecionamento",
   "a060187e70ab99ff": "Novo modelo",
@@ -12242,6 +12237,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Aguardando nova tentativa",
   "46119b67f9a0235a": ["Retoma ", ["time"]],
   "d476966d0432c477": ["Renovado ", ["time"]],
   "48ccf4190b671dc7": ["Renova ", ["time"]],
@@ -13891,6 +13887,7 @@
   "924699a1eb7a361b": "A decodificação de imagens não está disponível.",
   "6040bfe66c32b5d2": "Falha na consulta ao workspace.",
   "ba30c99f384b47e2": ["'", ["path"], "' não existe."],
+  "fd0322cdd77dacec": "Preparando o download do arquivo…",
   "5b1c5de444b1e917": "Não foi possível baixar o arquivo",
   "d88085587af1a1db": "Uma renomeação deste arquivo não terminou.",
   "d498e8e9a32fe62b": "Não foi possível acessar o servidor.",
@@ -15089,6 +15086,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ arquivos"],
   "f192df1431dc553d": ["vistos no ", ["app"]],
   "b220feac2662ad6e": "vistos",
   "5ed25b84783d8069": "Estas marcações ficam aqui, não no host",
@@ -19027,6 +19025,7 @@
   "f8c163a469780599": "O atalho de teclado não foi removido.",
   "28f13cd88751c485": "Adicionar atalho de teclado",
   "0d1271defa812dae": "Abrir keybindings.json",
+  "7baeba88b961ec4c": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
   "8de7b50fdbf0c0e6": "Seções de atalhos",
   "dd09792ba30d5597": "Geral",
   "21665c89e98e2eeb": [
@@ -20731,7 +20730,7 @@
     " para gerenciar seus provedores de segredos."
   ],
   "13d4f258e93f1dc1": "Conecte um ambiente para gerenciar os provedores de segredos de onde as variáveis de provedor dele leem.",
-  "88466f5a03be2419": "Configuração do ambiente inteiro. Selecione um ambiente para alterá-la.",
+  "613ad09677b05c45": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
   "086f5a6d6476d383": [
     "Remover ",
     {
@@ -22927,7 +22926,6 @@
   "ddc3377ea8cd893d": "Padrão integrado",
   "ee3a7b625ec7399d": "Esta conexão não tem permissão para alterar configurações no ambiente principal.",
   "68449937bfdab97c": "Reconecte o ambiente selecionado para alterar esta configuração.",
-  "2e31de228d8d4aa6": "Configuração do ambiente inteiro. Selecione um ambiente para alterá-la.",
   "ef28651b439c7ef2": "Salvo neste dispositivo. Selecione Todos os projetos para alterar.",
   "1ae0f59f32d82ff4": "Redefinir para o padrão",
   "2275c11955885196": "Selecione um projeto para escolher um dos checkouts dele.",
@@ -37833,6 +37831,8 @@
   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
+  "8077d6efcae6cf94": "Carregando issues",
+  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
   "01a07a3e26c3af43": "Make default",
   "2a6bcae74800747a": "Create a new assistant",
   "87ff2a59e13f8485": "Notifications",

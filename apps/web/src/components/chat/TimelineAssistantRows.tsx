@@ -112,13 +112,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
+  const emptyResponse = !row.message.streaming && text.trim().length === 0;
   // SCIENT-FORK:START — an answer that is only images is not empty.
   const assistantImages = (row.message.attachments ?? []).filter(isImageAttachment);
   const messageText =
-    !row.message.streaming &&
-    !row.suppressEmptyResponse &&
-    assistantImages.length === 0 &&
-    text.trim().length === 0
+    emptyResponse && !row.suppressEmptyResponse && assistantImages.length === 0
       ? gt`(empty response)`
       : text;
   // SCIENT-FORK:END
@@ -152,6 +150,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             <>
               <ChatMarkdown
                 text={messageText}
+                // Adding offsets only at completion replaces static list HTML and clears selections.
+                speechOffsets={ctx.readAloudEnabled && !emptyResponse}
                 className="scient-reply-prose"
                 renderInsights
                 previewMarkdownFences

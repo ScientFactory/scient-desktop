@@ -93,7 +93,7 @@ vi.mock("../state/server", async () => {
 vi.mock("../state/vcs", () => ({ vcsEnvironment: {} }));
 vi.mock("../state/threadWorkspace", () => ({
   openThreadWorkspaceDialog: vi.fn(),
-  readCanMoveThreadWorkspace: () => false,
+  canMoveThreadWorkspace: () => false,
 }));
 vi.mock("../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../state/projects", () => ({ projectEnvironment: { createFromThread: {} } }));

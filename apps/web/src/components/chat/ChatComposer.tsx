@@ -15,10 +15,7 @@ import {
   liveVoiceUnavailableReason,
 } from "../../scient/liveVoice/liveVoiceAvailability.ts";
 import { useScientLiveVoiceCall } from "../../scient/liveVoice/useScientLiveVoiceCall.ts";
-import {
-  isScientManagedSkill,
-  mergeEffectiveProviderSkills,
-} from "@t3tools/client-runtime/providerSkills";
+import { mergeEffectiveProviderSkills } from "@t3tools/client-runtime/providerSkills";
 // SCIENT-FORK:START — skill cards and the composer share invocation and document helpers.
 import { enabledNativeSkillNamesForCwd } from "@t3tools/shared/scientNativeSkills";
 import {
@@ -53,6 +50,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { RawAudioControl } from "../../scient/voice/RawAudioControl";
 import { useRawAudioChoice } from "../../speech/voiceConsent";
 import { recordingFile } from "../files/voiceWaveform";
+import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
@@ -399,6 +397,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
+  providerSkillHasFile,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -1221,6 +1220,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const replaceComposerDraftImageFile = useComposerDraftStore((store) => store.replaceImageFile);
   const addComposerDraftFiles = useComposerDraftStore((store) => store.addFiles);
   const removeComposerDraftFile = useComposerDraftStore((store) => store.removeFile);
+  const restoreComposerDraftFileBytes = useComposerDraftStore((store) => store.restoreFileBytes);
   const insertComposerDraftTerminalContext = useComposerDraftStore(
     (store) => store.insertTerminalContext,
   );
@@ -1243,10 +1243,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
   const navigate = useNavigate();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts or releases server attachment uploads as upload capability, limits and draft attachments change
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores saved voice recordings from IndexedDB and starts or releases server attachment uploads as upload capability, limits and draft attachments change
   useEffect(() => {
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+    };
+    // In-app recordings keep their bytes in IndexedDB, so a reload restores them instead of asking to reattach.
+    for (const file of composerFiles.filter(composerFileNeedsReattach)) {
+      void readVoiceRecording(file).then((recovered) => {
+        if (!cancelled && recovered) {
+          restoreComposerDraftFileBytes(attachmentDraftTarget, file.id, recovered);
+        }
+      });
+    }
     if (!attachmentUploadsCapabilityKnown) {
-      return;
+      return cancel;
     }
     if (!supportsAttachmentUploads) {
       // Reconnect or version skew can hide upload support; retain hydrated uploads.
@@ -1256,9 +1268,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ])) {
         releaseAttachmentUpload(attachment.id);
       }
-      return;
+      return cancel;
     }
-    if (!canOperateThread) return;
+    if (!canOperateThread) return cancel;
     const fitsLimit = (file: ComposerFileAttachment) =>
       fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
     const invalidFiles = composerFiles.filter((file) => !fitsLimit(file));
@@ -1277,6 +1289,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         draftTarget: attachmentDraftTarget,
       });
     }
+    return cancel;
   }, [
     attachmentUploadsCapabilityKnown,
     attachmentDraftTarget,
@@ -1285,6 +1298,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerImages,
     environmentId,
     maxFileAttachmentBytes,
+    restoreComposerDraftFileBytes,
     supportsAttachmentUploads,
   ]);
 
@@ -1773,9 +1787,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerTrigger &&
       (activePendingProgress?.customAnswer ?? prompt)[composerTrigger.rangeStart] === ":"
         ? // SCIENT-FORK: Scient's skills join the menu, but only workspace files expand as text.
-          effectiveSelectedProviderSkills.filter(
-            (skill) => !skill.path.startsWith("acp://") && !isScientManagedSkill(skill),
-          )
+          effectiveSelectedProviderSkills.filter(providerSkillHasFile)
         : effectiveSelectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
@@ -2994,6 +3006,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerHighlightedSearchKey(composerMenuSearchKey);
   };
   const onComposerMenuItemHighlightedStable = useStableCallback(onComposerMenuItemHighlighted);
+  const onDismissComposerMenuStable = useStableCallback(() => {
+    dismissComposerTrigger(composerTrigger);
+  });
 
   const nudgeComposerMenuHighlight = (key: "ArrowDown" | "ArrowUp") => {
     if (composerMenuItems.length === 0) return;
@@ -5463,6 +5478,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               >
                 <ComposerCommandMenu
                   listId={composerSuggestionListId}
+                  composerFormRef={composerFormRef}
                   items={composerMenuItems}
                   resolvedTheme={resolvedTheme}
                   isLoading={isComposerMenuLoading}
@@ -5471,6 +5487,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   activeItemId={activeComposerMenuItem?.id ?? null}
                   onHighlightedItemChange={onComposerMenuItemHighlightedStable}
                   onSelect={onSelectComposerItemStable}
+                  onDismiss={onDismissComposerMenuStable}
                 />
               </DeferredComposerCommandMenuLayer>
 
@@ -5761,8 +5778,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         ...(backgroundThread ? { targetRef: composerFormRef } : {}),
                       }}
                       attachAudio={async (wav) => {
-                        const { staged } = await stageComposerAttachments([recordingFile(wav)]);
+                        const file = recordingFile(wav);
+                        const { staged } = await stageComposerAttachments([file]);
                         if (!staged) throw new Error(gt`Could not finish voice recording.`);
+                        saveVoiceRecording(file);
                       }}
                     />
                   ) : (

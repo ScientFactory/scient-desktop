@@ -7267,6 +7267,7 @@
   "68a6002c522ab033": ["Odczytano plik +", ["count"], " więcej"],
   "27b24e3e8eaada60": ["Odczytano ", ["path"], " +", ["count"], " więcej"],
   "1eda8f0046341481": ["Odczytano ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (częściowo)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -8782,6 +8783,7 @@
   "f1f3d81d2a97f0ed": "Inicjalizowanie...",
   "463a465f7da99e88": "Zainicjalizuj git",
   "f138b297bd462725": "Opcje działań git",
+  "2f138fe15b316411": "Wczytywanie sum",
   "52a49c91029053f0": "Folder",
   "49ab62abc64e7594": "Domyślna gałąź",
   "105f99a4e5b6c362": "Pliki",
@@ -9499,6 +9501,7 @@
   "abfca5724188e907": "Pracujące",
   "6392f9e0f61ae70c": "Nie ma jeszcze projektów",
   "19df05d390e2c3ae": "Pokaż wszystkie projekty",
+  "2c9a9539e606d4fd": "Brak wątków w wybranych środowiskach",
   "fcccda9338704a7e": "Brak wątków projektu",
   "5a1318ba39deca58": [
     {
@@ -10768,6 +10771,19 @@
   "94a54b6af4ff09a7": "Nie udało się cofnąć dokończenia",
   "54604e3f4e62f601": ["Odpiąć grupę \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "To przeniesie wątki grupy poza sekcję przypiętych.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Odepnąć ", ["count"], " wątki?"],
+        "many": ["Odepnąć ", ["count"], " wątków?"],
+        "one": ["Odepnąć ", ["count"], " wątek?"],
+        "other": ["Odepnąć ", ["count"], " wątków?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "To przeniesie te wątki poza sekcję przypiętych.",
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
   "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
@@ -12146,28 +12162,9 @@
   "af6bc7ae73374c91": "Wczytywanie historii pracy",
   "015a485547489ae6": "Nie ma jeszcze wiadomości",
   "70267e0b78c1df51": "Wyślij wiadomość, aby rozpocząć rozmowę.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokenów"
-  ],
-  "1ef62b9636671aea": [
-    "Skompaktowano kontekst ",
+  "34cd7ecdba15034c": "Kontekst skompaktowany",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -12180,7 +12177,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokenów"
+    " tokenów)"
   ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
   "a060187e70ab99ff": "Nowy model",
@@ -13292,6 +13289,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Oczekiwanie na ponowną próbę",
   "46119b67f9a0235a": ["Wznawia się ", ["time"]],
   "d476966d0432c477": ["Reset nastąpi: ", ["time"]],
   "48ccf4190b671dc7": ["Reset o ", ["time"]],
@@ -15024,6 +15022,7 @@
   "924699a1eb7a361b": "Dekodowanie obrazów jest niedostępne.",
   "6040bfe66c32b5d2": "Zapytanie do obszaru roboczego nie powiodło się.",
   "ba30c99f384b47e2": ["'", ["path"], "' nie istnieje."],
+  "fd0322cdd77dacec": "Przygotowywanie pobierania pliku…",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
   "d88085587af1a1db": "Zmiana nazwy tego pliku jeszcze się nie zakończyła.",
   "d498e8e9a32fe62b": "Nie udało się połączyć z serwerem.",
@@ -16317,6 +16316,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ plików"],
   "f192df1431dc553d": ["przeglągnięto w ", ["app"]],
   "b220feac2662ad6e": "przeglągnięto",
   "5ed25b84783d8069": "Te znaczniki są przechowywane tutaj, a nie na hoście",
@@ -20527,6 +20527,7 @@
   "f8c163a469780599": "Skrót klawiszowy nie został usunięty.",
   "28f13cd88751c485": "Dodaj skrót klawiszowy",
   "0d1271defa812dae": "Otwórz keybindings.json",
+  "7baeba88b961ec4c": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "8de7b50fdbf0c0e6": "Sekcje skrótów",
   "dd09792ba30d5597": "Ogólne",
   "21665c89e98e2eeb": [
@@ -22258,7 +22259,7 @@
     ", aby zarządzać jego dostawcami sekretów."
   ],
   "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
-  "88466f5a03be2419": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
+  "613ad09677b05c45": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "086f5a6d6476d383": [
     "Usunąć ",
     {
@@ -24517,7 +24518,6 @@
   "ddc3377ea8cd893d": "Wbudowane domyślne",
   "ee3a7b625ec7399d": "To połączenie nie ma uprawnień do zmiany ustawień w głównym środowisku.",
   "68449937bfdab97c": "Połącz ponownie wybrane środowisko, aby zmienić to ustawienie.",
-  "2e31de228d8d4aa6": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
   "ef28651b439c7ef2": "Zapisane na tym urządzeniu. Wybierz Wszystkie projekty, aby to zmienić.",
   "1ae0f59f32d82ff4": "Zresetuj do domyślnych",
   "2275c11955885196": "Wybierz projekt, aby wybrać jeden z jego checkoutów.",
@@ -40569,6 +40569,8 @@
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
   "d474542c17ada902": "Dodaj nadpisanie",
+  "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
+  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
   "01a07a3e26c3af43": "Make default",
   "2a6bcae74800747a": "Create a new assistant",
   "87ff2a59e13f8485": "Notifications",

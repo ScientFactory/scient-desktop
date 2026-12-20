@@ -288,6 +288,41 @@ describe("AttachmentUpload", () => {
         ok: false,
         status: 400,
       });
+
+      // An upload finishing while free disk space is sampled still counts against the sample.
+      // SCIENT-FORK:START — Scient samples again after a claim given back during the sample, so the
+      // finished upload counts through the fresh sample instead of its released claim.
+      const sampling = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let samples = 0;
+      const paused = yield* storeAttachmentUpload(
+        yield* largeClaims("paused.mp4"),
+        Stream.die("A refused upload must not be read."),
+      ).pipe(
+        Effect.provideService(FreeDiskBytes, () =>
+          Effect.suspend(() =>
+            ++samples === 1
+              ? Deferred.succeed(sampling, undefined).pipe(
+                  Effect.andThen(Deferred.await(resume)),
+                  Effect.as(freeDiskBytes),
+                )
+              : // The racing upload's file now shows in the sample.
+                Effect.succeed(freeDiskBytes - sizeBytes * 2),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(sampling);
+      expect(
+        yield* storeAttachmentUpload(
+          yield* largeClaims("racing.mp4"),
+          Stream.make(new Uint8Array(1)),
+        ),
+      ).toMatchObject({ ok: false, status: 400 });
+      yield* Deferred.succeed(resume, undefined);
+      expect(yield* Fiber.join(paused)).toMatchObject({ ok: false, status: 507 });
+      expect(samples).toBe(2);
+      // SCIENT-FORK:END
       expect(yield* fileSystem.readDirectory(config.attachmentsDir)).toEqual([]);
     }).pipe(
       Effect.provideService(FreeDiskBytes, () => Effect.succeed(freeDiskBytes)),

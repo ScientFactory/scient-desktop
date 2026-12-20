@@ -4026,22 +4026,25 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           return {
             ...(agent === undefined ? {} : { agent }),
             ...(variant === undefined ? {} : { variant }),
-            system: [
-              options.runtimeGuidance?.(hasT3Mcp ? mcpSession?.capabilities : undefined),
-              orchestrationSystemPrompt,
-              // SCIENT-FORK:START — runtime details share formatting; host owns product wording.
-              (options.runtimeInstructions ?? buildRuntimeInstructions)({
-                harness: "OpenCode",
-                model: turn.modelSelection.model,
-                agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
-                runtimePolicy: turn.runtimePolicy,
-              }),
-              // SCIENT-FORK:END
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
           };
         };
+        // Built from the variant actually sent, which drops one the catalog does not list.
+        const turnSystemPrompt = (turn: ActiveOpenCodeTurn, variant: string | undefined) =>
+          [
+            options.runtimeGuidance?.(hasT3Mcp ? mcpSession?.capabilities : undefined),
+            orchestrationSystemPrompt,
+            // SCIENT-FORK:START — runtime details share formatting; host owns product wording.
+            (options.runtimeInstructions ?? buildRuntimeInstructions)({
+              harness: "OpenCode",
+              model: turn.modelSelection.model,
+              reasoningEffort: variant,
+              agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
+              runtimePolicy: turn.runtimePolicy,
+            }),
+            // SCIENT-FORK:END
+          ]
+            .filter(Boolean)
+            .join("\n\n");
 
         // Native commands await generation; user-message receipts admit their background requests.
         const submitPrompt = Effect.fn("OpenCode.submitPrompt")(function* (
@@ -4078,6 +4081,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           );
           const payload = {
             ...payloadWithoutVariant,
+            system: turnSystemPrompt(turn, selectedVariant),
             ...(selectedVariant === undefined ? {} : { variant: selectedVariant }),
           };
           const match = messageText.trim().match(/^\/(\S+)(?:\s+([\s\S]*))?$/);

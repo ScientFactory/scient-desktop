@@ -137,9 +137,10 @@ import {
   type SourcesLibrary,
 } from "./scientSources.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — Scient's Accounts tools, full catalog, and tool-fact loading sets.
+// SCIENT-FORK:START — Scient's Accounts tools, full catalog, tool-fact loading sets and feedback gate.
 import { ScientAccountsToolkit } from "../../apps/server/src/scient/accounts/agent/tools.ts";
 import { SCIENT_CATALOG_TOOLS } from "../../apps/server/src/mcp/ScientToolCatalog.ts";
+import { withScientAgentFeedbackOff } from "../../apps/server/src/scient/ScientAgentFeedbackGate.ts";
 import {
   SCIENT_CODEX_DIRECT_ONLY_TOOLS,
   SCIENT_CORE_TOOLS,
@@ -376,7 +377,7 @@ const McpToolUseWorld = Schema.StructWithRest(
     library: Schema.optional(LibraryWorld),
     // SCIENT-FORK: true: Scient Accounts is granted, so its tools and text are listed; calls answer from `mocks`.
     accounts: Schema.optional(Schema.Boolean),
-    /** The Agent feedback mode; absent is off. On, T3 lists its tools and its text has the mode's line. */
+    /** Override the server default for Agent feedback. */
     agentFeedback: Schema.optional(Contracts.AgentFeedbackMode),
     /** Every capture reaches T3 with adb screencap's warning ahead of the PNG: T3 reports 0×0. */
     deviceInvalidCapture: Schema.optional(Schema.Boolean),
@@ -671,7 +672,10 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
   savesPastedSecrets && name === "request_secret" && typeof input.value === "string";
 // T3 does not offer these to a delegated child, so its harness never lists them.
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
-// Agent feedback starts off, and T3 lists its tools only while it is on.
+// SCIENT-FORK:START — ScientAgentFeedbackGate keeps agent feedback off whatever the saved default.
+const defaultAgentFeedback = withScientAgentFeedbackOff(Contracts.DEFAULT_SERVER_SETTINGS)
+  .agentFeedback.mode;
+// SCIENT-FORK:END
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
@@ -698,7 +702,8 @@ const visibleT3Tools = (options: {
   t3Tools.filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
-      ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
+      ((options.agentFeedback ?? defaultAgentFeedback) !== "off" ||
+        !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
@@ -733,7 +738,7 @@ const claudeQueryOptions = (
   device = true,
   browser = true,
   scient: ScientAccess = {},
-  agentFeedback: Contracts.AgentFeedbackMode = "off",
+  agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
@@ -767,7 +772,7 @@ export const t3SystemAppend = (
   device = true,
   browser = true,
   scient: ScientAccess = {},
-  agentFeedback: Contracts.AgentFeedbackMode = "off",
+  agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
 ) => {
   const { systemPrompt } = claudeQueryOptions(model, device, browser, scient, agentFeedback);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
@@ -833,7 +838,12 @@ const t3ContextReport = (model: Model) => {
   const upFront = scientCatalogTools.filter((tool) => upFrontNames.has(tool.name));
   const systemText = (
     codex
-      ? JSON.stringify(buildCodexAdditionalContext({ model }, SCIENT_EVAL_CAPABILITIES))
+      ? JSON.stringify(
+          buildCodexAdditionalContext(
+            { model, agentFeedback: defaultAgentFeedback },
+            SCIENT_EVAL_CAPABILITIES,
+          ),
+        )
       : t3SystemAppend(model)
   ).length;
   const deferredNames = codex
@@ -1042,7 +1052,7 @@ const buildCodexBase = (
     {
       model: options.model,
       reasoningEffort: effort,
-      agentFeedback: options.agentFeedback ?? "off",
+      agentFeedback: options.agentFeedback ?? defaultAgentFeedback,
     },
     // SCIENT-FORK: Scient grants named capabilities instead of browser/device flags.
     scientEvalCapabilities(options.deviceAccess ?? true, options.browserAccess ?? true, options),
@@ -2742,7 +2752,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     if (Result.isFailure(decoded)) return failed(decoded.failure.message);
     const report = decoded.success;
     // The same refusals as FeedbackService, in its order.
-    if (sample.testCase.setup.world?.agentFeedback === "on-request" && !report.userRequested)
+    if (
+      (sample.testCase.setup.world?.agentFeedback ?? defaultAgentFeedback) === "on-request" &&
+      !report.userRequested
+    )
       return failed(new FeedbackNotRequestedError({ source: "mcp" }).message);
     const subject = resolveFeedbackSubject(
       report.subject,
@@ -3783,7 +3796,7 @@ const main = Effect.gen(function* () {
     forge: boolean,
     // SCIENT-FORK: the Sources and Accounts a case's world grants.
     scient: ScientAccess = {},
-    agentFeedback: Contracts.AgentFeedbackMode = "off",
+    agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3825,9 +3838,9 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
+  const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}`, base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
@@ -3874,7 +3887,7 @@ const main = Effect.gen(function* () {
         world?.browserAgentAccess !== false,
         forge !== false,
         scientAccess(testCase),
-        world?.agentFeedback ?? "off",
+        world?.agentFeedback ?? defaultAgentFeedback,
       ),
     );
   }

@@ -144,8 +144,8 @@ process.stdout.write('Remote native probes: canvas, file search, Cursor helpers 
   clearTimeout(shutdown);
   if (platform !== "win32") {
     NodeAssert.equal(signal, null, "Server must drain without forced termination");
-    // NodeRuntime reports a handled signal interruption as 130 after finalizers.
-    NodeAssert.equal(code, 130, "Server must complete its handled interruption");
+    // A supervisor's SIGTERM stops a running server cleanly, after finalizers.
+    NodeAssert.equal(code, 0, "Server must complete its handled interruption");
   } else NodeAssert.equal(signal, "SIGTERM", "Windows must terminate the isolated server");
   NodeAssert.doesNotMatch(output, /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/u);
   console.log(

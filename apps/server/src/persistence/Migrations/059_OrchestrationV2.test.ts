@@ -16,7 +16,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 174 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 179 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
@@ -146,6 +146,11 @@ layer("059_OrchestrationV2", (it) => {
         [172, "LegacyCommandReceiptsIndex"],
         [173, "ThreadMessageCjkSearch"],
         [174, "ProviderThreadNativeIdIndex"],
+        [175, "ProviderTurnUsageIndex"],
+        [176, "PendingMergeBackTransferIndex"],
+        [177, "RemoteDelegatedTaskIndex"],
+        [178, "TurnPlanningIndexes"],
+        [179, "LiveWindowReadIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -285,6 +290,11 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 172, name: "LegacyCommandReceiptsIndex" },
         { migration_id: 173, name: "ThreadMessageCjkSearch" },
         { migration_id: 174, name: "ProviderThreadNativeIdIndex" },
+        { migration_id: 175, name: "ProviderTurnUsageIndex" },
+        { migration_id: 176, name: "PendingMergeBackTransferIndex" },
+        { migration_id: 177, name: "RemoteDelegatedTaskIndex" },
+        { migration_id: 178, name: "TurnPlanningIndexes" },
+        { migration_id: 179, name: "LiveWindowReadIndexes" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

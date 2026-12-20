@@ -5067,6 +5067,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       sessionId: string,
       state: ThreadState,
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+      variant: string | undefined,
     ) {
       const mcpSession = configureMcp ? yield* mcpSessions.read(turnInput.threadId) : undefined;
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
@@ -5165,6 +5166,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
+          reasoningEffort: variant,
           runtimePolicy: turnInput.runtimePolicy,
         }),
         (options.orchestrationSystemPrompt ?? t3OrchestrationSystemPrompt)(
@@ -5867,7 +5869,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               // Old undelivered steers would run first; failed rollback stages would commit on this prompt.
               yield* cancelStrandedSteers(state);
               if (stagedReverts.has(sessionId)) yield* clearRevert(sessionId);
-              yield* prepareTurn(sessionId, state, turnInput);
+              yield* prepareTurn(sessionId, state, turnInput, model.variant);
               const turn = yield* begin;
               turn.unsent = true;
               yield* lock.withPermit(takeRunningWake(state));

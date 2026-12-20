@@ -1,4 +1,5 @@
 import { startPaletteThreadDrag } from "./CommandPalette.drag";
+import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -114,6 +115,7 @@ function commandPaletteRowsAreEqual(previous: CommandPaletteRow, next: CommandPa
 interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResultsProps, "groups"> {
   rows: ReadonlyArray<CommandPaletteRow>;
   listRef: RefObject<LegendListRef | null>;
+  onHoverItem?: (value: string) => void;
 }
 
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for
@@ -122,6 +124,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   const { listRef } = props;
   // The palette rebuilds its handler every render; a stable one keeps rows from re-rendering.
   const onExecuteItem = useStableCallback(props.onExecuteItem);
+  const onHoverItem = useStableCallback((value: string) => props.onHoverItem?.(value));
   const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
   const updateScrollFade = () => {
     const metrics = listRef.current?.getState();
@@ -132,6 +135,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
       current.top === top && current.bottom === bottom ? current : { top, bottom },
     );
   };
+  const scrollRef = useLegendListRef(listRef, updateScrollFade);
   // Kept rows re-render only when this changes, so it holds everything rows read besides their item.
   const rowInputs = {
     highlightedItemValue: props.highlightedItemValue,
@@ -143,8 +147,10 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
     return <CommandPaletteEmptyState {...props} />;
   }
 
+  // SCIENT-FORK:START — pinned groups stay below the scrolling list.
   const scrollingRows = props.rows.filter((row) => !row.pinned);
   const pinnedRows = props.rows.filter((row) => row.pinned);
+  // SCIENT-FORK:END
   const renderRow = (row: CommandPaletteRow) =>
     row.kind === "label" ? (
       <div className={row.first ? undefined : "pt-1.5"}>
@@ -160,14 +166,16 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
         isActive={props.highlightedItemValue === row.item.value}
         isPending={props.pendingItemValue === row.item.value}
         onExecuteItem={onExecuteItem}
+        onHoverItem={onHoverItem}
       />
     );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <CommandListVirtualized>
         <LegendList<CommandPaletteRow>
-          ref={listRef}
+          ref={scrollRef}
           data={scrollingRows}
+          initialScrollOffset={0}
           keyExtractor={(row) => row.key}
           itemsAreEqual={commandPaletteRowsAreEqual}
           getItemType={(row) => row.kind}
@@ -177,13 +185,17 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
           drawDistance={400}
           onLayout={updateScrollFade}
           onScroll={updateScrollFade}
+          onReady={updateScrollFade}
+          // Legend counts style padding (not class padding) in its size, end state and row positions.
+          style={{ paddingTop: 8, paddingBottom: 8 }}
           contentContainerClassName="px-2"
           className={cn(
-            "min-h-0 scroll-py-6 overflow-x-hidden overscroll-y-contain py-2",
+            "min-h-0 scroll-py-6 overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-2",
             getVirtualizedScrollFadeClassName(scrollFade),
           )}
         />
       </CommandListVirtualized>
+      {/* SCIENT-FORK:START — pinned groups stay below the scrolling list. */}
       {pinnedRows.length > 0 ? (
         <div className="shrink-0 border-t px-2 py-2">
           {pinnedRows.map((row) => (
@@ -191,6 +203,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
           ))}
         </div>
       ) : null}
+      {/* SCIENT-FORK:END */}
     </div>
   );
 }
@@ -261,7 +274,12 @@ function CommandPaletteResultContent({
             {title}
           </span>
           {inlineDescription ? (
-            <span className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+            <span
+              className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
+              dir={
+                typeof inlineDescription === "string" ? textDirection(inlineDescription) : undefined
+              }
+            >
               {inlineDescription}
             </span>
           ) : null}
@@ -292,6 +310,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
   isPending?: boolean;
   keybindings: ResolvedKeybindingsConfig;
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
+  onHoverItem?: (value: string) => void;
 }) {
   const shortcutLabel = props.item.shortcutCommand
     ? shortcutLabelForCommand(
@@ -319,6 +338,10 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
               (typeof props.item.title === "string" ? props.item.title : "Thread"),
           );
         }
+      }}
+      // Base UI reports no hover on the row it already highlights, which can differ from the active row.
+      onMouseMove={() => {
+        if (!props.isActive) props.onHoverItem?.(props.item.value);
       }}
       onMouseDown={(event) => {
         event.preventDefault();

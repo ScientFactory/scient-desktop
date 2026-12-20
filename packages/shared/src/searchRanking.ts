@@ -22,7 +22,8 @@ export function normalizeSearchText(value: string): string {
     withoutBidiControls(value)
       // SCIENT-FORK:END
       .normalize("NFKD")
-      .replace(/\p{M}/gu, "")
+      // Fold accents, presentation selectors and optional Arabic marks, not vowel signs that distinguish words.
+      .replace(/(?=\p{M})[\p{Diacritic}\p{Variation_Selector}\p{scx=Arabic}]/gu, "")
       .toLowerCase()
       .replace(/ς/g, "σ")
       .replace(/\s+/g, " ")

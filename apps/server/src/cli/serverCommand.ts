@@ -20,6 +20,7 @@ import {
   sharedServerCommandFlags,
 } from "./config.ts";
 import { resolveCliCommand } from "./invocation.ts";
+import { markServerRunning } from "./serverStop.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
@@ -58,6 +59,7 @@ const runServerCommand = Effect.fnUntraced(function* (
       // SCIENT-FORK:END
     });
   }
+  yield* markServerRunning;
   const run = Effect.raceFirst(
     DatabaseMaintenance.withReclaimOnExit(
       config,

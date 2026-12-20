@@ -1482,17 +1482,21 @@ it.effect("hides agent feedback tools from every client, even with the setting o
           arguments: { kind: "bug", subject: "", expected: "a", actual: "b", workaround: "" },
         });
 
+      // SCIENT-FORK:START — T3 defaults agent feedback to "on-request"; ScientAgentFeedbackGate
+      // reads it as off.
+      expect((yield* settings.getSettings).agentFeedback.mode).toBe("off");
+      // SCIENT-FORK:END
       expect(yield* found).toEqual([]);
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual([]);
-        // `t3 feedback` turns exactly this answer into the Labs message.
+        // `t3 feedback` turns exactly this answer into the feedback-off message.
         expect(yield* report(token)).toMatchObject({
           error: { code: -32602, message: "Tool 't3_feedback' not found" },
         });
       }
 
-      yield* settings.updateSettings({ agentFeedback: { mode: "on-request" } });
-      // SCIENT-FORK:START — ScientAgentFeedbackGate reads a saved mode as off.
+      // SCIENT-FORK:START — ScientAgentFeedbackGate reads any saved mode as off.
+      yield* settings.updateSettings({ agentFeedback: { mode: "auto" } });
       expect(yield* found).toEqual([]);
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual([]);

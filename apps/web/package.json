@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/web",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "private": true,
   "type": "module",
   "scripts": {
@@ -48,7 +48,7 @@
     "@pierre/diffs": "catalog:",
     "@pierre/theme": "1.1.0",
     "@pierre/trees": "catalog:",
-    "@pierre/words": "file:deps/pierre-words-0.2.2-t3.8-5c62bf54.tgz",
+    "@pierre/words": "file:deps/pierre-words-0.2.2-t3.9-95a24f16.tgz",
     "@scientfactory/conversation": "workspace:*",
     "@scientfactory/document-artifacts": "workspace:*",
     "@scientfactory/scient-citations": "workspace:*",
