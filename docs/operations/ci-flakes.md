@@ -168,6 +168,8 @@ the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not e
   [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50475440880/job/155750665255)),
   [queue Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50477809749/job/155753238122) (3) and
   [PR Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50480804347/job/155762335368) (4).
+  An earlier December 19 [PR Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50447698944/job/155658544038)
+  also saw 3.275 px before the fix (5 total, [rerun passed](https://github.com/ScientFactory/scient-desktop/actions/runs/50447698944/job/155661215291)).
   The assertion reported neither the side nor the held line, so the cause is inferred, not
   reproduced. The reading anchor returns the held line to its offset after every layout pass,
   so the same overshoot each time suggests the end key held the line while it was already cut
@@ -191,6 +193,10 @@ the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not e
   At 500 ms each Undo removed the whole word. CI logged total typing time only.
   On December 19 it kept `Ne` after a heading in [queue Web 7](https://github.com/ScientFactory/scient-desktop/actions/runs/50479828053/job/155759434087) (5)
   and `N` in a bullet in [PR Web 2](https://github.com/ScientFactory/scient-desktop/actions/runs/50486191303/job/155778714348) (6).
+  Two more pre-fix cases on December 19 bring the total to eight. A bullet kept `Ne` in
+  [PR Web 7](https://github.com/ScientFactory/scient-desktop/actions/runs/50447698944/job/155658543930)
+  (7, [rerun passed](https://github.com/ScientFactory/scient-desktop/actions/runs/50447698944/job/155661215221)).
+  A quote kept `N` in [cancelled PR Web 2](https://github.com/ScientFactory/scient-desktop/actions/runs/50499175808/job/155818667429) (8).
   The cause is inferred, with strong support: the 501 ms reproduction gives the same results, and
   queue Web 7 spent 2920 ms on 7 keys, though CI logged no per-transaction times. Undo history
   starts a new step after a 500 ms pause. The test now types through `typeQuickly`,

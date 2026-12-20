@@ -227,7 +227,10 @@ keeps the scheduled matrix and manual choices aligned with that list.
 `apps/server/src/scient/providerLifecycle/bundled-managed-runtime-catalog.json` to the
 release the generated branch offered seven days earlier (`--soak-days`), or to an older
 one the branch fell back to since, because a step down is a withdrawal; either must itself
-have been published before that point. The bundle is the rollback floor, so it never moves
+have been published before that point. If the selected release has a valid subset of today's
+approved targets, the snapshot reports which targets are missing and keeps that provider's
+entire bundled entry until a complete release qualifies. Other providers can still advance.
+The bundle is the rollback floor, so it never moves
 back, and a provider it does not carry (Scient Agent) stays unbundled. A feed withdrawal
 cannot reach below a release once an app bundles it: that app keeps offering the bundled
 release for fresh installs, repairs and **Update** from an older install until a newer

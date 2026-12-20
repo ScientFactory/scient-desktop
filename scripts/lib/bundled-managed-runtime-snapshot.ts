@@ -6,7 +6,9 @@ import {
 } from "@scientfactory/provider-runtime";
 
 import {
+  approvedTargetKeys,
   validateManagedRuntimeCandidate,
+  validateManagedRuntimeCatalog,
   type ManagedRuntimeCatalogData,
   type ManagedRuntimeCatalogProviderData,
 } from "./managed-runtime-catalog.ts";
@@ -75,6 +77,7 @@ export function snapshotBundledManagedRuntimeCatalog(input: {
   readonly history: ReadonlyArray<PublishedManagedRuntimeCatalog>;
   readonly now: number;
   readonly soakMs: number;
+  readonly report?: (message: string) => void;
 }): { readonly catalog: ManagedRuntimeCatalogData; readonly changes: BundledSnapshotChange[] } {
   const cutoff = input.now - input.soakMs;
   const providers = { ...input.bundled.providers };
@@ -85,11 +88,18 @@ export function snapshotBundledManagedRuntimeCatalog(input: {
     const candidate = soakedRelease(input.history, provider, cutoff);
     if (!candidate || compareManagedRuntimeReleases({ provider, current, candidate }) !== "newer")
       continue;
-    // Feed entries passed promotion when published; re-apply this checkout's policy only.
-    providers[provider] = validateManagedRuntimeCandidate(
-      { schemaVersion: 1, providers: { [provider]: candidate } },
-      provider,
-    );
+    const selected = { schemaVersion: 1 as const, providers: { [provider]: candidate } };
+    const missing = approvedTargetKeys(provider).filter((key) => !candidate.artifacts[key]);
+    if (missing.length > 0) {
+      // A soaked release can predate a target expansion. Only a valid historical subset
+      // can be deferred. Keep the entire bundled release until a complete one soaks.
+      validateManagedRuntimeCatalog(selected);
+      input.report?.(
+        `Keeping ${provider} ${current.version}: ${candidate.version} lacks ${missing.join(", ")}.`,
+      );
+      continue;
+    }
+    providers[provider] = validateManagedRuntimeCandidate(selected, provider);
     changes.push({ provider, from: current.version, to: candidate.version });
   }
   return { catalog: { ...input.bundled, providers }, changes };

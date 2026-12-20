@@ -63,11 +63,12 @@ const bundled = readManagedRuntimeCatalog(
 const { catalog, changes } = snapshotBundledManagedRuntimeCatalog({
   bundled,
   history,
+  report,
   now: Date.now(),
   soakMs: soakDays * 24 * 60 * 60 * 1000,
 });
 if (changes.length === 0) {
-  process.stdout.write("The bundled catalog already has every soaked qualified release.\n");
+  process.stdout.write("No bundled provider updates are eligible.\n");
 } else {
   await NodeFSP.writeFile(bundledPath, `${JSON.stringify(catalog, null, 2)}\n`);
   for (const change of changes) {
