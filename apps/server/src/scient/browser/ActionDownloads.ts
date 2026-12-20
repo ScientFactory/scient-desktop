@@ -149,6 +149,7 @@ export class ActionDownloads {
       return { state: "failed", fileName, url, note: "The download did not finish." };
     return {
       state: "saved",
+      note: "Temporary file. Copy it to the workspace before closing this tab if you need to keep it.",
       fileName: outcome.fileName,
       url: outcome.url,
       path: outcome.path,
