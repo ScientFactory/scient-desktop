@@ -47,6 +47,16 @@ export class WhatsAppService extends Context.Service<
       readonly before?: string | undefined;
       readonly after?: string | undefined;
     }) => Effect.Effect<ReadonlyArray<WhatsAppMessage>, WhatsAppToolError>;
+    readonly attachment: (input: { readonly chat: string; readonly id: string }) => Effect.Effect<
+      {
+        readonly path: string;
+        readonly name: string;
+        readonly mimeType: string;
+        readonly sizeBytes: number;
+        readonly transcript?: string;
+      },
+      WhatsAppToolError
+    >;
     readonly searchMessages: (input: {
       readonly query: string;
       readonly chat?: string | undefined;

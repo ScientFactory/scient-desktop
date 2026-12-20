@@ -30,6 +30,8 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { disabledAnalyticsService } from "../../telemetry/ScientAnalytics.ts";
+import { SpeechService } from "../../speech/SpeechService.ts";
+import { MediaTools } from "../media/MediaTools.ts";
 import { WacliInstall } from "./WacliInstall.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
 import * as WhatsAppServiceLive from "./WhatsAppServiceLive.ts";
@@ -241,6 +243,13 @@ const withService = <A, E>(
             ),
           );
     const layer = serviceLayer.pipe(
+      Layer.provide(
+        Layer.mock(SpeechService)({
+          openRecordingVad: () => Promise.reject(new Error("unused")),
+          withRecordingWindow: () => Promise.reject(new Error("unused")),
+        }),
+      ),
+      Layer.provide(Layer.mock(MediaTools)({ installable: false })),
       Layer.provide(
         Layer.succeed(WacliInstall, { supported: true, executable: Effect.succeed(fake.script) }),
       ),
@@ -833,6 +842,50 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
         }),
     ),
   );
+  it.effect("opens only the requested file under a generated name and clears it on unlink", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: {
+            ChatJID: PRIVATE_GROUP,
+            MsgID: "DOC",
+            MediaType: "document",
+            Filename: "../../other.pdf",
+          },
+        }),
+        "media.bytes": "%PDF-data",
+        "media.json": JSON.stringify({
+          success: true,
+          data: { chat: PRIVATE_GROUP, id: "DOC", path: "__OUT__", mime_type: "application/pdf" },
+        }),
+      },
+      { linkedStore: true },
+      ({ fake, storeDir }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          expect(yield* toolError(wa.attachment({ chat: PRIVATE_GROUP, id: "OTHER" }))).toBe(
+            "invalid-input",
+          );
+          expect(fake.calls().some((call) => call.includes("media download"))).toBe(false);
+          const file = yield* wa.attachment({ chat: PRIVATE_GROUP, id: "DOC" });
+          expect(file).toMatchObject({ mimeType: "application/pdf", sizeBytes: 9 });
+          expect(NodePath.basename(file.path)).toBe("attachment.pdf");
+          expect(NodePath.dirname(NodePath.dirname(file.path))).toBe(
+            NodePath.join(NodePath.dirname(storeDir), "talk-media"),
+          );
+          expect(NodeFS.readFileSync(file.path, "utf8")).toBe("%PDF-data");
+          expect(NodeFS.statSync(file.path).mode & 0o077).toBe(0);
+          yield* wa.unlink;
+          expect(NodeFS.existsSync(file.path)).toBe(false);
+        }),
+    ),
+  );
+
   it.effect("leaves sync running when the group name lookup is incomplete", () =>
     withService(
       {

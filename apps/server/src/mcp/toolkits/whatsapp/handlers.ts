@@ -112,6 +112,11 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((messages) => ({ messages })),
     ),
   ),
+  whatsapp_attachment: reads((input) =>
+    requireWhatsApp.pipe(
+      Effect.flatMap((wa) => wa.attachment(input).pipe(Effect.mapError(withCode))),
+    ),
+  ),
   whatsapp_search: reads(({ limit, ...input }) =>
     requireWhatsApp.pipe(
       Effect.flatMap((whatsapp) =>

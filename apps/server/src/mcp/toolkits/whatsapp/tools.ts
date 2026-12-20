@@ -127,6 +127,31 @@ const MessagesTool = Tool.make("whatsapp_messages", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
+const Target = {
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  chat: Text.annotate({ description: "Chat JID from the message." }),
+  id: Text.annotate({ description: "Message ID in that chat." }),
+};
+
+const AttachmentTool = Tool.make("whatsapp_attachment", {
+  description: `Open one WhatsApp attachment (up to 50 MB) in private temporary storage on this host. Includes local transcription of the first ten minutes of audio or video. ${OTHER_PEOPLES_CONTENT}`,
+  parameters: Schema.Struct(Target),
+  success: Schema.Struct({
+    path: Schema.String,
+    name: Schema.String,
+    mimeType: Schema.String,
+    sizeBytes: Schema.Int,
+    transcript: Schema.optional(Schema.String),
+  }),
+  failure: WhatsAppToolFailure,
+  dependencies: readDependencies,
+})
+  .annotate(Tool.Title, "Open WhatsApp attachment")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
 const SearchTool = Tool.make("whatsapp_search", {
   description: `Search WhatsApp messages by text. For “Poll: …” use whatsapp_poll. Use whatsapp_attachment for media. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
@@ -207,6 +232,7 @@ export const WhatsAppToolkit = Toolkit.make(
   StatusTool,
   ChatsTool,
   MessagesTool,
+  AttachmentTool,
   SearchTool,
   ContactsTool,
   SendTool,

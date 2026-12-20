@@ -4,6 +4,7 @@
  * and the connection run as fibers of this layer. See docs/internals/scient-whatsapp.md.
  */
 import {
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type WhatsAppLinkState,
   type WhatsAppStatus,
   WhatsAppError,
@@ -67,6 +68,8 @@ import {
   WacliProcessError,
   type WacliOutput,
 } from "./wacliProcess.ts";
+import { attachmentFileExtension } from "../../attachmentStore.ts";
+import { classifyTalkMedia, makeWhatsAppTranscriber } from "./talkAttachments.ts";
 import { exportDigest, INLINE_AUDIO } from "./talkDelivery.ts";
 import { makeTalkTransport, type TalkSendGuard, type WacliReply } from "./talkTransport.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
@@ -147,6 +150,7 @@ const notConnected = new WhatsAppToolError({
 
 const make = Effect.gen(function* () {
   const usage = yield* makeWhatsAppUsage;
+  const transcribe = yield* makeWhatsAppTranscriber;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const install = yield* WacliInstall;
@@ -1187,7 +1191,7 @@ const make = Effect.gen(function* () {
         if (Number(info.size) > input.maxBytes) {
           return yield* new WhatsAppToolError({
             code: "invalid-input",
-            message: "The file is larger than 32 MB.",
+            message: `The file is larger than ${input.maxBytes / 1024 / 1024} MB.`,
           });
         }
         const bytes = yield* fileSystem.readFile(target);
@@ -1212,6 +1216,57 @@ const make = Effect.gen(function* () {
         ),
     ),
   );
+
+  // A tool result needs a path the next call can open. Only the generated name reaches
+  // disk. The same private folder is cleared at startup and when the link goes away.
+  const attachment = Effect.fn("WhatsApp.attachment")(function* ({
+    chat,
+    id,
+  }: {
+    chat: string;
+    id: string;
+  }) {
+    const message = yield* exactMessage(chat, id);
+    if (message.deleted || !message.mediaType)
+      return yield* invalidAction("This message has no available attachment.");
+    const { bytes, mimeType } = yield* talkDownload({
+      chat,
+      id,
+      maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    });
+    if (!bytes.byteLength) return yield* mediaFailed;
+    const draft = classifyTalkMedia({
+      bytes,
+      media: message.mediaType,
+      mimeType: mimeType ?? "",
+      filename: message.filename ?? "",
+    });
+    const dir = yield* fileSystem
+      .makeTempDirectory({ directory: talkMediaDir, prefix: "agent-" })
+      .pipe(Effect.mapError(() => mediaFailed));
+    const target = path.join(dir, "attachment" + attachmentFileExtension(draft.name));
+    return yield* Effect.gen(function* () {
+      yield* fileSystem
+        .writeFile(target, bytes, { flag: "wx", mode: 0o600 })
+        .pipe(Effect.mapError(() => mediaFailed));
+      const transcript =
+        draft.kind === "voice" || draft.kind === "video"
+          ? yield* transcribe([], target, draft.kind === "video")
+          : undefined;
+      if ((yield* exactMessage(chat, id)).deleted) return yield* mediaGone;
+      return {
+        path: target,
+        name: draft.name,
+        mimeType: draft.mimeType,
+        sizeBytes: bytes.byteLength,
+        ...(transcript === undefined ? {} : { transcript }),
+      };
+    }).pipe(
+      Effect.onError(() =>
+        fileSystem.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore),
+      ),
+    );
+  }, asAgentCall);
 
   const talkTransport = yield* makeTalkTransport({
     read: (args, name) => readReply(args, name).pipe(Effect.provideContext(context)),
@@ -1378,6 +1433,7 @@ const make = Effect.gen(function* () {
         readMessages,
       );
     }),
+    attachment,
     searchMessages: Effect.fn("WhatsAppService.searchMessages")(function* ({ query, chat, limit }) {
       return yield* read(
         ["messages", "search", `--limit=${limit}`, ...optional("chat", chat), "--", query],
