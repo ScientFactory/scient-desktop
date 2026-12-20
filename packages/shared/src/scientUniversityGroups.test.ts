@@ -1,6 +1,15 @@
-import type { AccountSummary } from "@t3tools/contracts";
+import {
+  defaultBrowserProfileRecord,
+  type AccountSummary,
+  type BrowserProfileRecord,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { glanceKey, signOutHosts, universityGroups } from "./scientUniversityGroups.ts";
+import {
+  browsingUniversities,
+  glanceKey,
+  signOutHosts,
+  universityGroups,
+} from "./scientUniversityGroups.ts";
 
 const HUJI = {
   name: "Hebrew University",
@@ -98,4 +107,53 @@ it("lets copies of one membership, route and profile share one quiet check", () 
   });
   expect(glanceKey(first)).toBe(glanceKey(second));
   expect(glanceKey(first)).not.toBe(glanceKey(elsewhere));
+});
+
+describe("university browsing profiles", () => {
+  const connected = (details: Record<string, unknown> = {}, id = "acc_directory") =>
+    ({
+      ...row(id, { institution: HUJI, username: "reader@huji.ac.il", ...details }),
+      signIn: { state: "signed-in", at: "2026-12-18T00:00:00.000Z" },
+    }) as AccountSummary;
+  const profile = (profileId: string, email: string): BrowserProfileRecord => ({
+    ...defaultBrowserProfileRecord(profileId),
+    source: {
+      browser: "chrome",
+      profileName: "HUJI",
+      email,
+      importedAt: "2026-12-17T00:00:00.000Z",
+    },
+  });
+  it("uses one exact connected address and never guesses from a profile name or domain", () => {
+    const member = connected({ universityProfiles: "matching" });
+    const work = profile("work", "READER@huji.ac.il");
+    const other = profile("lab", "someone@huji.ac.il");
+    expect(browsingUniversities([member], [work, other], "work")).toEqual([member]);
+    expect(browsingUniversities([member], [work, other], "lab")).toEqual([]);
+    expect(
+      browsingUniversities([member], [work, profile("two", "reader@huji.ac.il")], "work"),
+    ).toEqual([]);
+    expect(browsingUniversities([member], [], "default")).toEqual([member]);
+    expect(browsingUniversities([connected()], [work], "work")).toEqual([]);
+  });
+  it("respects local membership, ambiguous accounts, sign-out and session limits", () => {
+    const member = connected({ universityProfiles: "all" });
+    const second = connected(
+      { username: "else@huji.ac.il", universityProfiles: "all" },
+      "acc_other",
+    );
+    const local = connected({ username: "else@huji.ac.il", profileId: "work" }, "acc_local");
+    expect(browsingUniversities([member], [], "future")).toEqual([member]);
+    expect(browsingUniversities([member], [], "incognito")).toEqual([]);
+    expect(browsingUniversities([member, second], [], "work")).toEqual([]);
+    expect(browsingUniversities([member, local], [], "work")).toEqual([local]);
+    expect(browsingUniversities([member, { ...local, signIn: undefined }], [], "work")).toEqual([]);
+    expect(
+      browsingUniversities(
+        [connected({ oneSession: true, universityProfiles: "all" })],
+        [],
+        "work",
+      ),
+    ).toEqual([]);
+  });
 });

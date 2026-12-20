@@ -4,6 +4,7 @@ import {
   AccountsError,
   EnvironmentId,
   defaultAccountControls,
+  defaultBrowserProfileRecord,
   type AccountSummary,
   type AccountsSnapshot,
   type UniversitySignOut,
@@ -110,6 +111,43 @@ it.effect("signs each profile out of what its own rows name, the person's choice
       "work:huji.ac.il",
     ]);
   }),
+);
+
+it.effect(
+  "clears enabled university sessions without clearing another membership or private browsing",
+  () =>
+    Effect.gen(function* () {
+      const huji = row("acc_huji_main01", {
+        universityProfiles: "all",
+        username: "reader@huji.ac.il",
+        institution: {
+          name: "Hebrew University",
+          entityId: "https://idp.huji.ac.il/openathens",
+          domain: "huji.ac.il",
+        },
+      });
+      const tau = row("acc_tau_main001", {
+        profileId: "lab",
+        sites: ["tau.ac.il"],
+        proxyUrl: "https://go.openathens.net/redirector/tau.ac.il?url={url}",
+      });
+      const other = row("acc_huji_other1", {
+        profileId: "other",
+        username: "staff@huji.ac.il",
+        proxyUrl: "https://ezproxy.huji.ac.il/login?url={url}",
+      });
+      const profiles = ["lab", "work", "incognito", "other"].map((id) =>
+        defaultBrowserProfileRecord(id),
+      );
+      const result = yield* world([huji, tau, other], { profiles }).run(huji.accountId);
+      expect(result.sites).toEqual([
+        { profileId: "default", site: "huji.ac.il" },
+        { profileId: "default", site: "openathens.net" },
+        { profileId: "lab", site: "huji.ac.il" },
+        { profileId: "work", site: "huji.ac.il" },
+        { profileId: "work", site: "openathens.net" },
+      ]);
+    }),
 );
 
 it.effect("keeps another university's OpenAthens session in the same profile", () =>

@@ -1,8 +1,10 @@
 import {
   AccountsError,
+  DEFAULT_BROWSER_PROFILE_ID,
   WS_METHODS,
   WsAccountsRpcGroup,
   type AccountId,
+  type AccountFilledTab,
   type AccountLinkKeyInput,
   type AccountSaveInput,
   type ProfileSharedWith,
@@ -42,7 +44,7 @@ import {
   requestPapersAsUser,
 } from "../papers/getPaper.ts";
 import { AccountAgentService } from "./agent/AccountAgentService.ts";
-import { openThroughUniversity } from "./universityBrowsing.ts";
+import { openThroughUniversity, takeUniversityRoute } from "./universityBrowsing.ts";
 import { signOutUniversity } from "./universitySignOut.ts";
 import { searchUniversities } from "../papers/universityDirectory.ts";
 import { FetchHttpClient } from "effect/http";
@@ -175,10 +177,7 @@ export const makeAccountsRpcHandlers = ({
   /** The connecting client's surface, credited with the actions it starts. */
   readonly surface?: string | undefined;
   /** Reads a tab's page through the browser host; absent where the server has no browser. */
-  readonly tabShows?: (
-    tab: { readonly threadId: ThreadId; readonly tabId: PreviewTabId },
-    origin: string,
-  ) => Effect.Effect<TabShows>;
+  readonly tabShows?: (tab: AccountFilledTab, origin: string) => Effect.Effect<TabShows>;
   readonly accounts: AccountsServiceShape;
   /** The page-sealing key this backend shares with the desktop that runs it; none otherwise. */
   readonly pageSealKey?: Buffer | undefined;
@@ -469,7 +468,8 @@ export const makeAccountsRpcHandlers = ({
           .pipe(
             Effect.tap(() =>
               Effect.gen(function* () {
-                if (input.outcome !== "signed-in") return;
+                // For a bound fill the service checks the actual session before notifying papers.
+                if (input.outcome !== "signed-in" || input.attempt !== undefined) return;
                 const { browserSignIns } = yield* accounts.signInAttempts;
                 if (browserSignIns) yield* Queue.offer(browserSignIns, input.accountId);
               }),
@@ -792,7 +792,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsReveal]: (input) =>
       observe(
         WS_METHODS.accountsReveal,
-        accounts.reveal(input.accountId, input.field, input.version),
+        accounts.reveal(input.accountId, input.field, input.version, input.verificationViewId),
       ),
     [WS_METHODS.accountsUsePassword]: (input) =>
       observe(
@@ -828,16 +828,27 @@ export const makeAccountsRpcHandlers = ({
                 ? tabShows(input.tab, input.origin)
                 : Effect.succeed<TabShows>("unknown")
               ).pipe(
-                Effect.flatMap((shows) => fillDecision(caller, shows)),
-                Effect.flatMap(({ recordAs }) =>
-                  accounts.fillValues(
-                    input.accountId,
-                    input.origin,
-                    input.tab,
-                    recordAs,
-                    input.autoSubmit === true,
-                    input.hujiTab === true,
-                  ),
+                Effect.flatMap(
+                  Effect.fnUntraced(function* (shows) {
+                    const { recordAs } = yield* fillDecision(caller, shows);
+                    const routed =
+                      !input.autoSubmit ||
+                      !input.tab?.universityProfileId ||
+                      (shows === "origin" &&
+                        takeUniversityRoute(
+                          input.tab,
+                          input.accountId,
+                          yield* Clock.currentTimeMillis,
+                        ));
+                    return yield* accounts.fillValues(
+                      input.accountId,
+                      input.origin,
+                      input.tab,
+                      recordAs,
+                      input.autoSubmit === true && routed,
+                      input.hujiTab === true,
+                    );
+                  }),
                 ),
               ),
             ),
@@ -886,10 +897,7 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
           Effect.provideService(Path.Path, path),
         );
   return {
-    tabShows: (
-      tab: { readonly threadId: ThreadId; readonly tabId: PreviewTabId },
-      origin: string,
-    ) =>
+    tabShows: (tab: AccountFilledTab, origin: string) =>
       Option.isNone(broker)
         ? Effect.succeed<TabShows>("unknown")
         : environment.getEnvironmentId.pipe(
@@ -906,6 +914,14 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
             Effect.map((status): TabShows => {
               if (status.tabId !== tab.tabId || !status.url || !URL.canParse(status.url))
                 return "unknown";
+              if (tab.universityProfileId) {
+                const current = status.tabs?.find((item) => item.tabId === tab.tabId);
+                if (
+                  !current ||
+                  (current.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== tab.universityProfileId
+                )
+                  return "elsewhere";
+              }
               return new URL(status.url).origin === new URL(origin).origin ? "origin" : "elsewhere";
             }),
             Effect.orElseSucceed((): TabShows => "unknown"),
@@ -951,7 +967,7 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
         run((environmentId) =>
           accounts.snapshot.pipe(
             Effect.flatMap((snapshot) =>
-              openThroughUniversity(input, environmentId, snapshot.accounts),
+              openThroughUniversity(input, environmentId, snapshot.accounts, snapshot.profiles),
             ),
             Effect.orElseSucceed(() => ({ routed: false })),
           ),

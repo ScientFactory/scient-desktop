@@ -2418,7 +2418,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A setup that specifies 60 seconds keeps it. Never retry a refusal with a different interval.
   For imports without an interval, including bare keys and migration exports, match a phone sample locally to a single interval, allowing a code from the preceding interval.
   The settings reveal command can return one current code with its remaining lifetime
-  for a Scient-held authenticator. This action records activity and excludes the PIN and key.
+  for a Scient-held authenticator. The open Verification codes dialog refreshes each row at expiry.
+  Each login records one Activity entry per view, including a fresh entry on reopening or after a
+  long pause. The view ID only groups entries. Each read checks access and excludes the PIN and key.
   The window stays open for recovery during the trial. A missing PIN requires manual confirmation. Only the owning
   window can signal completion for that trial. Success closes the guide. Failure leaves the
   original page open until the person closes it, subject to HUJI's own expiration.
@@ -2558,8 +2560,13 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   tried in `routeUniversities` order, among those the request may use: the group that last
   delivered at this publisher, else the most recently signed in, then at most one other; each
   group's signed-in rows first, and one address once per profile. Article browsing walks the same
-  route steps among rows signed in in the tab's profile, the publisher's last working row and route
-  first. An article returning to the same tab confirms routing. A proxy rewrite still needs
+  route steps among connections enabled in the tab's profile, the publisher's last working row and route
+  first. Protocol 13 adds `universityProfiles` for journal browsing. A local university row takes
+  precedence, including a deliberate sign-out. A shared route uses the destination tab's own
+  browser session. It neither copies cookies nor moves the Library, agent or renewal profile.
+  A verified password may be submitted once on the university's known sign-in origin in the
+  routed tab within two minutes, subject to the usual holds. A success there cannot establish
+  a session in the connection's original profile. HUJI's ID tabs still wait for Enter. An article returning to the same tab confirms routing. A proxy rewrite still needs
   the proxy for later raw links. Only a download verifies access to a PDF. Routes reaching one login page in one profile
   (`routeLogin`: OpenAthens for a domain, a proxy's origin with its port and path, a sign-in
   service) are one try. Only a second university route that actually asks for a sign-in calls

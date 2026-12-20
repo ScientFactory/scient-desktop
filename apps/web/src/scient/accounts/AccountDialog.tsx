@@ -11,6 +11,7 @@ import {
   ACCOUNTS_PROTOCOL_8,
   ACCOUNTS_PROTOCOL_9,
   ACCOUNTS_PROTOCOL_10,
+  ACCOUNTS_PROTOCOL_13,
   defaultAccountControls,
   type AccountAccess,
   ACCOUNTS_PROTOCOL_1,
@@ -80,7 +81,7 @@ import { ExtensionIcon } from "../extensions/ExtensionRow";
 import { passwordFindingLabel } from "@t3tools/shared/scientSignInPage";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { AccountLogo } from "./AccountLogo";
-import { UniversityPicker } from "./University";
+import { UniversityPicker, UniversityProfiles } from "./University";
 import { accountsState } from "./accountsState";
 import {
   CLI_LOGIN_COMMANDS,
@@ -483,29 +484,33 @@ function DetailsFields({
 }
 
 function MoreOptionsFields({
+  snapshot,
   details,
   onChange,
 }: {
   details: AccountDetails;
   onChange: (details: AccountDetails) => void;
+  snapshot: AccountsSnapshot;
 }) {
   const profiles = resolveBrowserProfiles(
     useClientSettings((settings) => settings.browserProfiles),
   );
   const gt = useGT();
+  const university =
+    (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_13 && universityDetails(details);
   return (
     <>
       {details.kind === "website" ? (
         // The profile it signs in is shown: two logins of one site differ by it.
-        <AccountField label={gt`Browser profile`}>
+        <AccountField label={university ? gt`Sign-in profile` : gt`Browser profile`}>
           <NativeSelect
-            value={details.profileId ?? ""}
+            value={details.profileId ?? (university ? DEFAULT_BROWSER_PROFILE_ID : "")}
             onChange={(event) => {
               const { profileId: _, ...rest } = details;
               onChange(event.target.value ? { ...details, profileId: event.target.value } : rest);
             }}
           >
-            <option value="">{gt`New tabs profile`}</option>
+            {!university && <option value="">{gt`New tabs profile`}</option>}
             {profiles
               .filter((profile) => profile.kind !== "incognito")
               .map((profile) => (
@@ -516,6 +521,14 @@ function MoreOptionsFields({
           </NativeSelect>
         </AccountField>
       ) : null}
+      {university && !university.oneSession && (
+        <UniversityProfiles
+          home={university.profileId ?? DEFAULT_BROWSER_PROFILE_ID}
+          records={snapshot.profiles}
+          value={university.universityProfiles ?? []}
+          onChange={(universityProfiles) => onChange({ ...university, universityProfiles })}
+        />
+      )}
       {details.kind === "website" ? (
         <details className="grid gap-3">
           <summary className="cursor-pointer text-sm text-muted-foreground">
@@ -1726,7 +1739,7 @@ export function AccountDialog({
                     </p>
                   </>
                 ) : details.kind === "api-key" && details.speechOnly ? null : (
-                  <MoreOptionsFields details={details} onChange={setDetails} />
+                  <MoreOptionsFields snapshot={snapshot} details={details} onChange={setDetails} />
                 )}
                 {secretFields(details).length > 0 &&
                 !(details.kind === "api-key" && details.speechOnly) ? (

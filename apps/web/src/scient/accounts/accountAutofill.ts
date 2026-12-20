@@ -1,5 +1,7 @@
 import {
   ACCOUNTS_PROTOCOL_12,
+  ACCOUNTS_PROTOCOL_13,
+  DEFAULT_BROWSER_PROFILE_ID,
   ACCOUNTS_PROTOCOL_4,
   ACCOUNTS_PROTOCOL_6,
   INCOGNITO_BROWSER_PROFILE_ID,
@@ -8,6 +10,7 @@ import {
   type DesktopLoginForm,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { automaticSignInOnHold, hujiTabLogin } from "@t3tools/shared/scientAccountSignIn";
 import { hujiEmail, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
@@ -461,19 +464,33 @@ export function watchAccountAutofill(
     const pageUrl = form.pageUrl ?? form.url;
     // Only a sign-in page: a form asking for the password on "close account" looks just the same.
     // The server grants a submit by itself (`submit`) only with no failure on the site in the hour.
+    const university = universityDetails(account.details);
+    const away =
+      university &&
+      // Older entries without a profile follow the tab until the person chooses a scope.
+      (university.profileId !== undefined || university.universityProfiles !== undefined) &&
+      (university.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== form.profileId &&
+      (accounts.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_13;
     const mayTry =
       followUp === undefined &&
       !agentTab &&
       form.hasPassword &&
       matches.length === 1 &&
       account.details.kind === "website" &&
-      (account.details.profileId ?? form.profileId) === form.profileId &&
+      (away
+        ? university.universityProfiles !== undefined
+        : (account.details.profileId ?? form.profileId) === form.profileId) &&
       !automaticSignInOnHold(account, Date.now(), true) &&
       isLoginPlace(new URL(pageUrl));
     const values = await runQuietly(registry, accountsState.fillValues, environmentId, {
       accountId: account.accountId,
       origin: form.url,
-      tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
+      tab: {
+        threadId: ThreadId.make(tab.threadId),
+        tabId: tab.tabId,
+        url: form.url,
+        ...(away ? { universityProfileId: form.profileId } : {}),
+      },
       ...(mayTry ? { autoSubmit: true as const } : {}),
     });
     if (values._tag !== "Success" || !(await stillShows(form.tabId, form.documentId, form.url)))

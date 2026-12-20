@@ -72,6 +72,7 @@ import {
   Layer,
   Option,
   PubSub,
+  Queue,
   Redacted,
   Schema,
   Scope,
@@ -194,6 +195,7 @@ import {
   withRemovedLogins,
 } from "./removedAccounts.ts";
 import { parseTotp, hujiAuthenticator } from "./signIn/totp.ts";
+import { browsingUniversities } from "@t3tools/shared/scientUniversityGroups";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import {
   attemptKeys,
@@ -668,6 +670,7 @@ const decodeMatch = Schema.decodeEffect(AccountMatchSignInInput);
 const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 /** Activity lines Scient writes itself, which carry no value or address. */
 const FIXED_DETAILS = new Set([
+  "Verification code shown",
   "Password shown",
   "Previous password shown",
   "Earlier password shown",
@@ -843,6 +846,8 @@ export const layer = Layer.effect(
         };
       });
     let recentActivity: ReadonlyArray<AccountActivityEntry> = [];
+    // A row in the open dialog rotates continuously. Keep only its Activity grouping, never its code.
+    const verificationViews = new Map<string, number>();
     let takeAccess:
       | ((links: ReadonlyArray<AccountKeyLink>) => Effect.Effect<void, AccountsError>)
       | undefined;
@@ -2642,6 +2647,8 @@ export const layer = Layer.effect(
         (oldWebsite?.hujiOtp &&
           !(details.kind === "website" && details.hujiOtp) &&
           !input.removeHujiOtp) ||
+        (oldWebsite?.universityProfiles !== undefined &&
+          (details.kind !== "website" || details.universityProfiles === undefined)) ||
         (oldWebsite?.passwordPeers?.length && !peers)
       )
         return yield* fail(
@@ -5136,9 +5143,22 @@ export const layer = Layer.effect(
      */
     const tabAttempts = new Map<
       string,
-      { accountId: AccountId; ref: string; identity: string; origin: string; until: number }
+      {
+        accountId: AccountId;
+        ref: string;
+        identity: string;
+        origin: string;
+        until: number;
+        away: boolean;
+      }
     >();
-    const openAttempt = (account: StoredAccount, ref: string, origin: string, at: number) => {
+    const openAttempt = (
+      account: StoredAccount,
+      ref: string,
+      origin: string,
+      at: number,
+      away: boolean,
+    ) => {
       for (const [id, entry] of tabAttempts)
         if (entry.until <= at || tabAttempts.size >= ATTEMPTS_KEPT) tabAttempts.delete(id);
       const attemptId = NodeCrypto.randomUUID();
@@ -5148,6 +5168,7 @@ export const layer = Layer.effect(
         identity: identityOf(account.summary),
         origin,
         until: at + ATTEMPT_FOR_MS,
+        away,
       });
       return attemptId;
     };
@@ -9092,7 +9113,7 @@ export const layer = Layer.effect(
       filledTab: Effect.fn("AccountsService.filledTab")((threadId, tabId) =>
         Effect.sync(() => filledTabs.get(`${threadId}\u0000${tabId}`)),
       ),
-      reveal: Effect.fn("AccountsService.reveal")(function* (accountId, field, version) {
+      reveal: Effect.fn("AccountsService.reveal")(function* (accountId, field, version, viewId) {
         // Only a settings request from the HUJI form can display this ID.
         // Keep it out of the account list and re-check the exact revision.
         if (field === "huji-enrollment") {
@@ -9171,12 +9192,21 @@ export const layer = Layer.effect(
                 },
                 catch: () => fail("unavailable", "Check the authenticator setup."),
               });
-              yield* appendActivity({
-                target: { type: "account", accountId },
-                action: "credentials",
-                decision: "allowed",
-                detail: "Verification code shown",
-              });
+              const view = viewId && `${accountId}:${current.summary.updatedAt}:${viewId}`;
+              if (!view || (verificationViews.get(view) ?? 0) <= timestamp)
+                yield* appendActivity({
+                  target: { type: "account", accountId },
+                  action: "credentials",
+                  decision: "allowed",
+                  detail: "Verification code shown",
+                });
+              if (view) {
+                for (const [key, until] of verificationViews)
+                  if (until <= timestamp || verificationViews.size >= 500)
+                    verificationViews.delete(key);
+                // A long pause or a reopened dialog starts a new entry.
+                verificationViews.set(view, timestamp + code.remainingMs + 60_000);
+              }
               return code;
             }),
           );
@@ -9547,14 +9577,35 @@ export const layer = Layer.effect(
               }
               // The sign-in's result names this fill by a one-time `attempt`; a submit by itself
               // is granted only within the site's budget, counted in the same write.
+              const destination = tab?.universityProfileId;
               const attempt =
                 values.password && ref
-                  ? openAttempt(account, ref, origin, yield* Clock.currentTimeMillis)
+                  ? openAttempt(
+                      account,
+                      ref,
+                      origin,
+                      yield* Clock.currentTimeMillis,
+                      destination !== undefined,
+                    )
                   : undefined;
               const submit =
                 autoSubmit === true &&
                 attempt !== undefined &&
                 ref !== undefined &&
+                (destination === undefined ||
+                  // Only a known university sign-in origin, never a new subdomain or shared IdP.
+                  (details.institution !== undefined &&
+                    details.sites.includes(new URL(origin).origin) &&
+                    siteMatches([details.institution.domain], origin) &&
+                    !signedOutOfSite(
+                      { details: { ...details, profileId: destination } },
+                      state.signedOut ?? [],
+                    ) &&
+                    browsingUniversities(
+                      state.accounts.map((row) => row.summary),
+                      state.profiles,
+                      destination,
+                    ).some((row) => row.accountId === accountId))) &&
                 (yield* grantSubmit(account, ref, new URL(origin).origin, attempt));
               // As Scient's own HUJI sign-in reads it: the saved ID, else a username that is one.
               const hujiId = !hujiPage
@@ -10279,7 +10330,9 @@ export const layer = Layer.effect(
                   (logged.signInOutcome === "needs-user" || logged.signInOutcome === "failed") &&
                   seen?.state === "signed-in" &&
                   Date.parse(seen.at) >= since;
+                // A different profile can prove a password but never this profile's session.
                 const entry =
+                  (bound?.away && logged.signInOutcome === "signed-in") ||
                   versionMoved ||
                   signedInSince ||
                   stale ||
@@ -10438,7 +10491,7 @@ export const layer = Layer.effect(
                   // The person's own sign-in is newer than any sign-out of this row still clearing.
                   const ops = replaced.universitySignOuts ?? [];
                   const kept =
-                    byPerson && !stale
+                    byPerson && !stale && !bound?.away
                       ? ops.filter((op) => !op.accountIds.includes(account.summary.accountId))
                       : ops;
                   // A copy's own session isn't signed in by another's: only its password is proven.
@@ -10502,6 +10555,14 @@ export const layer = Layer.effect(
                     },
                     true,
                   );
+                  // A different profile's sign-in cannot resume papers in the original profile.
+                  if (
+                    byPerson &&
+                    attempt !== undefined &&
+                    entry.signInOutcome === "signed-in" &&
+                    signInAttempts.browserSignIns
+                  )
+                    yield* Queue.offer(signInAttempts.browserSignIns, accountId);
                 } else if (Object.keys(ledger).length) yield* commit({ ...state, ...ledger }, true);
               }
             }),

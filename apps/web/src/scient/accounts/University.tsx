@@ -1,6 +1,9 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
+  ACCOUNTS_PROTOCOL_13,
   DEFAULT_BROWSER_PROFILE_ID,
+  type AccountDetails,
+  type BrowserProfileRecord,
   type AccountId,
   type AccountSummary,
   type EnvironmentId,
@@ -20,12 +23,16 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, GraduationCapIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
+import { useClientSettings } from "~/hooks/useSettings";
+import { Checkbox } from "~/components/ui/checkbox";
+import { NativeSelect } from "~/components/ui/select";
 import { Input } from "~/components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { activeProfiles } from "./activeProfiles";
 import { libraryLinkTemplate } from "./accountsView";
 import { accountsState } from "./accountsState";
 import { SiteFavicon } from "./AccountLogo";
@@ -75,6 +82,73 @@ export function UniversityIcon({ site, className }: { site: string; className?: 
   );
 }
 
+type UniversityScope = NonNullable<
+  Extract<AccountDetails, { kind: "website" }>["universityProfiles"]
+>;
+
+export function UniversityProfiles({
+  home,
+  records,
+  value,
+  onChange,
+  disabled,
+}: {
+  home: string;
+  records: ReadonlyArray<BrowserProfileRecord>;
+  value: UniversityScope;
+  onChange: (value: UniversityScope) => void;
+  disabled?: boolean;
+}) {
+  const gt = useGT();
+  const profiles = activeProfiles(
+    useClientSettings((s) => s.browserProfiles),
+    records,
+  ).filter((p) => p.kind === "persistent");
+  const name = profiles.find((p) => p.id === home)?.name ?? gt`Sign-in profile`;
+  return (
+    <div className="grid min-w-0 gap-1.5 text-sm">
+      <label className="grid min-w-0 gap-1">
+        <T>University access</T>
+        <NativeSelect
+          disabled={disabled}
+          value={typeof value === "string" ? value : "selected"}
+          onChange={(event) => {
+            const next = event.target.value;
+            onChange(next === "all" || next === "matching" ? next : []);
+          }}
+        >
+          <option value="matching">{gt`${{ name }} and matching profile`}</option>
+          <option value="selected">{gt`Selected profiles`}</option>
+          <option value="all">{gt`All browser profiles`}</option>
+        </NativeSelect>
+      </label>
+      {typeof value !== "string" && (
+        <div className="grid max-h-36 gap-1.5 overflow-y-auto">
+          {profiles.map(({ id, name: label }) => (
+            <label className="flex min-w-0 items-center gap-2" key={id}>
+              <Checkbox
+                checked={id === home || value.includes(id)}
+                disabled={disabled || id === home}
+                onCheckedChange={(checked) =>
+                  onChange(checked ? [...value, id] : value.filter((p) => p !== id))
+                }
+              />
+              <span className="truncate">{label}</span>
+            </label>
+          ))}
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {value === "matching"
+          ? gt`For journal articles, include the profile with the same university email.`
+          : value === "all"
+            ? gt`Use for journal articles in current and future profiles, except private browsing.`
+            : gt`Use for journal articles in these profiles. Each signs in separately.`}
+      </p>
+    </div>
+  );
+}
+
 /**
  * Finds the user's university and goes straight to its sign-in. A university that isn't listed, or
  * only gives its people a library link, connects by that link.
@@ -97,6 +171,9 @@ export function UniversityPicker({
   const startSignIn = useSignIn(environmentId);
   // A university sign-in lives in Main, so every conversation and profile choice reaches it.
   const profileId = DEFAULT_BROWSER_PROFILE_ID;
+  const [scope, setScope] = useState<UniversityScope>("matching");
+  const supportsProfiles = (data?.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_13;
+  const browsing = supportsProfiles ? { universityProfiles: scope } : {};
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<ReadonlyArray<Institution>>([]);
   const [lookup, setLookup] = useState<"idle" | "searching" | "empty" | "unavailable">("idle");
@@ -142,6 +219,7 @@ export function UniversityPicker({
             kind: "website",
             sites: [university.domain],
             profileId,
+            ...browsing,
             institution: university,
           },
           secrets: {},
@@ -176,6 +254,7 @@ export function UniversityPicker({
         kind: "website",
         sites: [kind?.kind === "openathens" ? kind.domain : hostname],
         profileId,
+        ...browsing,
         proxyUrl,
         ...(institution && kind?.kind === "openathens" ? { institution } : {}),
       },
@@ -269,6 +348,15 @@ export function UniversityPicker({
         >
           <T>My university isn't listed</T>
         </Button>
+      )}
+      {supportsProfiles && canWrite && (
+        <UniversityProfiles
+          home={profileId}
+          records={data?.profiles ?? []}
+          value={scope}
+          onChange={setScope}
+          disabled={adding}
+        />
       )}
     </div>
   );
