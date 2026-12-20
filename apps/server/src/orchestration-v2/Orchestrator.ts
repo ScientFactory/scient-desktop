@@ -7949,7 +7949,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   commandType: command.type,
                   cause,
                 }),
-              runForSourcePoint: (projection) => runForSourcePoint(projection, command.sourcePoint),
+              namedSourceRun,
               runtimeCwd: (projection, run) =>
                 runtimePolicy
                   .resolve({
@@ -7972,10 +7972,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
     // Admission can hydrate an imported transcript. Plan from that exact snapshot.
     const sourceProjection = frozen?.admission.projection ?? initialProjection;
-    const sourceRun =
-      frozen === undefined
-        ? runForSourcePoint(sourceProjection, command.sourcePoint)
-        : frozen.sourceRun;
+    const sourceRun = frozen === undefined ? namedSourceRun : frozen.sourceRun;
 
     // A side chat may open during the parent's first turn; it starts from a digest instead.
     if (
