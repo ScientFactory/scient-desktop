@@ -1,6 +1,13 @@
 // oxlint-disable effecttsgo/global-date -- CDP input uses Unix seconds. DOM events use the document's monotonic time origin.
+import { DESKTOP_AGENT_ACTS_PARAM, DESKTOP_INPUT_DEADLINE_PARAM } from "@t3tools/contracts";
 import type { CDPSession, Frame, Page } from "playwright-core";
 import type { HumanControl } from "./HumanControl.ts";
+
+/**
+ * Sent on a person's streamed view's own CDP session through the desktop relay, which answers it
+ * itself: that session's input is the person's and never waits for them.
+ */
+export const PERSON_SESSION_METHOD = "Scient.personSession";
 
 const WORLD = "scient-browser-activity";
 const BINDING = "__scientBrowserActivity";
@@ -102,6 +109,12 @@ const PRELOAD = `(() => {
 
 type Dispatch = { kind: "keydown" | "pointerdown"; stamp: number; id?: number };
 
+/** Key/button releases finish an already dispatched press. Never strand the modifiers. */
+const writes = (method: string, type: unknown) =>
+  (method.startsWith("Input.") && type !== "keyUp" && type !== "mouseReleased") ||
+  method === "DOM.setFileInputFiles" ||
+  method === "Page.navigate";
+
 /** How long a dispatched press can wait for its event, so a busy computer isn't a person. */
 const ECHO_MS = 3_000;
 
@@ -113,6 +126,13 @@ export class BrowserActivity {
   private readonly sent: Dispatch[] = [];
   private assertWritable: () => void = () => this.human?.assertWritable();
   private acceptsInput: () => boolean = () => true;
+  private action: () => unknown = () => undefined;
+  /** When, in epoch milliseconds, the running agent action gives up. */
+  private deadline: () => number | undefined = () => undefined;
+  /** Whether an agent action that can change the page runs now, rather than a read. */
+  private acts: () => boolean = () => false;
+  /** CDP sessions of a person's streamed views. */
+  private readonly personSessions = new Set<string>();
 
   get paused() {
     return this.human?.paused === true;
@@ -122,12 +142,48 @@ export class BrowserActivity {
     if (this.acceptsInput()) this.human?.leave();
   }
 
+  /**
+   * Holds the agent's input while the person uses the tab; it goes on once they pause. Input
+   * from an action that ended meanwhile is never sent late.
+   */
+  async hold(method: string, params: Record<string, unknown>) {
+    const human = this.human;
+    if (!human?.busy || !writes(method, params.type)) return;
+    const action = this.action();
+    await human.waitForPerson();
+    if (this.action() !== action)
+      throw new Error(
+        "The action ended while the person used the tab, so this input was not sent.",
+      );
+  }
+
   /** Electron's Playwright transport forwards raw CDP. A rejected dispatch gets its own
-   * protocol reply so the viewer can keep using this connection. */
-  forward(raw: string): { message: string } | { rejected: string } {
+   * protocol reply so the viewer can keep using this connection. Frames go in order, so one
+   * held for the person holds those after it. The agent's input carries its action's
+   * deadline, so the desktop never sends what it held for the person after that. */
+  async forward(
+    raw: string,
+  ): Promise<{ message: string } | { rejected: string } | { reply: string }> {
+    // A script an acting agent action runs can start a download the agent owns; Playwright's
+    // reads never carry the mark, so they never claim the person's download.
+    if (this.acts() && /"method"\s*:\s*"Runtime\.(?:evaluate|callFunctionOn)"/.test(raw)) {
+      const command = JSON.parse(raw) as {
+        sessionId?: string;
+        params?: Record<string, unknown>;
+      };
+      if (command.sessionId !== undefined && this.personSessions.has(command.sessionId))
+        return { message: raw };
+      return {
+        message: JSON.stringify({
+          ...command,
+          params: { ...command.params, [DESKTOP_AGENT_ACTS_PARAM]: true },
+        }),
+      };
+    }
     if (
-      !this.human ||
-      !/"method"\s*:\s*"(?:Input\.|Page\.navigate"|DOM\.setFileInputFiles")/.test(raw)
+      !/"method"\s*:\s*"(?:Input\.|Page\.navigate"|DOM\.setFileInputFiles"|Scient\.personSession")/.test(
+        raw,
+      )
     )
       return { message: raw };
     const command = JSON.parse(raw) as {
@@ -136,8 +192,23 @@ export class BrowserActivity {
       method: string;
       params?: Record<string, unknown>;
     };
+    if (command.method === PERSON_SESSION_METHOD) {
+      if (command.sessionId !== undefined) this.personSessions.add(command.sessionId);
+      return {
+        reply: JSON.stringify({ id: command.id, sessionId: command.sessionId, result: {} }),
+      };
+    }
+    if (
+      !this.human ||
+      (command.sessionId !== undefined && this.personSessions.has(command.sessionId))
+    )
+      return { message: raw };
     try {
-      const params = this.command(command.method, command.params ?? {}, command.id);
+      await this.hold(command.method, command.params ?? {});
+      const stamped = this.command(command.method, command.params ?? {}, command.id);
+      const deadline = command.method.startsWith("Input.") ? this.deadline() : undefined;
+      const params =
+        deadline === undefined ? stamped : { ...stamped, [DESKTOP_INPUT_DEADLINE_PARAM]: deadline };
       return { message: params === command.params ? raw : JSON.stringify({ ...command, params }) };
     } catch (error) {
       return {
@@ -162,16 +233,10 @@ export class BrowserActivity {
     if (index >= 0) this.sent.splice(index, 1);
   }
 
-  /** Key/button releases finish an already dispatched press. Never strand the modifiers. */
   command(method: string, params: Record<string, unknown>, id?: number) {
     if (!this.human) return params;
     const type = params.type;
-    if (
-      (method.startsWith("Input.") && type !== "keyUp" && type !== "mouseReleased") ||
-      method === "DOM.setFileInputFiles" ||
-      method === "Page.navigate"
-    )
-      this.assertWritable();
+    if (writes(method, type)) this.assertWritable();
     const kind =
       method === "Input.dispatchKeyEvent" && (type === "rawKeyDown" || type === "keyDown")
         ? "keydown"
@@ -209,12 +274,21 @@ export class BrowserActivity {
       assertWritable?: () => void;
       acceptsInput?: () => boolean;
       onInterrupt?: () => void;
+      /** Changes from one agent action to the next, so held input outliving its action is dropped. */
+      action?: () => unknown;
+      /** When, in epoch milliseconds, the running agent action gives up. */
+      deadline?: () => number | undefined;
+      /** Whether an agent action that can change the page runs now. */
+      acts?: () => boolean;
     } = {},
   ) {
     signal.throwIfAborted();
     this.human = human;
     if (options.assertWritable) this.assertWritable = options.assertWritable;
     if (options.acceptsInput) this.acceptsInput = options.acceptsInput;
+    if (options.action) this.action = options.action;
+    if (options.deadline) this.deadline = options.deadline;
+    if (options.acts) this.acts = options.acts;
     const received = ({ name, payload }: { name: string; payload: string }) => {
       if (name !== BINDING || signal.aborted) return;
       let detail: unknown;
@@ -253,12 +327,12 @@ export class BrowserActivity {
           human.focus({ editable, composing });
           return;
         }
-        const interrupted = human.input({
+        const began = human.input({
           editable,
           composing,
           ...(kind === "pointerdown" ? { pressed: true } : {}),
         });
-        if (interrupted) options.onInterrupt?.();
+        if (began) options.onInterrupt?.();
       }
     };
     const sessions = new Map<CDPSession, () => void>();

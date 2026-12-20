@@ -564,6 +564,11 @@ const dependencies = Layer.mergeAll(
     pointer: () => Effect.void,
     viewerSize: () => Effect.void,
     turn: () => Effect.void,
+    // SCIENT-FORK:START — Scient Browser: desktop pop-ups (ServerBrowser.scient.test.ts).
+    popups: Stream.empty,
+    adoptPopup: () => Effect.void,
+    closeWindow: () => Effect.void,
+    // SCIENT-FORK:END
   }),
   PreviewAgentActivity.layer,
   fakeContextsLayer,
@@ -1088,40 +1093,15 @@ it.effect("enforces provider ownership and explicit targets when a session has m
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
-      const foreign = yield* broker
-        .invoke<void>({
-          scope: asSession("agent-b"),
-          tabId,
-          operation: "navigate",
-          input: { url: "http://localhost:5173/foreign" },
-        })
-        .pipe(Effect.flip);
-      expect(foreign).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
-      expect(contexts[0]!.page.goto).not.toHaveBeenCalledWith(
-        "http://localhost:5173/foreign",
-        expect.anything(),
-      );
+      // SCIENT-FORK:START — another agent of the thread acts in this tab too; see
+      // ServerBrowser.scient.test.ts.
       yield* broker.invoke<PreviewAutomationSnapshot>({
         scope: asSession("agent-b"),
         tabId,
         operation: "snapshot",
         input: {},
       });
-      const foreignEvaluate = yield* broker
-        .invoke<void>({
-          scope: asSession("agent-b"),
-          tabId,
-          operation: "evaluate",
-          input: { expression: "read()" },
-        })
-        .pipe(Effect.flip);
-      expect(foreignEvaluate).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
+      // SCIENT-FORK:END
       yield* broker.invoke({
         scope,
         operation: "open",
@@ -1949,13 +1929,15 @@ it.effect(
           (yield* Queue.clear(viewer.output)).findLast((item) => item._tag === "control"),
         ).toMatchObject({ controller: "agent" });
         // SCIENT-FORK:END
-        const blocked = yield* broker
-          .invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } })
-          .pipe(Effect.flip);
-        expect(blocked).toMatchObject({
-          _tag: "PreviewAutomationControlInterruptedError",
-          reason: "humanControl",
+        // SCIENT-FORK:START — A short use the person left asks no look of the agent.
+        const after = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
         });
+        expect(after.control).toMatchObject({ owner: "agent", ownedByCaller: true });
+        // SCIENT-FORK:END
 
         // Pausing again after the keys and buttons are up releases nothing twice.
         yield* viewer.setPaused(false);
@@ -2499,13 +2481,19 @@ it.effect(
         while (control._tag !== "control" || control.controller !== "you") {
           control = yield* Queue.take(viewer.output);
         }
-        const rejected = yield* broker
-          .invoke<void>({ scope, tabId, operation: "evaluate", input: { expression: "racing()" } })
-          .pipe(Effect.flip);
-        expect(rejected).toMatchObject({
-          _tag: "PreviewAutomationControlInterruptedError",
-          reason: "humanControl",
-        });
+        // SCIENT-FORK:START — The agent's next step waits for the person instead of failing.
+        const racing = yield* broker
+          .invoke<unknown>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "racing()" },
+          })
+          .pipe(Effect.forkScoped);
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- a short window that shows the step still waits for the person; nothing marks waiting
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 300)));
+        expect(racing.pollUnsafe()).toBeUndefined();
+        // SCIENT-FORK:END
         finish.resolve({ result: { value: "finished" } });
         expect(yield* Fiber.join(running)).toBe("finished");
         yield* Fiber.join(takeover);
@@ -2524,6 +2512,8 @@ it.effect(
         });
         const observedRef = /\[ref=([^\]]+)\]/.exec(String(observed.accessibilityTree))![1]!;
         yield* viewer.input({ type: "releaseControl" });
+        // SCIENT-FORK: once the person hands the tab back, the waiting step goes on.
+        expect(yield* Fiber.join(racing)).toBe("evaluated");
         for (const staleRef of [ref, observedRef]) {
           const stale = yield* broker
             .invoke<void>({
@@ -2533,12 +2523,9 @@ it.effect(
               input: { locator: `aria-ref=${staleRef}` },
             })
             .pipe(Effect.flip);
-          // SCIENT-FORK: The agent reads the page again before it acts on it.
-          expect(stale).toMatchObject({ reason: "humanControl" });
+          expect(stale._tag).toBe("PreviewAutomationInvalidSelectorError");
         }
         expect(contexts[0]!.page.locator).not.toHaveBeenCalled();
-        // SCIENT-FORK
-        yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
         expect(
           yield* broker.invoke({
             scope,
@@ -4124,19 +4111,30 @@ it.effect("reports why a page failed to load while the tab shows the error page"
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("preview_open rejects a desktop navigation that failed before automation attached", () =>
+// SCIENT-FORK:START — Scient Browser: the server loads an agent's first page in a desktop tab.
+it.effect("preview_open rejects a desktop tab whose first page failed to load", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
-      const channel = yield* DesktopChannel.DesktopBrowserChannel;
       desktopRendersNext = true;
-      desktopPageUrl = "chrome-error://chromewebdata/";
       const failure = {
         ...certificateError,
         url: "https://user:secret@device.local/?token=private#fragment",
       };
-      using _failure = vi.spyOn(channel, "loadFailure").mockReturnValue(failure);
+      initialNavigation = async () => {
+        const page = desktopConnections[0]!.context.page;
+        const request = {
+          url: () => failure.url,
+          method: () => "GET",
+          isNavigationRequest: () => true,
+          frame: () => page,
+          failure: () => ({ errorText: "net::ERR_CERT_AUTHORITY_INVALID" }),
+        };
+        page.emit("request", request);
+        page.emit("requestfailed", request);
+        page.url = () => "chrome-error://chromewebdata/";
+      };
       const error = yield* broker
         .invoke<PreviewAutomationStatus>({
           scope,
@@ -4154,6 +4152,7 @@ it.effect("preview_open rejects a desktop navigation that failed before automati
     }),
   ).pipe(Effect.provide(layer)),
 );
+// SCIENT-FORK:END
 
 it.effect("a popup opens in its opener's appearance and names its opener", () =>
   Effect.scoped(

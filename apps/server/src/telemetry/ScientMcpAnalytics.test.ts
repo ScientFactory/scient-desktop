@@ -87,6 +87,21 @@ describe("Scient MCP analytics input", () => {
     ).toEqual({ outcome: "ok" });
   });
 
+  it("counts a snapshot's lost picture by its fixed class while the call succeeds", () => {
+    const snapshot = (imageUnavailable: object) =>
+      new McpSchema.CallToolResult({
+        structuredContent: { url: "https://example.org/", imageUnavailable },
+        content: [],
+      });
+    expect(
+      scientToolOutcome(snapshot({ reason: "No frames.", failureClass: "screenshot_no_frames" })),
+    ).toEqual({ outcome: "ok", failureClass: "screenshot_no_frames" });
+    // Only a fixed reason is kept, never text.
+    expect(scientToolOutcome(snapshot({ failureClass: "No frames for /private" }))).toEqual({
+      outcome: "ok",
+    });
+  });
+
   it("names every failure a browser tool declares with a code the contract lets through", () => {
     const codes = [
       ...[

@@ -262,9 +262,17 @@ export const noteToolFailureClass = Effect.fn("ScientMcpAnalytics.noteToolFailur
   if (note !== undefined) note.failureClass = closedErrorCode(failureClass);
 });
 
+/** The fixed reasons a browser snapshot gives for a picture it could not take. */
+const IMAGE_FAILURE_CLASSES: ReadonlySet<string> = new Set([
+  "screenshot_no_frames",
+  "screenshot_failed",
+]);
+
 /**
  * T3's tool outcome with a closed error code. Effect's MCP server sends a declared failure that
- * has a message as that text alone, so its tag comes from the call's failure note.
+ * has a message as that text alone, so its tag comes from the call's failure note. A snapshot
+ * that answered with its text but without the picture it was asked for succeeds, and still
+ * carries the picture's failure class, so that failure is counted as when it failed the call.
  */
 export function scientToolOutcome(
   result: McpSchema.CallToolResult | undefined,
@@ -276,7 +284,15 @@ export function scientToolOutcome(
   readonly failureOwner?: string;
 } & BrowserCallFacts {
   const outcome = toolOutcome(result);
-  if (outcome.outcome !== "error") return outcome;
+  if (outcome.outcome !== "error") {
+    const imageFailure = stringOf(
+      fieldsOf(result?.structuredContent).imageUnavailable,
+      "failureClass",
+    );
+    return imageFailure !== undefined && IMAGE_FAILURE_CLASSES.has(imageFailure)
+      ? { ...outcome, failureClass: imageFailure }
+      : outcome;
+  }
   if (outcome.errorCode === "exception")
     return facts.unresulted === undefined
       ? { ...outcome, failureOwner: "scient", ...facts.browser }

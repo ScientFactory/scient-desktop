@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  BrowserProfileId,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -32,10 +33,17 @@ it("accepts one through eight IDs or an omitted selection, never a blank list or
   }
 });
 
-const setup = (desktopMisses: string[] = []) =>
+const setup = (
+  desktopMisses: string[] = [],
+  /** Which pages open in which profile; by default every page but Lab 2's. */
+  pageOpens?: (pageUrl: string, profileId: string) => boolean,
+  /** Who the page's account button names, if anyone. */
+  pageIdentity?: (pageUrl: string) => string | undefined,
+) =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
     const calls: PreviewAutomationInvokeInput[] = [];
+    const tabUrls = new Map<string, string>();
     const status: PreviewAutomationStatus = {
       available: true,
       visible: false,
@@ -49,8 +57,9 @@ const setup = (desktopMisses: string[] = []) =>
       Effect.sync(() => {
         calls.push(request);
         if (request.operation === "open") {
-          const { profileId } = request.input as { profileId: string };
+          const { profileId, url: opened } = request.input as { profileId: string; url: string };
           const tabId = `tab-${profileId}`;
+          tabUrls.set(tabId, opened);
           return {
             ...status,
             tabId,
@@ -60,11 +69,19 @@ const setup = (desktopMisses: string[] = []) =>
               : {}),
           } as A;
         }
+        if (request.operation === "navigate" && request.tabId)
+          tabUrls.set(request.tabId, (request.input as { url: string }).url);
         if (request.operation === "evaluate") {
+          const tabId = request.tabId ?? "";
+          const pageUrl = tabUrls.get(tabId) ?? url;
+          const identity = pageIdentity?.(pageUrl);
           return {
-            finalUrl: url,
+            ...(identity ? { identity } : {}),
+            finalUrl: pageUrl,
             title: "Article",
-            passwordField: request.tabId === "tab-lab-2",
+            passwordField: pageOpens
+              ? !pageOpens(pageUrl, tabId.replace(/^tab-/u, ""))
+              : tabId === "tab-lab-2",
             deniedText: false,
           } as A;
         }
@@ -94,7 +111,11 @@ const setup = (desktopMisses: string[] = []) =>
       accountAgentOperations
         .scient_account_find_profile(decode({ url, profileIds }))
         .pipe(Effect.provide(layer), Effect.map(Schema.decodeUnknownSync(tool.successSchema)));
-    return { service, calls, check };
+    const checkAll = (urls: string[]) =>
+      accountAgentOperations
+        .scient_account_find_profile(decode({ urls }))
+        .pipe(Effect.provide(layer), Effect.map(Schema.decodeUnknownSync(tool.successSchema)));
+    return { service, calls, check, checkAll };
   });
 
 it.effect(
@@ -182,5 +203,87 @@ it.effect("leaves ordinary discovery capped at eight with the existing skipped n
     expect(found.profiles.map(({ profileId }) => profileId)).toEqual(ids.slice(0, 8));
     expect(found.skipped).toEqual(["Profile lab-9", "Profile lab-10", "Profile incognito"]);
     expect(found.uncheckedProfileIds).toBeUndefined();
+  }).pipe(Effect.scoped),
+);
+
+it.effect("answers which profile and Google account opens each of several pages in one call", () =>
+  Effect.gen(function* () {
+    const docs = "https://docs.google.com/document/u/0/d/synthetic/edit";
+    const asLab3 = "https://docs.google.com/document/d/synthetic/edit?authuser=lab3%40example.com";
+    const { service, checkAll } = yield* setup(
+      [],
+      (pageUrl) =>
+        pageUrl === asLab3 || (!pageUrl.includes("google") && !pageUrl.includes("private")),
+      (pageUrl) => (pageUrl === asLab3 ? "lab3@example.com" : undefined),
+    );
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("lab-3"),
+      sessions: [{ email: "lab3@example.com", valid: true }],
+    });
+    const private_ = "https://journal.example/private";
+    const found = yield* checkAll([url, docs, private_]);
+    expect(
+      found.pages?.map(({ url: page, best, account, openUrl }) => ({
+        page,
+        best,
+        account,
+        openUrl,
+      })),
+    ).toEqual([
+      { page: url, best: "lab-1", account: undefined, openUrl: undefined },
+      { page: docs, best: "lab-3", account: "lab3@example.com", openUrl: asLab3 },
+      { page: private_, best: undefined, account: undefined, openUrl: undefined },
+    ]);
+    // Lab 3 holds the Google account, so it is tried first for the document.
+    expect(found.pages?.[1]?.profiles.map(({ profileId }) => profileId)).toEqual(["lab-3"]);
+    expect(found.next).toContain("openUrl");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  {
+    shown: "the account asked for",
+    identity: "first@example.com",
+    expected: { account: "first@example.com", openUrl: "first" },
+  },
+  // Google ignored the address and opened the file as another of the profile's accounts.
+  {
+    shown: "another account",
+    identity: "second@example.com",
+    expected: { account: "second@example.com", openUrl: "second" },
+  },
+  {
+    shown: "no account",
+    identity: undefined,
+    expected: { unverifiedAccount: "first@example.com", openUrl: "first" },
+  },
+])("credits a Google page to the account it shows: $shown", ({ identity, expected }) =>
+  Effect.gen(function* () {
+    const docs = "https://docs.google.com/document/d/synthetic/edit";
+    const as = (who: string) => `${docs}?authuser=${who}%40example.com`;
+    const { service, checkAll } = yield* setup(
+      [],
+      (pageUrl) => pageUrl.includes("google"),
+      () => identity,
+    );
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("lab-1"),
+      sessions: [
+        { email: "first@example.com", valid: true },
+        { email: "second@example.com", valid: true },
+      ],
+    });
+    const page = (yield* checkAll([docs])).pages?.[0];
+    const best = page?.profiles.find((profile) => profile.profileId === page.best);
+    expect(best?.profileId).toBe("lab-1");
+    expect({
+      account: best?.account,
+      openUrl: best?.openUrl,
+      unverifiedAccount: best?.unverifiedAccount,
+    }).toEqual({
+      account: expected.account,
+      openUrl: as(expected.openUrl),
+      unverifiedAccount: expected.unverifiedAccount,
+    });
   }).pipe(Effect.scoped),
 );

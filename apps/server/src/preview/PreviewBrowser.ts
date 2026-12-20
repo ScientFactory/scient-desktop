@@ -140,6 +140,10 @@ export interface PreviewBrowserOptions {
   readonly release?: PreviewBrowserRelease | null;
   /** How long a caller waits on an install in progress. Provider tool calls time out near 60s. */
   readonly wait?: Duration.Input;
+  // SCIENT-FORK:START — Scient Browser: an update never holds a task's browser.
+  /** After this long, a pinned release missing beside an older install starts downloading by itself. */
+  readonly backgroundUpdateAfter?: Duration.Input;
+  // SCIENT-FORK:END
 }
 
 const DOWNLOAD_TIMEOUT = "15 minutes";
@@ -193,6 +197,27 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       Effect.orElseSucceed(() => Option.none<string>()),
     );
   };
+
+  // SCIENT-FORK:START — Scient Browser: an update never holds a task's browser.
+  /** The newest other installed release that can run, while the pinned one is missing. */
+  const previousExecutable = Effect.gen(function* () {
+    const names = yield* fs.readDirectory(installRoot).pipe(Effect.orElseSucceed(() => []));
+    const others = names
+      .filter((name) => name !== release?.version && !name.startsWith("."))
+      .toSorted((left, right) => right.localeCompare(left, "en", { numeric: true }));
+    for (const name of others) {
+      const executable = path.join(installRoot, name, executableName);
+      const info = yield* fs.stat(executable).pipe(Effect.option);
+      if (
+        Option.isSome(info) &&
+        info.value.type === "File" &&
+        (platform === "win32" || (info.value.mode & 0o111) !== 0)
+      )
+        return Option.some(executable);
+    }
+    return Option.none<string>();
+  });
+  // SCIENT-FORK:END
 
   const download = Effect.fn("PreviewBrowser.download")(
     function* (release: PreviewBrowserRelease, archivePath: string) {
@@ -412,6 +437,20 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       return yield* new PreviewBrowserUnsupportedError({ platform, arch });
     }
     const current = yield* join(release);
+    // SCIENT-FORK:START — Scient Browser: an update never holds a task's browser.
+    // The installed older release keeps serving until the pinned one is ready; a failed update
+    // leaves it in use and is tried again on a later call.
+    if (current._tag !== "installed") {
+      const previous = yield* previousExecutable;
+      if (Option.isSome(previous)) {
+        if (current._tag === "failed")
+          yield* Effect.logWarning("The headless browser update failed; the older one stays.", {
+            cause: current.error,
+          });
+        return previous.value;
+      }
+    }
+    // SCIENT-FORK:END
     switch (current._tag) {
       case "installed":
         return current.executable;
@@ -437,6 +476,17 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
 
   const installed = release === null ? Effect.succeedNone : installedExecutable(release);
 
+  // SCIENT-FORK:START — Scient Browser: an update never holds a task's browser.
+  // Idle time after start: the pinned release downloads while the older install still serves.
+  if (release !== null && options.backgroundUpdateAfter !== undefined)
+    yield* Effect.sleep(options.backgroundUpdateAfter).pipe(
+      Effect.andThen(previousExecutable),
+      Effect.flatMap((previous) => (Option.isSome(previous) ? join(release) : Effect.void)),
+      Effect.ignoreCause,
+      Effect.forkIn(serviceScope),
+    );
+  // SCIENT-FORK:END
+
   return PreviewBrowser.of({ executable, installed });
 });
 
@@ -444,6 +494,10 @@ export const layer = Layer.effect(
   PreviewBrowser,
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-    return yield* makePreviewBrowser({ baseDir: config.baseDir });
+    // SCIENT-FORK: Scient Browser: an update downloads in idle time, not during a task's first open.
+    return yield* makePreviewBrowser({
+      baseDir: config.baseDir,
+      backgroundUpdateAfter: "2 minutes",
+    });
   }),
 );
