@@ -219,6 +219,10 @@ import { ScientOverleafToolkit } from "./toolkits/overleaf/tools.ts";
 // SCIENT-FORK:END
 import { ScientBrowserNetworkToolkitHandlersLive } from "./toolkits/browserNetwork/handlers.ts";
 import { ScientBrowserNetworkToolkit } from "./toolkits/browserNetwork/tools.ts";
+// SCIENT-FORK:START — Google Docs and Sheets tools in the person's browser tab.
+import { ScientGoogleToolkitHandlersLive } from "./toolkits/google/handlers.ts";
+import { ScientGoogleToolkit } from "./toolkits/google/tools.ts";
+// SCIENT-FORK:END
 import { ScientComputeToolkitHandlersLive } from "./toolkits/compute/handlers.ts";
 import { ScientComputeToolkit } from "./toolkits/compute/tools.ts";
 import { ScientThreadsToolkitHandlersLive } from "./toolkits/threads/handlers.ts";
@@ -2151,6 +2155,13 @@ const ScientBrowserNetworkToolkitRegistrationLive = registerScientToolkit(
 );
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — Google Docs and Sheets tools in the person's browser tab.
+const ScientGoogleToolkitRegistrationLive = registerScientToolkit(ScientGoogleToolkit).pipe(
+  Layer.provide(ScientGoogleToolkitHandlersLive),
+  Layer.provide(AccountSessionFilesLive),
+);
+// SCIENT-FORK:END
+
 export const ScientComputeToolkitRegistrationLive = registerScientToolkit(
   ScientComputeToolkit,
 ).pipe(Layer.provide(ScientComputeToolkitHandlersLive));
@@ -2403,6 +2414,9 @@ export const layerTools = Layer.mergeAll(
   ScientThreadsToolkitRegistrationLive,
   // SCIENT-FORK:START — request details for agents studying a site.
   ScientBrowserNetworkToolkitRegistrationLive,
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — Google Docs and Sheets tools in the person's browser tab.
+  ScientGoogleToolkitRegistrationLive,
   // SCIENT-FORK:END
   layerPreviewToolkit,
   layerOrchestratorToolkit,

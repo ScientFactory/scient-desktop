@@ -3912,7 +3912,9 @@ const make = Effect.gen(function* () {
     // In the person's own tab Scient acts on what they just did, a click or a password: no pause.
     const theirs = tab.control.agentId === null && personRun(request.agentSessionId);
     if (own && !theirs) tab.human.settle();
-    const check = theirs ? constVoid : tab.human.assertWritable(own || request.scientSignIn);
+    const check = theirs
+      ? constVoid
+      : tab.human.assertWritable(own || request.scientSignIn, request.input);
     const assertCurrent = () => {
       check();
       if (!request.scientSignIn && tab.privateSignIn?.())

@@ -255,6 +255,9 @@ export const SCIENT_TOOL_FACT_DECLARATIONS: Readonly<Record<string, ToolFactsDec
   scient_account_check: { effect: "read", openWorld: true },
   // Saves a response body too large to return inline as a scratch file under the thread.
   preview_network: { effect: "read", openWorld: false },
+  // Export a Google file through the person's tab; a large result is a scratch file under the thread.
+  google_sheet_read: { effect: "read", openWorld: true },
+  google_doc_read: { effect: "read", openWorld: true },
   // Re-links a connection record to a restored folder; the project and Overleaf are untouched.
   scient_overleaf_status: { effect: "read", openWorld: false },
   // The project Library backend caches extracted PDF text on first read.

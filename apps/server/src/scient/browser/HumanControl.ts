@@ -239,11 +239,21 @@ export class HumanControl {
    * Capture this before an await and use it again just before dispatching subsequent input.
    * The person's use in progress is waited out where input is sent, not refused here.
    */
-  assertWritable(forSignIn = false) {
+  assertWritable(forSignIn = false, input?: unknown) {
+    // An editor selection is valid only until the person next uses this tab.
+    // The same check runs when input is admitted after a short pause.
+    const selectedAt = (input as { scientSelectionSince?: unknown } | undefined)
+      ?.scientSelectionSince;
     const generation = this.control.generation;
     const check = () => {
       if (this.control.isClosed)
         throw new BrowserControlInterrupted({ reason: "closed", message: "This tab is closed." });
+      if (typeof selectedAt === "number" && this.lastInputAt >= selectedAt)
+        throw new BrowserControlInterrupted({
+          reason: "humanControl",
+          message:
+            "The person used the tab after Find began. Check the selection and document before continuing.",
+        });
       if (this.paused && this.needsSnapshot && !forSignIn)
         throw new BrowserControlInterrupted({
           reason: "humanControl",

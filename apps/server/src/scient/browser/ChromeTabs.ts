@@ -151,7 +151,7 @@ function requireNoDialog(loan: Loan) {
  * returns control, it must never authorize a stale submission already in flight. */
 function writeGuard(loan: Loan, request: Request, stop: AbortSignal) {
   if (request.operation === "snapshot" || request.operation === "waitFor") return undefined;
-  const guard = loan.human.assertWritable();
+  const guard = loan.human.assertWritable(false, request.input);
   return () => {
     stop.throwIfAborted();
     loan.lifetime.signal.throwIfAborted();

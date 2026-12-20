@@ -3423,3 +3423,49 @@ it.effect("a click whose navigation becomes a download waits for the file and re
     }),
   ).pipe(Effect.provide(layer)),
 );
+
+it.live(
+  "does not press Enter or paste at a Docs selection the person moved, even after a short pause",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        desktopRendersNext = true;
+        const { broker, tabId } = yield* ready;
+        let now = 100;
+        using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+        const context = desktopConnections[0]!.context;
+        const press = vi.fn(async () => {});
+        Object.assign(context.page, { keyboard: { press } });
+        const scientSelectionSince = now;
+        now += 10;
+        for (const kind of ["pointerdown", "released"])
+          context.sessions[0]!.emit("Runtime.bindingCalled", {
+            name: "__scientBrowserActivity",
+            payload: JSON.stringify([kind, now++, false, false]),
+          });
+        now += 3000;
+        for (const operation of ["press", "evaluate"] as const) {
+          const result = yield* Effect.exit(
+            broker.invoke<void>({
+              scope,
+              tabId,
+              operation,
+              input:
+                operation === "press"
+                  ? { key: "Enter", scientSelectionSince }
+                  : { expression: "1", scientSelectionSince },
+            }),
+          );
+          expect(result._tag).toBe("Failure");
+        }
+        expect(press).not.toHaveBeenCalled();
+        yield* broker.invoke<void>({
+          scope,
+          tabId,
+          operation: "press",
+          input: { key: "Enter", scientSelectionSince: now },
+        });
+        expect(press).toHaveBeenCalledOnce();
+      }),
+    ).pipe(Effect.provide(layer)),
+);
