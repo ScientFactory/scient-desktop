@@ -81,6 +81,7 @@ function makeFakeWacli(files: Record<string, string>): FakeWacli {
 D='${dir}'
 echo "$WACLI_DEVICE_LABEL|$*|$WACLI_STORE_DIR" >> "$D/calls.log"
 case "$*" in
+  *"poll show"*) K=poll;;
   *"history backfill"*) K=history;;
   *"groups refresh"*) K=probe;;
   *"groups create"*) K=create;;
@@ -881,6 +882,168 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             expect.stringContaining(`--chat=${PRIVATE_GROUP} --count=100 --requests=1`),
           ]);
           expect(fake.calls().filter((c) => c.includes("|sync "))).toHaveLength(2);
+        }),
+    ),
+  );
+
+  it.effect("uses the stored group sender, verifies the poll and records accepted actions", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: { ChatJID: PRIVATE_GROUP, MsgID: "P", SenderJID: "123@lid", Text: "Poll: When?" },
+        }),
+        "poll.stdout": JSON.stringify({
+          success: true,
+          data: {
+            chat_jid: PRIVATE_GROUP,
+            msg_id: "P",
+            question: "When?",
+            options: ["Now", "Later"],
+            selectable_count: 1,
+            voters: [{ jid: "123@lid", selected: ["Now"] }],
+            aggregates: { Now: 1, Later: 0 },
+          },
+        }),
+      },
+      { linkedStore: true },
+      ({ fake, storeDir }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          let n = 0;
+          const socket = yield* serveDelegate(delegateOf(fake), () => ({
+            ok: true,
+            id: "R" + ++n,
+            to: PRIVATE_GROUP,
+          }));
+          const target = { chat: PRIVATE_GROUP, id: "P" };
+          expect(yield* wa.poll(target)).toMatchObject({
+            aggregates: { Now: 1 },
+            voters: [{ jid: "123@lid", selected: ["Now"] }],
+          });
+          for (const options of [["Yesterday"], ["Now", "Later"], []])
+            expect(yield* toolError(wa.act({ ...target, kind: "vote", options }))).toBe(
+              "invalid-input",
+            );
+          expect(yield* toolError(wa.act({ ...target, kind: "edit", text: "changed" }))).toBe(
+            "invalid-input",
+          );
+          expect(yield* toolError(wa.act({ ...target, kind: "react", emoji: "no" }))).toBe(
+            "invalid-input",
+          );
+          expect(
+            yield* toolError(
+              wa.act({
+                kind: "poll",
+                chat: PRIVATE_GROUP,
+                question: "When?",
+                options: ["Now", " Now"],
+              }),
+            ),
+          ).toBe("invalid-input");
+          for (const emoji of ["👍🏽", ""]) yield* wa.act({ ...target, kind: "react", emoji });
+          yield* wa.act({ ...target, kind: "vote", options: ["Later"] });
+          yield* wa.act({
+            chat: PRIVATE_GROUP,
+            kind: "poll",
+            question: "Where?",
+            options: ["Here", "There"],
+            maxChoices: 2,
+          });
+          expect(socket.requests).toMatchObject([
+            { version: 1, kind: "react", id: "P", sender: "123@lid", reaction: "👍🏽" },
+            { kind: "react", id: "P", sender: "123@lid", reaction: "" },
+            { kind: "poll_vote", id: "P", options: ["Later"] },
+            { kind: "poll", question: "Where?", selectable: 2, options: ["Here", "There"] },
+          ]);
+          expect(
+            JSON.parse(
+              NodeFS.readFileSync(
+                NodePath.join(NodePath.dirname(storeDir), "talk-sent.json"),
+                "utf8",
+              ),
+            ),
+          ).toEqual(["R1", "R2", "R3", "R4"]);
+          expect(fake.calls().join(" ")).not.toContain("Where?");
+        }),
+    ),
+  );
+
+  it.effect("distinguishes edits from chat-state acknowledgments and reports an expired edit", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: { ChatJID: PRIVATE_GROUP, MsgID: "A", FromMe: true, Text: "first" },
+        }),
+      },
+      { linkedStore: true },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          const socket = yield* serveDelegate(delegateOf(fake), (raw) => {
+            const { kind, message, chat_state_action, read } = raw as {
+              kind: string;
+              message?: string;
+              chat_state_action?: string;
+              read?: boolean;
+            };
+            if (kind === "edit")
+              return message === "late"
+                ? { ok: false, error: "older than WhatsApp's 15m edit window" }
+                : { ok: true, id: "E", to: PRIVATE_GROUP };
+            if (kind === "react") return { ok: true, id: "R", to: PRIVATE_GROUP };
+            if (chat_state_action === "unmute")
+              return { ok: true, chat: OWN_CHAT, action: "unmute" };
+            return {
+              ok: true,
+              chat: PRIVATE_GROUP,
+              action: chat_state_action ?? (read ? "mark-read" : "mark-unread"),
+            };
+          });
+          const target = { chat: PRIVATE_GROUP, id: "A" };
+          expect(yield* wa.act({ ...target, kind: "edit", text: "new" })).toMatchObject({
+            messageId: "E",
+          });
+          expect(
+            (yield* Effect.flip(wa.act({ ...target, kind: "edit", text: "late" }))).message,
+          ).toContain("expired");
+          yield* wa.act({ ...target, kind: "react", emoji: "❤️" });
+          yield* wa.changeChat({ chat: PRIVATE_GROUP, action: "mute", muteHours: 8 });
+          for (const action of [
+            "mark-read",
+            "mark-unread",
+            "pin",
+            "unpin",
+            "archive",
+            "unarchive",
+          ] as const)
+            expect(yield* wa.changeChat({ chat: PRIVATE_GROUP, action })).toEqual({
+              chat: PRIVATE_GROUP,
+              action,
+            });
+          expect(
+            yield* toolError(wa.changeChat({ chat: PRIVATE_GROUP, action: "pin", muteHours: 3 })),
+          ).toBe("invalid-input");
+          expect(yield* toolError(wa.changeChat({ chat: PRIVATE_GROUP, action: "unmute" }))).toBe(
+            "send-uncertain",
+          );
+          expect(socket.requests.slice(0, 6)).toMatchObject([
+            { kind: "edit", id: "A", message: "new" },
+            { kind: "edit", id: "A", message: "late" },
+            { kind: "react", sender: OWN_CHAT },
+            { kind: "chat_state", chat_state_action: "mute", mute_duration_ms: 28800000 },
+            { kind: "mark_read", read: true },
+            { kind: "mark_read", read: false },
+          ]);
         }),
     ),
   );

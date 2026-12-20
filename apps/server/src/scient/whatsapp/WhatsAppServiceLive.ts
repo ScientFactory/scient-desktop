@@ -32,6 +32,14 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import {
+  invalidAction,
+  prepareMessage,
+  readPoll,
+  type MessageAction,
+  type Target,
+  type ChatChange,
+} from "./agentActions.ts";
 import { WacliInstall } from "./WacliInstall.ts";
 import { callDelegate, delegateAddress, wacliStorePath } from "./wacliDelegate.ts";
 import {
@@ -139,9 +147,6 @@ type Services =
   | Path.Path;
 
 const isToolError = Schema.is(WhatsAppToolError);
-
-const invalidAction = (message: string) =>
-  new WhatsAppToolError({ code: "invalid-input", message });
 
 const notConnected = new WhatsAppToolError({
   code: "not-connected",
@@ -917,14 +922,13 @@ const make = Effect.gen(function* () {
     );
 
   /** One request to the running sync's delegate, dispatched to its end even if the caller goes. */
-  const delegateSend = Effect.fn("WhatsApp.delegateSend")(function* (input: {
+  interface Dispatch {
     readonly to: string;
-    /** What an unconfirmed send leaves to compare owner messages with. */
-    readonly text: string;
     readonly budget: number;
     readonly start?: TalkSendGuard["start"] | undefined;
     readonly request: (budget: number, deadline: number) => object;
-  }) {
+  }
+  const dispatch = Effect.fn("WhatsApp.dispatch")(function* (input: Dispatch) {
     const link = yield* requireLink;
     if (link.connection !== "connected") return yield* notConnected;
     const address = yield* delegateAddressNow.pipe(
@@ -942,19 +946,22 @@ const make = Effect.gen(function* () {
         input.budget + POST_SEND_WAIT_MS + 10_000,
       ),
     );
-    const result = yield* Effect.gen(function* () {
-      switch (outcome._tag) {
-        case "Unavailable":
-          return yield* notConnected;
-        case "Lost":
-          return yield* sendUncertainError();
-      }
-      const reply = readDelegateReply(outcome.reply);
-      if (reply?.ok === true && reply.id?.trim()) {
-        return { messageId: reply.id, to: reply.to ?? input.to };
-      }
-      if (reply === undefined || reply.ok) return yield* sendUncertainError();
+    if (outcome._tag === "Unavailable") return yield* notConnected;
+    if (outcome._tag === "Lost") return yield* sendUncertainError();
+    const reply = readDelegateReply(outcome.reply);
+    if (!reply) return yield* sendUncertainError();
+    if (!reply.ok)
       return yield* sendFailure(reply.error ?? "", input.to, input.start !== undefined);
+    return reply;
+  });
+
+  const delegateSend = Effect.fn("WhatsApp.delegateSend")(function* (
+    input: Dispatch & { readonly text: string },
+  ) {
+    const result = yield* Effect.gen(function* () {
+      const reply = yield* dispatch(input);
+      if (!reply.id?.trim()) return yield* sendUncertainError();
+      return { messageId: reply.id, to: reply.to ?? input.to };
     }).pipe(
       Effect.tapError((error) =>
         error.code === "send-uncertain" && input.text.trim() !== ""
@@ -1445,6 +1452,82 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const pollFor = Effect.fn("WhatsApp.poll")(function* (target: Target) {
+    const { chat, id } = target;
+    const message = yield* exactMessage(chat, id);
+    if (message.deleted) return yield* invalidAction("That poll was deleted.");
+    const reply = yield* readReply(["poll", "show", `--to=${chat}`, `--id=${id}`], "poll show");
+    const poll = reply.ok ? readPoll(reply.data, target) : undefined;
+    if (!poll) return yield* invalidAction("No readable poll for that message in this chat.");
+    return poll;
+  });
+
+  const act = Effect.fn("WhatsApp.act")(
+    function* (input: MessageAction) {
+      const link = yield* requireLink;
+      const action = yield* prepareMessage(input, link.account, exactMessage, pollFor);
+      if (action.kind === "poll" && action.to === recipientFor(link.account))
+        return yield* invalidAction("Choose a chat other than your own number.");
+      return yield* Effect.uninterruptible(
+        delegateSend({
+          to: action.to,
+          text:
+            input.kind === "edit"
+              ? input.text
+              : input.kind === "poll"
+                ? "Poll: " + input.question.trim()
+                : "",
+          budget: SEND_BUDGET_MS,
+          request: (budget, deadline) => ({
+            version: 1,
+            ...action,
+            timeout_ms: budget,
+            deadline_unix_ms: deadline,
+            post_send_wait_ms: POST_SEND_WAIT_MS,
+          }),
+        }).pipe(Effect.tap(({ messageId }) => rememberTalkSent(messageId))),
+      );
+    },
+    agentSending.withPermits(1),
+    asAgentCall,
+  );
+
+  const changeChat = Effect.fn("WhatsApp.changeChat")(function* ({
+    chat,
+    action,
+    muteHours,
+  }: ChatChange) {
+    if (recipientFor(chat) !== chat) return yield* invalidAction("Use one WhatsApp chat JID.");
+    if (
+      muteHours !== undefined &&
+      (action !== "mute" || !Number.isInteger(muteHours) || muteHours < 1 || muteHours > 2_000_000)
+    )
+      return yield* invalidAction(
+        "Only set hours for mute. Omit the duration to mute indefinitely.",
+      );
+    const change =
+      action === "mark-read" || action === "mark-unread"
+        ? { kind: "mark_read", read: action === "mark-read" }
+        : {
+            kind: "chat_state",
+            chat_state_action: action,
+            mute_duration_ms: (muteHours ?? 0) * 3_600_000,
+          };
+    const reply = yield* dispatch({
+      to: chat,
+      budget: SEND_BUDGET_MS,
+      request: (budget, deadline) => ({
+        version: 1,
+        to: chat,
+        ...change,
+        timeout_ms: budget,
+        deadline_unix_ms: deadline,
+      }),
+    });
+    if (reply.chat !== chat || reply.action !== action) return yield* sendUncertainError();
+    return { chat, action };
+  }, asAgentCall);
+
   const service = WhatsAppService.of({
     status: Deferred.await(ready).pipe(Effect.andThen(currentStatus)),
     changes: Stream.unwrap(
@@ -1496,6 +1579,9 @@ const make = Effect.gen(function* () {
     }),
     attachment,
     history,
+    act,
+    changeChat,
+    poll: Effect.fn("WhatsAppService.poll")((target) => asAgentCall(pollFor(target))),
     searchMessages: Effect.fn("WhatsAppService.searchMessages")(function* ({ query, chat, limit }) {
       return yield* read(
         ["messages", "search", `--limit=${limit}`, ...optional("chat", chat), "--", query],

@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import { ChatAction, Poll } from "../../../scient/whatsapp/agentActions.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -201,6 +202,112 @@ const ContactsTool = Tool.make("whatsapp_contacts", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
+const PollTool = Tool.make("whatsapp_poll", {
+  description: `Read a stored WhatsApp poll, options, selection limit (0 means unlimited), counts and voters. ${OTHER_PEOPLES_CONTENT}`,
+  parameters: Schema.Struct(Target),
+  success: Poll,
+  failure: WhatsAppToolFailure,
+  dependencies: readDependencies,
+})
+  .annotate(Tool.Title, "Read WhatsApp poll")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const ACTION_GUIDANCE =
+  "Act only as the user requested. On send-uncertain check WhatsApp before retrying.";
+
+const ReactTool = Tool.make("whatsapp_react", {
+  description:
+    "Add or replace your reaction with one emoji. Use an empty string to remove it. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({ ...Target, emoji: Schema.String.check(Schema.isMaxLength(64)) }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "React to a WhatsApp message")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const CreatePollTool = Tool.make("whatsapp_create_poll", {
+  description:
+    "Create a poll with 2–12 distinct options. maxChoices defaults to 1. " + ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    chat: Target.chat,
+    question: Text,
+    options: Schema.Array(Text).check(Schema.isMinLength(2), Schema.isMaxLength(12)),
+    maxChoices: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 }))),
+  }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Create a WhatsApp poll")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const VoteTool = Tool.make("whatsapp_vote", {
+  description:
+    "Read whatsapp_poll first. Give the exact option texts for the whole new vote. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    ...Target,
+    options: Schema.Array(Text).check(Schema.isMinLength(1)),
+  }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Vote in a WhatsApp poll")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const EditTool = Tool.make("whatsapp_edit", {
+  description:
+    "Replace a recent text sent by this account. Verify the original first. " + ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    ...Target,
+    text: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(4096)),
+  }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Edit a WhatsApp message")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const ChatStateTool = Tool.make("whatsapp_chat_state", {
+  description:
+    "Mark read or unread, archive, pin or mute one chat, or undo it. Marking read does not send receipts. Omit muteHours to mute indefinitely. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    chat: Target.chat,
+    action: ChatAction,
+    muteHours: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  }),
+  success: Schema.Struct({ chat: Schema.String, action: Schema.String }),
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Change WhatsApp chat settings")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
 const SendTool = Tool.make("whatsapp_send", {
   description:
     "Send one WhatsApp text, or one file with an optional caption, from the user's account to one chat. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
@@ -250,5 +357,11 @@ export const WhatsAppToolkit = Toolkit.make(
   HistoryTool,
   SearchTool,
   ContactsTool,
+  PollTool,
+  ReactTool,
+  CreatePollTool,
+  VoteTool,
+  EditTool,
+  ChatStateTool,
   SendTool,
 );

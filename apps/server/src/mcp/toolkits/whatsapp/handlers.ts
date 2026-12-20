@@ -124,6 +124,9 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((messages) => ({ messages })),
     ),
   ),
+  whatsapp_poll: reads((input) =>
+    requireWhatsApp.pipe(Effect.flatMap((wa) => wa.poll(input).pipe(Effect.mapError(withCode)))),
+  ),
   whatsapp_history: writes((wa, { chat }) => wa.history(chat)),
   whatsapp_attachment: reads((input) =>
     requireWhatsApp.pipe(
@@ -150,6 +153,11 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((contacts) => ({ contacts })),
     ),
   ),
+  whatsapp_react: writes((wa, input) => wa.act({ ...input, kind: "react" })),
+  whatsapp_create_poll: writes((wa, input) => wa.act({ ...input, kind: "poll" })),
+  whatsapp_vote: writes((wa, input) => wa.act({ ...input, kind: "vote" })),
+  whatsapp_edit: writes((wa, input) => wa.act({ ...input, kind: "edit" })),
+  whatsapp_chat_state: writes((wa, input) => wa.changeChat(input)),
   whatsapp_send: McpToolAccess.requiringGrantHere(
     "whatsapp",
     McpToolAccess.writesWithCapability(

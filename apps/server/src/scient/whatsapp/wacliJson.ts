@@ -512,6 +512,8 @@ const DelegateReply = Schema.Struct({
   error: OptionalText,
   id: OptionalText,
   to: OptionalText,
+  chat: OptionalText,
+  action: OptionalText,
 });
 const decodeDelegateReply = Schema.decodeUnknownOption(DelegateReply);
 export const readDelegateReply = (reply: unknown) =>
@@ -564,7 +566,13 @@ export const sendUncertainError = () =>
 /** A failed send, from wacli's error text. */
 export function sendFailure(error: string, to: string, retryUnsent = false): WhatsAppToolError {
   // A lost confirmation can include a nested "not connected" error.
-  if (/may still have gone through|uncertain/iu.test(error)) return sendUncertainError();
+  if (/may still have gone through|uncertain|store edited message text/iu.test(error))
+    return sendUncertainError();
+  if (/edit window/iu.test(error))
+    return new WhatsAppToolError({
+      code: "invalid-input",
+      message: "WhatsApp's edit window has expired.",
+    });
   if (/\b463\b/u.test(error)) {
     return new WhatsAppToolError({
       code: "first-message-from-phone",
