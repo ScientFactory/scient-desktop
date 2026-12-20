@@ -5971,10 +5971,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 runtimePolicy: forkInput.runtimePolicy ?? input.runtimePolicy,
                 existingProviderThread: {
                   ...source,
-                  id: idAllocator.derive.providerThread({
-                    driver: PI_PROVIDER,
-                    nativeThreadId: nativeId,
-                  }),
+                  // SCIENT-FORK:START — the destination row owns this fork from registration.
+                  id:
+                    forkInput.targetProviderThreadId ??
+                    idAllocator.derive.providerThread({
+                      driver: PI_PROVIDER,
+                      nativeThreadId: nativeId,
+                    }),
+                  // SCIENT-FORK:END
                   appThreadId: forkInput.targetThreadId,
                   providerSessionId: input.providerSessionId,
                   providerInstanceId: options.instanceId,
