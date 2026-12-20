@@ -81,6 +81,7 @@ function makeFakeWacli(files: Record<string, string>): FakeWacli {
 D='${dir}'
 echo "$WACLI_DEVICE_LABEL|$*|$WACLI_STORE_DIR" >> "$D/calls.log"
 case "$*" in
+  *"messages forward"*|*"messages delete"*) K=mutation;;
   *"poll show"*) K=poll;;
   *"history backfill"*) K=history;;
   *"groups refresh"*) K=probe;;
@@ -1044,6 +1045,122 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             { kind: "mark_read", read: true },
             { kind: "mark_read", read: false },
           ]);
+        }),
+    ),
+  );
+
+  it.effect.each([
+    { kind: "forward", fromMe: false, confirmed: true },
+    { kind: "delete", fromMe: true, confirmed: true },
+    { kind: "delete", fromMe: true, confirmed: false },
+    { kind: "forward", fromMe: false, confirmed: false },
+    { kind: "delete", fromMe: false, confirmed: false },
+  ] as const)(
+    "checks $kind ownership ($fromMe), response ($confirmed) and restarts sync",
+    ({ kind, fromMe, confirmed }) => {
+      const to = kind === "delete" ? PRIVATE_GROUP : "123456789@s.whatsapp.net";
+      return withService(
+        {
+          "doctor.stdout": LINKED_DOCTOR,
+          "sync.stderr": event("connected"),
+          "sync.hold": "",
+          "sync2.stderr": event("connected"),
+          "sync2.hold": "",
+          "show.stdout": JSON.stringify({
+            success: true,
+            data: { ChatJID: PRIVATE_GROUP, MsgID: "A", Text: "test", FromMe: fromMe },
+          }),
+          "mutation.stdout": JSON.stringify({
+            success: true,
+            data: {
+              id: "NEW",
+              to,
+              ...(kind === "delete"
+                ? { target: confirmed ? "A" : "X", revoked: true }
+                : { source: confirmed ? "A" : "X", forwarded: true }),
+            },
+          }),
+        },
+        { linkedStore: true },
+        ({ fake, storeDir }) =>
+          Effect.gen(function* () {
+            const wa = yield* WhatsAppService;
+            const ready = () =>
+              statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+            yield* ready();
+            const target = { chat: PRIVATE_GROUP, id: "A" };
+            expect(yield* toolError(wa.forward({ ...target, to: "status@broadcast" }))).toBe(
+              "invalid-input",
+            );
+            const op =
+              kind === "delete" ? wa.deleteForEveryone(target) : wa.forward({ ...target, to });
+            if (confirmed) {
+              expect(yield* op).toEqual({ messageId: "NEW", to });
+              expect(
+                JSON.parse(
+                  NodeFS.readFileSync(
+                    NodePath.join(NodePath.dirname(storeDir), "talk-sent.json"),
+                    "utf8",
+                  ),
+                ),
+              ).toContain("NEW");
+            } else
+              expect(yield* toolError(op)).toBe(
+                kind === "delete" && !fromMe ? "invalid-input" : "send-uncertain",
+              );
+            yield* ready();
+            const blocked = kind === "delete" && !fromMe;
+            expect(fake.calls().filter((c) => c.includes("|sync "))).toHaveLength(blocked ? 1 : 2);
+            const mutation = fake.calls().filter((c) => c.includes("messages " + kind));
+            expect(mutation).toEqual(
+              blocked
+                ? []
+                : [
+                    expect.stringContaining(
+                      `--json messages ${kind} --chat=${PRIVATE_GROUP} --id=A` +
+                        (kind === "forward" ? " --to=" + to : "") +
+                        "|",
+                    ),
+                  ],
+            );
+          }),
+      );
+    },
+  );
+
+  it.effect("checks staged Opus bytes and sends a voice note without a caption", () =>
+    withService(
+      { "doctor.stdout": LINKED_DOCTOR, "sync.stderr": event("connected"), "sync.hold": "" },
+      { linkedStore: true },
+      ({ fake, storeDir }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          const socket = yield* serveDelegate(delegateOf(fake), () => ({
+            ok: true,
+            id: "V",
+            to: PRIVATE_GROUP,
+          }));
+          const path = NodePath.join(storeDir, "voice.ogg");
+          const request = { to: PRIVATE_GROUP, path, voiceNote: true };
+          NodeFS.writeFileSync(path, "not audio");
+          expect(yield* toolError(wa.sendFile(request))).toBe("invalid-input");
+          const header = new Uint8Array(48);
+          header.set(new TextEncoder().encode("OggS\x00\x02"));
+          header.set([1, 19], 26);
+          header.set(new TextEncoder().encode("OpusHead"), 28);
+          NodeFS.writeFileSync(path, header);
+          expect(yield* toolError(wa.sendFile({ ...request, caption: "hi" }))).toBe(
+            "invalid-input",
+          );
+          expect(yield* toolError(wa.sendFile({ ...request, asDocument: true }))).toBe(
+            "invalid-input",
+          );
+          yield* wa.sendFile({ ...request, replyTo: "A" });
+          expect(socket.requests).toMatchObject([
+            { kind: "voice", ptt: true, mime: "audio/ogg; codecs=opus", reply_to: "A" },
+          ]);
+          expect(socket.requests[0]).not.toHaveProperty("as");
         }),
     ),
   );

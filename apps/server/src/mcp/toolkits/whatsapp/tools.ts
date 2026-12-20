@@ -308,6 +308,39 @@ const ChatStateTool = Tool.make("whatsapp_chat_state", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true);
 
+const ForwardTool = Tool.make("whatsapp_forward", {
+  description:
+    "Forward the specified message or file to one other chat. Verify the original and destination first. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    ...Target,
+    to: Text.annotate({ description: "One destination chat JID or phone number." }),
+  }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Forward a WhatsApp message")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const DeleteTool = Tool.make("whatsapp_delete", {
+  description:
+    "Irreversible. Delete only a specific message sent by this account when the user explicitly asks to delete it for everyone. Verify the message first. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({ ...Target }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Delete a WhatsApp message for everyone")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
 const SendTool = Tool.make("whatsapp_send", {
   description:
     "Send one WhatsApp text, or one file with an optional caption, from the user's account to one chat. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
@@ -328,6 +361,11 @@ const SendTool = Tool.make("whatsapp_send", {
     file: Schema.optional(
       Schema.String.check(Schema.isNonEmpty()).annotate({
         description: "Absolute path of one file to send, any type, up to 100 MB.",
+      }),
+    ),
+    voiceNote: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Send an Ogg Opus file as a playable voice note. No caption or asDocument.",
       }),
     ),
     asDocument: Schema.optional(
@@ -363,5 +401,7 @@ export const WhatsAppToolkit = Toolkit.make(
   VoteTool,
   EditTool,
   ChatStateTool,
+  ForwardTool,
+  DeleteTool,
   SendTool,
 );

@@ -53,6 +53,12 @@ export class WhatsAppService extends Context.Service<
     readonly changeChat: (
       input: ChatChange,
     ) => Effect.Effect<{ readonly chat: string; readonly action: string }, WhatsAppToolError>;
+    readonly forward: (
+      input: Target & { readonly to: string },
+    ) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
+    readonly deleteForEveryone: (
+      input: Target,
+    ) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
     readonly history: (
       chat: string,
     ) => Effect.Effect<{ readonly chat: string; readonly received: boolean }, WhatsAppToolError>;

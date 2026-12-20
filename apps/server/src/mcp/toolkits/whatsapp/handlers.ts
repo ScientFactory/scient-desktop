@@ -158,6 +158,8 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
   whatsapp_vote: writes((wa, input) => wa.act({ ...input, kind: "vote" })),
   whatsapp_edit: writes((wa, input) => wa.act({ ...input, kind: "edit" })),
   whatsapp_chat_state: writes((wa, input) => wa.changeChat(input)),
+  whatsapp_forward: writes((wa, input) => wa.forward(input)),
+  whatsapp_delete: writes((wa, input) => wa.deleteForEveryone(input)),
   whatsapp_send: McpToolAccess.requiringGrantHere(
     "whatsapp",
     McpToolAccess.writesWithCapability(
@@ -171,13 +173,16 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
                   caption: input.text,
                   replyTo: input.replyTo,
                   asDocument: input.asDocument,
+                  ...(input.voiceNote ? { voiceNote: true } : {}),
                 })
-              : input.text !== undefined
+              : input.text !== undefined && !input.voiceNote
                 ? whatsapp.sendText({ to: input.to, text: input.text, replyTo: input.replyTo })
                 : Effect.fail(
                     new WhatsAppToolError({
                       code: "invalid-input",
-                      message: "Give the text to send, a file, or both.",
+                      message: input.voiceNote
+                        ? "Give an Ogg Opus file for a voice note."
+                        : "Give the text to send, a file, or both.",
                     }),
                   )
             ).pipe(Effect.mapError(withCode)),
