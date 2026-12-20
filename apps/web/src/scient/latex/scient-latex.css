@@ -3995,7 +3995,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 
 /* Problems that block the build or ask for an action, said once under the header row (the
-   toolchain card below is the same kind of notice). One line each; a long one wraps. */
+   toolchain card below is the same kind of notice). One line each; a long one wraps beside
+   its icon, which stays on the first line. */
 .scient-latex-problems {
   display: flex;
   flex: 0 0 auto;
@@ -4008,16 +4009,37 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-problem {
   display: flex;
-  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+/* A line of the text's height whose baseline is the text's: aligned on the first
+   line's baseline, the icon stays level with the text, also when that line is
+   taller because it holds the document list. */
+.scient-latex-problem-mark {
+  display: flex;
+  flex: none;
   align-items: center;
-  gap: 4px 8px;
-  min-height: 24px;
+  height: 18px;
+  line-height: 18px;
+}
+.scient-latex-problem-mark::before {
+  content: "\200b";
 }
 .scient-latex-problem-icon {
-  flex: none;
   width: 14px;
   height: 14px;
   color: var(--warning);
+}
+.scient-latex-problem-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding-block: 3px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
 }
 
 /* The installation offer belongs to the document, including Source and Visual. */
