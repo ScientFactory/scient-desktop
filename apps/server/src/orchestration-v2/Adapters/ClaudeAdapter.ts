@@ -17295,6 +17295,644 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // SCIENT-FORK:END
         });
 
+        const startReservedTurn = Effect.fnUntraced(
+          // The reserved work shares the enclosing ClaudeAdapter.startTurn span.
+          function* (
+            turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+            continuationQuery: ClaudeLiveQueryContext | null,
+            turnCatalog: ClaudeModelCatalog,
+            startGeneration: number,
+          ) {
+            const startedAt = yield* DateTime.now;
+            const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
+            const nativeTurnId = `turn:${turnInput.attemptId}`;
+            // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
+            const promptUuid = isClaudeProviderContinuationTurn(turnInput)
+              ? null
+              : yield* random.uuidV4().pipe(
+                  Effect.filterOrFail(isClaudePromptUuid),
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver: CLAUDE_PROVIDER,
+                        detail: "Failed to allocate a Claude prompt uuid.",
+                        payload: cause,
+                      }),
+                  ),
+                );
+
+            const providerTurnId = idAllocator.derive.providerTurn({
+              driver: CLAUDE_PROVIDER,
+              nativeTurnId,
+            });
+            const providerTurnOrdinal = turnInput.providerTurnOrdinal;
+            yield* Ref.update(lastTurnRouteByNativeThread, (current) => {
+              const updated = new Map(current);
+              updated.set(nativeThreadId, {
+                threadId: turnInput.threadId,
+                providerThreadId: turnInput.providerThread.id,
+              });
+              return updated;
+            });
+            // A queued turn's snapshot can predate another task's exit.
+            const owedWakeTasks = yield* owedWakeTasksForNativeThread(nativeThreadId);
+            yield* rememberProviderThread(
+              owedWakeTasks.length === 0
+                ? turnInput.providerThread
+                : {
+                    ...turnInput.providerThread,
+                    pendingBackgroundTasks: [
+                      ...(turnInput.providerThread.pendingBackgroundTasks ?? []),
+                      ...owedWakeTasks.filter(
+                        (task) =>
+                          !(turnInput.providerThread.pendingBackgroundTasks ?? []).some(
+                            (current) => current.taskId === task.taskId,
+                          ),
+                      ),
+                    ],
+                  },
+            );
+            if (!goalsByNativeThread.has(nativeThreadId))
+              goalsByNativeThread.set(nativeThreadId, turnInput.providerThread.goal ?? null);
+            if (!pdfBudgets.has(nativeThreadId)) {
+              const used = turnInput.providerThread.nativeMetadata?.claudeAttachmentBudget;
+              pdfBudgets.set(nativeThreadId, makeClaudeAttachmentBudget(used));
+            }
+            if (!deliveredAppContext.has(nativeThreadId)) {
+              const recorded = turnInput.providerThread.nativeMetadata?.claudeDeliveredAppContext;
+              if (recorded !== undefined) {
+                deliveredAppContext.set(nativeThreadId, new Map(Object.entries(recorded)));
+              }
+            }
+            if (!appliedSessionTitles.has(nativeThreadId)) {
+              const recordedTitle = turnInput.providerThread.nativeMetadata?.title;
+              if (recordedTitle !== undefined && recordedTitle !== null) {
+                appliedSessionTitles.set(nativeThreadId, recordedTitle);
+              }
+            }
+            // SCIENT-FORK:START — policy probes retain the pre-probe ownership check.
+            yield* queryOwnership.withPermits(1)(checkStartOwnership(startGeneration));
+            // SCIENT-FORK:END
+            // Plain prompts can launch Claude while skill discovery runs; promotion still needs the
+            // installed names cached before the turn begins accepting steers.
+            const loadTurnSkills = userInvocableSkills(turnInput.runtimePolicy.cwd).pipe(
+              Effect.tap((loaded) =>
+                Effect.sync(() => {
+                  runningTurnSkills.set(turnInput.providerThread.id, {
+                    providerTurnId,
+                    skills: loaded,
+                  });
+                }),
+              ),
+            );
+            const needsSkillsBeforeMessage =
+              promptUuid !== null &&
+              !turnInput.resume &&
+              (turnInput.message.attachments.length > 0 ||
+                hasClaudeSkillMention(turnInput.message.text));
+            const [skills, queryPolicy] = yield* Effect.all(
+              [
+                needsSkillsBeforeMessage ? loadTurnSkills : Effect.undefined,
+                queryPolicyForTurn(turnInput),
+              ],
+              { concurrency: "unbounded" },
+            );
+            const pdfReservation = yield* reserveClaudePdfBudget(
+              pdfBudgets.get(nativeThreadId)!,
+              persistAttachmentBudget(nativeThreadId),
+            );
+            const promptText = applyClaudePromptEffortPrefix(
+              turnInput.message.text,
+              compileClaudeModelSelection(turnInput.modelSelection, turnCatalog).promptEffort,
+            );
+            const appContext = turnInput.appContext ?? [];
+            const delivered = deliveredAppContext.get(nativeThreadId);
+            let appContextSent = false;
+            const userMessage =
+              promptUuid === null
+                ? null
+                : turnInput.resume
+                  ? {
+                      type: "user" as const,
+                      message: {
+                        role: "user" as const,
+                        content: [{ type: "text" as const, text: CLAUDE_RESUME_PROMPT }],
+                      },
+                      parent_tool_use_id: null,
+                      uuid: promptUuid,
+                    }
+                  : yield* makeClaudeUserMessageWithAttachments({
+                      text: promptText,
+                      // Mentions in inline handoff history are history, not this turn's skill.
+                      ...(turnInput.inlineContextLength === undefined
+                        ? {}
+                        : {
+                            skillMentionsFrom:
+                              promptText.length -
+                              turnInput.message.text.slice(turnInput.inlineContextLength).trimEnd()
+                                .length,
+                          }),
+                      attachments: turnInput.message.attachments,
+                      attachmentsDir,
+                      fileSystem,
+                      pdfReservation,
+                      ...(skills === undefined ? {} : { skills }),
+                      uuid: promptUuid,
+                    }).pipe(
+                      Effect.map((message) => {
+                        const withContext = withClaudeAppContext(
+                          message,
+                          unseenClaudeAppContext(appContext, delivered),
+                          pdfReservation,
+                        );
+                        appContextSent = withContext !== message;
+                        return withContext;
+                      }),
+                      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                      Effect.provideService(Path.Path, path),
+                    );
+            // SCIENT-FORK:START — replay belongs to the captured process if preparation yields past EOF.
+            if (
+              continuationQuery !== null &&
+              (continuationQuery.streamExited ||
+                continuationQuery.stopping ||
+                (yield* Ref.get(queryContext)) !== continuationQuery)
+            )
+              return yield* refuseQueryOwnership(CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL);
+            const [{ querySession, autoCompactWindow }] = yield* Effect.all(
+              [
+                openQuery(turnInput, nativeThreadId, queryPolicy, startGeneration),
+                promptUuid !== null && !needsSkillsBeforeMessage ? loadTurnSkills : Effect.void,
+              ],
+              { concurrency: "unbounded" },
+            );
+            // SCIENT-FORK:END
+            yield* applySessionTitle(
+              querySession.query,
+              querySession.nativeThreadId,
+              turnInput.appThread.title,
+            );
+            const context: ActiveClaudeTurnContext = {
+              input:
+                querySession.nativeThreadId === nativeThreadId
+                  ? turnInput
+                  : {
+                      ...turnInput,
+                      providerThread: adoptProviderThread(
+                        turnInput.providerThread,
+                        querySession.nativeThreadId,
+                      ),
+                    },
+              modelCatalog: turnCatalog,
+              autoCompactWindow,
+              canPrepareCompaction: yield* Deferred.make<boolean>(),
+              queryPolicy: querySession.queryPolicy,
+              nativeThreadId: querySession.nativeThreadId,
+              promptStarted: false,
+              nativeTurnId,
+              nativeMessageCursor: null,
+              // SCIENT-FORK: the cursor's turn has not gone on past it yet.
+              nativeCursorFollowed: false,
+              providerTurnId,
+              providerTurnOrdinal,
+              startedAt,
+              acceptedAt: null,
+              promptOffered: false,
+              itemOrdinals: new Map(),
+              planIds: new Map(),
+              assistant: {
+                fallbackText: "",
+                earlierFallbackText: "",
+                fallbackNativeItemId: `assistant:${turnInput.runId}`,
+                emittedNativeItemIds: new Set(),
+                streamBlocks: new Map(),
+                nextBlockIndex: new Map(),
+                snapshotBlockIndex: new Map(),
+                streamItems: new Map(),
+                lastReply: null,
+                noticeTexts: new Set(),
+                abandonedMessageIds: new Set(),
+              },
+              reasoning: {
+                messageId: null,
+                streamBlocks: new Map(),
+                nextBlockIndex: new Map(),
+                snapshotBlockIndex: new Map(),
+                lastThinking: null,
+                snapshots: new Set(),
+                blocks: new Map(),
+              },
+              streamUsage: null,
+              compactionTokens: undefined,
+              compactionFailure: null,
+              nativeSessionTitle: null,
+              toolCalls: new Map(),
+              compaction: null,
+              ignoredTaskIds: new Set(),
+              announcedUsageLimits: new Set(),
+              authenticationFailureMessage: undefined,
+              rejectedRateLimitTypes: new Set(),
+              rateLimitResetTimes: new Map(),
+              latestAssistantRateLimit: null,
+              // SCIENT-FORK: no assistant error yet.
+              latestAssistantError: undefined,
+              steeredSegmentUsage: [],
+              steersClosed: false,
+              steeredLedgerUsage: { inputTokens: 0, outputTokens: 0 },
+              rootModels: new Set(),
+              subagentsByTaskId: new Map(),
+              subagentsByToolUseId: new Map(),
+              promptUuid,
+              promptEcho:
+                isClaudeProviderContinuationTurn(turnInput) || turnInput.resume
+                  ? "confirmed"
+                  : "pending",
+              nativeWakeStarted: false,
+              gatedFramesBeforeEcho: 0,
+              heldRootFrames: [],
+              pendingSteers: new Map(),
+              steerUuids: new Set(),
+              steerBackgroundMoves: new Set(),
+              unresolvedToolUseBatches: new Map(),
+              heldResult: undefined,
+              executedModel: undefined,
+            };
+            if (
+              !(yield* backgroundCompactionEnabled) ||
+              (querySession.query.claimBackgroundCompaction !== undefined &&
+                !(yield* querySession.query.claimBackgroundCompaction))
+            ) {
+              yield* Deferred.succeed(context.canPrepareCompaction, false);
+            }
+            const attachTurn = Effect.gen(function* () {
+              yield* queryOwnership.withPermits(1)(
+                Effect.gen(function* () {
+                  yield* checkStartOwnership(startGeneration);
+                  // A query that ended or began stopping before the claim fails the start.
+                  if (
+                    (yield* Ref.get(queryContext)) !== querySession ||
+                    querySession.streamExited ||
+                    querySession.stopping
+                  )
+                    return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: CLAUDE_PROVIDER,
+                      detail: CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+                      ...(querySession.exitCause === undefined
+                        ? {}
+                        : { cause: querySession.exitCause }),
+                    });
+                  querySession.publishedRoot = {
+                    generation: startGeneration,
+                    providerTurnId,
+                    threadId: turnInput.threadId,
+                    providerThreadId: turnInput.providerThread.id,
+                    runId: turnInput.runId,
+                    attemptId: turnInput.attemptId,
+                    rootNodeId: turnInput.rootNodeId,
+                  };
+                  // The query may have adopted a new native session id since it opened.
+                  if (context.nativeThreadId !== querySession.nativeThreadId) {
+                    context.nativeThreadId = querySession.nativeThreadId;
+                    context.input = {
+                      ...context.input,
+                      providerThread: adoptProviderThread(
+                        context.input.providerThread,
+                        querySession.nativeThreadId,
+                      ),
+                    };
+                  }
+                  querySession.lastTurn = context;
+                  yield* Ref.set(activeTurn, context);
+                }),
+              );
+              if (
+                !isClaudeProviderContinuationTurn(turnInput) &&
+                permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) ===
+                  "bypassPermissions" &&
+                context.queryPolicy.permissionMode !== "bypassPermissions" &&
+                !announcedBypassDowngrades.has(turnInput.threadId)
+              ) {
+                announcedBypassDowngrades.add(turnInput.threadId);
+                if (announcedBypassDowngrades.size > 1000) {
+                  const oldest = announcedBypassDowngrades.values().next().value;
+                  if (oldest !== undefined) announcedBypassDowngrades.delete(oldest);
+                }
+                const nativeItemId = `bypass-policy-downgrade:${context.providerTurnId}`;
+                const notice =
+                  "Scient could not confirm Claude bypass permissions here, so Full access is running with approval checks.";
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CLAUDE_PROVIDER,
+                  turnItem: {
+                    id: idAllocator.derive.turnItemFromProviderItem({
+                      driver: CLAUDE_PROVIDER,
+                      nativeItemId,
+                    }),
+                    threadId: turnInput.threadId,
+                    runId: turnInput.runId,
+                    nodeId: turnInput.rootNodeId,
+                    providerThreadId: turnInput.providerThread.id,
+                    providerTurnId: context.providerTurnId,
+                    nativeItemRef: {
+                      driver: CLAUDE_PROVIDER,
+                      nativeId: nativeItemId,
+                      strength: "weak",
+                    },
+                    parentItemId: null,
+                    ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+                    type: "system_notice",
+                    status: "completed",
+                    title: notice,
+                    message: notice,
+                    startedAt,
+                    completedAt: startedAt,
+                    updatedAt: startedAt,
+                  },
+                });
+              }
+              // An init that arrived before this turn attached, as on a reused session.
+              yield* announceAutoFallback(context, querySession);
+              yield* emitProviderEvent({
+                type: "provider_turn.updated",
+                driver: CLAUDE_PROVIDER,
+                providerTurn: providerTurnPayload({
+                  context,
+                  status: "running",
+                  completedAt: null,
+                }),
+              });
+            });
+            // `offer` may call this twice; a second call must not restore notes compaction cleared.
+            let offerCommitted = false;
+            const commitOffer = () => {
+              if (offerCommitted) return;
+              offerCommitted = true;
+              pdfReservation.commit();
+              if (appContextSent) {
+                context.appContextOffered = claudeAppContextDigests(appContext);
+              }
+            };
+            // A user turn that races a wake leaves the buffer alone: the continuation run the
+            // worker queued behind this run drains it afterwards with correct attribution.
+            // Counted only when offered, so a turn that failed to start does not age reports.
+            const offerUserMessage =
+              userMessage === null
+                ? Effect.void
+                : Effect.gen(function* () {
+                    yield* startUserTurnForWakeReports(context.nativeThreadId);
+                    context.promptOffered = true;
+                    yield* emitProviderEvent({
+                      type: "provider_turn.updated",
+                      driver: CLAUDE_PROVIDER,
+                      threadId: turnInput.threadId,
+                      providerTurn: providerTurnPayload({
+                        context,
+                        status: "running",
+                        completedAt: null,
+                      }),
+                    });
+                    yield* Effect.uninterruptibleMask((restore) =>
+                      restore(querySession.query.offer(userMessage, commitOffer)).pipe(
+                        Effect.tap(() => Effect.sync(commitOffer)),
+                      ),
+                    ).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderAdapter.ProviderAdapterTurnStartError({
+                            driver: CLAUDE_PROVIDER,
+                            threadId: turnInput.threadId,
+                            providerThreadId: turnInput.providerThread.id,
+                            runId: turnInput.runId,
+                            providerTurn: providerTurnPayload({
+                              context,
+                              status: "running",
+                              completedAt: null,
+                            }),
+                            cause,
+                          }),
+                      ),
+                    );
+                  });
+            if (userMessage !== null && !turnInput.resume) {
+              yield* attachTurn;
+              yield* offerUserMessage;
+              return;
+            }
+            // Transcript reads suspend replay; hold SDK frames until the buffer is applied to preserve order.
+            yield* sdkMessageLock.withPermits(1)(
+              Effect.gen(function* () {
+                if (
+                  (yield* Ref.get(queryContext))?.query !== querySession.query ||
+                  querySession.streamExited ||
+                  querySession.stopping
+                ) {
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CLAUDE_PROVIDER,
+                    detail: "Claude provider query ended before the continuation could start.",
+                  });
+                }
+                // Live frames can finish while this continuation waits for the permit.
+                yield* attachTurn;
+                const nativeThreadId = context.nativeThreadId;
+                // Exit and interrupt cleanup can run during transcript reads.
+                // Keep pending outcomes visible until replay applies them.
+                const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
+                const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
+                // This run carries the Monitor tag, which starts no delegated follow-up, so a wake
+                // buffered behind the Monitor event is left for a continuation of its own.
+                const ownEndIndex =
+                  latch?.monitorEvent === true && latch.end !== undefined
+                    ? buffered.indexOf(latch.end)
+                    : -1;
+                const leavesLaterWake =
+                  ownEndIndex !== -1 &&
+                  (yield* holdsBufferedWake(nativeThreadId, buffered.slice(ownEndIndex + 1)));
+                const drained = leavesLaterWake ? buffered.slice(0, ownEndIndex + 1) : buffered;
+                yield* Ref.update(requestedContinuations, (current) => {
+                  const updated = new Map(current);
+                  updated.delete(nativeThreadId);
+                  return updated;
+                });
+                // The subagent wakes this continuation owed are now its run's work.
+                const subagents = yield* Ref.get(sessionSubagentsByTaskId);
+                if (
+                  (yield* Ref.get(lastProviderThreadByNativeThread))
+                    .get(nativeThreadId)
+                    ?.pendingBackgroundTasks?.some((task) => subagents.has(task.taskId))
+                ) {
+                  yield* emitRosterUpdate(nativeThreadId, context);
+                }
+                // A root frame clears the absorbed marker, so behind a split it is the later wake's
+                // and stays; the split wake was absorbed when its end is not a result.
+                const wakeAbsorbed = leavesLaterWake
+                  ? latch?.end?.type !== "result"
+                  : (yield* Ref.get(absorbedWakes)).has(nativeThreadId);
+                if (!leavesLaterWake) yield* forgetAbsorbedWake(nativeThreadId);
+                if (drained.length === 0) {
+                  // A native resume prompts after the replay below.
+                  if (turnInput.resume) return;
+                  // Spurious continuation (buffer already lost with a recycled
+                  // session, or a duplicate request): settle immediately instead
+                  // of leaving a run waiting on a prompt that was never sent.
+                  const completedAt = yield* DateTime.now;
+                  yield* finalizeActiveTurn({ context, status: "completed", completedAt });
+                  return;
+                }
+                // Replay results last to avoid rebuffering later frames. An empty turn's result must not settle a newer running turn.
+                const lastResultIndex = drained.findLastIndex((entry) => entry.type === "result");
+                const tailResult = drained[lastResultIndex];
+                const emptyTurnBeforeNextTurn =
+                  tailResult?.type === "result" &&
+                  tailResult.num_turns === 0 &&
+                  !tailResult.is_error &&
+                  terminalStatusFromResult(tailResult) === "completed" &&
+                  drained
+                    .slice(lastResultIndex + 1)
+                    .some((entry) => isClaudeTurnStartMessage(entry));
+                // The CLI can append empty task successes after a failure. Filter
+                // those for replay without changing the raw-tail successor guard.
+                const replayResultIndex = drained.findLastIndex(
+                  (entry) =>
+                    entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
+                );
+                const lastResult =
+                  drained[replayResultIndex === -1 ? lastResultIndex : replayResultIndex];
+                const opaqueReplayTombstones = taskIdSetForNativeThread(
+                  yield* Ref.get(opaqueBackgroundTaskReplayTombstonesByNativeThread),
+                  nativeThreadId,
+                );
+                const hasOpaqueTaskNotification = drained.some(
+                  (entry) =>
+                    entry.type === "system" &&
+                    entry.subtype === "task_notification" &&
+                    opaqueReplayTombstones.has(entry.task_id),
+                );
+                for (const entry of drained) {
+                  if (
+                    !(yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages.includes(entry)
+                  ) {
+                    continue;
+                  }
+                  // SCIENT-FORK:START — a wake buffered by an exited process can report a
+                  // subagent that process's exit already settled; replay must not restart it.
+                  const entrySource = bufferedWakeSources.get(entry);
+                  const exitedTaskId =
+                    entrySource !== undefined &&
+                    entrySource !== querySession.query &&
+                    entry.type === "system" &&
+                    (entry.subtype === "task_started" ||
+                      entry.subtype === "task_progress" ||
+                      entry.subtype === "task_notification")
+                      ? entry.task_id
+                      : undefined;
+                  const exitedSubagent =
+                    exitedTaskId === undefined
+                      ? undefined
+                      : (yield* Ref.get(sessionSubagentsByTaskId)).get(exitedTaskId);
+                  const settledByExit =
+                    exitedSubagent !== undefined && exitedSubagent.task.status !== "running";
+                  // SCIENT-FORK:END
+                  if (entry.type !== "result" && !settledByExit) {
+                    yield* handleSdkMessage({ query: querySession.query, message: entry });
+                  }
+                  yield* Ref.update(wakeBuffers, (current) => {
+                    const buffered = current.get(nativeThreadId);
+                    if (buffered === undefined) return current;
+                    const index = buffered.messages.indexOf(entry);
+                    if (index === -1) return current;
+                    // An idle handler may requeue this same frame for the next continuation.
+                    const messages = [
+                      ...buffered.messages.slice(0, index),
+                      ...buffered.messages.slice(index + 1),
+                    ];
+                    const next = new Map(current);
+                    if (messages.length === 0) next.delete(nativeThreadId);
+                    else next.set(nativeThreadId, { ...buffered, messages });
+                    return next;
+                  });
+                }
+                if (lastResult !== undefined && !emptyTurnBeforeNextTurn) {
+                  yield* handleSdkMessage({ query: querySession.query, message: lastResult });
+                  if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
+                  return;
+                }
+                const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
+                const wakeSource =
+                  wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
+                if (wakeAbsorbed || (hasOpaqueTaskNotification && !context.nativeWakeStarted)) {
+                  const completedAt = yield* DateTime.now;
+                  yield* finalizeActiveTurn({ context, status: "completed", completedAt });
+                  if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
+                } else if (
+                  context.nativeWakeStarted &&
+                  !turnInput.resume &&
+                  wakeSource !== undefined &&
+                  wakeSource !== querySession.query
+                ) {
+                  // The query that wrote this partial reply is gone and never sends its result.
+                  // Settle replayed subagents here so finalize sends no stopTask to this query.
+                  for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
+                    if (
+                      subagent.task.status !== "running" ||
+                      subagent.task.runId !== context.input.runId
+                    ) {
+                      continue;
+                    }
+                    yield* updateClaudeSubagentNode({
+                      context,
+                      taskId,
+                      status: "cancelled",
+                      processExited: true,
+                      onlyIfRunningInRun: context.input.runId,
+                    });
+                  }
+                  const completedAt = yield* DateTime.now;
+                  yield* finalizeActiveTurn({ context, status: "interrupted", completedAt });
+                  if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
+                } else if (!context.nativeWakeStarted && !turnInput.resume) {
+                  yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE).pipe(
+                    Effect.andThen(
+                      sdkMessageLock.withPermits(1)(
+                        Effect.gen(function* () {
+                          if (
+                            (yield* Ref.get(activeTurn)) !== context ||
+                            (yield* Ref.get(queryContext)) !== querySession ||
+                            querySession.stopping ||
+                            context.nativeWakeStarted ||
+                            (yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
+                          )
+                            return;
+                          yield* Effect.logWarning(
+                            "orchestration-v2.claude-wake-turn-never-opened",
+                            {
+                              providerTurnId: context.providerTurnId,
+                              nativeThreadId: context.nativeThreadId,
+                            },
+                          );
+                          const completedAt = yield* DateTime.now;
+                          yield* finalizeActiveTurn({
+                            context,
+                            status: "completed",
+                            completedAt,
+                          });
+                        }),
+                      ),
+                    ),
+                    Effect.forkIn(sessionScope),
+                  );
+                }
+              }),
+            );
+            if (userMessage !== null) {
+              yield* sdkMessageLock.withPermits(1)(
+                Effect.gen(function* () {
+                  if ((yield* Ref.get(activeTurn)) === context) yield* offerUserMessage;
+                }),
+              );
+            }
+          },
+        );
+
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
             const continuationQuery = isClaudeProviderContinuationTurn(turnInput)
@@ -17305,650 +17943,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return yield* Effect.acquireUseRelease(
               reserveStart,
               (startGeneration) =>
-                Effect.gen(function* () {
-                  const startedAt = yield* DateTime.now;
-                  const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
-                  const nativeTurnId = `turn:${turnInput.attemptId}`;
-                  // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
-                  const promptUuid = isClaudeProviderContinuationTurn(turnInput)
-                    ? null
-                    : yield* random.uuidV4().pipe(
-                        Effect.filterOrFail(isClaudePromptUuid),
-                        Effect.mapError(
-                          (cause) =>
-                            new ProviderAdapter.ProviderAdapterProtocolError({
-                              driver: CLAUDE_PROVIDER,
-                              detail: "Failed to allocate a Claude prompt uuid.",
-                              payload: cause,
-                            }),
-                        ),
-                      );
-
-                  const providerTurnId = idAllocator.derive.providerTurn({
-                    driver: CLAUDE_PROVIDER,
-                    nativeTurnId,
-                  });
-                  const providerTurnOrdinal = turnInput.providerTurnOrdinal;
-                  yield* Ref.update(lastTurnRouteByNativeThread, (current) => {
-                    const updated = new Map(current);
-                    updated.set(nativeThreadId, {
-                      threadId: turnInput.threadId,
-                      providerThreadId: turnInput.providerThread.id,
-                    });
-                    return updated;
-                  });
-                  // A queued turn's snapshot can predate another task's exit.
-                  const owedWakeTasks = yield* owedWakeTasksForNativeThread(nativeThreadId);
-                  yield* rememberProviderThread(
-                    owedWakeTasks.length === 0
-                      ? turnInput.providerThread
-                      : {
-                          ...turnInput.providerThread,
-                          pendingBackgroundTasks: [
-                            ...(turnInput.providerThread.pendingBackgroundTasks ?? []),
-                            ...owedWakeTasks.filter(
-                              (task) =>
-                                !(turnInput.providerThread.pendingBackgroundTasks ?? []).some(
-                                  (current) => current.taskId === task.taskId,
-                                ),
-                            ),
-                          ],
-                        },
-                  );
-                  if (!goalsByNativeThread.has(nativeThreadId))
-                    goalsByNativeThread.set(nativeThreadId, turnInput.providerThread.goal ?? null);
-                  if (!pdfBudgets.has(nativeThreadId)) {
-                    const used = turnInput.providerThread.nativeMetadata?.claudeAttachmentBudget;
-                    pdfBudgets.set(nativeThreadId, makeClaudeAttachmentBudget(used));
-                  }
-                  if (!deliveredAppContext.has(nativeThreadId)) {
-                    const recorded =
-                      turnInput.providerThread.nativeMetadata?.claudeDeliveredAppContext;
-                    if (recorded !== undefined) {
-                      deliveredAppContext.set(nativeThreadId, new Map(Object.entries(recorded)));
-                    }
-                  }
-                  if (!appliedSessionTitles.has(nativeThreadId)) {
-                    const recordedTitle = turnInput.providerThread.nativeMetadata?.title;
-                    if (recordedTitle !== undefined && recordedTitle !== null) {
-                      appliedSessionTitles.set(nativeThreadId, recordedTitle);
-                    }
-                  }
-                  // SCIENT-FORK:START — policy probes retain the pre-probe ownership check.
-                  yield* queryOwnership.withPermits(1)(checkStartOwnership(startGeneration));
-                  // SCIENT-FORK:END
-                  // Plain prompts can launch Claude while skill discovery runs; promotion still needs the
-                  // installed names cached before the turn begins accepting steers.
-                  const loadTurnSkills = userInvocableSkills(turnInput.runtimePolicy.cwd).pipe(
-                    Effect.tap((loaded) =>
-                      Effect.sync(() => {
-                        runningTurnSkills.set(turnInput.providerThread.id, {
-                          providerTurnId,
-                          skills: loaded,
-                        });
-                      }),
-                    ),
-                  );
-                  const needsSkillsBeforeMessage =
-                    promptUuid !== null &&
-                    !turnInput.resume &&
-                    (turnInput.message.attachments.length > 0 ||
-                      hasClaudeSkillMention(turnInput.message.text));
-                  const [skills, queryPolicy] = yield* Effect.all(
-                    [
-                      needsSkillsBeforeMessage ? loadTurnSkills : Effect.undefined,
-                      queryPolicyForTurn(turnInput),
-                    ],
-                    { concurrency: "unbounded" },
-                  );
-                  const pdfReservation = yield* reserveClaudePdfBudget(
-                    pdfBudgets.get(nativeThreadId)!,
-                    persistAttachmentBudget(nativeThreadId),
-                  );
-                  const promptText = applyClaudePromptEffortPrefix(
-                    turnInput.message.text,
-                    compileClaudeModelSelection(turnInput.modelSelection, turnCatalog).promptEffort,
-                  );
-                  const appContext = turnInput.appContext ?? [];
-                  const delivered = deliveredAppContext.get(nativeThreadId);
-                  let appContextSent = false;
-                  const userMessage =
-                    promptUuid === null
-                      ? null
-                      : turnInput.resume
-                        ? {
-                            type: "user" as const,
-                            message: {
-                              role: "user" as const,
-                              content: [{ type: "text" as const, text: CLAUDE_RESUME_PROMPT }],
-                            },
-                            parent_tool_use_id: null,
-                            uuid: promptUuid,
-                          }
-                        : yield* makeClaudeUserMessageWithAttachments({
-                            text: promptText,
-                            // Mentions in inline handoff history are history, not this turn's skill.
-                            ...(turnInput.inlineContextLength === undefined
-                              ? {}
-                              : {
-                                  skillMentionsFrom:
-                                    promptText.length -
-                                    turnInput.message.text
-                                      .slice(turnInput.inlineContextLength)
-                                      .trimEnd().length,
-                                }),
-                            attachments: turnInput.message.attachments,
-                            attachmentsDir,
-                            fileSystem,
-                            pdfReservation,
-                            ...(skills === undefined ? {} : { skills }),
-                            uuid: promptUuid,
-                          }).pipe(
-                            Effect.map((message) => {
-                              const withContext = withClaudeAppContext(
-                                message,
-                                unseenClaudeAppContext(appContext, delivered),
-                                pdfReservation,
-                              );
-                              appContextSent = withContext !== message;
-                              return withContext;
-                            }),
-                            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                            Effect.provideService(Path.Path, path),
-                          );
-                  // SCIENT-FORK:START — replay belongs to the captured process if preparation yields past EOF.
-                  if (
-                    continuationQuery !== null &&
-                    (continuationQuery.streamExited ||
-                      continuationQuery.stopping ||
-                      (yield* Ref.get(queryContext)) !== continuationQuery)
-                  )
-                    return yield* refuseQueryOwnership(CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL);
-                  const [{ querySession, autoCompactWindow }] = yield* Effect.all(
-                    [
-                      openQuery(turnInput, nativeThreadId, queryPolicy, startGeneration),
-                      promptUuid !== null && !needsSkillsBeforeMessage
-                        ? loadTurnSkills
-                        : Effect.void,
-                    ],
-                    { concurrency: "unbounded" },
-                  );
-                  // SCIENT-FORK:END
-                  yield* applySessionTitle(
-                    querySession.query,
-                    querySession.nativeThreadId,
-                    turnInput.appThread.title,
-                  );
-                  const context: ActiveClaudeTurnContext = {
-                    input:
-                      querySession.nativeThreadId === nativeThreadId
-                        ? turnInput
-                        : {
-                            ...turnInput,
-                            providerThread: adoptProviderThread(
-                              turnInput.providerThread,
-                              querySession.nativeThreadId,
-                            ),
-                          },
-                    modelCatalog: turnCatalog,
-                    autoCompactWindow,
-                    canPrepareCompaction: yield* Deferred.make<boolean>(),
-                    queryPolicy: querySession.queryPolicy,
-                    nativeThreadId: querySession.nativeThreadId,
-                    promptStarted: false,
-                    nativeTurnId,
-                    nativeMessageCursor: null,
-                    // SCIENT-FORK: the cursor's turn has not gone on past it yet.
-                    nativeCursorFollowed: false,
-                    providerTurnId,
-                    providerTurnOrdinal,
-                    startedAt,
-                    acceptedAt: null,
-                    promptOffered: false,
-                    itemOrdinals: new Map(),
-                    planIds: new Map(),
-                    assistant: {
-                      fallbackText: "",
-                      earlierFallbackText: "",
-                      fallbackNativeItemId: `assistant:${turnInput.runId}`,
-                      emittedNativeItemIds: new Set(),
-                      streamBlocks: new Map(),
-                      nextBlockIndex: new Map(),
-                      snapshotBlockIndex: new Map(),
-                      streamItems: new Map(),
-                      lastReply: null,
-                      noticeTexts: new Set(),
-                      abandonedMessageIds: new Set(),
-                    },
-                    reasoning: {
-                      messageId: null,
-                      streamBlocks: new Map(),
-                      nextBlockIndex: new Map(),
-                      snapshotBlockIndex: new Map(),
-                      lastThinking: null,
-                      snapshots: new Set(),
-                      blocks: new Map(),
-                    },
-                    streamUsage: null,
-                    compactionTokens: undefined,
-                    compactionFailure: null,
-                    nativeSessionTitle: null,
-                    toolCalls: new Map(),
-                    compaction: null,
-                    ignoredTaskIds: new Set(),
-                    announcedUsageLimits: new Set(),
-                    authenticationFailureMessage: undefined,
-                    rejectedRateLimitTypes: new Set(),
-                    rateLimitResetTimes: new Map(),
-                    latestAssistantRateLimit: null,
-                    // SCIENT-FORK: no assistant error yet.
-                    latestAssistantError: undefined,
-                    steeredSegmentUsage: [],
-                    steersClosed: false,
-                    steeredLedgerUsage: { inputTokens: 0, outputTokens: 0 },
-                    rootModels: new Set(),
-                    subagentsByTaskId: new Map(),
-                    subagentsByToolUseId: new Map(),
-                    promptUuid,
-                    promptEcho:
-                      isClaudeProviderContinuationTurn(turnInput) || turnInput.resume
-                        ? "confirmed"
-                        : "pending",
-                    nativeWakeStarted: false,
-                    gatedFramesBeforeEcho: 0,
-                    heldRootFrames: [],
-                    pendingSteers: new Map(),
-                    steerUuids: new Set(),
-                    steerBackgroundMoves: new Set(),
-                    unresolvedToolUseBatches: new Map(),
-                    heldResult: undefined,
-                    executedModel: undefined,
-                  };
-                  if (
-                    !(yield* backgroundCompactionEnabled) ||
-                    (querySession.query.claimBackgroundCompaction !== undefined &&
-                      !(yield* querySession.query.claimBackgroundCompaction))
-                  ) {
-                    yield* Deferred.succeed(context.canPrepareCompaction, false);
-                  }
-                  const attachTurn = Effect.gen(function* () {
-                    yield* queryOwnership.withPermits(1)(
-                      Effect.gen(function* () {
-                        yield* checkStartOwnership(startGeneration);
-                        // A query that ended or began stopping before the claim fails the start.
-                        if (
-                          (yield* Ref.get(queryContext)) !== querySession ||
-                          querySession.streamExited ||
-                          querySession.stopping
-                        )
-                          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                            driver: CLAUDE_PROVIDER,
-                            detail: CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
-                            ...(querySession.exitCause === undefined
-                              ? {}
-                              : { cause: querySession.exitCause }),
-                          });
-                        querySession.publishedRoot = {
-                          generation: startGeneration,
-                          providerTurnId,
-                          threadId: turnInput.threadId,
-                          providerThreadId: turnInput.providerThread.id,
-                          runId: turnInput.runId,
-                          attemptId: turnInput.attemptId,
-                          rootNodeId: turnInput.rootNodeId,
-                        };
-                        // The query may have adopted a new native session id since it opened.
-                        if (context.nativeThreadId !== querySession.nativeThreadId) {
-                          context.nativeThreadId = querySession.nativeThreadId;
-                          context.input = {
-                            ...context.input,
-                            providerThread: adoptProviderThread(
-                              context.input.providerThread,
-                              querySession.nativeThreadId,
-                            ),
-                          };
-                        }
-                        querySession.lastTurn = context;
-                        yield* Ref.set(activeTurn, context);
-                      }),
-                    );
-                    if (
-                      !isClaudeProviderContinuationTurn(turnInput) &&
-                      permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) ===
-                        "bypassPermissions" &&
-                      context.queryPolicy.permissionMode !== "bypassPermissions" &&
-                      !announcedBypassDowngrades.has(turnInput.threadId)
-                    ) {
-                      announcedBypassDowngrades.add(turnInput.threadId);
-                      if (announcedBypassDowngrades.size > 1000) {
-                        const oldest = announcedBypassDowngrades.values().next().value;
-                        if (oldest !== undefined) announcedBypassDowngrades.delete(oldest);
-                      }
-                      const nativeItemId = `bypass-policy-downgrade:${context.providerTurnId}`;
-                      const notice =
-                        "Scient could not confirm Claude bypass permissions here, so Full access is running with approval checks.";
-                      yield* emitProviderEvent({
-                        type: "turn_item.updated",
-                        driver: CLAUDE_PROVIDER,
-                        turnItem: {
-                          id: idAllocator.derive.turnItemFromProviderItem({
-                            driver: CLAUDE_PROVIDER,
-                            nativeItemId,
-                          }),
-                          threadId: turnInput.threadId,
-                          runId: turnInput.runId,
-                          nodeId: turnInput.rootNodeId,
-                          providerThreadId: turnInput.providerThread.id,
-                          providerTurnId: context.providerTurnId,
-                          nativeItemRef: {
-                            driver: CLAUDE_PROVIDER,
-                            nativeId: nativeItemId,
-                            strength: "weak",
-                          },
-                          parentItemId: null,
-                          ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-                          type: "system_notice",
-                          status: "completed",
-                          title: notice,
-                          message: notice,
-                          startedAt,
-                          completedAt: startedAt,
-                          updatedAt: startedAt,
-                        },
-                      });
-                    }
-                    // An init that arrived before this turn attached, as on a reused session.
-                    yield* announceAutoFallback(context, querySession);
-                    yield* emitProviderEvent({
-                      type: "provider_turn.updated",
-                      driver: CLAUDE_PROVIDER,
-                      providerTurn: providerTurnPayload({
-                        context,
-                        status: "running",
-                        completedAt: null,
-                      }),
-                    });
-                  });
-                  // `offer` may call this twice; a second call must not restore notes compaction cleared.
-                  let offerCommitted = false;
-                  const commitOffer = () => {
-                    if (offerCommitted) return;
-                    offerCommitted = true;
-                    pdfReservation.commit();
-                    if (appContextSent) {
-                      context.appContextOffered = claudeAppContextDigests(appContext);
-                    }
-                  };
-                  // A user turn that races a wake leaves the buffer alone: the continuation run the
-                  // worker queued behind this run drains it afterwards with correct attribution.
-                  // Counted only when offered, so a turn that failed to start does not age reports.
-                  const offerUserMessage =
-                    userMessage === null
-                      ? Effect.void
-                      : Effect.gen(function* () {
-                          yield* startUserTurnForWakeReports(context.nativeThreadId);
-                          context.promptOffered = true;
-                          yield* emitProviderEvent({
-                            type: "provider_turn.updated",
-                            driver: CLAUDE_PROVIDER,
-                            threadId: turnInput.threadId,
-                            providerTurn: providerTurnPayload({
-                              context,
-                              status: "running",
-                              completedAt: null,
-                            }),
-                          });
-                          yield* Effect.uninterruptibleMask((restore) =>
-                            restore(querySession.query.offer(userMessage, commitOffer)).pipe(
-                              Effect.tap(() => Effect.sync(commitOffer)),
-                            ),
-                          ).pipe(
-                            Effect.mapError(
-                              (cause) =>
-                                new ProviderAdapter.ProviderAdapterTurnStartError({
-                                  driver: CLAUDE_PROVIDER,
-                                  threadId: turnInput.threadId,
-                                  providerThreadId: turnInput.providerThread.id,
-                                  runId: turnInput.runId,
-                                  providerTurn: providerTurnPayload({
-                                    context,
-                                    status: "running",
-                                    completedAt: null,
-                                  }),
-                                  cause,
-                                }),
-                            ),
-                          );
-                        });
-                  if (userMessage !== null && !turnInput.resume) {
-                    yield* attachTurn;
-                    yield* offerUserMessage;
-                    return;
-                  }
-                  // Transcript reads suspend replay; hold SDK frames until the buffer is applied to preserve order.
-                  yield* sdkMessageLock.withPermits(1)(
-                    Effect.gen(function* () {
-                      if (
-                        (yield* Ref.get(queryContext))?.query !== querySession.query ||
-                        querySession.streamExited ||
-                        querySession.stopping
-                      ) {
-                        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                          driver: CLAUDE_PROVIDER,
-                          detail:
-                            "Claude provider query ended before the continuation could start.",
-                        });
-                      }
-                      // Live frames can finish while this continuation waits for the permit.
-                      yield* attachTurn;
-                      const nativeThreadId = context.nativeThreadId;
-                      // Exit and interrupt cleanup can run during transcript reads.
-                      // Keep pending outcomes visible until replay applies them.
-                      const buffered =
-                        (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [];
-                      const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
-                      // This run carries the Monitor tag, which starts no delegated follow-up, so a wake
-                      // buffered behind the Monitor event is left for a continuation of its own.
-                      const ownEndIndex =
-                        latch?.monitorEvent === true && latch.end !== undefined
-                          ? buffered.indexOf(latch.end)
-                          : -1;
-                      const leavesLaterWake =
-                        ownEndIndex !== -1 &&
-                        (yield* holdsBufferedWake(nativeThreadId, buffered.slice(ownEndIndex + 1)));
-                      const drained = leavesLaterWake
-                        ? buffered.slice(0, ownEndIndex + 1)
-                        : buffered;
-                      yield* Ref.update(requestedContinuations, (current) => {
-                        const updated = new Map(current);
-                        updated.delete(nativeThreadId);
-                        return updated;
-                      });
-                      // The subagent wakes this continuation owed are now its run's work.
-                      const subagents = yield* Ref.get(sessionSubagentsByTaskId);
-                      if (
-                        (yield* Ref.get(lastProviderThreadByNativeThread))
-                          .get(nativeThreadId)
-                          ?.pendingBackgroundTasks?.some((task) => subagents.has(task.taskId))
-                      ) {
-                        yield* emitRosterUpdate(nativeThreadId, context);
-                      }
-                      // A root frame clears the absorbed marker, so behind a split it is the later wake's
-                      // and stays; the split wake was absorbed when its end is not a result.
-                      const wakeAbsorbed = leavesLaterWake
-                        ? latch?.end?.type !== "result"
-                        : (yield* Ref.get(absorbedWakes)).has(nativeThreadId);
-                      if (!leavesLaterWake) yield* forgetAbsorbedWake(nativeThreadId);
-                      if (drained.length === 0) {
-                        // A native resume prompts after the replay below.
-                        if (turnInput.resume) return;
-                        // Spurious continuation (buffer already lost with a recycled
-                        // session, or a duplicate request): settle immediately instead
-                        // of leaving a run waiting on a prompt that was never sent.
-                        const completedAt = yield* DateTime.now;
-                        yield* finalizeActiveTurn({ context, status: "completed", completedAt });
-                        return;
-                      }
-                      // Replay results last to avoid rebuffering later frames. An empty turn's result must not settle a newer running turn.
-                      const lastResultIndex = drained.findLastIndex(
-                        (entry) => entry.type === "result",
-                      );
-                      const tailResult = drained[lastResultIndex];
-                      const emptyTurnBeforeNextTurn =
-                        tailResult?.type === "result" &&
-                        tailResult.num_turns === 0 &&
-                        !tailResult.is_error &&
-                        terminalStatusFromResult(tailResult) === "completed" &&
-                        drained
-                          .slice(lastResultIndex + 1)
-                          .some((entry) => isClaudeTurnStartMessage(entry));
-                      // The CLI can append empty task successes after a failure. Filter
-                      // those for replay without changing the raw-tail successor guard.
-                      const replayResultIndex = drained.findLastIndex(
-                        (entry) =>
-                          entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
-                      );
-                      const lastResult =
-                        drained[replayResultIndex === -1 ? lastResultIndex : replayResultIndex];
-                      const opaqueReplayTombstones = taskIdSetForNativeThread(
-                        yield* Ref.get(opaqueBackgroundTaskReplayTombstonesByNativeThread),
-                        nativeThreadId,
-                      );
-                      const hasOpaqueTaskNotification = drained.some(
-                        (entry) =>
-                          entry.type === "system" &&
-                          entry.subtype === "task_notification" &&
-                          opaqueReplayTombstones.has(entry.task_id),
-                      );
-                      for (const entry of drained) {
-                        if (
-                          !(yield* Ref.get(wakeBuffers))
-                            .get(nativeThreadId)
-                            ?.messages.includes(entry)
-                        ) {
-                          continue;
-                        }
-                        // SCIENT-FORK:START — a wake buffered by an exited process can report a
-                        // subagent that process's exit already settled; replay must not restart it.
-                        const entrySource = bufferedWakeSources.get(entry);
-                        const exitedTaskId =
-                          entrySource !== undefined &&
-                          entrySource !== querySession.query &&
-                          entry.type === "system" &&
-                          (entry.subtype === "task_started" ||
-                            entry.subtype === "task_progress" ||
-                            entry.subtype === "task_notification")
-                            ? entry.task_id
-                            : undefined;
-                        const exitedSubagent =
-                          exitedTaskId === undefined
-                            ? undefined
-                            : (yield* Ref.get(sessionSubagentsByTaskId)).get(exitedTaskId);
-                        const settledByExit =
-                          exitedSubagent !== undefined && exitedSubagent.task.status !== "running";
-                        // SCIENT-FORK:END
-                        if (entry.type !== "result" && !settledByExit) {
-                          yield* handleSdkMessage({ query: querySession.query, message: entry });
-                        }
-                        yield* Ref.update(wakeBuffers, (current) => {
-                          const buffered = current.get(nativeThreadId);
-                          if (buffered === undefined) return current;
-                          const index = buffered.messages.indexOf(entry);
-                          if (index === -1) return current;
-                          // An idle handler may requeue this same frame for the next continuation.
-                          const messages = [
-                            ...buffered.messages.slice(0, index),
-                            ...buffered.messages.slice(index + 1),
-                          ];
-                          const next = new Map(current);
-                          if (messages.length === 0) next.delete(nativeThreadId);
-                          else next.set(nativeThreadId, { ...buffered, messages });
-                          return next;
-                        });
-                      }
-                      if (lastResult !== undefined && !emptyTurnBeforeNextTurn) {
-                        yield* handleSdkMessage({ query: querySession.query, message: lastResult });
-                        if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
-                        return;
-                      }
-                      const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
-                      const wakeSource =
-                        wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
-                      if (
-                        wakeAbsorbed ||
-                        (hasOpaqueTaskNotification && !context.nativeWakeStarted)
-                      ) {
-                        const completedAt = yield* DateTime.now;
-                        yield* finalizeActiveTurn({ context, status: "completed", completedAt });
-                        if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
-                      } else if (
-                        context.nativeWakeStarted &&
-                        !turnInput.resume &&
-                        wakeSource !== undefined &&
-                        wakeSource !== querySession.query
-                      ) {
-                        // The query that wrote this partial reply is gone and never sends its result.
-                        // Settle replayed subagents here so finalize sends no stopTask to this query.
-                        for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
-                          if (
-                            subagent.task.status !== "running" ||
-                            subagent.task.runId !== context.input.runId
-                          ) {
-                            continue;
-                          }
-                          yield* updateClaudeSubagentNode({
-                            context,
-                            taskId,
-                            status: "cancelled",
-                            processExited: true,
-                            onlyIfRunningInRun: context.input.runId,
-                          });
-                        }
-                        const completedAt = yield* DateTime.now;
-                        yield* finalizeActiveTurn({ context, status: "interrupted", completedAt });
-                        if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
-                      } else if (!context.nativeWakeStarted && !turnInput.resume) {
-                        yield* Effect.sleep(CLAUDE_WAKE_TURN_START_DEADLINE).pipe(
-                          Effect.andThen(
-                            sdkMessageLock.withPermits(1)(
-                              Effect.gen(function* () {
-                                if (
-                                  (yield* Ref.get(activeTurn)) !== context ||
-                                  (yield* Ref.get(queryContext)) !== querySession ||
-                                  querySession.stopping ||
-                                  context.nativeWakeStarted ||
-                                  (yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
-                                )
-                                  return;
-                                yield* Effect.logWarning(
-                                  "orchestration-v2.claude-wake-turn-never-opened",
-                                  {
-                                    providerTurnId: context.providerTurnId,
-                                    nativeThreadId: context.nativeThreadId,
-                                  },
-                                );
-                                const completedAt = yield* DateTime.now;
-                                yield* finalizeActiveTurn({
-                                  context,
-                                  status: "completed",
-                                  completedAt,
-                                });
-                              }),
-                            ),
-                          ),
-                          Effect.forkIn(sessionScope),
-                        );
-                      }
-                    }),
-                  );
-                  if (userMessage !== null) {
-                    yield* sdkMessageLock.withPermits(1)(
-                      Effect.gen(function* () {
-                        if ((yield* Ref.get(activeTurn)) === context) yield* offerUserMessage;
-                      }),
-                    );
-                  }
-                }),
+                startReservedTurn(turnInput, continuationQuery, turnCatalog, startGeneration),
               (startGeneration) =>
                 queryOwnership.withPermits(1)(
                   Effect.sync(() => {
