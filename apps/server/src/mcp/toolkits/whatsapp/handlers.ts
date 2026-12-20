@@ -85,6 +85,18 @@ const requireWhatsApp = McpInvocationContext.requireMcpCapability("whatsapp").pi
 const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   McpToolAccess.requiringGrantHere("whatsapp", McpToolAccess.reads(handle));
 
+const writes = <P, A>(
+  handle: (wa: WhatsAppService["Service"], input: P) => Effect.Effect<A, WhatsAppToolError>,
+) =>
+  McpToolAccess.requiringGrantHere(
+    "whatsapp",
+    McpToolAccess.writesWithCapability((input: P) =>
+      requireWhatsApp.pipe(
+        Effect.flatMap((wa) => handle(wa, input).pipe(Effect.mapError(withCode))),
+      ),
+    ),
+  );
+
 export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
   whatsapp_status: reads(() =>
     requireWhatsApp.pipe(
@@ -112,6 +124,7 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((messages) => ({ messages })),
     ),
   ),
+  whatsapp_history: writes((wa, { chat }) => wa.history(chat)),
   whatsapp_attachment: reads((input) =>
     requireWhatsApp.pipe(
       Effect.flatMap((wa) => wa.attachment(input).pipe(Effect.mapError(withCode))),

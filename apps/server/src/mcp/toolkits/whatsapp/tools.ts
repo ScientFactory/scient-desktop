@@ -133,6 +133,20 @@ const Target = {
   id: Text.annotate({ description: "Message ID in that chat." }),
 };
 
+const HistoryTool = Tool.make("whatsapp_history", {
+  description:
+    "Ask the phone for one earlier batch of WhatsApp messages. Sync briefly pauses. Check whatsapp_messages with oldestFirst afterwards. received=false means requested but no response yet. Never assume the chat begins there.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget, chat: Target.chat }),
+  success: Schema.Struct({ chat: Schema.String, received: Schema.Boolean }),
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Request older WhatsApp messages")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
 const AttachmentTool = Tool.make("whatsapp_attachment", {
   description: `Open one WhatsApp attachment (up to 50 MB) in private temporary storage on this host. Includes local transcription of the first ten minutes of audio or video. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct(Target),
@@ -233,6 +247,7 @@ export const WhatsAppToolkit = Toolkit.make(
   ChatsTool,
   MessagesTool,
   AttachmentTool,
+  HistoryTool,
   SearchTool,
   ContactsTool,
   SendTool,

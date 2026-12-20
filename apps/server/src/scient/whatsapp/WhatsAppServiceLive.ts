@@ -1329,60 +1329,121 @@ const make = Effect.gen(function* () {
     return `Scient ${suffix}`;
   });
 
-  // wacli's group creation requires the sole writable session. Hold the same lifecycle
-  // lock as unlink, drain current calls and resume the supervisor even on a lost response.
-  const createGroup = control
-    .withPermits(1)(
-      agentCalls.withPermits(AGENT_CALLS)(
-        Effect.gen(function* () {
-          const link = yield* requireLink;
-          if (link.connection !== "connected")
-            return yield* new WhatsAppToolError({
-              code: "not-connected",
-              message: "Wait for WhatsApp to reconnect.",
-            });
-          const name = yield* nextGroupName;
-          const uncertain = new WhatsAppToolError({
-            code: "invalid-input",
-            message:
-              "Couldn’t confirm group creation. Check WhatsApp for a Scient group before trying again.",
-          });
-          const create = Effect.gen(function* () {
-            const cmd = yield* command(
-              ["--json", "groups", "create", `--name=${name}`, "--join-approval", "--locked"],
-              "groups create",
-            );
-            const output = yield* runWacli({
-              ...cmd,
-              timeout: PROBE_TIMEOUT,
-              maxStdoutBytes: MAX_STDOUT_BYTES,
-            });
-            const result = envelopeOf(output);
-            const data = result?.data;
-            if (
-              output.exitCode !== 0 ||
-              !result?.success ||
-              typeof data !== "object" ||
-              !data ||
-              !("JID" in data) ||
-              typeof data.JID !== "string" ||
-              !/^[0-9-]+@g\.us$/u.test(data.JID)
-            )
-              return yield* uncertain;
-            return { chat: data.JID, name };
-          });
-          return yield* Effect.uninterruptible(
-            stopFiber(connectionFiber).pipe(
-              Effect.andThen(setConnection("connecting")),
-              Effect.andThen(create),
-              Effect.mapError(() => uncertain),
-              Effect.ensuring(startConnection),
-            ),
+  // A few wacli commands cannot use the delegate. Drain calls under the link
+  // lifecycle lock. Validate while sync is still up, then lend out the store.
+  const exclusive = <A>(effect: Effect.Effect<A, WhatsAppToolError, Services>) =>
+    control
+      .withPermits(1)(
+        agentCalls.withPermits(AGENT_CALLS)(
+          Effect.gen(function* () {
+            const link = yield* requireLink;
+            if (link.connection !== "connected") return yield* notConnected;
+            return yield* effect;
+          }),
+        ),
+      )
+      .pipe(Effect.provideContext(context));
+
+  const pauseSync = <A>(effect: Effect.Effect<A, WhatsAppToolError, Services>) =>
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const link = yield* requireLink;
+        if (link.connection !== "connected") return yield* notConnected;
+        yield* stopFiber(connectionFiber);
+        yield* setConnection("connecting");
+        return yield* effect.pipe(Effect.ensuring(startConnection));
+      }),
+    );
+
+  const createGroup = exclusive(
+    Effect.gen(function* () {
+      const name = yield* nextGroupName;
+      const uncertain = new WhatsAppToolError({
+        code: "invalid-input",
+        message:
+          "Couldn’t confirm group creation. Check WhatsApp for a Scient group before trying again.",
+      });
+      const create = Effect.gen(function* () {
+        const cmd = yield* command(
+          ["--json", "groups", "create", `--name=${name}`, "--join-approval", "--locked"],
+          "groups create",
+        );
+        const output = yield* runWacli({
+          ...cmd,
+          timeout: PROBE_TIMEOUT,
+          maxStdoutBytes: MAX_STDOUT_BYTES,
+        });
+        const result = envelopeOf(output);
+        const data = result?.data;
+        if (
+          output.exitCode !== 0 ||
+          !result?.success ||
+          typeof data !== "object" ||
+          !data ||
+          !("JID" in data) ||
+          typeof data.JID !== "string" ||
+          !/^[0-9-]+@g\.us$/u.test(data.JID)
+        )
+          return yield* uncertain;
+        return { chat: data.JID, name };
+      });
+      return yield* pauseSync(create.pipe(Effect.mapError(() => uncertain)));
+    }),
+  );
+
+  const historyReply = Schema.decodeUnknownOption(
+    Schema.Struct({
+      chat: Schema.String,
+      requests_sent: Schema.Int,
+      responses_seen: Schema.Int,
+    }),
+  );
+  const history = (chat: string) =>
+    exclusive(
+      Effect.gen(function* () {
+        if (recipientFor(chat) !== chat)
+          return yield* invalidAction("Use the chat JID from WhatsApp.");
+        const failed = new WhatsAppToolError({
+          code: "failed",
+          message: "Couldn't confirm a history request. Check the oldest messages before retrying.",
+        });
+        const cmd = yield* command(
+          [
+            "--json",
+            "history",
+            "backfill",
+            `--chat=${chat}`,
+            "--count=100",
+            "--requests=1",
+            "--wait=4s",
+            "--idle-exit=1s",
+          ],
+          "history backfill",
+        ).pipe(Effect.mapError(() => failed));
+        const output = yield* pauseSync(
+          runWacli({
+            ...cmd,
+            timeout: Duration.seconds(30),
+            maxStdoutBytes: MAX_STDOUT_BYTES,
+          }).pipe(Effect.mapError(() => failed)),
+        );
+        const result = envelopeOf(output);
+        if (result?.success && output.exitCode === 0) {
+          const data = Option.getOrUndefined(historyReply(result.data));
+          // messages_added is store-wide. Only a fresh read can show how far this chat goes.
+          if (!data || data.requests_sent < 1 || recipientFor(data.chat) !== data.chat)
+            return yield* failed;
+          return { chat: data.chat, received: data.responses_seen > 0 };
+        }
+        if (/timed out waiting for on-demand history sync response/iu.test(result?.error ?? ""))
+          return { chat, received: false };
+        if (/no messages for/iu.test(result?.error ?? ""))
+          return yield* invalidAction(
+            "WhatsApp needs at least one stored message to request older history.",
           );
-        }),
-      ),
-    )
-    .pipe(Effect.provideContext(context));
+        return yield* failed;
+      }),
+    );
 
   const service = WhatsAppService.of({
     status: Deferred.await(ready).pipe(Effect.andThen(currentStatus)),
@@ -1434,6 +1495,7 @@ const make = Effect.gen(function* () {
       );
     }),
     attachment,
+    history,
     searchMessages: Effect.fn("WhatsAppService.searchMessages")(function* ({ query, chat, limit }) {
       return yield* read(
         ["messages", "search", `--limit=${limit}`, ...optional("chat", chat), "--", query],

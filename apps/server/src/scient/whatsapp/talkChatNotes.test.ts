@@ -266,5 +266,6 @@ it("asks for a dated note from what the messages show, with the shared groups", 
   expect(brief).toContain('[["Lab","1-2@g.us"]]');
   expect(brief).toContain("Never guess");
   expect(brief).toContain("Send nothing");
+  expect(brief).toContain("whatsapp_history once for this chat");
   expect(aboutBrief({ chat: "1-2@g.us", name: "Lab", groups: [] })).toContain("who takes part");
 });

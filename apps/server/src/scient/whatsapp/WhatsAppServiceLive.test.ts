@@ -81,6 +81,7 @@ function makeFakeWacli(files: Record<string, string>): FakeWacli {
 D='${dir}'
 echo "$WACLI_DEVICE_LABEL|$*|$WACLI_STORE_DIR" >> "$D/calls.log"
 case "$*" in
+  *"history backfill"*) K=history;;
   *"groups refresh"*) K=probe;;
   *"groups create"*) K=create;;
   *"messages changes"*) K=changes;;
@@ -842,6 +843,48 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
         }),
     ),
   );
+  it.effect.each([
+    {
+      data: { chat: PRIVATE_GROUP, requests_sent: 1, responses_seen: 1 },
+      error: null,
+      received: true,
+    },
+    {
+      data: null,
+      error: "timed out waiting for on-demand history sync response (anchor A)",
+      received: false,
+    },
+    { data: null, error: "connection failed", received: null },
+  ])("resumes sync after a history request ($received)", ({ data, error, received }) =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "sync2.stderr": event("connected"),
+        "sync2.hold": "",
+        "history.stdout": JSON.stringify({ success: !error, data, error }),
+        "history.exit": error ? "1" : "0",
+      },
+      { linkedStore: true },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          const ready = () =>
+            statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          yield* ready();
+          expect(yield* toolError(wa.history("a name"))).toBe("invalid-input");
+          if (received === null) expect(yield* toolError(wa.history(PRIVATE_GROUP))).toBe("failed");
+          else expect(yield* wa.history(PRIVATE_GROUP)).toEqual({ chat: PRIVATE_GROUP, received });
+          yield* ready();
+          expect(fake.calls().filter((c) => c.includes("history backfill"))).toEqual([
+            expect.stringContaining(`--chat=${PRIVATE_GROUP} --count=100 --requests=1`),
+          ]);
+          expect(fake.calls().filter((c) => c.includes("|sync "))).toHaveLength(2);
+        }),
+    ),
+  );
+
   it.effect("opens only the requested file under a generated name and clears it on unlink", () =>
     withService(
       {
