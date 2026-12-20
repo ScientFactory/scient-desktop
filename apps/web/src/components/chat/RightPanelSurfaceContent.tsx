@@ -206,9 +206,8 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
           >
             <Suspense fallback={null}>
               {/* SCIENT-FORK:START — behind another tab, the panel's document shelf parks its
-                  view under the shelf's keep and eviction policy. Threads sharing a root must
-                  not share parked views. An attachment stays as T3 keeps it. */}
-              <ShelfParked key={attachment ? undefined : scope} parked={!shown && !attachment}>
+                  view under the shelf's keep and eviction policy; an attachment stays as T3 keeps it. */}
+              <ShelfParked parked={!shown && !attachment}>
                 {/* SCIENT-FORK:END */}
                 <FilePanel
                   {...props}

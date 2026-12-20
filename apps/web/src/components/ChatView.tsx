@@ -4992,8 +4992,8 @@ function ChatViewContent(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
 
-  const rightPanelContent = activeThreadRef ? (
-    // SCIENT-FORK:START — Scient-owned surfaces render from their modules.
+  // SCIENT-FORK:START — Keep the shared file panel mounted behind Scient tabs.
+  const scientPanelContent = activeThreadRef ? (
     renderedRightPanelSurface?.id === "scient:podcast" ? (
       rightPanelOpen && activeRightPanelSurface?.id === "scient:podcast" ? (
         <Suspense fallback={null}>
@@ -5029,11 +5029,15 @@ function ChatViewContent(props: ChatViewProps) {
         onRevealRecordingComposer={revealRecordingComposer}
         openFileSourceSurface={openFileSourceSurface}
       />
-    ) : (
-      // SCIENT-FORK:END
+    ) : null
+  ) : null;
+  const rightPanelContent = activeThreadRef ? (
+    <>
+      {scientPanelContent}
+      {/* SCIENT-FORK:END */}
       <RightPanelSurfaceContent
         serverThreadRef={routeKind === "server" ? routeThreadRef : null}
-        surface={renderedRightPanelSurface}
+        surface={renderedRightPanelSurface?.kind === "scient" ? null : renderedRightPanelSurface} // SCIENT-FORK
         surfaces={renderedRightPanelSurfaces}
         activeSurfaceId={activeRightPanelSurface?.id ?? null}
         threadRef={activeThreadRef}
@@ -5118,7 +5122,7 @@ function ChatViewContent(props: ChatViewProps) {
           // SCIENT-FORK:END
         }}
       />
-    )
+    </> // SCIENT-FORK
   ) : null;
   const panelToggleControlProps = {
     terminalAvailable: activeProject !== null,

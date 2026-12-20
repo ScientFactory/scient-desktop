@@ -1651,6 +1651,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const browserProfiles = useBrowserDefaults().profiles;
   // SCIENT-FORK:START — the launcher as a New tab, and one for an open, empty panel
   const { activeSurface, activeNewTab, showsLauncher, activeSurfaceKey } = useScientTabStrip(props);
+  const emptyLauncher = props.onAddNewTab && props.activeSurfaceId === null;
   // SCIENT-FORK:END
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -2585,7 +2586,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             {...props}
             {...(activeNewTab ? { onPicked: () => props.onCloseSurface(activeNewTab) } : {})}
           />
-        ) : /* SCIENT-FORK:END */ props.activeSurfaceId === null ? (
+        ) : null}
+        {/* New tab has no selected tool, but its siblings can hold parked documents. */}
+        {emptyLauncher ? null : /* SCIENT-FORK:END */ props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
             onAddBrowser={props.onAddBrowser}

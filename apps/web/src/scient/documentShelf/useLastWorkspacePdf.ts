@@ -1,8 +1,6 @@
 import { isWorkspacePdfPreviewPath } from "@t3tools/shared/filePreview";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { useState } from "react";
 
-import { workspaceFileHostPath } from "../../components/files/filePath";
 import type { RightPanelSurface } from "../../rightPanelStore";
 
 type FileSurface = Extract<RightPanelSurface, { kind: "file" }>;
@@ -39,13 +37,7 @@ export function useLastWorkspacePdf(
     }
   }
   let paths = sameWorkspace ? seen.paths.filter((path) => open.has(path)) : [];
-  if (
-    root &&
-    pdf &&
-    paths[0] !== pdf.relativePath &&
-    open.get(pdf.relativePath)?.id === pdf.id &&
-    workspaceRelativeFilePath(workspaceFileHostPath(pdf.relativePath, root), root) !== null
-  ) {
+  if (root && pdf && paths[0] !== pdf.relativePath && open.has(pdf.relativePath)) {
     paths = [pdf.relativePath, ...paths.filter((path) => path !== pdf.relativePath)];
   }
   if (!sameWorkspace || paths.length !== seen.paths.length || paths[0] !== seen.paths[0]) {
