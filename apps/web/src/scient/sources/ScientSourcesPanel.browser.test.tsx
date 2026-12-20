@@ -348,6 +348,10 @@ it("shows a shared paper once, groups it by library and opens a child", async ()
   await capture("picker");
   await userEvent.click(page.getByText("Group by library"));
   await userEvent.keyboard("{Escape}");
+  // The closing navigator keeps its library tree (a "Medicine" toggle) until its exit ends.
+  await expect
+    .element(page.getByRole("searchbox", { name: "Search libraries" }))
+    .not.toBeInTheDocument();
   await vi.waitFor(() => expect(screen.getByText("Existing study").elements()).toHaveLength(2));
   await capture("groups");
   await userEvent.click(screen.getByRole("button", { name: "Medicine" }));
