@@ -74,7 +74,7 @@ Logs keep wacli's error text (connections, files, WhatsApp's answers), never mes
   hours when WhatsApp doesn't say), saved in `<stateDir>/whatsapp/restriction.json` so a restart
   waits too; a revoked session → `RemovedByPhone`. Anything else restarts with backoff.
 - **Agent reads**: `wacli --read-only --json chats list | messages list | messages search |
-  messages show | poll show | contacts search`, run directly against the store; reads work alongside the connection's lock.
+  messages show | poll show | contacts search | contacts resolve`, run directly against the store; reads work alongside the connection's lock.
 - **Delegated actions**: one JSON request over the running sync's delegate socket
   (`wacliDelegate.ts`, protocol version 1 of the pinned release): message text and recipients
   never appear in process arguments, and there is no fallback that opens a second session.
@@ -90,7 +90,10 @@ Logs keep wacli's error text (connections, files, WhatsApp's answers), never mes
   Forward and delete recheck the exact stored row while sync is stopped. Use
   `messages delete` without `--for-me` because it requires an outgoing message in
   the store. Keep at least three seconds between sends across these restarts.
-  History requests ask for one batch of 100. The phone can respond later.
+  Leave 15 seconds after restarting sync before another exclusive command.
+  For a forward to a phone number, record the registered address wacli returns.
+  History requests ask for one batch of 100 per chat every ten minutes at
+  most while the service runs. The phone can respond later.
   Recheck the oldest row in that chat because the binary's added count spans
   the whole store.
 - **Unlink**: record `<stateDir>/whatsapp/unlink-pending` first (nothing is undone when it can't
@@ -131,7 +134,8 @@ Linked state is derived from the store at startup (`wacli --read-only --json doc
   A voice note uses the existing full-access file path and requires an Ogg Opus header.
   Attachment reads use the same bounded download and local transcription as Talk.
   A generated file under `talk-media` survives the call for the agent to open.
-  Startup and unlink clear these copies.
+  Each open retires copies older than an hour, then the oldest copies above
+  64 files or 256 MiB. Startup and unlink clear these copies.
 - **Web**: Settings → Extensions → WhatsApp (`apps/web/src/scient/extensions/WhatsAppSetup.tsx`).
 
 ## Talk to Scient
@@ -357,7 +361,8 @@ collecting and looking for runs don't.
   `transport.groupsOf` lists the groups the person wrote in (`messages list
   --sender`). The brief asks for a short dated note from what the messages show
   and permits one request for older history in this chat if its beginning
-  appears missing. The attempt is saved first, with its first start time. The
+  appears missing and the thread has full access. Other threads read only
+  stored history so a background request cannot stall on an approval. The attempt is saved first, with its first start time. The
   thread and its message are keyed, so a failed start, or notes that can't be
   read (anything but a missing file), repeats as the same read on later ticks.
   After three failures the bridge only looks for a run that started anyway;

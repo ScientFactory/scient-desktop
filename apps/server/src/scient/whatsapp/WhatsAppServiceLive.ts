@@ -299,6 +299,9 @@ const make = Effect.gen(function* () {
   const clearUnlinkPending = fileSystem
     .remove(unlinkPendingPath, { force: true })
     .pipe(Effect.ignore);
+  const openedFiles: Array<{ dir: string; size: number; at: number }> = [];
+  const historyUntil = new Map<string, number>();
+  let resumeUntil = 0;
   const clearTalkMedia = Effect.forEach([talkMediaDir, talkOutboxDir], (dir) =>
     fileSystem
       .remove(dir, { recursive: true, force: true })
@@ -326,6 +329,9 @@ const make = Effect.gen(function* () {
    */
   const deleteStore = Effect.gen(function* () {
     yield* clearTalkMedia;
+    openedFiles.length = 0;
+    historyUntil.clear();
+    resumeUntil = 0;
     const deleted = yield* fileSystem.remove(storeDir, { recursive: true, force: true }).pipe(
       Effect.as(true),
       Effect.catchCause((cause) =>
@@ -1270,6 +1276,35 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  // Track only completed opens. Never evict Talk files or active transcriptions.
+  // Select victims synchronously before yielding to I/O.
+  const retainFile = Effect.fn("WhatsApp.retainFile")(function* (dir: string, size: number) {
+    const now = yield* Clock.currentTimeMillis;
+    openedFiles.push({ dir, size, at: now });
+    let bytes = openedFiles.reduce((sum, file) => sum + file.size, 0);
+    const expired: string[] = [];
+    while (
+      openedFiles.length > 1 &&
+      (openedFiles.length > 64 ||
+        bytes > 256 * 1024 * 1024 ||
+        openedFiles[0]!.at <= now - 3_600_000)
+    ) {
+      const file = openedFiles.shift()!;
+      expired.push(file.dir);
+      bytes -= file.size;
+    }
+    yield* Effect.forEach(
+      expired,
+      (old) =>
+        fileSystem
+          .remove(old, { recursive: true, force: true })
+          .pipe(
+            Effect.catch(() => Effect.logWarning("whatsapp: could not remove expired attachment")),
+          ),
+      { discard: true },
+    );
+  });
+
   // A tool result needs a path the next call can open. Only the generated name reaches
   // disk. The same private folder is cleared at startup and when the link goes away.
   const attachment = Effect.fn("WhatsApp.attachment")(function* ({
@@ -1307,6 +1342,7 @@ const make = Effect.gen(function* () {
           ? yield* transcribe([], target, draft.kind === "video")
           : undefined;
       if ((yield* exactMessage(chat, id)).deleted) return yield* mediaGone;
+      yield* Effect.uninterruptible(retainFile(dir, bytes.byteLength));
       return {
         path: target,
         name: draft.name,
@@ -1397,15 +1433,43 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.provideContext(context));
 
-  const pauseSync = <A>(effect: Effect.Effect<A, WhatsAppToolError, Services>) =>
+  // All callers hold control. Let the resumed connection service Talk and
+  // incoming events before another takeover. Never queue a burst of restarts.
+  const pauseSync = <A>(
+    effect: Effect.Effect<A, WhatsAppToolError, Services>,
+    historyChat?: string,
+  ) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
         const link = yield* requireLink;
         if (link.connection !== "connected") return yield* notConnected;
+        const now = yield* Clock.currentTimeMillis;
+        for (const [chat, until] of historyUntil) if (until <= now) historyUntil.delete(chat);
+        const historyWait = historyChat ? historyUntil.get(historyChat) : undefined;
+        if (historyWait || resumeUntil > now) {
+          const seconds = Math.ceil(((historyWait ?? resumeUntil) - now) / 1000);
+          return yield* new WhatsAppToolError({
+            code: "failed",
+            message: historyWait
+              ? "A history lookup ran recently in this chat. Check the oldest messages. Wait " +
+                seconds +
+                " seconds before another request."
+              : "WhatsApp sync just resumed. No action taken. Try again in " +
+                seconds +
+                " seconds.",
+          });
+        }
+        if (historyChat) historyUntil.set(historyChat, now + 600_000);
         yield* stopFiber(connectionFiber);
         yield* setConnection("connecting");
         return yield* effect.pipe(
-          Effect.ensuring(Effect.andThen(Ref.set(firstAfterRestart, true), startConnection)),
+          Effect.ensuring(
+            Effect.gen(function* () {
+              resumeUntil = (yield* Clock.currentTimeMillis) + 15_000;
+              yield* Ref.set(firstAfterRestart, true);
+              yield* startConnection;
+            }),
+          ),
         );
       }),
     );
@@ -1481,6 +1545,7 @@ const make = Effect.gen(function* () {
             timeout: Duration.seconds(30),
             maxStdoutBytes: MAX_STDOUT_BYTES,
           }).pipe(Effect.mapError(() => failed)),
+          chat,
         );
         const result = envelopeOf(output);
         if (result?.success && output.exitCode === 0) {
@@ -1500,6 +1565,31 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  // The session can map a privacy ID to the owner's phone without a network call.
+  const resolvedContact = Schema.decodeUnknownOption(
+    Schema.Array(
+      Schema.Struct({
+        input: Schema.String,
+        jid: Schema.optional(Schema.String),
+        resolved: Schema.Boolean,
+      }),
+    ),
+  );
+  const checkDestination = Effect.fn("WhatsApp.checkDestination")(function* (
+    to: string,
+    account: string,
+  ) {
+    let address = to.replace(/:\d+@/u, "@");
+    if (address.endsWith("@lid")) {
+      const reply = yield* readReply(["contacts", "resolve", address], "contacts resolve");
+      const row = reply.ok ? Option.getOrUndefined(resolvedContact(reply.data))?.[0] : undefined;
+      if (!row || row.input !== address) return yield* failedRead;
+      if (row.resolved && row.jid) address = row.jid;
+    }
+    if (address === recipientFor(account))
+      return yield* invalidAction("Choose a chat other than your own number.");
+  });
+
   const mutationReply = Schema.decodeUnknownOption(
     Schema.Struct({
       id: Schema.String,
@@ -1518,11 +1608,9 @@ const make = Effect.gen(function* () {
         const { chat, id, kind } = input;
         const to = kind === "delete" ? chat : recipientFor(input.to);
         const link = yield* requireLink;
-        if (
-          !to ||
-          (kind === "forward" && (to === chat || to.split(/[:@]/u)[0] === link.account.slice(1)))
-        )
+        if (!to || (kind === "forward" && to === chat))
           return yield* invalidAction("Choose one other person or group as the destination.");
+        if (kind === "forward") yield* checkDestination(to, link.account);
         const verify = Effect.gen(function* () {
           const msg = yield* exactMessage(chat, id);
           if (msg.deleted || msg.reaction || (kind === "delete" && !msg.fromMe))
@@ -1582,14 +1670,21 @@ const make = Effect.gen(function* () {
             const data = Option.getOrUndefined(mutationReply(result.data));
             if (
               !data?.id.trim() ||
-              data.to !== to ||
+              // wacli may resolve a dialled number to its registered account.
+              // Groups, LIDs and deletes stay exact.
+              (data.to !== to &&
+                !(
+                  kind === "forward" &&
+                  to.endsWith("@s.whatsapp.net") &&
+                  /^\d+@(?:s\.whatsapp\.net|lid)$/u.test(data.to)
+                )) ||
               (kind === "delete"
                 ? !data.revoked || data.target !== id
                 : !data.forwarded || data.source !== id)
             )
               return yield* uncertain;
             yield* rememberTalkSent(data.id);
-            return { messageId: data.id, to };
+            return { messageId: data.id, to: data.to };
           }).pipe(
             Effect.tapError((error) =>
               kind === "forward" && error.code === "send-uncertain" && original.text.trim() !== ""
@@ -1615,8 +1710,7 @@ const make = Effect.gen(function* () {
     function* (input: MessageAction) {
       const link = yield* requireLink;
       const action = yield* prepareMessage(input, link.account, exactMessage, pollFor);
-      if (action.kind === "poll" && action.to === recipientFor(link.account))
-        return yield* invalidAction("Choose a chat other than your own number.");
+      if (action.kind === "poll") yield* checkDestination(action.to, link.account);
       return yield* Effect.uninterruptible(
         delegateSend({
           to: action.to,
@@ -1688,6 +1782,7 @@ const make = Effect.gen(function* () {
     cancelLink: cancelLink.pipe(Effect.provideContext(context)),
     unlink: unlink.pipe(Effect.provideContext(context)),
     listChats: Effect.fn("WhatsAppService.listChats")(function* ({ query, unreadOnly, limit }) {
+      const now = yield* Clock.currentTimeMillis;
       return yield* read(
         [
           "chats",
@@ -1697,7 +1792,7 @@ const make = Effect.gen(function* () {
           ...(unreadOnly ? ["--unread"] : []),
         ],
         "chats list",
-        readChats,
+        (data) => readChats(data, now),
       );
     }),
     listMessages: Effect.fn("WhatsAppService.listMessages")(function* ({

@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { readExactMessage, readMessages } from "./wacliJson.ts";
+import { readExactMessage, readMessages, readChats, sendFailure } from "./wacliJson.ts";
 
 const chat = "123456789@s.whatsapp.net";
 const row = {
@@ -55,4 +55,20 @@ it("exposes only the deletion marker by exact id and never a private sign-in", (
   expect(readExactMessage({ ...row, DisplayText: "/approve 12345678" }, chat, "A")).toBeUndefined();
   expect(readExactMessage(row, chat, "B")).toBeUndefined();
   expect(readExactMessage(row, "123@lid", "A")).toBeUndefined();
+});
+
+it("omits expired mutes and distinguishes indefinite mutes", () => {
+  const chats = readChats(
+    [1, 2, 3, -1].map((muted_until) => ({ jid: chat, muted_until })),
+    2000,
+  );
+  expect(chats.map((c) => c.mutedUntil)).toEqual([
+    undefined,
+    undefined,
+    "1970-01-01T00:00:03.000Z",
+    "forever",
+  ]);
+});
+it("never suggests retrying an edit of another person's message", () => {
+  expect(sendFailure("message was not sent by me", chat).code).toBe("invalid-input");
 });

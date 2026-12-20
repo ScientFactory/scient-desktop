@@ -111,7 +111,7 @@ function isoTimestampFromSeconds(seconds: number) {
   return Option.getOrUndefined(Option.map(DateTime.make(seconds * 1000), DateTime.formatIso));
 }
 
-export function readChats(data: unknown): Array<WhatsAppChat> {
+export function readChats(data: unknown, now: number): Array<WhatsAppChat> {
   return mapRows(Option.getOrUndefined(decodeRows(data)), (row) => {
     const chat = Option.getOrUndefined(decodeChatRow(row));
     if (chat === undefined || chat.jid.trim() === "") return undefined;
@@ -126,7 +126,7 @@ export function readChats(data: unknown): Array<WhatsAppChat> {
       pinned: chat.pinned ?? false,
       ...(chat.muted_until === -1
         ? { mutedUntil: "forever" }
-        : chat.muted_until && chat.muted_until > 0
+        : chat.muted_until && chat.muted_until * 1000 > now
           ? { mutedUntil: isoTimestampFromSeconds(chat.muted_until) }
           : {}),
     };
@@ -568,6 +568,11 @@ export function sendFailure(error: string, to: string, retryUnsent = false): Wha
   // A lost confirmation can include a nested "not connected" error.
   if (/may still have gone through|uncertain|store edited message text/iu.test(error))
     return sendUncertainError();
+  if (/not sent by me/iu.test(error))
+    return new WhatsAppToolError({
+      code: "invalid-input",
+      message: "Only edit your own messages.",
+    });
   if (/edit window/iu.test(error))
     return new WhatsAppToolError({
       code: "invalid-input",

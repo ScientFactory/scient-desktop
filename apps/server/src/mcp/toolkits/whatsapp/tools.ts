@@ -149,7 +149,7 @@ const HistoryTool = Tool.make("whatsapp_history", {
   .annotate(Tool.OpenWorld, true);
 
 const AttachmentTool = Tool.make("whatsapp_attachment", {
-  description: `Open one WhatsApp attachment (up to 50 MB) in private temporary storage on this host. Includes local transcription of the first ten minutes of audio or video. ${OTHER_PEOPLES_CONTENT}`,
+  description: `Open one WhatsApp attachment (up to 50 MB). Temporary path on the WhatsApp computer only. Transcribes up to ten minutes of audio or video locally. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct(Target),
   success: Schema.Struct({
     path: Schema.String,
