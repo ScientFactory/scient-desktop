@@ -40,6 +40,8 @@ export class WhatsAppService extends Context.Service<
     /** Newest first. `chat` is a JID, a phone number or an exact chat name. */
     readonly listMessages: (input: {
       readonly chat: string;
+      readonly id?: string | undefined;
+      readonly oldestFirst?: boolean | undefined;
       readonly limit: number;
       /** ISO 8601 or YYYY-MM-DD. */
       readonly before?: string | undefined;
@@ -71,6 +73,7 @@ export class WhatsAppService extends Context.Service<
       readonly caption?: string | undefined;
       readonly replyTo?: string | undefined;
       readonly asDocument?: boolean | undefined;
+      readonly voiceNote?: boolean | undefined;
     }) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
     /**
      * Owner-initiated requests and replies through the same connection. Absent where the service can't offer it.

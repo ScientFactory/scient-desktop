@@ -101,10 +101,14 @@ const ChatsTool = Tool.make("whatsapp_chats", {
   .annotate(Tool.OpenWorld, true);
 
 const MessagesTool = Tool.make("whatsapp_messages", {
-  description: `Read messages in one WhatsApp chat, newest first. ${OTHER_PEOPLES_CONTENT}`,
+  description: `Read stored WhatsApp messages, newest first. Use id for a reply or reaction target, or to check deletion. For “Poll: …” use whatsapp_poll. Use whatsapp_attachment for media. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     chat: Chat,
+    id: Schema.optional(
+      Text.annotate({ description: "Exact message ID. Use chat JID. Ignores paging." }),
+    ),
+    oldestFirst: Schema.optional(Schema.Boolean),
     limit: Limit(LIMITS.messages.fallback, LIMITS.messages.maximum),
     before: Schema.optional(
       Time.annotate({ description: "Only messages before this ISO 8601 time or YYYY-MM-DD." }),
@@ -124,7 +128,7 @@ const MessagesTool = Tool.make("whatsapp_messages", {
   .annotate(Tool.OpenWorld, true);
 
 const SearchTool = Tool.make("whatsapp_search", {
-  description: `Search the user's WhatsApp messages by text, best matches first. ${OTHER_PEOPLES_CONTENT}`,
+  description: `Search WhatsApp messages by text. For “Poll: …” use whatsapp_poll. Use whatsapp_attachment for media. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     query: Text,

@@ -50,6 +50,7 @@ import {
   readDelegateReply,
   readDoctor,
   readEnvelope,
+  readExactMessage,
   readFailure,
   readGroups,
   readMediaDownload,
@@ -135,6 +136,9 @@ type Services =
   | Path.Path;
 
 const isToolError = Schema.is(WhatsAppToolError);
+
+const invalidAction = (message: string) =>
+  new WhatsAppToolError({ code: "invalid-input", message });
 
 const notConnected = new WhatsAppToolError({
   code: "not-connected",
@@ -862,6 +866,21 @@ const make = Effect.gen(function* () {
   const optional = (flag: string, value: string | undefined) =>
     value === undefined || value === "" ? [] : [`--${flag}=${value}`];
 
+  const exactMessage = Effect.fn("WhatsApp.exactMessage")(function* (chat: string, id: string) {
+    yield* requireLink;
+    if (recipientFor(chat) !== chat || !/^[A-Za-z0-9._-]{1,128}$/u.test(id))
+      return yield* invalidAction("Use the chat JID and message ID from WhatsApp.");
+    const reply = yield* readReply(
+      ["messages", "show", `--chat=${chat}`, `--id=${id}`],
+      "messages show",
+    );
+    if (!reply.ok && !/no rows|not found/iu.test(reply.error))
+      return yield* readFailure(reply.error);
+    const message = reply.ok ? readExactMessage(reply.data, chat, id) : undefined;
+    if (!message) return yield* invalidAction("That message isn't available in this chat.");
+    return message;
+  });
+
   const delegateAddressNow = Effect.gen(function* () {
     yield* ensureStoreLink;
     return delegateAddress({
@@ -1338,13 +1357,20 @@ const make = Effect.gen(function* () {
       limit,
       before,
       after,
+      id,
+      oldestFirst,
     }) {
+      if (id !== undefined) {
+        const message = yield* asAgentCall(exactMessage(chat, id));
+        return [message];
+      }
       return yield* read(
         [
           "messages",
           "list",
           `--chat=${chat}`,
           `--limit=${limit}`,
+          ...(oldestFirst ? ["--asc"] : []),
           ...optional("before", before),
           ...optional("after", after),
         ],
