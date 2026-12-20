@@ -318,7 +318,19 @@ export function checkInsertion(
   anchorTail: string,
   insertedLines: ReadonlyArray<string>,
 ) {
-  const parts = diffArrays([...before], [...after]);
+  // Identical blank lines just before exported comments can split one insertion
+  // into two diff runs. First check the entire unchanged prefix and suffix at the
+  // known anchor. Falling back to a diff gives useful diagnostics on failure.
+  const at = before.findIndex((line) => line.includes(anchorTail.trim())) + 1;
+  const size = after.length - before.length;
+  const exact =
+    at > 0 && size > 0 && before.every((line, i) => after[i < at ? i : i + size] === line);
+  const parts = exact
+    ? [
+        { value: before.slice(0, at), count: at, added: false, removed: false },
+        { value: after.slice(at, at + size), count: size, added: true, removed: false },
+      ]
+    : diffArrays([...before], [...after]);
   const removed = parts.filter((part) => part.removed).flatMap((part) => part.value);
   const addedRuns = parts.filter((part) => part.added);
   const added = addedRuns.flatMap((part) => part.value);
@@ -349,10 +361,14 @@ export function checkInsertion(
     problems.push(
       `The new paragraphs read ${JSON.stringify(got.slice(0, 12))}, not the inserted ${JSON.stringify(wanted.slice(0, 12))}.`,
     );
+  const blank = added.length > 1 && added.at(-1)!.trim() === "";
+  // An export alone cannot distinguish padding from empty paragraphs here.
+  const ambiguous = blank && (before[at]?.trim() === "" || added.at(-2)?.trim() === "");
   return {
     added: added.filter((line) => line.trim() !== ""),
     problems,
-    trailingBlank: addedRuns.length === 1 && added.length > 1 && added.at(-1)!.trim() === "",
+    trailingBlank: exact && blank && !ambiguous,
+    ...(ambiguous ? { ambiguousBlankLines: true } : {}),
   };
 }
 

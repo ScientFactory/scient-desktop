@@ -138,3 +138,13 @@ describe("finding and checking an insertion", () => {
     ).toEqual(["Title & more", "a b", "k", "v"]);
   });
 });
+
+it("rejects a second insertion beyond the original blank lines", () => {
+  const check = checkInsertion(
+    ["Anchor", "", "", "Sentinel"],
+    ["Anchor", "New", "", "", "Sentinel", "Elsewhere"],
+    "Anchor",
+    ["New"],
+  );
+  expect(check.problems).toContain("Text was added in 2 places.");
+});

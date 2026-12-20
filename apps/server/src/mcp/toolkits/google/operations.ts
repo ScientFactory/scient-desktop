@@ -782,6 +782,11 @@ export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
             note: "The insertion may be misplaced. Check the document before retrying. Undo only if this is still the last edit.",
           }
         : {}),
+      ...(check.ambiguousBlankLines && check.problems.length === 0
+        ? {
+            note: "The export shows extra blank lines after the inserted text. They were left untouched.",
+          }
+        : {}),
       ...(blankLeft && check.problems.length === 0
         ? { note: "An empty paragraph follows the new text." }
         : {}),

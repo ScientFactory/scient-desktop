@@ -975,3 +975,35 @@ describe("interrupted Google edits", () => {
     }),
   );
 });
+
+it.effect(
+  "checks the exact insertion before repeated blanks in a commented export without deleting any",
+  () =>
+    Effect.gen(function* () {
+      const lines = ["Trial blue baseline.[a][b]", "Final sentinel.", "Last QA check."];
+      const notes = ["[a]QA test only", "[b]QA reply only"];
+      const exports = [
+        [...lines, "", "", "", "", ...notes],
+        [...lines, "End of test.", "", "", "", "", "", "", ...notes],
+      ];
+      const { page, log } = docPage((op, _args, calls) =>
+        op === "download"
+          ? { bytes: 1, data: text64(exports[Math.min(calls - 1, 1)]!.join("\r\n")) }
+          : undefined,
+      );
+      const result = yield* editDoc(page, {
+        action: "insert",
+        find: "Last QA check.",
+        html: "<p><b>End</b> of test.</p>",
+      });
+      expect(result).toMatchObject({
+        inserted: true,
+        addedLines: ["End of test."],
+        note: expect.stringMatching(/blank lines/i),
+      });
+      expect(log.filter((entry) => entry.op === "press").map((entry) => entry.args)).toEqual([
+        "ArrowRight",
+        "Enter",
+      ]);
+    }),
+);
