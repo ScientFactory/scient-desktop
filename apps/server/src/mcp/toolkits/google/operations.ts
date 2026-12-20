@@ -201,13 +201,42 @@ interface FilterColumn {
 /** Room for one call's arguments besides its blocks: sheet name, clear range, JSON framing. */
 const CALL_OVERHEAD = 2_000;
 
+// A timed-out evaluation may still be a browser job. Never race it with a second
+// edit, cleanup or a read that could misreport the final state.
+const stopOnTimeout = (source: GooglePage): GooglePage => {
+  let pending: GoogleToolError | undefined;
+  return {
+    ...source,
+    call: <A>(op: PageOperation, args?: unknown, timeoutMs?: number) =>
+      Effect.suspend(() =>
+        pending
+          ? Effect.fail(pending)
+          : source.call<A>(op, args, timeoutMs).pipe(
+              Effect.mapError((error) => {
+                if (
+                  !/keeps running|jobId|timed out|timeout|did not finish within/i.test(
+                    error.message,
+                  )
+                )
+                  return error;
+                pending = failure(
+                  "The outcome is unknown. Do not retry before checking the file. " + error.message,
+                );
+                return pending;
+              }),
+            ),
+      ),
+  };
+};
+
 export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
-  page: GooglePage,
+  source: GooglePage,
   input: WriteRequest & {
     readonly sheet?: string | undefined;
     readonly dryRun?: boolean | undefined;
   },
 ) {
+  const page = stopOnTimeout(source);
   const started = yield* Clock.currentTimeMillis;
   const file = yield* openFile(page);
   yield* requireKind(file, "spreadsheets", "google_sheet_write");
@@ -317,7 +346,6 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
       { sheet: sheetName, range: rangeRef(filterAfter!), row: filter!.top, columns: wanted },
       60_000,
     );
-    state.filterRemoved = false;
     unrestored.push(...restored.unrestored);
     // Read the filter back: every value hidden before is hidden again.
     const now = yield* page.call<FilterColumn[]>(
@@ -334,6 +362,7 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
         )
           unrestored.push(`${column.column}: ${value}`);
     }
+    state.filterRemoved = false;
   });
   const clearScratch = Effect.gen(function* () {
     if (!state.scratchSent || !writes.scratch) return;
@@ -483,6 +512,21 @@ export const writeSheet = Effect.fn("GoogleTools.writeSheet")(function* (
   });
   // Cleanup runs however the write ends: failure, defect or interruption.
   const exit = yield* Effect.exit(write.pipe(Effect.ensuring(cleanup)));
+  // Keep a manual recovery record even when the tab is no longer available.
+  if (state.filterRemoved) {
+    for (const { column, hidden } of state.criteria)
+      for (const value of hidden)
+        if (!unrestored.includes(column + ": " + value)) unrestored.push(column + ": " + value);
+    notRestored.push(
+      "Check the filter on " + rangeRef(filterAfter!) + " and reapply the original hidden values.",
+    );
+  }
+  if (state.shownColumns.length)
+    notRestored.push("Check hidden columns " + state.shownColumns.map(columnName).join(", "));
+  if (state.scratchSent && writes.scratch)
+    notRestored.push(
+      "Check scratch cells " + rangeRef(writes.scratch) + " before clearing any temporary data.",
+    );
   const failedWith = Exit.isFailure(exit)
     ? (Cause.prettyErrors(exit.cause)[0]?.message ?? "The write stopped.")
     : undefined;
@@ -646,9 +690,10 @@ export interface DocEditInput {
 }
 
 export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
-  page: GooglePage,
+  source: GooglePage,
   input: DocEditInput,
 ) {
+  const page = stopOnTimeout(source);
   const started = yield* Clock.currentTimeMillis;
   const file = yield* openFile(page);
   yield* requireKind(file, "document", "google_doc_edit");
@@ -731,8 +776,15 @@ export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
       inserted: check.problems.length === 0,
       after: anchor.paragraph,
       addedLines: check.added.slice(0, 40),
-      ...(check.problems.length > 0 ? { problems: check.problems } : {}),
-      ...(blankLeft ? { note: "An empty paragraph follows the new text." } : {}),
+      ...(check.problems.length > 0
+        ? {
+            problems: check.problems,
+            note: "The insertion may be misplaced. Check the document before retrying. Undo only if this is still the last edit.",
+          }
+        : {}),
+      ...(blankLeft && check.problems.length === 0
+        ? { note: "An empty paragraph follows the new text." }
+        : {}),
       ...(input.suggest ? { suggested: true } : {}),
       ms: (yield* Clock.currentTimeMillis) - started,
     };
@@ -754,11 +806,13 @@ export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
   if (input.action === "replace") {
     const text = input.text ?? "";
     if (input.suggest) {
-      const previous = new Set((yield* readDiscussion(page, file)).suggestions.map(suggestionKey));
+      const prior = yield* readDiscussion(page, file);
+      const previous = new Set(prior.suggestions.map(suggestionKey));
       const result = yield* inMode(
         page.call<{ count: number; replaced: number }>("docReplace", {
           text: input.find,
           replacement: text,
+          expectedCount: occurrences(prior.body, input.find),
           occurrence: input.occurrence,
           all: input.all,
         }),
@@ -808,6 +862,7 @@ export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
     const result = yield* page.call<{ count: number; replaced: number }>("docReplace", {
       text: input.find,
       replacement: text,
+      expectedCount: occurrences(body, input.find),
       occurrence: input.occurrence,
       all: input.all,
     });
@@ -834,7 +889,8 @@ export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
 
   if (input.action === "comment") {
     const text = yield* needs("text");
-    const previous = new Set((yield* readDiscussion(page, file)).comments.map(commentKey));
+    const prior = yield* readDiscussion(page, file);
+    const previous = new Set(prior.comments.map(commentKey));
     const found = yield* page.call<{ count: number; current: number }>("docFind", {
       text: input.find,
       occurrence: input.occurrence,
@@ -843,6 +899,11 @@ export const editDoc = Effect.fn("GoogleTools.editDoc")(function* (
     if (found.current !== occurrence)
       return yield* failure(
         `"${input.find}" occurs ${found.count} times; match ${occurrence} could not be selected, so nothing was commented.`,
+      );
+    const expectedCount = occurrences(prior.body, input.find);
+    if (found.count !== expectedCount)
+      return yield* failure(
+        `The editor found ${found.count} matches but the export had ${expectedCount}. Check pending suggestions and case. Nothing was commented.`,
       );
     yield* page.call("docComment", { text });
     const fresh = (read: { comments: ReadonlyArray<DocComment> }) =>

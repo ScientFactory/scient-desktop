@@ -3,8 +3,16 @@
  * pastes and copies are script-made events with their own DataTransfer. A Menus-search row runs
  * on a script-made click; a script-made Enter there is ignored. Returns `{ ok }` or `{ error }`.
  */
-const PAGE_RUNTIME = String.raw`async (op, args) => {
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const PAGE_RUNTIME = String.raw`async (op, args, deadline) => {
+  // Evaluation can outlive its caller. A timer alone cannot protect a suspended tab.
+  const checkTime = () => {
+    if (Date.now() >= deadline) throw new Error("Google editor deadline reached. The outcome is unknown. Do not retry before checking the file.");
+  };
+  const wait = async (ms) => {
+    checkTime();
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    checkTime();
+  };
   const until = async (test, ms, step) => {
     const end = Date.now() + (ms || 3000);
     for (;;) {
@@ -21,10 +29,12 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
     return !!element;
   };
   const click = (element) => {
+    checkTime();
     for (const type of ["mouseover", "mousedown", "mouseup", "click"])
       element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, button: 0 }));
   };
   const keys = (element, init) => {
+    checkTime();
     for (const type of ["keydown", "keyup"])
       element.dispatchEvent(new KeyboardEvent(type, Object.assign({ bubbles: true, cancelable: true }, init)));
   };
@@ -36,6 +46,7 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
     return label(content);
   };
   const menu = async (name) => {
+    checkTime();
     const box = document.querySelector(".docs-omnibox-input");
     if (!box) fail("This editor has no Menus search box in its toolbar.");
     box.focus();
@@ -64,6 +75,7 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
   const quote = (sheet) => "'" + sheet.replace(/'/g, "''") + "'";
   const bare = (ref) => ref.slice(ref.lastIndexOf("!") + 1).replace(/\$/g, "").toUpperCase();
   const select = async (sheet, ref) => {
+    checkTime();
     const box = document.querySelector("#t-name-box") || fail("This tab is not a Google Sheets editor.");
     box.focus();
     box.value = sheet ? quote(sheet) + "!" + ref : ref;
@@ -80,6 +92,7 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
     return got;
   };
   const transfer = (type, html, text) => {
+    checkTime();
     const data = new DataTransfer();
     if (html) data.setData("text/html", html);
     if (text !== undefined) data.setData("text/plain", text);
@@ -114,6 +127,7 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
     return dialog || fail("The Find and replace dialog did not open.");
   };
   const setInput = (input, value) => {
+    checkTime();
     input.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -124,7 +138,7 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
     const match = /(\d+) of (\d+)/.exec(dialog.textContent || "");
     return match ? { current: Number(match[1]), count: Number(match[2]) } : { current: 0, count: 0 };
   };
-  const findIn = async (text, occurrence) => {
+  const findIn = async (text, occurrence, expectedCount, all) => {
     const dialog = await findDialog();
     const matchCase = [...dialog.querySelectorAll("input[type=checkbox]")].find((box) => {
       const holder = box.closest("label") || box.parentElement.parentElement;
@@ -134,14 +148,17 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
     setInput(dialog.querySelector("input[aria-label=Find]"), text);
     await until(() => matchStatus(dialog).count > 0, 1500);
     const status = matchStatus(dialog);
-    if (status.count === 0) return { dialog, count: 0 };
+    if (expectedCount !== undefined && status.count !== expectedCount) {
+      await closeDialog(dialog);
+      fail("The editor found " + status.count + " matches but the export had " + expectedCount + ". Check pending suggestions and case. Nothing was replaced.");
+    }
     const wanted = occurrence || 1;
-    if (wanted > status.count) return { dialog, count: status.count };
+    if (all || wanted > status.count) return { dialog, count: status.count };
     const next = button(dialog, "Next");
-    for (let step = 0; step <= status.count; step++) {
+    const steps = (wanted - status.current + status.count) % status.count;
+    for (let step = 0; step < steps; step++) {
       click(next);
       await wait(80);
-      if (matchStatus(dialog).current === wanted) break;
     }
     return { dialog, count: status.count, current: matchStatus(dialog).current };
   };
@@ -152,6 +169,7 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
   };
   const mode = () => label(document.querySelector("#docs-toolbar-mode-switcher") || document.createElement("i"));
   const insertText = async (box, text) => {
+    checkTime();
     box.focus();
     if (document.activeElement !== box) fail("The comment box did not take focus.");
     const selection = getSelection();
@@ -359,14 +377,19 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
       await closeDialog(found.dialog);
       return { count: found.count, current: found.current || 0 };
     },
-    docReplace: async ({ text, replacement, occurrence, all }) => {
-      const found = await findIn(text, occurrence);
+    docReplace: async ({ text, replacement, occurrence, all, expectedCount }) => {
+      const found = await findIn(text, occurrence, expectedCount, all);
       if (found.count === 0 || (!all && found.current !== (occurrence || 1))) {
         await closeDialog(found.dialog);
         return { count: found.count, replaced: 0 };
       }
       setInput(found.dialog.querySelector("input[aria-label='Replace with']"), replacement);
       await wait(100);
+      const live = matchStatus(found.dialog);
+      if (live.count !== expectedCount || (!all && live.current !== (occurrence || 1))) {
+        await closeDialog(found.dialog);
+        fail("The selected match changed. Nothing was replaced.");
+      }
       click(button(found.dialog, all ? "Replace all" : "Replace"));
       await wait(300);
       await closeDialog(found.dialog);
@@ -439,6 +462,7 @@ const PAGE_RUNTIME = String.raw`async (op, args) => {
   const handler = ops[op];
   if (!handler) return { error: "Unknown page operation " + op };
   try {
+    checkTime();
     return { ok: await handler(args || {}) };
   } catch (error) {
     return { error: String((error && error.message) || error) };
@@ -468,8 +492,8 @@ export type PageOperation =
   | "nameVersion";
 
 /** One evaluate expression: the runtime applied to an operation and its JSON arguments. */
-export const pageCall = (op: PageOperation, args: unknown = {}) =>
-  `(${PAGE_RUNTIME})(${JSON.stringify(op)}, ${JSON.stringify(args)})`;
+export const pageCall = (op: PageOperation, args: unknown, deadline: number) =>
+  `(${PAGE_RUNTIME})(${JSON.stringify(op)}, ${JSON.stringify(args ?? {})}, ${JSON.stringify(deadline)})`;
 
 /** Room left in one evaluate expression for arguments. */
 export const PAGE_ARGUMENT_BUDGET = 60_000 - PAGE_RUNTIME.length;

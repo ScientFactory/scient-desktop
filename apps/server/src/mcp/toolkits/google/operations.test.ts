@@ -436,7 +436,7 @@ describe("third review", () => {
 
   it("the page script parses", () => {
     expect(
-      () => new Function(`return ${pageCall("scratchClear", { scratchId: "x" })};`),
+      () => new Function(`return ${pageCall("scratchClear", { scratchId: "x" }, 1000)};`),
     ).not.toThrow();
   });
 
@@ -533,7 +533,11 @@ describe("third review", () => {
       const result = yield* writeSheet(page, write({ Status: "done" }));
       expect(result).toMatchObject({
         written: false,
-        notRestored: ["Restoring the filter: menu missing"],
+        notRestored: [
+          "Restoring the filter: menu missing",
+          "Check the filter on A1:B3 and reapply the original hidden values.",
+        ],
+        filterNotRestored: ["B: open"],
         readBackError: expect.stringMatching(/export answered 500/),
       });
     }),
@@ -615,7 +619,11 @@ describe("second review", () => {
       const result = yield* writeSheet(page, write({ Status: "done" }));
       expect(result).toMatchObject({
         written: false,
-        notRestored: ["Restoring the filter: menu missing"],
+        notRestored: [
+          "Restoring the filter: menu missing",
+          "Check the filter on A1:B3 and reapply the original hidden values.",
+        ],
+        filterNotRestored: ["B: open"],
       });
     }),
   );
@@ -900,6 +908,70 @@ describe("menu and checkpoint", () => {
         named: false,
         existing: "Before import",
       });
+    }),
+  );
+});
+
+describe("interrupted Google edits", () => {
+  it.effect.each([
+    { timeout: true, name: "does not race a pending script with cleanup" },
+    { timeout: false, name: "keeps the original filter values when the person takes over" },
+  ])("$name", ({ timeout }) =>
+    Effect.gen(function* () {
+      const workbook = yield* Effect.promise(() =>
+        xlsx(
+          [
+            ["Key", "Status"],
+            ["R1", "open"],
+            ["R2", "x"],
+          ],
+          filter,
+          [2],
+        ),
+      );
+      let stopped = false;
+      const { page, ops } = sheetPage(
+        () => workbook,
+        (op) => {
+          if (op === "sheetWrite") stopped = true;
+          if (stopped)
+            return new GoogleToolError({
+              message: timeout
+                ? 'The script keeps running in the page. Wait for its result with preview_evaluate({jobId: "abcd1234", timeoutMs}) on the same tab.'
+                : "The person used this tab. Call preview_snapshot now.",
+            });
+          return undefined;
+        },
+      );
+      const result = yield* writeSheet(page, write({ Status: "done" }));
+      expect(result.written).toBe(false);
+      if (timeout) {
+        expect(ops().at(-1)).toBe("sheetWrite");
+        expect(result).toMatchObject({
+          error: expect.stringMatching(/outcome is unknown.*do not retry/i),
+        });
+      }
+      expect(result).toMatchObject({ filterNotRestored: ["B: open"] });
+    }),
+  );
+
+  it.effect("rejects a comment when Docs counts suggested text as another match", () =>
+    Effect.gen(function* () {
+      const bytes = yield* Effect.promise(() =>
+        docx("<w:p><w:r><w:t>foo foo</w:t></w:r></w:p>", []),
+      );
+      const { page, ops } = docPage((op) =>
+        op === "download"
+          ? { bytes: 1, data: bytes }
+          : op === "docFind"
+            ? { current: 2, count: 3 }
+            : undefined,
+      );
+      const error = yield* Effect.flip(
+        editDoc(page, { action: "comment", find: "foo", occurrence: 2, text: "QA" }),
+      );
+      expect(error.message).toMatch(/3.*2/);
+      expect(ops()).not.toContain("docComment");
     }),
   );
 });

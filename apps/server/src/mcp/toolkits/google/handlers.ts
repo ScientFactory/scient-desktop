@@ -1,10 +1,14 @@
 import type { PreviewTabId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import { AccountSessionFiles } from "../../../scient/accounts/agent/sessionFiles.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { McpInvocationContext } from "../../McpInvocationContext.ts";
-import { PreviewAutomationBroker } from "../../PreviewAutomationBroker.ts";
+import {
+  PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS,
+  PreviewAutomationBroker,
+} from "../../PreviewAutomationBroker.ts";
 import { invokePreviewOperation } from "../preview/handlers.ts";
 import {
   editDoc,
@@ -32,12 +36,22 @@ const previewGooglePage = Effect.fn("GoogleTools.page")(function* (
     new GoogleToolError({ message: error.message });
   const page: GooglePage = {
     call: <A>(op: Parameters<typeof pageCall>[0], args?: unknown, timeoutMs?: number) =>
-      invokePreviewOperation<PageResult>(
-        "evaluate",
-        { expression: pageCall(op, args) },
-        timeoutMs,
-        tabId,
-      ).pipe(
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap((now) =>
+          invokePreviewOperation<PageResult>(
+            "evaluate",
+            // Leave time for the browser to return the result before it turns into a job.
+            {
+              expression: pageCall(
+                op,
+                args,
+                now + (timeoutMs ?? PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS) - 1500,
+              ),
+            },
+            timeoutMs,
+            tabId,
+          ),
+        ),
         Effect.provide(context),
         Effect.mapError(failed),
         Effect.flatMap(({ result }) =>
