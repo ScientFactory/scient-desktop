@@ -177,6 +177,14 @@ export class ThreadMcpStatusRegistry extends Context.Service<
     ) => Effect.Effect<void>;
     /** Ends the attachment; its observations stay as the last known state. */
     readonly detach: (attachment: ThreadMcpAttachment) => Effect.Effect<void>;
+    /**
+     * The app stores the attached native thread under this row: its observations and sign-ins
+     * move to it, still live. Ignored unless `attachment` is current and open.
+     */
+    readonly adoptProviderThread: (
+      attachment: ThreadMcpAttachment,
+      providerThreadId: ProviderThreadId,
+    ) => Effect.Effect<void>;
     /** A sign-in finished: the server is rechecked until its provider reports it again. */
     readonly markSignInCompleted: (input: {
       readonly threadId: ThreadId;
@@ -369,6 +377,28 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const adoptProviderThread = Effect.fn("ThreadMcpStatusRegistry.adoptProviderThread")(function* (
+    attachment: ThreadMcpAttachment,
+    providerThreadId: ProviderThreadId,
+  ) {
+    yield* updateOwned(attachment, (state) =>
+      !state.sessionActive || state.providerThreadId === providerThreadId
+        ? undefined
+        : {
+            ...state,
+            providerThreadId,
+            servers: new Map(
+              [...state.servers].map(([id, server]) => [
+                id,
+                server.providerThreadId === state.providerThreadId
+                  ? { ...server, providerThreadId }
+                  : server,
+              ]),
+            ),
+          },
+    );
+  });
+
   const markSignInCompleted = Effect.fn("ThreadMcpStatusRegistry.markSignInCompleted")(
     function* (input: {
       readonly threadId: ThreadId;
@@ -525,6 +555,7 @@ const make = Effect.gen(function* () {
     replaceNative,
     upsertNative,
     detach,
+    adoptProviderThread,
     markSignInCompleted,
     requestSignIn,
     registerManagedSource,

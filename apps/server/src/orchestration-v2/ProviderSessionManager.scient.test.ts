@@ -4,6 +4,7 @@ import {
   ContextHandoffId,
   McpServerName,
   ProviderDriverKind,
+  ProviderThreadId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -447,6 +448,83 @@ it.effect.each(
       assert.equal((yield* Ref.get(state)).openCount, 1);
       assert.equal((yield* Ref.get(state)).closeCount, 0);
     }).pipe(Effect.provide(makeTestLayer({ state, idleTimeoutMs: 60_000, capabilities })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  {
+    next: "the row its first turn started on",
+    nextRow: "provider-thread:pending-fork",
+    resumes: 0,
+  },
+  { next: "another row", nextRow: "provider-thread:other-row", resumes: 1 },
+])("ProviderSessionManagerV2 resumes a fork's clone through $next", ({ nextRow, resumes }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const allocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("loaded-fork-row");
+      const providerSessionId = yield* allocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* sink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator: allocator, threadId, now })],
+      });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const clone = yield* runtime.forkThread({
+        sourceProviderThread: makeProviderThread({
+          idAllocator: allocator,
+          threadId: ThreadId.make("loaded-fork-source"),
+          providerSessionId,
+          now,
+        }),
+        targetThreadId: threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      // The fork's app row keeps the id it was created with, not the clone's derived one.
+      const stored = { ...clone, id: ProviderThreadId.make("provider-thread:pending-fork") };
+      assert.notEqual(stored.id, clone.id);
+      const runId = allocator.derive.run({ threadId, ordinal: 1 });
+      yield* runtime.startTurn({
+        appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+        threadId,
+        runId,
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: allocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+        rootNodeId: allocator.derive.rootNode({ runId }),
+        providerThread: stored,
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: yield* allocator.allocate.message({ threadId, ordinal: 1 }),
+          text: "first turn",
+          attachments: [],
+        },
+        modelSelection,
+        runtimePolicy,
+      });
+
+      // Another row over the same native thread, like a later run's, loads it again.
+      yield* runtime.resumeThread({
+        providerThread: { ...stored, id: ProviderThreadId.make(nextRow) },
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.equal((yield* Ref.get(state)).resumeCount, resumes);
+    }).pipe(Effect.provide(makeTestLayer({ state, idleTimeoutMs: 60_000 })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

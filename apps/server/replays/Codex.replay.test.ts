@@ -7,7 +7,6 @@ import * as Predicate from "effect/Predicate";
 import type { ProviderReplayTranscript } from "@t3tools/contracts";
 import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
 import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
-import { materializeCodexFixtureOwnerReload } from "../testkit/CodexReplayOwnerReload.ts";
 import {
   findReplayFixture,
   itRunsReplayFixtures,
@@ -42,12 +41,7 @@ describe("Codex replay fixtures", () => {
       ...input,
       harness: CodexOrchestratorReplayHarness,
       materializeWorkspace: (transcript, workspace) =>
-        Effect.succeed(
-          materializeReplayTranscriptWorkspace(
-            materializeCodexFixtureOwnerReload(transcript, input.fixtureName),
-            workspace,
-          ),
-        ),
+        Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
       ...(input.driver.recordedScenario === undefined
         ? {}
         : {
@@ -112,14 +106,8 @@ it.effect(
         buildInput: fixture.buildInput,
         driver,
         harness: CodexOrchestratorReplayHarness,
-        // SCIENT-FORK: Scient's Codex fixtures replay with the owner reload, as above.
         materializeWorkspace: (transcript, workspace) =>
-          Effect.succeed(
-            materializeReplayTranscriptWorkspace(
-              materializeCodexFixtureOwnerReload(transcript, fixture.name),
-              workspace,
-            ),
-          ),
+          Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
       }).pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
       assert.equal(
         writes.reduce((total, count) => total + count, 0),

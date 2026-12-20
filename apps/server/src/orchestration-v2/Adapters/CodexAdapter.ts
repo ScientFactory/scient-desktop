@@ -2946,6 +2946,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
           return attachment;
         });
+        // SCIENT-FORK:START — a started or forked thread is bound under the row this adapter
+        // derived; the app keeps its own row, and a turn can start without a resume rebinding it.
+        const adoptCodexThreadMcp = Effect.fn("CodexAdapter.adoptCodexThreadMcp")(function* (
+          providerThread: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">,
+        ) {
+          const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+          if (nativeThreadId == null) return;
+          const binding = mcpStatusBindings.get(nativeThreadId);
+          if (binding === undefined || binding.providerThreadId === providerThread.id) return;
+          mcpStatusBindings.set(nativeThreadId, {
+            ...binding,
+            providerThreadId: providerThread.id,
+          });
+          if (Option.isSome(threadMcpStatus)) {
+            yield* threadMcpStatus.value.adoptProviderThread(binding.attachment, providerThread.id);
+          }
+        });
+        // SCIENT-FORK:END
         const unbindCodexThreadMcp = Effect.fn("CodexAdapter.unbindCodexThreadMcp")(function* (
           nativeThreadId: string,
           /** Only this attempt's binding: a concurrent resume may have bound since. */
@@ -10135,6 +10153,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             command: OrchestrationV2GoalCommand,
           ) {
             yield* rejectIfRetired;
+            // SCIENT-FORK:START — MCP status and sign-in follow the app's row for this thread.
+            yield* adoptCodexThreadMcp(turnInput.providerThread);
+            // SCIENT-FORK:END
             if (command.type === "set") yield* validateCodexGoalObjective(command.objective);
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             rootProviderThreads.set(threadId, turnInput.providerThread);
@@ -10716,6 +10737,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {
               yield* rejectIfRetired;
+              // SCIENT-FORK:START — MCP status and sign-in follow the app's row for this thread.
+              yield* adoptCodexThreadMcp(turnInput.providerThread);
+              // SCIENT-FORK:END
               const continuesRestartGoal =
                 nativeThreadId != null && (yield* continuesRestartLoad(turnInput, nativeThreadId));
               const projectedGoal = turnInput.providerThread.goal;

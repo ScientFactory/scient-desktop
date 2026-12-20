@@ -289,11 +289,6 @@ describe("Regressions: Provider turn startup", () => {
         Story.turnStarts(thread, "Keep the first decision"),
         Story.emit(Provider.turnCompleted(thread)),
         Story.when(Thread.send(thread, "Keep the second decision")),
-        // SCIENT-FORK:START — a Scient conversation fork keeps its pending provider-thread id, which
-        // differs from the cloned thread's, so the next turn resumes the clone natively first.
-        Story.call(Provider.resumeThread, { threadId: thread }),
-        Story.succeed(Provider.resumeThread),
-        // SCIENT-FORK:END
         Story.turnStarts(thread, "Keep the second decision"),
         Story.emit(Provider.turnCompleted(thread)),
         Story.emit(Provider.streamEnded(thread)),

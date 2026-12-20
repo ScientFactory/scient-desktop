@@ -638,6 +638,9 @@ function providerThreadLoadKey(input: {
   >[0]["providerThread"];
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
+  // SCIENT-FORK:START — a thread the adapter just created or forked, not yet bound to an app row.
+  readonly unclaimed?: boolean;
+  // SCIENT-FORK:END
 }): string {
   const modelSelection =
     input.modelSelection === undefined
@@ -645,7 +648,9 @@ function providerThreadLoadKey(input: {
       : (input.runtime.normalizeThreadLoadModelSelection?.(input.modelSelection) ??
         input.modelSelection);
   return JSON.stringify({
-    providerThreadId: input.providerThread.id,
+    // SCIENT-FORK:START — another app row over the same native thread loads it again.
+    providerThreadId: input.unclaimed === true ? null : input.providerThread.id,
+    // SCIENT-FORK:END
     providerThread: providerThreadRuntimeKey(input.providerThread),
     modelSelection: modelSelection ?? null,
     runtimePolicy: input.runtimePolicy ?? null,
@@ -653,6 +658,21 @@ function providerThreadLoadKey(input: {
     environment: ProviderAdapter.runtimePolicyEnvironmentKey(input.runtimePolicy),
   });
 }
+
+// SCIENT-FORK:START — an adapter names the row of a thread it creates or forks, but the app
+// stores that thread under its own row: the first turn on the thread names that row.
+function claimedLoadKey(
+  loaded: string | undefined,
+  providerThread: Parameters<typeof providerThreadRuntimeKey>[0],
+): string | undefined {
+  if (loaded === undefined) return undefined;
+  const key = JSON.parse(loaded) as { providerThreadId: string | null; providerThread: string };
+  return key.providerThreadId === null &&
+    key.providerThread === providerThreadRuntimeKey(providerThread)
+    ? JSON.stringify({ ...key, providerThreadId: providerThread.id })
+    : undefined;
+}
+// SCIENT-FORK:END
 
 export const layerWithOptions = (
   options: ProviderSessionManagerV2LayerOptions = {},
@@ -2928,6 +2948,26 @@ export const layerWithOptions = (
           updated.set(key, { ...entry, loadedProviderThreadKeyByThread });
           return updated;
         });
+      // SCIENT-FORK:START — only the row a turn starts on claims the load, so another row over
+      // the same native thread still loads it again.
+      const claimProviderThreadLoad = (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly threadId: ThreadId;
+        readonly providerThread: OrchestrationV2ProviderThread;
+      }) =>
+        Ref.update(sessions, (current) => {
+          const key = sessionKey(input.providerSessionId);
+          const entry = current.get(key);
+          const claimed = claimedLoadKey(
+            entry?.loadedProviderThreadKeyByThread.get(input.threadId),
+            input.providerThread,
+          );
+          if (entry === undefined || claimed === undefined) return current;
+          const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
+          loadedProviderThreadKeyByThread.set(input.threadId, claimed);
+          return new Map(current).set(key, { ...entry, loadedProviderThreadKeyByThread });
+        });
+      // SCIENT-FORK:END
 
       const ensureThreadAttached = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -3758,6 +3798,9 @@ export const layerWithOptions = (
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
+                    // SCIENT-FORK:START — the app stores this thread under its own row.
+                    unclaimed: true,
+                    // SCIENT-FORK:END
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                   }),
@@ -3845,6 +3888,9 @@ export const layerWithOptions = (
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
+                    // SCIENT-FORK:START — the fork's app row keeps its own id, not the clone's.
+                    unclaimed: true,
+                    // SCIENT-FORK:END
                     ...(input.modelSelection === undefined
                       ? {}
                       : { modelSelection: input.modelSelection }),
@@ -3857,7 +3903,14 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              prepareTextCache(input.message.attachments).pipe(
+              // SCIENT-FORK:START — the turn's row claims a load its thread's creation recorded.
+              claimProviderThreadLoad({
+                providerSessionId,
+                threadId: input.threadId,
+                providerThread: input.providerThread,
+              }).pipe(
+                Effect.andThen(prepareTextCache(input.message.attachments)),
+                // SCIENT-FORK:END
                 Effect.andThen(agentFeedbackMode),
                 Effect.flatMap((agentFeedback) =>
                   runtime.startTurn({

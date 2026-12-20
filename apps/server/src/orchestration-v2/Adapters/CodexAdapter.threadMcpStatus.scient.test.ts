@@ -2,7 +2,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { RunAttemptId } from "@t3tools/contracts";
+import { ProviderThreadId, RunAttemptId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -36,6 +36,18 @@ const startupStatus = (
     method: "mcpServer/startupStatus/updated",
     params: { threadId: nativeThreadId, name, status, error, failureReason: null },
   },
+});
+
+const goalObjective = "Ship the feature";
+const codexReplayGoal = (status: "paused" | "active") => ({
+  threadId: nativeThreadId,
+  objective: goalObjective,
+  status,
+  tokenBudget: null,
+  tokensUsed: 0,
+  timeUsedSeconds: 0,
+  createdAt: 1_782_622_440,
+  updatedAt: 1_782_622_440,
 });
 
 const layer = Layer.mergeAll(
@@ -154,6 +166,171 @@ describe("CodexAdapter thread MCP status", () => {
       assert.deepEqual(
         snapshot.servers.map((server) => [server.name, server.status, server.sessionActive]),
         [["login_mcp", "needs-sign-in", false]],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("moves the thread's status and sign-ins to the row the app starts its turn on", () =>
+    Effect.gen(function* () {
+      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "hello" });
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-thread-mcp-status-adopted-row",
+          entries: [
+            ...preamble.slice(0, 5),
+            startupStatus(
+              "login-failed",
+              "login_mcp",
+              "failed",
+              "The login_mcp MCP server is not logged in. Run `codex mcp login login_mcp`.",
+            ),
+            ...preamble.slice(5),
+            {
+              type: "emit_inbound",
+              label: "login completed",
+              frame: {
+                method: "mcpServer/oauthLogin/completed",
+                params: { name: "login_mcp", threadId: nativeThreadId, success: true },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "complete",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
+      yield* registry.subscribe(harness.threadId).pipe(
+        Stream.filter((snapshot) => snapshot.servers.some((server) => server.name === "login_mcp")),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      // The app keeps its own row for the thread, not the one the adapter derived on creation.
+      const stored = { ...harness.providerThread, id: ProviderThreadId.make("stored-app-row") };
+      assert.notEqual(stored.id, harness.providerThread.id);
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: stored,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-status-adopted-attempt"),
+          text: "hello",
+        }),
+      );
+      yield* harness.firstTerminal;
+
+      const snapshot = yield* registry.snapshot(harness.threadId);
+      assert.strictEqual(snapshot.providerThreadId, stored.id);
+      assert.isTrue(snapshot.sessionActive);
+      assert.deepEqual(
+        snapshot.servers.map((server) => [
+          server.name,
+          server.status,
+          server.providerThreadId,
+          server.sessionActive,
+        ]),
+        [["login_mcp", "checking", stored.id, true]],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each([
+    { form: "/goal", text: "/goal" },
+    { form: "/goal <objective>", text: `/goal ${goalObjective}` },
+  ])("moves the thread's status to the row a $form command starts on", ({ text }) =>
+    Effect.gen(function* () {
+      const preamble = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId,
+        prompt: "unused",
+        sentPrompt: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${goalObjective}`,
+      });
+      const request = (
+        id: number,
+        method: string,
+        params: Record<string, unknown>,
+        result: unknown,
+      ): ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> => [
+        { type: "expect_outbound", label: method, frame: { id, method, params } },
+        { type: "emit_inbound", label: method, frame: { id, result } },
+      ];
+      // The goal requests come first, so the goal's turn/start is the fifth client request.
+      const [turnStart, turnStartResult, turnStarted] = preamble
+        .slice(5, 8)
+        .map((entry, index) =>
+          entry.type === "runtime_exit" || index === 2
+            ? entry
+            : { ...entry, frame: { ...(entry.frame as object), id: 5 } },
+        );
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-thread-mcp-status-goal-row",
+          entries: [
+            ...preamble.slice(0, 5),
+            startupStatus(
+              "login-failed",
+              "login_mcp",
+              "failed",
+              "The login_mcp MCP server is not logged in. Run `codex mcp login login_mcp`.",
+            ),
+            ...request(3, "thread/goal/get", { threadId: nativeThreadId }, { goal: null }),
+            ...(text === "/goal"
+              ? []
+              : [
+                  ...request(
+                    4,
+                    "thread/goal/set",
+                    { threadId: nativeThreadId, objective: goalObjective, status: "paused" },
+                    { goal: codexReplayGoal("paused") },
+                  ),
+                  turnStart!,
+                  turnStartResult!,
+                  turnStarted!,
+                  ...request(
+                    6,
+                    "thread/goal/set",
+                    { threadId: nativeThreadId, status: "active" },
+                    { goal: codexReplayGoal("active") },
+                  ),
+                ]),
+          ],
+        }),
+      );
+      const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
+      yield* registry.subscribe(harness.threadId).pipe(
+        Stream.filter((snapshot) => snapshot.servers.some((server) => server.name === "login_mcp")),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      const stored = { ...harness.providerThread, id: ProviderThreadId.make("stored-app-row") };
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: stored,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-status-goal-attempt"),
+          text,
+        }),
+      );
+
+      const snapshot = yield* registry.snapshot(harness.threadId);
+      assert.strictEqual(snapshot.providerThreadId, stored.id);
+      assert.deepEqual(
+        snapshot.servers.map((server) => [
+          server.name,
+          server.status,
+          server.providerThreadId,
+          server.sessionActive,
+        ]),
+        [["login_mcp", "needs-sign-in", stored.id, true]],
       );
     }).pipe(Effect.provide(layer)),
   );
