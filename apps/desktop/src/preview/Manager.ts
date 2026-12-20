@@ -2067,7 +2067,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (action === "popup") {
             // SCIENT-FORK:START — Scient Browser: a pop-up the agent's input opened, like its
             // background tabs, appears without taking the person's focus.
-            quietPopup = wc.focusedFrame === null && browserHost.agentLedPage(wc);
+            quietPopup = !holdsKeyboardFocus(wc) && browserHost.agentLedPage(wc);
             if (quietPopup)
               return {
                 action: "allow",
@@ -2086,7 +2086,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
                 // focus back after the agent's press, so a foreground tab would take it again.
                 background:
                   details.disposition === "background-tab" ||
-                  (wc.focusedFrame === null && browserHost.agentLedPage(wc)),
+                  (!holdsKeyboardFocus(wc) && browserHost.agentLedPage(wc)),
               }),
             );
             return { action: "deny" };

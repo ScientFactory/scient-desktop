@@ -3289,7 +3289,7 @@ it.effect(
         );
         expect(opened.download).toEqual({
           state: "saved",
-          note: "Temporary file. Copy it to the workspace before closing this tab if you need to keep it.",
+          note: "Temporary file. Copy it to the workspace before closing this tab or restarting the server.",
           fileName: "Budget.csv",
           url,
           path: opened.downloads?.[0]?.path,

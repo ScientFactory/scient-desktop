@@ -106,7 +106,7 @@ it("returns the saved file an action started, not one an earlier action started"
 
   expect(await answer).toEqual({
     state: "saved",
-    note: "Temporary file. Copy it to the workspace before closing this tab if you need to keep it.",
+    note: "Temporary file. Copy it to the workspace before closing this tab or restarting the server.",
     ...saved("https://example.test/export", "export"),
     mimeType: "text/csv",
   });

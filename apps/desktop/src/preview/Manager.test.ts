@@ -1874,6 +1874,7 @@ describe("PreviewManager", () => {
           {
             isDevToolsOpened: () => false,
             getUserAgent: () => "Electron",
+            isFocused: () => true,
             focusedFrame: null,
           },
         );
@@ -1938,7 +1939,12 @@ describe("PreviewManager", () => {
           makeTestPreviewWebContents(async () => {
             throw new Error("unused");
           }, 42),
-          { isDevToolsOpened: () => false, getUserAgent: () => "Electron", focusedFrame: {} },
+          {
+            isDevToolsOpened: () => false,
+            getUserAgent: () => "Electron",
+            isFocused: () => true,
+            focusedFrame: {},
+          },
         );
         fromId.mockReturnValue(contents);
         const lines = yield* Queue.unbounded<Record<string, unknown>>();
@@ -2002,8 +2008,8 @@ describe("PreviewManager", () => {
         for (const handler of destroyed) handler();
         expect(yield* nextEvent("detached")).toEqual({ type: "detached", ...popupTab });
 
-        // One the agent's input opened appears without taking the person's focus.
-        Object.assign(contents, { focusedFrame: null });
+        // On macOS a parked guest can still report a focused frame without keyboard focus.
+        Object.assign(contents, { focusedFrame: {}, isFocused: () => false });
         yield* host.handleCommandLine(
           JSON.stringify({
             type: "cdp",
