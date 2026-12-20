@@ -1743,31 +1743,33 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
 
   // Every mode with a right-hand pane: PDF, Visual, and Split's PDF or Visual.
   const mergesReaderBar = showRightPane;
-  const splitPreviewSwitch =
-    mode === "split" ? (
-      <div
-        className="scient-latex-modes scient-latex-split-modes"
-        role="group"
-        aria-label={gt`Split right pane view`}
-      >
-        {LATEX_SPLIT_PREVIEWS.map((candidate) => (
-          <button
-            key={candidate}
-            type="button"
-            className="scient-latex-mode-button"
-            aria-pressed={splitPreview === candidate}
-            onClick={(event) => {
-              // The switch is drawn with the pane it replaces; keep the place.
-              switchKeepsFocus.current =
-                event.currentTarget === document.activeElement ? SPLIT_SWITCH : null;
-              selectSplitPreview(candidate);
-            }}
-          >
-            {messages(LATEX_PREVIEW_MODE_LABELS[candidate])}
-          </button>
-        ))}
-      </div>
-    ) : null;
+  // Visual and PDF keep the switch's room, empty and out of reach, so going to or
+  // from Split moves nothing else in the row and the row gives way at the same widths.
+  const splitPreviewSwitch = showRightPane ? (
+    <div
+      className="scient-latex-modes scient-latex-split-modes"
+      {...(mode === "split"
+        ? { role: "group", "aria-label": gt`Split right pane view` }
+        : { "data-placeholder": true, "aria-hidden": true, inert: true })}
+    >
+      {LATEX_SPLIT_PREVIEWS.map((candidate) => (
+        <button
+          key={candidate}
+          type="button"
+          className="scient-latex-mode-button"
+          aria-pressed={splitPreview === candidate}
+          onClick={(event) => {
+            // The switch is drawn with the pane it replaces; keep the place.
+            switchKeepsFocus.current =
+              event.currentTarget === document.activeElement ? SPLIT_SWITCH : null;
+            selectSplitPreview(candidate);
+          }}
+        >
+          {messages(LATEX_PREVIEW_MODE_LABELS[candidate])}
+        </button>
+      ))}
+    </div>
+  ) : null;
   const readerHosted = mergesReaderBar && hostedReaders > 0;
   // The header row hides controls only when it runs out of room, one at a
   // time in this order, and shows them again as soon as they fit.

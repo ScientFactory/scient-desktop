@@ -62,8 +62,10 @@
   height: 15px;
 }
 
+/* A line of fixed width: shrinking, it would hide a row's lack of room from the fit. */
 .scient-pdf-toolbar-separator {
   width: 1px;
+  flex: none;
   height: 18px;
   margin: 0 3px;
   background: var(--border);

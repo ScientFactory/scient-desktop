@@ -604,6 +604,118 @@ describe("the LaTeX surface on a document session", () => {
     expect(new Set(Object.values(places)).size, JSON.stringify(places)).toBe(1);
   });
 
+  // Steps are taken in a fixed order and none is given back, so narrowing the row only hides
+  // more: nothing that was hidden at a wider width shows again.
+  // Visual draws its reader controls in the row, which gives the fit the most to hide.
+  it("shows no hidden control again while the Visual row narrows", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    const back: Record<number, string[]> = {};
+    let hidden = new Set<string>();
+    // Each width is fitted on a fresh mount: the fit is a function of the row's width, so this
+    // is the row a pane dragged to that width shows.
+    for (let width = 1000; width >= 260; width -= 10) {
+      const row = await fittedAt(screen, width);
+      const now = new Set(row.dataset.fit!.split(" ").filter(Boolean));
+      const returned = [...hidden].filter((step) => !now.has(step));
+      if (returned.length > 0) back[width] = returned;
+      hidden = now;
+    }
+    expect(hidden.size).toBeGreaterThan(0);
+    expect(back).toEqual({});
+  });
+
+  // No spacing in the row depends on the pane's width: a row that tightened at a width
+  // would gain room as it narrowed, and a control hidden just before would come back.
+  it("keeps the same spaces between the row's groups at every width", async () => {
+    await using screen = await setup();
+    build.toolchain = {
+      kind: "tectonic",
+      executable: "tectonic",
+      version: "test",
+      probedAtEpochMs: 1,
+    };
+    build.snapshot = {
+      logicalDocumentKey: "latex:paper.tex",
+      rootRelativePath: "paper.tex",
+      state: "failed",
+      diagnostics: [],
+      descriptor: null,
+      failureSummary: "Compiler failed.",
+      startedAtEpochMs: null,
+      finishedAtEpochMs: null,
+      toolchain: null,
+      pendingRerun: false,
+      visualSourceRevisions: {},
+    };
+    const spaces = new Set<string>();
+    // Source: the failure's result and Rebuild end the row at every width.
+    for (const width of [1000, 600, 500, 400, 300]) {
+      screen.container.style.width = `${width}px`;
+      await mount(screen, "source");
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      const result = row.querySelector(".scient-latex-build-group > :first-child")!;
+      const rebuild = row.querySelector(".scient-latex-build-action")!.getBoundingClientRect();
+      const first = row.querySelector(".scient-latex-mode-button")!.getBoundingClientRect();
+      spaces.add(
+        JSON.stringify([
+          Math.round(rebuild.left - result.getBoundingClientRect().right),
+          Math.round(first.width),
+        ]),
+      );
+    }
+    expect([...spaces]).toHaveLength(1);
+  });
+
+  // Visual keeps the room of Split's PDF/Visual switch, so going between Visual and
+  // Split with Visual on the right moves nothing in the row, at any width.
+  it("draws the same row in Visual and in Split's Visual, at every width", async () => {
+    await using screen = await setup();
+    visual.hosts = true;
+    const rowIn = async (view: "visual" | "split", width: number) => {
+      await act(async () => {
+        await screen.rerender(<></>);
+      });
+      screen.container.style.width = `${width}px`;
+      await mount(screen, view);
+      if (view === "split") {
+        const pane = [
+          ...screen.container.querySelectorAll<HTMLElement>(".scient-latex-split-modes button"),
+        ].find((button) => button.textContent === "Visual")!;
+        await act(async () => pane.click());
+        await act(async () => {
+          await vi.dynamicImportSettled();
+        });
+      }
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      const row = screen.container.querySelector<HTMLElement>(".scient-latex-toolbar")!;
+      const left = row.getBoundingClientRect().left;
+      return JSON.stringify([
+        row.dataset.fit,
+        ...[
+          ".scient-latex-split-modes",
+          ".scient-reader-search",
+          ".scient-pdf-action-page-step",
+          ".scient-pdf-zoom-label",
+          ".scient-latex-build-action",
+          ".scient-pdf-action-more",
+        ].map((selector) => {
+          const box = row.querySelector(selector)?.getBoundingClientRect();
+          return box && box.width > 1 ? [Math.round(box.left - left), Math.round(box.width)] : null;
+        }),
+      ]);
+    };
+    const differ: Record<number, string> = {};
+    for (let width = 260; width <= 1000; width += 40) {
+      const inVisual = await rowIn("visual", width);
+      const inSplit = await rowIn("split", width);
+      if (inVisual !== inSplit) differ[width] = `${inVisual} / ${inSplit}`;
+    }
+    expect(differ).toEqual({});
+  });
+
   // Split's PDF pane with no PDF yet has no reader controls to draw in the row.
   it("gives the build messages the room of an empty reader slot", async () => {
     await using screen = await setup();

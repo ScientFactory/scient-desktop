@@ -3779,8 +3779,9 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   overflow: hidden;
   flex: none;
   align-items: center;
-  /* Also between the controls of the view switches and of the build group. */
-  --scient-latex-row-gap: 8px;
+  /* Also between the controls of the view switches and of the build group; one
+     value at every width (see the view switches' size below). */
+  --scient-latex-row-gap: 6px;
   gap: var(--scient-latex-row-gap);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 64%, transparent);
   padding: 3px var(--scient-latex-row-inset);
@@ -3803,6 +3804,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   color: var(--muted-foreground);
   font-size: 11px;
   line-height: 18px;
+}
+
+/* The view switches keep one size at every width, as the row's gaps do: tightened in
+   narrow panes, they gave the row room as it narrowed, so a control hidden just
+   before came back. */
+.scient-latex-modes .scient-latex-mode-button {
+  padding-inline: 6px;
 }
 
 .scient-latex-mode-button:hover {
@@ -4423,24 +4431,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   }
 }
 
-@container scient-latex-surface (max-width: 520px) {
-  .scient-latex-toolbar {
-    --scient-latex-row-gap: 4px;
-  }
-}
-@container scient-latex-surface (max-width: 360px) {
-  .scient-latex-toolbar,
-  .scient-latex-diagnostics-anchor {
-    --scient-latex-row-inset: 4px;
-  }
-  .scient-latex-toolbar {
-    --scient-latex-row-gap: 2px;
-  }
-  .scient-latex-toolbar .scient-latex-mode-button {
-    padding-inline: 4px;
-  }
-}
-
 .scient-latex-reader-footer:not(.scient-document-footer)[data-recovery] {
   flex-wrap: wrap;
   height: auto;
@@ -4477,6 +4467,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-build-group {
   margin-inline-start: auto;
+}
+/* Split's PDF/Visual switch as Visual and PDF keep its room. */
+.scient-latex-split-modes[data-placeholder] {
+  visibility: hidden;
 }
 /* Build messages are read whole: the row gives up other controls first, then wraps. */
 .scient-latex-build-group > .scient-latex-status {
