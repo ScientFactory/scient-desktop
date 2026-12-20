@@ -545,6 +545,19 @@ it("parks an opened workspace PDF behind Terminal without an Office tab", async 
   expect(screen.container.querySelector(keptPanel)).toBeNull();
 });
 
+it("gives each thread its own reader when both show the same PDF", async () => {
+  using _settings = setup();
+  using _style = withAppCss();
+  using _pdf = servePdf("Shared paper", "shared");
+  await using screen = await render(sized(panel(pdf, [pdf])));
+  await waitForText(screen.container, "Shared paper");
+  const firstReader = screen.container.querySelector(".scient-pdf-reader")!;
+  await screen.rerender(sized(panel(pdf, [pdf], "second")));
+  await waitForText(screen.container, "Shared paper");
+  expect(firstReader.isConnected).toBe(false);
+  expect(screen.container.querySelectorAll(".scient-pdf-reader")).toHaveLength(1);
+});
+
 it("keeps the same Markdown editor when switching threads in one workspace", async () => {
   using _settings = setup();
   using _style = withAppCss();
@@ -596,18 +609,28 @@ it("falls back to the preceding PDF when the latest tab closes behind Terminal",
   const tabs = [first, pdf, terminal];
   using _pdf = servePdf("Outside paper", "outside");
   await using screen = await render(sized(panel(first, tabs)));
-  await waitForText(screen.container, "Outside paper");
-  const reader = screen.container.querySelector(".scient-pdf-reader")!;
+  const outsideText = await waitForText(screen.container, "Outside paper");
+  const reader = outsideText.parentElement!.closest(".scient-pdf-reader")!;
+  // The fixture supplies one current URL. Track the original text node across both switches.
+  const outsideAsset = state.assetUrl;
+  using _second = servePdf("Inside paper", "inside");
   await screen.rerender(sized(panel(pdf, tabs)));
-  await waitForText(screen.container, "Outside paper");
+  const insideText = await waitForText(screen.container, "Inside paper");
+  expect(insideText.parentElement!.closest("[inert]")).toBeNull();
+  expect(reader.contains(insideText)).toBe(false);
+  expect(reader.contains(outsideText)).toBe(true);
   expect(screen.container.querySelectorAll(".scient-pdf-reader")).toHaveLength(2);
   expect(reader.closest("[aria-hidden=true][inert]")).not.toBeNull();
   await screen.rerender(sized(panel(terminal, tabs)));
+  state.assetUrl = outsideAsset;
   await screen.rerender(sized(panel(terminal, [first, terminal])));
   expect(reader.isConnected).toBe(true);
   await screen.rerender(sized(panel(first, [first, terminal])));
   expect(reader.closest("[inert]")).toBeNull();
   expect(reader.isConnected).toBe(true);
+  expect(reader.contains(outsideText)).toBe(true);
+  expect(reader.textContent).toContain("Outside paper");
+  expect(reader.textContent).not.toContain("Inside paper");
 });
 
 it("preserves all three Office attachment slots and drops a PDF attachment", async () => {
