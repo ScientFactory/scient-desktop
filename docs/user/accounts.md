@@ -170,7 +170,7 @@ that browser until it's back on. A computer managed by your organisation may blo
 everything. On first start Scient fills Main once and opens new tabs in it; **Use for new tabs**
 changes it. Copies show **Copied** until seen
 working, and only fill a site Main has nothing for or was signed out of. **Sign out** in Main is
-remembered. Your university signs in in Main. Signing in through Google, your university or another
+remembered. Your university signs in in Main by default. Signing in through Google, your university or another
 sign-in service adds that site to the profile, with Undo.
 
 Only a profile agents may use in every project gives Main its sign-ins. Turn a profile **Off** or
@@ -577,6 +577,18 @@ through OpenAthens and takes your university's name. An article you open at a jo
 may reload once through your university. Being on campus never counts as signed in, and scripts can't
 take your university sign-in's session.
 
+**University access** chooses where Scient opens journal articles through the university.
+Choose it before selecting a university or change it later in **Accounts & secrets → Edit**.
+New connections include Main and a single browser profile whose imported email matches the
+university login. **Selected profiles** lets you choose additional profiles. **All browser profiles**
+includes future profiles and excludes private browsing. Existing connections keep their sign-in
+profile until you change the setting. A university that allows only one session stays in that profile.
+
+Each profile signs in separately when you open an article. Scient can use an existing session or
+try a saved password when automatic renewal is on. You may still need to finish a university
+challenge. Changing the selection leaves existing sessions and password autofill alone.
+**Get PDF** and permitted agents keep using the connection's sign-in profile.
+
 Opening the crest shows the last known status immediately. Scient checks quietly in the background.
 The menu lists each university once, however many ways in it has: an old library link and
 its directory entry are one university with two routes, and a student and a staff username are two
@@ -662,7 +674,7 @@ asking you to sign in affects that paper. You stay connected to your university.
 When Google closes the connection during sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
 
 **Sign out** in the menu, or on the university's row in **Settings → Accounts & secrets**, signs
-you out of the university's own sites in each browser profile it lives in, and out of OpenAthens
+you out of the university's own sites in the sign-in profile and currently enabled profiles, and out of OpenAthens
 where it signs in through OpenAthens, never out of Google or Microsoft. A library link on a
 vendor's site signs out of that address alone, never the vendor's other sites. A sign-in already
 under way finishes first, and a paper waiting to go through the university doesn't. Until every

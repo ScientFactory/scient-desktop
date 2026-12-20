@@ -269,6 +269,73 @@ listed.accounts = [
   },
 ];
 
+it("preserves automatic sign-in for a legacy library login without a fixed profile", async () => {
+  const before = listed.accounts;
+  listed.accounts = [
+    {
+      accountId: AccountId.make("acc_university1"),
+      name: "Example",
+      details: {
+        kind: "website",
+        sites: [origin],
+        username: "ada",
+        proxyUrl: "https://shop.example.com/login?url={url}",
+      },
+      secrets: { password: { source: { type: "scient" } } },
+    },
+  ];
+  try {
+    listed.protocol = 13;
+    const tab = shopTab();
+    await tab.shows({ ...form("legacy"), profileId: "lab" });
+    expect(tab.fills.at(-1)).toMatchObject({ submit: true });
+    expect(server.sent[0]?.[1]).not.toHaveProperty("tab.universityProfileId");
+  } finally {
+    listed.accounts = before;
+  }
+});
+
+it("binds a university fill to the actual journal profile on supporting servers", async () => {
+  const before = listed.accounts;
+  listed.accounts = [
+    {
+      accountId: AccountId.make("acc_university1"),
+      name: "Example",
+      details: {
+        kind: "website",
+        profileId: "default",
+        sites: [origin],
+        username: "ada",
+        institution: {
+          name: "Example",
+          domain: "example.com",
+          entityId: "https://example.com/sso",
+        },
+        universityProfiles: ["lab"],
+      },
+      secrets: { password: { source: { type: "scient" } } },
+    },
+  ];
+  try {
+    listed.protocol = 13;
+    const tab = shopTab();
+    await tab.shows({ ...form("journal"), profileId: "lab" });
+    expect(server.sent).toContainEqual([
+      "fillValues",
+      expect.objectContaining({
+        autoSubmit: true,
+        tab: expect.objectContaining({ universityProfileId: "lab" }),
+      }),
+    ]);
+    listed.protocol = 12;
+    const other = shopTab();
+    await other.shows({ ...form("legacy"), profileId: "lab" });
+    expect(other.fills.at(-1)).not.toHaveProperty("submit");
+  } finally {
+    listed.accounts = before;
+  }
+});
+
 it("proves a sign-in only by its own request's answer and the site's new session cookie", async () => {
   server.passwords = ["took-B"];
   // Past every box with a new session cookie, but no answer to this submit's request (a cookie

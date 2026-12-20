@@ -4022,6 +4022,74 @@ describe("AccountsService profiles and evidence", () => {
   );
 
   it.effect(
+    "checks the chosen university profile again at fill and keeps a different session separate",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness({ storage: memoryStore() });
+        const origin = "https://login.example.edu";
+        const details = {
+          kind: "website" as const,
+          sites: [origin, "example.edu"],
+          username: "reader@example.edu",
+          profileId: "default",
+          institution: {
+            name: "Example",
+            entityId: "https://login.example.edu/idp",
+            domain: "example.edu",
+          },
+        };
+        const { accountId } = yield* service.save({
+          name: "Example",
+          details: { ...details, universityProfiles: ["lab"] },
+          secrets: { password: { type: "scient", value: "synthetic" } },
+        });
+        yield* service.recordUse(
+          {
+            target: { type: "account", accountId },
+            action: "sign-in",
+            signInOutcome: "signed-in",
+            outcome: "ok",
+            savedPasswordUsed: true,
+          },
+          undefined,
+          true,
+        );
+        const fill = (universityProfileId: string, url = origin) =>
+          service.fillValues(
+            accountId,
+            url,
+            {
+              threadId: scope.threadId,
+              tabId: "example",
+              url,
+              universityProfileId,
+            },
+            undefined,
+            true,
+          );
+        const before = (yield* service.snapshot).accounts[0]!.signIn;
+        expect((yield* fill("work")).submit).toBeUndefined();
+        expect((yield* fill("lab", "https://unseen.example.edu")).submit).toBeUndefined();
+        const allowed = yield* fill("lab");
+        expect(allowed.submit).toBe(true);
+        yield* TestClock.adjust("1 minute");
+        yield* personSaw(service, accountId)("signed-in", allowed.attempt);
+        expect((yield* service.snapshot).accounts[0]!.signIn).toEqual(before);
+        const notifications = (yield* service.signInAttempts).browserSignIns!;
+        expect(yield* Queue.size(notifications)).toBe(0);
+        expect(
+          (yield* Effect.flip(service.save({ accountId, name: "Example", details, secrets: {} })))
+            .reason,
+        ).toBe("conflict");
+        yield* service.rememberSignOut("lab", "example.edu");
+        expect((yield* fill("lab")).submit).toBeUndefined();
+        const home = yield* service.fillValues(accountId, origin);
+        yield* personSaw(service, accountId)("signed-in", home.attempt);
+        expect(yield* Queue.size(notifications)).toBe(1);
+      }),
+  );
+
+  it.effect(
     "submits by itself only a first sign-in, none for the hour after any failure on the site",
     () =>
       Effect.gen(function* () {

@@ -13,7 +13,7 @@ import {
   BrowserImportFailureReason,
   BrowserImportSourceId,
 } from "../browserImport.ts";
-import { BrowserProfileId } from "../browserProfile.ts";
+import { BROWSER_PROFILE_MAX_COUNT, BrowserProfileId } from "../browserProfile.ts";
 import { PreviewTabId } from "../preview.ts";
 import { SecretProviderId } from "../secretReference.ts";
 import { isSecretReference } from "../settingsSecretValue.ts";
@@ -260,6 +260,13 @@ const WebsiteFields = {
   profileId: Schema.optional(BrowserProfileId),
   /** The university this sign-in belongs to. */
   institution: Schema.optional(Institution),
+  /** Additional profiles for journal browsing. Absence keeps a legacy connection local. */
+  universityProfiles: Schema.optional(
+    Schema.Union([
+      Schema.Literals(["matching", "all"]),
+      Schema.Array(BrowserProfileId).check(Schema.isMaxLength(BROWSER_PROFILE_MAX_COUNT)),
+    ]),
+  ),
   /** Explicit password sharing. Only the selected website rows, never their sessions. */
   passwordPeers: Schema.optional(
     Schema.Array(
@@ -2030,7 +2037,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 12;
+export const ACCOUNTS_PROTOCOL = 13;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -2071,6 +2078,8 @@ export const ACCOUNTS_PROTOCOL_11 = 11;
  * national ID (`hujiId`), and with proven codes the PIN and current code (`hujiCode`, `hujiPeriod`).
  */
 export const ACCOUNTS_PROTOCOL_12 = 12;
+/** Per-connection university browsing profiles. */
+export const ACCOUNTS_PROTOCOL_13 = 13;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2691,6 +2700,8 @@ export type DesktopWriteCheckResult = typeof DesktopWriteCheckResult.Type;
 
 /** The user's own sign-in on a page they are viewing; refused unless `origin` matches the account. */
 export const AccountFilledTab = Schema.Struct({
+  /** A journal sign-in in another profile. A result there cannot sign in the original profile. */
+  universityProfileId: Schema.optional(BrowserProfileId),
   threadId: ThreadId,
   tabId: PreviewTabId,
   /** The site that was filled, by origin; the tab stays closed to agents that may not use it until it changes. */

@@ -1,24 +1,16 @@
 import { useEffect, useEffectEvent } from "react";
 import {
-  DEFAULT_BROWSER_PROFILE_ID,
+  type BrowserProfileRecord,
   type AccountSummary,
   type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { universitiesOf, universityDetails } from "@t3tools/shared/scientPaperLinks";
+import { browsingUniversities } from "@t3tools/shared/scientUniversityGroups";
 import { accountsState } from "./accountsState";
 import { useAccountCommand } from "./useAccounts";
 
 /** Long enough for an article page to name its DOI. */
 const PAGE_SETTLE_MS = 2_500;
-
-/** Whether a university the person is signed in to lives in this profile. */
-const signedInUniversityHere = (accounts: ReadonlyArray<AccountSummary>, profileId: string) =>
-  universitiesOf(accounts).some(
-    (account) =>
-      account.signIn?.state === "signed-in" &&
-      (universityDetails(account.details)?.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId,
-  );
 
 /**
  * Brings a journal article the person opened in through their university, once per journal: the
@@ -32,11 +24,12 @@ export function useUniversityBrowsing(input: {
   profileId: string;
   url: string;
   accounts: ReadonlyArray<AccountSummary>;
+  profiles: ReadonlyArray<BrowserProfileRecord>;
   enabled: boolean;
 }) {
   const browse = useAccountCommand(accountsState.universityBrowse, input.environmentId);
   const ask = useEffectEvent((url: string) => {
-    if (!signedInUniversityHere(input.accounts, input.profileId)) return;
+    if (browsingUniversities(input.accounts, input.profiles, input.profileId).length === 0) return;
     void browse({
       threadId: input.threadRef.threadId,
       tabId: input.tabId,

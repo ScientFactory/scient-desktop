@@ -2558,8 +2558,13 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   tried in `routeUniversities` order, among those the request may use: the group that last
   delivered at this publisher, else the most recently signed in, then at most one other; each
   group's signed-in rows first, and one address once per profile. Article browsing walks the same
-  route steps among rows signed in in the tab's profile, the publisher's last working row and route
-  first. An article returning to the same tab confirms routing. A proxy rewrite still needs
+  route steps among connections enabled in the tab's profile, the publisher's last working row and route
+  first. Protocol 13 adds `universityProfiles` for journal browsing. A local university row takes
+  precedence, including a deliberate sign-out. A shared route uses the destination tab's own
+  browser session. It neither copies cookies nor moves the Library, agent or renewal profile.
+  A verified password may be submitted once on the university's known sign-in origin in the
+  routed tab within two minutes, subject to the usual holds. A success there cannot establish
+  a session in the connection's original profile. HUJI's ID tabs still wait for Enter. An article returning to the same tab confirms routing. A proxy rewrite still needs
   the proxy for later raw links. Only a download verifies access to a PDF. Routes reaching one login page in one profile
   (`routeLogin`: OpenAthens for a domain, a proxy's origin with its port and path, a sign-in
   service) are one try. Only a second university route that actually asks for a sign-in calls

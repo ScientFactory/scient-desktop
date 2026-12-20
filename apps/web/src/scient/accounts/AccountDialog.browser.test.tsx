@@ -245,26 +245,52 @@ it("signs in to a signed-in suggestion through Scient, in its profile, only wher
   expect(closed).toHaveBeenCalledOnce();
 });
 
-it("keeps a university password finding in the editor beside the password", async () => {
-  const account: AccountSummary = {
-    accountId: AccountId.make("acc_synthetic01"),
-    name: "Example library",
-    details: {
-      kind: "website",
-      username: "reader",
-      sites: ["example.edu"],
-      institution: {
-        name: "Example",
-        domain: "example.edu",
-        entityId: "https://idp.example.edu/sso",
-      },
+const exampleUniversity = (): AccountSummary => ({
+  accountId: AccountId.make("acc_synthetic01"),
+  name: "Example library",
+  details: {
+    kind: "website",
+    username: "reader",
+    sites: ["example.edu"],
+    institution: {
+      name: "Example",
+      domain: "example.edu",
+      entityId: "https://idp.example.edu/sso",
     },
-    secrets: { password: { source: { type: "scient" } } },
-    controls: defaultAccountControls("website"),
-    status: "ready",
-    createdAt: "2026-10-26T00:00:00.000Z",
-    updatedAt: "2026-10-26T00:00:00.000Z",
-  };
+  },
+  secrets: { password: { source: { type: "scient" } } },
+  controls: defaultAccountControls("website"),
+  status: "ready",
+  createdAt: "2026-10-26T00:00:00.000Z",
+  updatedAt: "2026-10-26T00:00:00.000Z",
+});
+
+it("keeps a legacy university local until the person chooses all profiles", async () => {
+  const account = exampleUniversity();
+  await using _screen = await render(
+    <AccountDialog
+      environmentId={EnvironmentId.make("synthetic")}
+      snapshot={{ ...emptySnapshot, accountsProtocol: 13, accounts: [account] }}
+      account={account}
+      canWrite
+      onClose={() => undefined}
+    />,
+  );
+  const select = page.getByRole("combobox", { name: "University access" });
+  await expect.element(select).toHaveValue("selected");
+  await select.selectOptions("all");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(browser.saved.at(-1)).toMatchObject({
+      accountId: account.accountId,
+      details: { universityProfiles: "all" },
+      secrets: {},
+    }),
+  );
+});
+
+it("keeps a university password finding in the editor beside the password", async () => {
+  const account = exampleUniversity();
   await using _screen = await render(
     <AccountDialog
       environmentId={EnvironmentId.make("synthetic")}

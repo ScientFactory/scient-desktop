@@ -20,6 +20,7 @@ import * as NodeVM from "node:vm";
 import {
   articlePageScript,
   openAthensTarget,
+  takeUniversityRoute,
   openThroughUniversity,
 } from "./universityBrowsing.ts";
 
@@ -44,7 +45,10 @@ const university = (
   updatedAt: "2026-01-01T00:00:00.000Z",
 });
 
-const tab = (article: string | null, options: { readonly nowAt?: string } = {}) => {
+const tab = (
+  article: string | null,
+  options: { readonly nowAt?: string; readonly profile?: string } = {},
+) => {
   const navigated: Array<string> = [];
   const broker = PreviewAutomationBroker.of({
     connect: () => Effect.succeed(Stream.empty),
@@ -52,6 +56,8 @@ const tab = (article: string | null, options: { readonly nowAt?: string } = {}) 
     respond: () => Effect.void,
     invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
       Effect.sync(() => {
+        if (request.operation === "status")
+          return { tabs: [{ tabId: request.tabId, profileId: options.profile }] } as A;
         if (request.operation === "navigate")
           navigated.push((request.input as { url: string }).url);
         if (request.operation !== "evaluate") return {} as A;
@@ -71,6 +77,7 @@ const open = (
   /** Accounts as they are when read again, if they changed meanwhile. */
   now: () => ReadonlyArray<AccountSummary> = () => accounts,
   tabId = "tab-reading",
+  signedOut: ReadonlyArray<{ profileId: string; site: string }> = [],
 ) =>
   openThroughUniversity(
     {
@@ -85,6 +92,7 @@ const open = (
     Effect.provideService(PreviewAutomationBroker, browser.broker),
     Effect.provideService(AccountsService, {
       ...fakeAccounts({ accounts }).service,
+      signedOut: Effect.succeed(signedOut),
       snapshot: Effect.sync(() => ({ accounts: now() }) as unknown as AccountsSnapshot),
     }),
   );
@@ -360,4 +368,40 @@ it.effect("proxy returns can rewrite hyphens and article paths without losing th
     const next = "https://www.thieme-connect.de/products/another";
     expect(yield* open(next, [library], tab(next))).toEqual({ routed: true });
   }),
+);
+
+it.effect(
+  "routes only the selected tab and rechecks revocation and sign-out before navigating",
+  () =>
+    Effect.gen(function* () {
+      const article = "https://www.science.org/doi/10.1126/profiles";
+      const work = tab(article, { profile: "work" });
+      const row = university({ universityProfiles: ["work"] });
+      expect(yield* open(article, [row], work, "lab")).toEqual({ routed: false });
+      expect(yield* open(article, [row], tab(article), "work")).toEqual({ routed: false });
+      expect(yield* open(article, [row], work, "work", () => [university()])).toEqual({
+        routed: false,
+      });
+      expect(
+        yield* open(article, [row], work, "work", () => [row], "tab-reading", [
+          { profileId: "work", site: "example.edu" },
+        ]),
+      ).toEqual({ routed: false });
+      expect(work.navigated).toEqual([]);
+      expect(yield* open(article, [row], work, "work")).toEqual({ routed: true });
+      expect(work.navigated).toHaveLength(1);
+      const target = {
+        threadId: ThreadId.make("thread-reading"),
+        tabId: "tab-reading",
+        url: article,
+        universityProfileId: "work",
+      };
+      expect(takeUniversityRoute({ ...target, tabId: "another" }, row.accountId, 0)).toBe(false);
+      expect(takeUniversityRoute(target, row.accountId, 0)).toBe(true);
+      expect(takeUniversityRoute(target, row.accountId, 0)).toBe(false);
+      const other = tab(article, { profile: "personal" });
+      expect(
+        yield* open(article, [university({ universityProfiles: "all" })], other, "personal"),
+      ).toEqual({ routed: true });
+    }),
 );

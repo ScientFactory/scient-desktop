@@ -2,6 +2,7 @@ import {
   ACCOUNT_CONNECTION_THREAD,
   DEFAULT_BROWSER_PROFILE_ID,
   type AccountSummary,
+  type BrowserProfileRecord,
   type EnvironmentId,
   type PreviewAutomationStatus,
   type UniversitySignOutInput,
@@ -96,10 +97,11 @@ export const signOutUniversity = Effect.fn("Accounts.universitySignOut")(functio
   const finish = Effect.fn("Accounts.universitySignOut.finish")(function* (
     rows: ReadonlyArray<AccountSummary>,
     all: ReadonlyArray<AccountSummary>,
+    profiles: ReadonlyArray<BrowserProfileRecord>,
   ) {
     const op = yield* accounts.beginSignOut(
       rows.map((row) => row.accountId),
-      signOutTargets(rows, all),
+      signOutTargets(rows, all, profiles),
     );
     // A paper's page load through the university stops, and every tab Scient runs on its sites
     // closes, before anything is cleared: nothing still loading sets a cookie after that.
@@ -122,11 +124,11 @@ export const signOutUniversity = Effect.fn("Accounts.universitySignOut")(functio
     Effect.gen(function* () {
       // Read again inside the locks: the rows and their sites may have changed meanwhile, and a
       // sign-in page learned since is another lock, held too.
-      const all = (yield* accounts.snapshot).accounts;
+      const { accounts: all, profiles } = yield* accounts.snapshot;
       const membership = universityMembership(all, input.accountId);
       if (!membership) return yield* fail("invalid-input", "Choose a university to sign out of.");
       const learned = keysOf(membership.rows, all).filter((key) => !keys.includes(key));
-      return yield* holding(learned, finish(membership.rows, all));
+      return yield* holding(learned, finish(membership.rows, all, profiles ?? []));
     }),
   );
 });

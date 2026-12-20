@@ -13,9 +13,11 @@ import {
   PreviewTabId,
 } from "@t3tools/contracts";
 import { render } from "../../../test/render";
-import { UniversityCrest } from "./University";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import { UniversityPicker, UniversityCrest } from "./University";
 
 const state = vi.hoisted(() => ({
+  protocol: 2,
   accounts: [] as AccountSummary[],
   attempts: [] as AccountSignInAttempt[],
   handoffs: [] as unknown[],
@@ -34,6 +36,14 @@ vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   useNavigate: () => () => undefined,
 }));
+vi.mock("~/hooks/useSettings", async (original) => ({
+  ...(await original<typeof import("~/hooks/useSettings")>()),
+  useClientSettings: (select: (settings: ClientSettings) => unknown) =>
+    select({
+      ...DEFAULT_CLIENT_SETTINGS,
+      browserProfiles: [{ id: "lab", name: "Lab", kind: "persistent" }],
+    }),
+}));
 vi.mock("./useSignIn", () => ({ useSignIn: () => state.start }));
 vi.mock("./useAccounts", () => ({
   useAccounts: () => ({
@@ -42,12 +52,25 @@ vi.mock("./useAccounts", () => ({
       attempts: state.attempts,
       handoffs: state.handoffs,
       signInEnds: [],
-      accountsProtocol: 2,
+      accountsProtocol: state.protocol,
     },
     canWrite: true,
   }),
   useAccountCommand: (command: { label: string }) => async (input: unknown) => {
     state.calls.push([command.label, input]);
+    if (command.label === "accounts:searchUniversities")
+      return {
+        ok: true,
+        value: [
+          {
+            name: "Example University",
+            domain: "example.edu",
+            entityId: "https://idp.example.edu/",
+          },
+        ],
+      };
+    if (command.label === "accounts:save")
+      return { ok: true, value: { accountId: "acc_university" } };
     if (state.holdCheck) return await new Promise(() => {});
     if (command.label === "accounts:universitySignOut")
       return {
@@ -265,5 +288,35 @@ it("keeps the cached status visible during a passive check and skips deliberate 
     expect(state.calls).toEqual([]);
   } finally {
     state.holdCheck = false;
+  }
+});
+
+it("saves a university once with the chosen profiles, gated on server support", async () => {
+  state.accounts = [];
+  state.holdCheck = false;
+  const picker = () => <UniversityPicker environmentId={EnvironmentId.make("synthetic")} />;
+  await using screen = await render(picker());
+  const select = page.getByRole("combobox", { name: "University access" });
+  await expect.element(select).not.toBeInTheDocument();
+  state.protocol = 13;
+  try {
+    await screen.rerender(picker());
+    await expect.element(select).toHaveValue("matching");
+    await select.selectOptions("selected");
+    await expect.element(page.getByRole("checkbox", { name: "Main" })).toBeDisabled();
+    await expect.element(page.getByText("Incognito")).not.toBeInTheDocument();
+    await page.getByRole("checkbox", { name: "Lab" }).click();
+    await page.getByRole("searchbox").fill("example");
+    await page.getByRole("button", { name: /Example University/ }).click();
+    await vi.waitFor(() =>
+      expect(state.calls.at(-1)).toMatchObject([
+        "accounts:save",
+        {
+          details: { profileId: DEFAULT_BROWSER_PROFILE_ID, universityProfiles: ["lab"] },
+        },
+      ]),
+    );
+  } finally {
+    state.protocol = 2;
   }
 });
