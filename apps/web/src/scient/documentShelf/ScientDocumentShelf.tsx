@@ -37,8 +37,9 @@ const ShelfParkedContext = createContext(false);
 
 /**
  * Marks the shelves inside as parked: their panel stays mounted but unseen, as the right panel
- * keeps a file panel behind another tab. A parked shelf shows nothing: its view hides under the
- * same policy as a view left for another file, and anything else it would show unmounts.
+ * keeps a file panel behind another tab. A parked shelf's view hides under the same policy as a
+ * view left for another file. What it shows outside a ShelfItem (an attachment preview) stays
+ * mounted, as the panel keeps it.
  */
 export function ShelfParked(props: { readonly parked: boolean; readonly children: ReactNode }) {
   return <ShelfParkedContext value={props.parked}>{props.children}</ShelfParkedContext>;
@@ -106,7 +107,7 @@ export function ScientDocumentShelf(props: {
     isValidElement(props.children) && props.children.type === ShelfItem
       ? (props.children as ReactElement<{ shelfKey: string; children: ReactNode }>).props
       : null;
-  // Parked, no view is current: the one shown hides, and none is added or updated.
+  // Parked, no shelf view is current: the one shown hides, and none is added or updated.
   const currentKey = parked ? null : (current?.shelfKey ?? null);
   // In the order first shown, never reordered: moving a view's element would lose its scroll.
   const [items, setItems] = useState<readonly Item[]>([]);
@@ -143,7 +144,7 @@ export function ScientDocumentShelf(props: {
 
   return (
     <div className={cn("relative", props.className)} inert={props.inert}>
-      {current || parked ? null : props.children}
+      {current ? null : props.children}
       {items.map((item) => {
         const hidden = item.key !== currentKey;
         return (
