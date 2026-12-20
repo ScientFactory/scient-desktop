@@ -34,14 +34,23 @@ const previewGooglePage = Effect.fn("GoogleTools.page")(function* (
   const files = yield* AccountSessionFiles;
   const failed = (error: { readonly message: string }) =>
     new GoogleToolError({ message: error.message });
+  // Docs selection spans requests. The server checks the same monotonic clock
+  // after any wait for the person, including a short gesture that already ended.
+  let scientSelectionSince: number | undefined;
   const page: GooglePage = {
     call: <A>(op: Parameters<typeof pageCall>[0], args?: unknown, timeoutMs?: number) =>
       Clock.currentTimeMillis.pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (op === "docFind") scientSelectionSince = performance.now();
+          }),
+        ),
         Effect.flatMap((now) =>
           invokePreviewOperation<PageResult>(
             "evaluate",
             // Leave time for the browser to return the result before it turns into a job.
             {
+              ...(op === "docPaste" || op === "docComment" ? { scientSelectionSince } : {}),
               expression: pageCall(
                 op,
                 args,
@@ -62,7 +71,7 @@ const previewGooglePage = Effect.fn("GoogleTools.page")(function* (
         ),
       ),
     press: (key) =>
-      invokePreviewOperation("press", { key }, undefined, tabId).pipe(
+      invokePreviewOperation("press", { key, scientSelectionSince }, undefined, tabId).pipe(
         Effect.provide(context),
         Effect.mapError(failed),
         Effect.asVoid,

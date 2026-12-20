@@ -3913,8 +3913,16 @@ const make = Effect.gen(function* () {
     const theirs = tab.control.agentId === null && personRun(request.agentSessionId);
     if (own && !theirs) tab.human.settle();
     const check = theirs ? constVoid : tab.human.assertWritable(own || request.scientSignIn);
+    // A Docs selection is valid only until the person next uses this tab.
+    const selectedAt = asRecord(request.input)?.scientSelectionSince;
     const assertCurrent = () => {
       check();
+      if (typeof selectedAt === "number" && tab.human.lastInputAt >= selectedAt)
+        throw new BrowserControlInterrupted({
+          reason: "humanControl",
+          message:
+            "The person used the tab after Find began. Check the selection and document before continuing.",
+        });
       if (!request.scientSignIn && tab.privateSignIn?.())
         throw new BrowserControlInterrupted({
           reason: "humanControl",
