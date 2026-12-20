@@ -615,7 +615,7 @@ export const readDoc = Effect.fn("GoogleTools.readDoc")(function* (page: GoogleP
     suggestions: discussion.suggestions,
     ...(discussion.suggestions.length > 0
       ? {
-          note: "The Markdown shows suggested insertions and deletions together; suggestions lists them separately.",
+          note: "The Markdown shows suggested insertions and deletions together; suggestions lists them separately. Comment quotes use the text before pending changes.",
         }
       : {}),
   };

@@ -20,6 +20,26 @@ const zip = async (files: Record<string, string>) => {
 };
 
 describe("readDocDiscussion", () => {
+  it("quotes the original text under a pending replacement and keeps later offsets aligned", async () => {
+    const bytes = await zip({
+      "word/document.xml":
+        '<w:document><w:body><w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Trial </w:t></w:r>' +
+        '<w:ins w:author="Ann" w:date="D1"><w:r><w:t>green</w:t></w:r></w:ins>' +
+        '<w:del w:author="Ann" w:date="D1"><w:r><w:delText>blue</w:delText></w:r></w:del>' +
+        '<w:r><w:t> baseline.</w:t></w:r><w:commentRangeEnd w:id="0"/></w:p>' +
+        '<w:p><w:commentRangeStart w:id="1"/><w:r><w:t>Next</w:t></w:r><w:commentRangeEnd w:id="1"/></w:p></w:body></w:document>',
+      "word/comments.xml":
+        '<w:comments><w:comment w:id="0" w:author="A"><w:p><w:r><w:t>Check</w:t></w:r></w:p></w:comment>' +
+        '<w:comment w:id="1" w:author="A"><w:p><w:r><w:t>Another</w:t></w:r></w:p></w:comment></w:comments>',
+    });
+    const discussion = await readDocDiscussion(bytes);
+    expect(discussion.comments[0]?.quote).toBe("Trial blue baseline.");
+    expect(discussion.comments[1]?.at).toBe("Trial blue baseline.\n".length);
+    expect(discussion.suggestions).toMatchObject([
+      { kind: "replace", replaces: "blue", text: "green" },
+    ]);
+  });
+
   it("reads anchored comments, replies, resolution and pending suggestions from a DOCX export", async () => {
     const bytes = await zip({
       "word/document.xml":

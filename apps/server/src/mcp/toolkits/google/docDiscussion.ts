@@ -129,10 +129,13 @@ export async function readDocDiscussion(bytes: Uint8Array) {
     },
     text(text) {
       if (textTag === null) return;
-      if (textTag === "t") body += text;
       if (change) change.text += text;
-      else if (textTag === "t") paragraph += text;
-      if (textTag === "t") for (const id of open) quotes.set(id, quotes.get(id)! + text);
+      // Quote the accepted document. A pending deletion still belongs to the original
+      // text, while its suggested replacement does not. Anchor offsets use the same view.
+      if (change?.kind === "insert" || (textTag === "delText" && !change)) return;
+      body += text;
+      if (!change) paragraph += text;
+      for (const id of open) quotes.set(id, quotes.get(id)! + text);
     },
     close(tag) {
       if (tag === "t" || tag === "delText") {
