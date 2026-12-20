@@ -1,5 +1,7 @@
 import {
+  // SCIENT-FORK:START — refreshInventory names the provider instance to re-read.
   type ProviderInstanceId,
+  // SCIENT-FORK:END
   type McpGatewayServerInput,
   type McpGatewaySignOutInput,
   type McpGatewayServers,
@@ -51,7 +53,9 @@ import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+// SCIENT-FORK:START — a finished sign-in updates the thread's MCP status.
 import * as ThreadMcpStatusRegistry from "./ThreadMcpStatusRegistry.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — a chat sign-in refreshes the instance's Extensions inventory.
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 // SCIENT-FORK:END
@@ -114,6 +118,7 @@ const isSignInError = Schema.is(ProviderMcpSignInError);
 const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  // SCIENT-FORK:START — a finished sign-in clears the thread's waiting MCP status row.
   const threadMcpStatus = yield* Effect.serviceOption(
     ThreadMcpStatusRegistry.ThreadMcpStatusRegistry,
   );
@@ -125,6 +130,7 @@ const make = Effect.gen(function* () {
           server: input.server,
         })
       : Effect.void;
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — the agent keeps the new credential; re-read the servers it lists.
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serviceScope = yield* Effect.scope;
@@ -377,12 +383,14 @@ const make = Effect.gen(function* () {
         server: input.server,
       });
       owners.set(key, { owner: "agent" });
+      // SCIENT-FORK:START — see markSignedIn and refreshInventory; T3 only calls signedIn here.
       if (authorizationUrl === null) {
         yield* markSignedIn(input);
         yield* signedIn(input.server, input);
         // SCIENT-FORK: see refreshInventory.
         yield* refreshInventory(providerThread);
       }
+      // SCIENT-FORK:END
       return {
         authorizationUrl,
         signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
@@ -475,10 +483,14 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
+      // SCIENT-FORK:START — see markSignedIn.
       yield* markSignedIn(input);
+      // SCIENT-FORK:END
       yield* signedIn(input.server, input);
+      // SCIENT-FORK:START
       // SCIENT-FORK: see refreshInventory.
       yield* refreshInventory(providerThread);
+      // SCIENT-FORK:END
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>
