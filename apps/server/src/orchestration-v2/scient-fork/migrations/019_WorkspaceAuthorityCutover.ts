@@ -112,7 +112,10 @@ export default Effect.gen(function* () {
       for (const event of stored) yield* projection.apply(event.event);
     }
   }).pipe(
-    Effect.provide(Layer.mergeAll(EventStore.layer, ProjectStore.layer, ProjectionStore.layer)),
+    // Cached stores from an enclosing runtime can point at a different database.
+    Effect.provide(Layer.mergeAll(EventStore.layer, ProjectStore.layer, ProjectionStore.layer), {
+      local: true,
+    }),
     sql.withTransaction,
   );
 });
