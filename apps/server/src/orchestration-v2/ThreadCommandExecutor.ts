@@ -13,6 +13,7 @@ export class ThreadCommandExecutor extends Context.Service<
      * sources keep for the forks still alive. A fork takes it too, as it can add to what is kept.
      * Take it before any thread lock.
      */
+    // SCIENT-FORK: Scient conversation forks freeze what they inherit and don't take it.
     readonly withDeletionLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
 >()("t3/orchestration-v2/ThreadCommandExecutor") {}

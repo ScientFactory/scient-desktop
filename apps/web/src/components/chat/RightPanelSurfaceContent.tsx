@@ -40,8 +40,9 @@ import {
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
-// SCIENT-FORK:START — the file panel props Scient adds.
+// SCIENT-FORK:START — the file panel props Scient adds, and its document shelf parking.
 import type { ScientFilePanelProps } from "../../scient/fileSurfaces/scientFilePanelProps";
+import { ShelfParked } from "../../scient/documentShelf/ScientDocumentShelf";
 // SCIENT-FORK:END
 
 const PreviewPanel = lazy(() =>
@@ -195,16 +196,23 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
             }
           >
             <Suspense fallback={null}>
-              <FilePanel
-                {...props}
-                surface={panel}
-                shown={shown}
-                keptDocumentPaths={
-                  attachment
-                    ? undefined
-                    : keptWorkspace.map((candidate) => candidate.relativePath).toSorted()
-                }
-              />
+              {/* SCIENT-FORK:START — behind another tab, the panel's document shelf parks its
+                  view under the shelf's keep and eviction policy. */}
+              <ShelfParked parked={!shown}>
+                {/* SCIENT-FORK:END */}
+                <FilePanel
+                  {...props}
+                  surface={panel}
+                  shown={shown}
+                  keptDocumentPaths={
+                    attachment
+                      ? undefined
+                      : keptWorkspace.map((candidate) => candidate.relativePath).toSorted()
+                  }
+                />
+                {/* SCIENT-FORK:START */}
+              </ShelfParked>
+              {/* SCIENT-FORK:END */}
             </Suspense>
           </div>
         );

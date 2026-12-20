@@ -334,7 +334,7 @@ interface FilePreviewPanelProps {
    * Workspace documents whose previews stay mounted while the panel shows another file, in a
    * stable order. The right panel keeps the Office documents of its recent tabs this way.
    */
-  // SCIENT-FORK:START — unread: ScientDocumentShelf keeps the views of documents left recently.
+  // SCIENT-FORK:START — unread: ScientDocumentShelf keeps recent documents.
   keptDocumentPaths?: ReadonlyArray<string> | undefined;
   // SCIENT-FORK:END
   onAttachFile?: AttachPreviewFile | undefined;

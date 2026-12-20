@@ -5363,7 +5363,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
       `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
 
-    // Must match migration 168. Even a completed run can carry work owed to the next prompt.
+    // Must match migration 178. Even a completed run can carry work owed to the next prompt.
     const turnStartExceptions = sql`(status <> 'completed' OR (json_valid(payload_json) AND (
       json_extract(payload_json, '$.freshContext') = 1
       OR json_extract(payload_json, '$.restartCancelledBackgroundWork') IS NOT NULL

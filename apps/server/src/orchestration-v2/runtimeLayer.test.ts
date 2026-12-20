@@ -12161,9 +12161,9 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       Effect.flatMap((orchestrator) => orchestrator.getThreadShell(threadId)),
     );
 
-  // SCIENT-FORK:START — physical conversion, including an archived sibling.
+  // SCIENT-FORK:START — physical conversion, including an archived sibling and side chats.
   it.effect(
-    "relocates a shared Scratch folder, its archived conversations and their schedules",
+    "relocates a shared Scratch folder, its archived conversations, side chats and their schedules",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -12195,11 +12195,30 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           createdBy: "user",
           creationSource: "web",
         });
+        const forkSideChat = (sourceThreadId: ThreadId, suffix: string) =>
+          orchestrator
+            .dispatch({
+              type: "thread.fork",
+              commandId: CommandId.make(`physical-side-${suffix}`),
+              sourceThreadId,
+              targetThreadId: ThreadId.make(`physical-side-${suffix}`),
+              sourcePoint: { type: "latest_stable" },
+              sideChat: true,
+              createdBy: "user",
+              creationSource: "web",
+            })
+            .pipe(Effect.as(ThreadId.make(`physical-side-${suffix}`)));
+        const sideChat = yield* forkSideChat(threadId, "main");
+        const archivedSideChat = yield* forkSideChat(sibling, "sibling");
         yield* orchestrator.dispatch({
           type: "thread.archive",
           commandId: CommandId.make("physical-archive"),
           threadId: sibling,
         });
+        for (const id of [sideChat, archivedSideChat]) {
+          assert.equal((yield* shellOf(id))?.worktreePath, source);
+        }
+        assert.isNotNull((yield* shellOf(archivedSideChat))?.archivedAt);
         const newId = ProjectId.make("physical-target");
         const folders = Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: base,
@@ -12262,12 +12281,13 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         assert.isUndefined(result.recoveryPath);
         assert.equal(yield* fs.realPath(source), yield* fs.realPath(workspaceRoot));
         assert.equal(yield* fs.readFileString(path.join(source, "notes.txt")), "hello");
-        for (const id of [threadId, sibling]) {
+        for (const id of [threadId, sibling, sideChat, archivedSideChat]) {
           const shell = yield* shellOf(id);
           assert.equal(shell?.projectId, newId);
           assert.isNull(shell?.worktreePath);
         }
         assert.isNotNull((yield* shellOf(sibling))?.archivedAt);
+        assert.isNotNull((yield* shellOf(archivedSideChat))?.archivedAt);
         assert.equal(
           (yield* tasks.list()).tasks.find((item) => item.id === task.id)?.projectId,
           newId,

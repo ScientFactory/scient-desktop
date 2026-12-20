@@ -258,7 +258,9 @@ const make = Effect.gen(function* () {
     const moveSet = new Map<ThreadId, OrchestrationV2ThreadShell>();
     if (isScratch) moveSet.set(thread.id, thread);
     for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
-      if (candidate.lineage.sideChat) continue;
+      // SCIENT-FORK:START — a physical relocation moves the whole folder, side chats included.
+      if (candidate.lineage.sideChat && !input.destination) continue;
+      // SCIENT-FORK:END
       if (yield* managedFolders.isScratchProject(candidate.projectId)) {
         moveSet.set(candidate.id, candidate);
       } else if (input.destination) {

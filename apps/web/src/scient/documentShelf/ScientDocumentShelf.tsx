@@ -33,6 +33,16 @@ export interface ShelfPlace {
 
 const ShelfPlaceContext = createContext<ShelfPlace | null>(null);
 const ShelfHiddenContext = createContext(false);
+const ShelfParkedContext = createContext(false);
+
+/**
+ * Marks the shelves inside as parked: their panel stays mounted but unseen, as the right panel
+ * keeps a file panel behind another tab. A parked shelf shows nothing: its view hides under the
+ * same policy as a view left for another file, and anything else it would show unmounts.
+ */
+export function ShelfParked(props: { readonly parked: boolean; readonly children: ReactNode }) {
+  return <ShelfParkedContext value={props.parked}>{props.children}</ShelfParkedContext>;
+}
 
 /** The shelf place of the view rendering this, if a shelf holds it. */
 export function useShelfPlace() {
@@ -91,14 +101,16 @@ export function ScientDocumentShelf(props: {
   readonly inert?: boolean | undefined;
   readonly children: ReactNode;
 }) {
+  const parked = use(ShelfParkedContext);
   const current =
     isValidElement(props.children) && props.children.type === ShelfItem
       ? (props.children as ReactElement<{ shelfKey: string; children: ReactNode }>).props
       : null;
-  const currentKey = current?.shelfKey ?? null;
+  // Parked, no view is current: the one shown hides, and none is added or updated.
+  const currentKey = parked ? null : (current?.shelfKey ?? null);
   // In the order first shown, never reordered: moving a view's element would lose its scroll.
   const [items, setItems] = useState<readonly Item[]>([]);
-  if (current) {
+  if (current && !parked) {
     const index = items.findIndex((item) => item.key === current.shelfKey);
     // A hidden view keeps the props it was last shown with.
     if (index === -1)
@@ -131,7 +143,7 @@ export function ScientDocumentShelf(props: {
 
   return (
     <div className={cn("relative", props.className)} inert={props.inert}>
-      {current ? null : props.children}
+      {current || parked ? null : props.children}
       {items.map((item) => {
         const hidden = item.key !== currentKey;
         return (
