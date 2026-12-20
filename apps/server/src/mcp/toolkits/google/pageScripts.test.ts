@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it } from "@effect/vitest";
 import { pageCall } from "./pageScripts.ts";
 
 // Exercise the actual expression with a dialog whose clock only advances on waits.
