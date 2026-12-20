@@ -156,6 +156,22 @@ const PAGE_RUNTIME = String.raw`async (op, args, deadline) => {
     if (all || wanted > status.count) return { dialog, count: status.count };
     const next = button(dialog, "Next");
     const steps = (wanted - status.current + status.count) % status.count;
+    // The counter can show "1 of 1" while the caret is still in the previous
+    // paragraph. Navigate even for that first match to select it in the document.
+    // With many matches, move back once instead of circling the entire document.
+    if (steps === 0) {
+      click(next);
+      await wait(80);
+      if (status.count > 1) {
+        const previous = button(dialog, "Previous");
+        if (!previous || matchStatus(dialog).current !== (wanted % status.count) + 1) {
+          await closeDialog(dialog);
+          fail("Could not select the requested match in the editor.");
+        }
+        click(previous);
+        await wait(80);
+      }
+    }
     for (let step = 0; step < steps; step++) {
       click(next);
       await wait(80);
