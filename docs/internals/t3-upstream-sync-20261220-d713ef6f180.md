@@ -130,6 +130,19 @@ Every failure was traced and fixed or explained:
 - `FilePreviewPanel.browser.test.tsx` "does not rewrite a file with mixed line endings reloaded
   from disk" fails on this Mac (Ctrl+Home); left to hosted CI.
 
+A live check in the dev candidate covered:
+
+- a Claude turn;
+- a side chat;
+- `/fork` from the side chat through Scient's fork card to a follow-up answered from the
+  inherited history;
+- the hidden agent-feedback row;
+- the minimap inside the scroller;
+- the Hebrew layout.
+
+The record is in `reviews/t3-sync-d713ef6f180-20261220/` in the ScientFactory workspace. Not checked
+live: Office keep-alive, voice recording, Windows and Linux.
+
 The first hosted run failed in four jobs, each fixed:
 
 - T3's shared-home SSH tests (#60407) used `~/.t3` in a test harness that names Scient's
@@ -148,8 +161,11 @@ An independent GPT-6.3 Astra review of the merge commit found:
   side-chat skip now applies only to in-place promotion, and the relocation test covers live and
   archived side chats.
 - Office documents kept behind other right-panel tabs (T3 #60004) escaped the document shelf's
-  budget and its password rule. The shelf now parks or releases its document while the panel is
-  hidden, with tests for a kept, a dropped and a password-protected document.
+  budget and its password rule. A hidden workspace panel now parks its shelf, which keeps or
+  releases the document under its rules and unmounts Scient's live grid and notebook; tests cover
+  a kept, a dropped and a password-protected document. Uploaded attachments stay mounted as T3
+  keeps them (at most three Office tabs). Two re-checks confirmed the fixes; the first caught an
+  intermediate version that also kept live notebooks mounted.
 - Two stale comments (the migration number and the fork deletion lock).
 
 Outside the merge, it also found: MCP worktree rollback can force-delete a branch that T3's new
