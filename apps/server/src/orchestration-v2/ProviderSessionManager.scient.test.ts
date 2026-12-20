@@ -4,6 +4,7 @@ import {
   ContextHandoffId,
   McpServerName,
   ProviderDriverKind,
+  ProviderThreadId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -448,6 +449,58 @@ it.effect.each(
       assert.equal((yield* Ref.get(state)).closeCount, 0);
     }).pipe(Effect.provide(makeTestLayer({ state, idleTimeoutMs: 60_000, capabilities })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 resumes a fork's own row without reloading its clone, and reloads another row",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const allocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("loaded-fork-row");
+        const providerSessionId = yield* allocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* sink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator: allocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const clone = yield* runtime.forkThread({
+          sourceProviderThread: makeProviderThread({
+            idAllocator: allocator,
+            threadId: ThreadId.make("loaded-fork-source"),
+            providerSessionId,
+            now,
+          }),
+          targetThreadId: threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        // The fork's app row keeps the id it was created with, not the clone's derived one.
+        const stored = { ...clone, id: ProviderThreadId.make("provider-thread:pending-fork") };
+        assert.notEqual(stored.id, clone.id);
+        const resume = (providerThread: typeof stored) =>
+          runtime.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
+
+        yield* resume(stored);
+        yield* resume(stored);
+        assert.equal((yield* Ref.get(state)).resumeCount, 0);
+        yield* resume({ ...stored, id: ProviderThreadId.make("provider-thread:other-row") });
+        assert.equal((yield* Ref.get(state)).resumeCount, 1);
+        yield* resume(stored);
+        assert.equal((yield* Ref.get(state)).resumeCount, 2);
+      }).pipe(Effect.provide(makeTestLayer({ state, idleTimeoutMs: 60_000 })));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("ProviderSessionManagerV2 grants device tools by default once device support is on", () =>

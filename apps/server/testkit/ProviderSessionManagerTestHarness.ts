@@ -17,6 +17,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -444,7 +445,19 @@ const makeProviderAdapter = Effect.fn("makeProviderAdapter")(function* (
         respondToRuntimeRequest: () => Effect.void,
         readThreadSnapshot: () => unimplemented("readThreadSnapshot unused in test"),
         rollbackThread: () => unimplemented("rollbackThread unused in test"),
-        forkThread: () => unimplemented("forkThread unused in test"),
+        // Like Codex, the clone's row is derived from its new native thread.
+        forkThread: ({ sourceProviderThread, targetThreadId }) =>
+          Effect.succeed({
+            ...sourceProviderThread,
+            id: ProviderThreadId.make(`provider-thread:clone:${targetThreadId}`),
+            appThreadId: targetThreadId,
+            nativeThreadRef: {
+              driver: CODEX_DRIVER,
+              nativeId: `native-fork:${targetThreadId}`,
+              strength: "strong" as const,
+            },
+            forkedFrom: { providerThreadId: sourceProviderThread.id },
+          }),
       } satisfies ProviderAdapterSessionRuntime;
     }),
   };

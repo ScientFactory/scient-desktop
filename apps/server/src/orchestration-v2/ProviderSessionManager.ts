@@ -637,6 +637,9 @@ function providerThreadLoadKey(input: {
   >[0]["providerThread"];
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
+  // SCIENT-FORK:START — a thread the adapter just created or forked, not yet bound to an app row.
+  readonly unclaimed?: boolean;
+  // SCIENT-FORK:END
 }): string {
   const modelSelection =
     input.modelSelection === undefined
@@ -644,7 +647,9 @@ function providerThreadLoadKey(input: {
       : (input.runtime.normalizeThreadLoadModelSelection?.(input.modelSelection) ??
         input.modelSelection);
   return JSON.stringify({
-    providerThreadId: input.providerThread.id,
+    // SCIENT-FORK:START — another app row over the same native thread loads it again.
+    providerThreadId: input.unclaimed === true ? null : input.providerThread.id,
+    // SCIENT-FORK:END
     providerThread: providerThreadRuntimeKey(input.providerThread),
     modelSelection: modelSelection ?? null,
     runtimePolicy: input.runtimePolicy ?? null,
@@ -652,6 +657,18 @@ function providerThreadLoadKey(input: {
     environment: ProviderAdapter.runtimePolicyEnvironmentKey(input.runtimePolicy),
   });
 }
+
+// SCIENT-FORK:START — an adapter names the row of a thread it creates or forks, but the app
+// stores that thread under its own row: the first resume through that row is already loaded.
+function isLoadKeyLoaded(loaded: string | undefined, providerThreadKey: string): boolean {
+  return (
+    loaded === providerThreadKey ||
+    (loaded !== undefined &&
+      loaded ===
+        JSON.stringify({ ...(JSON.parse(providerThreadKey) as object), providerThreadId: null }))
+  );
+}
+// SCIENT-FORK:END
 
 export const layerWithOptions = (
   options: ProviderSessionManagerV2LayerOptions = {},
@@ -2864,9 +2881,14 @@ export const layerWithOptions = (
         Ref.get(sessions).pipe(
           Effect.map(
             (current) =>
-              current
-                .get(sessionKey(input.providerSessionId))
-                ?.loadedProviderThreadKeyByThread.get(input.threadId) === input.providerThreadKey,
+              // SCIENT-FORK:START — the first resume of a new or forked thread claims its load.
+              isLoadKeyLoaded(
+                current
+                  .get(sessionKey(input.providerSessionId))
+                  ?.loadedProviderThreadKeyByThread.get(input.threadId),
+                input.providerThreadKey,
+              ),
+            // SCIENT-FORK:END
           ),
         );
 
@@ -3728,6 +3750,9 @@ export const layerWithOptions = (
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
+                    // SCIENT-FORK:START — the app stores this thread under its own row.
+                    unclaimed: true,
+                    // SCIENT-FORK:END
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                   }),
@@ -3815,6 +3840,9 @@ export const layerWithOptions = (
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
+                    // SCIENT-FORK:START — the fork's app row keeps its own id, not the clone's.
+                    unclaimed: true,
+                    // SCIENT-FORK:END
                     ...(input.modelSelection === undefined
                       ? {}
                       : { modelSelection: input.modelSelection }),
@@ -5601,8 +5629,12 @@ export const layerWithOptions = (
             // Only the matching load: a different key belongs to a later load of this thread.
             if (
               entry === undefined ||
-              entry.loadedProviderThreadKeyByThread.get(input.threadId) !==
-                providerThreadLoadKey({ ...input, runtime: entry.runtime })
+              // SCIENT-FORK:START — an unclaimed load of the same native thread matches too.
+              !isLoadKeyLoaded(
+                entry.loadedProviderThreadKeyByThread.get(input.threadId),
+                providerThreadLoadKey({ ...input, runtime: entry.runtime }),
+              )
+              // SCIENT-FORK:END
             ) {
               return current;
             }
