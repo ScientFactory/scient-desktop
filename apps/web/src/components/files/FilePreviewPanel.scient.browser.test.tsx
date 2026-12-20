@@ -215,6 +215,8 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
+import { RightPanelSurfaceContent } from "../chat/RightPanelSurfaceContent";
+import type { RightPanelSurface } from "../../rightPanelStore";
 
 // query re-renders with each draft, as the real one does.
 const draftListeners = new Set<() => void>();
@@ -382,6 +384,158 @@ it("keeps an external Markdown draft visible when the host revokes editing", asy
   await screen.rerender(sized(filePreview(relativePath)));
   expect(screen.container.querySelector(".ProseMirror")).toBe(editor);
   expect(editor?.textContent).toContain("Edited");
+});
+
+const terminal: RightPanelSurface = {
+  kind: "terminal",
+  id: "terminal:one",
+  resourceId: "one",
+  terminalIds: ["one"],
+  activeTerminalId: "one",
+};
+const file = (relativePath: string): Extract<RightPanelSurface, { kind: "file" }> => ({
+  kind: "file",
+  id: `file:${relativePath}`,
+  relativePath,
+  revealLine: null,
+  revealRequestId: 0,
+});
+const attachment = (name: string): RightPanelSurface => ({
+  ...file(name),
+  id: `attachment:${name}`,
+  attachment: { type: "file", id: name, name, mimeType: "application/octet-stream", sizeBytes: 1 },
+});
+const pdf = file("paper.PDF");
+const keptPanel = "[data-right-panel-kept-surface]";
+
+function panel(surface: RightPanelSurface, surfaces: RightPanelSurface[], thread = "first") {
+  const threadRef = { environmentId, threadId: ThreadId.make(thread) };
+  return (
+    <RightPanelSurfaceContent
+      surface={surface}
+      surfaces={surfaces}
+      activeSurfaceId={surface.id}
+      environmentId={environmentId}
+      threadRef={threadRef}
+      serverThreadRef={threadRef}
+      visible
+      composerDraftTarget={threadRef}
+      keybindings={[]}
+      previewScripts={undefined}
+      workspaceMutationId={null}
+      workspaceRevision={null}
+      getShortcutContext={vi.fn()}
+      onSendAnnotation={vi.fn()}
+      onCloseSurface={vi.fn()}
+      issuesSupported={false}
+      sideChatParentPanel={{ hostRef: threadRef, openToolDiff: vi.fn(), runShellCommand: vi.fn() }}
+      terminal={{
+        launchContext: null,
+        keybindings: [],
+        onAddTerminalContext: vi.fn(),
+        onSplitTerminal: vi.fn(),
+        onSplitTerminalVertical: vi.fn(),
+        onNewTerminal: vi.fn(),
+        onActiveTerminalChange: vi.fn(),
+        onCloseTerminal: vi.fn(),
+      }}
+      pullRequest={{
+        capabilityKnown: false,
+        supported: false,
+        projectId: null,
+        pullRequests: [],
+        linkedPullRequest: null,
+        branchPullRequest: null,
+        onBack: undefined,
+      }}
+      files={{
+        projectName: "Project",
+        workspaceRoot: "/workspace",
+        availableEditors: [],
+        pendingSurfaceIds: new Set(),
+        onOpenFile: vi.fn(),
+        onPendingChange: vi.fn(),
+        scientPanelProps: (tab) => ({
+          relativePath: tab.kind === "file" ? tab.relativePath : null,
+          projectName: "Project",
+          htmlPresentationRequest: null,
+          latexPresentationRequest: null,
+          latexRootRelativePath: null,
+          onFileMoved: vi.fn(),
+          onFileRenamed: vi.fn(),
+          onOpenFileSource: vi.fn(),
+          onHtmlPresentationRequestHandled: vi.fn(),
+          onLatexPresentationRequestHandled: vi.fn(),
+        }),
+      }}
+    />
+  );
+}
+
+it("parks an opened workspace PDF behind Terminal without an Office tab", async () => {
+  using _settings = setup();
+  using _style = withAppCss();
+  const url = URL.createObjectURL(
+    new Blob([pdfBytes([["Parked paper"]]).slice().buffer], { type: "application/pdf" }),
+  );
+  try {
+    state.assetUrl = {
+      _tag: "Success",
+      url,
+      fileRevision: "r1",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    const notes = file("notes.md");
+    const tabs = [terminal, pdf, notes, file("unseen.pdf")];
+    await using screen = await render(sized(panel(terminal, tabs)));
+    expect(screen.container.querySelector(keptPanel)).toBeNull();
+    await screen.rerender(sized(panel(pdf, tabs)));
+    await waitForText(screen.container, "Parked paper");
+    const reader = screen.container.querySelector(".scient-pdf-reader")!;
+    await screen.rerender(sized(panel(terminal, tabs)));
+    expect(reader.isConnected).toBe(true);
+    expect(reader.closest("[aria-hidden=true][inert]")).not.toBeNull();
+    await screen.rerender(sized(panel(pdf, tabs)));
+    expect(screen.container.querySelector(".scient-pdf-reader")).toBe(reader);
+    expect(reader.closest("[inert]")).toBeNull();
+
+    await screen.rerender(sized(panel(notes, tabs)));
+    await screen.rerender(sized(panel(terminal, tabs)));
+    expect(reader.isConnected).toBe(true);
+    expect(screen.container.textContent).not.toContain("notes.md");
+    const remaining = tabs.filter((tab) => tab !== pdf);
+    await screen.rerender(sized(panel(terminal, remaining)));
+    expect(screen.container.querySelector(keptPanel)).toBeNull();
+
+    // Another thread can render the same workspace panel without ever opening this PDF.
+    await screen.rerender(sized(panel(pdf, tabs)));
+    await waitForText(screen.container, "Parked paper");
+    await screen.rerender(sized(panel(notes, tabs, "second")));
+    expect(screen.container.querySelector(".scient-pdf-reader")).toBeNull();
+    await screen.rerender(sized(panel(terminal, tabs, "second")));
+    expect(screen.container.querySelector(keptPanel)).toBeNull();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
+it("preserves all three Office attachment slots and drops a PDF attachment", async () => {
+  using _settings = setup();
+  const office = ["a.docx", "b.docx", "c.docx"].map(attachment);
+  const upload = attachment("uploaded.PDF");
+  const tabs = [terminal, ...office, pdf, upload];
+  await using screen = await render(panel(terminal, tabs));
+  for (const tab of office) await screen.rerender(panel(tab, tabs));
+  const panels = Array.from(screen.container.querySelectorAll(keptPanel));
+  expect(panels).toHaveLength(3);
+  await screen.rerender(panel(pdf, tabs));
+  const workspace = screen.container.querySelector(`${keptPanel}:not([inert])`)!;
+  await screen.rerender(panel(upload, tabs));
+  const attachmentPanel = screen.container.querySelector(`${keptPanel}:not([inert])`)!;
+  await screen.rerender(panel(terminal, tabs));
+  expect(attachmentPanel.isConnected).toBe(false);
+  expect(workspace.isConnected).toBe(true);
+  for (const node of panels) expect(node.isConnected).toBe(true);
 });
 
 // A refresh renews a PDF.js preview's document.
