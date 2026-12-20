@@ -1343,9 +1343,26 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     await expect.element(status).toBeVisible();
     await expect.element(ready, { timeout: 5500 }).not.toBeInTheDocument();
     await expect.element(page.getByText(/reader@mail.huji.ac.il/)).toBeVisible();
+    const requests = () =>
+      state.calls.filter((call) => Array.isArray(call) && call[1]?.field === "verification");
+    expect(requests()).toHaveLength(0);
+    state.results["accounts:reveal"] = { value: "123456", remainingMs: 30000 };
     await page.getByRole("button", { name: "Show verification codes" }).click();
-    await expect.element(page.getByText("••• •••")).toBeVisible();
+    await expect.element(page.getByText("123456")).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Copy", exact: true }).click();
+    expect(state.clipboard).toHaveBeenCalledWith("123456");
+    expect(requests()).toEqual([
+      [
+        "record",
+        {
+          accountId: "acc_synthetic02",
+          field: "verification",
+          verificationViewId: expect.any(String),
+        },
+      ],
+    ]);
   } finally {
+    delete state.results["accounts:reveal"];
     delete state.results["accounts:plainKeys"];
     delete state.results["accounts:signInAsPerson"];
     state.rows = [];

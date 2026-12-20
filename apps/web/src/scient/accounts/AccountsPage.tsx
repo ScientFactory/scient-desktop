@@ -2414,11 +2414,11 @@ function AccountsContent({
           </div>
         </ListDialog>
       )}
-      {dialog === "verification" && (
+      {dialog === "verification" && supportsCodes && canWrite && (
         <ListDialog title={gt`Verification codes`} onClose={() => setDialog(null)}>
           {codeAccounts.map((row) => (
             <VerificationCode
-              key={row.accountId + row.updatedAt}
+              key={`${environmentId}:${row.accountId}:${row.updatedAt}`}
               account={row}
               environmentId={environmentId}
               profileName={

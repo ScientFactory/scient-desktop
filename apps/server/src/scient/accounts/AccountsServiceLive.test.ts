@@ -7933,6 +7933,38 @@ it.effect("HUJI readiness and refusal follow the tested setup through reload and
   }),
 );
 
+it.effect("logs one verification view per login, including after a pause or reopening", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const add = (site: string) =>
+      service.save({
+        name: site,
+        details: { kind: "website", sites: [site], username: "reader" },
+        secrets: { totp: { type: "scient", value: "JBSWY3DPEHPK3PXP" } },
+      });
+    const first = (yield* add("example.com")).accountId;
+    const second = (yield* add("example.org")).accountId;
+    const views = () =>
+      service.snapshot.pipe(
+        Effect.map(({ recentActivity }) =>
+          recentActivity.filter((entry) => entry.detail === "Verification code shown"),
+        ),
+      );
+    yield* service.reveal(first, "verification", undefined, "open");
+    yield* TestClock.adjust("30 seconds");
+    yield* service.reveal(first, "verification", undefined, "open");
+    expect(yield* views()).toHaveLength(1);
+    yield* service.reveal(second, "verification", undefined, "open");
+    yield* service.reveal(first, "verification", undefined, "reopened");
+    expect(yield* views()).toHaveLength(3);
+    yield* TestClock.adjust("2 minutes");
+    yield* service.reveal(first, "verification", undefined, "reopened");
+    yield* service.reveal(first, "verification");
+    yield* service.reveal(first, "verification");
+    expect(yield* views()).toHaveLength(6);
+  }),
+);
+
 it.effect(
   "returns only the current verification code and keeps a manual correction through a browser refresh",
   () =>

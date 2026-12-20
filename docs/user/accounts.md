@@ -382,9 +382,9 @@ A CAPTCHA or passkey needs the desktop. A page that stays blank says **Page didn
 
 ### Verification codes
 
-Open **Verification codes** to see logins with an authenticator saved in Scient. Choose **Show**
-to see the current code and how long it lasts, or **Copy** to paste it yourself. The code hides
-when it expires or you leave the window. For HUJI, this shows the rotating digits only.
+Open **Verification codes** to see each current code and how long it lasts. The codes refresh
+automatically and stay visible when you switch windows. Choose **Copy** to paste a code yourself.
+For HUJI, only the rotating digits appear. Close the dialog when you're done.
 
 ### Codes from messages and mail
 

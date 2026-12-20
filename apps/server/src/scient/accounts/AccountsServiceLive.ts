@@ -670,6 +670,7 @@ const decodeMatch = Schema.decodeEffect(AccountMatchSignInInput);
 const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 /** Activity lines Scient writes itself, which carry no value or address. */
 const FIXED_DETAILS = new Set([
+  "Verification code shown",
   "Password shown",
   "Previous password shown",
   "Earlier password shown",
@@ -845,6 +846,8 @@ export const layer = Layer.effect(
         };
       });
     let recentActivity: ReadonlyArray<AccountActivityEntry> = [];
+    // A row in the open dialog rotates continuously. Keep only its Activity grouping, never its code.
+    const verificationViews = new Map<string, number>();
     let takeAccess:
       | ((links: ReadonlyArray<AccountKeyLink>) => Effect.Effect<void, AccountsError>)
       | undefined;
@@ -9110,7 +9113,7 @@ export const layer = Layer.effect(
       filledTab: Effect.fn("AccountsService.filledTab")((threadId, tabId) =>
         Effect.sync(() => filledTabs.get(`${threadId}\u0000${tabId}`)),
       ),
-      reveal: Effect.fn("AccountsService.reveal")(function* (accountId, field, version) {
+      reveal: Effect.fn("AccountsService.reveal")(function* (accountId, field, version, viewId) {
         // Only a settings request from the HUJI form can display this ID.
         // Keep it out of the account list and re-check the exact revision.
         if (field === "huji-enrollment") {
@@ -9189,12 +9192,21 @@ export const layer = Layer.effect(
                 },
                 catch: () => fail("unavailable", "Check the authenticator setup."),
               });
-              yield* appendActivity({
-                target: { type: "account", accountId },
-                action: "credentials",
-                decision: "allowed",
-                detail: "Verification code shown",
-              });
+              const view = viewId && `${accountId}:${current.summary.updatedAt}:${viewId}`;
+              if (!view || (verificationViews.get(view) ?? 0) <= timestamp)
+                yield* appendActivity({
+                  target: { type: "account", accountId },
+                  action: "credentials",
+                  decision: "allowed",
+                  detail: "Verification code shown",
+                });
+              if (view) {
+                for (const [key, until] of verificationViews)
+                  if (until <= timestamp || verificationViews.size >= 500)
+                    verificationViews.delete(key);
+                // A long pause or a reopened dialog starts a new entry.
+                verificationViews.set(view, timestamp + code.remainingMs + 60_000);
+              }
               return code;
             }),
           );

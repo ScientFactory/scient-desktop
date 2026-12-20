@@ -792,7 +792,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsReveal]: (input) =>
       observe(
         WS_METHODS.accountsReveal,
-        accounts.reveal(input.accountId, input.field, input.version),
+        accounts.reveal(input.accountId, input.field, input.version, input.verificationViewId),
       ),
     [WS_METHODS.accountsUsePassword]: (input) =>
       observe(

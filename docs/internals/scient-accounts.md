@@ -2418,7 +2418,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A setup that specifies 60 seconds keeps it. Never retry a refusal with a different interval.
   For imports without an interval, including bare keys and migration exports, match a phone sample locally to a single interval, allowing a code from the preceding interval.
   The settings reveal command can return one current code with its remaining lifetime
-  for a Scient-held authenticator. This action records activity and excludes the PIN and key.
+  for a Scient-held authenticator. The open Verification codes dialog refreshes each row at expiry.
+  Each login records one Activity entry per view, including a fresh entry on reopening or after a
+  long pause. The view ID only groups entries. Each read checks access and excludes the PIN and key.
   The window stays open for recovery during the trial. A missing PIN requires manual confirmation. Only the owning
   window can signal completion for that trial. Success closes the guide. Failure leaves the
   original page open until the person closes it, subject to HUJI's own expiration.

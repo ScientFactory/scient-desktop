@@ -2767,6 +2767,8 @@ export const AccountNeverAskInput = Schema.Struct({
 export const AccountRevealInput = Schema.Struct({
   accountId: AccountId,
   field: Schema.Literals(["password", "previous", "version", "verification", "huji-enrollment"]),
+  /** Groups automatic rotations in one open row for Activity. Never grants access. */
+  verificationViewId: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
   version: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 export const AccountRevealResult = Schema.Struct({
