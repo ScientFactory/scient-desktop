@@ -124,6 +124,11 @@ const tokenFromBytes = (bytes: Uint8Array): string => Buffer.from(bytes).toStrin
 const idleMs = (since: AliveMark, now: AliveMark): number =>
   Math.max(now.wallMs - since.wallMs, now.monotonicMs - since.monotonicMs);
 
+const latestAliveMark = (previous: AliveMark, next: AliveMark): AliveMark => ({
+  wallMs: next.wallMs,
+  monotonicMs: Math.max(previous.monotonicMs, next.monotonicMs),
+});
+
 const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
   NetAddress.isUnspecified(address)
     ? "127.0.0.1"
@@ -267,40 +272,42 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   })(function* (rawToken) {
     if (rawToken.length === 0) return undefined;
     const tokenHash = yield* hashToken(rawToken);
-    const alive = yield* currentAliveMark;
     // SCIENT-FORK: expiry is a credential exit, not just a failed lookup.
     let expired: string | undefined;
-    const resolved = yield* SynchronizedRef.modify(state, ({ records }) => {
-      const record = records.get(tokenHash);
-      if (!record || record.expired) return [undefined, { records }] as const;
-      if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
-        // SCIENT-FORK: the session's secrets are released below; touch can still revive the record.
-        expired = record.scope.thread.providerSessionId;
+    const resolved = yield* SynchronizedRef.modifyEffect(state, ({ records }) =>
+      Effect.gen(function* () {
+        const record = records.get(tokenHash);
+        if (!record || record.expired) return [undefined, { records }] as const;
+        const alive = yield* currentAliveMark;
+        if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
+          // SCIENT-FORK: the session's secrets are released below; touch can still revive the record.
+          expired = record.scope.thread.providerSessionId;
+          const next = new Map(records);
+          next.set(tokenHash, { ...record, expired: true });
+          return [undefined, { records: next }] as const;
+        }
         const next = new Map(records);
-        next.set(tokenHash, { ...record, expired: true });
-        return [undefined, { records: next }] as const;
-      }
-      const next = new Map(records);
-      next.set(tokenHash, { ...record, lastAlive: alive });
-      // SCIENT-FORK:START — callers receive copies of the authorization record, Scient
-      // Extensions connector ids and skill scope included.
-      return [
-        {
-          ...record.scope,
-          capabilities: new Set(record.scope.capabilities),
-          connectorIds: new Set(record.scope.connectorIds),
-          ...(record.scope.skillScope
-            ? {
-                skillScope: {
-                  ...copySkillScope(record.scope.skillScope),
-                },
-              }
-            : {}),
-        },
-        { records: next },
-      ] as const;
-      // SCIENT-FORK:END
-    });
+        next.set(tokenHash, { ...record, lastAlive: latestAliveMark(record.lastAlive, alive) });
+        // SCIENT-FORK:START — callers receive copies of the authorization record, Scient
+        // Extensions connector ids and skill scope included.
+        return [
+          {
+            ...record.scope,
+            capabilities: new Set(record.scope.capabilities),
+            connectorIds: new Set(record.scope.connectorIds),
+            ...(record.scope.skillScope
+              ? {
+                  skillScope: {
+                    ...copySkillScope(record.scope.skillScope),
+                  },
+                }
+              : {}),
+          },
+          { records: next },
+        ] as const;
+        // SCIENT-FORK:END
+      }),
+    );
     // SCIENT-FORK:START — release session-scoped key material before returning an expired lookup.
     if (expired) yield* notifyRevoked([expired], "expired");
     return resolved;
@@ -309,16 +316,22 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
 
   const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
     function* (threadId) {
-      const alive = yield* currentAliveMark;
-      yield* SynchronizedRef.update(state, ({ records }) => {
-        const next = new Map(records);
-        for (const [tokenHash, record] of records) {
-          if (record.scope.thread.threadId === threadId) {
-            next.set(tokenHash, { ...record, lastAlive: alive, expired: false });
+      yield* SynchronizedRef.updateEffect(state, ({ records }) =>
+        Effect.gen(function* () {
+          const alive = yield* currentAliveMark;
+          const next = new Map(records);
+          for (const [tokenHash, record] of records) {
+            if (record.scope.thread.threadId === threadId) {
+              next.set(tokenHash, {
+                ...record,
+                lastAlive: latestAliveMark(record.lastAlive, alive),
+                expired: false,
+              });
+            }
           }
-        }
-        return { records: next };
-      });
+          return { records: next };
+        }),
+      );
     },
   );
 

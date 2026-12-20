@@ -1569,8 +1569,8 @@ importers:
         specifier: 1.0.0
         version: 1.0.0(patch_hash=3377da15d3ce6d53794c783d66ef6e1c9867d676e4c72e8852a5653517967951)(@pierre/theme@1.1.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.2.0)
       '@pierre/words':
-        specifier: file:deps/pierre-words-0.2.2-t3.8-5c62bf54.tgz
-        version: file:apps/web/deps/pierre-words-0.2.2-t3.8-5c62bf54.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
+        specifier: file:deps/pierre-words-0.2.2-t3.9-95a24f16.tgz
+        version: file:apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
       '@scientfactory/conversation':
         specifier: workspace:*
         version: link:../../packages/scient-conversation
@@ -8594,9 +8594,9 @@ packages:
       react-dom:
         optional: true
 
-  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.8-5c62bf54.tgz':
-    resolution: {integrity: sha512-ALwIynSmWRgviA8hLzXXkLushrjA2JngbU4nnt6ZndpPmT7h+csHZN5JnrMuDrhIeRGd6XbZHixe9GgGNCSMJQ==, tarball: file:apps/web/deps/pierre-words-0.2.2-t3.8-5c62bf54.tgz}
-    version: 0.2.2-t3.8
+  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz':
+    resolution: {integrity: sha512-97/OQao25nKhsWDp2W25giyeK3mdyJj4icRFchYF9BkXg8oHKe3h9kS2C4NJz0fNxQmyfaTf99GhfFeIE4dbxQ==, tarball: file:apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz}
+    version: 0.2.2-t3.9
     peerDependencies:
       '@pierre/highlights': '>=0.5.1'
       react: ^18.3.1 || ^19.0.0
@@ -21903,7 +21903,7 @@ snapshots:
       - '@shikijs/themes'
       - shiki
 
-  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.8-5c62bf54.tgz(@pierre/highlights@0.5.1)(react@19.3.0)':
+  '@pierre/words@file:apps/web/deps/pierre-words-0.2.2-t3.9-95a24f16.tgz(@pierre/highlights@0.5.1)(react@19.3.0)':
     optionalDependencies:
       '@pierre/highlights': 0.5.1
       react: 19.3.0

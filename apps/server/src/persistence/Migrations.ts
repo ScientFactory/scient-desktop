@@ -544,6 +544,16 @@ export const migrationEntries = [
     "ProviderThreadNativeIdIndex",
     () => import("./Migrations/174_ProviderThreadNativeIdIndex.ts"),
   ],
+  // T3's migrations 165-169 follow Scient's immutable migration sequence.
+  [175, "ProviderTurnUsageIndex", () => import("./Migrations/175_ProviderTurnUsageIndex.ts")],
+  [
+    176,
+    "PendingMergeBackTransferIndex",
+    () => import("./Migrations/176_PendingMergeBackTransferIndex.ts"),
+  ],
+  [177, "RemoteDelegatedTaskIndex", () => import("./Migrations/177_RemoteDelegatedTaskIndex.ts")],
+  [178, "TurnPlanningIndexes", () => import("./Migrations/178_TurnPlanningIndexes.ts")],
+  [179, "LiveWindowReadIndexes", () => import("./Migrations/179_LiveWindowReadIndexes.ts")],
   // SCIENT-FORK:END
 ] as const;
 
@@ -553,7 +563,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // SCIENT-FORK:START — T3's long migrations at their ids in Scient's immutable ledger.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   64, 66, 68, 70, 72, 73, 76, 77, 85, 86, 89, 90, 92, 96, 98, 99, 103, 135, 138, 139, 145, 158, 162,
-  170, 171, 173,
+  170, 171, 173, 175, 178,
 ]);
 // SCIENT-FORK:END
 

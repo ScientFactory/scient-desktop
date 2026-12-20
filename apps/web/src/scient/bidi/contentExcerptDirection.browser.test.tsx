@@ -34,12 +34,17 @@ it("shows a French message's preview left to right in a Hebrew interface", async
           { id: "b", rowIndex: 1, userText: "שלום!", assistantText: "מה שלומך?" },
         ]}
         stripMap={new Map()}
-        onWheel={() => {}}
+        scrollNode={document.body}
         onSelect={() => {}}
       />
     </div>,
   );
-  screen.container.querySelector<HTMLButtonElement>("button[aria-label]:not([disabled])")!.focus();
+  // The strip lives in its scroller; the preview stays where the minimap is rendered.
+  document
+    .querySelector<HTMLButtonElement>(
+      '[data-testid="timeline-minimap"] button[aria-label]:not([disabled])',
+    )!
+    .focus();
   await expect.poll(() => screen.container.querySelector(".dropdown-glass")).not.toBeNull();
   const [user, assistant] = [...screen.container.querySelector(".dropdown-glass")!.children];
   expect([getComputedStyle(user!).direction, getComputedStyle(assistant!).direction]).toEqual([

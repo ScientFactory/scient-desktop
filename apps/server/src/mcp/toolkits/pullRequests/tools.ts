@@ -87,11 +87,15 @@ export type PullRequestTargetInput = typeof PullRequestTargetInput.Type;
 
 export class PullRequestThreadRequiredError extends Schema.TaggedError<PullRequestThreadRequiredError>()(
   "PullRequestThreadRequiredError",
-  {},
+  {
+    acceptsThreadId: Schema.optional(Schema.Boolean),
+  },
 ) {
   override get message(): string {
     // SCIENT-FORK:START — Scient-facing copy.
-    return "Pass threadId: this MCP client is not running inside a Scient thread.";
+    return this.acceptsThreadId === false
+      ? "This tool requires a Scient thread: this MCP client is not running inside one."
+      : "Pass threadId: this MCP client is not running inside a Scient thread.";
     // SCIENT-FORK:END
   }
 }
@@ -631,6 +635,8 @@ export const ReadPullRequestResult = Schema.Struct({
   autoMergeEnabled: Schema.NullOr(Schema.Boolean),
   checks: Schema.Struct({
     passed: Schema.Int,
+    skipped: Schema.optional(Schema.Int),
+    neutral: Schema.optional(Schema.Int),
     pending: Schema.Int,
     failed: Schema.Array(Schema.String),
     incomplete: Schema.optional(Schema.Literal(true)).annotate({

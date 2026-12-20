@@ -19,6 +19,11 @@ cost, split by token type and by speed. These estimates are not your subscriptio
 split, such as a provider-reported cost for a model without public rates, shows as **Other**.
 Select a model under **Breakdown** to see its trend, cache hit rate, and cost per million tokens. Numbers follow the app language's decimal separator.
 
+Cache savings compare what cached input cost with what the same input would cost at the full input
+rate. When a provider reports the total charge but not those rates, Usage shows **Unavailable** for
+the savings instead of zero. An amount marked **(partial)** covers only the cached input whose rates
+are known.
+
 The scan happens inside each connected environment. Raw transcript records stay there; only
 summarized time, provider, model, token, and cost totals—plus whether each
 source could be read—are sent to the client.
@@ -332,3 +337,25 @@ This works with Codex, Codex accounts on CLIProxyAPI hubs and supported Claude C
 with Usage access. Claude resets are unavailable on macOS servers. Scient needs a specific
 credit and expiration time. It never buys usage. The provider decides whether a reset can be
 used, even if a regular refill is close. A Codex reset can change the next refill time.
+
+## Read usage from the command line
+
+On the machine that runs your Scient server, `scient usage` prints one JSON object for that
+running server. It only reads. Pass `--base-dir` to read the server of another Scient home.
+
+```sh
+scient usage limits
+scient usage tokens
+scient usage cost --since 2026-09-01 --until 2026-09-26
+```
+
+`limits` reports the subscription limits Scient last read: what remains, when each limit resets,
+and when each account was checked. An account connected more than once counts once. Limits from an
+[HTTP quota source](#connect-an-http-quota-source) are under `quotaSources`, and readings that
+failed are under `notices`. The command never refreshes providers or uses a reset.
+
+`tokens` and `cost` report daily totals for each model. `--since` and `--until` default to today in
+UTC, and both days are included. Reasoning tokens count once. `cost` estimates what the same usage
+would cost at API rates; check `cacheSavingsStatus` before you use `cacheSavingsUsd`.
+`unpricedRecords` lists records with no known price, and `accessRequests` lists agents whose
+**Usage access** you have not decided yet.

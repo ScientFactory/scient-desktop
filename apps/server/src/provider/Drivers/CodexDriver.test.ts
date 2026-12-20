@@ -344,6 +344,10 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line=
           Effect.forkScoped,
         );
         yield* Deferred.await(startupChecksInterrupted);
+        expect((yield* instance.snapshot.getSnapshot).auth).toMatchObject({
+          status: "unknown",
+          subscriptionSharing: true,
+        });
         const refresh = yield* instance.snapshot.refresh.pipe(Effect.forkChild);
         if (replacementTiming === "during-probe") {
           yield* Deferred.await(probeEntered);

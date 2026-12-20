@@ -52,6 +52,7 @@ it.each([
   await using screen = await render(
     <WorkflowDefinitionEditor
       environmentId={environmentId}
+      grouped={false}
       file="example.ts"
       away={null}
       actions={actions}

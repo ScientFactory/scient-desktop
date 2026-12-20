@@ -459,7 +459,11 @@ it.live(
           assert.include(prompt.system, buildScientAwareness());
           assert.include(
             prompt.system,
-            buildScientRuntimeInstructions({ harness: "OpenCode", model: selection.model }),
+            buildScientRuntimeInstructions({
+              harness: "OpenCode",
+              model: selection.model,
+              reasoningEffort: "high",
+            }),
           );
           assert.lengthOf(prompt.parts, 1);
           assert.include(prompt.parts[0]!.text, currentText);

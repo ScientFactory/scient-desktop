@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
@@ -54,7 +55,7 @@ function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void })
 }
 
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
-  const { scope, connectedEnvironments } = useSettingsScope();
+  const { scope, connectedEnvironments, configPending } = useSettingsScope();
   const { environments } = useEnvironments();
   const gt = useGT();
   const m = useMessages();
@@ -87,6 +88,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       : null);
   if (
     scope.kind !== "unavailable" &&
+    !configPending &&
     searchTarget &&
     targetAvailability &&
     !targetAvailability.isTargetAvailable
@@ -134,11 +136,20 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         <p className="text-sm text-muted-foreground">{scope.message}</p>
       </SettingsPageContainer>
     );
-  if (
-    scope.kind === "environment" &&
-    connectedEnvironments.length === 0 &&
-    !settingsPageRendersOffline(pathname)
-  ) {
+  // SCIENT-FORK:START — a page that renders offline also renders while the config arrives.
+  if (scope.kind === "environment" && settingsPageRendersOffline(pathname)) return children;
+  // SCIENT-FORK:END
+  if (scope.kind === "environment" && configPending) {
+    return (
+      <SettingsPageContainer>
+        <p role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner size="sm" tone="muted" aria-hidden />
+          <T>Loading…</T>
+        </p>
+      </SettingsPageContainer>
+    );
+  }
+  if (scope.kind === "environment" && connectedEnvironments.length === 0) {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">

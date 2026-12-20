@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 
 import { isValidHistoryTimestamp, type BrowserHistoryEntry } from "~/browserHistoryStore";
 import { RelativeTime } from "~/components/RelativeTime";
+import { textDirection } from "~/textDirection";
 
 import { PreviewFaviconIcon } from "./PreviewFaviconIcon";
 
@@ -31,7 +32,10 @@ export function PreviewRecentUrlCard({ threadRef, entry, onOpen, onRemove }: Pro
         className="flex w-full items-center gap-3 px-3 py-2.5 pe-10 text-start hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <PreviewFaviconIcon threadRef={threadRef} url={entry.url} className="size-5" />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+        <span
+          className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"
+          dir={entry.title ? textDirection(entry.title) : undefined}
+        >
           {entry.title ?? label}
         </span>
         <span className="max-w-1/2 truncate text-xs text-muted-foreground">

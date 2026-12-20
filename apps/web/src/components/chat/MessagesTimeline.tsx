@@ -154,8 +154,9 @@ import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
-// SCIENT-FORK: cancelTimelineWheelGlide ends a wheel glide when the scroller shows another thread.
-import { cancelTimelineWheelGlide, forwardWheelToTimeline } from "./timelineMinimapWheel";
+// SCIENT-FORK:START — a wheel over the opening cover still moves the timeline.
+import { passCoverWheelToTimeline } from "~/scient/chat/timelineOpeningCoverWheel";
+// SCIENT-FORK:END
 import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
@@ -1164,18 +1165,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     );
     return () => window.clearTimeout(timer);
   }, [hiddenForOpening, listIdentityKey]);
-  // A wheel glide (from the cover or the minimap) belongs to the thread it started on: when the
-  // retained scroller shows another thread, it would treat the new restore as drift and move it.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the scroller's DOM wheel glide to the thread it shows
-  useLayoutEffect(() => {
-    // The attached scroller, not the ref: a list can mount or remount while the thread is shown.
-    const scrollNode = attachedViewport?.scrollNode;
-    if (scrollNode) return () => cancelTimelineWheelGlide(scrollNode);
-  }, [
-    attachedViewport,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A thread switch ends the outgoing thread's glide.
-    listIdentityKey,
-  ]);
   // SCIENT-FORK:END
 
   // Z: syncs LegendList's scroll position with which thread it shows. The list
@@ -1372,6 +1361,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // keeping pauses briefly after one (chat/readerScrolling.ts).
   const [interactionSettling, settleInteraction] = useInteractionSettling(timelineViewportElement);
   // SCIENT-FORK:END
+  const [timelineScrollNode, setTimelineScrollNode] = useState<HTMLElement | null>(null);
   const {
     target: readyCitationRequest,
     positioning: citationPositioning,
@@ -1951,6 +1941,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    readAloudEnabled: readAloudSettings.provider !== "off",
     markdownCwd,
     resolvedTheme,
     workspaceRoot,
@@ -2140,6 +2131,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listRef.current = list;
     const scrollNode: HTMLElement | null = list?.getScrollableNode() ?? null;
     registerTimeline?.(scrollNode);
+    setTimelineScrollNode(scrollNode);
     const viewport = scrollNode
       ? attachTimelineViewport(scrollNode, (frame) => {
           // SCIENT-FORK: a toggle inside a focused preview settles like a click in the timeline.
@@ -2237,6 +2229,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       }
       listRef.current = null;
       registerTimeline?.(null);
+      setTimelineScrollNode(null);
     };
   });
 
@@ -2374,11 +2367,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     </TimelineListFooter>
   );
 
-  const forwardMinimapWheel = (event: WheelEvent) => {
-    const scrollNode = listRef.current?.getScrollableNode();
-    if (scrollNode) forwardWheelToTimeline(event, scrollNode);
-  };
-
   if (showsEmptyState) {
     // SCIENT-FORK:START — the inner list will remount. Saves wait for its new load and
     // restore its latest receipt, so layout at offset zero cannot overwrite the receipt.
@@ -2437,7 +2425,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <TimelineRowActivityCtx value={activityState}>
           <TooltipScrollDismissArea
             ref={attachTimelineViewportElement}
-            className="relative h-full min-h-0"
+            className="relative h-full min-h-0 @container-size"
             data-assistant-citation-viewport="true"
             data-thread-find-key={listIdentityKey}
             data-timeline-loading={loading ? "true" : undefined}
@@ -2509,22 +2497,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
-            <TimelineMinimap
-              ref={minimapRef}
-              items={minimapItems}
-              hasPersistentGutter={minimapHasPersistentGutter}
-              hitStrip={minimapHitStrip}
-              stripMap={minimapStripMap}
-              onWheel={forwardMinimapWheel}
-              onSelect={(item) => {
-                navigateTimeline();
-                void listRef.current?.scrollToIndex({
-                  index: item.rowIndex,
-                  animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                  viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                });
-              }}
-            />
+            {timelineScrollNode ? (
+              <TimelineMinimap
+                ref={minimapRef}
+                scrollNode={timelineScrollNode}
+                items={minimapItems}
+                hasPersistentGutter={minimapHasPersistentGutter}
+                hitStrip={minimapHitStrip}
+                stripMap={minimapStripMap}
+                onSelect={(item) => {
+                  navigateTimeline();
+                  void listRef.current?.scrollToIndex({
+                    index: item.rowIndex,
+                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+                  });
+                }}
+              />
+            ) : null}
             {/* SCIENT-FORK:START — covers an opening until it is positioned. */}
             {hiddenForOpening ? (
               <div
@@ -2534,8 +2524,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 // The wheel still reaches the timeline, so the reader can take over.
                 ref={(cover) => {
                   if (!cover) return;
-                  cover.addEventListener("wheel", forwardMinimapWheel, { passive: false });
-                  return () => cover.removeEventListener("wheel", forwardMinimapWheel);
+                  const passWheel = (event: WheelEvent) => {
+                    const scrollNode = listRef.current?.getScrollableNode();
+                    if (scrollNode) passCoverWheelToTimeline(event, scrollNode);
+                  };
+                  cover.addEventListener("wheel", passWheel, { passive: false });
+                  return () => cover.removeEventListener("wheel", passWheel);
                 }}
               />
             ) : null}
@@ -2847,19 +2841,17 @@ function ContextCompactionTimelineRow({
     <>
       {row.tokenCounts ? (
         <>
-          {row.title ? (
+          {row.title ?? <T>Context compacted</T>}{" "}
+          <span className="ms-1 text-muted-foreground text-xs tabular-nums">
             <T>
-              <Var>{row.title}</Var> <Var>{row.tokenCounts.before}</Var>
-              <ArrowRightIcon aria-hidden="true" className="mx-1 inline size-3" />
-              <Var>{row.tokenCounts.after}</Var> tokens
+              (<Var>{row.tokenCounts.before}</Var>
+              <ArrowRightIcon
+                aria-hidden="true"
+                className="mx-0.5 inline size-3 align-[-0.125em]"
+              />
+              <Var>{row.tokenCounts.after}</Var> tokens)
             </T>
-          ) : (
-            <T>
-              Context compacted <Var>{row.tokenCounts.before}</Var>
-              <ArrowRightIcon aria-hidden="true" className="mx-1 inline size-3" />
-              <Var>{row.tokenCounts.after}</Var> tokens
-            </T>
-          )}
+          </span>
         </>
       ) : (
         label

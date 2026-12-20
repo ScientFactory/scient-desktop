@@ -4,7 +4,11 @@ import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import {
+  isProviderSkillUserInvocable,
+  providerSkillHasFile,
+  isScientManagedSkill, // SCIENT-FORK: Scient-managed skills open Scient's skill view.
+} from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
   Extension,
@@ -512,8 +516,12 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
       <SkillChipPopover
         label={skillLabel}
         description={skill ? skillPopoverDescription(skill) : skillDescription}
-        // SCIENT-FORK:START — the skill popover opens Scient's skill view.
-        onViewInstructions={skill ? () => actions.openSkill(skill) : undefined}
+        // SCIENT-FORK:START — the skill popover opens Scient's skill view, Scient-managed skills included.
+        onViewInstructions={
+          skill && (providerSkillHasFile(skill) || isScientManagedSkill(skill))
+            ? () => actions.openSkill(skill)
+            : undefined
+        }
         // SCIENT-FORK:END
       />
     </NodeViewWrapper>

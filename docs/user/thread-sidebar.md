@@ -659,6 +659,10 @@ usage limits** in **Settings → Threads** to schedule limit stops by default.
 The environment must be running when the reset arrives; it resumes overdue
 continuations after a restart. Stopping the thread, sending a new message,
 archiving, or settling it prevents a pending continuation from starting.
+If the provider refuses the continuation right after the reset without giving a
+new reset time, Scient tries again after 2, 5, and 15 minutes, and the thread
+shows **Waiting to retry** in between. Choose **Cancel auto-resume** or stop the
+thread to cancel the next try.
 
 Choose **Snooze until reset** to hide the thread until its allowance returns.
 Snooze and auto-resume are independent: snooze alone wakes the thread without
@@ -771,6 +775,10 @@ A side chat works in the same folder as the thread and starts with the permissio
 model, and reasoning level shown in the thread's composer, including for its first
 reply. Change them for an individual side chat in its composer. Later changes to the
 parent do not change existing side chats.
+
+A side chat stays in its thread's project: it can't move to another project or continue
+without one. To take its conversation elsewhere, fork it from a response, then move the new
+thread. The fork's **Context from** link points to the thread that gave the side chat its context.
 
 To use what you learned, choose **Add to chat** at the top of the side chat, or type
 `@` and a word from its title in the thread's composer. The thread's message gets a

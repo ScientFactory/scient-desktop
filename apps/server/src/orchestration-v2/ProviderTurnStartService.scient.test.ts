@@ -306,7 +306,12 @@ const makeStartFixture = Effect.fnUntraced(function* () {
   };
 
   const readContext = Ref.get(projection).pipe(
-    Effect.map((current) => ({ ...current, hasConversation: true, routableSubagents: [] })),
+    Effect.map((current) => ({
+      ...current,
+      hasConversation: true,
+      routableSubagents: [],
+      omittedCompletedRuns: false,
+    })),
   );
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(DelegateLaunchesTestkit.layerPassThrough),

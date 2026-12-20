@@ -74,7 +74,7 @@ export async function copyContextMenuImage(
     const decoded: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
       {
         code: `(async () => {
-          const source = Uint8Array.from(atob("${bytes.toString("base64")}"), char => char.charCodeAt(0));
+          const source = Uint8Array.fromBase64("${bytes.toString("base64")}");
           const sourceUrl = URL.createObjectURL(new Blob([source], { type: ${JSON.stringify(mimeType)} }));
           let timer;
           try {

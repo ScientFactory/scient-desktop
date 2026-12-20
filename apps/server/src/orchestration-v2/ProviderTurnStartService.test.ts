@@ -254,6 +254,7 @@ function startWithMissingWorktree(
             projectionReadCount += 1;
             return Effect.succeed({
               ...projection,
+              omittedCompletedRuns: false,
               routableSubagents: (projection.subagents ?? [])
                 .filter(
                   (subagent) =>
@@ -1632,6 +1633,7 @@ function makeLocalCommandHarness(input: {
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
       ...projection,
+      omittedCompletedRuns: false,
       routableSubagents: (projection.subagents ?? [])
         .filter(
           (subagent) => subagent.origin === "provider_native" && subagent.status === "completed",

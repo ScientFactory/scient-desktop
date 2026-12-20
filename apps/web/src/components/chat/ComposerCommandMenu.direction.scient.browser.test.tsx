@@ -27,6 +27,8 @@ it("keeps a command's slash before its name in a right-to-left interface", async
     <div dir="rtl" style={{ width: 600 }}>
       <ComposerCommandMenu
         listId="test-suggestions"
+        composerFormRef={{ current: null }}
+        onDismiss={() => {}}
         items={[
           {
             id: "slash:fork",
@@ -60,6 +62,8 @@ it("cuts a long English description at its end in a right-to-left interface", as
     <div dir="rtl" style={{ width: 300 }}>
       <ComposerCommandMenu
         listId="test-suggestions"
+        composerFormRef={{ current: null }}
+        onDismiss={() => {}}
         items={[
           { id: "slash:fork", type: "slash-command", command: "fork", label: "/fork", description },
         ]}

@@ -3,9 +3,14 @@ import type {
   AssetImageDimensions,
   AssetResource,
   EnvironmentId,
+  ScopedThreadRef,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import {
+  isWindowsAbsolutePath,
+  normalizeProjectPathForComparison,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {
@@ -36,7 +41,8 @@ import {
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import { readProject, readThreadShell } from "../../state/entities";
 // SCIENT-FORK:START — rooted file resources retain literal path identity.
 import { isAbsolutePath } from "@t3tools/shared/path";
 // SCIENT-FORK:END
@@ -417,6 +423,33 @@ type ChatMarkdownAssetResource = Extract<
   }
 >;
 
+export function threadPanelRoot(ref: ScopedThreadRef): string | undefined {
+  const shell = readThreadShell(ref);
+  if (!shell) return undefined;
+  return (
+    shell.worktreePath ??
+    (shell.projectId
+      ? readProject({ environmentId: ref.environmentId, projectId: shell.projectId })?.workspaceRoot
+      : undefined)
+  );
+}
+
+// The panel reads relative paths from its host thread's folder. A pull request body's `cwd` is
+// the checkout of its repository, and a side chat's can be its own folder.
+export function resolvePanelFilePath(
+  threadRef: ScopedThreadRef,
+  path: string,
+  workspaceRoot: string | undefined,
+): string {
+  const panelRoot = threadPanelRoot(rightPanelHostRef(threadRef));
+  return workspaceRoot &&
+    panelRoot !== undefined &&
+    normalizeProjectPathForComparison(workspaceRoot) !==
+      normalizeProjectPathForComparison(panelRoot)
+    ? resolveWorkspaceFilePath(path, workspaceRoot)
+    : path;
+}
+
 export function assetMediaActionsSource(input: {
   readonly environmentId: EnvironmentId;
   readonly resource: ChatMarkdownAssetResource;
@@ -467,8 +500,12 @@ export function assetMediaActionsSource(input: {
     // SCIENT-FORK:START — a workspace image card's resource may have no thread.
     ...(relativePath && !input.pending && threadId
       ? {
-          onOpenFile: () =>
-            useRightPanelStore.getState().openFile({ environmentId, threadId }, relativePath),
+          onOpenFile: () => {
+            const target = { environmentId, threadId };
+            useRightPanelStore
+              .getState()
+              .openFile(target, resolvePanelFilePath(target, relativePath, input.workspaceRoot));
+          },
         }
       : {}),
     // SCIENT-FORK:END

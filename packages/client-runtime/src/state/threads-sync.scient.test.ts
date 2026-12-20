@@ -118,6 +118,7 @@ const makeWarmThread = Effect.fn("ScientThreadsSync.makeWarmThread")(function* (
           : Option.none(),
       ),
     saveThread: () => Effect.void,
+    saveThreadIfNewer: () => Effect.succeed(false),
     removeThread: (_environmentId, threadId) =>
       Ref.update(removed, (current) => [...current, threadId]),
     loadServerConfig: () => Effect.succeedNone,

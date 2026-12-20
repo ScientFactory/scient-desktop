@@ -2670,6 +2670,7 @@ const SidebarSearchResultRowBody = memo(function SidebarSearchResultRowBody(prop
                     ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
                     : "text-foreground",
               )}
+              dir={textDirection(thread.title)}
             >
               {thread.title}
               {isRegeneratingTitle ? (

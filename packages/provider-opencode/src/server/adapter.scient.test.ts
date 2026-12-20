@@ -481,7 +481,11 @@ it.layer(testLayer)("OpenCodeAdapter (Scient)", (it) => {
         assert.include(prompt.system ?? "", "host-supplied test guidance");
         assert.include(
           prompt.system ?? "",
-          buildRuntimeInstructions({ harness: "OpenCode", model: "anthropic/claude-sonnet-4-5" }),
+          buildRuntimeInstructions({
+            harness: "OpenCode",
+            model: "anthropic/claude-sonnet-4-5",
+            reasoningEffort: explicitOptions ? "high" : undefined,
+          }),
         );
         assert.deepEqual(prompt.parts, [{ type: "text", text: "Fix it" }]);
       }),

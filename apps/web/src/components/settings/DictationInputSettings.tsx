@@ -23,6 +23,7 @@ import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { DeviceEditorLock } from "./VoiceSettingsPanel";
 
 const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: string }> = {
   auto: {
@@ -74,6 +75,7 @@ export function DictationInputSettings() {
       <SettingsRow
         {...setting("voice-microphone")}
         title={gt`Microphone`}
+        devicePreference
         description={gt`Voice input uses the first connected microphone in this list.`}
         control={
           <Tooltip>
@@ -97,7 +99,9 @@ export function DictationInputSettings() {
         }
       >
         <div className="mt-3 pb-2">
-          <MicrophoneOrderList order={order} devices={microphones} />
+          <DeviceEditorLock>
+            <MicrophoneOrderList order={order} devices={microphones} />
+          </DeviceEditorLock>
         </div>
       </SettingsRow>
       <MicrophoneTest
@@ -108,6 +112,7 @@ export function DictationInputSettings() {
       <SettingsRow
         {...setting("dictation-shortcut-mode")}
         title={gt`Dictation shortcut`}
+        devicePreference
         description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
         control={
           <Select
