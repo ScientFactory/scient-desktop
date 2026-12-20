@@ -14,11 +14,20 @@ export function installHistoryReader(
   crypto: typeof NodeCrypto,
   frameBytes: number,
 ) {
-  const unpack = (data: NodeSqlite.SQLOutputValue) => {
+  const readHeader = (data: NodeSqlite.SQLOutputValue) => {
     if (!(data instanceof Uint8Array) || data[0] !== 1 || data.byteLength < 38)
       throw new Error("Invalid packed history header");
     const size = new DataView(data.buffer, data.byteOffset).getUint32(1);
     if (!size || size > 4 * 1024 * 1024) throw new Error("Invalid packed history length");
+    return { data, size };
+  };
+  db.function(
+    "scient_unpacked_size_v1",
+    { deterministic: true },
+    (prefix) => readHeader(prefix).size,
+  );
+  const unpack = (value: NodeSqlite.SQLOutputValue) => {
+    const { data, size } = readHeader(value);
     const raw = zlib.zstdDecompressSync(data.subarray(37), {
       maxOutputLength: size,
       params: { [zlib.constants.ZSTD_d_windowLogMax]: 22 },

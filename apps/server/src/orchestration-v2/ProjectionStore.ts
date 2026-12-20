@@ -8513,12 +8513,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         if (runIds?.length === 0) return;
         const eligible = sql`type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}`;
         // SCIENT-FORK:START — turn-start history also carries runless imported or forked
-        // reasoning and tool rows, and answered questions. A packed row is sized compressed.
+        // reasoning and tool rows, and answered questions.
         const turnStartEligible = sql`(${eligible}
           OR (type IN ('reasoning','dynamic_tool') AND run_id IS NULL)
           OR (type = 'user_input_request' AND status = 'completed'
             AND json_type(payload_json, '$.questionAnswer') = 'object'))`;
-        const storedBytes = sql`octet_length(COALESCE(scient_packed, payload_json))`;
+        // Budget the JSON the page will decode. Only pass the v1 header and the
+        // first frame byte to SQLite's JS function so it can reject truncated headers.
+        const payloadBytes = sql`CASE WHEN scient_packed IS NULL THEN octet_length(payload_json)
+          ELSE scient_unpacked_size_v1(substr(scient_packed, 1, 38)) END`;
         // SCIENT-FORK:END
         const keys = yield* sql<{
           readonly rowid: number;
@@ -8526,7 +8529,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           readonly bytes: number | null;
         }>`
           SELECT rowid, turn_item_id,
-            ${mode === "switch" ? sql`CASE WHEN ${eligible} THEN ${storedBytes} END` : storedBytes} AS bytes
+            ${mode === "switch" ? sql`CASE WHEN ${eligible} THEN ${payloadBytes} END` : payloadBytes} AS bytes
           FROM orchestration_v2_projection_turn_items
             ${mode === "turn-start" && runIds !== undefined ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx` : sql``}
           WHERE thread_id = ${threadId}

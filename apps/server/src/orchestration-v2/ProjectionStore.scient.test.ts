@@ -20,15 +20,20 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
 import {
+  makeDynamicToolItem,
   makeRun,
   makeThread,
   runEvent,
   threadCreatedEvent,
+  turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { packProjectionPage } from "./scient-fork/PackedHistory.ts";
 
 const { threadShellFromProjection } = ProjectionStore;
 
@@ -488,3 +493,67 @@ it.layer(layerTest)("thread shell Scient fields (Scient)", (it) => {
     }),
   );
 });
+
+it.effect("pages packed history by expanded bytes for turn start and provider switch", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("packed-history");
+    yield* store.apply(threadCreatedEvent("create", makeThread(threadId, NOW)));
+    // Each packed command is just over half a page. Insert out of order and
+    // leave a small plain command and a skipped tool between the large outputs.
+    for (const ordinal of [5, 1, 4, 2]) {
+      const id = TurnItemId.make("command-" + ordinal);
+      yield* store.apply(
+        turnItemUpdatedEvent(id, {
+          id,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: NOW,
+          completedAt: NOW,
+          updatedAt: NOW,
+          type: "command_execution",
+          input: "ls",
+          output: ordinal === 2 ? "plain" : "x".repeat(2 * 1024 * 1024) + id,
+        }),
+      );
+    }
+    const tool = makeDynamicToolItem(threadId, TurnItemId.make("tool"), NOW, {
+      ordinal: 3,
+      runId: RunId.make("tool-run"),
+    });
+    yield* store.apply(turnItemUpdatedEvent("tool", tool));
+    for (let i = 0; i < 3; i++) yield* packProjectionPage(sql, "turn_items");
+    expect(
+      yield* sql`SELECT count(scient_packed) AS packed FROM orchestration_v2_projection_turn_items`,
+    ).toEqual([{ packed: 3 }]);
+
+    const { queries, trace } = traceSqlRouting();
+    const pages = () => queries.filter(({ query }) => query.includes("scient_unpack_v1(")).length;
+    const commands = ["command-1", "command-2", "command-4", "command-5"];
+    const start = yield* store.getTurnStartHistory(threadId).pipe(trace);
+    expect(start.map((item) => item.id)).toEqual(commands);
+    expect(
+      start.map((item) => item.type === "command_execution" && item.output?.slice(-9)),
+    ).toEqual(["command-1", "plain", "command-4", "command-5"]);
+    const startPages = pages();
+    queries.length = 0;
+    const switched = yield* store.getProviderSwitchHistory(threadId).pipe(trace);
+    expect(switched).toEqual([
+      start[0],
+      start[1],
+      { id: tool.id, skipped: true },
+      start[2],
+      start[3],
+    ]);
+    expect([startPages, pages()]).toEqual([3, 3]);
+  }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
+);
