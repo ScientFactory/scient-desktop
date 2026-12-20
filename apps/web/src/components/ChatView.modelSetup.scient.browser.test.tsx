@@ -14,10 +14,12 @@ import {
   ThreadId,
   ThreadRoomId,
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadLaunchInput,
   type ThreadRoom,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -170,6 +172,8 @@ async function openThread(
     readonly compacting?: boolean;
     /** The thread's messages never finish loading. */
     readonly holdThreadLoad?: boolean;
+    /** Server settings, such as the default model a new chat starts on. */
+    readonly settings?: Record<string, unknown>;
   } = {},
 ) {
   const asked = threadWithHistory(name, 1);
@@ -197,6 +201,7 @@ async function openThread(
       acceptCommands: true,
       providers,
       ...(options.holdCommand ? { holdCommand: options.holdCommand } : {}),
+      ...(options.settings ? { settings: options.settings } : {}),
     }),
   );
   if (options.holdThreadLoad) {
@@ -627,6 +632,163 @@ it("keeps the Goal chip when a pending draft checkout resolves into model setup"
   expect(editor.element().textContent).toBe("Check the controls");
   expect(chip.all()).toHaveLength(1);
   expect(sentMessages()).toEqual([]);
+});
+
+/** Sends "Plan the assay" from a new chat that starts on the default model, Codex. */
+async function sendFromNewChat(name: string, codex: Record<string, unknown>) {
+  const app = await openThread(
+    `${name}-initial`,
+    "claudeAgent",
+    "claude-opus-4-6",
+    [codex, CLAUDE_PROVIDER],
+    { settings: { defaultModelSelection: { instanceId: "codex", model: "gpt-5.4" } } },
+  );
+  // A new chat's first message starts its thread; the launch is left unanswered.
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  app.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput) => {
+        launches.push(input);
+        return Effect.never;
+      },
+    ),
+  );
+  const draftId = DraftId.make(`${name}-draft`);
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make(name),
+    });
+  await app.router.navigate({ to: "/draft/$draftId", params: { draftId } });
+  // Codex is not ready, so the composer asks which AI to use instead of naming a model.
+  await expect
+    .element(page.getByRole("button", { name: "Choose and connect your AI" }))
+    .toBeVisible();
+  const commandsBefore = dispatchedCommands().length;
+  await editor.fill("Plan the assay");
+  await userEvent.keyboard("{Enter}");
+  return Object.assign(app, { launches, commandsBefore });
+}
+
+// A checked Codex whose managed runtime is missing.
+const MISSING_CODEX = {
+  ...CODEX_PROVIDER,
+  displayName: "Codex",
+  installed: false,
+  version: null,
+  status: "warning",
+  auth: { status: "unauthenticated" },
+  message: "Set up Codex to get started.",
+  models: [],
+  setup: { canAuthenticate: true, canInstall: true },
+  connection: {
+    methods: ["codex_browser", "codex_device_code"],
+    canDisconnect: false,
+    operation: null,
+  },
+};
+
+it("keeps the draft and offers setup when the default agent is not installed", async () => {
+  await using app = await sendFromNewChat("missing-codex", MISSING_CODEX);
+  await expect.element(note).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Plan the assay");
+
+  // The note opens the provider picker, where Codex can be installed or another AI chosen.
+  await page.getByRole("button", { name: "Choose your AI", exact: true }).click();
+  await expect.element(page.getByRole("heading", { name: "Choose your provider" })).toBeVisible();
+  expect(app.launches).toEqual([]);
+  expect(dispatchedCommands()).toHaveLength(app.commandsBefore);
+});
+
+it("still sends to the default agent while its first check is running", async () => {
+  // Before the first check, Codex reads as not installed with an unknown sign-in.
+  await using app = await sendFromNewChat("unchecked-codex", {
+    ...CODEX_PROVIDER,
+    displayName: "Codex",
+    installed: false,
+    version: null,
+    status: "warning",
+    auth: { status: "unknown" },
+    message: "Codex provider status has not been checked in this session yet.",
+  });
+  await vi.waitFor(() => expect(app.launches).toHaveLength(1));
+  expect(app.launches[0]?.modelSelection).toMatchObject({ instanceId: "codex", model: "gpt-5.4" });
+  await expect.element(note).not.toBeInTheDocument();
+});
+
+// A check that cannot find the executable fails with the sign-in unknown.
+const MISSING_CLAUDE = {
+  ...CLAUDE_PROVIDER,
+  displayName: "Claude",
+  installed: false,
+  version: null,
+  status: "error",
+  auth: { status: "unknown" },
+  message: "Claude Agent CLI (`claude`) was not found on PATH.",
+  connection: {
+    methods: ["claude_subscription", "claude_console"],
+    canDisconnect: false,
+    operation: null,
+    checkFailure: "start_failed",
+  },
+};
+const MISSING_SCIENT = {
+  ...EMPTY_SCIENT,
+  installed: false,
+  version: null,
+  status: "error",
+  auth: { status: "unknown" },
+  message: "Scient Agent is not installed or its executable could not be found.",
+  connection: { methods: [], canDisconnect: false, operation: null, checkFailure: "start_failed" },
+};
+
+it.each([
+  ["Claude", "missing-claude", "claudeAgent", "claude-opus-4-6", MISSING_CLAUDE],
+  ["Scient Agent", "missing-scient", "scient", "", MISSING_SCIENT],
+] as const)(
+  "keeps the draft and offers setup when %s's executable is missing",
+  async (_agent, name, instanceId, model, provider) => {
+    await using _app = await openThread(name, instanceId, model, [provider, CODEX_PROVIDER]);
+    await editor.fill("Plan the assay");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(note).toBeVisible();
+    await expect.element(editor).toHaveTextContent("Plan the assay");
+    expect(sentMessages()).toEqual([]);
+
+    // Installing comes before any sign-in: the note opens the provider picker.
+    await expect.element(page.getByRole("button", { name: /^Sign in/ })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Connect models" }))
+      .not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Choose your AI", exact: true }).click();
+    await expect.element(page.getByRole("heading", { name: "Choose your provider" })).toBeVisible();
+    expect(sentMessages()).toEqual([]);
+  },
+);
+
+// Until this launch's check finishes, the server reports the last launch's result. The agent may
+// have been installed since.
+it("still sends to the default agent that an earlier launch found not installed", async () => {
+  await using app = await sendFromNewChat("cached-missing-codex", {
+    ...MISSING_CODEX,
+    statusFromCache: true,
+  });
+  await vi.waitFor(() => expect(app.launches).toHaveLength(1));
+  expect(app.launches[0]?.modelSelection).toMatchObject({ instanceId: "codex", model: "gpt-5.4" });
+  await expect.element(note).not.toBeInTheDocument();
+});
+
+it("still sends to Claude when an earlier launch could not find its executable", async () => {
+  await using _app = await openThread("cached-missing-claude", "claudeAgent", "claude-opus-4-6", [
+    { ...MISSING_CLAUDE, statusFromCache: true },
+    CODEX_PROVIDER,
+  ]);
+  await editor.fill("Plan the assay");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  expect(sentMessages()[0]?.modelSelection).toMatchObject({ instanceId: "claudeAgent" });
+  await expect.element(note).not.toBeInTheDocument();
 });
 
 it("Undo stops at Send and Up Arrow recalls the sent message", async () => {

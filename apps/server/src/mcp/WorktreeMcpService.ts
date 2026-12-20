@@ -273,6 +273,10 @@ const make = Effect.gen(function* () {
     let startedFromOrigin = false;
     // Set when a repository the project only contains could not get its worktree.
     let leftOutDetail: string | undefined;
+    // SCIENT-FORK:START mcp-worktree-branch-ownership — as ThreadLaunchService: a rollback
+    // deletes the branch only where this handoff made it, never one a layout command reused.
+    let branchCreatedIn: ReadonlySet<string> | undefined;
+    // SCIENT-FORK:END mcp-worktree-branch-ownership
     if (startFromOrigin && projectIsRepository) {
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
@@ -330,6 +334,12 @@ const make = Effect.gen(function* () {
                         leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                           created.skippedRepositories,
                         );
+                        // SCIENT-FORK:START mcp-worktree-branch-ownership
+                        branchCreatedIn = new Set([
+                          created.taskFolder.projectRoot,
+                          ...created.taskFolder.repositories.map((entry) => entry.repositoryPath),
+                        ]).difference(created.existingBranchIn ?? new Set());
+                        // SCIENT-FORK:END mcp-worktree-branch-ownership
                         return {
                           path: created.taskFolder.projectPath,
                           refName: created.branch,
@@ -374,6 +384,9 @@ const make = Effect.gen(function* () {
                   forget: true,
                   projectCommands: projectCommandsNow,
                   deleteBranch: worktree.refName,
+                  // SCIENT-FORK:START mcp-worktree-branch-ownership
+                  deleteBranchIn: branchCreatedIn,
+                  // SCIENT-FORK:END mcp-worktree-branch-ownership
                 }),
         ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
 

@@ -1,6 +1,9 @@
 import type { ServerProvider } from "@t3tools/contracts";
 
-import { providerConnectionKind } from "./providerConnectionPresentation";
+import {
+  isProviderRuntimeOptional,
+  providerConnectionKind,
+} from "./providerConnectionPresentation";
 import { scientAgentAccountOperation, scientAgentAccounts } from "./scientAgentAccountList";
 
 /**
@@ -23,14 +26,30 @@ export function needsFirstModel(provider: ServerProvider): boolean {
 }
 
 /**
+ * This launch's check found the agent missing: a failed check, or managed Codex signed out. An
+ * unchecked agent (a warning, sign-in unknown) or an earlier launch's result may yet find it
+ * installed. Grok Build answers without its optional CLI.
+ */
+export function agentIsMissing(provider: ServerProvider): boolean {
+  return (
+    providerConnectionKind(provider) === "not-installed" &&
+    provider.probePending !== true &&
+    provider.statusFromCache !== true &&
+    !isProviderRuntimeOptional(provider) &&
+    (provider.status === "error" || provider.auth.status === "unauthenticated")
+  );
+}
+
+/**
  * Certain to fail if sent, with setup to offer. An unknown sign-in is not certain: some agents
- * only check it as they start. A selected custom model may need no account.
+ * only check it as they start. A selected custom model may need no account, but still needs the
+ * agent installed.
  */
 export function cannotAnswerUntilSetUp(
   provider: ServerProvider,
   selectedModel?: string | null,
 ): boolean {
-  if (needsFirstModel(provider)) return true;
+  if (agentIsMissing(provider) || needsFirstModel(provider)) return true;
   // Native multi-model agents have no driver-level default; when every visible model is gone
   // (e.g. hidden or unavailable), gate dispatch instead of sending a blank model slug.
   if (
