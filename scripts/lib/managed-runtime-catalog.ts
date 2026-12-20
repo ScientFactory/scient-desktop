@@ -132,7 +132,7 @@ function policyEntries(provider: ManagedRuntimeProvider) {
   });
 }
 
-function approvedTargetKeys(provider: ManagedRuntimeCatalogProvider): ReadonlyArray<string> {
+export function approvedTargetKeys(provider: ManagedRuntimeCatalogProvider): ReadonlyArray<string> {
   return provider === "antigravityAcp"
     ? ANTIGRAVITY_ACP_TARGETS.map((target) => `${target.platform}-${target.arch}`)
     : policyEntries(provider).map(({ key }) => key);
