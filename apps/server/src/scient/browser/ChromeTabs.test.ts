@@ -967,3 +967,24 @@ it("keeps a loan with the thread's agent across a reissued credential and provid
   await invoke("close", tabId!, {}, reissued);
   expect(releases).toEqual(["close:PAGEtest.created"]);
 });
+
+it("rejects a stale Docs selection in shared Chrome after the person clicks elsewhere", async () => {
+  await using loan = await localChromeLoan();
+  const { page, invoke } = loan;
+  using clock = vi.spyOn(performance, "now").mockReturnValue(100);
+  const scientSelectionSince = 100;
+  clock.mockReturnValue(120);
+  await page.locator("#name").click();
+  expect((await invoke("status")).control?.owner).toBe("human");
+  clock.mockReturnValue(4000);
+  const press = vi.spyOn(page.keyboard, "press");
+  await expect(invoke("press", { key: "Enter", scientSelectionSince })).rejects.toThrow(
+    "selection",
+  );
+  await expect(invoke("evaluate", { expression: "1 + 1", scientSelectionSince })).rejects.toThrow(
+    "selection",
+  );
+  expect(press).not.toHaveBeenCalled();
+  await invoke("press", { key: "ArrowRight", scientSelectionSince: 4000 });
+  expect(press).toHaveBeenCalledOnce();
+});
