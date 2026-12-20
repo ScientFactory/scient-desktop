@@ -2204,55 +2204,61 @@ function LatexSurface(props: ScientLatexSurfaceProps) {
       <div className="scient-latex-problems" role="status" aria-live="polite">
         {headerMessages.problems.map((problem) => (
           <div key={problem.kind} className="scient-latex-problem" data-problem={problem.kind}>
-            <TriangleAlert className="scient-latex-problem-icon" aria-hidden="true" />
-            {problem.kind === "choose-document" ? (
-              <>
+            {/* Sits on the first line's baseline, so the icon stays level with the text whatever
+                else that line holds. */}
+            <span className="scient-latex-problem-mark">
+              <TriangleAlert className="scient-latex-problem-icon" aria-hidden="true" />
+            </span>
+            <div className="scient-latex-problem-body">
+              {problem.kind === "choose-document" ? (
+                <>
+                  <span>
+                    <T>Choose the document to compile</T>
+                  </span>
+                  <LatexSelect
+                    aria-label={gt`Choose LaTeX document to compile`}
+                    value=""
+                    onValueChange={(value) => {
+                      if (value !== "") {
+                        setManualRootSelection({
+                          environmentId: props.environmentId,
+                          workspaceRoot: props.cwd,
+                          sourceRelativePath: props.relativePath,
+                          carriedRootRelativePath: props.latexRootRelativePath,
+                          selectedRootRelativePath: value,
+                        });
+                      }
+                    }}
+                    size="compact"
+                    options={[
+                      { value: "", label: gt`Choose document…`, disabled: true },
+                      ...documentCandidates.map((candidate) => ({
+                        value: candidate.rootRelativePath,
+                        label: candidate.rootRelativePath,
+                      })),
+                    ]}
+                  />
+                </>
+              ) : (
                 <span>
-                  <T>Choose the document to compile</T>
+                  {problem.kind === "no-document"
+                    ? (problem.message ?? gt`No compiling document found`)
+                    : problem.kind === "status-unavailable"
+                      ? gt`Build status unavailable`
+                      : problem.kind === "overleaf-conflicts"
+                        ? gt`${plural({ count: problem.count }, { "=1": "This file has 1 Overleaf conflict to settle", other: part`This file has ${{ count: problem.count }} Overleaf conflicts to settle` })}`
+                        : null}
+                  {problem.kind === "save-failed" || problem.kind === "navigation" ? (
+                    <>
+                      <strong>
+                        {problem.kind === "save-failed" ? <T>Save failed</T> : problem.label}
+                      </strong>{" "}
+                      {problem.message}
+                    </>
+                  ) : null}
                 </span>
-                <LatexSelect
-                  aria-label={gt`Choose LaTeX document to compile`}
-                  value=""
-                  onValueChange={(value) => {
-                    if (value !== "") {
-                      setManualRootSelection({
-                        environmentId: props.environmentId,
-                        workspaceRoot: props.cwd,
-                        sourceRelativePath: props.relativePath,
-                        carriedRootRelativePath: props.latexRootRelativePath,
-                        selectedRootRelativePath: value,
-                      });
-                    }
-                  }}
-                  size="compact"
-                  options={[
-                    { value: "", label: gt`Choose document…`, disabled: true },
-                    ...documentCandidates.map((candidate) => ({
-                      value: candidate.rootRelativePath,
-                      label: candidate.rootRelativePath,
-                    })),
-                  ]}
-                />
-              </>
-            ) : (
-              <span>
-                {problem.kind === "no-document"
-                  ? (problem.message ?? gt`No compiling document found`)
-                  : problem.kind === "status-unavailable"
-                    ? gt`Build status unavailable`
-                    : problem.kind === "overleaf-conflicts"
-                      ? gt`${plural({ count: problem.count }, { "=1": "This file has 1 Overleaf conflict to settle", other: part`This file has ${{ count: problem.count }} Overleaf conflicts to settle` })}`
-                      : null}
-                {problem.kind === "save-failed" || problem.kind === "navigation" ? (
-                  <>
-                    <strong>
-                      {problem.kind === "save-failed" ? <T>Save failed</T> : problem.label}
-                    </strong>{" "}
-                    {problem.message}
-                  </>
-                ) : null}
-              </span>
-            )}
+              )}
+            </div>
           </div>
         ))}
       </div>

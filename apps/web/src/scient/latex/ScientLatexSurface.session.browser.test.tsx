@@ -28,6 +28,7 @@ vi.mock("~/scient/analytics/client", () => ({
 
 const {
   cancelLatexBuild,
+  rootResolution,
   notifyLatexBindingChange,
   requestLatexRebuild,
   requestManagedLatexInstall,
@@ -42,6 +43,8 @@ const {
   reader,
 } = vi.hoisted(() => ({
   cancelLatexBuild: vi.fn(),
+  // The document resolution's result, when not the resolved paper.tex.
+  rootResolution: { result: null as unknown },
   notifyLatexBindingChange: vi.fn(),
   requestLatexRebuild: vi.fn(),
   requestManagedLatexInstall: vi.fn(),
@@ -72,6 +75,8 @@ const {
     canInstallManaged: false,
     managedInstall: null as ScientLatexManagedInstallState | null,
     installRequesting: false,
+    // The build status read's failure, which the band says.
+    error: null as string | null,
     version: 0,
     listeners: new Set<() => void>(),
   },
@@ -217,7 +222,7 @@ vi.mock("./useLatexDocumentResolution", () => ({
   useLatexDocumentResolution: () => ({
     pending: false,
     error: null,
-    result: { _tag: "resolved", rootRelativePath: "paper.tex" },
+    result: rootResolution.result ?? { _tag: "resolved", rootRelativePath: "paper.tex" },
   }),
 }));
 vi.mock("./latexBuildStore", () => ({
@@ -238,7 +243,7 @@ vi.mock("./latexBuildStore", () => ({
       canInstallManaged: build.canInstallManaged,
       managedInstall: build.managedInstall,
       installRequesting: build.installRequesting,
-      error: null,
+      error: build.error,
       requesting: false,
     };
   },
@@ -453,9 +458,11 @@ describe("the LaTeX surface on a document session", () => {
     build.canInstallManaged = false;
     build.managedInstall = null;
     build.installRequesting = false;
+    build.error = null;
     requestManagedLatexInstall.mockReset();
     requestLatexRebuild.mockReset();
     cancelLatexBuild.mockReset();
+    rootResolution.result = null;
     sourcePane.props = null;
     exportDialog.savedRevision = null;
     exportMenu.props = null;
@@ -848,6 +855,43 @@ describe("the LaTeX surface on a document session", () => {
     expect(message.getBoundingClientRect().width).toBeGreaterThan(
       card.getBoundingClientRect().width / 2,
     );
+  });
+
+  // In a narrow pane a problem's text wraps beside its icon, not under it.
+  it("keeps a problem's icon beside its text when the text wraps", async () => {
+    await using screen = await setup();
+    screen.container.style.width = "120px";
+    build.error = "Status read failed.";
+    await mount(screen, "source");
+    const problem = screen.container.querySelector<HTMLElement>(".scient-latex-problem")!;
+    const icon = problem.querySelector(".scient-latex-problem-icon")!.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(problem.querySelector(".scient-latex-problem-body span")!);
+    const lines = text.getClientRects();
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines[0]!.left).toBeGreaterThanOrEqual(icon.right);
+    expect(
+      Math.abs(lines[0]!.top + lines[0]!.height / 2 - (icon.top + icon.height / 2)),
+    ).toBeLessThan(2);
+  });
+
+  // The icon stays level with the first line's text, also when that line holds a list to choose from.
+  it("keeps a problem's icon level with its text beside a document list", async () => {
+    await using screen = await setup();
+    screen.container.style.width = "1000px";
+    rootResolution.result = {
+      _tag: "ambiguous",
+      candidates: [{ rootRelativePath: "a.tex" }, { rootRelativePath: "b.tex" }],
+    };
+    await mount(screen, "source");
+    const problem = screen.container.querySelector<HTMLElement>(
+      '.scient-latex-problem[data-problem="choose-document"]',
+    )!;
+    const icon = problem.querySelector(".scient-latex-problem-icon")!.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(problem.querySelector(".scient-latex-problem-body span")!);
+    const line = text.getClientRects()[0]!;
+    expect(Math.abs(line.top + line.height / 2 - (icon.top + icon.height / 2))).toBeLessThan(2);
   });
 
   // An error count already says the build failed; without one, the text says it.
