@@ -3670,17 +3670,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           threadId: ThreadId,
           providerThread: OrchestrationV2ProviderThread,
           mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
-          replacing = false,
         ) {
-          if (replacing) {
-            for (const [previous, owner] of appThreadByNativeThread) {
-              if (previous === nativeId || owner?.providerThreadId !== providerThread.id) continue;
-              // Keep the native id for Windows shell tracking, but ignore its late MCP reports.
-              appThreadByNativeThread.set(previous, null);
-              pendingMcpStartup.delete(previous);
-              startingMcpServers.delete(previous);
-              yield* unbindCodexThreadMcp(previous);
-            }
+          // A retry can start another native thread before the first one was saved.
+          for (const [previous, owner] of appThreadByNativeThread) {
+            if (previous === nativeId || owner?.providerThreadId !== providerThread.id) continue;
+            // Keep the native id for Windows shell tracking, but ignore its late MCP reports.
+            appThreadByNativeThread.set(previous, null);
+            pendingMcpStartup.delete(previous);
+            startingMcpServers.delete(previous);
+            yield* unbindCodexThreadMcp(previous);
           }
           yield* bindCodexThreadMcp(nativeId, threadId, providerThread.id, mcpSession);
           yield* reportStartupPhase();
@@ -10560,7 +10558,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         threadInput.threadId,
                         providerThread,
                         input.configureMcp === false ? undefined : mcpSession,
-                        threadInput.forceNewNativeThread,
                       );
                       // SCIENT-FORK:END
                     }),
@@ -12119,7 +12116,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 threadInput.targetThreadId,
                 forkedProviderThread,
                 forkMcpSession,
-                threadInput.targetProviderThreadId !== undefined,
               );
               // SCIENT-FORK:END
             },
