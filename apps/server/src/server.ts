@@ -727,7 +727,15 @@ const layerDevice = DeviceService.layer.pipe(
 );
 
 // SCIENT-FORK:START — one WhatsApp link for the server: RPC routes and agent tools share it.
-const layerWhatsApp = WhatsAppServiceLive.layer.pipe(Layer.provide(WacliInstallLive.layer));
+const layerSpeech = SpeechService.layer.pipe(
+  Layer.provide(layerServerSettings),
+  Layer.provide(SpeechCleanupTagger.layer),
+);
+const layerWhatsApp = WhatsAppServiceLive.layer.pipe(
+  Layer.provide(WacliInstallLive.layer),
+  Layer.provide(MediaToolsLive.layer),
+  Layer.provide(layerSpeech.pipe(Layer.provide(SpeechModelStore.layer))),
+);
 // SCIENT-FORK:END
 
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
@@ -1317,14 +1325,7 @@ export const layerMakeRoutes = Layer.mergeAll(
               ),
             ),
           ),
-        ).pipe(
-          Layer.provideMerge(
-            SpeechService.layer.pipe(
-              Layer.provide(layerServerSettings),
-              Layer.provide(SpeechCleanupTagger.layer),
-            ),
-          ),
-        ),
+        ).pipe(Layer.provideMerge(layerSpeech)),
       ),
       Layer.provideMerge(MediaToolsLive.layer),
     ),

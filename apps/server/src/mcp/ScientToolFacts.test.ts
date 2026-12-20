@@ -318,6 +318,15 @@ const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
     "scient_podcast_start",
     "scient_thread_force_stop",
     "scient_thread_group",
+    // WhatsApp writes act on the linked account, just like whatsapp_send.
+    "whatsapp_chat_state",
+    "whatsapp_create_poll",
+    "whatsapp_delete",
+    "whatsapp_edit",
+    "whatsapp_forward",
+    "whatsapp_history",
+    "whatsapp_react",
+    "whatsapp_vote",
   ] as ReadonlyArray<string>,
   removed: ["scient_thread_inspect", "task_status"] as ReadonlyArray<string>,
 };

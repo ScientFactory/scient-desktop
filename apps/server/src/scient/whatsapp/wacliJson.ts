@@ -79,6 +79,7 @@ const ChatRow = Schema.Struct({
   last_message_ts: OptionalText,
   archived: Schema.optional(Schema.Boolean),
   pinned: Schema.optional(Schema.Boolean),
+  muted_until: Schema.optional(Schema.Finite),
   unread_count: Schema.optional(Schema.Finite),
 });
 const decodeChatRow = Schema.decodeUnknownOption(ChatRow);
@@ -106,7 +107,11 @@ function isoTimestamp(value: string | null | undefined): string | undefined {
     : DateTime.formatIso(time);
 }
 
-export function readChats(data: unknown): Array<WhatsAppChat> {
+function isoTimestampFromSeconds(seconds: number) {
+  return Option.getOrUndefined(Option.map(DateTime.make(seconds * 1000), DateTime.formatIso));
+}
+
+export function readChats(data: unknown, now: number): Array<WhatsAppChat> {
   return mapRows(Option.getOrUndefined(decodeRows(data)), (row) => {
     const chat = Option.getOrUndefined(decodeChatRow(row));
     if (chat === undefined || chat.jid.trim() === "") return undefined;
@@ -119,6 +124,11 @@ export function readChats(data: unknown): Array<WhatsAppChat> {
       unreadCount: chat.unread_count ?? 0,
       archived: chat.archived ?? false,
       pinned: chat.pinned ?? false,
+      ...(chat.muted_until === -1
+        ? { mutedUntil: "forever" }
+        : chat.muted_until && chat.muted_until * 1000 > now
+          ? { mutedUntil: isoTimestampFromSeconds(chat.muted_until) }
+          : {}),
     };
   });
 }
@@ -135,6 +145,14 @@ const MessageRow = Schema.Struct({
   DisplayText: OptionalText,
   MediaType: OptionalText,
   MediaCaption: OptionalText,
+  Filename: OptionalText,
+  quoted_msg_id: OptionalText,
+  quoted_sender_jid: OptionalText,
+  Edited: Schema.optional(Schema.Boolean),
+  ReactionToID: OptionalText,
+  ReactionEmoji: OptionalText,
+  deleted_at: OptionalText,
+  payload_purged_at: OptionalText,
   IsForwarded: Schema.optional(Schema.NullOr(Schema.Boolean)),
   ForwardingScore: Schema.optional(Schema.NullOr(Schema.Finite)),
   Revoked: Schema.optional(Schema.NullOr(Schema.Boolean)),
@@ -173,13 +191,13 @@ const nonEmpty = (value: string | null | undefined) =>
  * deleted messages left out, forwards marked.
  */
 export function readMessages(data: unknown): Array<WhatsAppMessage> {
-  return readRows(data)
-    .filter(({ row }) => row.Revoked !== true && row.DeletedForMe !== true)
-    .map(({ row, message }) =>
-      row.IsForwarded === true || (row.ForwardingScore ?? 0) > 0
-        ? { ...message, forwarded: true }
-        : message,
-    );
+  return readRows(data).filter((message) => !message.deleted);
+}
+
+/** Only an exact lookup can see a tombstone. Never return the stored payload. */
+export function readExactMessage(data: unknown, chat: string, id: string) {
+  const item = readRows({ messages: [data] })[0];
+  return item?.chatJid === chat && item.id === id ? item : undefined;
 }
 
 function readRows(data: unknown) {
@@ -199,6 +217,19 @@ function readRows(data: unknown) {
     const senderJid = nonEmpty(message.SenderJID);
     const senderName = nonEmpty(message.SenderName);
     const mediaType = nonEmpty(message.MediaType);
+    const deleted =
+      message.Revoked || message.DeletedForMe || message.deleted_at || message.payload_purged_at;
+    if (deleted) {
+      const tombstone: WhatsAppMessage = {
+        id: message.MsgID,
+        chatJid: message.ChatJID,
+        fromMe: message.FromMe ?? false,
+        timestamp: isoTimestamp(message.Timestamp) ?? "",
+        text: "",
+        deleted: true,
+      };
+      return tombstone;
+    }
     const shown: WhatsAppMessage = {
       id: message.MsgID,
       chatJid: message.ChatJID,
@@ -207,14 +238,24 @@ function readRows(data: unknown) {
       ...(senderName === undefined ? {} : { senderName }),
       fromMe: message.FromMe ?? false,
       timestamp: isoTimestamp(message.Timestamp) ?? "",
-      text:
-        nonEmpty(message.Text) ??
-        nonEmpty(message.DisplayText) ??
-        nonEmpty(message.MediaCaption) ??
-        "",
+      ...(message.quoted_msg_id ? { replyTo: message.quoted_msg_id } : {}),
+      ...(message.quoted_sender_jid ? { replyToSender: message.quoted_sender_jid } : {}),
+      ...(message.IsForwarded || (message.ForwardingScore ?? 0) > 0 ? { forwarded: true } : {}),
+      ...(message.Edited ? { edited: true } : {}),
+      ...(message.Filename ? { filename: message.Filename } : {}),
+      ...(message.ReactionToID
+        ? { reaction: { to: message.ReactionToID, emoji: message.ReactionEmoji ?? "" } }
+        : {}),
+      // Reaction display text can embed a stale preview of the original.
+      text: message.ReactionToID
+        ? ""
+        : (nonEmpty(message.Text) ??
+          nonEmpty(message.DisplayText) ??
+          nonEmpty(message.MediaCaption) ??
+          ""),
       ...(mediaType === undefined ? {} : { mediaType }),
     };
-    return { row: message, message: shown };
+    return shown;
   });
 }
 
@@ -471,6 +512,8 @@ const DelegateReply = Schema.Struct({
   error: OptionalText,
   id: OptionalText,
   to: OptionalText,
+  chat: OptionalText,
+  action: OptionalText,
 });
 const decodeDelegateReply = Schema.decodeUnknownOption(DelegateReply);
 export const readDelegateReply = (reply: unknown) =>
@@ -523,7 +566,18 @@ export const sendUncertainError = () =>
 /** A failed send, from wacli's error text. */
 export function sendFailure(error: string, to: string, retryUnsent = false): WhatsAppToolError {
   // A lost confirmation can include a nested "not connected" error.
-  if (/may still have gone through|uncertain/iu.test(error)) return sendUncertainError();
+  if (/may still have gone through|uncertain|store edited message text/iu.test(error))
+    return sendUncertainError();
+  if (/not sent by me/iu.test(error))
+    return new WhatsAppToolError({
+      code: "invalid-input",
+      message: "Only edit your own messages.",
+    });
+  if (/edit window/iu.test(error))
+    return new WhatsAppToolError({
+      code: "invalid-input",
+      message: "WhatsApp's edit window has expired.",
+    });
   if (/\b463\b/u.test(error)) {
     return new WhatsAppToolError({
       code: "first-message-from-phone",

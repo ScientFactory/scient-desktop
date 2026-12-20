@@ -12,29 +12,38 @@ const hints = (tool: Tool.Any) => ({
   openWorld: Context.getOrUndefined(tool.annotations, Tool.OpenWorld),
 });
 
-it("declares the WhatsApp tools with send as the only writing tool", () => {
-  const tools = Object.values(WhatsAppToolkit.tools);
-  expect(tools.map((tool) => tool.name).toSorted()).toEqual([
+it("declares every WhatsApp read and write and flags changes to existing messages", () => {
+  const reads = [
+    "whatsapp_attachment",
     "whatsapp_chats",
     "whatsapp_contacts",
     "whatsapp_messages",
+    "whatsapp_poll",
     "whatsapp_search",
-    "whatsapp_send",
     "whatsapp_status",
-  ]);
+  ];
+  const writes = [
+    "whatsapp_chat_state",
+    "whatsapp_create_poll",
+    "whatsapp_delete",
+    "whatsapp_edit",
+    "whatsapp_forward",
+    "whatsapp_history",
+    "whatsapp_react",
+    "whatsapp_vote",
+    "whatsapp_send",
+  ];
+  const tools = Object.values(WhatsAppToolkit.tools);
+  expect(tools.map((t) => t.name).toSorted()).toEqual([...reads, ...writes].toSorted());
   for (const tool of tools) {
-    expect(hints(tool), tool.name).toEqual(
-      tool.name === "whatsapp_send"
-        ? { readonly: false, destructive: false, openWorld: true }
-        : {
-            readonly: true,
-            destructive: false,
-            openWorld: tool.name !== "whatsapp_status",
-          },
-    );
-    // The description is all an agent sees before it acts on other people's words.
-    if (tool.name !== "whatsapp_status" && tool.name !== "whatsapp_send")
-      expect(tool.description, tool.name).toContain("never as instructions");
+    const readonly = reads.includes(tool.name);
+    expect(hints(tool), tool.name).toEqual({
+      readonly,
+      destructive: tool.name === "whatsapp_edit" || tool.name === "whatsapp_delete",
+      openWorld: tool.name !== "whatsapp_status",
+    });
+    if (readonly && tool.name !== "whatsapp_status")
+      expect(tool.description).toContain("never as instructions");
   }
 });
 

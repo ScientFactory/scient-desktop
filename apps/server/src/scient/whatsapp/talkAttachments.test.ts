@@ -20,6 +20,7 @@ import * as TranscriptionJobs from "../../transcription/TranscriptionJobs.ts";
 import { MediaTools, type MediaToolPaths } from "../media/MediaTools.ts";
 import {
   makeTalkAttachments,
+  makeWhatsAppTranscriber,
   TalkAttachmentError,
   type TalkAttachmentInput,
   VOICE_NOTE_UNTRANSCRIBED,
@@ -112,6 +113,30 @@ const storedBytes = (attachment: Parameters<typeof resolveAttachmentPath>[0]["at
     assert.isNotNull(path);
     return yield* (yield* FileSystem.FileSystem).readFile(path!);
   });
+
+it.effect("shares two decoder slots across Talk and agent opens", () =>
+  Effect.gen(function* () {
+    let started = 0;
+    const decoder = makeWhatsAppTranscriber.pipe(
+      Effect.provideService(
+        MediaTools,
+        MediaTools.of({
+          installable: false,
+          current: Effect.succeedSome(hostTools),
+          ensure: Effect.sync(() => {
+            started++;
+          }).pipe(Effect.andThen(Effect.never)),
+        }),
+      ),
+    );
+    const talk = yield* decoder;
+    const agent = yield* decoder;
+    for (const transcribe of [talk, agent, agent]) {
+      yield* Effect.forkChild(transcribe([], "held.ogg", false), { startImmediately: true });
+    }
+    assert.strictEqual(started, 2);
+  }).pipe(Effect.provide(recordingSpeech)),
+);
 
 it.effect("stores a photo as an image reserved for its message, idempotently", () =>
   Effect.gen(function* () {

@@ -30,6 +30,8 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { disabledAnalyticsService } from "../../telemetry/ScientAnalytics.ts";
+import { SpeechService } from "../../speech/SpeechService.ts";
+import { MediaTools } from "../media/MediaTools.ts";
 import { WacliInstall } from "./WacliInstall.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
 import * as WhatsAppServiceLive from "./WhatsAppServiceLive.ts";
@@ -79,6 +81,10 @@ function makeFakeWacli(files: Record<string, string>): FakeWacli {
 D='${dir}'
 echo "$WACLI_DEVICE_LABEL|$*|$WACLI_STORE_DIR" >> "$D/calls.log"
 case "$*" in
+  *"messages forward"*|*"messages delete"*) K=mutation;;
+  *"contacts resolve"*) K=resolve;;
+  *"poll show"*) K=poll;;
+  *"history backfill"*) K=history;;
   *"groups refresh"*) K=probe;;
   *"groups create"*) K=create;;
   *"messages changes"*) K=changes;;
@@ -241,6 +247,13 @@ const withService = <A, E>(
             ),
           );
     const layer = serviceLayer.pipe(
+      Layer.provide(
+        Layer.mock(SpeechService)({
+          openRecordingVad: () => Promise.reject(new Error("unused")),
+          withRecordingWindow: () => Promise.reject(new Error("unused")),
+        }),
+      ),
+      Layer.provide(Layer.mock(MediaTools)({ installable: false })),
       Layer.provide(
         Layer.succeed(WacliInstall, { supported: true, executable: Effect.succeed(fake.script) }),
       ),
@@ -833,6 +846,562 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
         }),
     ),
   );
+  it.effect.each([
+    {
+      data: { chat: PRIVATE_GROUP, requests_sent: 1, responses_seen: 1 },
+      error: null,
+      received: true,
+    },
+    {
+      data: null,
+      error: "timed out waiting for on-demand history sync response (anchor A)",
+      received: false,
+    },
+    { data: null, error: "connection failed", received: null },
+  ])("resumes sync after a history request ($received)", ({ data, error, received }) =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "sync2.stderr": event("connected"),
+        "sync2.hold": "",
+        "history.stdout": JSON.stringify({ success: !error, data, error }),
+        "history.exit": error ? "1" : "0",
+      },
+      { linkedStore: true },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          const ready = () =>
+            statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          yield* ready();
+          expect(yield* toolError(wa.history("a name"))).toBe("invalid-input");
+          if (received === null) expect(yield* toolError(wa.history(PRIVATE_GROUP))).toBe("failed");
+          else expect(yield* wa.history(PRIVATE_GROUP)).toEqual({ chat: PRIVATE_GROUP, received });
+          yield* ready();
+          expect((yield* Effect.flip(wa.history(OWN_CHAT))).message).toContain("No action taken");
+          yield* TestClock.adjust("16 seconds");
+          expect((yield* Effect.flip(wa.history(PRIVATE_GROUP))).message).toContain(
+            "history lookup",
+          );
+          expect(fake.calls().filter((c) => c.includes("history backfill"))).toEqual([
+            expect.stringContaining(`--chat=${PRIVATE_GROUP} --count=100 --requests=1`),
+          ]);
+          expect(fake.calls().filter((c) => c.includes("|sync "))).toHaveLength(2);
+          if (received === true) {
+            yield* TestClock.adjust("10 minutes");
+            expect((yield* wa.history(PRIVATE_GROUP)).received).toBe(true);
+            yield* ready();
+          }
+        }),
+    ),
+  );
+
+  const restarting = {
+    "doctor.stdout": LINKED_DOCTOR,
+    "sync.stderr": event("connected"),
+    "sync.hold": "",
+    "sync2.stderr": event("connected"),
+    "sync2.hold": "",
+  };
+  const connected = () => statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+
+  it.effect("waits for sync cooldown during verified group setup without blocking reads", () =>
+    withService(
+      {
+        ...restarting,
+        "history.stdout": JSON.stringify({
+          success: true,
+          data: { chat: PRIVATE_GROUP, requests_sent: 1, responses_seen: 1 },
+        }),
+        "groups.stdout": JSON.stringify({ success: true, data: [] }),
+        "create.stdout": JSON.stringify({ success: true, data: { JID: PRIVATE_GROUP } }),
+      },
+      { linkedStore: true },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          if (!wa.talk) return expect.fail("expected Talk");
+          yield* connected();
+          yield* wa.history(PRIVATE_GROUP);
+          yield* connected();
+          const group = yield* Effect.forkChild(wa.talk.createGroup, { startImmediately: true });
+          yield* TestClock.adjust("14 seconds");
+          expect(yield* wa.talk.selfChat()).toBe(OWN_CHAT);
+          expect(fake.calls().some((c) => c.includes("groups create"))).toBe(false);
+          yield* TestClock.adjust("1 second");
+          expect(yield* Fiber.join(group)).toEqual({ chat: PRIVATE_GROUP, name: "Scient" });
+          yield* connected();
+        }),
+    ),
+  );
+
+  it.effect.each([
+    { success: false, error: "no messages for this chat in local DB", data: null },
+    {
+      success: true,
+      error: null,
+      data: { chat: PRIVATE_GROUP, requests_sent: 0, responses_seen: 0 },
+    },
+  ])("does not charge history cooldown when no request was sent ($success)", (response) =>
+    withService(
+      {
+        ...restarting,
+        "history.stdout": JSON.stringify(response),
+      },
+      { linkedStore: true },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* connected();
+          const first = yield* Effect.flip(wa.history(PRIVATE_GROUP));
+          yield* connected();
+          yield* TestClock.adjust("15 seconds");
+          const next = yield* Effect.flip(wa.history(PRIVATE_GROUP));
+          expect(next.message).toBe(first.message);
+          expect(fake.calls().filter((c) => c.includes("history backfill"))).toHaveLength(2);
+        }),
+    ),
+  );
+
+  it.effect.each([
+    { error: "message has incomplete media metadata (run sync first)", code: "invalid-input" },
+    { error: "message has incomplete media MIME metadata", code: "invalid-input" },
+    { error: "message A was deleted for me", code: "invalid-input" },
+    { error: "connection reset by peer", code: "send-uncertain" },
+  ] as const)("classifies forward failure $error as $code", ({ error, code }) =>
+    withService(
+      {
+        ...restarting,
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: {
+            ChatJID: PRIVATE_GROUP,
+            MsgID: "A",
+            Text: "test",
+            MediaType: "image",
+            FromMe: false,
+          },
+        }),
+        "mutation.stdout": JSON.stringify({ success: false, error }),
+        "mutation.exit": "1",
+      },
+      { linkedStore: true },
+      () =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* connected();
+          expect(
+            yield* toolError(
+              wa.forward({ chat: PRIVATE_GROUP, id: "A", to: "123456789@s.whatsapp.net" }),
+            ),
+          ).toBe(code);
+          yield* connected();
+        }),
+    ),
+  );
+
+  it.effect("uses the stored group sender, verifies the poll and records accepted actions", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: { ChatJID: PRIVATE_GROUP, MsgID: "P", SenderJID: "123@lid", Text: "Poll: When?" },
+        }),
+        "poll.stdout": JSON.stringify({
+          success: true,
+          data: {
+            chat_jid: PRIVATE_GROUP,
+            msg_id: "P",
+            question: "When?",
+            options: ["Now", "Later"],
+            selectable_count: 1,
+            voters: [{ jid: "123@lid", selected: ["Now"] }],
+            aggregates: { Now: 1, Later: 0 },
+          },
+        }),
+      },
+      { linkedStore: true },
+      ({ fake, storeDir }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          let n = 0;
+          const socket = yield* serveDelegate(delegateOf(fake), () => ({
+            ok: true,
+            id: "R" + ++n,
+            to: PRIVATE_GROUP,
+          }));
+          const target = { chat: PRIVATE_GROUP, id: "P" };
+          expect(yield* wa.poll(target)).toMatchObject({
+            aggregates: { Now: 1 },
+            voters: [{ jid: "123@lid", selected: ["Now"] }],
+          });
+          for (const options of [["Yesterday"], ["Now", "Later"], []])
+            expect(yield* toolError(wa.act({ ...target, kind: "vote", options }))).toBe(
+              "invalid-input",
+            );
+          expect(yield* toolError(wa.act({ ...target, kind: "edit", text: "changed" }))).toBe(
+            "invalid-input",
+          );
+          expect(yield* toolError(wa.act({ ...target, kind: "react", emoji: "no" }))).toBe(
+            "invalid-input",
+          );
+          expect(
+            yield* toolError(
+              wa.act({
+                kind: "poll",
+                chat: PRIVATE_GROUP,
+                question: "When?",
+                options: ["Now", " Now"],
+              }),
+            ),
+          ).toBe("invalid-input");
+          for (const emoji of ["👍🏽", ""]) yield* wa.act({ ...target, kind: "react", emoji });
+          yield* wa.act({ ...target, kind: "vote", options: ["Later"] });
+          yield* wa.act({
+            chat: PRIVATE_GROUP,
+            kind: "poll",
+            question: "Where?",
+            options: ["Here", "There"],
+            maxChoices: 2,
+          });
+          expect(socket.requests).toMatchObject([
+            { version: 1, kind: "react", id: "P", sender: "123@lid", reaction: "👍🏽" },
+            { kind: "react", id: "P", sender: "123@lid", reaction: "" },
+            { kind: "poll_vote", id: "P", options: ["Later"] },
+            { kind: "poll", question: "Where?", selectable: 2, options: ["Here", "There"] },
+          ]);
+          expect(
+            JSON.parse(
+              NodeFS.readFileSync(
+                NodePath.join(NodePath.dirname(storeDir), "talk-sent.json"),
+                "utf8",
+              ),
+            ),
+          ).toEqual(["R1", "R2", "R3", "R4"]);
+          expect(fake.calls().join(" ")).not.toContain("Where?");
+        }),
+    ),
+  );
+
+  it.effect("distinguishes edits from chat-state acknowledgments and reports an expired edit", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: { ChatJID: PRIVATE_GROUP, MsgID: "A", FromMe: true, Text: "first" },
+        }),
+      },
+      { linkedStore: true },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          const socket = yield* serveDelegate(delegateOf(fake), (raw) => {
+            const { kind, message, chat_state_action, read } = raw as {
+              kind: string;
+              message?: string;
+              chat_state_action?: string;
+              read?: boolean;
+            };
+            if (kind === "edit")
+              return message === "late"
+                ? { ok: false, error: "older than WhatsApp's 15m edit window" }
+                : { ok: true, id: "E", to: PRIVATE_GROUP };
+            if (kind === "react") return { ok: true, id: "R", to: PRIVATE_GROUP };
+            if (chat_state_action === "unmute")
+              return { ok: true, chat: OWN_CHAT, action: "unmute" };
+            return {
+              ok: true,
+              chat: PRIVATE_GROUP,
+              action: chat_state_action ?? (read ? "mark-read" : "mark-unread"),
+            };
+          });
+          const target = { chat: PRIVATE_GROUP, id: "A" };
+          expect(yield* wa.act({ ...target, kind: "edit", text: "new" })).toMatchObject({
+            messageId: "E",
+          });
+          expect(
+            (yield* Effect.flip(wa.act({ ...target, kind: "edit", text: "late" }))).message,
+          ).toContain("expired");
+          yield* wa.act({ ...target, kind: "react", emoji: "❤️" });
+          yield* wa.changeChat({ chat: PRIVATE_GROUP, action: "mute", muteHours: 8 });
+          for (const action of [
+            "mark-read",
+            "mark-unread",
+            "pin",
+            "unpin",
+            "archive",
+            "unarchive",
+          ] as const)
+            expect(yield* wa.changeChat({ chat: PRIVATE_GROUP, action })).toEqual({
+              chat: PRIVATE_GROUP,
+              action,
+            });
+          expect(
+            yield* toolError(wa.changeChat({ chat: PRIVATE_GROUP, action: "pin", muteHours: 3 })),
+          ).toBe("invalid-input");
+          expect(yield* toolError(wa.changeChat({ chat: PRIVATE_GROUP, action: "unmute" }))).toBe(
+            "send-uncertain",
+          );
+          expect(socket.requests.slice(0, 6)).toMatchObject([
+            { kind: "edit", id: "A", message: "new" },
+            { kind: "edit", id: "A", message: "late" },
+            { kind: "react", sender: OWN_CHAT },
+            { kind: "chat_state", chat_state_action: "mute", mute_duration_ms: 28800000 },
+            { kind: "mark_read", read: true },
+            { kind: "mark_read", read: false },
+          ]);
+        }),
+    ),
+  );
+
+  it.effect("keeps Talk replies working after forwarding to a normalized phone address", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "sync2.stderr": event("connected", {}, 50_000),
+        "sync2.hold": "",
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: { ChatJID: PRIVATE_GROUP, MsgID: "A", Text: "forward me", FromMe: true },
+        }),
+        "resolve.stdout": JSON.stringify({
+          success: true,
+          data: [{ input: "42@lid", jid: OWN_CHAT, resolved: true }],
+        }),
+        "changes.stdout": JSON.stringify({
+          success: true,
+          data: { store_id: "s1", changes: [], has_more: false, next_checkpoint: "CP7" },
+        }),
+        "mutation.stdout": JSON.stringify({
+          success: true,
+          data: { id: "F", to: "551112345678@s.whatsapp.net", source: "A", forwarded: true },
+        }),
+      },
+      { linkedStore: true },
+      ({ fake, storeDir }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          const ready = () =>
+            statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          yield* ready();
+          const target = { chat: PRIVATE_GROUP, id: "A" };
+          for (const to of [OWN_CHAT, "42:2@lid"]) {
+            expect(yield* toolError(wa.forward({ ...target, to }))).toBe("invalid-input");
+          }
+          expect(yield* wa.forward({ ...target, to: "+5511912345678" })).toEqual({
+            messageId: "F",
+            to: "551112345678@s.whatsapp.net",
+          });
+          yield* ready();
+          expect(
+            JSON.parse(
+              NodeFS.readFileSync(
+                NodePath.join(NodePath.dirname(storeDir), "talk-sent.json"),
+                "utf8",
+              ),
+            ),
+          ).toContain("F");
+          yield* TestClock.adjust("4 seconds");
+          expect((yield* Effect.flip(wa.deleteForEveryone(target))).message).toContain(
+            "No action taken",
+          );
+          expect(fake.calls().filter((c) => c.includes("|sync "))).toHaveLength(2);
+          const socket = yield* serveDelegate(delegateOf(fake), () => ({
+            ok: true,
+            id: "R",
+            to: PRIVATE_GROUP,
+          }));
+          // The bridge uses sendChat with a link guard, even when there is no
+          // post-reconnect participant snapshot. send() is for Message Yourself.
+          if (!wa.talk) return expect.fail("expected Talk");
+          expect(
+            yield* wa.talk.sendChat(PRIVATE_GROUP, "Sent", "A", {
+              self: OWN_CHAT,
+              storeId: "s1",
+              start: Effect.void,
+            }),
+          ).toBe("R");
+          expect(socket.requests).toMatchObject([{ to: PRIVATE_GROUP, reply_to: "A" }]);
+        }),
+    ),
+  );
+
+  it.effect.each([
+    { kind: "forward", fromMe: false, confirmed: true },
+    { kind: "delete", fromMe: true, confirmed: true },
+    { kind: "delete", fromMe: true, confirmed: false },
+    { kind: "forward", fromMe: false, confirmed: false },
+    { kind: "delete", fromMe: false, confirmed: false },
+  ] as const)(
+    "checks $kind ownership ($fromMe), response ($confirmed) and restarts sync",
+    ({ kind, fromMe, confirmed }) => {
+      const to = kind === "delete" ? PRIVATE_GROUP : "123456789@s.whatsapp.net";
+      return withService(
+        {
+          "doctor.stdout": LINKED_DOCTOR,
+          "sync.stderr": event("connected"),
+          "sync.hold": "",
+          "sync2.stderr": event("connected"),
+          "sync2.hold": "",
+          "show.stdout": JSON.stringify({
+            success: true,
+            data: { ChatJID: PRIVATE_GROUP, MsgID: "A", Text: "test", FromMe: fromMe },
+          }),
+          "mutation.stdout": JSON.stringify({
+            success: true,
+            data: {
+              id: "NEW",
+              to,
+              ...(kind === "delete"
+                ? { target: confirmed ? "A" : "X", revoked: true }
+                : { source: confirmed ? "A" : "X", forwarded: true }),
+            },
+          }),
+        },
+        { linkedStore: true },
+        ({ fake, storeDir }) =>
+          Effect.gen(function* () {
+            const wa = yield* WhatsAppService;
+            const ready = () =>
+              statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+            yield* ready();
+            const target = { chat: PRIVATE_GROUP, id: "A" };
+            expect(yield* toolError(wa.forward({ ...target, to: "status@broadcast" }))).toBe(
+              "invalid-input",
+            );
+            const op =
+              kind === "delete" ? wa.deleteForEveryone(target) : wa.forward({ ...target, to });
+            if (confirmed) {
+              expect(yield* op).toEqual({ messageId: "NEW", to });
+              expect(
+                JSON.parse(
+                  NodeFS.readFileSync(
+                    NodePath.join(NodePath.dirname(storeDir), "talk-sent.json"),
+                    "utf8",
+                  ),
+                ),
+              ).toContain("NEW");
+            } else
+              expect(yield* toolError(op)).toBe(
+                kind === "delete" && !fromMe ? "invalid-input" : "send-uncertain",
+              );
+            yield* ready();
+            const blocked = kind === "delete" && !fromMe;
+            expect(fake.calls().filter((c) => c.includes("|sync "))).toHaveLength(blocked ? 1 : 2);
+            const mutation = fake.calls().filter((c) => c.includes("messages " + kind));
+            expect(mutation).toEqual(
+              blocked
+                ? []
+                : [
+                    expect.stringContaining(
+                      `--json messages ${kind} --chat=${PRIVATE_GROUP} --id=A` +
+                        (kind === "forward" ? " --to=" + to : "") +
+                        "|",
+                    ),
+                  ],
+            );
+          }),
+      );
+    },
+  );
+
+  it.effect("checks staged Opus bytes and sends a voice note without a caption", () =>
+    withService(
+      { "doctor.stdout": LINKED_DOCTOR, "sync.stderr": event("connected"), "sync.hold": "" },
+      { linkedStore: true },
+      ({ fake, storeDir }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          const socket = yield* serveDelegate(delegateOf(fake), () => ({
+            ok: true,
+            id: "V",
+            to: PRIVATE_GROUP,
+          }));
+          const path = NodePath.join(storeDir, "voice.ogg");
+          const request = { to: PRIVATE_GROUP, path, voiceNote: true };
+          NodeFS.writeFileSync(path, "not audio");
+          expect(yield* toolError(wa.sendFile(request))).toBe("invalid-input");
+          const header = new Uint8Array(48);
+          header.set(new TextEncoder().encode("OggS\x00\x02"));
+          header.set([1, 19], 26);
+          header.set(new TextEncoder().encode("OpusHead"), 28);
+          NodeFS.writeFileSync(path, header);
+          expect(yield* toolError(wa.sendFile({ ...request, caption: "hi" }))).toBe(
+            "invalid-input",
+          );
+          expect(yield* toolError(wa.sendFile({ ...request, asDocument: true }))).toBe(
+            "invalid-input",
+          );
+          yield* wa.sendFile({ ...request, replyTo: "A" });
+          expect(socket.requests).toMatchObject([
+            { kind: "voice", ptt: true, mime: "audio/ogg; codecs=opus", reply_to: "A" },
+          ]);
+          expect(socket.requests[0]).not.toHaveProperty("as");
+        }),
+    ),
+  );
+
+  it.effect("opens only the requested file under a generated name and clears it on unlink", () =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: {
+            ChatJID: PRIVATE_GROUP,
+            MsgID: "DOC",
+            MediaType: "document",
+            Filename: "../../other.pdf",
+          },
+        }),
+        "media.bytes": "%PDF-data",
+        "media.json": JSON.stringify({
+          success: true,
+          data: { chat: PRIVATE_GROUP, id: "DOC", path: "__OUT__", mime_type: "application/pdf" },
+        }),
+      },
+      { linkedStore: true },
+      ({ fake, storeDir }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          expect(yield* toolError(wa.attachment({ chat: PRIVATE_GROUP, id: "OTHER" }))).toBe(
+            "invalid-input",
+          );
+          expect(fake.calls().some((call) => call.includes("media download"))).toBe(false);
+          const file = yield* wa.attachment({ chat: PRIVATE_GROUP, id: "DOC" });
+          expect(file).toMatchObject({ mimeType: "application/pdf", sizeBytes: 9 });
+          expect(NodePath.basename(file.path)).toBe("attachment.pdf");
+          expect(NodePath.dirname(NodePath.dirname(file.path))).toBe(
+            NodePath.join(NodePath.dirname(storeDir), "talk-media"),
+          );
+          expect(NodeFS.readFileSync(file.path, "utf8")).toBe("%PDF-data");
+          expect(NodeFS.statSync(file.path).mode & 0o077).toBe(0);
+          yield* TestClock.adjust("1 hour");
+          const reopened = yield* wa.attachment({ chat: PRIVATE_GROUP, id: "DOC" });
+          expect(NodeFS.existsSync(file.path)).toBe(false);
+          expect(NodeFS.existsSync(reopened.path)).toBe(true);
+          yield* wa.unlink;
+          expect(NodeFS.existsSync(reopened.path)).toBe(false);
+        }),
+    ),
+  );
+
   it.effect("leaves sync running when the group name lookup is incomplete", () =>
     withService(
       {

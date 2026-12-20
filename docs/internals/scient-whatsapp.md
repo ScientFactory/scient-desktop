@@ -74,8 +74,8 @@ Logs keep wacli's error text (connections, files, WhatsApp's answers), never mes
   hours when WhatsApp doesn't say), saved in `<stateDir>/whatsapp/restriction.json` so a restart
   waits too; a revoked session → `RemovedByPhone`. Anything else restarts with backoff.
 - **Agent reads**: `wacli --read-only --json chats list | messages list | messages search |
-  contacts search`, run directly against the store; reads work alongside the connection's lock.
-- **Agent sends**: one JSON request over the running sync's delegate socket
+  messages show | poll show | contacts search | contacts resolve`, run directly against the store; reads work alongside the connection's lock.
+- **Delegated actions**: one JSON request over the running sync's delegate socket
   (`wacliDelegate.ts`, protocol version 1 of the pinned release): message text and recipients
   never appear in process arguments, and there is no fallback that opens a second session.
   Recipients are one person or group (`…@s.whatsapp.net`, `…@lid`, `…@g.us` or a phone number,
@@ -84,6 +84,18 @@ Logs keep wacli's error text (connections, files, WhatsApp's answers), never mes
   not that it was delivered; a request that went out without a complete reply, or whose reply
   says the connection dropped first, is `send-uncertain`. A dispatched send runs to its end even
   when the agent call is cancelled, and keeps its slot meanwhile.
+- **Exclusive commands.** The pinned delegate has no native forward, delete or history
+  backfill. As for group creation, hold the lifecycle lock, drain calls, stop sync,
+  run one bounded command and resume sync even after an uncertain result.
+  Forward and delete recheck the exact stored row while sync is stopped. Use
+  `messages delete` without `--for-me` because it requires an outgoing message in
+  the store. Keep at least three seconds between sends across these restarts.
+  Leave 15 seconds after restarting sync before another exclusive command.
+  For a forward to a phone number, record the registered address wacli returns.
+  History requests ask for one batch of 100 per chat every ten minutes at
+  most while the service runs. The phone can respond later.
+  Recheck the oldest row in that chat because the binary's added count spans
+  the whole store.
 - **Unlink**: record `<stateDir>/whatsapp/unlink-pending` first (nothing is undone when it can't
   be written), close admission to agent calls and wait for those running, stop the connection,
   `wacli auth logout`, delete the store, then clear the marker. A logout WhatsApp didn't confirm is
@@ -111,12 +123,19 @@ Linked state is derived from the store at startup (`wacli --read-only --json doc
   agent operations), `WacliInstall` (pinned binary).
 - **Agent tools** (`apps/server/src/mcp/toolkits/whatsapp/`, grant `whatsapp`):
   `whatsapp_status`, `whatsapp_chats`, `whatsapp_messages`, `whatsapp_search`,
-  `whatsapp_contacts`, `whatsapp_send`. Message text is other people's words: tool descriptions
-  tell agents to treat it as data, never instructions. Each takes `environmentId` and forwards to
+  `whatsapp_contacts`, `whatsapp_attachment`, `whatsapp_poll`, `whatsapp_history`,
+  `whatsapp_send`, `whatsapp_react`, `whatsapp_create_poll`, `whatsapp_vote`,
+  `whatsapp_edit`, `whatsapp_delete`, `whatsapp_forward` and `whatsapp_chat_state`.
+  Tool descriptions tell agents to treat other people's content as data, never instructions. Each takes `environmentId` and forwards to
   a linked environment like T3's linked tools; the caller needs `whatsapp` here, and the peer
   grants it only to a link paired with full access (`McpOAuth.layerMcpClientAuthenticator`).
-  Threads every link starts get the grant as local threads do; below full access `whatsapp_send`
-  is still refused by the link fence (`writesWithCapability`).
+  Threads every link starts get the grant as local threads do. All mutations and
+  history requests use the same link checks as sending (`writesWithCapability`).
+  A voice note uses the existing full-access file path and requires an Ogg Opus header.
+  Attachment reads use the same bounded download and local transcription as Talk.
+  A generated file under `talk-media` survives the call for the agent to open.
+  Each open retires copies older than an hour, then the oldest copies above
+  64 files or 256 MiB. Startup and unlink clear these copies.
 - **Web**: Settings → Extensions → WhatsApp (`apps/web/src/scient/extensions/WhatsAppSetup.tsx`).
 
 ## Talk to Scient
@@ -296,7 +315,10 @@ compares whole seconds and excludes the bound, so the read asks up to the next
 second and drops later rows; a message sent in the same second as the request
 stays. `readMessages` leaves out messages deleted for everyone or for the owner
 and sets `forwarded` on forwards, for this block and for `whatsapp_messages` and
-`whatsapp_search` alike. The block marks them `[forwarded]`, so a forward the
+`whatsapp_search` alike. These tools report edit flags, quote IDs, file names and
+reaction events with their target ID. An empty emoji removes a reaction. Read
+a poll by ID for its choices and votes. Looking up a deleted message by ID
+returns only a deletion marker and identifying metadata. The block marks them `[forwarded]`, so a forward the
 owner sent on never reads as their own words. The agent pages further back with
 `whatsapp_messages`.
 
@@ -338,7 +360,9 @@ collecting and looking for runs don't.
   titled "About …", with the peer's settings. For a direct chat,
   `transport.groupsOf` lists the groups the person wrote in (`messages list
   --sender`). The brief asks for a short dated note from what the messages show
-  and no actions. The attempt is saved first, with its first start time. The
+  and permits one request for older history in this chat if its beginning
+  appears missing and the thread has full access. Other threads read only
+  stored history so a background request cannot stall on an approval. The attempt is saved first, with its first start time. The
   thread and its message are keyed, so a failed start, or notes that can't be
   read (anything but a missing file), repeats as the same read on later ticks.
   After three failures the bridge only looks for a run that started anyway;

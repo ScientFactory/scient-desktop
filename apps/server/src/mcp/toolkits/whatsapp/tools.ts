@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import { ChatAction, Poll } from "../../../scient/whatsapp/agentActions.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -101,10 +102,14 @@ const ChatsTool = Tool.make("whatsapp_chats", {
   .annotate(Tool.OpenWorld, true);
 
 const MessagesTool = Tool.make("whatsapp_messages", {
-  description: `Read messages in one WhatsApp chat, newest first. ${OTHER_PEOPLES_CONTENT}`,
+  description: `Read stored WhatsApp messages, newest first. Use id for a reply or reaction target, or to check deletion. For “Poll: …” use whatsapp_poll. Use whatsapp_attachment for media. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     chat: Chat,
+    id: Schema.optional(
+      Text.annotate({ description: "Exact message ID. Use chat JID. Ignores paging." }),
+    ),
+    oldestFirst: Schema.optional(Schema.Boolean),
     limit: Limit(LIMITS.messages.fallback, LIMITS.messages.maximum),
     before: Schema.optional(
       Time.annotate({ description: "Only messages before this ISO 8601 time or YYYY-MM-DD." }),
@@ -123,8 +128,47 @@ const MessagesTool = Tool.make("whatsapp_messages", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
+const Target = {
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  chat: Text.annotate({ description: "Chat JID from the message." }),
+  id: Text.annotate({ description: "Message ID in that chat." }),
+};
+
+const HistoryTool = Tool.make("whatsapp_history", {
+  description:
+    "Ask the phone for one earlier batch of WhatsApp messages. Sync briefly pauses. Check whatsapp_messages with oldestFirst afterwards. received=false means requested but no response yet. Never assume the chat begins there.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget, chat: Target.chat }),
+  success: Schema.Struct({ chat: Schema.String, received: Schema.Boolean }),
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Request older WhatsApp messages")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const AttachmentTool = Tool.make("whatsapp_attachment", {
+  description: `Open one WhatsApp attachment (up to 50 MB). Temporary path on the WhatsApp computer only. Transcribes up to ten minutes of audio or video locally. ${OTHER_PEOPLES_CONTENT}`,
+  parameters: Schema.Struct(Target),
+  success: Schema.Struct({
+    path: Schema.String,
+    name: Schema.String,
+    mimeType: Schema.String,
+    sizeBytes: Schema.Int,
+    transcript: Schema.optional(Schema.String),
+  }),
+  failure: WhatsAppToolFailure,
+  dependencies: readDependencies,
+})
+  .annotate(Tool.Title, "Open WhatsApp attachment")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
 const SearchTool = Tool.make("whatsapp_search", {
-  description: `Search the user's WhatsApp messages by text, best matches first. ${OTHER_PEOPLES_CONTENT}`,
+  description: `Search WhatsApp messages by text. For “Poll: …” use whatsapp_poll. Use whatsapp_attachment for media. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     query: Text,
@@ -158,6 +202,145 @@ const ContactsTool = Tool.make("whatsapp_contacts", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
+const PollTool = Tool.make("whatsapp_poll", {
+  description: `Read a stored WhatsApp poll, options, selection limit (0 means unlimited), counts and voters. ${OTHER_PEOPLES_CONTENT}`,
+  parameters: Schema.Struct(Target),
+  success: Poll,
+  failure: WhatsAppToolFailure,
+  dependencies: readDependencies,
+})
+  .annotate(Tool.Title, "Read WhatsApp poll")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
+const ACTION_GUIDANCE =
+  "Act only as the user requested. On send-uncertain check WhatsApp before retrying.";
+
+const ReactTool = Tool.make("whatsapp_react", {
+  description:
+    "Add or replace your reaction with one emoji. Use an empty string to remove it. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({ ...Target, emoji: Schema.String.check(Schema.isMaxLength(64)) }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "React to a WhatsApp message")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const CreatePollTool = Tool.make("whatsapp_create_poll", {
+  description:
+    "Create a poll with 2–12 distinct options. maxChoices defaults to 1. " + ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    chat: Target.chat,
+    question: Text,
+    options: Schema.Array(Text).check(Schema.isMinLength(2), Schema.isMaxLength(12)),
+    maxChoices: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 }))),
+  }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Create a WhatsApp poll")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const VoteTool = Tool.make("whatsapp_vote", {
+  description:
+    "Read whatsapp_poll first. Give the exact option texts for the whole new vote. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    ...Target,
+    options: Schema.Array(Text).check(Schema.isMinLength(1)),
+  }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Vote in a WhatsApp poll")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const EditTool = Tool.make("whatsapp_edit", {
+  description:
+    "Replace a recent text sent by this account. Verify the original first. " + ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    ...Target,
+    text: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(4096)),
+  }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Edit a WhatsApp message")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const ChatStateTool = Tool.make("whatsapp_chat_state", {
+  description:
+    "Mark read or unread, archive, pin or mute one chat, or undo it. Marking read does not send receipts. Omit muteHours to mute indefinitely. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    chat: Target.chat,
+    action: ChatAction,
+    muteHours: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  }),
+  success: Schema.Struct({ chat: Schema.String, action: Schema.String }),
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Change WhatsApp chat settings")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const ForwardTool = Tool.make("whatsapp_forward", {
+  description:
+    "Forward the specified message or file to one other chat. Verify the original and destination first. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({
+    ...Target,
+    to: Text.annotate({ description: "One destination chat JID or phone number." }),
+  }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Forward a WhatsApp message")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
+const DeleteTool = Tool.make("whatsapp_delete", {
+  description:
+    "Irreversible. Delete only a specific message sent by this account when the user explicitly asks to delete it for everyone. Verify the message first. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({ ...Target }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Delete a WhatsApp message for everyone")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
 const SendTool = Tool.make("whatsapp_send", {
   description:
     "Send one WhatsApp text, or one file with an optional caption, from the user's account to one chat. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
@@ -178,6 +361,11 @@ const SendTool = Tool.make("whatsapp_send", {
     file: Schema.optional(
       Schema.String.check(Schema.isNonEmpty()).annotate({
         description: "Absolute path of one file to send, any type, up to 100 MB.",
+      }),
+    ),
+    voiceNote: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Send an Ogg Opus file as a playable voice note. No caption or asDocument.",
       }),
     ),
     asDocument: Schema.optional(
@@ -203,7 +391,17 @@ export const WhatsAppToolkit = Toolkit.make(
   StatusTool,
   ChatsTool,
   MessagesTool,
+  AttachmentTool,
+  HistoryTool,
   SearchTool,
   ContactsTool,
+  PollTool,
+  ReactTool,
+  CreatePollTool,
+  VoteTool,
+  EditTool,
+  ChatStateTool,
+  ForwardTool,
+  DeleteTool,
   SendTool,
 );

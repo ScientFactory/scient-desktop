@@ -258,6 +258,7 @@ it("names each speaker and keeps the newest lines within the budget", () => {
 
 it("asks for a dated note from what the messages show, with the shared groups", () => {
   const brief = aboutBrief({
+    requestHistory: true,
     chat: DM,
     name: "Dana",
     groups: [{ jid: "1-2@g.us", name: "Lab" }],
@@ -266,5 +267,9 @@ it("asks for a dated note from what the messages show, with the shared groups", 
   expect(brief).toContain('[["Lab","1-2@g.us"]]');
   expect(brief).toContain("Never guess");
   expect(brief).toContain("Send nothing");
-  expect(aboutBrief({ chat: "1-2@g.us", name: "Lab", groups: [] })).toContain("who takes part");
+  expect(brief).toContain("whatsapp_history once for this chat");
+  const local = aboutBrief({ chat: "1-2@g.us", name: "Lab", groups: [], requestHistory: false });
+  expect(local).toContain("who takes part");
+  expect(local).toContain("Use only local history");
+  expect(local).not.toContain("whatsapp_history");
 });

@@ -48,7 +48,9 @@ function whatsappCandidates(
 }
 
 /** Linked WhatsApp as a code source: recent one-to-one chats only, only candidates kept. */
-export const whatsappCodeReader = (whatsapp: WhatsAppService["Service"]): ConnectedCodeReader => ({
+export const whatsappCodeReader = (
+  whatsapp: Pick<WhatsAppService["Service"], "status" | "listChats" | "listMessages">,
+): ConnectedCodeReader => ({
   sources: whatsapp.status.pipe(
     Effect.map((status) =>
       status.platformSupported

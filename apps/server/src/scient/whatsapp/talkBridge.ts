@@ -1458,7 +1458,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       const runId = yield* threads.send(
         thread,
         readKeys(read).run,
-        aboutBrief({ chat, name, groups }),
+        aboutBrief({ chat, name, groups, requestHistory: thread.permissions === "full-access" }),
         undefined,
         () => !paused,
       );
