@@ -1979,6 +1979,24 @@
     "openWorld": false,
     "destructive": false
   },
+  "whatsapp_attachment": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_chat_state": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
   "whatsapp_chats": {
     "effect": "read",
     "approval": "none",
@@ -1997,9 +2015,72 @@
     "openWorld": true,
     "destructive": false
   },
+  "whatsapp_create_poll": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_delete": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "whatsapp_edit": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "whatsapp_forward": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_history": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
   "whatsapp_messages": {
     "effect": "read",
     "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_poll": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_react": {
+    "effect": "external-write",
+    "approval": "ask",
     "load": "deferred",
     "blocksOnPerson": false,
     "blocksOnThread": false,
@@ -2031,6 +2112,15 @@
     "blocksOnPerson": false,
     "blocksOnThread": false,
     "openWorld": false,
+    "destructive": false
+  },
+  "whatsapp_vote": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
     "destructive": false
   },
   "write_pull_request_guides": {

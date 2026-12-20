@@ -123,8 +123,9 @@ share with the person. It then adds a short, dated **About this chat** section
 to that chat's notes, with only what the messages show. Edit or delete anything
 there. If the notes already have an **About this chat** heading, yours or
 Scient's, Scient leaves it as it is. Scient never rereads a chat it already
-knows. It can only read the
-history WhatsApp synced to your computer when you linked it.
+knows. If the start of the chat seems missing, the assistant can ask your
+phone once for earlier messages. Your phone may reply later or have no more
+messages to share. The note says how far back the assistant could read.
 
 When you tag Scient in another chat, it also gets the messages just before your
 tag, with each sender's name, so it knows what the conversation is about. It
@@ -274,10 +275,29 @@ attachments in Scient. Cancel running or scheduled work separately.
 
 ## What agents can do
 
-Agents can check whether WhatsApp is connected, list chats, read a chat, search
-messages, find contacts, and send one text message or one file to one chat. Only a
-conversation with full access can send a file from this computer, and never to your own
-number. Send the first message to someone new from your phone.
+Agents can check the connection, find contacts, list chats and search messages.
+You can also ask them to do the following.
+
+- Follow a reply to the original message, check edits and see who reacted
+  with which emoji. Agents can check whether a known message was deleted.
+  They cannot recover the deleted text.
+- Ask your phone for earlier messages. An unanswered request leaves the
+  available history incomplete.
+- Open a stored attachment up to 50 MB. Scient keeps a temporary copy on
+  the computer running WhatsApp until restart or unlink. It tries to transcribe
+  the first ten minutes of audio or video locally.
+- Send one text or file to one chat, forward a message, or send Ogg Opus
+  audio as a voice note. Sending a local file requires full access.
+- Add, replace or remove your emoji reaction. Read a poll and its votes,
+  vote for one or more options where allowed, or create a poll.
+- Edit a recent text you sent. Ask explicitly to **delete for everyone**
+  if you want to remove a message sent from your account. This is irreversible.
+- Mark a chat read or unread, mute it for a number of hours or indefinitely,
+  archive it or pin it. Agents can undo these settings.
+
+Send the first message to someone new from your phone. Sending to your own
+number is reserved for Talk to Scient. If a change is unconfirmed, check
+WhatsApp before asking again.
 
 Agents on another machine [linked](./remote-access.md#link-another-environment)
 to this one with full access can do the same with this WhatsApp, and so can the
