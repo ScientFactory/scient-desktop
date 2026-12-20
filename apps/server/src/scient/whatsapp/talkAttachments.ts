@@ -43,8 +43,8 @@ import { sampleRate } from "../../transcription/windows.ts";
 const TALK_VOICE_MAX_SECONDS = 10 * 60;
 const VOICE_DECODE_TIMEOUT = Duration.seconds(60);
 const VOICE_TRANSCRIBE_TIMEOUT = Duration.minutes(5);
-/** Each decode holds up to ~38 MiB of PCM; two at once bound that memory. */
-const VOICE_DECODE_CONCURRENCY = 2;
+/** Each decode holds up to ~38 MiB of PCM. Talk and agent opens share this process limit. */
+const decodeLock = Semaphore.makeUnsafe(2);
 const OCTET_STREAM = "application/octet-stream";
 const HEADER_BYTES = 12;
 
@@ -232,14 +232,11 @@ export function classifyTalkMedia(input: {
 export const makeWhatsAppTranscriber = Effect.gen(function* () {
   const speech = yield* SpeechService.SpeechService;
   const mediaTools = yield* MediaTools;
-  const decodeLock = yield* Semaphore.make(VOICE_DECODE_CONCURRENCY);
 
   const decodeVoice = (source: string) =>
     decodeLock.withPermits(1)(
       Effect.gen(function* () {
-        const { ffmpeg } = yield* mediaTools.ensure.pipe(
-          Effect.mapError(() => new VoiceDecodeError()),
-        );
+        const { ffmpeg } = yield* mediaTools.ensure;
         return yield* decodePcmSamples(ffmpeg, source);
       }),
     );

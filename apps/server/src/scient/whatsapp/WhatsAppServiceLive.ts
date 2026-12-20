@@ -1420,15 +1420,21 @@ const make = Effect.gen(function* () {
 
   // A few wacli commands cannot use the delegate. Drain calls under the link
   // lifecycle lock. Validate while sync is still up, then lend out the store.
-  const exclusive = <A>(effect: Effect.Effect<A, WhatsAppToolError, Services>) =>
+  const exclusive = <A>(
+    effect: Effect.Effect<A, WhatsAppToolError, Services>,
+    beforeDrain: Effect.Effect<void> = Effect.void,
+  ) =>
     control
       .withPermits(1)(
-        agentCalls.withPermits(AGENT_CALLS)(
-          Effect.gen(function* () {
-            const link = yield* requireLink;
-            if (link.connection !== "connected") return yield* notConnected;
-            return yield* effect;
-          }),
+        Effect.andThen(
+          beforeDrain,
+          agentCalls.withPermits(AGENT_CALLS)(
+            Effect.gen(function* () {
+              const link = yield* requireLink;
+              if (link.connection !== "connected") return yield* notConnected;
+              return yield* effect;
+            }),
+          ),
         ),
       )
       .pipe(Effect.provideContext(context));
@@ -1448,15 +1454,14 @@ const make = Effect.gen(function* () {
         const historyWait = historyChat ? historyUntil.get(historyChat) : undefined;
         if (historyWait || resumeUntil > now) {
           const seconds = Math.ceil(((historyWait ?? resumeUntil) - now) / 1000);
+          const delay = seconds === 1 ? "1 second" : seconds + " seconds";
           return yield* new WhatsAppToolError({
             code: "failed",
             message: historyWait
               ? "A history lookup ran recently in this chat. Check the oldest messages. Wait " +
-                seconds +
-                " seconds before another request."
-              : "WhatsApp sync just resumed. No action taken. Try again in " +
-                seconds +
-                " seconds.",
+                delay +
+                " before another request."
+              : "WhatsApp sync just resumed. No action taken. Try again in " + delay + ".",
           });
         }
         if (historyChat) historyUntil.set(historyChat, now + 600_000);
@@ -1508,6 +1513,12 @@ const make = Effect.gen(function* () {
       });
       return yield* pauseSync(create.pipe(Effect.mapError(() => uncertain)));
     }),
+    // Setup has already consumed the verification code. Wait for the cooldown
+    // while sync still serves reads and sends, before taking their permits.
+    Effect.gen(function* () {
+      const remaining = resumeUntil - (yield* Clock.currentTimeMillis);
+      if (remaining > 0) yield* Effect.sleep(Duration.millis(remaining));
+    }),
   );
 
   const historyReply = Schema.decodeUnknownOption(
@@ -1550,6 +1561,7 @@ const make = Effect.gen(function* () {
         const result = envelopeOf(output);
         if (result?.success && output.exitCode === 0) {
           const data = Option.getOrUndefined(historyReply(result.data));
+          if (data?.requests_sent === 0) historyUntil.delete(chat);
           // messages_added is store-wide. Only a fresh read can show how far this chat goes.
           if (!data || data.requests_sent < 1 || recipientFor(data.chat) !== data.chat)
             return yield* failed;
@@ -1557,10 +1569,12 @@ const make = Effect.gen(function* () {
         }
         if (/timed out waiting for on-demand history sync response/iu.test(result?.error ?? ""))
           return { chat, received: false };
-        if (/no messages for/iu.test(result?.error ?? ""))
+        if (/no messages for/iu.test(result?.error ?? "")) {
+          historyUntil.delete(chat);
           return yield* invalidAction(
             "WhatsApp needs at least one stored message to request older history.",
           );
+        }
         return yield* failed;
       }),
     );
@@ -1661,7 +1675,11 @@ const make = Effect.gen(function* () {
               if (
                 /cannot be forwarded|only text messages|already deleted|not sent by me/iu.test(
                   error,
-                )
+                ) ||
+                (kind === "forward" &&
+                  /message has (?:incomplete|no) media (?:MIME )?metadata|is deleted|was deleted for me|media forwarding to channels/iu.test(
+                    error,
+                  ))
               )
                 return yield* invalidAction("WhatsApp can't " + kind + " this message.");
               if (/\b463\b/u.test(error)) return yield* sendFailure(error, to);

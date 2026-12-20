@@ -898,6 +898,110 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
     ),
   );
 
+  const restarting = {
+    "doctor.stdout": LINKED_DOCTOR,
+    "sync.stderr": event("connected"),
+    "sync.hold": "",
+    "sync2.stderr": event("connected"),
+    "sync2.hold": "",
+  };
+  const connected = () => statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+
+  it.effect("waits for sync cooldown during verified group setup without blocking reads", () =>
+    withService(
+      {
+        ...restarting,
+        "history.stdout": JSON.stringify({
+          success: true,
+          data: { chat: PRIVATE_GROUP, requests_sent: 1, responses_seen: 1 },
+        }),
+        "groups.stdout": JSON.stringify({ success: true, data: [] }),
+        "create.stdout": JSON.stringify({ success: true, data: { JID: PRIVATE_GROUP } }),
+      },
+      { linkedStore: true },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          if (!wa.talk) return expect.fail("expected Talk");
+          yield* connected();
+          yield* wa.history(PRIVATE_GROUP);
+          yield* connected();
+          const group = yield* Effect.forkChild(wa.talk.createGroup, { startImmediately: true });
+          yield* TestClock.adjust("14 seconds");
+          expect(yield* wa.talk.selfChat()).toBe(OWN_CHAT);
+          expect(fake.calls().some((c) => c.includes("groups create"))).toBe(false);
+          yield* TestClock.adjust("1 second");
+          expect(yield* Fiber.join(group)).toEqual({ chat: PRIVATE_GROUP, name: "Scient" });
+          yield* connected();
+        }),
+    ),
+  );
+
+  it.effect.each([
+    { success: false, error: "no messages for this chat in local DB", data: null },
+    {
+      success: true,
+      error: null,
+      data: { chat: PRIVATE_GROUP, requests_sent: 0, responses_seen: 0 },
+    },
+  ])("does not charge history cooldown when no request was sent ($success)", (response) =>
+    withService(
+      {
+        ...restarting,
+        "history.stdout": JSON.stringify(response),
+      },
+      { linkedStore: true },
+      ({ fake }) =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* connected();
+          const first = yield* Effect.flip(wa.history(PRIVATE_GROUP));
+          yield* connected();
+          yield* TestClock.adjust("15 seconds");
+          const next = yield* Effect.flip(wa.history(PRIVATE_GROUP));
+          expect(next.message).toBe(first.message);
+          expect(fake.calls().filter((c) => c.includes("history backfill"))).toHaveLength(2);
+        }),
+    ),
+  );
+
+  it.effect.each([
+    { error: "message has incomplete media metadata (run sync first)", code: "invalid-input" },
+    { error: "message has incomplete media MIME metadata", code: "invalid-input" },
+    { error: "message A was deleted for me", code: "invalid-input" },
+    { error: "connection reset by peer", code: "send-uncertain" },
+  ] as const)("classifies forward failure $error as $code", ({ error, code }) =>
+    withService(
+      {
+        ...restarting,
+        "show.stdout": JSON.stringify({
+          success: true,
+          data: {
+            ChatJID: PRIVATE_GROUP,
+            MsgID: "A",
+            Text: "test",
+            MediaType: "image",
+            FromMe: false,
+          },
+        }),
+        "mutation.stdout": JSON.stringify({ success: false, error }),
+        "mutation.exit": "1",
+      },
+      { linkedStore: true },
+      () =>
+        Effect.gen(function* () {
+          const wa = yield* WhatsAppService;
+          yield* connected();
+          expect(
+            yield* toolError(
+              wa.forward({ chat: PRIVATE_GROUP, id: "A", to: "123456789@s.whatsapp.net" }),
+            ),
+          ).toBe(code);
+          yield* connected();
+        }),
+    ),
+  );
+
   it.effect("uses the stored group sender, verifies the poll and records accepted actions", () =>
     withService(
       {
