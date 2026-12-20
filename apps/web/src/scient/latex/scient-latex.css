@@ -4002,9 +4002,9 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   text-align: center;
 }
 
-/* Problems that block the build or ask for an action, said once under the header row (the
-   toolchain card below is the same kind of notice). One line each; a long one wraps beside
-   its icon, which stays on the first line. */
+/* Problems that block the build or ask for an action, and a first build's long wait, said once
+   under the header row (the toolchain card below is the same kind of notice). One line each;
+   a long one wraps beside its icon, which stays on the first line. */
 .scient-latex-problems {
   display: flex;
   flex: 0 0 auto;
@@ -4037,6 +4037,9 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   width: 14px;
   height: 14px;
   color: var(--warning);
+}
+.scient-latex-problem-icon[data-wait] {
+  color: var(--muted-foreground);
 }
 .scient-latex-problem-body {
   display: flex;

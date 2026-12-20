@@ -17062,7 +17062,6 @@
   "22cf74b9bb13079a": ["Split preview: ", ["mode"]],
   "4c43e45cea232c94": "Document view",
   "ad353a1db8bf4916": "Finding document",
-  "e6de9458fa36e7be": "Choose the document to compile",
   "cf9db2cc9c882b31": "No compiling document found",
   "756cc50489dc986e": [["status"], " · Previous PDF"],
   "0784b8513fecb30b": [["count", "plural", { "=1": "This file has 1 Overleaf conflict to settle", "other": ["This file has ", ["count"], " Overleaf conflicts to settle"] }]],
@@ -17074,7 +17073,6 @@
   "bbd98f174e249e18": ["This file is part of ", ["root"], ", which is what Scient compiles."],
   "e1abf5fb9ded95b1": [["count", "plural", { "one": [["count"], " error"], "other": [["count"], " errors"] }]],
   "5e7ec250242695cc": [["count", "plural", { "one": [["count"], " warning"], "other": [["count"], " warnings"] }]],
-  "e0eae022391a3cdb": [["label"], ": ", ["message"]],
   "3d7bbc303ccd2dd1": "More actions",
   "5fc756f8de16e0cc": [["provider"], " is off for this environment. Turn it on there to install it or sign in."],
   "61441afa6ae2c9e4": "Turn on",
@@ -17089,10 +17087,7 @@
   "ecbace0988d04291": "Choose Rebuild PDF to create the typeset document with your local TeX installation.",
   "70ecbe028585bdad": "Build messages",
   "880fcf69f33d19c8": "Check references",
-  "bedb5b6e645c757a": "Build status unavailable",
   "39c0255aa5f67a91": "Build failed · View details",
-  "9c7810b746c9388f": "Rebuild required",
-  "484b0b712c89b447": "Checking PDF source",
   "77fd4606dcd75091": ["Compiled from ", { "i": 1, "v": "v" }],
   "be4453b240f760dd": "Save failed",
   "ff018970417afef3": "The local recovery copy could not be stored. Keep this document open until its workspace save succeeds.",
@@ -22188,5 +22183,7 @@
   "98754d6f9cce5300": "Add to Scient",
   "5d5c49d86e29928e": [["name"], " was added to Scient"],
   "6f120635678d3445": "The agent already has this plugin server",
-  "bbeaa5da6aa2d83e": "Scient copy"
+  "bbeaa5da6aa2d83e": "Scient copy",
+  "6b0b236741971672": "Checking PDF source",
+  "3cf9a2b956fdfed2": "Choose the document to compile"
 }

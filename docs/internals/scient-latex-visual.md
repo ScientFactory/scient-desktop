@@ -518,8 +518,10 @@ Cancel's cross, with its word while labels show, on hover and focus. Because
 these messages give way before anything else, a save changes only them, never
 the other controls. `latexHeaderMessages` decides each message's kind: problems
 that block the build or ask for an action (no or several documents to compile,
-build status unavailable, Overleaf conflicts, a failed save or navigation) are
-said once in a band under the row, beside the toolchain card, which the row no
+build status unavailable, Overleaf conflicts, a failed save or navigation),
+and a first build's package fetch, which may take minutes (`firstBuildInstall`;
+a later build's fetch takes seconds and stays progress), are said once in a
+band under the row, beside the toolchain card, which the row no
 longer repeats; they are rare, so the document moves only when one appears or
 is settled. Labels compress to their
 icons next; then zoom

@@ -162,6 +162,8 @@ export interface LatexStatusStripModel {
   readonly state: ScientLatexBuildState;
   readonly busy: boolean;
   readonly label: string;
+  /** A first build fetching packages, which may take minutes: the sentence that says so. */
+  readonly firstBuildInstall: string | null;
   readonly errorCount: number;
   readonly warningCount: number;
   readonly stale: boolean;
@@ -422,19 +424,22 @@ export function latexStatusStripModel(
     snapshot?.diagnostics.find((diagnostic) => diagnostic.severity === "error") ??
     snapshot?.diagnostics[0] ??
     null;
+  // No descriptor means this document has never produced a PDF here, so this fetch is the one
+  // standing between the reader and their first one — and the only one worth setting
+  // expectations for: it may take minutes.
+  const firstBuildInstall =
+    !installing && installingPackages.length > 0 && descriptor === null
+      ? latexFirstBuildInstallingLabel(installingPackages, resolve)
+      : null;
 
   return {
     state,
     busy,
+    // A first build's fetch is said by `firstBuildInstall`; the label keeps the build's state.
     label: installing
       ? resolve(LATEX_INSTALLING_LABEL)
-      : installingPackages.length > 0
-        ? // No descriptor means this document has never produced a PDF here, so
-          // this fetch is the one standing between the reader and their first
-          // one — and the only one worth setting expectations for.
-          descriptor === null
-          ? latexFirstBuildInstallingLabel(installingPackages, resolve)
-          : latexInstallingPackagesLabel(installingPackages, resolve)
+      : installingPackages.length > 0 && firstBuildInstall === null
+        ? latexInstallingPackagesLabel(installingPackages, resolve)
         : toolchainMissing
           ? resolve(LATEX_TOOLCHAIN_MISSING_TITLE)
           : busy
@@ -444,6 +449,7 @@ export function latexStatusStripModel(
               : generated?.bindingStatus === "stale" && state === "idle"
                 ? resolve(msg("Rebuild required"))
                 : buildLabel(state, resolve),
+    firstBuildInstall,
     errorCount: counts.errors,
     warningCount: counts.warnings,
     stale: generated?.bindingStatus === "stale",
@@ -462,7 +468,8 @@ export function latexStatusStripModel(
 /**
  * The header's messages beyond the result counts, each said once. The build cycle's state comes
  * with every save: beside Rebuild, giving way first. A problem that blocks the build or asks for
- * an action is rare and needs a sentence: in the band under the row, beside the toolchain card.
+ * an action, or a first build's wait of minutes, is rare and needs a sentence: in the band under
+ * the row, beside the toolchain card.
  */
 export interface LatexHeaderMessages {
   readonly progress: LatexHeaderProgress | null;
@@ -481,7 +488,8 @@ export type LatexHeaderProblem =
   | { readonly kind: "status-unavailable" }
   | { readonly kind: "overleaf-conflicts"; readonly count: number }
   | { readonly kind: "save-failed"; readonly message: string }
-  | { readonly kind: "navigation"; readonly label: string; readonly message: string };
+  | { readonly kind: "navigation"; readonly label: string; readonly message: string }
+  | { readonly kind: "first-build-install"; readonly message: string };
 
 export function latexHeaderMessages(input: {
   readonly status: LatexStatusStripModel;
@@ -510,6 +518,9 @@ export function latexHeaderMessages(input: {
   if (input.saveError !== null) problems.push({ kind: "save-failed", message: input.saveError });
   if (input.navigationNotice !== null)
     problems.push({ kind: "navigation", ...input.navigationNotice });
+  if (status.firstBuildInstall !== null) {
+    problems.push({ kind: "first-build-install", message: status.firstBuildInstall });
+  }
 
   const progress: LatexHeaderProgress | null =
     input.document === "finding"

@@ -135,6 +135,9 @@ the other controls. A problem that stops the build or asks for something (no
 document or several to compile, build status unavailable, Overleaf conflicts, a
 failed save, a missing LaTeX toolchain or its installation) is said once, in a
 band under the header row, which moves the document down until it is settled.
+The first build of a document that needs LaTeX packages says there which
+packages it installs, since that can take a few minutes; later installs take
+seconds and show as the build's progress.
 
 The sidebar's **Outline** navigates document headings. Visual's page controls use
 its current browser layout; PDF's controls use the compiled PDF. Clicking a
