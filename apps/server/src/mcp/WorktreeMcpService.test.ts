@@ -50,6 +50,18 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
+// SCIENT-FORK:START mcp-worktree-branch-ownership
+import * as Context from "effect/Context";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import {
+  approveLayoutCommands,
+  layerTaskFoldersWithGit,
+  type TaskFoldersTestState,
+} from "../workspace/TaskFolders.testkit.ts";
+// SCIENT-FORK:END mcp-worktree-branch-ownership
 
 const environmentId = EnvironmentId.make("environment-worktree-test");
 const threadId = ThreadId.make("thread-worktree-test");
@@ -95,6 +107,9 @@ interface HarnessOptions {
   readonly dispatchGate?: Effect.Effect<void>;
   readonly existingBranchWorktreePath?: string | null;
   readonly worktreeBaseMissing?: boolean;
+  // SCIENT-FORK:START mcp-worktree-branch-ownership
+  readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
+  // SCIENT-FORK:END mcp-worktree-branch-ownership
 }
 
 const makeHarness = (options: HarnessOptions = {}) => {
@@ -353,6 +368,9 @@ const makeHarness = (options: HarnessOptions = {}) => {
   );
 
   const layer = WorktreeMcpService.layer.pipe(
+    // SCIENT-FORK:START mcp-worktree-branch-ownership
+    Layer.provide(options.taskFolders ?? Layer.empty),
+    // SCIENT-FORK:END mcp-worktree-branch-ownership
     Layer.provide(layerSeed),
     Layer.provide(layerWrappedThreads),
     Layer.provide(layerWrappedGit),
@@ -610,3 +628,109 @@ describe("t3_worktree_status", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 });
+
+// SCIENT-FORK:START mcp-worktree-branch-ownership
+// The real task folders over real Git, for a project whose own layout command checks its
+// repositories out.
+const layerLayoutTaskFolders = (state: TaskFoldersTestState) =>
+  layerTaskFoldersWithGit(state).pipe(
+    Layer.provideMerge(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+    Layer.provideMerge(
+      GitVcsDriver.layer.pipe(
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-worktree-mcp-layout-" }),
+        ),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  );
+
+describe("t3_worktree_handoff into a project's own layout", () => {
+  it.live("rolls back only the branches it made when the thread binding fails", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-worktree-mcp-layout-" }),
+      );
+      const shop = path.join(tmp, "shop");
+      const state: TaskFoldersTestState = { workspaceRoot: shop, trackedFolders: [], thread: null };
+      const context = yield* Layer.build(layerLayoutTaskFolders(state));
+      const git = Context.get(context, GitVcsDriver.GitVcsDriver);
+      const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "worktree-mcp-test", cwd, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const repository = Effect.fnUntraced(function* (name: string) {
+        const folder = path.join(shop, name);
+        yield* fileSystem.makeDirectory(folder, { recursive: true });
+        yield* run(folder, "init", "-q", "-b", "main");
+        yield* run(folder, "config", "user.email", "worktree-mcp@example.test");
+        yield* run(folder, "config", "user.name", "Worktree MCP");
+        yield* fileSystem.writeFileString(path.join(folder, "README.md"), `${name}\n`);
+        yield* run(folder, "add", ".");
+        yield* run(folder, "commit", "-q", "-m", "initial");
+        return folder;
+      });
+      const api = yield* repository("api");
+      const web = yield* repository("web");
+      // Each checkout takes the thread's branch where a repository has it, or makes it.
+      yield* fileSystem.writeFileString(
+        path.join(shop, "layout.cjs"),
+        `const { execFileSync } = require("node:child_process");
+const path = require("node:path");
+const { T3_PROJECT_ROOT: root, T3_WORKTREE_PROJECT_PATH: folder, T3_WORKTREE_BRANCH: branch } =
+  process.env;
+for (const name of ["api", "web"]) {
+  const repository = path.join(root, name);
+  let had = true;
+  try {
+    execFileSync("git", ["-C", repository, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch]);
+  } catch {
+    had = false;
+  }
+  const checkout = path.join(folder, name);
+  execFileSync("git", ["-C", repository, "worktree", "add", "-q", ...(had ? [checkout, branch] : ["-b", branch, checkout])]);
+}`,
+      );
+      yield* fileSystem.writeFileString(
+        path.join(shop, "t3.json"),
+        JSON.stringify({ worktreeLayout: { create: "node layout.cjs" } }),
+      );
+      state.trackedFolders = [
+        { path: api, name: "api" },
+        { path: web, name: "web" },
+      ];
+      yield* approveLayoutCommands.pipe(Effect.provide(context));
+      // The user makes the branch in `web` after the task folder found the name free, while
+      // the layout command waits for its turn: the command then checks that branch out.
+      let userBranched = false;
+      state.onApprovalRead = Effect.suspend(() => {
+        if (userBranched) return Effect.void;
+        userBranched = true;
+        return run(web, "branch", "feature/reused").pipe(Effect.asVoid);
+      }).pipe(Effect.orDie);
+
+      const harness = makeHarness({
+        dispatchDies: true,
+        taskFolders: Layer.succeedContext(context),
+      });
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/reused" }));
+
+      expectTypedFailure(exit, {
+        code: "operation_failed",
+        message: expect.stringContaining("Unable to re-point the thread at the worktree"),
+      });
+      expect(userBranched).toBe(true);
+      // Both checkouts are gone; only the branch the layout made goes with its checkout.
+      for (const folder of [api, web]) {
+        expect(yield* run(folder, "worktree", "list", "--porcelain")).toBe(
+          `worktree ${folder}\nHEAD ${yield* run(folder, "rev-parse", "HEAD")}\nbranch refs/heads/main`,
+        );
+      }
+      expect(yield* run(web, "branch", "--list", "feature/reused")).toBe("feature/reused");
+      expect(yield* run(api, "branch", "--list", "feature/reused")).toBe("");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+// SCIENT-FORK:END mcp-worktree-branch-ownership
