@@ -175,9 +175,7 @@ export const admitConversationFork = Effect.fn("ConversationForkDispatch.admit")
       projection: OrchestrationV2ThreadProjection,
       run: OrchestrationV2Run,
     ) => Effect.Effect<string, OrchestratorDispatchError>;
-    readonly runForSourcePoint: (
-      projection: OrchestrationV2ThreadProjection,
-    ) => OrchestrationV2Run | null;
+    readonly namedSourceRun: OrchestrationV2Run | null;
   },
   command: ThreadForkV2Command,
   effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
@@ -188,7 +186,7 @@ export const admitConversationFork = Effect.fn("ConversationForkDispatch.admit")
   if (command.scient !== undefined) boundary = command.scient.boundary;
   else {
     // Mobile and MCP name T3's source point: the fork stops after that settled run.
-    const run = deps.runForSourcePoint(projection);
+    const run = deps.namedSourceRun;
     if (run === null)
       return yield* deps.fail(
         `No stable source run was found for fork source ${command.sourcePoint.type}.`,
