@@ -154,6 +154,16 @@ const copySkillScope = (
   releases: new Map(skillScope.releases),
   skills: skillScope.skills.map((skill) => ({ ...skill })),
 });
+
+// A lookup can give a caller mutable copies after the registry releases its lock.
+const copyInvocationScope = (
+  scope: McpInvocationContext.McpThreadInvocationScope,
+): McpInvocationContext.McpThreadInvocationScope => ({
+  ...scope,
+  capabilities: new Set(scope.capabilities),
+  connectorIds: new Set(scope.connectorIds),
+  ...(scope.skillScope ? { skillScope: copySkillScope(scope.skillScope) } : {}),
+});
 // SCIENT-FORK:END
 
 const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
@@ -288,29 +298,12 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         }
         const next = new Map(records);
         next.set(tokenHash, { ...record, lastAlive: latestAliveMark(record.lastAlive, alive) });
-        // SCIENT-FORK:START — callers receive copies of the authorization record, Scient
-        // Extensions connector ids and skill scope included.
-        return [
-          {
-            ...record.scope,
-            capabilities: new Set(record.scope.capabilities),
-            connectorIds: new Set(record.scope.connectorIds),
-            ...(record.scope.skillScope
-              ? {
-                  skillScope: {
-                    ...copySkillScope(record.scope.skillScope),
-                  },
-                }
-              : {}),
-          },
-          { records: next },
-        ] as const;
-        // SCIENT-FORK:END
+        return [record.scope, { records: next }] as const;
       }),
     );
     // SCIENT-FORK:START — release session-scoped key material before returning an expired lookup.
     if (expired) yield* notifyRevoked([expired], "expired");
-    return resolved;
+    return resolved && copyInvocationScope(resolved);
     // SCIENT-FORK:END
   });
 
@@ -352,9 +345,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           ...record,
           scope: {
             ...record.scope,
-            skillScope: {
-              ...copySkillScope(skillScope),
-            },
+            skillScope: copySkillScope(skillScope),
           },
         });
       }

@@ -111,6 +111,9 @@ it.effect("adds only the base capabilities, and keeps a copy of the requested on
     expect(issued.config.capabilities).toEqual(new Set([...baseCapabilities, "sources:read"]));
     // Provider awareness gets its own copy; changing it cannot change the bearer's grants.
     (issued.config.capabilities as Set<string>).clear();
+    const first = yield* registry.resolve(token);
+    expect(first?.capabilities).toEqual(new Set([...baseCapabilities, "sources:read"]));
+    (first!.capabilities as Set<string>).clear();
     expect((yield* registry.resolve(token))?.capabilities).toEqual(
       new Set([...baseCapabilities, "sources:read"]),
     );
