@@ -7,7 +7,7 @@ import { Button } from "../../components/ui/button";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { ConnectModelsButton } from "./ConnectModelsButton";
 import { ModelPickerOverlayContext, type ModelPickerOverlay } from "./ModelPickerOverlayContext";
-import { canSignInFromManageCard } from "./modelSetupState";
+import { agentIsMissing, canSignInFromManageCard } from "./modelSetupState";
 import { ProviderSignInButton } from "./ProviderSignInButton";
 import { ScientAgentModelActions } from "./ScientAgentModelActions";
 
@@ -53,15 +53,16 @@ function ModelSetupActions(props: ComposerModelSetupNoteProps) {
     overlay.instanceId === null
       ? props.selectedEntry
       : props.entries.find((candidate) => candidate.instanceId === overlay.instanceId);
-  if (entry === undefined) {
-    return (
-      <Button onClick={props.onChooseProvider} size="xs" type="button" variant="ghost">
-        {gt`Choose your AI`}
-      </Button>
-    );
-  }
+  const chooseProvider = (
+    <Button onClick={props.onChooseProvider} size="xs" type="button" variant="ghost">
+      {gt`Choose your AI`}
+    </Button>
+  );
+  if (entry === undefined) return chooseProvider;
   const key = `${environmentId}:${entry.instanceId}`;
   const provider = entry.snapshot;
+  // A missing agent is installed from the provider picker, where another can also be chosen.
+  if (overlay.instanceId === null && agentIsMissing(provider)) return chooseProvider;
   if (provider.driver === "scient") {
     return (
       <ScientAgentModelActions

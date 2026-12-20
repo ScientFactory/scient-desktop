@@ -95,4 +95,75 @@ describe("a message that cannot be answered", () => {
     expect(cannotAnswerUntilSetUp(readyScient, "")).toBe(true);
     expect(cannotAnswerUntilSetUp(readyScient, "local/llama")).toBe(false);
   });
+
+  // Codex's managed runtime is missing: the check says so with a signed-out account.
+  const missing: ServerProvider = {
+    ...signedOut,
+    installed: false,
+    version: null,
+    status: "warning",
+    message: "Set up Codex to get started.",
+    models: [{ slug: "local", name: "Local", isCustom: true, capabilities: null }],
+  };
+
+  it("is certain once a check finds the agent is not installed, even for a custom model", () => {
+    expect(cannotAnswerUntilSetUp(missing, "gpt-5.4")).toBe(true);
+    expect(cannotAnswerUntilSetUp(missing, "local")).toBe(true);
+  });
+
+  // A check that could not find the executable fails, with the sign-in unknown.
+  const missingExecutable: ServerProvider = {
+    ...codex,
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    installed: false,
+    version: null,
+    status: "error",
+    auth: { status: "unknown" },
+    message: "Claude Agent CLI (`claude`) was not found on PATH.",
+    models: [{ slug: "claude-opus-4-6", name: "Opus 4.6", isCustom: false, capabilities: null }],
+  };
+  const missingScient: ServerProvider = {
+    ...emptyScient,
+    installed: false,
+    version: null,
+    status: "error",
+    auth: { status: "unknown" },
+    message: "Scient Agent is not installed or its executable could not be found.",
+  };
+
+  it("is certain once a check cannot find the agent's executable", () => {
+    expect(cannotAnswerUntilSetUp(missingExecutable, "claude-opus-4-6")).toBe(true);
+    expect(cannotAnswerUntilSetUp(missingScient, "")).toBe(true);
+    expect(cannotAnswerUntilSetUp(missingScient)).toBe(true);
+  });
+
+  it.each<[string, Partial<ServerProvider>]>([
+    ["it has not been checked yet", { auth: { status: "unknown" } }],
+    ["its check is still running", { probePending: true }],
+  ])("is not assumed for an agent that reads as not installed when %s", (_reason, overrides) => {
+    expect(cannotAnswerUntilSetUp({ ...missing, ...overrides }, "gpt-5.4")).toBe(false);
+  });
+
+  it("is not assumed while a missing executable is being checked again", () => {
+    expect(
+      cannotAnswerUntilSetUp({ ...missingExecutable, probePending: true }, "claude-opus-4-6"),
+    ).toBe(false);
+  });
+
+  // The agent may have been installed since the launch whose check found it missing.
+  it.each<[string, ServerProvider, string]>([
+    ["managed Codex", missing, "gpt-5.4"],
+    ["Claude", missingExecutable, "claude-opus-4-6"],
+  ])(
+    "is not assumed from an earlier launch's check that %s was missing",
+    (_agent, provider, model) => {
+      expect(cannotAnswerUntilSetUp({ ...provider, statusFromCache: true }, model)).toBe(false);
+    },
+  );
+
+  it("is not assumed for Grok Build, which answers without its optional CLI", () => {
+    const cursor = { ...missingExecutable, driver: ProviderDriverKind.make("cursor") };
+    expect(cannotAnswerUntilSetUp(cursor, "grok-build")).toBe(false);
+  });
 });
