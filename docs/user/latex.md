@@ -120,8 +120,10 @@ LaTeX documents open in Visual.
 
 PDF, Visual and Split share one header row. On the left: the view switch,
 Split's PDF/Visual selector beside it, then search and the sidebar, page and
-zoom controls. At the right end: the build messages, Rebuild and More. Source
-shows the view switch, the build messages, Rebuild and More in the same places.
+zoom controls. PDF and Visual leave the selector's place empty, so going to or
+from Split moves nothing else in the row. At the right end: the build messages,
+Rebuild and More. Source shows the view switch, the build messages, Rebuild and
+More in the same places.
 A longer build message moves nothing else, and selecting a count opens the
 messages under it, at the right. While a build runs, the messages say so
 (Building…, with Previous PDF while the last PDF stays on screen) and Rebuild's

@@ -501,7 +501,9 @@ its reader controls in its own footer.
 | More                                 | Offers what the narrowed header hides (zoom, Fit width, page arrows, search, sidebar, Split's preview, build messages); also format-specific export/actions.            |
 
 The view switch, with Split's preview selector beside it, starts the row in
-every view; the build messages and Rebuild end it, before More. Each of these
+every view. PDF and Visual keep the selector's room as an inert, hidden copy,
+which the `split` fit step hides with the real one, so Visual and Split with
+Visual draw the same row at every width; the build messages and Rebuild end it, before More. Each of these
 two groups is one element the surface draws in both layouts of the row: hosted
 in the reader's toolbar (`leading` and `trailing`, around the reader's search,
 page and zoom controls and its free space) or directly in the header. Neither
