@@ -1355,6 +1355,9 @@ const BROWSER_ACT_ACTIONS = new Set([
   "upload",
   "press",
   "scroll",
+  "paste",
+  "copy",
+  "cut",
 ]);
 const CHROMIUM_ERROR_NAME_PATTERN = /^ERR_[A-Z0-9_]{1,60}$/u;
 const BROWSER_OWNERS = new Set(["user", "agent"]);

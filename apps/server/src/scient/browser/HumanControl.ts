@@ -1,11 +1,14 @@
 // oxlint-disable effecttsgo/global-timers -- A bounded wait for input on one browser tab, outside its action queue.
 import { BrowserControlInterrupted, type SessionControl } from "../../preview/SessionControl.ts";
 
-const IDLE_MS = 5_000;
-const EDITOR_IDLE_MS = 15_000;
+// A person pauses between words longer than between clicks.
+const IDLE_MS = 1_000;
+const EDITOR_IDLE_MS = 3_000;
+/** Past this the person has likely changed what an agent was working on, so it looks first. */
+const LONG_USE_MS = 10_000;
 export const QUIET_WAIT_MS = 25_000;
 export const RESUME_GUIDANCE =
-  "Continue from this fresh snapshot without waiting for a message. Preserve the person's edits. Check what already happened and do not replay interrupted actions.";
+  "The person used this tab while you worked. Continue from this fresh snapshot without waiting for a message. Preserve the person's edits. Check what already happened and do not replay interrupted actions.";
 
 type Focus = {
   readonly editable?: boolean;
@@ -39,9 +42,9 @@ export function keepInterruption(check: () => void) {
 }
 
 /**
- * A gesture interrupts agent work, but does not grant control to a different agent.
- * Only a successful observation begun after the person stopped editing can clear it.
- * There is no deferred action to run after a Stop, a new gesture or a lost connection.
+ * An agent waits while the person uses its tab and goes on once they pause. A long use, or one
+ * that changed the page, stops its next step until a look begun after the pause succeeds. A
+ * gesture never grants control to another agent; nothing deferred runs after a Stop.
  */
 export class HumanControl {
   private readonly control: SessionControl;
@@ -56,6 +59,13 @@ export class HumanControl {
   private streamedComposition = false;
   private pressed = false;
   private idleAt = 0;
+  /** When the current use began, and how long it has lasted to the person's last input. */
+  private since = 0;
+  private usedFor = 0;
+  /** The page changed while the person used it. */
+  private moved = false;
+  /** When the person last pressed, typed or composed in the tab. */
+  private inputAt = Number.NEGATIVE_INFINITY;
 
   constructor(control: SessionControl, now: () => number = () => performance.now()) {
     this.control = control;
@@ -66,13 +76,23 @@ export class HumanControl {
     return this.revision !== 0;
   }
 
+  get lastInputAt() {
+    return this.inputAt;
+  }
+
   get paused() {
+    this.endShortUse();
     return this.active || this.needsSnapshot;
   }
 
-  get ready() {
+  /** The person is in the middle of using the tab: an agent's next step waits for their pause. */
+  get busy() {
+    this.endShortUse();
+    return this.active && !this.quiet;
+  }
+
+  private get quiet() {
     return (
-      this.paused &&
       !this.control.isClosed &&
       !this.changingDocument &&
       !this.streamedComposition &&
@@ -82,15 +102,28 @@ export class HumanControl {
     );
   }
 
+  get ready() {
+    return this.paused && this.quiet;
+  }
+
   /** How long ago the person's last use stopped holding the tab. */
   get quietFor() {
     return this.now() - this.idleAt;
   }
 
   get guidance() {
-    return this.ready
-      ? "Call preview_snapshot now. " + RESUME_GUIDANCE
-      : "A person is using this tab. Call preview_snapshot to wait for them to leave or pause for 5 seconds (15 in a text field). Keep their edits and do not replay actions.";
+    return this.needsSnapshot
+      ? `The person used this tab for ${Math.max(1, Math.round(this.usedFor / 1000))} seconds. Call preview_snapshot now. ` +
+          RESUME_GUIDANCE
+      : "A person is using this tab. Call preview_snapshot to wait until they pause. Keep their edits and do not replay actions.";
+  }
+
+  // A temporary streamed viewer holds control until the agent's look hands it back, so its use
+  // ends only that way.
+  private endShortUse() {
+    if (!this.active || !this.quiet || this.control.controller !== null) return;
+    this.active = false;
+    if (this.moved || this.usedFor >= LONG_USE_MS) this.needsSnapshot = true;
   }
 
   // The status read waits outside the input queue. Check the lease in memory so a
@@ -104,6 +137,25 @@ export class HumanControl {
     }
   }
 
+  /**
+   * Holds the agent's next step while the person uses the tab. Returns once they pause, at the
+   * deadline, or once the use has gone on so long that the agent must look first.
+   */
+  async waitForPerson(deadline = Number.POSITIVE_INFINITY) {
+    for (;;) {
+      if (!this.busy) return;
+      const now = this.now();
+      if (now - this.since >= LONG_USE_MS) {
+        this.usedFor = Math.max(this.usedFor, now - this.since);
+        this.needsSnapshot = true;
+        return;
+      }
+      const left = Math.min(deadline, this.since + LONG_USE_MS) - now;
+      if (left <= 0) return;
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, left)));
+    }
+  }
+
   // The IME is in the viewer's textarea. Focus reports from the remote page
   // cannot tell us when that composition ends.
   composition(active: boolean) {
@@ -111,15 +163,22 @@ export class HumanControl {
     this.input();
   }
 
+  /** Returns whether this input began a use, which viewers are told about. */
   input(state: Focus = {}) {
     if (this.control.isClosed) return false;
-    const interrupted = !this.active;
-    if (interrupted) this.control.interruptAgent();
+    this.endShortUse();
+    const began = !this.active;
+    if (began) {
+      this.since = this.now();
+      this.usedFor = 0;
+      this.moved = false;
+    }
     this.left = false;
     this.changingDocument = false;
     this.active = true;
+    this.inputAt = this.now();
     this.changed(state);
-    return interrupted;
+    return began;
   }
 
   typing(state: Focus) {
@@ -136,11 +195,12 @@ export class HumanControl {
       this.changed(state);
   }
 
-  private changed(state: Focus) {
+  private changed(state: Focus, used = true) {
     this.editable = state.editable ?? this.editable;
     this.composing = state.composing ?? this.composing;
     this.pressed = state.pressed ?? this.pressed;
     this.idleAt = this.now() + (this.editable ? EDITOR_IDLE_MS : IDLE_MS);
+    if (used) this.usedFor = Math.max(this.usedFor, this.now() - this.since);
     this.revision++;
   }
 
@@ -148,12 +208,14 @@ export class HumanControl {
   documentChanging() {
     if (!this.active || this.left || this.control.isClosed) return;
     this.changingDocument = true;
+    this.moved = true;
     this.revision++;
   }
 
   documentChanged(state: Focus = {}) {
     if (!this.active || this.left || this.control.isClosed) return;
     this.changingDocument = false;
+    this.moved = true;
     this.changed({ editable: false, composing: false, pressed: false, ...state });
   }
 
@@ -162,7 +224,7 @@ export class HumanControl {
     this.left = true;
     this.streamedComposition = false;
     this.changingDocument = false;
-    this.changed({ editable: false, composing: false, pressed: false });
+    this.changed({ editable: false, composing: false, pressed: false }, false);
     this.idleAt = this.now();
   }
 
@@ -173,13 +235,16 @@ export class HumanControl {
     this.needsSnapshot = true;
   }
 
-  /** Capture this before an await and use it again just before dispatching subsequent input. */
+  /**
+   * Capture this before an await and use it again just before dispatching subsequent input.
+   * The person's use in progress is waited out where input is sent, not refused here.
+   */
   assertWritable(forSignIn = false) {
     const generation = this.control.generation;
     const check = () => {
       if (this.control.isClosed)
         throw new BrowserControlInterrupted({ reason: "closed", message: "This tab is closed." });
-      if (this.active || (this.needsSnapshot && !forSignIn))
+      if (this.paused && this.needsSnapshot && !forSignIn)
         throw new BrowserControlInterrupted({
           reason: "humanControl",
           message: this.guidance,

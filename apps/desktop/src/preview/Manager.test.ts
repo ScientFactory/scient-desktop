@@ -1781,14 +1781,11 @@ describe("PreviewManager", () => {
         const mainWebContents = Object.assign(makeTestHostWebContents(), {
           setBackgroundThrottling: windowThrottling,
         });
+        // SCIENT-FORK:START — A screenshot of a hidden tab comes from Electron's capture.
+        const capture = Promise.withResolvers<TestCapturedPreviewImage>();
         const contents = Object.assign(
-          makeTestPreviewWebContents(
-            async () => {
-              throw new Error("unused");
-            },
-            42,
-            mainWebContents,
-          ),
+          makeTestPreviewWebContents(() => capture.promise, 42, mainWebContents),
+          // SCIENT-FORK:END
           {
             isDevToolsOpened: () => false,
             getUserAgent: () => "Electron",
@@ -1851,7 +1848,8 @@ describe("PreviewManager", () => {
         expect(windowThrottling.mock.calls).toEqual([[false]]);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
         yield* manager.setCaptureDrawn("tab_1", true);
-        screenshot.resolve({ data: "" });
+        // SCIENT-FORK: Electron's capture answers once the client draws the guest.
+        capture.resolve({ ...makeStillImage(), isEmpty: () => false } as TestCapturedPreviewImage);
         expect(yield* Queue.take(capturing)).toBe(false);
         expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
@@ -1927,6 +1925,106 @@ describe("PreviewManager", () => {
         expect(yield* openBlankLink).toBe(false);
       }).pipe(Effect.provide(managerLayer()), Effect.scoped),
   );
+
+  // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+  effectIt.effect(
+    "offers an automated tab's pop-up to the server, then drives it as the tab the server names",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+        const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+        const popupTab = { threadId: "thread-1", tabId: "server-tab-2" };
+        const contents = Object.assign(
+          makeTestPreviewWebContents(async () => {
+            throw new Error("unused");
+          }, 42),
+          { isDevToolsOpened: () => false, getUserAgent: () => "Electron", focusedFrame: {} },
+        );
+        fromId.mockReturnValue(contents);
+        const lines = yield* Queue.unbounded<Record<string, unknown>>();
+        yield* host.events.pipe(
+          Stream.runForEach((line) =>
+            Queue.offer(lines, JSON.parse(new TextDecoder().decode(line))),
+          ),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        const nextEvent = (type: string) =>
+          Queue.take(lines).pipe(Effect.repeat({ until: (event) => event.type === type }));
+        const manager = yield* PreviewManager.PreviewManager;
+        yield* manager.createTab("tab_1", { serverTab });
+        yield* manager.registerWebview("tab_1", 42);
+        yield* nextEvent("attached");
+        const listener = (event: string) =>
+          vi.mocked(contents.on).mock.calls.find(([name]) => name === event)![1] as (
+            ...args: unknown[]
+          ) => void;
+        const openWindow = vi.mocked(contents.setWindowOpenHandler).mock.calls[0]![0];
+        const destroyed: Array<() => void> = [];
+        const popupContents = Object.assign(
+          makeTestPreviewWebContents(async () => {
+            throw new Error("unused");
+          }, 43),
+          {
+            isDevToolsOpened: () => false,
+            once: (event: string, handler: () => void) => {
+              if (event === "destroyed") destroyed.push(handler);
+            },
+          },
+        );
+        const popupWindow = {
+          webContents: popupContents,
+          isDestroyed: () => false,
+          isVisible: () => true,
+          isMinimized: () => false,
+          on: vi.fn(),
+          showInactive: vi.fn(),
+          close: vi.fn(),
+        };
+        const url = "https://accounts.example.test/consent";
+
+        // The person's own click opens the window as before, in front.
+        expect(openWindow({ url, disposition: "new-window" } as Electron.HandlerDetails)).toEqual({
+          action: "allow",
+          overrideBrowserWindowOptions: expect.not.objectContaining({ show: false }),
+        });
+        listener("did-create-window")(popupWindow, { url });
+        const offer = yield* nextEvent("popup");
+        expect(offer).toMatchObject({ ...serverTab, url });
+        expect(popupWindow.showInactive).not.toHaveBeenCalled();
+
+        yield* host.handleCommandLine(
+          JSON.stringify({ type: "adoptPopup", ...popupTab, popupId: offer.popupId }),
+        );
+        expect(yield* nextEvent("attached")).toEqual({ type: "attached", ...popupTab });
+        expect(popupContents.debugger.attach).toHaveBeenCalled();
+        yield* host.handleCommandLine(JSON.stringify({ type: "close", ...popupTab }));
+        expect(popupWindow.close).toHaveBeenCalledOnce();
+        for (const handler of destroyed) handler();
+        expect(yield* nextEvent("detached")).toEqual({ type: "detached", ...popupTab });
+
+        // One the agent's input opened appears without taking the person's focus.
+        Object.assign(contents, { focusedFrame: null });
+        yield* host.handleCommandLine(
+          JSON.stringify({
+            type: "cdp",
+            ...serverTab,
+            message: JSON.stringify({
+              id: 1,
+              method: "Runtime.evaluate",
+              params: { expression: "document.querySelector('button').click()" },
+              sessionId: "t3-preview-page",
+            }),
+          }),
+        );
+        expect(openWindow({ url, disposition: "new-window" } as Electron.HandlerDetails)).toEqual({
+          action: "allow",
+          overrideBrowserWindowOptions: expect.objectContaining({ show: false }),
+        });
+        listener("did-create-window")(popupWindow, { url });
+        expect(popupWindow.showInactive).toHaveBeenCalledOnce();
+      }).pipe(Effect.provide(managerLayer()), Effect.scoped),
+  );
+  // SCIENT-FORK:END
 
   effectIt.effect("reports early and subsequent load failures for the current guest", () =>
     Effect.gen(function* () {
@@ -2949,6 +3047,8 @@ describe("PreviewManager", () => {
             once: vi.fn(),
             getSavePath: vi.fn(() => `/srv/downloads/${guid}`),
             getFilename: vi.fn(() => "report.pdf"),
+            // SCIENT-FORK
+            getURLChain: vi.fn(() => ["https://example.com/report.pdf"]),
           } as unknown as Electron.DownloadItem;
           willDownload(
             { preventDefault: () => undefined, defaultPrevented: false },
@@ -2977,6 +3077,17 @@ describe("PreviewManager", () => {
           params: { type: "mousePressed", x: 10, y: 20, button: "left" },
           sessionId: "t3-preview-page",
         });
+        // SCIENT-FORK:START — The agent's press counts once it reaches the page.
+        yield* Effect.promise(() =>
+          vi.waitFor(() =>
+            expect(debuggee.sendCommand).toHaveBeenCalledWith(
+              "Input.dispatchMouseEvent",
+              expect.anything(),
+              undefined,
+            ),
+          ),
+        );
+        // SCIENT-FORK:END
         const agents = download("agent-report");
         expect(agents.setSavePath).toHaveBeenCalledWith("/srv/downloads/agent-report");
         expect(agents.once).not.toHaveBeenCalled();

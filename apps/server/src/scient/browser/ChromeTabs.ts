@@ -7,9 +7,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import type { Dialog, FileChooser } from "playwright-core";
 import type { PreviewAutomationInvokeInput as Request } from "../../mcp/PreviewAutomationBroker.ts";
-import { SessionControl } from "../../preview/SessionControl.ts";
+import { BrowserControlInterrupted, SessionControl } from "../../preview/SessionControl.ts";
 import * as Page from "../../preview/ServerBrowserPage.ts";
 import { HumanControl, keepInterruption } from "./HumanControl.ts";
+import * as PageClipboard from "./PageClipboard.ts";
 import {
   connectChrome,
   type ChromeTarget,
@@ -61,6 +62,7 @@ type Loan = Awaited<ReturnType<typeof connectChrome>> & {
   dialog?: Dialog;
   chooser?: FileChooser;
   idle: ReturnType<typeof setTimeout>;
+  platform: NodeJS.Platform;
 };
 
 // A thread's agent keeps its loans across reissued credentials and provider switches.
@@ -220,7 +222,10 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
       await Page.click(
         page,
         {
-          ...(input as Preview.PreviewAutomationClickInput),
+          ...(await Page.fromScreenshotPixels(
+            { page, cdp, renderScale: "display" },
+            input as Preview.PreviewAutomationClickInput,
+          )),
           timeoutMs: timeout,
         },
         undefined,
@@ -250,7 +255,10 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
       await Page.hover(
         page,
         {
-          ...(input as Preview.PreviewAutomationHoverInput),
+          ...(await Page.fromScreenshotPixels(
+            { page, cdp, renderScale: "display" },
+            input as Preview.PreviewAutomationHoverInput,
+          )),
           timeoutMs: timeout,
         },
         undefined,
@@ -269,11 +277,33 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
       );
       break;
     case "press":
-      await Page.press(page, input as Preview.PreviewAutomationPressInput);
-      break;
+      return (
+        (await PageClipboard.press(
+          page,
+          input as Preview.PreviewAutomationPressInput,
+          loan.platform,
+          timeout,
+          check,
+        )) ?? {}
+      );
     case "scroll":
-      await Page.scroll(page, input as Preview.PreviewAutomationScrollInput, timeout);
-      break;
+      return Page.scroll(
+        page,
+        input as Preview.PreviewAutomationScrollInput,
+        timeout,
+        undefined,
+        check,
+      );
+    case "paste":
+      return PageClipboard.paste(
+        page,
+        (input as Preview.PreviewAutomationPasteInput).formats,
+        timeout,
+        check,
+      );
+    case "copy":
+    case "cut":
+      return PageClipboard.copy(page, request.operation, timeout, check);
     case "waitFor":
       await Page.waitFor(page, {
         ...(input as Preview.PreviewAutomationWaitForInput),
@@ -349,11 +379,15 @@ export class ChromeTabs {
   private readonly loans = new Map<string, Loan>();
   private readonly list: (signal: AbortSignal) => ReturnType<typeof sharedChrome>;
   private readonly connect: typeof connectChrome;
+  // The shared Chrome runs on this machine; its keyboard shortcuts follow this platform.
+  private readonly platform: NodeJS.Platform;
   constructor(
     list: (signal: AbortSignal) => ReturnType<typeof sharedChrome>,
+    platform: NodeJS.Platform,
     connect = connectChrome,
   ) {
     this.list = list;
+    this.platform = platform;
     this.connect = connect;
   }
 
@@ -511,6 +545,7 @@ export class ChromeTabs {
           observed = page;
           return activity.watch(page, cdp, human, lifetime.signal, {
             assertWritable: () => (input.check ? input.check() : human.assertWritable()),
+            action: () => input.check,
           });
         },
       );
@@ -530,6 +565,7 @@ export class ChromeTabs {
         input,
         lifetime,
         idle: setTimeout(cancel, 600000),
+        platform: this.platform,
       };
       loan.idle.unref();
       lifetime.signal.addEventListener(
@@ -709,6 +745,16 @@ export class ChromeTabs {
         await loan.cdp.send("Page.bringToFront");
       }
       return status(tabId, loan);
+    }
+    // A write waits while the person uses the tab and goes on once they pause. A use that
+    // outlasts the call's time is handed back, for the agent to look again.
+    if (operation !== "snapshot" && operation !== "waitFor") {
+      await loan.human.waitForPerson(deadline - 1000);
+      if (loan.human.busy)
+        throw new BrowserControlInterrupted({
+          reason: "humanControl",
+          message: loan.human.guidance,
+        });
     }
     const check = writeGuard(loan, request, stop);
     if (operation === "dialog") return act(loan, request, deadline, check);

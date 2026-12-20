@@ -459,25 +459,53 @@ export const accountAgentOperations = {
   scient_account_find_profile: Effect.fn("AccountsAgent.findProfile")(function* (
     input: ToolInput<"scient_account_find_profile">,
   ) {
-    const found = yield* findProfiles(
-      yield* accountSessionScope(),
-      yield* AgentInvocationContext,
-      input.url,
-      { profileIds: input.profileIds },
-    );
+    const scope = yield* accountSessionScope();
+    const invocation = yield* AgentInvocationContext;
+    // One call checks a list: each page is tried as the earlier ones were, stopping at an opener.
+    if (input.urls) {
+      const pages = yield* Effect.forEach(input.urls, (url) =>
+        findProfiles(scope, invocation, url, {
+          profileIds: input.profileIds,
+          stopAtFirstOpen: true,
+        }).pipe(
+          Effect.map((found) => {
+            const best = found.profiles.find((profile) => profile.profileId === found.best);
+            return {
+              url,
+              ...(best ? { best: best.profileId } : {}),
+              ...(best?.account ? { account: best.account } : {}),
+              ...(best?.unverifiedAccount ? { unverifiedAccount: best.unverifiedAccount } : {}),
+              ...(best?.openUrl ? { openUrl: best.openUrl } : {}),
+              profiles: found.profiles,
+            };
+          }),
+        ),
+      );
+      const checked: ToolOutput<"scient_account_find_profile"> = {
+        profiles: [],
+        pages,
+        next: "For a page with best, call preview_open with its openUrl (else its url), profileId set to best and reuseExistingTab false. A page without best needs a sign-in: open it and the person is asked.",
+      };
+      return checked;
+    }
+    const found = yield* findProfiles(scope, invocation, input.url ?? "", {
+      profileIds: input.profileIds,
+    });
     if (!found.best) {
-      return {
+      const missing: ToolOutput<"scient_account_find_profile"> = {
         ...found,
         next:
           found.uncheckedProfileIds || found.skipped
             ? "Check IDs and access in scient_accounts_list. For an Ask profile, use preview_open with its profileId and reuseExistingTab false to request approval."
             : "Check scient_accounts_list for a matching sign-in. If the user wants to sign in, use scient_account_sign_in. Otherwise check the URL and access with the user.",
       };
+      return missing;
     }
-    return {
+    const opens: ToolOutput<"scient_account_find_profile"> = {
       ...found,
-      next: "To continue, call preview_open with the same URL, profileId set to best and reuseExistingTab false. Verify the signed-in identity before acting.",
+      next: "To continue, call preview_open with the best profile's openUrl (else the same URL), profileId set to best and reuseExistingTab false. Verify the signed-in identity before acting.",
     };
+    return opens;
   }),
   scient_account_browser_session: Effect.fn("AccountsAgent.browserSession")(function* (
     input: ToolInput<"scient_account_browser_session">,
@@ -652,6 +680,9 @@ export const accountAgentOperations = {
 } satisfies Parameters<typeof ScientAccountsToolkit.toLayer>[0];
 type ToolInput<K extends keyof typeof ScientAccountsToolkit.tools> = Schema.Schema.Type<
   (typeof ScientAccountsToolkit.tools)[K]["parametersSchema"]
+>;
+type ToolOutput<K extends keyof typeof ScientAccountsToolkit.tools> = Schema.Schema.Type<
+  (typeof ScientAccountsToolkit.tools)[K]["successSchema"]
 >;
 
 /**

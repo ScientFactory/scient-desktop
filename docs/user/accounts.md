@@ -133,7 +133,7 @@ Agents never see a hidden value: Scient types it, sends it or writes it to a pri
 | `scient_account_sign_in`         | Sign in through the browser, codes included.                    |
 | `scient_account_credentials`     | Write private credential files for readable accounts.           |
 | `scient_account_request`         | Make an HTTPS request with a hidden key.                        |
-| `scient_account_find_profile`    | Check which profiles can open a page, optionally by ID.         |
+| `scient_account_find_profile`    | Check which profile and Google account can open pages.          |
 | `scient_account_browser_session` | Give scripts a site's browser session.                          |
 | `scient_account_add`             | Ask you for a key, password or 2FA key, or to sign in.          |
 | `scient_account_check`           | Check an account without changing it.                           |
@@ -194,6 +194,10 @@ the profile for new tabs. The profile menu says why. If an agent reaches a
 sign-in page, Scient can use a matching saved login. On a new Scient tab
 without a chosen account or profile, it can also try up to eight other
 Allowed profiles. When you choose a profile, the agent stays there.
+On Google pages it tries each profile's Google accounts by address, not by
+account number, and tells the agent which account opened the page. If only you
+can get past a sign-in or "Verify it's you", Scient shows the tab in the browser
+panel and the agent waits for you to finish there.
 
 To check a page in specific profiles, ask the agent to try them in order, for example
 “Check the journal in University, then Lab. Leave my other profiles alone.” The agent can

@@ -6,6 +6,8 @@ import {
 import { HUJI_TRIAL_THREAD } from "../scient/accounts/hujiTrial.ts";
 import * as NodeEvents from "node:events";
 import * as NodeVM from "node:vm";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Playwright download fakes write real files outside the Effect runtime.
+import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -220,6 +222,7 @@ function makeSession(
   const events = new NodeEvents.EventEmitter();
   return {
     on: vi.fn((name: string, callback: (...args: unknown[]) => void) => events.on(name, callback)),
+    off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
@@ -537,6 +540,8 @@ const desktopDetaches = new NodeEvents.EventEmitter();
 let desktopDetachReady = Promise.withResolvers<void>();
 let desktopReleased = Promise.withResolvers<void>();
 const desktopTabs = new Set<string>();
+/** Tabs the server waited for the desktop to take. */
+const desktopAttachWaits: Array<string> = [];
 const desktopRenders = (tabId: string) => {
   if (desktopRendersNext) {
     desktopRendersNext = false;
@@ -568,6 +573,11 @@ let automationHostReady = Promise.withResolvers<void>();
 let desktopDetachSubscribed = Promise.withResolvers<void>();
 let desktopAttachSubscribed = Promise.withResolvers<void>();
 let onDesktopRelease: (tabId: string) => void = () => {};
+let desktopPopupSubscribed = Promise.withResolvers<void>();
+const adoptedPopups: Array<{ tabId: string; popupId: string }> = [];
+const closedWindows: Array<string> = [];
+/** Whether the desktop attaches a pop-up it was asked to adopt. */
+let popupsAttach = true;
 const browserHostReady = Effect.promise(() =>
   Promise.all([managerEventsSubscribed.promise, automationHostReady.promise]),
 );
@@ -667,7 +677,11 @@ const dependencies = Layer.mergeAll(
     get available() {
       return serverProfiles === undefined;
     },
-    awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
+    awaitAttached: (key) =>
+      Effect.sync(() => {
+        desktopAttachWaits.push(key.tabId);
+        return desktopRenders(key.tabId);
+      }),
     detached: Stream.callback<{ threadId: string; tabId: string }>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -733,6 +747,27 @@ const dependencies = Layer.mergeAll(
         desktopViewerSizeOffers.emit("offer");
       }),
     turn: (threadId, active) => Effect.sync(() => desktopTurns.emit("turn", threadId, active)),
+    popups: Stream.callback<DesktopChannel.DesktopPopup>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const onPopup = (popup: DesktopChannel.DesktopPopup) => Queue.offerUnsafe(queue, popup);
+          desktopDetaches.on("popup", onPopup);
+          desktopPopupSubscribed.resolve();
+          return onPopup;
+        }),
+        (onPopup) => Effect.sync(() => desktopDetaches.off("popup", onPopup)),
+      ),
+    ),
+    // The desktop attaches the waiting window as the named tab.
+    adoptPopup: (key, popupId) =>
+      Effect.sync(() => {
+        adoptedPopups.push({ tabId: key.tabId, popupId });
+        if (popupsAttach) desktopTabs.add(key.tabId);
+      }),
+    closeWindow: (key) =>
+      Effect.sync(() => {
+        closedWindows.push(key.tabId);
+      }),
   }),
   PreviewAgentActivity.layer,
 ).pipe(
@@ -785,6 +820,7 @@ beforeEach(() => {
   keyCopy = "";
   focusedFrame = null;
   desktopTabs.clear();
+  desktopAttachWaits.length = 0;
   shownDesktopTabs.clear();
   desktopLoadFailures.clear();
   desktopRendersNext = false;
@@ -801,6 +837,10 @@ beforeEach(() => {
   automationHostReady = Promise.withResolvers<void>();
   desktopDetachSubscribed = Promise.withResolvers<void>();
   desktopAttachSubscribed = Promise.withResolvers<void>();
+  desktopPopupSubscribed = Promise.withResolvers<void>();
+  adoptedPopups.length = 0;
+  closedWindows.length = 0;
+  popupsAttach = true;
   onDesktopRelease = () => {};
   onDesktopAttachHandled = () => {};
 });
@@ -864,6 +904,43 @@ it.effect("opens each HUJI trial in its own context even with a desktop attached
       ]);
     }),
   ).pipe(Effect.provide(layer)),
+);
+it.effect(
+  "an agent's next tabs skip the wait once the desktop left two unclaimed, until it takes one",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const broker = yield* Broker.PreviewAutomationBroker;
+        yield* browserHostReady;
+        const open = broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, open: false },
+        });
+        yield* open;
+        yield* open;
+        expect(desktopAttachWaits).toHaveLength(2);
+
+        // No window renders this conversation: the next tab falls back at once, and says why.
+        const fast = yield* open;
+        expect(desktopAttachWaits).toHaveLength(2);
+        expect(fast.profileWarning).toContain(
+          "The person's signed-in browser isn't available here",
+        );
+
+        // The desktop takes a tab of this conversation again: the next one waits for it.
+        const attached = Promise.withResolvers<void>();
+        onDesktopAttachHandled = attached.resolve;
+        yield* Effect.promise(() => desktopDetachReady.promise);
+        yield* Effect.promise(() => desktopAttachSubscribed.promise);
+        desktopDetaches.emit("attach", { threadId: scope.threadId, tabId: "person-tab" });
+        yield* Effect.promise(() => attached.promise);
+        desktopRendersNext = true;
+        const desktop = yield* open;
+        expect(desktopAttachWaits).toHaveLength(3);
+        expect(desktop.profileWarning).toBeUndefined();
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 it.effect("reopens a tab still being set up when a Clear rolls the profile over (round 6d)", () =>
   Effect.scoped(
@@ -1143,36 +1220,48 @@ it.live("prints and publishes the current live browser page without opening anot
     }),
   ).pipe(Effect.provide(layer)),
 );
-it.live("the agent that owns a tab still reads it while a person drives", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { browser, broker, tabId } = yield* ready;
-      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
-      yield* viewer.input({ type: "takeControl" });
-      const status = yield* broker.invoke<PreviewAutomationStatus>({
-        scope,
-        tabId,
-        operation: "status",
-        input: {},
-      });
-      expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
-      expect(status.control?.intervention).toBe("waiting");
-      const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
-        scope,
-        tabId,
-        operation: "snapshot",
-        input: {},
-      });
-      expect(snapshot.accessibilityTree).toBeDefined();
-      const acted = yield* broker
-        .invoke<void>({ scope, tabId, operation: "evaluate", input: { expression: "act()" } })
-        .pipe(Effect.flip);
-      expect(acted).toMatchObject({ reason: "humanControl" });
-    }),
-  ).pipe(Effect.provide(layer)),
+it.live(
+  "the agent that owns a tab still reads it while a person drives, and acts once they pause",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        let now = 0;
+        using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(status.control).toMatchObject({ owner: "human", ownedByCaller: true });
+        expect(status.control?.intervention).toBe("waiting");
+        const snapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        expect(snapshot.accessibilityTree).toBeDefined();
+        const acted = yield* waitsForPerson(
+          broker.invoke<unknown>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "act()" },
+          }),
+          () => {
+            now += 3_000;
+          },
+        );
+        expect(acted).toBe("evaluated");
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 it.live(
-  "reserves an agent tab for the first streamed press and resumes only on an idle owner snapshot",
+  "reserves an agent tab for the first streamed press and hands it back at the owner's next step",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1223,16 +1312,23 @@ it.live(
           .send.mock.calls.filter(([method]) => method === "Input.dispatchMouseEvent")
           .map(([, params]) => (params as { type: string }).type);
         expect(delivered).toEqual(["mousePressed", "mouseReleased"]);
-        expect(yield* write.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+        // The owner's write waits for the person's pause, then takes the tab back itself.
+        yield* waitsForPerson(write, () => clock.mockReturnValue(1_000));
+        expect((yield* status).control?.owner).toBe("agent");
+        yield* viewer.input({
+          type: "takeControl",
+          temporary: true,
+          generation: (yield* status).control!.generation,
+        });
         yield* viewer.input({ type: "composition", active: true });
         clock.mockReturnValue(6_000);
         yield* snapshot();
         expect((yield* status).control?.owner).toBe("human");
         yield* viewer.input({ type: "composition", active: false });
-        clock.mockReturnValue(10_999);
+        clock.mockReturnValue(6_999);
         yield* snapshot();
         expect((yield* status).control?.owner).toBe("human");
-        clock.mockReturnValue(11_000);
+        clock.mockReturnValue(7_000);
         yield* snapshot({ ...scope, providerSessionId: "other" });
         expect((yield* status).control?.owner).toBe("human");
         yield* snapshot();
@@ -1243,9 +1339,8 @@ it.live(
           temporary: true,
           generation: (yield* status).control!.generation,
         });
+        // A person who takes the tab and leaves without a long use asks no look of the agent.
         yield* viewer.setPaused(true);
-        expect(yield* write.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
-        yield* snapshot();
         yield* write;
       }),
     ).pipe(Effect.provide(layer)),
@@ -1271,6 +1366,12 @@ it.live(
           operation: "snapshot",
           input: { resumeAfterGesture: true },
         });
+        const look = broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
         const take = Effect.gen(function* () {
           yield* viewer.input({
             type: "takeControl",
@@ -1283,30 +1384,28 @@ it.live(
         expect((yield* status()).control?.intervention).toBe("waiting");
         const waiting = yield* status(true).pipe(Effect.forkChild);
         yield* viewer.setPaused(true);
-        expect((yield* Fiber.join(waiting)).control?.intervention).toBe("ready");
-        yield* resume;
-        expect((yield* status()).control?.owner).toBe("agent");
+        // A short use the person left asks no look: the owner goes on at once.
+        expect((yield* Fiber.join(waiting)).control).toMatchObject({ owner: "agent" });
         yield* viewer.setPaused(false);
         yield* take;
         // regression: the Take over button kept the agent out until someone chose Hand back.
         yield* viewer.input({ type: "takeControl" });
         yield* viewer.setPaused(true);
-        expect((yield* status(true)).control?.intervention).toBe("ready");
-        yield* resume;
-        expect((yield* status()).control?.owner).toBe("agent");
+        expect((yield* status(true)).control).toMatchObject({ owner: "agent" });
         yield* viewer.setPaused(false);
         using clock = vi.spyOn(performance, "now").mockReturnValue(0);
         yield* viewer.input({ type: "takeControl" });
-        clock.mockReturnValue(14_999);
+        clock.mockReturnValue(2_999);
         yield* resume.pipe(Effect.flip);
         expect((yield* status()).control?.owner).toBe("human");
-        clock.mockReturnValue(15_000);
-        yield* resume;
+        clock.mockReturnValue(3_000);
+        // A short use needs no fresh look, so the owner's plain snapshot hands the tab back.
+        yield* look;
         expect((yield* status()).control?.owner).toBe("agent");
         // Hand back only skips the wait.
         yield* viewer.input({ type: "takeControl" });
         yield* viewer.input({ type: "releaseControl" });
-        yield* resume;
+        yield* look;
         expect((yield* status()).control?.owner).toBe("agent");
       }),
     ).pipe(Effect.provide(layer)),
@@ -1356,44 +1455,95 @@ it.live(
     ).pipe(Effect.provide(layer)),
 );
 
-it.live("a person whose press stops the agent's click in the window is told apart", () =>
+it.live("a person whose press meets the agent's key in the window holds it until they pause", () =>
   Effect.scoped(
     Effect.gen(function* () {
       desktopRendersNext = true;
       const { broker, tabId } = yield* ready;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
       const context = desktopConnections[0]!.context;
+      const frames: string[] = [];
       const press = vi.fn(async () => {
         context.sessions[0]!.emit("Runtime.bindingCalled", {
           name: "__scientBrowserActivity",
           payload: JSON.stringify(["pointerdown", 1, true, false]),
         });
-        // As the desktop's transport answers Playwright: with the message alone.
-        const sent = desktopActivity!.forward(
-          JSON.stringify({
-            id: 1,
-            method: "Input.dispatchKeyEvent",
-            params: { type: "keyDown", key: "Enter" },
-          }),
-        );
-        if ("rejected" in sent) throw new Error("Protocol error (Input.dispatchKeyEvent)");
+        // As the desktop's transport forwards Playwright's frames, in order.
+        const forwarded = desktopActivity!
+          .forward(
+            JSON.stringify({
+              id: 1,
+              method: "Input.dispatchKeyEvent",
+              params: { type: "keyDown", key: "Enter" },
+            }),
+          )
+          .then((sent) => {
+            frames.push("rejected" in sent ? "rejected" : "sent");
+            return sent;
+          });
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- a short window that shows the step still waits for the person; nothing marks waiting
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(frames).toEqual([]);
+        context.sessions[0]!.emit("Runtime.bindingCalled", {
+          name: "__scientBrowserActivity",
+          payload: JSON.stringify(["released", 2, true, false]),
+        });
+        now += 3_000;
+        if ("rejected" in (await forwarded))
+          throw new Error("Protocol error (Input.dispatchKeyEvent)");
       });
       Object.assign(context.page, { keyboard: { press } });
-      const refused = yield* broker
-        .invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } })
-        .pipe(Effect.flip);
+      yield* broker.invoke<void>({ scope, tabId, operation: "press", input: { key: "Enter" } });
       expect(press).toHaveBeenCalledTimes(1);
-      expect(refused).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "humanControl",
-      });
+      expect(frames).toEqual(["sent"]);
     }),
   ).pipe(Effect.provide(layer)),
 );
 
-it.live("a user-initiated paper or account check cannot type over the person's edits", () =>
+it.live("only the agent's own page script claims a download, never Scient's inspection", () =>
   Effect.scoped(
     Effect.gen(function* () {
       desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      const session = desktopConnections[0]!.context.sessions[0]!;
+      const send = session.send.getMockImplementation()!;
+      const marked: Array<boolean> = [];
+      session.send.mockImplementation(async (method, input) => {
+        if (method === "Runtime.evaluate" && (input as { expression?: string }).expression) {
+          // As the desktop's transport forwards Playwright's frame.
+          const sent = await desktopActivity!.forward(
+            JSON.stringify({ id: 1, sessionId: "page", method, params: input }),
+          );
+          marked.push("message" in sent && JSON.parse(sent.message).params.scientActs === true);
+        }
+        return send(method, input);
+      });
+      // Scient's own profile inspection runs in the agent's turn, yet only reads the page.
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "document.title" },
+      });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "evaluate",
+        input: { expression: "document.title" },
+        agentScript: true,
+      });
+      expect(marked).toEqual([false, true]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a user-initiated paper or account check waits for the person's edits to pause", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
       const broker = yield* Broker.PreviewAutomationBroker;
       yield* browserHostReady;
       const owner = { ...scope, providerSessionId: personRunSession(scope.threadId) };
@@ -1416,7 +1566,11 @@ it.live("a user-initiated paper or account check cannot type over the person's e
         input: { text: "synthetic" },
         guardedSignIn: true,
       });
-      expect(yield* fill.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+      const filled = yield* waitsForPerson(fill.pipe(Effect.flip), () => {
+        now += 3_000;
+      });
+      // It reached the page, which this fake cannot type into, instead of being refused.
+      expect(filled).toMatchObject({ _tag: "PreviewAutomationExecutionError" });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1425,6 +1579,8 @@ it.live("helps the person in their own tab at once, while an agent there waits f
   Effect.scoped(
     Effect.gen(function* () {
       desktopRendersNext = true;
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
       const broker = yield* Broker.PreviewAutomationBroker;
       const manager = yield* Manager.PreviewManager;
       yield* browserHostReady;
@@ -1460,7 +1616,11 @@ it.live("helps the person in their own tab at once, while an agent there waits f
       expect((yield* browsing("navigate", { url: "https://example.test/through" })).url).toBe(
         "https://example.test/through",
       );
-      expect(yield* Effect.flip(agent("evaluate", act))).toMatchObject({ reason: "humanControl" });
+      expect(
+        yield* waitsForPerson(agent("evaluate", act), () => {
+          now += 3_000;
+        }),
+      ).toBe("evaluated");
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1485,9 +1645,7 @@ it.live("a sign-in joins an agent's tab a person is using, and types only once t
           input,
         });
       const join = step("open", { reuseExistingTab: true, open: false });
-      const look = step("evaluate", { world: "accounts", expression: signInDetectionScript });
       const type = step("evaluate", { expression: "act()" });
-      const inUse = { reason: "humanControl" };
       const using = yield* Scope.make();
       const viewer = yield* browser
         .attachViewer(viewerInput(tabId, true))
@@ -1498,15 +1656,21 @@ it.live("a sign-in joins an agent's tab a person is using, and types only once t
         generation: (yield* step("status")).control!.generation,
       });
       yield* viewer.input({ type: "text", text: "synthetic-human-input" });
-      yield* Scope.close(using, Exit.void);
       // regression: joining was refused as if it typed, so the sign-in ended before its first look.
       expect((yield* join).tabId).toBe(tabId);
+      yield* waitsForPerson(type, () => {
+        now += 3_000;
+      });
+      // A person who left after a short use asks nothing of the sign-in.
+      yield* viewer.input({
+        type: "takeControl",
+        temporary: true,
+        generation: (yield* step("status")).control!.generation,
+      });
+      yield* viewer.input({ type: "text", text: "synthetic-human-input" });
+      yield* Scope.close(using, Exit.void);
       const elsewhere = step("open", { reuseExistingTab: true, url: "https://example.test/" });
-      expect(yield* Effect.flip(elsewhere)).toMatchObject(inUse);
-      expect(yield* Effect.flip(type)).toMatchObject(inUse);
-      now += 15_000;
-      expect(yield* Effect.flip(type)).toMatchObject(inUse);
-      yield* look;
+      expect((yield* elsewhere).url).toBe("https://example.test/");
       yield* type;
     }),
   ).pipe(Effect.provide(layer)),
@@ -1533,7 +1697,6 @@ it.live("a sign-in joins a tab whose person is still at its view, and types once
       const join = step("open", { reuseExistingTab: true, open: false });
       const look = step("evaluate", { world: "accounts", expression: signInDetectionScript });
       const type = step("evaluate", { expression: "act()" });
-      const inUse = { reason: "humanControl" };
       const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
       yield* viewer.input({
         type: "takeControl",
@@ -1544,20 +1707,19 @@ it.live("a sign-in joins a tab whose person is still at its view, and types once
       // regression: with their view still open, joining queued as the agent's own work and was
       // refused, so the sign-in ended before it could look.
       expect((yield* join).tabId).toBe(tabId);
-      expect(yield* Effect.flip(type)).toMatchObject(inUse);
-      now += 15_000;
-      expect((yield* join).tabId).toBe(tabId);
-      // Their pause hands the page back at the sign-in's first look.
-      yield* look;
-      yield* type;
-      // Taking over with the button ends by itself too: the sign-in joins and waits longer.
+      // Their pause hands the page back at the sign-in's next step.
+      yield* waitsForPerson(type, () => {
+        now += 3_000;
+      });
+      // Taking over with the button ends by itself too: the sign-in joins and waits for them.
       yield* viewer.input({
         type: "takeControl",
         generation: (yield* step("status")).control!.generation,
       });
       expect((yield* join).tabId).toBe(tabId);
-      now += 5_000;
-      expect(yield* Effect.flip(look.pipe(Effect.andThen(type)))).toMatchObject(inUse);
+      yield* waitsForPerson(look.pipe(Effect.andThen(type)), () => {
+        now += 3_000;
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1588,13 +1750,18 @@ it.live("a page dialog the person left open is the agent's to answer, once it ha
       const answer = call("dialog", { accept: true });
       const act = call("evaluate", { expression: "act()" });
       const inUse = { reason: "humanControl" };
-      expect(yield* Effect.flip(answer)).toMatchObject(inUse);
+      const waiting = yield* refusalOf(answer).pipe(Effect.forkChild);
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a short window that shows the step still waits for the person; nothing marks waiting
+      yield* Effect.sleep("300 millis");
+      expect(waiting.pollUnsafe()).toBeUndefined();
       // regression: typing the answer in the viewer showed the page nothing, so it counted as quiet.
-      now += 10_000;
-      yield* viewer.input({ type: "dialogEdit" });
-      now += 10_000;
-      expect(yield* Effect.flip(answer)).toMatchObject(inUse);
-      now += 15_000;
+      for (let edited = 0; edited < 12_000; edited += 2_000) {
+        now += 2_000;
+        yield* viewer.input({ type: "dialogEdit" });
+      }
+      // Ten seconds of their use hands the call back rather than keep it waiting.
+      expect(yield* Fiber.join(waiting)).toContain("A human controls");
+      now += 3_000;
       // regression: the answer waited for a look, and the look for the answer, for good.
       expect(yield* refusalOf(answer)).toContain("Leave this page?");
       expect(accept).not.toHaveBeenCalled();
@@ -1972,8 +2139,8 @@ it.live("a private viewer permits only the engine's look; agents never see what 
         guardedSignIn: true,
       });
       expect((yield* inspect(true)).origin).toBe("https://example.test");
-      expect(yield* write(true).pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
-      clock.mockReturnValue(5_000);
+      // The sign-in's typing waits for the person's pause.
+      yield* waitsForPerson(write(true), () => clock.mockReturnValue(5_000));
       expect(yield* snapshot.pipe(Effect.flip)).toBeDefined();
       yield* inspect(true);
       yield* write(true);
@@ -2003,11 +2170,10 @@ it.live("a private viewer permits only the engine's look; agents never see what 
   ).pipe(Effect.provide(layer)),
 );
 
-it.live("Scient's own work goes on once the person is done, and an agent still looks first", () =>
+it.live("Scient's own work waits while the person uses a tab and goes on once they are done", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { browser, broker } = yield* ready;
-      const inUse = { reason: "humanControl" };
       let now = 0;
       using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
       const own = { ...scope, providerSessionId: personRunSession(scope.threadId) };
@@ -2048,18 +2214,18 @@ it.live("Scient's own work goes on once the person is done, and an agent still l
             generation: opened.control!.generation,
           });
           yield* viewer.input({ type: "text", text: "synthetic-human-input" });
-          // While they use it, the tab is theirs, from Scient's own work too.
-          expect(yield* Effect.flip(work)).toMatchObject(inUse);
-          expect(yield* Effect.flip(step("close"))).toMatchObject(inUse);
+          // While they use it, the tab is theirs: Scient's own work waits for them too.
+          const working = yield* work.pipe(Effect.forkChild);
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a short window that shows the step still waits for the person; nothing marks waiting
+          yield* Effect.sleep("300 millis");
+          expect(working.pollUnsafe()).toBeUndefined();
           // They leave, or stop and keep watching.
           if (leaves) yield* Scope.close(using, Exit.void);
-          else now += 60_000;
+          else now += 3_000;
+          // regression: only an agent's look ended the pause, so this was refused for good.
+          yield* Fiber.join(working);
           if (run === "late sign-out, inspected")
             yield* step("evaluate", { world: "accounts", expression: signInDetectionScript });
-          if (run !== "paper")
-            expect(yield* Effect.flip(step("close", {}, false))).toMatchObject(inUse);
-          // regression: only an agent's look ended the pause, so this was refused for good.
-          yield* work;
           yield* step("close");
           expect(page.isClosed()).toBe(true);
           if (!leaves) yield* Scope.close(using, Exit.void);
@@ -2465,6 +2631,15 @@ const keyed = (input: Record<string, unknown>, key = WORK_KEY) => ({
   ...input,
   scientPersistentKey: key,
 });
+/** Runs `work`, checks that it still waits for the person, then lets them pause. */
+const waitsForPerson = <A, E>(work: Effect.Effect<A, E>, pause: () => void) =>
+  Effect.gen(function* () {
+    const fiber = yield* work.pipe(Effect.forkChild);
+    yield* Effect.sleep("300 millis");
+    expect(fiber.pollUnsafe()).toBeUndefined();
+    pause();
+    return yield* Fiber.join(fiber);
+  });
 const refusalOf = <A, E>(effect: Effect.Effect<A, E>) =>
   effect.pipe(
     Effect.match({
@@ -2819,15 +2994,431 @@ it.live("an agent asked to close waits while a person holds the tab, and needs n
       });
       yield* viewer.input({ type: "takeControl" });
       yield* viewer.input({ type: "text", text: "half an answer" });
-      expect(yield* close.pipe(Effect.flip)).toMatchObject({ reason: "humanControl" });
+      const closing = yield* close.pipe(Effect.forkChild);
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a short window that shows the step still waits for the person; nothing marks waiting
+      yield* Effect.sleep("300 millis");
+      expect(closing.pollUnsafe()).toBeUndefined();
       yield* viewer.input({ type: "releaseControl" });
-      yield* close;
+      yield* Fiber.join(closing);
       const manager = yield* Manager.PreviewManager;
       expect(
         (yield* manager.list({ threadId: scope.threadId })).sessions.map(
           (session) => session.tabId,
         ),
       ).not.toContain(tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// An agent reaches any of its thread's tabs, as the person can; a person using one makes it wait.
+it.live("another agent of the thread acts in an agent's tab and in the person's own tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const other = { ...scope, providerSessionId: "agent-b" };
+      yield* broker.invoke({
+        scope: other,
+        tabId,
+        operation: "navigate",
+        input: { url: "https://example.test/next" },
+      });
+      expect(contexts[0]!.page.url()).toBe("https://example.test/next");
+      expect(
+        yield* broker.invoke({
+          scope: other,
+          tabId,
+          operation: "evaluate",
+          input: { expression: "read()" },
+        }),
+      ).toBe("evaluated");
+      // Acting takes nothing over: the tab stays its opener's, for cleanup and limits.
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: other,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.control).toMatchObject({ owner: "agent", ownedByCaller: false });
+
+      const manager = yield* Manager.PreviewManager;
+      const persons = yield* manager.open({ threadId: scope.threadId, runtime: "server" });
+      expect(
+        yield* broker.invoke({
+          scope: other,
+          tabId: PreviewTabId.make(persons.tabId),
+          operation: "evaluate",
+          input: { expression: "read()" },
+        }),
+      ).toBe("evaluated");
+
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      // The person holds it while they use it; the other agent waits, then takes it back.
+      expect(
+        yield* waitsForPerson(
+          broker.invoke<unknown>({
+            scope: other,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "read()" },
+          }),
+          () => {
+            now += 3_000;
+          },
+        ),
+      ).toBe("evaluated");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// The broker stops waiting at the call's own limit; a script's limit is what is left of it.
+it.live("a script started after the person's pause answers with its job inside the call", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      for (const session of contexts[0]!.sessions) {
+        const send = session.send.getMockImplementation()!;
+        session.send.mockImplementation((method, input) =>
+          method === "Runtime.evaluate" &&
+          (input as { expression?: string }).expression === "slow()"
+            ? new Promise(() => {})
+            : send(method, input),
+        );
+      }
+      let now = 0;
+      using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+
+      const error = yield* waitsForPerson(
+        broker
+          .invoke<void>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "slow()" },
+            timeoutMs: 4_500,
+          })
+          .pipe(Effect.flip),
+        () => {
+          now += 3_000;
+        },
+      );
+
+      expect(error).toMatchObject({ _tag: "PreviewAutomationTimeoutError" });
+      // The broker reports the limit the browser used, when shorter than the call's.
+      const limit = /timed out after (\d+)ms/.exec(error.message)?.[1];
+      expect(error.message).toMatch(/jobId: "[^"]+"/);
+      // 1500 ms were left after the person's 3000; the answer leaves the broker a margin.
+      expect(Number(limit)).toBeLessThan(1_500);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+/** The first event of the tabs' events that `pick` answers. */
+const nextManagerEvent = <A>(
+  events: PubSub.Subscription<PreviewEvent>,
+  pick: (event: PreviewEvent) => A | undefined,
+) =>
+  Stream.fromSubscription(events).pipe(
+    Stream.map(pick),
+    Stream.filter((picked) => picked !== undefined),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
+const openedPopupOf = (events: PubSub.Subscription<PreviewEvent>, openerTabId: string) =>
+  nextManagerEvent(events, (event) =>
+    event.type === "opened" && event.snapshot.openerTabId === openerTabId
+      ? event.snapshot
+      : undefined,
+  );
+
+it.live("a desktop page's pop-up window becomes a tab the agent that caused it drives", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => desktopPopupSubscribed.promise);
+      desktopDetaches.emit("popup", {
+        opener: { threadId: scope.threadId, tabId },
+        popupId: "popup-1",
+        url: "https://accounts.example.test/consent",
+      });
+      const popup = yield* openedPopupOf(events, tabId);
+      const opener = (yield* manager.list({ threadId: scope.threadId })).sessions.find(
+        (session) => session.tabId === tabId,
+      );
+      // Its own window draws it, so clients stream it; it stays behind the page that opened it.
+      expect(popup).toMatchObject({
+        headless: true,
+        reveal: false,
+        automationOwner: opener?.automationOwner,
+      });
+      const popupTabId = PreviewTabId.make(popup.tabId);
+      expect(
+        yield* broker.invoke({
+          scope,
+          tabId: popupTabId,
+          operation: "evaluate",
+          input: { expression: "allow()" },
+        }),
+      ).toBe("evaluated");
+      // The desktop attached the waiting window itself, not a new page.
+      expect(adoptedPopups).toEqual([{ tabId: popup.tabId, popupId: "popup-1" }]);
+      expect(desktopConnections.map(({ endpoint }) => endpoint)).toContain(
+        `ws://desktop/${popup.tabId}`,
+      );
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toContainEqual(
+        expect.objectContaining({
+          tabId: popup.tabId,
+          openerTabId: tabId,
+          owner: "agent",
+          ownedByCaller: true,
+        }),
+      );
+      // Closing the tab closes its window.
+      yield* broker.invoke<void>({ scope, tabId: popupTabId, operation: "close", input: {} });
+      yield* Effect.promise(() => expect.poll(() => closedWindows).toEqual([popup.tabId]));
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// A pop-up's window is its tab's once the server takes it on, so a setup that fails closes it.
+it.live.each([
+  {
+    failure: "never attaches",
+    fail: () => {
+      popupsAttach = false;
+    },
+  },
+  {
+    failure: "fails after attaching",
+    fail: () => {
+      desktopConnectionGate = Promise.withResolvers<void>();
+      desktopConnectionGate.reject(new Error("The connection dropped."));
+      desktopConnectionGate.promise.catch(() => {});
+    },
+  },
+])("a desktop pop-up whose tab $failure leaves no window behind", ({ fail }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => desktopPopupSubscribed.promise);
+      fail();
+      desktopDetaches.emit("popup", {
+        opener: { threadId: scope.threadId, tabId },
+        popupId: "popup-1",
+        url: "https://accounts.example.test/consent",
+      });
+      const popup = yield* openedPopupOf(events, tabId);
+      yield* nextManagerEvent(events, (event) =>
+        event.type === "closed" && event.tabId === popup.tabId ? event : undefined,
+      );
+      expect(closedWindows).toEqual([popup.tabId]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+// Scient Browser: an action that starts a download returns the file in the same answer.
+/** A Playwright download whose file is complete once `finished` settles. */
+const fakeDownload = (
+  url: string,
+  fileName: string,
+  body: string,
+  finished: Promise<void> = Promise.resolve(),
+) => ({
+  failure: async () => {
+    await finished;
+    return null;
+  },
+  delete: async () => {},
+  saveAs: (path: string) => NodeFSP.writeFile(path, body),
+  suggestedFilename: () => fileName,
+  url: () => url,
+});
+const navigationResponse = (
+  page: ReturnType<typeof makeContext>["page"],
+  url: string,
+  contentType: string,
+) =>
+  page.emit("response", {
+    url: () => url,
+    status: () => 200,
+    request: () => ({ isNavigationRequest: () => true, method: () => "GET" }),
+    headers: () => ({ "content-type": contentType }),
+  });
+
+it.effect(
+  "an agent's new desktop tab whose first page is a download loads it from the server and returns the file",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker } = yield* ready;
+        desktopRendersNext = true;
+        const url = "https://docs.example.test/spreadsheets/d/1/export?format=csv";
+        initialNavigation = async () => {
+          const page = desktopConnections[0]!.context.page;
+          navigationResponse(page, url, "text/csv; charset=utf-8");
+          page.emit("download", fakeDownload(url, "Budget.csv", "a,b\n1,2\n"));
+          throw new Error("page.goto: Download is starting");
+        };
+
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { url, reuseExistingTab: false, open: false },
+        });
+
+        // regression: the desktop loaded the export itself, before the server could take it.
+        expect(desktopConnections[0]!.context.page.goto).toHaveBeenCalledWith(
+          url,
+          expect.anything(),
+        );
+        expect(opened.download).toEqual({
+          state: "saved",
+          fileName: "Budget.csv",
+          url,
+          path: opened.downloads?.[0]?.path,
+          sizeBytes: 8,
+          mimeType: "text/csv",
+        });
+        expect(yield* Effect.promise(() => NodeFSP.readFile(opened.download!.path!, "utf8"))).toBe(
+          "a,b\n1,2\n",
+        );
+        expect(opened.downloads).toEqual([
+          expect.objectContaining({ fileName: "Budget.csv", sizeBytes: 8, mimeType: "text/csv" }),
+        ]);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("navigating a tab to a file returns the saved file instead of an error", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const url = "https://example.test/archive/main.zip";
+      initialNavigation = async () => {
+        page.emit("download", fakeDownload(url, "main.zip", "PK"));
+        throw new Error("page.goto: Download is starting");
+      };
+
+      const navigated = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url },
+      });
+
+      expect(navigated.download).toMatchObject({
+        state: "saved",
+        fileName: "main.zip",
+        sizeBytes: 2,
+        mimeType: "application/zip",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("the person's pop-up becomes a tab too, and leaves when its window closes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      desktopRendersNext = true;
+      const persons = yield* manager.open({ threadId: scope.threadId, runtime: "server" });
+      const personsTab = PreviewTabId.make(persons.tabId);
+      yield* broker.invoke({ scope, tabId: personsTab, operation: "status", input: {} });
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => desktopPopupSubscribed.promise);
+      desktopDetaches.emit("popup", {
+        opener: { threadId: scope.threadId, tabId: persons.tabId },
+        popupId: "popup-2",
+        url: "https://accounts.example.test/sign-in",
+      });
+      const popup = yield* openedPopupOf(events, persons.tabId);
+      expect(popup.automationOwner).toBeUndefined();
+      expect(
+        yield* broker.invoke({
+          scope,
+          tabId: PreviewTabId.make(popup.tabId),
+          operation: "evaluate",
+          input: { expression: "fill()" },
+        }),
+      ).toBe("evaluated");
+      // The page closed its own window once the flow reported back.
+      yield* Effect.promise(() => desktopDetachReady.promise);
+      desktopDetaches.emit("detach", { threadId: scope.threadId, tabId: popup.tabId });
+      // Its session closes, so clients go back to the page that opened it.
+      yield* nextManagerEvent(events, (event) =>
+        event.type === "closed" && event.tabId === popup.tabId ? event : undefined,
+      );
+      // Its window is already gone.
+      expect(closedWindows).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a click whose navigation becomes a download waits for the file and returns it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const url = "https://example.test/report.pdf";
+      const saved = Promise.withResolvers<void>();
+      const navigation = {
+        url: () => url,
+        method: () => "GET",
+        isNavigationRequest: () => true,
+        frame: () => page,
+        redirectedFrom: () => null,
+        headers: () => ({}),
+        allHeaders: async () => ({}),
+        resourceType: () => "document",
+        failure: () => ({ errorText: "net::ERR_ABORTED" }),
+      };
+      Object.assign(page, {
+        mouse: {
+          // As Playwright reports it: the click's navigation is aborted when it becomes a
+          // download, and the file is saved afterwards.
+          click: async () => {
+            page.emit("request", navigation);
+            page.emit("requestfailed", navigation);
+            // The file arrives after the click returns.
+            setImmediate(() => {
+              page.emit("download", fakeDownload(url, "report.pdf", "%PDF", saved.promise));
+              setImmediate(() => saved.resolve());
+            });
+          },
+        },
+      });
+
+      const clicked = yield* broker.invoke<{ download?: unknown }>({
+        scope,
+        tabId,
+        operation: "click",
+        input: { x: 10, y: 10 },
+      });
+
+      expect(clicked?.download).toMatchObject({
+        state: "saved",
+        fileName: "report.pdf",
+        sizeBytes: 4,
+        mimeType: "application/pdf",
+      });
     }),
   ).pipe(Effect.provide(layer)),
 );

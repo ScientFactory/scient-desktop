@@ -13,11 +13,18 @@ import { previewProfileFallback } from "../../../scient/accounts/agent/previewPr
 import { persistentOpen } from "../../../scient/accounts/agent/persistentOpen.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
 import { QUIET_WAIT_MS, RESUME_GUIDANCE } from "../../../scient/browser/HumanControl.ts";
+import {
+  awaitPersonSignIn,
+  PERSON_SIGN_IN_PENDING,
+  personSignInKey,
+} from "../../../scient/accounts/agent/personSignIn.ts";
 import type {
   PreviewAutomationControlInterruptedError,
   PreviewAutomationExecutionError,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import {
   isChromeProfileId,
   newChromeLifetime,
@@ -31,6 +38,8 @@ import * as Schema from "effect/Schema";
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
+  // SCIENT-FORK
+  PREVIEW_EVALUATE_INLINE_MAX_BYTES,
   PreviewAutomationRecordingTransferError,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
@@ -140,6 +149,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       },
       scope,
       operation,
+      // SCIENT-FORK: only the agent's own script can claim a download as the agent's.
+      ...(operation === "evaluate" ? { agentScript: true as const } : {}),
       input: {
         ...(input as object),
         ...persistent,
@@ -185,8 +196,31 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
                 "This person is still editing. Work on other tabs or call preview_snapshot again to wait. Do not repeat the interrupted action or ask for a message.",
             });
           const persistent = yield* persistentOpen(accountScope, tab.profileId);
-          const resume = snapshot && intervention === "ready";
-          const leftMs = Math.min(budgetMs, (yield* remainingMs) + (resume ? QUIET_WAIT_MS : 0));
+          // A tab left on a sign-in only the person can finish: the look waits for them first.
+          const { personSignIns } = yield* (yield* AccountsService).signInAttempts;
+          const signingIn = snapshot
+            ? personSignIns.get(personSignInKey(scope.threadId, tab.tabId))
+            : undefined;
+          const waited = signingIn
+            ? yield* awaitPersonSignIn(scope, {
+                tabId: tab.tabId,
+                requestedUrl: signingIn.requestedUrl,
+                persistent,
+              })
+            : undefined;
+          if (waited?.outcome === "waiting")
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: PERSON_SIGN_IN_PENDING,
+            });
+          // The person who just signed in there paused it: this look is the fresh observation.
+          const resume =
+            snapshot &&
+            (intervention === "ready" ||
+              (waited?.outcome === "done" && waited.status.control?.intervention === "ready"));
+          const leftMs = signingIn
+            ? budgetMs
+            : Math.min(budgetMs, (yield* remainingMs) + (resume ? QUIET_WAIT_MS : 0));
           if (leftMs < 1) return yield* expired;
           // Only the tab we waited for can supply the new snapshot.
           return yield* request(leftMs, persistent, resume ? tab.tabId : undefined);
@@ -278,6 +312,46 @@ const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
         }),
     ),
   );
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — A result too large to return inline is written where screenshots go.
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/**
+ * Returns a value as is up to the inline limit; a larger one is written to a file, text as
+ * text and anything else as JSON, and its path returned, so no result is lost to its size.
+ */
+const evaluationValue = Effect.fn("PreviewToolkit.evaluationValue")(function* (value: unknown) {
+  // The browser returned this value as JSON, so it encodes.
+  const json = yield* encodeJson(value).pipe(Effect.orDie);
+  const bytes = Buffer.byteLength(json, "utf8");
+  if (bytes <= PREVIEW_EVALUATE_INLINE_MAX_BYTES) return { value };
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const millis = yield* Clock.currentTimeMillis;
+  const unique = (yield* Random.nextIntBetween(0, 0xffffff)).toString(16).padStart(6, "0");
+  const text = typeof value === "string";
+  // The file holds text as it is, so its size is the text's, not its JSON's.
+  const contents = text ? value : json;
+  const fileBytes = text ? Buffer.byteLength(contents, "utf8") : bytes;
+  const valuePath = path.join(
+    config.browserArtifactsDir,
+    `browser-evaluate-${millis.toString(36)}-${unique}.${text ? "txt" : "json"}`,
+  );
+  yield* fileSystem.makeDirectory(config.browserArtifactsDir, { recursive: true }).pipe(
+    // Page results can hold the person's data, so only their account may read the file.
+    Effect.andThen(fileSystem.writeFileString(valuePath, contents, { mode: 0o600, flag: "wx" })),
+    Effect.mapError(
+      (cause) =>
+        new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: `The script finished, but its ${fileBytes}-byte result could not be saved to ${valuePath}: ${cause.message}`,
+        }),
+    ),
+  );
+  return { valuePath, valueBytes: fileBytes };
+});
 // SCIENT-FORK:END
 
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
@@ -541,17 +615,20 @@ const handlers = {
       ),
     ),
   ),
-  preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
-    // SCIENT-FORK
+  // SCIENT-FORK:START — The agent's limit is the browser's, and a large result comes as a file.
+  preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, timeoutMs, ...input }) =>
     resumeAfterGesture(
-      invoke<unknown>("evaluate", input, undefined, tabId).pipe(
-        Effect.map(({ result, toolIcon }) => ({
-          value: result ?? null,
-          ...(toolIcon ? { toolIcon } : {}),
-        })),
+      invoke<unknown>("evaluate", input, timeoutMs, tabId).pipe(
+        Effect.flatMap(({ result, toolIcon }) =>
+          Effect.map(evaluationValue(result ?? null), (value) => ({
+            ...value,
+            ...(toolIcon ? { toolIcon } : {}),
+          })),
+        ),
       ),
     ),
   ),
+  // SCIENT-FORK:END
   preview_wait_for: McpToolAccess.readsAsCaller((input) =>
     invokeTargeted<object>("waitFor", input, input.timeoutMs),
   ),

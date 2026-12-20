@@ -2828,13 +2828,11 @@ every other paste and all typing alone. Drop the seam if upstream fixes this in 
 
 ## Browser downloads and composer focus
 
-Browser download attribution is upstream's, unchanged: `DesktopBrowserHost.humanStartedDownload`
-treats a download as the person's unless agent CDP input reached the tab in the last 5 seconds,
-and only then does `Manager.ts` copy it to ~/Downloads. Do not attribute downloads from the guest
-preload's input reports. Chrome's PDF viewer is an out-of-process frame the preload never runs in,
-so its Download button would never count as the person's, and the file would be lost when the tab
-closes (this happened between the 2026-10-09 alignment and 2026-10-30). Keep the preload's input
-reports asynchronous; a synchronous IPC per key or click makes page typing wait on the main process.
+Scient attributes a download to the last person or agent to act in that tab. An agent's
+navigation or press can start a slow export. Reading a page does not claim its downloads.
+Only the person's downloads go to ~/Downloads. Keep the guest's input reports asynchronous
+and test the native PDF viewer separately, since the guest preload does not run inside its
+out-of-process frame.
 
 Two marked focus seams keep the caret where the person is typing:
 

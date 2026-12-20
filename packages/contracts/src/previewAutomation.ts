@@ -59,6 +59,11 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "networkList",
   "networkRequest",
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — Scient Browser: each tab's own clipboard.
+  "paste",
+  "copy",
+  "cut",
+  // SCIENT-FORK:END
 ] as const;
 export const PreviewAutomationOperation = Schema.Literals([
   ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
@@ -95,6 +100,18 @@ export const PreviewAutomationLoadError = Schema.Struct({
   description: Schema.String,
 });
 export type PreviewAutomationLoadError = typeof PreviewAutomationLoadError.Type;
+// SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+export const PreviewAutomationDownload = Schema.Struct({
+  state: Schema.Literals(["saved", "downloading", "failed"]),
+  fileName: Schema.String,
+  url: Schema.String,
+  path: Schema.optional(Schema.String),
+  sizeBytes: Schema.optional(Schema.Number),
+  mimeType: Schema.optional(Schema.String),
+  note: Schema.optional(Schema.String),
+}).annotate({ description: "The file this call downloaded instead of showing a page." });
+export type PreviewAutomationDownload = typeof PreviewAutomationDownload.Type;
+// SCIENT-FORK:END
 
 export const PreviewAutomationStatus = Schema.Struct({
   // SCIENT-FORK:START — Scient Accounts: tell agents when a page needs another account.
@@ -146,12 +163,19 @@ export const PreviewAutomationStatus = Schema.Struct({
         fileName: Schema.String,
         path: Schema.String,
         sizeBytes: Schema.Number,
+        // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+        mimeType: Schema.optional(Schema.String),
+        // SCIENT-FORK:END
         url: Schema.String,
         completedAt: Schema.String,
       }),
     ),
   ),
-  /** Server hosts: all thread tabs are readable; actions require ownedByCaller or an unclaimed tab without human control. */
+  // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
+  download: Schema.optional(PreviewAutomationDownload),
+  // SCIENT-FORK:END
+  // SCIENT-FORK: Scient agents act in any of the thread's tabs.
+  /** Server hosts: an agent reads and acts in any of the thread's tabs no human controls. */
   tabs: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -329,6 +353,13 @@ const PointerTargetFields = {
   locator: Schema.optional(Locator),
   x: Schema.optional(Schema.Finite),
   y: Schema.optional(Schema.Finite),
+  // SCIENT-FORK:START — Clicking where the agent looked: the server converts image pixels.
+  coordinateSpace: Schema.optional(
+    Schema.Literals(["page", "screenshot"]).annotate({
+      description: "x,y are page CSS pixels (default) or snapshot image pixels.",
+    }),
+  ),
+  // SCIENT-FORK:END
   timeoutMs: OptionalTimeoutMs,
 };
 
@@ -338,12 +369,18 @@ const singlePointerTarget = Schema.makeFilter(
     readonly locator?: string | undefined;
     readonly x?: number | undefined;
     readonly y?: number | undefined;
+    // SCIENT-FORK
+    readonly coordinateSpace?: "page" | "screenshot" | undefined;
   }) => {
     const selectorModes =
       Number(input.selector !== undefined) + Number(input.locator !== undefined);
     const hasX = input.x !== undefined;
     const hasY = input.y !== undefined;
     if (hasX !== hasY) return "Coordinates require both x and y.";
+    // SCIENT-FORK:START
+    if (input.coordinateSpace !== undefined && !hasX)
+      return "coordinateSpace applies only to x and y.";
+    // SCIENT-FORK:END
     const coordinateModes = hasX && hasY ? 1 : 0;
     return selectorModes + coordinateModes === 1 || "Provide exactly one target.";
   },
@@ -453,15 +490,69 @@ export const PreviewAutomationScrollInput = Schema.Struct({
   deltaY: Schema.optional(Schema.Finite),
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator),
+  // SCIENT-FORK:START — Scient Browser: the wheel turns over a point, like a mouse.
+  x: Schema.optional(Schema.Finite),
+  y: Schema.optional(Schema.Finite),
+  // SCIENT-FORK:END
 }).check(
   Schema.makeFilter((input) => {
     if (input.selector !== undefined && input.locator !== undefined) {
       return "Provide at most one of selector or locator.";
     }
+    // SCIENT-FORK:START
+    if ((input.x === undefined) !== (input.y === undefined))
+      return "Coordinates require both x and y.";
+    if (input.x !== undefined && (input.selector !== undefined || input.locator !== undefined)) {
+      return "Provide a locator or coordinates, not both.";
+    }
+    // SCIENT-FORK:END
     return input.deltaX !== undefined || input.deltaY !== undefined || "Provide deltaX or deltaY.";
   }),
 );
 export type PreviewAutomationScrollInput = typeof PreviewAutomationScrollInput.Type;
+
+// SCIENT-FORK:START — Scient Browser: wheel scrolling and each tab's own clipboard.
+export const PreviewAutomationScrollResult = Schema.Struct({
+  scrolled: Schema.optional(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })).annotate({
+    description:
+      "Pixels the scrollable areas under the wheel moved. Absent when none did; a canvas app may still have scrolled.",
+  }),
+});
+export type PreviewAutomationScrollResult = typeof PreviewAutomationScrollResult.Type;
+
+/** Clipboard data by MIME type, such as text/plain, text/html or an app's own format. */
+export const PreviewAutomationClipboardFormats = Schema.Record(Schema.String, Schema.String);
+export type PreviewAutomationClipboardFormats = typeof PreviewAutomationClipboardFormats.Type;
+
+export const PreviewAutomationPasteInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  formats: Schema.optional(PreviewAutomationClipboardFormats),
+  timeoutMs: OptionalTimeoutMs,
+});
+export type PreviewAutomationPasteInput = typeof PreviewAutomationPasteInput.Type;
+
+export const PreviewAutomationPasteResult = Schema.Struct({
+  paste: Schema.Literals(["handled", "inserted", "ignored"]),
+  as: Schema.optional(Schema.Literals(["html", "nodes", "text"])).annotate({
+    description:
+      "How an unhandled paste was inserted: html as the browser does, nodes built one by one where the page refuses HTML strings, or text.",
+  }),
+});
+export type PreviewAutomationPasteResult = typeof PreviewAutomationPasteResult.Type;
+
+export const PreviewAutomationCopyInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  timeoutMs: OptionalTimeoutMs,
+});
+export type PreviewAutomationCopyInput = typeof PreviewAutomationCopyInput.Type;
+
+export const PreviewAutomationCopyResult = Schema.Struct({
+  formats: PreviewAutomationClipboardFormats,
+  /** Formats too large to return, by length; the tab's clipboard still holds them for paste. */
+  omitted: Schema.optional(Schema.Record(Schema.String, Schema.Int)),
+});
+export type PreviewAutomationCopyResult = typeof PreviewAutomationCopyResult.Type;
+// SCIENT-FORK:END
 
 /** Strict input for each `preview_act` action. */
 export const PreviewAutomationActInputs = {
@@ -473,6 +564,11 @@ export const PreviewAutomationActInputs = {
   upload: PreviewAutomationUploadInput,
   press: PreviewAutomationPressInput,
   scroll: PreviewAutomationScrollInput,
+  // SCIENT-FORK:START
+  paste: PreviewAutomationPasteInput,
+  copy: PreviewAutomationCopyInput,
+  cut: PreviewAutomationCopyInput,
+  // SCIENT-FORK:END
 } as const;
 export type PreviewAutomationAction = keyof typeof PreviewAutomationActInputs;
 
@@ -487,12 +583,19 @@ export const PreviewAutomationActInput = Schema.Struct({
     "upload",
     "press",
     "scroll",
+    // SCIENT-FORK:START
+    "paste",
+    "copy",
+    "cut",
+    // SCIENT-FORK:END
   ]),
   ...PreviewAutomationTabTargetFields,
   locator: Schema.optional(Locator),
   selector: Schema.optional(LegacySelector),
   x: Schema.optional(Schema.Finite),
   y: Schema.optional(Schema.Finite),
+  // SCIENT-FORK
+  coordinateSpace: PointerTargetFields.coordinateSpace,
   button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
   clickCount: Schema.optional(Schema.Int),
   text: Schema.optional(Schema.String),
@@ -505,15 +608,40 @@ export const PreviewAutomationActInput = Schema.Struct({
   modifiers: PreviewAutomationPressInput.fields.modifiers,
   deltaX: Schema.optional(Schema.Finite),
   deltaY: Schema.optional(Schema.Finite),
+  // SCIENT-FORK
+  formats: Schema.optional(PreviewAutomationClipboardFormats),
   timeoutMs: Schema.optional(Schema.Int),
 });
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
 
+// SCIENT-FORK:START — Long page scripts keep running past the wait, and their result stays claimable.
+/** The longest a page script may be waited for in one call. */
+export const PREVIEW_EVALUATE_MAX_TIMEOUT_MS = 600_000;
+/** Results larger than this are written to a file and the path returned instead. */
+export const PREVIEW_EVALUATE_INLINE_MAX_BYTES = 64_000;
+
 export const PreviewAutomationEvaluateInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  expression: TrimmedNonEmptyString.check(Schema.isMaxLength(64_000)),
+  expression: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64_000))),
   awaitPromise: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
-});
+  jobId: Schema.optional(
+    Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(64)).annotate({
+      description: "Wait for an earlier script still running, instead of expression.",
+    }),
+  ),
+  timeoutMs: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThan(0))
+      .check(Schema.isLessThanOrEqualTo(PREVIEW_EVALUATE_MAX_TIMEOUT_MS))
+      .annotate({ description: "Default 15000, up to 600000." }),
+  ),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      Number(input.expression !== undefined) + Number(input.jobId !== undefined) === 1 ||
+      "Provide exactly one of expression or jobId.",
+  ),
+);
+// SCIENT-FORK:END
 export type PreviewAutomationEvaluateInput = typeof PreviewAutomationEvaluateInput.Type;
 
 export const PreviewAutomationWaitForInput = Schema.Struct({
@@ -579,12 +707,20 @@ export const PreviewAutomationSnapshot = Schema.Struct({
   consoleEntries: Schema.Array(PreviewAutomationConsoleEntry),
   networkEntries: Schema.Array(PreviewAutomationNetworkEntry),
   actionTimeline: Schema.Array(PreviewAutomationActionEvent),
+  // SCIENT-FORK:START — A failed picture leaves the page text: pixels are absent, the size stays.
   screenshot: Schema.Struct({
-    mimeType: Schema.Literal("image/png"),
-    data: Schema.String,
+    mimeType: Schema.optional(Schema.Literal("image/png")),
+    data: Schema.optional(Schema.String),
     width: Schema.Int,
     height: Schema.Int,
+    /** CSS pixels per image pixel, for clicking where the image shows something. */
+    cssPerPixel: Schema.optional(Schema.Finite),
   }),
+  /** Why a requested picture is missing. `failureClass` is a fixed reason analytics keep. */
+  imageUnavailable: Schema.optional(
+    Schema.Struct({ reason: Schema.String, failureClass: Schema.optional(Schema.String) }),
+  ),
+  // SCIENT-FORK:END
   /** The capture before `screenshot` was capped for the agent, when requested and larger. */
   fullScreenshot: Schema.optional(
     Schema.Struct({ data: Schema.String, width: Schema.Int, height: Schema.Int }),
@@ -661,6 +797,8 @@ export type PreviewAutomationHostFocus = typeof PreviewAutomationHostFocus.Type;
 export const PreviewAutomationRequest = Schema.Struct({
   // SCIENT-FORK:START — Set by the server broker for the guarded Accounts engine only.
   scientSignIn: Schema.optionalKey(Schema.Literal(true)),
+  /** Set by the server broker for the agent's own page script (preview_evaluate) only. */
+  scientAgentScript: Schema.optionalKey(Schema.Literal(true)),
   // SCIENT-FORK:END
   requestId: TrimmedNonEmptyString,
   threadId: ThreadId,
@@ -831,6 +969,11 @@ export const PreviewAutomationTimeoutDetail = Schema.Struct({
   pendingStages: Schema.Array(PreviewAutomationSnapshotStage).check(Schema.isMaxLength(5)),
 });
 
+// SCIENT-FORK:START — The last steps Playwright logged before an action timed out.
+export const PREVIEW_AUTOMATION_MAX_TIMEOUT_STEPS = 12;
+export const PREVIEW_AUTOMATION_MAX_TIMEOUT_STEP_CHARS = 200;
+// SCIENT-FORK:END
+
 export class PreviewAutomationTimeoutError extends Schema.TaggedError<PreviewAutomationTimeoutError>()(
   "PreviewAutomationTimeoutError",
   {
@@ -838,6 +981,8 @@ export class PreviewAutomationTimeoutError extends Schema.TaggedError<PreviewAut
     ...PreviewAutomationOptionalRemoteDiagnosticFields,
     pendingStages: Schema.optional(PreviewAutomationTimeoutDetail.fields.pendingStages),
     reason: Schema.optional(Schema.String),
+    // SCIENT-FORK
+    steps: Schema.optional(Schema.Array(Schema.String)),
   },
 ) {
   override get message(): string {
@@ -846,7 +991,12 @@ export class PreviewAutomationTimeoutError extends Schema.TaggedError<PreviewAut
       ? ` Waiting for: ${this.pendingStages.join(", ")}.`
       : "";
     const reason = this.reason === undefined ? "" : ` ${this.reason}`;
-    return `${summary}${stages}${reason}`;
+    // SCIENT-FORK:START
+    const steps = this.steps?.length
+      ? `\nLast steps before the timeout:\n${this.steps.map((step) => `- ${step}`).join("\n")}`
+      : "";
+    return `${summary}${stages}${reason}${steps}`;
+    // SCIENT-FORK:END
   }
 }
 
@@ -871,8 +1021,9 @@ export class PreviewAutomationControlInterruptedError extends Schema.TaggedError
   },
 ) {
   override get message(): string {
+    // SCIENT-FORK: only closing another session's tab unasked is refused.
     if (this.reason === "agentMismatch")
-      return "This browser tab belongs to another agent session or a human. Open your own tab.";
+      return "This browser tab belongs to another agent session.";
     if (this.reason === "unclaimedTab")
       return "This tab has no agent owner. Ask the user to close it in the browser panel.";
     if (this.reason === "humanControl")

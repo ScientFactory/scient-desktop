@@ -1,5 +1,9 @@
 import {
   PREVIEW_AUTOMATION_V1_OPERATIONS,
+  // SCIENT-FORK:START
+  PREVIEW_AUTOMATION_MAX_TIMEOUT_STEP_CHARS,
+  PREVIEW_AUTOMATION_MAX_TIMEOUT_STEPS,
+  // SCIENT-FORK:END
   PreviewAutomationClientDisconnectedError,
   PreviewAutomationControlInterruptedError,
   PreviewAutomationControlReason,
@@ -63,6 +67,11 @@ export interface PreviewAutomationInvokeInput {
   readonly chromeLifetime?: AbortController;
   /** Only Accounts may drive a private sign-in. Never read from tool arguments. */
   readonly guardedSignIn?: true;
+  /**
+   * The agent's own page script (preview_evaluate): a download it starts is the agent's.
+   * Scient's own evaluations leave it out, so they never claim the person's download.
+   */
+  readonly agentScript?: true;
   // SCIENT-FORK:END
   readonly operation: PreviewAutomationOperation;
   readonly input: unknown;
@@ -248,6 +257,18 @@ const truncateReason = (reason: string): string => {
   return reason.slice(0, splitsPair ? MAX_REASON_CHARS - 1 : MAX_REASON_CHARS);
 };
 const decodeTimeoutDetail = Schema.decodeUnknownOption(PreviewAutomationTimeoutDetail);
+// SCIENT-FORK:START — The server browser's last Playwright steps, bounded again on receipt.
+const readRemoteSteps = (detail: unknown): { readonly steps?: ReadonlyArray<string> } => {
+  const steps =
+    typeof detail === "object" && detail !== null && "steps" in detail ? detail.steps : undefined;
+  if (!Array.isArray(steps)) return {};
+  const kept = steps
+    .filter((step): step is string => typeof step === "string")
+    .slice(-PREVIEW_AUTOMATION_MAX_TIMEOUT_STEPS)
+    .map((step) => step.slice(0, PREVIEW_AUTOMATION_MAX_TIMEOUT_STEP_CHARS).toWellFormed());
+  return kept.length === 0 ? {} : { steps: kept };
+};
+// SCIENT-FORK:END
 
 const classifyResponseError = (
   context: PreviewAutomationRequestErrorContext,
@@ -309,6 +330,11 @@ const classifyResponseError = (
           ? {}
           : { timeoutMs: Math.min(context.timeoutMs, remoteTimeoutMs) }),
         ...(Option.isSome(detail) ? { pendingStages: detail.value.pendingStages } : {}),
+        // SCIENT-FORK:START
+        ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+          ? readRemoteSteps(error.detail)
+          : {}),
+        // SCIENT-FORK:END
       });
     }
     case "PreviewAutomationControlInterruptedError": {
@@ -402,11 +428,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const config = yield* Effect.serviceOption(ServerConfig);
   const home = yield* HostProcess.HomeDirectory;
   const environment = yield* HostProcess.Environment;
-  const chrome = new ChromeTabs(async (signal) =>
-    sharedChrome(
-      signal,
-      await chromeRegistries(home, environment, Option.getOrUndefined(config)?.stateDir),
-    ),
+  const chrome = new ChromeTabs(
+    async (signal) =>
+      sharedChrome(
+        signal,
+        await chromeRegistries(home, environment, Option.getOrUndefined(config)?.stateDir),
+      ),
+    yield* HostProcess.Platform,
   );
   // SCIENT-FORK:END
   const random = yield* SecureRandom.SecureRandom;
@@ -756,6 +784,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             connection.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
               ? { scientSignIn: true as const }
               : {}),
+            ...(input.agentScript ? { scientAgentScript: true as const } : {}),
             // SCIENT-FORK:END
             operation: input.operation,
             input: input.input,
