@@ -585,9 +585,9 @@ you hide every environment that holds the project you picked, the filter returns
 projects**; when you uncheck every environment, Scient keeps that project and picks it again once
 you show an environment that holds it. A dot on **Projects** shows while environments are hidden.
 
-Click a project's name to show only that project. To combine several, click the icon at the start
-of each row, or **Shift-click** or **Shift+Enter** a row, then **Done**. **All projects** clears the
-filter.
+Click a project's name to show only that project. To combine several, click the icon or the circle
+after it on each row you want, or **Shift-click** or **Shift+Enter** a row, then **Done**. A check
+marks each chosen row. **All projects** clears the filter.
 
 ### Favorite threads
 
@@ -599,7 +599,8 @@ thread: it stays pinned, active, snoozed or settled as before, and keeps its pro
 **Favorites** sits below **All projects** in **Projects**. Choose it alone to show your starred
 threads from every project. Add projects to it to show every thread in those projects plus your
 starred threads elsewhere; a starred thread in a chosen project appears once. Search and section
-lists follow the same selection. Favorites are saved on this device and survive reloads, but they
+lists follow the same selection. Starred threads that settled long ago are fetched when you choose
+**Favorites**, so they still appear under **Settled**. Favorites are saved on this device and survive reloads, but they
 don't sync to your other devices.
 
 ## Find threads

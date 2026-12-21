@@ -51,7 +51,6 @@ import {
 import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
-  filterVisibleThreadListThreads,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
@@ -196,6 +195,13 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
+// SCIENT-FORK:START
+import { useFavoriteThreadFamilies } from "../scient/sidebar/favoriteThreadFamilies";
+import {
+  countFavoriteThreads,
+  isListedSettledInFavoritesScope,
+} from "../scient/sidebar/favoriteThreadFamilies.logic";
+// SCIENT-FORK:END
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import {
@@ -700,7 +706,12 @@ function useSidebarThreads(input: {
     workingRouteThreadKey: routeRowThreadKey,
     parkedRouteThreadKey: shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
-    isListedSettled: olderSettledShelf.isListed,
+    // SCIENT-FORK: a starred thread in scope lists once loaded, below the frontier too.
+    isListedSettled:
+      scopedThreadKeys === null
+        ? olderSettledShelf.isListed
+        : (thread) =>
+            isListedSettledInFavoritesScope(thread, scopedThreadKeys, olderSettledShelf.isListed),
     unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
   const olderSettledFailed = useOlderSettledShelfGrowth(
@@ -1499,14 +1510,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : undefined;
   // SCIENT-FORK:START — the starred threads the Favorites row would list here: archived ones,
   // hidden environments and threads shown under a parent stay out, as in the list.
-  const favoriteThreadCount =
-    favoriteThreadKeys.size === 0
-      ? 0
-      : filterVisibleThreadListThreads(threads, {
-          scopedProjectKeys: EMPTY_SCOPE_KEYS,
-          scopedThreadKeys: favoriteThreadKeys,
-          delegatedUnderParent,
-        }).length;
+  // Starred threads the shells left out (older settled) are read by themselves: merged into the
+  // list while Favorites is in scope, and counted either way. The count waits for those reads.
+  const unloadedFavoriteRows = useFavoriteThreadFamilies({
+    favoriteKeys: favoriteThreadKeys,
+    environmentIds: [...serverConfigs],
+    mergeIntoList: favoritesInScope,
+  });
+  const favoriteThreadCount = countFavoriteThreads({
+    favoriteKeys: favoriteThreadKeys,
+    loaded: threads,
+    unloaded: unloadedFavoriteRows,
+    delegatedUnderParent,
+  });
   // SCIENT-FORK:END
   // SCIENT-FORK:START — message search also covers the projects of starred threads; the
   // scope's thread filter then keeps only the starred ones from those projects.

@@ -61,6 +61,9 @@ function identityKey(value: string) {
   return value;
 }
 
+// SCIENT-FORK:START — every row's icon is followed by one selection slot, so names line up and the
+// mark never covers the icon: a filled check on chosen rows, an empty ring on rows the icon toggles,
+// and nothing on the rest (Add project, an unchosen All projects).
 function ProjectScopeRowIcon(props: {
   readonly isSelected: boolean;
   readonly children: ReactNode;
@@ -68,18 +71,28 @@ function ProjectScopeRowIcon(props: {
   readonly toggleable?: boolean;
 }) {
   return (
-    <span className="relative flex shrink-0">
+    <span className="flex shrink-0 items-center gap-1.5">
       {props.children}
-      {props.isSelected ? (
-        <span className="pointer-events-none absolute -end-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
-          <CheckIcon className="size-2 text-primary-foreground" strokeWidth={4} aria-hidden />
-        </span>
-      ) : props.toggleable ? (
-        <span className="pointer-events-none absolute -end-1 -bottom-1 size-3 rounded-full border border-muted-foreground/45 bg-popover ring-2 ring-popover transition-colors group-hover/scope-toggle:border-primary group-hover/scope-toggle:bg-primary/15" />
-      ) : null}
+      <span
+        data-testid="project-scope-check"
+        data-selected={props.isSelected ? "" : undefined}
+        className={cn(
+          "pointer-events-none grid size-3.5 shrink-0 place-items-center rounded-full",
+          props.isSelected
+            ? "bg-primary"
+            : props.toggleable
+              ? "border border-muted-foreground/55 transition-colors group-hover/scope-toggle:border-primary group-hover/scope-toggle:bg-primary/15 in-data-highlighted:border-foreground/70"
+              : null,
+        )}
+      >
+        {props.isSelected ? (
+          <CheckIcon className="size-2.5 text-primary-foreground" strokeWidth={3.5} aria-hidden />
+        ) : null}
+      </span>
     </span>
   );
 }
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — a row's icon adds it to or removes it from the selection without closing
 // the menu; its name still opens it alone. Keyboard users have Shift+Enter, so the button stays
@@ -104,7 +117,7 @@ function ProjectScopeToggle(props: {
           tabIndex={-1}
           aria-hidden="true"
           data-testid="project-scope-toggle"
-          className="group/scope-toggle -my-1 -ms-1.5 flex shrink-0 cursor-pointer self-stretch items-center rounded-sm px-1.5 outline-none"
+          className="group/scope-toggle -my-1 -ms-1.5 -me-1 flex shrink-0 cursor-pointer items-center self-stretch rounded-sm ps-1.5 pe-1 outline-none"
           onPointerDown={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
           onMouseDown={(event) => event.preventDefault()}
@@ -133,7 +146,8 @@ export interface SidebarProjectScopeMenuProps {
   readonly projectScopeKeys: readonly string[];
   // SCIENT-FORK:START — the Favorites row: starred threads across projects.
   readonly favoritesSelected: boolean;
-  readonly favoriteCount: number;
+  // Null while starred threads outside the shells are still being read: no count shows.
+  readonly favoriteCount: number | null;
   // SCIENT-FORK:END
   readonly showProjectEnvironments: boolean;
   readonly primaryEnvironmentId: EnvironmentId | null;
@@ -519,7 +533,10 @@ export function SidebarProjectScopeMenu({
                   hideIndicator
                   value={key}
                 >
-                  <FolderPlusIcon className="size-4 shrink-0" />
+                  {/* SCIENT-FORK: an empty selection slot keeps its name in line. */}
+                  <ProjectScopeRowIcon isSelected={false}>
+                    <FolderPlusIcon className="size-4 shrink-0" />
+                  </ProjectScopeRowIcon>
                   <span className="min-w-0 truncate text-sm">{label}</span>
                   {/* Keeps "Add project" as tall as the project rows. */}
                   <span className="ms-auto size-7 shrink-0 sm:size-6" />
