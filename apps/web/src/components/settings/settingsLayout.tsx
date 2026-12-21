@@ -347,6 +347,9 @@ export function SettingsRow({
   onResetOverride,
   control,
   alignControl = "center",
+  // SCIENT-FORK:START — let short controls stay beside their label while both fit.
+  compactControl = false,
+  // SCIENT-FORK:END
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
@@ -366,6 +369,10 @@ export function SettingsRow({
   onResetOverride?: () => void;
   control?: ReactNode;
   alignControl?: "center" | "start";
+  // SCIENT-FORK:START — let short controls stay beside their label while both fit.
+  /** Short controls can sit beside the label until the two no longer fit. */
+  compactControl?: boolean;
+  // SCIENT-FORK:END
   serverScoped?: boolean;
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
@@ -461,7 +468,9 @@ export function SettingsRow({
       <SettingsInertControl
         reason={inertReason}
         labelledBy={titleId}
-        className="w-full @min-[32rem]/settings-row:w-auto"
+        // SCIENT-FORK:START — keep compact locked controls sized to content so they stay inline.
+        className={cn(compactControl ? "max-w-full" : "w-full", "@min-[32rem]/settings-row:w-auto")}
+        // SCIENT-FORK:END
       >
         {control}
       </SettingsInertControl>
@@ -530,13 +539,27 @@ export function SettingsRow({
     >
       <div
         className={cn(
-          "flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:gap-8",
+          // SCIENT-FORK:START — let short controls stay beside their label while both fit.
+          compactControl
+            ? alignControl === "start"
+              ? "flex flex-wrap items-start"
+              : "flex flex-wrap items-center"
+            : "flex flex-col",
+          // SCIENT-FORK:END
+          "gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:gap-8",
           alignControl === "start"
             ? "@min-[32rem]/settings-row:items-start"
             : "@min-[32rem]/settings-row:items-center",
         )}
       >
-        <div className="min-w-0 flex-1 space-y-1">
+        <div
+          className={cn(
+            "min-w-0 space-y-1",
+            // SCIENT-FORK:START — flex-auto lets the label claim its width before wrapping a compact control.
+            compactControl ? "flex-auto" : "flex-1",
+            // SCIENT-FORK:END
+          )}
+        >
           <div className="flex min-h-5 items-center gap-1.5">
             <h3
               id={titleId}
@@ -578,7 +601,14 @@ export function SettingsRow({
           ) : null}
         </div>
         {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+          <div
+            className={cn(
+              "flex min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40",
+              // SCIENT-FORK:START — size compact controls to content when inline or wrapped.
+              compactControl ? "max-w-full" : "w-full",
+              // SCIENT-FORK:END
+            )}
+          >
             {renderedControl}
           </div>
         ) : null}

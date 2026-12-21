@@ -147,6 +147,7 @@ export function RecordingDefaultsSettings({
         }
       />
       <SettingsRow
+        compactControl
         title={gt`Correction default`}
         control={
           <TranscriptionSelect
@@ -164,6 +165,7 @@ export function RecordingDefaultsSettings({
       {/* Speaker labels stay hidden until an engine supports diarization. */}
       {context && defaults.correction !== "off" ? <CleanupModelRow recordings /> : null}
       <SettingsRow
+        compactControl
         title={gt`When a transcription finishes`}
         description={gt`Notify me`}
         control={

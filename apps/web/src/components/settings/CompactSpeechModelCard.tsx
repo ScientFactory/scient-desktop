@@ -33,14 +33,6 @@ export function MoreSpeechModels({
   );
 }
 
-export function SpeechModelSummary({ children }: { children: ReactNode }) {
-  return (
-    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 *:min-h-min *:max-w-full *:whitespace-normal *:data-[slot=badge]:leading-3.5 sm:*:data-[slot=badge]:leading-3">
-      {children}
-    </span>
-  );
-}
-
 export function CompactSpeechModelCard({
   name,
   summary,
@@ -59,21 +51,23 @@ export function CompactSpeechModelCard({
   return (
     <Popover>
       <div className="relative min-w-0 rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 transition-colors has-[[data-speech-model-body]:hover]:bg-muted/50 has-[[data-speech-model-body]:focus-visible]:outline has-[[data-speech-model-body]:focus-visible]:outline-ring">
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1">
           <PopoverTrigger
             data-speech-model-body
             aria-label={gt`Open details for ${{ model: name }}`}
             render={
               <button
                 type="button"
-                className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-start wrap-anywhere outline-none after:absolute after:inset-0 after:rounded-xl"
+                className="col-span-full row-span-2 row-start-1 grid min-w-0 cursor-pointer grid-cols-subgrid grid-rows-subgrid items-center text-start wrap-anywhere outline-none after:absolute after:inset-0 after:rounded-xl"
               />
             }
           >
             <span className="text-sm font-medium leading-5">{name}</span>
-            <SpeechModelSummary>{summary}</SpeechModelSummary>
+            <span className="col-span-full flex flex-wrap items-center gap-x-1.5 gap-y-1 *:min-h-min *:max-w-full *:whitespace-normal *:data-[slot=badge]:leading-3.5 sm:*:data-[slot=badge]:leading-3">
+              {summary}
+            </span>
           </PopoverTrigger>
-          <div className="pointer-events-none relative z-10 flex shrink-0 items-center gap-1.5 [&>button]:pointer-events-auto">
+          <div className="pointer-events-none relative z-10 col-start-2 row-start-1 flex items-center self-center gap-1.5 [&>button]:pointer-events-auto">
             <PopoverTrigger
               openOnHover
               delay={150}
