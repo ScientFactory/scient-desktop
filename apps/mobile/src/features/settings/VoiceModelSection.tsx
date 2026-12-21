@@ -177,6 +177,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
           ],
         ] as const)
       : []),
+    // SCIENT-FORK:START — Omit the separator too when a model lists no language.
     // A single-language model's score already names its language.
     ...(model.languages.length > 1
       ? ([
@@ -194,9 +195,10 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
             </>,
           ],
         ] as const)
-      : score
-        ? []
-        : ([["languages", speechLanguageLabel(model.languages[0] ?? "", locale)]] as const)),
+      : !score && model.languages[0]
+        ? ([["languages", speechLanguageLabel(model.languages[0], locale)]] as const)
+        : []),
+    // SCIENT-FORK:END
     ["size", formatBytes(model.size)],
   ];
   return (
