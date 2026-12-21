@@ -161,6 +161,13 @@ function pendingResponsePlugin(): Plugin {
 
 const browserTestProject = {
   extends: true,
+  // SCIENT-FORK:START — browser benchmarks cannot read the CI runner's environment.
+  define: {
+    "process.env.SCIENT_MARKDOWN_PERF_STRICT": JSON.stringify(
+      process.env.SCIENT_MARKDOWN_PERF_STRICT === "1" ? "1" : "0",
+    ),
+  },
+  // SCIENT-FORK:END
   plugins: [pendingResponsePlugin()],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
