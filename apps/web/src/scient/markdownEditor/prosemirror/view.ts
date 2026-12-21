@@ -3,6 +3,7 @@ import type {
   MarkdownSaveIntent,
   MarkdownExternalUpdate,
 } from "@scientfactory/scient-markdown";
+import * as Schema from "effect/Schema";
 import { markdownLinkAtPosition, selectedMarkdownLink } from "./links";
 import { closeHistory, redoDepth, undoDepth } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
@@ -29,6 +30,9 @@ import {
   type ScientExternalConflictResolution,
   type ScientMarkdownTransactionOrigin,
   type ScientMarkdownPendingWriteback,
+  type ScientProseMirrorSessionOptions,
+  type ScientReadySourceUpdate,
+  type ScientUserSourceChange,
 } from "./session";
 import {
   buildScientMarkdownNodeViews,
@@ -75,7 +79,18 @@ import {
   selectedTopLevelBlock,
   type ScientMarkdownBlockAction,
 } from "./blocks";
-import { scientMarkdownOutlineState, type ScientMarkdownOutlineItem } from "./outline";
+import {
+  scientMarkdownOutlineIndexAt,
+  scientMarkdownOutlineState,
+  type ScientMarkdownOutlineItem,
+} from "./outline";
+import {
+  runScientMarkdownHistory,
+  scientMarkdownExternalHistory,
+  type ScientMarkdownExternalHistory,
+} from "./plugins";
+import { destroyLazyViewport, setLazyViewportActive } from "../nodes/lazyViewport";
+import { scientMarkdownHistoryIntentKey } from "./historyIntent";
 import type {
   ScientMarkdownLinkCopyRequest,
   ScientMarkdownLinkContextMenuAction,
@@ -90,6 +105,7 @@ import type {
 import {
   scientMarkdownFootnoteDefinitionId,
   scientMarkdownFootnotePresentation,
+  type ScientMarkdownFootnotePresentation,
 } from "../footnotes";
 import type {
   ScientMarkdownFootnoteContextMenuAction,
@@ -115,8 +131,8 @@ import {
 
 import { RESULT_PROTOCOL } from "@t3tools/shared/computeResults";
 import {
-  editorResultReferences,
   resultFigureNode,
+  scientMarkdownResultReferences,
   resultTableSlice,
   resultValueNode,
   setResultMarks,
@@ -132,13 +148,64 @@ export interface ResultInsertionPoint {
   readonly to: number;
 }
 
-export interface ScientMarkdownUploadedImage {
-  readonly src: string;
-  readonly alt: string;
-  readonly title?: string | null;
+const UploadedImage = Schema.Struct({
+  src: Schema.String,
+  alt: Schema.String,
+  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export type ScientMarkdownUploadedImage = typeof UploadedImage.Type;
+
+/** An image upload the editor is waiting on, for the host to show and offer to cancel. */
+export interface ScientMarkdownPendingImageUpload {
+  readonly id: string;
+  readonly fileName: string;
+  /**
+   * The upload finished while the view was hidden; the image goes in at its placeholder when the
+   * view is shown again.
+   */
+  readonly ready: boolean;
 }
 
-export interface ScientMarkdownEditorViewOptions {
+/**
+ * An upload finished but its place is gone: the text around its placeholder was deleted or
+ * replaced, the document was replaced, the editor turned read-only or was closed. Nothing was
+ * inserted; `uploaded` lets the host offer to insert it again (`insertUploadedImage`).
+ */
+export class ScientMarkdownImageUploadLostError extends Schema.TaggedError<ScientMarkdownImageUploadLostError>()(
+  "ScientMarkdownImageUploadLostError",
+  { message: Schema.String, fileName: Schema.String, uploaded: UploadedImage },
+) {}
+
+function uploadedImageNode(uploaded: ScientMarkdownUploadedImage): ProseMirrorNode | null {
+  return (
+    scientMarkdownSchema.nodes.image?.create({
+      src: uploaded.src,
+      alt: uploaded.alt,
+      title: uploaded.title ?? null,
+    }) ?? null
+  );
+}
+
+/** An insertion that arrives on its own (an upload) never joins the writer's typing on undo. */
+function separateUndoStep(transaction: Transaction): Transaction {
+  return closeHistory(transaction).setMeta(scientMarkdownHistoryIntentKey, {
+    group: "command",
+    close: true,
+  });
+}
+
+interface ImageUploadEntry {
+  readonly id: string;
+  readonly fileName: string;
+  /** The editor the placeholder lives in; another one (after a remount) cannot take it. */
+  readonly view: EditorView;
+  uploaded: ScientMarkdownUploadedImage | null;
+}
+
+export interface ScientMarkdownEditorViewOptions extends Pick<
+  ScientProseMirrorSessionOptions,
+  "projection" | "ledgerParser"
+> {
   /**
    * Returns the owner's current resolver for the editor's own labels. Read at the point of use,
    * so labels drawn after a language switch use the new language without recreating the editor.
@@ -149,7 +216,12 @@ export interface ScientMarkdownEditorViewOptions {
   readonly authoritativeSource?: string;
   readonly mode?: MarkdownDocumentMode;
   readonly ariaLabel: string;
-  readonly onUserSourceChange?: (source: string, intent: MarkdownSaveIntent | null) => void;
+  /** Passed to the session as is; `change` has the exact patches and the history intent. */
+  readonly onUserSourceChange?: (
+    source: string,
+    intent: MarkdownSaveIntent | null,
+    change: ScientUserSourceChange,
+  ) => void;
   readonly onWritebackRefusal?: (pending: ScientMarkdownPendingWriteback | null) => void;
   readonly onLocalHeadingOpened?: () => void;
   readonly onOpenLink?: ScientMarkdownLinkOpenHandler;
@@ -171,7 +243,15 @@ export interface ScientMarkdownEditorViewOptions {
   readonly onOpenSourceLine?: (line: number) => void;
   readonly resolveTheme?: () => ScientMarkdownTheme;
   readonly uploadImage?: (file: File) => Promise<ScientMarkdownUploadedImage>;
+  /** A failed upload, or a `ScientMarkdownImageUploadLostError` for one with nowhere to go. */
   readonly onImageUploadFailure?: (error: unknown) => void;
+  /**
+   * The uploads in progress changed, including finished ones waiting for this hidden view to be
+   * shown. Show them with a Cancel action (`cancelImageUpload`).
+   */
+  readonly onImageUploadsChange?: (
+    uploads: ReadonlyArray<ScientMarkdownPendingImageUpload>,
+  ) => void;
   readonly selectImage?: () => void;
   readonly wikiLinkTargetExists?: (target: string) => boolean | null;
   /** Opens what a clicked citation names; false leaves the click to the editor. */
@@ -181,6 +261,58 @@ export interface ScientMarkdownEditorViewOptions {
   readonly onOpenResult?: (href: string, anchor: HTMLElement, position?: number) => void;
   /** Opens the picker the Result command inserts from. */
   readonly selectResult?: () => void;
+  /**
+   * The document's one undo history, when it lives in the persistence session. ProseMirror then
+   * keeps none: every undo route (keys, menus, the browser's Edit menu, equation fields) asks this.
+   */
+  readonly history?: ScientMarkdownExternalHistory;
+}
+
+/** Where a view shows its document: the selection and the first visible line, as source offsets. */
+export interface MarkdownViewAnchor {
+  readonly selection: { readonly anchor: number; readonly head: number } | null;
+  readonly top: { readonly sourceOffset: number; readonly pixelOffset: number } | null;
+}
+
+const FOOTNOTE_NODE_NAMES = new Set(["footnote_reference", "footnote_definition"]);
+
+function footnoteSignature(doc: ProseMirrorNode, from: number, to: number): string {
+  const parts: string[] = [];
+  for (let index = from; index < to; index += 1) {
+    const block = doc.child(index);
+    const visit = (node: ProseMirrorNode) => {
+      if (FOOTNOTE_NODE_NAMES.has(node.type.name))
+        parts.push(`${node.type.name}\u0000${String(node.attrs.label)}`);
+    };
+    visit(block);
+    block.descendants((node) => {
+      visit(node);
+      return !node.isLeaf;
+    });
+  }
+  return parts.join("\u0001");
+}
+
+/**
+ * Whether footnote numbering may differ between two documents: the footnotes, in order, of the
+ * top-level blocks that are not shared between them. Typing in a paragraph compares one block.
+ */
+function footnotesChanged(before: ProseMirrorNode, after: ProseMirrorNode): boolean {
+  if (before === after) return false;
+  const shared = Math.min(before.childCount, after.childCount);
+  let start = 0;
+  while (start < shared && before.child(start) === after.child(start)) start += 1;
+  let endBefore = before.childCount;
+  let endAfter = after.childCount;
+  while (
+    endBefore > start &&
+    endAfter > start &&
+    before.child(endBefore - 1) === after.child(endAfter - 1)
+  ) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+  return footnoteSignature(before, start, endBefore) !== footnoteSignature(after, start, endAfter);
 }
 
 export interface ScientMarkdownEditorSnapshot {
@@ -397,7 +529,7 @@ export class ScientMarkdownEditorView {
       this.requestFind();
       return true;
     }
-    if (!modeIsEditable(this.mode)) return false;
+    if (!this.active || !modeIsEditable(this.mode)) return false;
     if (id === "link") return this.requestLinkEdit();
     if (id === "duplicateBlock") return this.executeBlock("duplicate");
     if (id === "fontSizeLarger") return this.stepFontSize(1);
@@ -437,6 +569,7 @@ export class ScientMarkdownEditorView {
   private findFocusRequest = 0;
   private findReturnFocus: HTMLElement | null = null;
   private imageUploadSequence = 0;
+  private readonly imageUploads = new Map<string, ImageUploadEntry>();
   private linkEditRequest = 0;
   private wikiLinkEditRequest = 0;
   private lastPublishedSelectionSourceOffset: number | null = null;
@@ -446,11 +579,261 @@ export class ScientMarkdownEditorView {
 
   /** Replaces `options.ariaLabel` once the document is renamed in place. */
   private ariaLabel: string | null = null;
+  /** Whether this view is the one the writer sees; see `setActive`. */
+  private active = true;
+  /**
+   * Whether the writer's edits still land. It closes with `active`, except that text an input
+   * method was composing when the view was hidden is still committed first.
+   */
+  private acceptsInput = true;
+  private inputCloseCheck: number | null = null;
+  /** Bumped to stop a running anchor alignment (a newer anchor, hiding, closing). */
+  private anchorAlignment = 0;
+  private snapshotStale = false;
+  /**
+   * The nested field (equation, code, table cell) an input method is composing in. Composing
+   * lasts only while it is in the document and holds focus: a field removed or left mid-way never
+   * sees its `compositionend`.
+   */
+  private fieldComposition: HTMLElement | null = null;
+  private readonly compositionListeners = new Set<() => void>();
+  private compositionCheck: number | null = null;
+  private releaseHistory: (() => void) | null = null;
+  private footnotePresentationCache: {
+    readonly doc: ProseMirrorNode;
+    readonly presentation: ScientMarkdownFootnotePresentation;
+  } | null = null;
 
   constructor(private readonly options: ScientMarkdownEditorViewOptions) {
     this.mode = options.mode ?? "read";
     this.session = new ScientProseMirrorSession(options);
     this.snapshot = this.createSnapshot();
+    this.releaseHistory = options.history?.subscribe(() => this.publishSnapshot(false)) ?? null;
+  }
+
+  /**
+   * Hidden views keep their selection and DOM. Pause input, uploads and lazy presentation
+   * while hidden. The host changes visibility on the container to avoid restyling each node.
+   */
+  setActive(active: boolean): void {
+    if (this.active === active) return;
+    this.active = active;
+    const view = this.editorView;
+    this.cancelInputClose();
+    if (active) this.acceptsInput = true;
+    else {
+      this.cancelPendingLinkOpen();
+      this.stopTrackingLinkPointer();
+      this.keyboardSequence.cancel();
+      this.popupTargetFollowed = false;
+      this.anchorAlignment += 1;
+      const composing = this.isComposing();
+      // Blurring ends a composition; ProseMirror commits its text a little later.
+      if (view && view.dom.contains(document.activeElement))
+        (document.activeElement as HTMLElement | null)?.blur();
+      if (composing) this.closeInputAfterComposition();
+      else this.acceptsInput = false;
+    }
+    if (view) setLazyViewportActive(view, active);
+    if (active && this.snapshotStale) this.publishSnapshot(false);
+    // Uploads that finished while hidden go in now, at their placeholders as since mapped.
+    if (active)
+      for (const entry of this.imageUploads.values())
+        if (entry.uploaded) this.completeImageUpload(entry);
+  }
+
+  get isActive(): boolean {
+    return this.active;
+  }
+
+  /** An input method is composing in the editor or in one of its fields. */
+  isComposing(): boolean {
+    return this.fieldComposing() || this.editorView?.composing === true;
+  }
+
+  /** A nested field holds input that is not in the document yet: only mid-composition. */
+  hasPendingFieldInput(): boolean {
+    return this.fieldComposing();
+  }
+
+  private fieldComposing(): boolean {
+    const field = this.fieldComposition;
+    if (field === null || !field.isConnected) return false;
+    const focused = document.activeElement;
+    return focused !== null && field.contains(focused);
+  }
+
+  /**
+   * Forgets a field composition that ended without `compositionend` (its field was removed or
+   * lost focus) and tells the waiting callers once. True when one was dropped.
+   */
+  private dropEndedFieldComposition(): boolean {
+    if (this.fieldComposition === null || this.fieldComposing()) return false;
+    this.fieldComposition = null;
+    return true;
+  }
+
+  /**
+   * Nested fields write each input event to the document at once, so the only input not yet in
+   * it is an unfinished composition, which cannot be committed from outside. False then: the
+   * caller waits for `onCompositionSettled`.
+   */
+  commitPendingFieldInput(): boolean {
+    return !this.isComposing();
+  }
+
+  /** Runs once composition has ended everywhere in the editor (after its input is accepted). */
+  onCompositionSettled(listener: () => void): () => void {
+    this.compositionListeners.add(listener);
+    return () => this.compositionListeners.delete(listener);
+  }
+
+  private readonly handleCompositionStart = (event: CompositionEvent) => {
+    // ProseMirror tracks its own composition (`view.composing`); this follows nested fields.
+    const target = event.target;
+    if (target instanceof HTMLElement && target !== this.editorView?.dom)
+      this.fieldComposition = target;
+  };
+
+  private readonly handleCompositionEnd = (event: CompositionEvent) => {
+    const field = this.fieldComposition;
+    if (field !== null && event.target instanceof Node && field.contains(event.target))
+      this.fieldComposition = null;
+    this.scheduleCompositionSettled();
+  };
+
+  /** Leaving a composing field ends its composition, even if no `compositionend` comes. */
+  private readonly handleFieldFocusOut = (event: FocusEvent) => {
+    const field = this.fieldComposition;
+    if (field !== null && event.target instanceof Node && field.contains(event.target))
+      this.scheduleCompositionSettled();
+  };
+
+  /**
+   * Closes input once the composition the view was hidden during is committed, or after a few
+   * frames if the input method never ends it: a hidden view must not keep taking edits.
+   */
+  private closeInputAfterComposition(frames = 10): void {
+    this.inputCloseCheck = requestAnimationFrame(() => {
+      this.inputCloseCheck = null;
+      if (this.active) return;
+      if (this.isComposing() && frames > 0) {
+        this.closeInputAfterComposition(frames - 1);
+        return;
+      }
+      this.acceptsInput = false;
+    });
+  }
+
+  private cancelInputClose(): void {
+    if (this.inputCloseCheck !== null) cancelAnimationFrame(this.inputCloseCheck);
+    this.inputCloseCheck = null;
+  }
+
+  /** ProseMirror finishes a composition slightly after `compositionend`; wait for it. */
+  private scheduleCompositionSettled(attempts = 10): void {
+    if (this.compositionCheck !== null) cancelAnimationFrame(this.compositionCheck);
+    this.compositionCheck = requestAnimationFrame(() => {
+      this.compositionCheck = null;
+      this.dropEndedFieldComposition();
+      if (this.isComposing()) {
+        if (attempts > 0) this.scheduleCompositionSettled(attempts - 1);
+        return;
+      }
+      [...this.compositionListeners].forEach((listener) => listener());
+    });
+  }
+
+  /** The selection and first visible line, for the other view to continue from. */
+  captureViewAnchor(scroller: HTMLElement): MarkdownViewAnchor | null {
+    const view = this.editorView;
+    if (!view) return null;
+    const { anchor, head } = view.state.selection;
+    // Exact inside text (the parser's inline spans); the first visible line stays block-granular.
+    const selection = this.session.sourceSelectionForDocumentSelection(anchor, head);
+    const bounds = scroller.getBoundingClientRect();
+    const content = view.dom.getBoundingClientRect();
+    let top: MarkdownViewAnchor["top"] = null;
+    const found = view.posAtCoords({
+      left: Math.min(Math.max(content.left + 24, bounds.left + 1), content.right - 1),
+      top: Math.max(bounds.top, content.top) + 1,
+    });
+    if (found) {
+      const sourceOffset = this.session.sourceOffsetForDocumentPosition(found.pos);
+      if (sourceOffset !== null) {
+        const coords = view.coordsAtPos(found.pos);
+        top = { sourceOffset, pixelOffset: coords.top - bounds.top };
+      }
+    }
+    return { selection, top };
+  }
+
+  /** Continues from another view's anchor: same selection, same line at the same height. */
+  applyViewAnchor(anchor: MarkdownViewAnchor, scroller: HTMLElement): void {
+    const view = this.editorView;
+    if (!view) return;
+    const mapped = anchor.selection
+      ? this.session.documentSelectionForSourceSelection(
+          anchor.selection.anchor,
+          anchor.selection.head,
+        )
+      : null;
+    if (mapped) {
+      const doc = view.state.doc;
+      const clamp = (position: number) => Math.max(0, Math.min(position, doc.content.size));
+      const selection = TextSelection.between(
+        doc.resolve(clamp(mapped.anchor)),
+        doc.resolve(clamp(mapped.head)),
+      );
+      if (!selection.eq(view.state.selection)) {
+        view.dispatch(
+          view.state.tr
+            .setSelection(selection)
+            .setMeta(scientMarkdownTransactionOriginKey, "system")
+            .setMeta("addToHistory", false),
+        );
+      }
+    }
+    const alignment = ++this.anchorAlignment;
+    const top = anchor.top;
+    if (!top || !this.active) return;
+    const mappedTop = this.session.documentPositionForSourceOffset(top.sourceOffset);
+    if (mappedTop === null) return;
+    const doc = view.state.doc;
+    const position = Math.max(0, Math.min(mappedTop, doc.content.size));
+    // The writer scrolling, clicking or typing takes over from the alignment.
+    const yield_ = () => {
+      if (this.anchorAlignment === alignment) this.anchorAlignment += 1;
+    };
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    for (const type of inputs) scroller.addEventListener(type, yield_, { passive: true });
+    const finish = () => {
+      for (const type of inputs) scroller.removeEventListener(type, yield_);
+    };
+    // Blocks laid out for the first time can differ from their reserved size; correct twice.
+    // A later frame does nothing once the view is hidden or closed, another anchor or the writer
+    // has taken over, or the document changed under it.
+    const align = (remaining: number) => {
+      if (
+        this.editorView !== view ||
+        !this.active ||
+        this.anchorAlignment !== alignment ||
+        view.state.doc !== doc ||
+        !scroller.isConnected
+      ) {
+        finish();
+        return;
+      }
+      const offset = view.coordsAtPos(position).top - scroller.getBoundingClientRect().top;
+      const delta = offset - top.pixelOffset;
+      if (Math.abs(delta) >= 1) scroller.scrollTop += delta;
+      if (Math.abs(delta) < 1 || remaining === 0) {
+        finish();
+        return;
+      }
+      requestAnimationFrame(() => align(remaining - 1));
+    };
+    align(2);
   }
 
   get view(): EditorView | null {
@@ -561,6 +944,8 @@ export class ScientMarkdownEditorView {
   mount(element: HTMLElement): EditorView {
     if (this.editorView !== null) return this.editorView;
     this.editorView = new EditorView(element, this.directProps());
+    // Observer reports arrive asynchronously, so a dormant mount is marked before any of them.
+    if (!this.active) setLazyViewportActive(this.editorView, false);
     this.keyboardStatus = document.createElement("span");
     this.keyboardStatus.setAttribute("role", "status");
     this.keyboardStatus.className = "text-xs text-muted-foreground";
@@ -568,20 +953,30 @@ export class ScientMarkdownEditorView {
     const releaseClaim = registerShortcutClaim(
       this.editorView.dom,
       (event) =>
+        this.active &&
         !(
           event.target instanceof HTMLElement && event.target.closest("input,textarea,.cm-editor")
-        ) && this.keyboardSequence.peek(event) !== null,
+        ) &&
+        this.keyboardSequence.peek(event) !== null,
     );
     const refreshKeys = subscribeKeyboardPreferences(() => {
       this.keyboardSequence.cancel();
       this.publishSnapshot();
     });
     const blurKeys = () => this.keyboardSequence.cancel();
-    this.editorView.dom.addEventListener("focusout", blurKeys);
+    const dom = this.editorView.dom;
+    dom.addEventListener("focusout", blurKeys);
+    // Nested fields compose inside the editor's DOM too; one pair of listeners sees them all.
+    dom.addEventListener("compositionstart", this.handleCompositionStart, true);
+    dom.addEventListener("compositionend", this.handleCompositionEnd, true);
+    dom.addEventListener("focusout", this.handleFieldFocusOut, true);
     this.releaseKeyboard = () => {
       releaseClaim();
       refreshKeys();
-      this.editorView?.dom.removeEventListener("focusout", blurKeys);
+      dom.removeEventListener("focusout", blurKeys);
+      dom.removeEventListener("compositionstart", this.handleCompositionStart, true);
+      dom.removeEventListener("compositionend", this.handleCompositionEnd, true);
+      dom.removeEventListener("focusout", this.handleFieldFocusOut, true);
     };
     this.releaseMathInput = this.mathInput.attach(
       this.editorView.dom,
@@ -618,14 +1013,14 @@ export class ScientMarkdownEditorView {
   }
 
   focus(): void {
-    if (this.editorView && modeIsEditable(this.mode)) {
+    if (this.editorView && this.active && modeIsEditable(this.mode)) {
       this.editorView.focus();
     }
   }
 
   selectAll(): boolean {
     const view = this.editorView;
-    if (!view || !modeIsEditable(this.mode)) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode)) return false;
     if (!(view.state.selection instanceof AllSelection)) {
       view.dispatch(
         view.state.tr
@@ -659,13 +1054,19 @@ export class ScientMarkdownEditorView {
 
   applyTransaction(transaction: Transaction, origin: ScientMarkdownTransactionOrigin): void {
     if (this.editorView === null) throw new Error("Scient Markdown EditorView is not mounted.");
+    // A hidden view never originates an edit; a late callback from it is dropped here. Text an
+    // input method was composing when it was hidden is still committed (see `setActive`).
+    if (!this.acceptsInput && origin === "user" && transaction.docChanged) return;
     if (origin === "user" && transaction.docChanged) this.cancelPendingLinkOpen();
-    const wasEmpty = documentIsEmpty(this.editorView.state.doc);
+    const previousDoc = this.editorView.state.doc;
+    const wasEmpty = documentIsEmpty(previousDoc);
     const state = this.session.applyTransaction(transaction, origin);
     this.editorView.updateState(state);
     if (state.doc !== transaction.before) {
       this.refreshImageContexts();
-      this.refreshFootnoteNodeViews();
+      // Node views read positions lazily; only a change to which footnotes exist, or their order,
+      // renumbers them.
+      if (footnotesChanged(previousDoc, state.doc)) this.refreshFootnoteNodeViews();
     }
     if (wasEmpty !== documentIsEmpty(state.doc)) {
       this.syncViewProps();
@@ -687,6 +1088,22 @@ export class ScientMarkdownEditorView {
     }
     this.slashActiveIndex = 0;
     this.publishSnapshot(false);
+  }
+
+  /**
+   * Takes back the refused edits the rich view holds, showing the text as it was before the first
+   * of them (the draft never had them). With a shared history there is no ProseMirror undo to roll
+   * them back, so the host's undo calls this first. False when nothing is held.
+   */
+  revertRefusedEdit(): boolean {
+    if (!this.session.revertRefusedEdit()) return false;
+    this.invalidateImageEditing();
+    this.editorView?.updateState(this.session.state);
+    this.refreshImageContexts();
+    this.refreshFootnoteNodeViews();
+    this.syncViewProps();
+    this.publishSnapshot(false);
+    return true;
   }
 
   restorePendingWriteback(pending: ScientMarkdownPendingWriteback): void {
@@ -711,18 +1128,39 @@ export class ScientMarkdownEditorView {
     this.publishSnapshot(false);
   }
 
+  /**
+   * Prepares showing an outside change of the source. "defer" while an input method composes
+   * anywhere in the editor, including a nested field: wait for `onCompositionSettled`.
+   */
   prepareExternalUpdate(update: MarkdownExternalUpdate): (() => void) | "defer" | null {
-    if (this.editorView?.composing) return "defer";
+    if (this.isComposing()) return "defer";
     const apply = this.session.prepareExternalUpdate(update);
     if (!apply) return null;
     return () => {
       apply();
-      this.editorView?.updateState(this.session.state);
-      this.refreshImageContexts();
-      this.refreshFootnoteNodeViews();
-      this.syncViewProps();
-      this.publishSnapshot(false);
+      this.showSessionState();
     };
+  }
+
+  /**
+   * Shows an update from `session.prepareSourceUpdate` (ready at once or after its parse) and
+   * refreshes the view as `prepareExternalUpdate` does. False when it is stale: the editor
+   * changed since it was prepared, so nothing was applied. Like `prepareExternalUpdate`, callers
+   * wait while `isComposing()`: replacing text an input method is composing breaks it.
+   */
+  applyPreparedSourceUpdate(prepared: ScientReadySourceUpdate): boolean {
+    if (!prepared.apply()) return false;
+    this.showSessionState();
+    return true;
+  }
+
+  /** The session replaced the editor's state outside a transaction of this view. */
+  private showSessionState(): void {
+    this.editorView?.updateState(this.session.state);
+    this.refreshImageContexts();
+    this.refreshFootnoteNodeViews();
+    this.syncViewProps();
+    this.publishSnapshot(false);
   }
 
   /** A save intent for the current draft against the current baseline revision. */
@@ -772,15 +1210,8 @@ export class ScientMarkdownEditorView {
     this.publishSnapshot(false);
   }
 
-  private resultReferencesCache: {
-    readonly doc: ProseMirrorNode;
-    readonly references: ReadonlyArray<EditorResultReference>;
-  } | null = null;
-
-  private resultReferencesOf(doc: ProseMirrorNode): ReadonlyArray<EditorResultReference> {
-    if (this.resultReferencesCache?.doc !== doc)
-      this.resultReferencesCache = { doc, references: editorResultReferences(doc) };
-    return this.resultReferencesCache.references;
+  private resultReferencesOf(state: EditorState): ReadonlyArray<EditorResultReference> {
+    return scientMarkdownResultReferences(state);
   }
 
   /** Whether this editor has a project whose results it can insert. */
@@ -789,7 +1220,7 @@ export class ScientMarkdownEditorView {
   }
 
   resultReferences(): ReadonlyArray<EditorResultReference> {
-    return this.resultReferencesOf(this.editorView?.state.doc ?? this.session.state.doc);
+    return this.resultReferencesOf(this.editorView?.state ?? this.session.state);
   }
 
   setResultMarks(states: ReadonlyMap<string, ResultMarkState>): void {
@@ -875,8 +1306,13 @@ export class ScientMarkdownEditorView {
 
   execute(command: ScientMarkdownCommand): boolean {
     const view = this.editorView;
-    if (!view || !modeIsEditable(this.mode)) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode)) return false;
     view.focus();
+    if (command === "undo" || command === "redo") {
+      const handled = runScientMarkdownHistory(command, view.state, view.dispatch);
+      if (handled) view.focus();
+      return handled;
+    }
     if (command === "image" && this.options.selectImage) {
       this.options.selectImage();
       return true;
@@ -896,7 +1332,9 @@ export class ScientMarkdownEditorView {
   /** A command chosen in a menu or panel that stays open (Formatting, Font / Size): focus stays there. */
   applyMenuCommand(command: ScientMarkdownCommand): boolean {
     const view = this.editorView;
-    if (!view || !modeIsEditable(this.mode)) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode)) return false;
+    if (command === "undo" || command === "redo")
+      return runScientMarkdownHistory(command, view.state, view.dispatch);
     return runScientMarkdownCommand(command, view.state, view.dispatch);
   }
 
@@ -1237,66 +1675,137 @@ export class ScientMarkdownEditorView {
 
   uploadImageFile(file: File, position?: number): boolean {
     const view = this.editorView;
-    if (!view || !modeIsEditable(this.mode) || !this.options.uploadImage) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode) || !this.options.uploadImage)
+      return false;
     this.imageUploadSequence += 1;
     const id = `image-${this.imageUploadSequence.toString(36)}`;
+    const fileName = file.name || "image";
     const placeholderPosition = Math.max(
       0,
       Math.min(position ?? view.state.selection.from, view.state.doc.content.size),
     );
     view.dispatch(
-      addImageUploadPlaceholder(view.state.tr, {
-        id,
-        position: placeholderPosition,
-        fileName: file.name || "image",
-      })
+      addImageUploadPlaceholder(view.state.tr, { id, position: placeholderPosition, fileName })
         .setMeta(scientMarkdownTransactionOriginKey, "system")
         .setMeta("addToHistory", false),
     );
+    const entry: ImageUploadEntry = { id, fileName, view, uploaded: null };
+    this.imageUploads.set(id, entry);
+    this.publishImageUploads();
 
     void this.options.uploadImage(file).then(
       (uploaded) => {
-        const currentView = this.editorView;
-        if (!currentView || currentView !== view) return;
-        const currentPosition = imageUploadPlaceholderPosition(currentView.state, id);
-        if (currentPosition === null) return;
-        if (!modeIsEditable(this.mode)) {
-          currentView.dispatch(
-            removeImageUploadPlaceholder(currentView.state.tr, id)
-              .setMeta(scientMarkdownTransactionOriginKey, "system")
-              .setMeta("addToHistory", false),
-          );
-          return;
-        }
-        const image = scientMarkdownSchema.nodes.image?.create({
-          src: uploaded.src,
-          alt: uploaded.alt,
-          title: uploaded.title ?? null,
-        });
-        if (!image) return;
-        let transaction = removeImageUploadPlaceholder(currentView.state.tr, id);
-        const resolvedPosition = transaction.doc.resolve(
-          Math.min(currentPosition, transaction.doc.content.size),
-        );
-        transaction = transaction
-          .setSelection(Selection.near(resolvedPosition))
-          .replaceSelectionWith(image)
-          .scrollIntoView();
-        currentView.dispatch(transaction);
+        // Cancelled, or already reported when the editor closed.
+        if (this.imageUploads.get(id) !== entry) return;
+        entry.uploaded = uploaded;
+        this.completeImageUpload(entry);
       },
       (error: unknown) => {
-        const currentView = this.editorView;
-        if (currentView) {
-          currentView.dispatch(
-            removeImageUploadPlaceholder(currentView.state.tr, id)
-              .setMeta(scientMarkdownTransactionOriginKey, "system")
-              .setMeta("addToHistory", false),
-          );
-        }
+        if (this.imageUploads.get(id) !== entry) return;
+        this.forgetImageUpload(entry);
         this.options.onImageUploadFailure?.(error);
       },
     );
     return true;
+  }
+
+  private pendingImageUploads(): ReadonlyArray<ScientMarkdownPendingImageUpload> {
+    return [...this.imageUploads.values()].map(({ id, fileName, uploaded }) => ({
+      id,
+      fileName,
+      ready: uploaded !== null,
+    }));
+  }
+
+  /** Stops waiting for an upload and removes its placeholder; its result is then ignored. */
+  cancelImageUpload(id: string): boolean {
+    const entry = this.imageUploads.get(id);
+    if (!entry) return false;
+    this.forgetImageUpload(entry);
+    return true;
+  }
+
+  /**
+   * Inserts an uploaded image at the selection, as its own undo step: the action a host offers
+   * for a `ScientMarkdownImageUploadLostError`.
+   */
+  insertUploadedImage(uploaded: ScientMarkdownUploadedImage): boolean {
+    const view = this.editorView;
+    if (!view || !this.active || !modeIsEditable(this.mode)) return false;
+    const image = uploadedImageNode(uploaded);
+    if (!image) return false;
+    view.dispatch(separateUndoStep(view.state.tr.replaceSelectionWith(image).scrollIntoView()));
+    return true;
+  }
+
+  /**
+   * Puts a finished upload at its placeholder. A hidden view waits until it is shown, so its
+   * document is caught up and the writer sees the insertion; the edit is its own undo step and
+   * leaves a selection the writer moved elsewhere where it is.
+   */
+  private completeImageUpload(entry: ImageUploadEntry): void {
+    const uploaded = entry.uploaded;
+    if (!uploaded) return;
+    const view = this.editorView;
+    if (view === entry.view && view && !this.active) {
+      this.publishImageUploads();
+      return;
+    }
+    const position =
+      view === entry.view && view && modeIsEditable(this.mode)
+        ? imageUploadPlaceholderPosition(view.state, entry.id)
+        : null;
+    const image = uploadedImageNode(uploaded);
+    if (!view || position === null || !image) {
+      this.forgetImageUpload(entry);
+      this.reportLostImageUpload(entry, uploaded);
+      return;
+    }
+    this.imageUploads.delete(entry.id);
+    const selection = view.state.selection;
+    const atPlaceholder = selection.empty && selection.from === position;
+    let transaction = removeImageUploadPlaceholder(view.state.tr, entry.id).replaceRangeWith(
+      position,
+      position,
+      image,
+    );
+    if (atPlaceholder) transaction = transaction.scrollIntoView();
+    view.dispatch(separateUndoStep(transaction));
+    this.publishImageUploads();
+  }
+
+  private forgetImageUpload(entry: ImageUploadEntry): void {
+    this.imageUploads.delete(entry.id);
+    const view = this.editorView;
+    if (
+      view &&
+      view === entry.view &&
+      imageUploadPlaceholderPosition(view.state, entry.id) !== null
+    )
+      view.dispatch(
+        removeImageUploadPlaceholder(view.state.tr, entry.id)
+          .setMeta(scientMarkdownTransactionOriginKey, "system")
+          .setMeta("addToHistory", false),
+      );
+    this.publishImageUploads();
+  }
+
+  private reportLostImageUpload(
+    entry: ImageUploadEntry,
+    uploaded: ScientMarkdownUploadedImage,
+  ): void {
+    const m = this.options.messages();
+    this.options.onImageUploadFailure?.(
+      new ScientMarkdownImageUploadLostError({
+        message: m(msg("The image was uploaded, but its place in the document is gone.")),
+        fileName: entry.fileName,
+        uploaded,
+      }),
+    );
+  }
+
+  private publishImageUploads(): void {
+    this.options.onImageUploadsChange?.(this.pendingImageUploads());
   }
 
   destroy(): void {
@@ -1309,7 +1818,23 @@ export class ScientMarkdownEditorView {
     this.releaseMathInput = null;
     this.cancelPendingLinkOpen();
     this.stopTrackingLinkPointer();
-    this.editorView?.destroy();
+    if (this.compositionCheck !== null) cancelAnimationFrame(this.compositionCheck);
+    this.compositionCheck = null;
+    this.cancelInputClose();
+    this.anchorAlignment += 1;
+    this.compositionListeners.clear();
+    this.releaseHistory?.();
+    this.releaseHistory = null;
+    const view = this.editorView;
+    // A finished upload waiting for this view has nowhere to go now; one still uploading is
+    // reported when it finishes (its editor is gone by then).
+    for (const entry of this.imageUploads.values()) {
+      if (!entry.uploaded) continue;
+      this.imageUploads.delete(entry.id);
+      this.reportLostImageUpload(entry, entry.uploaded);
+    }
+    view?.destroy();
+    if (view) destroyLazyViewport(view);
     this.editorView = null;
     this.externalPresentationRefreshers.clear();
     this.codeEditors.clear();
@@ -1384,11 +1909,7 @@ export class ScientMarkdownEditorView {
         registerFootnote: (registration) => {
           this.footnoteNodeViews.set(registration.element, registration);
           registration.setEditable(modeIsEditable(this.mode));
-          registration.refresh(
-            scientMarkdownFootnotePresentation(
-              this.editorView?.state.doc ?? this.session.state.doc,
-            ),
-          );
+          registration.refresh(this.footnotePresentation);
           return () => {
             this.footnoteNodeViews.delete(registration.element);
           };
@@ -1961,12 +2482,22 @@ export class ScientMarkdownEditorView {
     return false;
   }
 
+  /** The footnote numbering of the current document, computed once per document on demand. */
+  private readonly footnotePresentation = (): ScientMarkdownFootnotePresentation => {
+    const doc = this.editorView?.state.doc ?? this.session.state.doc;
+    if (this.footnotePresentationCache?.doc !== doc)
+      this.footnotePresentationCache = {
+        doc,
+        presentation: scientMarkdownFootnotePresentation(doc),
+      };
+    return this.footnotePresentationCache.presentation;
+  };
+
   private refreshFootnoteNodeViews(): void {
     if (this.footnoteNodeViews.size === 0) return;
-    const presentation = scientMarkdownFootnotePresentation(
-      this.editorView?.state.doc ?? this.session.state.doc,
+    this.footnoteNodeViews.forEach((registration) =>
+      registration.refresh(this.footnotePresentation),
     );
-    this.footnoteNodeViews.forEach((registration) => registration.refresh(presentation));
   }
 
   private focusSelectedFootnoteDefinition(): void {
@@ -2088,10 +2619,8 @@ export class ScientMarkdownEditorView {
     const find = scientMarkdownSearchState(state);
     const block = selectedTopLevelBlock(state);
     const outlineItems = scientMarkdownOutlineState(state).items;
-    let outlineActiveIndex = -1;
-    outlineItems.forEach((item, index) => {
-      if (item.position <= selection.from) outlineActiveIndex = index;
-    });
+    const outlineActiveIndex = scientMarkdownOutlineIndexAt(outlineItems, selection.from);
+    const externalHistory = scientMarkdownExternalHistory(state);
     const slashItems =
       slashQuery === null
         ? []
@@ -2108,9 +2637,9 @@ export class ScientMarkdownEditorView {
       canDuplicateBlock: block?.canDuplicate ?? false,
       canMoveBlockDown: block?.canMoveDown ?? false,
       canMoveBlockUp: block?.canMoveUp ?? false,
-      canRedo: redoDepth(state) > 0,
+      canRedo: externalHistory ? externalHistory.canRedo() : redoDepth(state) > 0,
       canSetWikiLink: modeIsEditable(this.mode) && wikiLinkSelection !== null,
-      canUndo: undoDepth(state) > 0,
+      canUndo: externalHistory ? externalHistory.canUndo() : undoDepth(state) > 0,
       citationActiveIndex: Math.min(
         this.citationActiveIndex,
         Math.max(0, citationItems.length - 1),
@@ -2137,7 +2666,7 @@ export class ScientMarkdownEditorView {
       outlineActiveIndex,
       textDirection,
       outlineItems,
-      resultReferences: this.resultReferencesOf(state.doc),
+      resultReferences: this.resultReferencesOf(state),
       selectionEmpty: selection.empty,
       selectedWikiLinkTarget: wikiLinkSelection?.target ?? null,
       slashActiveIndex: Math.min(this.slashActiveIndex, Math.max(0, slashItems.length - 1)),
@@ -2149,6 +2678,14 @@ export class ScientMarkdownEditorView {
   }
 
   private publishSnapshot(syncSelection = true): void {
+    // A document change can remove the field being composed in; its `compositionend` never comes.
+    if (this.dropEndedFieldComposition()) this.scheduleCompositionSettled();
+    // A hidden view publishes once when shown, not on every catch-up step.
+    if (!this.active) {
+      this.snapshotStale = true;
+      return;
+    }
+    this.snapshotStale = false;
     this.snapshotVersion += 1;
     this.snapshot = this.createSnapshot();
     this.listeners.forEach((listener) => listener());

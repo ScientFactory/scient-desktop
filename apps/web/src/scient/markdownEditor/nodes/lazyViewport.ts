@@ -17,6 +17,12 @@ interface Entry {
   readonly target: LazyViewportTarget;
   materialized: boolean;
   queued: boolean;
+  /** Built, and waiting in `releases` to be dropped (each costs a commit, so they are paced). */
+  releasing: boolean;
+  /** Whether the last report put it inside the build margin. Kept while dormant too. */
+  near: boolean;
+  /** Pixels from the visible area at the last report: the nearest are built first. */
+  distance: number;
   /** Whether the last report put it inside the release margin (unknown counts as inside). */
   withinReach: boolean;
 }
@@ -29,8 +35,18 @@ interface Entry {
 const MATERIALIZE_SCREENS = 1.5;
 /** Released only well past it, so scrolling back and forth does not rebuild. */
 const RELEASE_SCREENS = 5;
-/** Per-frame time for building presentations; the rest waits for the next frame. */
+/** Per-frame time for calling `materialize` and `release`; the rest waits for the next frame. */
 const FRAME_BUDGET_MS = 6;
+/**
+ * Most of a presentation's cost (React's commit, typesetting, layout) comes after `materialize`
+ * returns, so the time above cannot see it. The number built per frame starts here and follows
+ * the frame times that result: halved after a slow frame, grown after a quick one.
+ */
+const INITIAL_PER_FRAME = 4;
+const MAX_PER_FRAME = 32;
+/** A frame this long dropped at least one display frame at 60 Hz. */
+const SLOW_FRAME_MS = 25;
+const QUICK_FRAME_MS = 18;
 /**
  * A view that asks to be built at once (`eager`) is, while fewer than this many presentations
  * are built. A short document then behaves as it always did; a long one builds the rest as the
@@ -58,10 +74,15 @@ function scrollRootOf(element: HTMLElement): HTMLElement | null {
 export class LazyViewport {
   private readonly entries = new Map<Element, Entry>();
   private readonly queue: Entry[] = [];
+  private readonly releases: Entry[] = [];
   private near: IntersectionObserver | null = null;
   private far: IntersectionObserver | null = null;
   private frame: number | null = null;
   private built = 0;
+  private perFrame = INITIAL_PER_FRAME;
+  /** When the last drain that built something ran, to time the frame it produced. */
+  private lastDrain: number | null = null;
+  private marginPx = 0;
   private active = true;
   private destroyed = false;
 
@@ -81,7 +102,16 @@ export class LazyViewport {
     target: LazyViewportTarget,
     options: LazyViewportObserveOptions = {},
   ): () => void {
-    const entry: Entry = { element, target, materialized: false, queued: false, withinReach: true };
+    const entry: Entry = {
+      element,
+      target,
+      materialized: false,
+      queued: false,
+      releasing: false,
+      near: false,
+      distance: 0,
+      withinReach: true,
+    };
     this.entries.set(element, entry);
     this.ensureObservers();
     this.near?.observe(element);
@@ -92,6 +122,7 @@ export class LazyViewport {
       this.near?.unobserve(element);
       this.far?.unobserve(element);
       entry.queued = false;
+      entry.releasing = false;
       if (entry.materialized) {
         entry.materialized = false;
         this.built -= 1;
@@ -102,8 +133,9 @@ export class LazyViewport {
   /** Builds `element`'s presentation now, for a node the writer is selecting or editing. */
   materializeNow(element: HTMLElement): void {
     const entry = this.entries.get(element);
-    if (!entry || entry.materialized) return;
-    this.build(entry);
+    if (!entry) return;
+    entry.releasing = false;
+    if (!entry.materialized) this.build(entry);
   }
 
   /** Whether `element`'s presentation is built. */
@@ -130,18 +162,22 @@ export class LazyViewport {
     if (this.active === active) return;
     this.active = active;
     if (active) {
-      // Reports while hidden were ignored. Observing again yields one fresh report each, so a
-      // presentation that is now far away is released; only built ones need it.
+      // Nodes created while dormant (an outside edit caught up before showing) had their only
+      // report then; an observer reports again only when that changes. Build the near ones now.
+      // A built presentation is released only on a fresh report: observing again yields one.
       for (const entry of this.entries.values()) {
-        if (!entry.materialized || !this.far) continue;
-        this.far.unobserve(entry.element);
-        this.far.observe(entry.element);
+        if (entry.materialized) {
+          this.far?.unobserve(entry.element);
+          this.far?.observe(entry.element);
+        } else if (entry.near) this.enqueue(entry);
       }
+      this.sortQueue();
       this.schedule();
       return;
     }
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
+    this.lastDrain = null;
   }
 
   destroy(): void {
@@ -152,6 +188,7 @@ export class LazyViewport {
     this.far?.disconnect();
     this.entries.clear();
     this.queue.length = 0;
+    this.releases.length = 0;
     this.built = 0;
   }
 
@@ -161,53 +198,128 @@ export class LazyViewport {
     const root = this.root.isConnected ? scrollRootOf(this.root) : null;
     const height = Math.max(root?.clientHeight ?? 0, window.innerHeight, 400);
     const margin = (screens: number) => `${Math.round(height * screens)}px 0px`;
+    this.marginPx = Math.round(height * MATERIALIZE_SCREENS);
     this.near = new IntersectionObserver(
       (records) => {
-        // A hidden (dormant) editor reports everything as out of view; that is not a scroll.
-        if (!this.active) return;
+        // Every report is kept, but a dormant editor acts on none: one hidden by `display: none`
+        // reports everything as out of view, which is not a scroll. `setActive(true)` catches up.
         for (const record of records) {
-          if (!record.isIntersecting) continue;
           const entry = this.entries.get(record.target);
-          if (!entry || entry.materialized || entry.queued) continue;
-          entry.queued = true;
-          this.queue.push(entry);
+          if (!entry) continue;
+          entry.near = record.isIntersecting;
+          entry.distance = this.distanceOf(record);
+          if (!this.active) continue;
+          if (record.isIntersecting) this.enqueue(entry);
+          else entry.queued = false;
         }
+        if (!this.active) return;
+        this.sortQueue();
         this.schedule();
       },
       { root, rootMargin: margin(MATERIALIZE_SCREENS) },
     );
     this.far = new IntersectionObserver(
       (records) => {
-        if (!this.active) return;
         for (const record of records) {
           const entry = this.entries.get(record.target);
           if (!entry) continue;
           entry.withinReach = record.isIntersecting;
-          if (record.isIntersecting) continue;
+          if (!this.active) continue;
+          if (record.isIntersecting) {
+            entry.releasing = false;
+            continue;
+          }
           entry.queued = false;
-          if (entry.materialized) this.tryRelease(entry);
+          if (entry.materialized && !entry.releasing) {
+            entry.releasing = true;
+            this.releases.push(entry);
+          }
         }
+        this.schedule();
       },
       { root, rootMargin: margin(RELEASE_SCREENS) },
     );
   }
 
+  /** How far the element was from the visible area (the build margin's box less the margin). */
+  private distanceOf(record: IntersectionObserverEntry): number {
+    const bounds = record.rootBounds;
+    if (bounds === null) return 0;
+    const rect = record.boundingClientRect;
+    const top = bounds.top + this.marginPx;
+    const bottom = bounds.bottom - this.marginPx;
+    return Math.max(0, top - rect.bottom, rect.top - bottom);
+  }
+
+  private enqueue(entry: Entry): void {
+    if (entry.materialized || entry.queued) return;
+    entry.queued = true;
+    this.queue.push(entry);
+  }
+
+  /** Nearest first, so what the writer sees is built before what is above or below it. */
+  private sortQueue(): void {
+    // Entries no longer queued (built, gone or out of reach) leave here rather than one by one.
+    let kept = 0;
+    for (const entry of this.queue) if (entry.queued) this.queue[kept++] = entry;
+    this.queue.length = kept;
+    this.queue.sort((left, right) => left.distance - right.distance);
+  }
+
   private schedule(): void {
-    if (this.frame !== null || !this.active || this.destroyed || this.queue.length === 0) return;
-    this.frame = requestAnimationFrame(() => {
+    const idle = this.queue.length === 0 && this.releases.length === 0;
+    if (this.frame !== null || !this.active || this.destroyed || idle) {
+      // A burst is over: the next one (a jump elsewhere) starts small again, as its content
+      // may cost more.
+      if (this.frame === null) {
+        this.lastDrain = null;
+        this.perFrame = INITIAL_PER_FRAME;
+      }
+      return;
+    }
+    this.frame = requestAnimationFrame((now) => {
       this.frame = null;
-      this.drain();
+      this.drain(now);
     });
   }
 
-  private drain(): void {
+  private drain(now: number): void {
+    // The frame since the last drain carried that drain's whole cost, commit and layout too.
+    if (this.lastDrain !== null) {
+      const frame = now - this.lastDrain;
+      if (frame > SLOW_FRAME_MS) this.perFrame = Math.max(1, this.perFrame >> 1);
+      else if (frame < QUICK_FRAME_MS)
+        this.perFrame = Math.min(MAX_PER_FRAME, this.perFrame + Math.max(1, this.perFrame >> 1));
+    }
     const started = performance.now();
-    while (this.queue.length > 0 && this.active) {
-      const entry = this.queue.shift()!;
+    let count = 0;
+    let index = 0;
+    while (index < this.queue.length && this.active && count < this.perFrame) {
+      const entry = this.queue[index++]!;
       if (!entry.queued || entry.materialized || !this.entries.has(entry.element)) continue;
       this.build(entry);
+      count += 1;
       if (performance.now() - started > FRAME_BUDGET_MS) break;
     }
+    this.queue.splice(0, index);
+    // Distant presentations go with what is left of this frame's count, building first, but at
+    // least one a frame, so a long run of builds does not keep every passed presentation.
+    index = 0;
+    let released = 0;
+    while (
+      index < this.releases.length &&
+      this.active &&
+      (released === 0 || (count < this.perFrame && performance.now() - started <= FRAME_BUDGET_MS))
+    ) {
+      const entry = this.releases[index++]!;
+      if (!entry.releasing || !entry.materialized || !this.entries.has(entry.element)) continue;
+      entry.releasing = false;
+      this.tryRelease(entry);
+      count += 1;
+      released += 1;
+    }
+    this.releases.splice(0, index);
+    this.lastDrain = count > 0 ? now : null;
     this.schedule();
   }
 

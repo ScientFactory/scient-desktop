@@ -1,0 +1,1148 @@
+import { mSource } from "gt-react";
+import { undo } from "prosemirror-history";
+import { EditorState, NodeSelection, TextSelection } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import "../../../index.css";
+import "../scient-markdown-editor.css";
+import { act, fakeTimers } from "../../../../test/render";
+import { nativeShortcut } from "../../../../test/nativeShortcut";
+import { existingLazyViewport } from "../nodes/lazyViewport";
+import {
+  buildScientMarkdownPlugins,
+  runScientMarkdownHistory,
+  scientMarkdownTransactionOriginKey,
+  scientMarkdownExternalHistory,
+  type ScientMarkdownExternalHistory,
+} from "./plugins";
+import { scientMarkdownParser } from "./schema";
+import {
+  ScientMarkdownEditorView,
+  ScientMarkdownImageUploadLostError,
+  type ScientMarkdownUploadedImage,
+} from "./view";
+
+/**
+ * Fakes the clock and animation frames, so the editor's frames run only as the test advances
+ * them. Call it before creating the controller: the fixture's stack restores real time last.
+ */
+function controlFrames(fixture: Fixture): void {
+  fixture.stack.use(fakeTimers());
+}
+
+/** Runs one animation frame of fake time. */
+const nextFrame = () =>
+  act(() => {
+    vi.advanceTimersToNextFrame();
+  });
+
+/** Runs `count` frames of fake time, with everything they schedule. */
+const runFrames = (count: number) => act(() => vi.advanceTimersByTimeAsync(count * 16));
+
+/**
+ * Resolves once the browser has delivered its next intersection reports. The browser delivers
+ * every observer's reports for one layout in one task, in no set order; resolving from a message
+ * posted in that task lets the editor's own observers run first.
+ */
+function intersectionDelivered(scroller: HTMLElement, target: Element): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      resolve();
+    };
+    const observer = new IntersectionObserver(
+      () => {
+        observer.disconnect();
+        channel.port2.postMessage(null);
+      },
+      { root: scroller },
+    );
+    observer.observe(target);
+  });
+}
+
+/** Lets the visible part's presentations build: reports delivered, then their frames. */
+async function settleVisible(scroller: HTMLElement, view: EditorView): Promise<void> {
+  await intersectionDelivered(scroller, view.dom);
+  await runFrames(60);
+}
+
+function mathSource(count: number): string {
+  return Array.from(
+    { length: count },
+    (_, index) => `Line ${index} with $x_{${index}}^2$ math.`,
+  ).join("\n\n");
+}
+
+function mountInScroller(fixture: Fixture, controller: ScientMarkdownEditorView, height = 300) {
+  const scroller = document.createElement("div");
+  scroller.style.cssText = `height:${height}px;width:600px;overflow-y:auto;`;
+  const host = document.createElement("div");
+  scroller.append(host);
+  document.body.append(scroller);
+  fixture.stack.defer(() => scroller.remove());
+  const view = controller.mount(host);
+  return { scroller, view };
+}
+
+function createController(
+  fixture: Fixture,
+  source: string,
+  extra: Partial<ConstructorParameters<typeof ScientMarkdownEditorView>[0]> = {},
+) {
+  const controller = new ScientMarkdownEditorView({
+    messages: () => mSource,
+    source,
+    revision: "r0",
+    ariaLabel: "Document",
+    mode: "write",
+    onUserSourceChange: vi.fn(),
+    ...extra,
+  });
+  fixture.stack.defer(() => controller.destroy());
+  return controller;
+}
+
+function mathPositions(view: EditorView): number[] {
+  const positions: number[] = [];
+  view.state.doc.descendants((node, position) => {
+    if (node.type.name === "inline_math") positions.push(position);
+  });
+  return positions;
+}
+
+describe("rich view continuity", () => {
+  it("typesets only equations near the viewport and releases distant ones", async () => {
+    await using fixture = createFixture();
+    controlFrames(fixture);
+    const controller = createController(fixture, mathSource(240));
+    const { scroller, view } = mountInScroller(fixture, controller);
+    await settleVisible(scroller, view);
+    const viewport = existingLazyViewport(view)!;
+    expect(viewport).not.toBeNull();
+    const nearTop = viewport.materializedCount;
+    expect(nearTop).toBeGreaterThan(0);
+    // Far fewer roots than equations: the document is many screens tall.
+    expect(nearTop).toBeLessThan(120);
+    const first = view.nodeDOM(mathPositions(view)[0]!) as HTMLElement;
+    await vi.waitFor(() =>
+      expect(first.querySelector("[data-scient-markdown-math-stand-in]")).toBeNull(),
+    );
+
+    await act(() => {
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    await vi.waitFor(() =>
+      // The first equation is now far above: back to its accessible source stand-in.
+      expect(first.querySelector("[data-scient-markdown-math-stand-in]")?.textContent).toBe(
+        "$$x_{0}^2$$",
+      ),
+    );
+    const last = view.nodeDOM(mathPositions(view).at(-1)!) as HTMLElement;
+    // Builds are spread over frames (a per-frame budget), so the bottom fills in shortly after.
+    await vi.waitFor(() =>
+      expect(last.querySelector("[data-scient-markdown-math-stand-in]")).toBeNull(),
+    );
+    expect(viewport.materializedCount).toBeLessThan(120);
+  });
+
+  it("releases what a jump leaves behind over several frames", async () => {
+    await using fixture = createFixture();
+    controlFrames(fixture);
+    // A single dense paragraph puts enough equations on screen to reach the release limit
+    // even when the browser skips layout of distant paragraphs.
+    const dense = Array.from({ length: 160 }, () => "$x$").join(" ");
+    const controller = createController(fixture, dense + "\n\n" + mathSource(240));
+    const { scroller, view } = mountInScroller(fixture, controller);
+    await settleVisible(scroller, view);
+    const viewport = existingLazyViewport(view)!;
+    const equations = mathPositions(view).map((position) => view.nodeDOM(position) as HTMLElement);
+    let built = equations.filter((element) => viewport.isMaterialized(element));
+    expect(built.length).toBeGreaterThanOrEqual(160);
+
+    scroller.scrollTop = scroller.scrollHeight;
+    await intersectionDelivered(scroller, view.dom);
+    // Each release is a commit of its own; at most a frame's count (32) go per frame.
+    const releasedPerFrame: number[] = [];
+    for (let frame = 0; frame < 40; frame += 1) {
+      await nextFrame();
+      const still = built.filter((element) => viewport.isMaterialized(element));
+      releasedPerFrame.push(built.length - still.length);
+      built = still;
+    }
+    expect(built).toHaveLength(0);
+    // A burst starts at four a frame, builds and releases together.
+    expect(releasedPerFrame[0]).toBeGreaterThan(0);
+    expect(releasedPerFrame[0]).toBeLessThanOrEqual(4);
+    expect(Math.max(...releasedPerFrame)).toBe(32);
+  });
+
+  it("keeps a dormant view's equations through hiding and showing it again", async () => {
+    await using fixture = createFixture();
+    controlFrames(fixture);
+    const controller = createController(fixture, mathSource(40));
+    const { scroller, view } = mountInScroller(fixture, controller);
+    await settleVisible(scroller, view);
+    const viewport = existingLazyViewport(view)!;
+    const built = viewport.materializedCount;
+    expect(built).toBeGreaterThan(0);
+
+    controller.setActive(false);
+    // Hidden content reports everything out of view; a dormant editor acts on none of it.
+    scroller.style.contentVisibility = "hidden";
+    await intersectionDelivered(scroller, view.dom);
+    await runFrames(10);
+    expect(viewport.materializedCount).toBe(built);
+
+    scroller.style.contentVisibility = "";
+    controller.setActive(true);
+    await settleVisible(scroller, view);
+    expect(viewport.materializedCount).toBeGreaterThanOrEqual(built);
+  });
+
+  it("typesets equations an outside update adds while dormant once shown again", async () => {
+    await using fixture = createFixture();
+    controlFrames(fixture);
+    const controller = createController(fixture, mathSource(40));
+    const { scroller, view } = mountInScroller(fixture, controller);
+    await settleVisible(scroller, view);
+    controller.setActive(false);
+    // The Source view's edit, caught up before the view is shown: a new equation on screen.
+    const { schema } = view.state;
+    const paragraph = schema.nodes.paragraph!.create(null, [
+      schema.text("New "),
+      schema.nodes.inline_math!.create({ tex: "E=mc^2" }),
+    ]);
+    await act(() =>
+      controller.applyTransaction(
+        view.state.tr
+          .replaceWith(0, view.state.doc.child(0).nodeSize, paragraph)
+          .setMeta(scientMarkdownTransactionOriginKey, "external")
+          .setMeta("addToHistory", false),
+        "external",
+      ),
+    );
+    const added = view.dom.firstElementChild!;
+    // Its only report comes while the editor is dormant; nothing is built for it then.
+    await intersectionDelivered(scroller, added);
+    await runFrames(10);
+    expect(added.querySelector("[data-scient-markdown-math-stand-in]")).not.toBeNull();
+
+    controller.setActive(true);
+    await vi.waitFor(() =>
+      expect(added.querySelector("[data-scient-markdown-math-stand-in]")).toBeNull(),
+    );
+  });
+
+  it("builds the nearest equations first after a jump, a few per frame", async () => {
+    await using fixture = createFixture();
+    controlFrames(fixture);
+    // Under the long-document threshold: skipped paragraphs would move lines as they render.
+    const controller = createController(fixture, mathSource(190));
+    const { scroller, view } = mountInScroller(fixture, controller);
+    // The first screen's builds finish, so the jump starts a burst of its own.
+    await settleVisible(scroller, view);
+    const viewport = existingLazyViewport(view)!;
+    const equations = mathPositions(view).map((position) => view.nodeDOM(position) as HTMLElement);
+    const builtBefore = new Set(equations.filter((element) => viewport.isMaterialized(element)));
+    const fresh = () =>
+      equations.filter((element) => viewport.isMaterialized(element) && !builtBefore.has(element));
+
+    scroller.scrollTop = scroller.scrollHeight / 2;
+    await intersectionDelivered(scroller, view.dom);
+    await nextFrame();
+    // The first frame takes a handful, all on screen, not the 1.5 screens around it.
+    expect(fresh()).toHaveLength(4);
+    const visible = scroller.getBoundingClientRect();
+    const onScreen = (element: HTMLElement) => {
+      const box = element.getBoundingClientRect();
+      return box.bottom > visible.top && box.top < visible.bottom;
+    };
+    expect(fresh().every(onScreen)).toBe(true);
+    // A quick frame lets the next one take half as many again.
+    await nextFrame();
+    expect(fresh()).toHaveLength(10);
+    await runFrames(30);
+    expect(equations.filter(onScreen).every((element) => viewport.isMaterialized(element))).toBe(
+      true,
+    );
+  });
+
+  it("keeps input tools only for the equation being edited", async () => {
+    await using fixture = createFixture();
+    const controller = createController(fixture, mathSource(6));
+    const { view } = mountInScroller(fixture, controller);
+    for (const position of mathPositions(view)) {
+      await act(() =>
+        view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, position))),
+      );
+      expect(view.dom.querySelectorAll(".scient-markdown-math-tools-host > *").length).toBe(1);
+    }
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))),
+    );
+    expect(view.dom.querySelectorAll(".scient-markdown-math-tools-host > *")).toHaveLength(0);
+  });
+
+  it("typesets a selected distant equation at once and releases it when deselected", async () => {
+    await using fixture = createFixture();
+    const controller = createController(fixture, mathSource(240));
+    const { view } = mountInScroller(fixture, controller);
+    const last = mathPositions(view).at(-1)!;
+    const dom = view.nodeDOM(last) as HTMLElement;
+    expect(dom.querySelector("[data-scient-markdown-math-stand-in]")).not.toBeNull();
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, last))),
+    );
+    expect(dom.querySelector("[data-scient-markdown-math-stand-in]")).toBeNull();
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))),
+    );
+    await vi.waitFor(() =>
+      expect(dom.querySelector("[data-scient-markdown-math-stand-in]")).not.toBeNull(),
+    );
+  });
+
+  it("renders rich fences near the viewport only, with readable stand-ins elsewhere", async () => {
+    await using fixture = createFixture();
+    const source = Array.from(
+      { length: 150 },
+      (_, index) => `Block ${index}.\n\n\`\`\`mermaid\ngraph TD\n  A${index} --> B${index}\n\`\`\``,
+    ).join("\n\n");
+    const onUserSourceChange = vi.fn();
+    controlFrames(fixture);
+    const controller = createController(fixture, source, { onUserSourceChange });
+    const { scroller, view } = mountInScroller(fixture, controller);
+    await settleVisible(scroller, view);
+    const viewport = existingLazyViewport(view)!;
+    const blocks = () => [
+      ...view.dom.querySelectorAll<HTMLElement>("[data-scient-markdown-code-block]"),
+    ];
+    expect(blocks()).toHaveLength(150);
+    // A short document still builds every fence at once; a long one stops at the budget.
+    expect(viewport.materializedCount).toBeLessThan(80);
+    const last = blocks().at(-1)!;
+    expect(last.hasAttribute("data-scient-markdown-code-stand-in")).toBe(true);
+    expect(last.getAttribute("data-scient-markdown-rich-fence")).toBe("mermaid");
+    expect(last.textContent).toContain("A149 --> B149");
+    expect(last.textContent).toContain("mermaid");
+
+    let position = -1;
+    view.state.doc.forEach((node, offset) => {
+      if (node.type.name === "code_block") position = offset;
+    });
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, position))),
+    );
+    // Selecting a distant fence builds it at once.
+    expect(last.hasAttribute("data-scient-markdown-code-stand-in")).toBe(false);
+    await act(() => {
+      view.focus();
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+    });
+    await vi.waitFor(() =>
+      expect(last.hasAttribute("data-scient-markdown-code-stand-in")).toBe(true),
+    );
+
+    await act(() => {
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    await vi.waitFor(() =>
+      expect(last.hasAttribute("data-scient-markdown-code-stand-in")).toBe(false),
+    );
+    const first = blocks()[0]!;
+    await vi.waitFor(() =>
+      expect(first.hasAttribute("data-scient-markdown-code-stand-in")).toBe(true),
+    );
+    expect(first.textContent).toContain("A0 --> B0");
+    // Building and releasing never edits the document.
+    expect(onUserSourceChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps every ordinary code block one persistent code editor", async () => {
+    await using fixture = createFixture();
+    const source = Array.from(
+      { length: 80 },
+      (_, index) => `\`\`\`js\nconst value${index} = ${index};\n\`\`\``,
+    ).join("\n\n");
+    const controller = createController(fixture, source);
+    const { view } = mountInScroller(fixture, controller);
+    expect(view.dom.querySelectorAll(".cm-editor")).toHaveLength(80);
+    expect(view.dom.querySelector("[data-scient-markdown-code-stand-in]")).toBeNull();
+  });
+
+  it("builds image controls near the viewport or for a selected image only", async () => {
+    await using fixture = createFixture();
+    const source = Array.from(
+      { length: 120 },
+      (_, index) => `Figure ${index}.\n\n![Plot ${index}](assets/plot-${index}.png)`,
+    ).join("\n\n");
+    controlFrames(fixture);
+    const controller = createController(fixture, source);
+    const { scroller, view } = mountInScroller(fixture, controller);
+    await settleVisible(scroller, view);
+    const viewport = existingLazyViewport(view)!;
+    const images = [...view.dom.querySelectorAll<HTMLElement>("[data-scient-markdown-image]")];
+    expect(images).toHaveLength(120);
+    expect(viewport.materializedCount).toBeLessThan(80);
+    const last = images.at(-1)!;
+    expect(viewport.isMaterialized(last)).toBe(false);
+    // The image itself is there either way; only its controls wait.
+    expect(last.querySelector("img")).not.toBeNull();
+
+    let position = -1;
+    view.state.doc.descendants((node, offset) => {
+      if (node.type.name === "image") position = offset;
+    });
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, position))),
+    );
+    expect(viewport.isMaterialized(last)).toBe(true);
+    await act(() => {
+      view.focus();
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+    });
+    await vi.waitFor(() => expect(viewport.isMaterialized(last)).toBe(false));
+  });
+
+  it("skips rendering only paragraphs and headings of long documents", async () => {
+    await using fixture = createFixture();
+    const shortSource = "# Title\n\n> Quoted paragraph.\n\nPlain paragraph.\n";
+    const short = mountInScroller(fixture, createController(fixture, shortSource)).view;
+    const visibility = (element: Element) => getComputedStyle(element).contentVisibility;
+    // A short document (a notebook cell, a note) keeps plain layout: nothing is contained.
+    expect(short.dom.classList.contains("is-scient-long-document")).toBe(false);
+    expect(visibility(short.dom.querySelector("p")!)).toBe("visible");
+
+    const longSource = Array.from({ length: 210 }, (_, index) =>
+      index % 3 === 0 ? `> Quote ${index}.` : `Paragraph ${index}.`,
+    ).join("\n\n");
+    const controller = createController(fixture, longSource);
+    const { view } = mountInScroller(fixture, controller);
+    expect(view.dom.classList.contains("is-scient-long-document")).toBe(true);
+    const last = view.dom.lastElementChild!;
+    expect(last.tagName).toBe("P");
+    expect(visibility(last)).toBe("auto");
+    // Blocks with block children keep normal layout, so their margins collapse as before.
+    expect(visibility(view.dom.querySelector(":scope > blockquote")!)).toBe("visible");
+
+    // Shrinking a little below the threshold keeps the class; well below drops it.
+    const cut = (blocks: number) =>
+      act(() => {
+        let end = 0;
+        view.state.doc.forEach((node, offset, index) => {
+          if (index < blocks) end = offset + node.nodeSize;
+        });
+        view.dispatch(view.state.tr.delete(end, view.state.doc.content.size));
+      });
+    await cut(180);
+    expect(view.dom.classList.contains("is-scient-long-document")).toBe(true);
+    await cut(100);
+    expect(view.dom.classList.contains("is-scient-long-document")).toBe(false);
+  });
+
+  it("takes no user edit and no command while inactive, but still applies outside updates", async () => {
+    await using fixture = createFixture();
+    const onUserSourceChange = vi.fn();
+    const controller = createController(fixture, "Alpha beta.\n", { onUserSourceChange });
+    const { view } = mountInScroller(fixture, controller);
+    const attribute = view.dom.getAttribute("contenteditable");
+    controller.setActive(false);
+    // Hiding changes no attribute on the editor root, so showing it again restyles nothing.
+    expect(view.dom.getAttribute("contenteditable")).toBe(attribute);
+    expect(controller.execute("bold")).toBe(false);
+    expect(controller.executeKeyboardCommand("markdown.undo")).toBe(false);
+    expect(controller.selectAll()).toBe(false);
+    // A late callback from a nested field or upload cannot write.
+    await act(() => view.dispatch(view.state.tr.insertText("late ", 1)));
+    expect(view.state.doc.textContent).toBe("Alpha beta.");
+    expect(onUserSourceChange).not.toHaveBeenCalled();
+
+    controller.setActive(true);
+    await act(() => view.dispatch(view.state.tr.insertText("now ", 1)));
+    expect(view.state.doc.textContent).toBe("now Alpha beta.");
+    expect(onUserSourceChange).toHaveBeenCalledOnce();
+  });
+
+  it("commits text being composed when hidden, then takes no further edit", async () => {
+    await using fixture = createFixture();
+    controlFrames(fixture);
+    const onUserSourceChange = vi.fn();
+    const controller = createController(fixture, "Alpha beta.\n", { onUserSourceChange });
+    const { view } = mountInScroller(fixture, controller);
+    view.focus();
+    view.dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    expect(controller.isComposing()).toBe(true);
+    controller.setActive(false);
+    expect(controller.isActive).toBe(false);
+    // Commands stop at once.
+    expect(controller.execute("bold")).toBe(false);
+    view.dom.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本" }));
+    // The input method's commit, which ProseMirror applies just after the composition ends.
+    await act(() => view.dispatch(view.state.tr.insertText("日本", 1)));
+    expect(view.state.doc.textContent).toBe("日本Alpha beta.");
+    expect(onUserSourceChange).toHaveBeenCalledOnce();
+
+    // Input closes within the frames an input method gets to commit (ten).
+    await runFrames(11);
+    await act(() => view.dispatch(view.state.tr.insertText("late ", 1)));
+    expect(view.state.doc.textContent).toBe("日本Alpha beta.");
+    expect(onUserSourceChange).toHaveBeenCalledOnce();
+  });
+
+  it("publishes one snapshot when shown again instead of one per hidden update", async () => {
+    await using fixture = createFixture();
+    const controller = createController(fixture, "Alpha.\n\nBeta.\n");
+    mountInScroller(fixture, controller);
+    const listener = vi.fn();
+    controller.subscribe(listener);
+    controller.setActive(false);
+    controller.replaceUserSource("Alpha.\n\nGamma.\n");
+    controller.replaceUserSource("Alpha.\n\nDelta.\n");
+    expect(listener).not.toHaveBeenCalled();
+    controller.setActive(true);
+    expect(listener).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot().outlineItems).toEqual([]);
+  });
+
+  it("carries the selection and first visible line through an anchor", async () => {
+    await using fixture = createFixture();
+    const source = Array.from({ length: 80 }, (_, index) =>
+      index === 40 ? "Paragraph **forty** here." : `Paragraph ${index}.`,
+    ).join("\n\n");
+    const origin = createController(fixture, source);
+    const { scroller, view } = mountInScroller(fixture, origin);
+    const target = (() => {
+      let found = -1;
+      view.state.doc.forEach((node, position) => {
+        if (node.textContent === "Paragraph forty here.") found = position;
+      });
+      return found;
+    })();
+    // A range from inside "Paragraph" into the bold word, across its hidden `**`.
+    await act(() =>
+      view.dispatch(
+        view.state.tr.setSelection(TextSelection.create(view.state.doc, target + 3, target + 14)),
+      ),
+    );
+    (view.nodeDOM(target) as HTMLElement).scrollIntoView({ block: "start" });
+    const anchor = origin.captureViewAnchor(scroller);
+    expect(anchor?.selection).not.toBeNull();
+    expect(anchor?.top).not.toBeNull();
+
+    const copy = createController(fixture, source);
+    const second = mountInScroller(fixture, copy);
+    copy.applyViewAnchor(anchor!, second.scroller);
+    // Exact inside text: the same characters are selected, not just the same block.
+    expect(anchor!.selection).toEqual({
+      anchor: source.indexOf("Paragraph **forty**") + 2,
+      head: source.indexOf("forty") + 3,
+    });
+    expect(second.view.state.selection.anchor).toBe(target + 3);
+    expect(second.view.state.selection.head).toBe(target + 14);
+    await vi.waitFor(() => {
+      const top = second.view.coordsAtPos(
+        copy.session.documentPositionForSourceOffset(anchor!.top!.sourceOffset)!,
+      ).top;
+      expect(
+        Math.abs(top - second.scroller.getBoundingClientRect().top - anchor!.top!.pixelOffset),
+      ).toBeLessThan(2);
+    });
+  });
+});
+
+describe("image context menu", () => {
+  function imageDocument(fixture: Fixture) {
+    const source = Array.from(
+      { length: 120 },
+      (_, index) => `Figure ${index}.\n\n![Plot ${index}](assets/plot-${index}.png)`,
+    ).join("\n\n");
+    const showImageContextMenu = vi.fn(
+      async (_items: unknown, _position: { x: number; y: number }): Promise<string | null> => null,
+    );
+    const controller = createController(fixture, source, {
+      imageOptions: { showImageContextMenu },
+    });
+    const { view } = mountInScroller(fixture, controller);
+    const viewport = existingLazyViewport(view)!;
+    const images = [...view.dom.querySelectorAll<HTMLElement>("[data-scient-markdown-image]")];
+    return { controller, view, viewport, images, showImageContextMenu };
+  }
+
+  function rightClick(target: Element, offset: number) {
+    const box = target.getBoundingClientRect();
+    const click = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: Math.round(box.left) + offset,
+      clientY: Math.round(box.top) + offset,
+    });
+    target.dispatchEvent(click);
+    return click;
+  }
+
+  /** The controls rendered into the image's chrome (through an outlet's root or their own). */
+  const controlsMounted = (image: HTMLElement) =>
+    image.querySelector(
+      ".scient-markdown-image-chrome *:not([data-scient-markdown-widget-root])",
+    ) !== null;
+
+  it("opens once, at the click, for an image whose controls are not built", async () => {
+    await using fixture = createFixture();
+    const { view, viewport, images, showImageContextMenu } = imageDocument(fixture);
+    const last = images.at(-1)!;
+    expect(viewport.isMaterialized(last)).toBe(false);
+    const click = rightClick(last.querySelector("img")!, 5);
+    // The browser's own menu stays closed; Scient's opens once the controls have mounted.
+    expect(click.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(showImageContextMenu).toHaveBeenCalledOnce());
+    expect(showImageContextMenu.mock.calls[0]![1]).toEqual({ x: click.clientX, y: click.clientY });
+    // Later renders hand the controls' opener over again; the request is not repeated.
+    let position = -1;
+    view.state.doc.descendants((node, offset) => {
+      if (node.type.name === "image") position = offset;
+    });
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, position))),
+    );
+    expect(showImageContextMenu).toHaveBeenCalledOnce();
+  });
+
+  it("opens once at once for an image whose controls are mounted", async () => {
+    await using fixture = createFixture();
+    const { images, showImageContextMenu } = imageDocument(fixture);
+    const first = images[0]!;
+    await vi.waitFor(() => expect(controlsMounted(first)).toBe(true));
+    const click = rightClick(first.querySelector("img")!, 7);
+    expect(click.defaultPrevented).toBe(true);
+    expect(showImageContextMenu).toHaveBeenCalledOnce();
+    expect(showImageContextMenu.mock.calls[0]![1]).toEqual({ x: click.clientX, y: click.clientY });
+  });
+
+  it("drops a request for an image that changes before its controls mount", async () => {
+    await using fixture = createFixture();
+    const { controller, view, images, showImageContextMenu } = imageDocument(fixture);
+    const last = images.at(-1)!;
+    let position = -1;
+    view.state.doc.descendants((node, offset) => {
+      if (node.type.name === "image") position = offset;
+    });
+    rightClick(last.querySelector("img")!, 5);
+    // An outside edit changes the image in the same task, before React mounts its controls.
+    controller.applyTransaction(
+      view.state.tr
+        .setNodeAttribute(position, "alt", "Changed")
+        .setMeta(scientMarkdownTransactionOriginKey, "external")
+        .setMeta("addToHistory", false),
+      "external",
+    );
+    await vi.waitFor(() => expect(controlsMounted(last)).toBe(true));
+    // Only a new request opens the menu, at its own place.
+    const click = rightClick(last.querySelector("img")!, 9);
+    expect(showImageContextMenu).toHaveBeenCalledOnce();
+    expect(showImageContextMenu.mock.calls[0]![1]).toEqual({ x: click.clientX, y: click.clientY });
+  });
+
+  it("leaves the caption's native menu alone", async () => {
+    await using fixture = createFixture();
+    const { images, showImageContextMenu } = imageDocument(fixture);
+    const first = images[0]!;
+    await vi.waitFor(() => expect(controlsMounted(first)).toBe(true));
+    const click = rightClick(first.querySelector("textarea")!, 1);
+    expect(click.defaultPrevented).toBe(false);
+    expect(showImageContextMenu).not.toHaveBeenCalled();
+  });
+});
+
+describe("composition in nested fields", () => {
+  async function composingInEquation(fixture: Fixture) {
+    const controller = createController(fixture, "Line with $x^2$ math.\n\nSecond.\n");
+    const { view } = mountInScroller(fixture, controller);
+    const position = mathPositions(view)[0]!;
+    await act(() =>
+      view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, position))),
+    );
+    const field = view.dom.querySelector<HTMLTextAreaElement>(".scient-markdown-math-source")!;
+    field.focus();
+    field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    return { controller, view, field };
+  }
+
+  function rewriteFirstParagraph(controller: ScientMarkdownEditorView, view: EditorView) {
+    const { schema } = view.state;
+    const paragraph = schema.nodes.paragraph!.create(null, schema.text("Rewritten."));
+    controller.applyTransaction(
+      view.state.tr
+        .replaceWith(0, view.state.doc.child(0).nodeSize, paragraph)
+        .setMeta(scientMarkdownTransactionOriginKey, "external")
+        .setMeta("addToHistory", false),
+      "external",
+    );
+  }
+
+  it("defers outside updates while a nested field composes", async () => {
+    await using fixture = createFixture();
+    const { controller, field } = await composingInEquation(fixture);
+    expect(controller.isComposing()).toBe(true);
+    expect(controller.hasPendingFieldInput()).toBe(true);
+    const previousSource = controller.session.session.draftSource;
+    const update = {
+      previousSource,
+      source: `${previousSource}More.\n`,
+      patches: [
+        { start: previousSource.length, end: previousSource.length, replacement: "More.\n" },
+      ],
+      editVersion: controller.session.session.editVersion + 1,
+    } as unknown as Parameters<ScientMarkdownEditorView["prepareExternalUpdate"]>[0];
+    expect(controller.prepareExternalUpdate(update)).toBe("defer");
+
+    const settled = vi.fn();
+    controller.onCompositionSettled(settled);
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+    expect(controller.isComposing()).toBe(false);
+    expect(typeof controller.prepareExternalUpdate(update)).toBe("function");
+  });
+
+  it("ends a nested field's composition when an outside update removes the field", async () => {
+    await using fixture = createFixture();
+    const { controller, view } = await composingInEquation(fixture);
+    const settled = vi.fn();
+    controller.onCompositionSettled(settled);
+    // No compositionend ever reaches the editor: its field is gone.
+    await act(() => rewriteFirstParagraph(controller, view));
+    expect(controller.isComposing()).toBe(false);
+    expect(controller.hasPendingFieldInput()).toBe(false);
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+
+    // A later composition in the editor itself starts and ends as usual.
+    view.focus();
+    view.dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    view.dom.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+    await vi.waitFor(() => expect(controller.isComposing()).toBe(false));
+  });
+
+  it("ends a nested field's composition when the field loses focus", async () => {
+    await using fixture = createFixture();
+    const { controller, field } = await composingInEquation(fixture);
+    const settled = vi.fn();
+    controller.onCompositionSettled(settled);
+    field.blur();
+    expect(controller.isComposing()).toBe(false);
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+  });
+});
+
+describe("prepared source updates", () => {
+  it("shows a ready update and refuses one the editor has moved past", async () => {
+    await using fixture = createFixture();
+    const controller = createController(fixture, "Alpha.\n\nBeta.\n");
+    const { view } = mountInScroller(fixture, controller);
+    const listener = vi.fn();
+    controller.subscribe(listener);
+    const updateTo = (append: string) => {
+      const previousSource = controller.session.session.draftSource;
+      return {
+        previousSource,
+        source: `${previousSource}\n${append}\n`,
+        patches: [
+          {
+            start: previousSource.length,
+            end: previousSource.length,
+            replacement: `\n${append}\n`,
+          },
+        ],
+        editVersion: controller.session.session.editVersion + 1,
+      } as unknown as Parameters<ScientMarkdownEditorView["prepareExternalUpdate"]>[0];
+    };
+    const ready = controller.session.prepareSourceUpdate(updateTo("Gamma."), { sync: true });
+    expect(ready.kind).toBe("ready");
+    if (ready.kind !== "ready") return;
+    await act(() => expect(controller.applyPreparedSourceUpdate(ready)).toBe(true));
+    expect(view.state.doc.textContent).toBe("Alpha.Beta.Gamma.");
+    expect(view.state).toBe(controller.session.state);
+    expect(listener).toHaveBeenCalled();
+
+    const stale = controller.session.prepareSourceUpdate(updateTo("Delta."), { sync: true });
+    await act(() => view.dispatch(view.state.tr.insertText("x", 1)));
+    expect(stale.kind).toBe("ready");
+    if (stale.kind !== "ready") return;
+    expect(controller.applyPreparedSourceUpdate(stale)).toBe(false);
+    expect(view.state.doc.textContent).toBe("xAlpha.Beta.Gamma.");
+  });
+});
+
+describe("anchor alignment after the first frame", () => {
+  /** A target view scrolled to Paragraph 40's anchor, with an alignment frame still to come. */
+  async function aligning(fixture: Fixture) {
+    controlFrames(fixture);
+    const source = Array.from({ length: 80 }, (_, index) => `Paragraph ${index}.`).join("\n\n");
+    const origin = createController(fixture, source);
+    const first = mountInScroller(fixture, origin);
+    let target = -1;
+    first.view.state.doc.forEach((node, position) => {
+      if (node.textContent === "Paragraph 40.") target = position;
+    });
+    (first.view.nodeDOM(target) as HTMLElement).scrollIntoView({ block: "start" });
+    const anchor = origin.captureViewAnchor(first.scroller)!;
+    const controller = createController(fixture, source);
+    const { scroller, view } = mountInScroller(fixture, controller);
+    // The browser's own scroll anchoring would hide whether the alignment corrects.
+    scroller.style.overflowAnchor = "none";
+    controller.applyViewAnchor(anchor, scroller);
+    const aligned = scroller.scrollTop;
+    // Content above the editor grows before the next frame: a running alignment corrects for it.
+    const spacer = document.createElement("div");
+    spacer.style.height = "120px";
+    scroller.prepend(spacer);
+    return { controller, scroller, view, aligned };
+  }
+
+  it("keeps correcting while nothing else happens", async () => {
+    await using fixture = createFixture();
+    const { scroller, aligned } = await aligning(fixture);
+    await runFrames(3);
+    expect(scroller.scrollTop).toBeCloseTo(aligned + 120, 0);
+  });
+
+  it("stops once the view is hidden", async () => {
+    await using fixture = createFixture();
+    const { controller, scroller, aligned } = await aligning(fixture);
+    controller.setActive(false);
+    await runFrames(3);
+    expect(scroller.scrollTop).toBe(aligned);
+  });
+
+  it("stops once the writer scrolls", async () => {
+    await using fixture = createFixture();
+    const { scroller, aligned } = await aligning(fixture);
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: 10 }));
+    await runFrames(3);
+    expect(scroller.scrollTop).toBe(aligned);
+  });
+
+  it("stops once another anchor takes over", async () => {
+    await using fixture = createFixture();
+    const { controller, scroller, aligned } = await aligning(fixture);
+    controller.applyViewAnchor({ selection: null, top: null }, scroller);
+    await runFrames(3);
+    expect(scroller.scrollTop).toBe(aligned);
+  });
+});
+
+describe("refused rich edits", () => {
+  /** A rich view holding an edit the source cannot express (a citation split across lines). */
+  async function refused(fixture: Fixture, extra: Parameters<typeof createController>[2] = {}) {
+    const source = "# Result [@smith]\n\nTail\n";
+    const onWritebackRefusal = vi.fn();
+    const onUserSourceChange = vi.fn();
+    const controller = createController(fixture, source, {
+      onWritebackRefusal,
+      onUserSourceChange,
+      ...extra,
+    });
+    const { view } = mountInScroller(fixture, controller);
+    let citation = -1;
+    view.state.doc.descendants((node, position) => {
+      if (node.type.name === "citation") citation = position;
+    });
+    await act(() =>
+      view.dispatch(view.state.tr.setNodeAttribute(citation, "source", "@smith\n@jones")),
+    );
+    expect(controller.session.pendingWriteback).not.toBeNull();
+    return { controller, view, citation, source, onWritebackRefusal, onUserSourceChange };
+  }
+
+  it("takes back a held refused edit and shows the accepted text again", async () => {
+    await using fixture = createFixture();
+    const history = {
+      undo: vi.fn(() => true),
+      redo: vi.fn(() => true),
+      canUndo: () => true,
+      canRedo: () => false,
+      subscribe: () => () => undefined,
+    };
+    const t = await refused(fixture, { history });
+    await act(() => expect(t.controller.revertRefusedEdit()).toBe(true));
+    expect(t.controller.session.pendingWriteback).toBeNull();
+    expect(t.onWritebackRefusal).toHaveBeenLastCalledWith(null);
+    expect(t.view.state).toBe(t.controller.session.state);
+    expect(t.view.state.doc.nodeAt(t.citation)?.attrs.source).toBe("@smith");
+    expect(t.controller.session.session.draftSource).toBe(t.source);
+    expect(t.onUserSourceChange).not.toHaveBeenCalled();
+    expect(history.undo).not.toHaveBeenCalled();
+    // Nothing is held any more.
+    expect(t.controller.revertRefusedEdit()).toBe(false);
+  });
+});
+
+describe("external history routing", () => {
+  function externalHistory() {
+    let listener: (() => void) | null = null;
+    const history = {
+      undo: vi.fn(() => true),
+      redo: vi.fn(() => true),
+      canUndo: vi.fn(() => true),
+      canRedo: vi.fn(() => false),
+      subscribe: vi.fn((next: () => void) => {
+        listener = next;
+        return () => {
+          listener = null;
+        };
+      }),
+      notify: () => listener?.(),
+    } satisfies ScientMarkdownExternalHistory & { notify(): void };
+    return history;
+  }
+
+  it("routes keyboard and browser undo to the external history, with no ProseMirror history", async () => {
+    await using fixture = createFixture();
+    const history = externalHistory();
+    const host = document.createElement("div");
+    document.body.append(host);
+    fixture.stack.defer(() => host.remove());
+    const view = new EditorView(host, {
+      state: EditorState.create({
+        doc: scientMarkdownParser.parse("Alpha.\n"),
+        plugins: [...buildScientMarkdownPlugins({ history })],
+      }),
+    });
+    fixture.stack.defer(() => view.destroy());
+    view.focus();
+    view.dispatch(view.state.tr.insertText("x", 1));
+
+    view.dom.dispatchEvent(
+      new KeyboardEvent(
+        "keydown",
+        nativeShortcut({ key: "z", ctrlKey: true, bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(history.undo).toHaveBeenCalledOnce();
+    // ProseMirror kept no history of its own: the typed text is still there.
+    expect(view.state.doc.textContent).toBe("xAlpha.");
+
+    view.dom.dispatchEvent(
+      new KeyboardEvent(
+        "keydown",
+        nativeShortcut({
+          key: "z",
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    expect(history.redo).toHaveBeenCalledOnce();
+
+    const input = new InputEvent("beforeinput", {
+      inputType: "historyUndo",
+      bubbles: true,
+      cancelable: true,
+    });
+    view.dom.dispatchEvent(input);
+    expect(history.undo).toHaveBeenCalledTimes(2);
+    expect(input.defaultPrevented).toBe(true);
+  });
+
+  it("routes to the history of the plugins a state is reconfigured with", () => {
+    const first = externalHistory();
+    const second = externalHistory();
+    const state = EditorState.create({
+      doc: scientMarkdownParser.parse("Alpha.\n"),
+      plugins: [...buildScientMarkdownPlugins({ history: first })],
+    });
+    expect(scientMarkdownExternalHistory(state)).toBe(first);
+    // A held edit moved to a remounted view keeps its document and plugin states, under the new
+    // view's plugins and history.
+    const moved = state.reconfigure({
+      plugins: [...buildScientMarkdownPlugins({ history: second })],
+    });
+    expect(moved.doc).toBe(state.doc);
+    expect(scientMarkdownExternalHistory(moved)).toBe(second);
+    expect(runScientMarkdownHistory("undo", moved, () => undefined)).toBe(true);
+    expect(second.undo).toHaveBeenCalledOnce();
+    expect(first.undo).not.toHaveBeenCalled();
+  });
+
+  it("keeps ProseMirror history when no external history is given", () => {
+    const state = EditorState.create({
+      doc: scientMarkdownParser.parse("Alpha.\n"),
+      plugins: [...buildScientMarkdownPlugins()],
+    });
+    expect(
+      state.plugins.some((plugin) =>
+        (plugin as unknown as { key: string }).key.startsWith("history$"),
+      ),
+    ).toBe(true);
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
+const PLOT: ScientMarkdownUploadedImage = { src: "assets/plot.png", alt: "Plot" };
+
+/** Mounts a writable editor, starts one upload with the caret after "First", then hides it. */
+function hiddenUpload(fixture: Fixture) {
+  const upload = deferred<ScientMarkdownUploadedImage>();
+  const onUserSourceChange = vi.fn();
+  const onImageUploadFailure = vi.fn();
+  const onImageUploadsChange = vi.fn();
+  const controller = createController(fixture, "First paragraph.\n\nSecond paragraph.\n", {
+    onUserSourceChange,
+    onImageUploadFailure,
+    onImageUploadsChange,
+    uploadImage: () => upload.promise,
+  });
+  const { view } = mountInScroller(fixture, controller);
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 6)));
+  expect(controller.uploadImageFile(new File(["x"], "plot.png", { type: "image/png" }))).toBe(true);
+  controller.setActive(false);
+  // The other view's edits arrive while this one is hidden.
+  const outside = (edit: (tr: ReturnType<typeof view.state.tr.insertText>) => void) => {
+    const tr = view.state.tr;
+    edit(tr);
+    controller.applyTransaction(
+      tr.setMeta(scientMarkdownTransactionOriginKey, "external").setMeta("addToHistory", false),
+      "external",
+    );
+  };
+  const placeholder = () => view.dom.querySelector("[data-scient-markdown-image-upload]");
+  const source = () => controller.session.session.draftSource;
+  return {
+    controller,
+    view,
+    upload,
+    outside,
+    placeholder,
+    source,
+    onUserSourceChange,
+    onImageUploadFailure,
+    onImageUploadsChange,
+  };
+}
+
+describe("image uploads across hiding", () => {
+  it("inserts an upload that finished while hidden at its mapped place once shown", async () => {
+    await using fixture = createFixture();
+    const t = hiddenUpload(fixture);
+    await act(() => t.outside((tr) => tr.insertText("Intro ", 1)));
+    await act(() => t.outside((tr) => tr.insertText(" More.", tr.doc.content.size - 1)));
+    // The writer's caret is in the second paragraph now.
+    await act(() =>
+      t.view.dispatch(
+        t.view.state.tr.setSelection(
+          TextSelection.create(t.view.state.doc, t.view.state.doc.content.size - 2),
+        ),
+      ),
+    );
+    const before = t.source();
+    t.upload.resolve(PLOT);
+    await act(() => t.upload.promise);
+    // Hidden: nothing is inserted yet, and the placeholder waits.
+    expect(t.source()).toBe(before);
+    expect(t.placeholder()).not.toBeNull();
+    expect(t.onImageUploadsChange).toHaveBeenLastCalledWith([
+      { id: expect.any(String), fileName: "plot.png", ready: true },
+    ]);
+
+    await act(() => t.controller.setActive(true));
+    expect(t.source()).toBe(
+      "Intro First![Plot](assets/plot.png) paragraph.\n\nSecond paragraph. More.\n",
+    );
+    expect(t.placeholder()).toBeNull();
+    expect(t.onImageUploadsChange).toHaveBeenLastCalledWith([]);
+    // The writer's caret stayed where they put it.
+    expect(t.view.state.selection.$from.parent.textContent).toBe("Second paragraph. More.");
+    // Undo takes back the image only.
+    await act(() => undo(t.view.state, t.view.dispatch));
+    expect(t.source()).toBe("Intro First paragraph.\n\nSecond paragraph. More.\n");
+    expect(t.onImageUploadFailure).not.toHaveBeenCalled();
+  });
+
+  it("removes the placeholder and reports a failure while hidden, editing nothing", async () => {
+    await using fixture = createFixture();
+    const t = hiddenUpload(fixture);
+    await act(() => t.outside((tr) => tr.insertText(" More.", tr.doc.content.size - 1)));
+    const before = t.source();
+    const error = new Error("Disk full");
+    t.upload.reject(error);
+    await act(() => t.upload.promise.catch(() => undefined));
+    expect(t.onImageUploadFailure).toHaveBeenCalledWith(error);
+    expect(t.placeholder()).toBeNull();
+    expect(t.onImageUploadsChange).toHaveBeenLastCalledWith([]);
+    await act(() => t.controller.setActive(true));
+    expect(t.source()).toBe(before);
+    expect(t.onUserSourceChange).not.toHaveBeenCalled();
+  });
+
+  it("reports an upload whose place was deleted while hidden, so the host can insert it again", async () => {
+    await using fixture = createFixture();
+    const t = hiddenUpload(fixture);
+    // The words around the placeholder are deleted (it sat after "First").
+    await act(() => t.outside((tr) => tr.delete(1, 7)));
+    t.upload.resolve(PLOT);
+    await act(() => t.upload.promise);
+    await act(() => t.controller.setActive(true));
+    expect(t.view.state.doc.textContent).toBe("paragraph.Second paragraph.");
+    expect(t.placeholder()).toBeNull();
+    const lost = t.onImageUploadFailure.mock.calls[0]?.[0];
+    expect(lost).toBeInstanceOf(ScientMarkdownImageUploadLostError);
+    expect((lost as ScientMarkdownImageUploadLostError).uploaded).toEqual(PLOT);
+    expect((lost as ScientMarkdownImageUploadLostError).fileName).toBe("plot.png");
+
+    // The host's "Insert" action puts it at the writer's selection, as its own undo step.
+    await act(() =>
+      t.view.dispatch(t.view.state.tr.setSelection(TextSelection.create(t.view.state.doc, 19))),
+    );
+    expect(t.controller.insertUploadedImage(PLOT)).toBe(true);
+    expect(t.source()).toBe("paragraph.\n\nSecond![Plot](assets/plot.png) paragraph.\n");
+  });
+
+  it("drops a cancelled upload's placeholder and ignores its later result", async () => {
+    await using fixture = createFixture();
+    const t = hiddenUpload(fixture);
+    const [pending] = t.onImageUploadsChange.mock.lastCall![0] as ReadonlyArray<{ id: string }>;
+    expect(t.controller.cancelImageUpload(pending!.id)).toBe(true);
+    expect(t.placeholder()).toBeNull();
+    t.upload.resolve(PLOT);
+    await act(() => t.upload.promise);
+    await act(() => t.controller.setActive(true));
+    expect(t.source()).toBe("First paragraph.\n\nSecond paragraph.\n");
+    expect(t.onImageUploadFailure).not.toHaveBeenCalled();
+  });
+
+  it("reports a finished upload still waiting when its hidden view closes", async () => {
+    await using fixture = createFixture();
+    const t = hiddenUpload(fixture);
+    t.upload.resolve(PLOT);
+    await act(() => t.upload.promise);
+    t.controller.destroy();
+    expect(t.onImageUploadFailure.mock.calls[0]?.[0]).toBeInstanceOf(
+      ScientMarkdownImageUploadLostError,
+    );
+  });
+});
+
+function createFixture() {
+  const stack = new AsyncDisposableStack();
+  return {
+    stack,
+    async [Symbol.asyncDispose]() {
+      await act(async () => {
+        await stack.disposeAsync();
+      });
+    },
+  };
+}
+type Fixture = ReturnType<typeof createFixture>;

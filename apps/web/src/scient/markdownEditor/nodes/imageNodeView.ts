@@ -14,6 +14,8 @@ import {
   ScientImageControls,
   type ScientImageAction,
   type ScientImageContextMenuHandler,
+  type ScientImageContextMenuOpener,
+  type ScientImageContextMenuRequest,
 } from "~/scient/images/ScientImageControls";
 
 import { retainedReferenceLabel } from "../prosemirror/referenceLinks";
@@ -100,6 +102,10 @@ class ScientImageNodeView implements NodeView {
    * document builds it near the visible part, or when the writer selects or acts on the image.
    */
   private root: EditorWidgetRoot | null = null;
+  /** Opens the controls' menu; registered by the mounted controls (`registerContextMenu`). */
+  private menuOpener: ScientImageContextMenuOpener | null = null;
+  /** A menu asked for before the controls mounted; the next registration opens it. */
+  private pendingMenu: { readonly at: ScientImageContextMenuRequest } | null = null;
   private viewport: LazyViewport | null = null;
   private stopObserving: (() => void) | undefined;
   private readonly stopCaptionResize: () => void;
@@ -178,6 +184,7 @@ class ScientImageNodeView implements NodeView {
     this.fileInput.addEventListener("cancel", this.handleReplacementCancel);
     this.dom.append(this.image, this.placeholder, this.caption, this.chrome, this.fileInput);
     this.dom.addEventListener("mousedown", this.handleMouseDown);
+    this.dom.addEventListener("contextmenu", this.handleContextMenu, true);
     this.dom.addEventListener("scient-edit-image-caption", this.editCaption);
     this.stopCaptionResize = observeResize(this.dom, (entries) => {
       const width = entries[0]?.contentRect.width;
@@ -226,6 +233,7 @@ class ScientImageNodeView implements NodeView {
       this.captionActive ||
       this.replacing ||
       this.pendingReplacement ||
+      this.pendingMenu !== null ||
       this.dom.contains(document.activeElement)
     )
       return false;
@@ -254,6 +262,8 @@ class ScientImageNodeView implements NodeView {
     this.replacing = false;
     if (node !== this.node && !this.applying) {
       this.generation += 1;
+      // A menu asked for the image as it was; the changed image's controls do not open it.
+      this.pendingMenu = null;
       this.details = null;
       this.captionActive = false;
       this.captionTarget = null;
@@ -300,9 +310,12 @@ class ScientImageNodeView implements NodeView {
     this.unregisterImage?.();
     this.stopCaptionResize();
     this.stopObserving?.();
+    this.pendingMenu = null;
+    this.menuOpener = null;
     this.root?.unmount();
     this.root = null;
     this.dom.removeEventListener("mousedown", this.handleMouseDown);
+    this.dom.removeEventListener("contextmenu", this.handleContextMenu, true);
     this.dom.removeEventListener("scient-edit-image-caption", this.editCaption);
     this.image.removeEventListener("load", this.handleLoad);
     this.image.removeEventListener("error", this.handleLoadError);
@@ -345,21 +358,42 @@ class ScientImageNodeView implements NodeView {
     if (this.standalone !== isStandaloneMarkdownImage(this.view, position, this.node))
       this.render();
   };
+  /**
+   * A right-click on the image goes through `showContextMenu`, which builds the controls if they
+   * are not built yet (far from where the writer was). Native fields (the caption, a details
+   * input) keep the browser's own menu.
+   */
+  private readonly handleContextMenu = (event: MouseEvent) => {
+    if (event.defaultPrevented || !this.options.showImageContextMenu) return;
+    if (event.target instanceof Element && event.target.closest("input, textarea, select")) return;
+    this.showContextMenu(event);
+  };
+  /** Opens the controls' menu at the pointer, or below the image for a keyboard request. */
   private readonly showContextMenu = (event: MouseEvent): boolean => {
-    if (this.destroyed) return false;
-    // The controls own the image's context menu.
-    this.ensureChrome();
+    if (this.destroyed || !this.options.showImageContextMenu) return false;
     event.preventDefault();
     event.stopPropagation();
-    this.dom.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: false,
-        cancelable: true,
-        clientX: event.clientX,
-        clientY: event.clientY,
-      }),
-    );
+    const request: ScientImageContextMenuRequest =
+      event.clientX !== 0 || event.clientY !== 0 ? { x: event.clientX, y: event.clientY } : null;
+    if (this.menuOpener) {
+      this.menuOpener(request);
+      return true;
+    }
+    // The controls are not mounted yet: they open the latest request when they register.
+    this.pendingMenu = { at: request };
+    this.ensureChrome();
     return true;
+  };
+  /** The mounted controls hand over how to open their menu; the returned function takes it back. */
+  private readonly registerContextMenu = (opener: ScientImageContextMenuOpener) => {
+    if (this.destroyed) return () => {};
+    this.menuOpener = opener;
+    const pending = this.pendingMenu;
+    this.pendingMenu = null;
+    if (pending !== null) opener(pending.at);
+    return () => {
+      if (this.menuOpener === opener) this.menuOpener = null;
+    };
   };
   private currentTarget(): ImageTarget {
     return { node: this.node, generation: this.generation };
@@ -805,7 +839,10 @@ class ScientImageNodeView implements NodeView {
           actions,
           onRetry: this.retry,
           ...(this.options.showImageContextMenu
-            ? { showContextMenu: this.options.showImageContextMenu }
+            ? {
+                showContextMenu: this.options.showImageContextMenu,
+                registerContextMenu: this.registerContextMenu,
+              }
             : {}),
           onBackgroundChange: this.changeBackground,
           revisionKey: String(this.resolveVersion),

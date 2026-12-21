@@ -224,6 +224,9 @@ class ScientMathNodeView implements NodeView {
     this.fieldRedo = [];
     this.sourceEditor.hidden = true;
     this.toolsHost.hidden = true;
+    // The tools are built for the open field only; each equation selected once would keep its own.
+    this.toolsRoot?.unmount();
+    this.toolsRoot = null;
     this.viewport?.unpinned(this.dom);
   }
 
