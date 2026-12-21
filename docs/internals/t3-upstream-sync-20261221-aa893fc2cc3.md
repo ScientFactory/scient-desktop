@@ -38,10 +38,11 @@ automatically, leaving 90 paths for manual resolution.
   resets and wake filtering. Keep Scient's lifecycle lock, path validation, attachment receipts,
   guest state, scheduled-run exception and workspace-specific checkpoints. Revalidate the
   checkout after setup and keep the same attempt when reacquiring leases. Unlike T3 #61384,
-  Scient reruns setup when it rebuilds only a child repository in a plain task folder because
-  the rebuilt checkout needs its dependencies restored. Steering keeps the
-  active session. A history-free import with no linked thread reports `thread_not_found` and
-  can be retried with history. The handoff test double now supplies the turn's input intent.
+  Scient reruns setup when it rebuilds a child repository even if the task folder itself
+  survived, whether it is a plain folder or a project worktree. The recreated checkout needs
+  its dependencies restored. Steering keeps the active session. A history-free import
+  with no linked thread reports `thread_not_found` and can be retried with history. The handoff
+  test double now supplies the turn's input intent.
 - **Packed history.** Adopt T3 tool and web references in deferred context and native estimates,
   measuring the rendered reference before applying size limits. Keep imported and inherited
   activity as text. Search and projection still join frozen and packed Scient rows. Isolate those
@@ -143,3 +144,15 @@ provenance and server test corrections. No blocking regression or new agent limi
 - Consider sharing the browser frame lookup with clipboard operations in a follow-up after
   testing shadow roots, selection and cancellation. The separate mobile empty-language case
   concerns a contract-valid model absent from today's catalog.
+
+## Live review
+
+On macOS, the isolated Electron app at `ddb2018fed8` saved and restored the notification
+preference across reopening Settings. Both secret entry paths masked a synthetic value and
+the draft displayed its name only. Speech search distinguished Tagalog and Filipino and
+found Hebrew by its Hebrew name. Checked light, dark, Hebrew and 400 px layouts. The narrow
+speech card grid exceeds its margin and is being evaluated separately.
+
+The screenshots, interaction recording and limits are in the ScientFactory workspace under
+`reviews/t3-sync-aa893fc2cc3-20261221/`. The owner accepts this agent review for the alignment.
+No real secret was sent and no microphone or live provider test was performed.
