@@ -149,6 +149,7 @@
     "./state/server": "./src/state/server.ts",
     "./state/outdatedServerUpdate": "./src/state/outdatedServerUpdate.ts",
     "./state/session": "./src/state/session.ts",
+    "./state/scient-thread-snapshot-requests": "./src/state/scientThreadSnapshotRequests.ts",
     "./state/scient-project": "./src/state/scientProjectHttp.ts",
     "./state/scient-latex": "./src/state/scientLatexHttp.ts",
     "./state/scient-annotations": "./src/state/scientAnnotationsHttp.ts",

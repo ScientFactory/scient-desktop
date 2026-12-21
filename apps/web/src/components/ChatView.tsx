@@ -82,6 +82,7 @@ import {
   findFileHistoryIssue,
 } from "../scient/chat/ScientRevertDialogDiagnostics";
 import { scientFilePanelProps } from "../scient/fileSurfaces/scientFilePanelProps";
+import { useMissedRunCompletion } from "../scient/chat/useMissedRunCompletion";
 import { deriveAgentPanelModel } from "../scient/chat/useAgentPanelModel";
 import { ThreadHtmlPreviewTheme, ThreadOpenRecorder } from "../scient/chat/ThreadOpenRecorder";
 import { tokenLimitBannerItems, deriveTokenLimitNotice } from "../scient/chat/tokenLimitNotice";
@@ -1277,6 +1278,15 @@ function ChatViewContent(props: ChatViewProps) {
   const activeRuntime = serverRuntime ?? activeThread?.runtime ?? null;
   // SCIENT-FORK:END
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
+  // SCIENT-FORK:START — recover a run ending the open chat missed.
+  useMissedRunCompletion({
+    environmentId,
+    threadId,
+    openRunId: threadStatus === "live" ? activeRunningTurnId : null,
+    runs: serverProjection?.runs ?? [],
+    shell: serverThreadShell,
+  });
+  // SCIENT-FORK:END
   const hasHeldQueuedRuns =
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===

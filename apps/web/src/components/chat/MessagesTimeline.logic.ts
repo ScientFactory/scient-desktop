@@ -617,7 +617,7 @@ function maxIsoTimestamp(a: string | null, b: string | null): string | null {
 
 export type TimelineLatestRun = Pick<
   ThreadRunSummary,
-  "runId" | "status" | "startedAt" | "completedAt" | "turnEnded"
+  "runId" | "status" | "startedAt" | "completedAt" | "turnEnded" | "completedProviderTurnId"
 >;
 
 const INLINE_AGENT_LIMIT = 3;
@@ -3074,10 +3074,26 @@ export function deriveMessagesTimelineRows(
       latestUserDirectionHint = resolveMarkdownDirectionHint(timelineEntry.message.text);
     }
     // SCIENT-FORK:END
+    // SCIENT-FORK:START — a provider can finish the answer before its run settles.
+    // A completed commentary item or the end of a text delta alone is not a final answer.
+    const item = timelineEntry.projectedItem?.item;
+    const finishedReply =
+      item?.type === "assistant_message" &&
+      (item.phase === "final_answer" ||
+        (item.phase === undefined &&
+          item.providerTurnId !== null &&
+          item.providerTurnId === input.latestRun?.completedProviderTurnId)) &&
+      terminalAssistantMessageIds.has(timelineEntry.message.id) &&
+      item.delivery !== "async" &&
+      item.status === "completed" &&
+      !item.streaming &&
+      !timelineEntry.message.streaming;
     const assistantResponseStillInProgress =
+      !finishedReply &&
       timelineEntry.message.role === "assistant" &&
       runIdIsActiveResponse(timelineEntry.message.runId);
 
+    // SCIENT-FORK:END
     const showAssistantMeta =
       timelineEntry.message.role === "assistant" &&
       terminalAssistantMessageIds.has(timelineEntry.message.id) &&
@@ -3122,7 +3138,8 @@ export function deriveMessagesTimelineRows(
               showAssistantMeta &&
               !(
                 timelineEntry.message.runId === input.latestRun?.runId &&
-                input.latestRun.status !== "completed"
+                input.latestRun.status !== "completed" &&
+                !(finishedReply && input.latestRun.status === "running")
               )
             ? !timelineEntry.message.streaming
             : undefined,
