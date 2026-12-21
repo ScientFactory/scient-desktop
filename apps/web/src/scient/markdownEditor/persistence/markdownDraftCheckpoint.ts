@@ -13,6 +13,19 @@ import type { MarkdownPersistenceSnapshot } from "@scientfactory/scient-markdown
 import { EnvironmentId, ProjectFilePublicationAttention } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import {
+  isJournalHead,
+  JOURNAL_TOTAL_BYTES,
+  isJournalCorruption,
+  journalBudget,
+  planJournalWrite,
+  readJournal,
+  type JournalHead,
+  type JournalPlan,
+  type JournalSources,
+  type JournalState,
+} from "./markdownDraftJournal";
+
 const RenameTarget = Schema.Struct({
   environmentId: EnvironmentId,
   cwd: Schema.String,
@@ -296,60 +309,231 @@ function decode(value: unknown): MarkdownDraftCheckpoint | undefined {
   };
 }
 
-async function readStoredCheckpoint(key: string): Promise<unknown> {
-  return documentRecoveryDatabase.transaction(
-    "drafts",
-    "readonly",
-    (transaction) =>
-      new Promise<unknown>((resolve, reject) => {
-        const request = transaction.objectStore("drafts").get(key);
-        request.addEventListener("success", () => resolve(request.result));
-        request.addEventListener("error", () => reject(request.error));
-      }),
-  );
+/**
+ * Journal records live at `[key, numericId]` in the block store, whose other
+ * owner (documentInputCheckpoint.ts) uses only `[key, stringId]`. Outside
+ * `drafts` they never count against MAX_CHECKPOINTS, even in older builds.
+ */
+const RECORDS = "document-input-blocks";
+const journalRecords = (key: string) => IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER]);
+/** Every string key sorts before every array key: this range holds heads only. */
+const heads = () => IDBKeyRange.upperBound([], true);
+const unreadable = "Markdown recovery data could not be read; it has been preserved.";
+
+/** Splits a checkpoint into its source texts and the fields stored beside them. */
+function checkpointSources(checkpoint: MarkdownDraftCheckpoint): {
+  readonly sources: JournalSources;
+  readonly fields: Record<string, unknown>;
+} {
+  const {
+    token: _token,
+    baselineSource,
+    draftSource,
+    publicationSource,
+    publicationIntent,
+    renameIntent,
+    ...fields
+  } = checkpoint;
+  const sources: { -readonly [K in keyof JournalSources]: JournalSources[K] } = {
+    draft: draftSource,
+    baseline: baselineSource,
+  };
+  if (typeof publicationSource === "string") sources.publication = publicationSource;
+  const stored: Record<string, unknown> = { ...fields };
+  if (publicationIntent != null) {
+    const { source, ...intent } = publicationIntent;
+    sources.intent = source;
+    stored.publicationIntent = intent;
+  } else if (publicationIntent !== undefined) stored.publicationIntent = publicationIntent;
+  if (renameIntent != null) {
+    const {
+      baselineSource: renameBaseline,
+      source,
+      draftSource: renameDraft,
+      ...intent
+    } = renameIntent;
+    sources.renameBaseline = renameBaseline;
+    sources.renameSource = source;
+    sources.renameDraft = renameDraft;
+    stored.renameIntent = intent;
+  } else if (renameIntent !== undefined) stored.renameIntent = renameIntent;
+  return { sources, fields: stored };
 }
 
-function replaceStoredCheckpoint<T extends { readonly token: string }>(
-  key: string,
-  expectedToken: string | undefined,
-  next: T | undefined,
-  decodeBefore: (value: unknown) => T | undefined,
-): Promise<boolean> {
-  return documentRecoveryDatabase.transaction("drafts", "readwrite", (transaction) =>
-    replaceDraft(transaction, key, expectedToken, next, decodeBefore),
-  );
-}
-
-export const indexedDbMarkdownDrafts: MarkdownDraftCheckpointStore = {
-  async read(key) {
-    return decode(await readStoredCheckpoint(key));
-  },
-  async replace(key, expectedToken, next) {
+/** The inverse of `checkpointSources`, before the ordinary decode validates it. */
+function journalCheckpoint(head: JournalHead, sources: JournalSources): unknown {
+  const fields: Record<string, unknown> = { ...head.fields };
+  const intent = fields.publicationIntent;
+  if (intent != null) {
+    if (typeof intent !== "object" || sources.intent === undefined) throw new Error(unreadable);
+    fields.publicationIntent = { ...intent, source: sources.intent };
+  }
+  const rename = fields.renameIntent;
+  if (rename != null) {
     if (
-      next &&
-      2 *
-        (next.baselineSource.length +
-          next.draftSource.length +
-          (next.publicationSource?.length ?? 0) +
-          (next.publicationIntent?.source.length ?? 0) +
-          (next.renameIntent?.baselineSource.length ?? 0) +
-          (next.renameIntent?.source.length ?? 0) +
-          (next.renameIntent?.draftSource.length ?? 0)) >
-        MAX_CHECKPOINT_BYTES
-    ) {
-      throw new Error("Markdown recovery checkpoint exceeds its storage budget.");
+      typeof rename !== "object" ||
+      sources.renameBaseline === undefined ||
+      sources.renameSource === undefined ||
+      sources.renameDraft === undefined
+    )
+      throw new Error(unreadable);
+    fields.renameIntent = {
+      ...rename,
+      baselineSource: sources.renameBaseline,
+      source: sources.renameSource,
+      draftSource: sources.renameDraft,
+    };
+  }
+  return {
+    ...fields,
+    token: head.token,
+    baselineSource: sources.baseline,
+    draftSource: sources.draft,
+    ...(sources.publication === undefined ? {} : { publicationSource: sources.publication }),
+  };
+}
+
+/** Recognises either stored form without rebuilding sources: enough for ownership. */
+function decodeOwner(value: unknown): { readonly token: string } | undefined {
+  if (isJournalHead(value)) return value;
+  return decode(value);
+}
+
+/**
+ * Pre-journal copies are read as stored and become journals on their owner's
+ * next write. The state of heads read or written here plans the next write as
+ * deltas, and only while the stored head still carries the same layout id.
+ */
+export function createIndexedDbMarkdownDrafts(
+  database: Pick<typeof documentRecoveryDatabase, "transaction"> = documentRecoveryDatabase,
+  options: { readonly totalBytes?: number } = {},
+): MarkdownDraftCheckpointStore {
+  const totalBytes = options.totalBytes ?? JOURNAL_TOTAL_BYTES;
+  const states = new Map<string, JournalState>();
+  const remember = (key: string, state: JournalState | undefined) => {
+    states.delete(key);
+    if (state === undefined) return;
+    states.set(key, state);
+    // A forgotten state costs only one full write later.
+    for (const stale of states.keys()) {
+      if (states.size <= 16) break;
+      states.delete(stale);
     }
-    return replaceStoredCheckpoint(key, expectedToken, next, decode);
-  },
-  async readMetadataRename(key) {
-    return decodeMetadataRename(await readStoredCheckpoint(key));
-  },
-  async replaceMetadataRename(key, expectedToken, next) {
-    if (next !== undefined && 2 * JSON.stringify(next).length > MAX_CHECKPOINT_BYTES)
-      throw new Error("File rename checkpoint exceeds its storage budget.");
-    return replaceStoredCheckpoint(key, expectedToken, next, decodeMetadataRename);
-  },
-};
+  };
+
+  const readStored = (key: string): Promise<unknown> =>
+    database.transaction(
+      "drafts",
+      "readonly",
+      (transaction) =>
+        new Promise<unknown>((resolve, reject) => {
+          const request = transaction.objectStore("drafts").get(key);
+          request.addEventListener("success", () => resolve(request.result));
+          request.addEventListener("error", () => reject(request.error));
+        }),
+    );
+
+  const replaceOther = <T extends { readonly token: string }>(
+    key: string,
+    expectedToken: string | undefined,
+    next: T | undefined,
+    decodeBefore: (value: unknown) => T | undefined,
+  ) =>
+    database.transaction("drafts", "readwrite", (transaction) =>
+      replaceDraft(transaction, key, expectedToken, next, decodeBefore),
+    );
+
+  return {
+    async read(key) {
+      const stored = await database.transaction(
+        ["drafts", RECORDS],
+        "readonly",
+        (transaction) =>
+          new Promise<{ head: unknown; records: unknown[] }>((resolve, reject) => {
+            const head = transaction.objectStore("drafts").get(key);
+            const records = transaction.objectStore(RECORDS).getAll(journalRecords(key));
+            transaction.addEventListener("complete", () =>
+              resolve({ head: head.result, records: records.result }),
+            );
+            transaction.addEventListener("abort", () =>
+              reject(transaction.error ?? new Error("Markdown recovery read was interrupted.")),
+            );
+          }),
+      );
+      if (!isJournalHead(stored.head)) {
+        remember(key, undefined);
+        return decode(stored.head);
+      }
+      const byId = new Map<number, unknown>();
+      for (const record of stored.records)
+        if (typeof record === "object" && record !== null && "id" in record)
+          byId.set(record.id as number, record);
+      let rebuilt: ReturnType<typeof readJournal>;
+      try {
+        rebuilt = readJournal(stored.head, byId);
+      } catch (error) {
+        if (isJournalCorruption(error)) throw new Error(unreadable, { cause: error });
+        throw error;
+      }
+      const checkpoint = decode(journalCheckpoint(stored.head, rebuilt.sources));
+      remember(key, rebuilt.state);
+      return checkpoint;
+    },
+    replace(key, expectedToken, next) {
+      if (next === undefined)
+        return database.transaction(["drafts", RECORDS], "readwrite", (transaction) =>
+          replaceJournal(transaction, key, expectedToken, undefined, () => {
+            remember(key, undefined);
+          }),
+        );
+      const { sources, fields } = checkpointSources(next);
+      const budget = journalBudget(sources);
+      return database.transaction(["drafts", RECORDS], "readwrite", (transaction) =>
+        replaceJournal(
+          transaction,
+          key,
+          expectedToken,
+          (stored) => {
+            const nextId = isJournalHead(stored) ? stored.next : 1;
+            const state = states.get(key);
+            const previous =
+              isJournalHead(stored) && state?.head.layout === stored.layout ? state : undefined;
+            const plan = (from: JournalState | undefined) =>
+              planJournalWrite({
+                token: next.token,
+                layout: randomUUID(),
+                fields,
+                sources,
+                previous: from,
+                nextId,
+              });
+            let planned = plan(previous);
+            // A layout grown past its budget is written anew before the copy is refused.
+            if (planned.head.bytes > budget && previous !== undefined) planned = plan(undefined);
+            if (planned.head.bytes > budget)
+              throw new Error("Markdown recovery checkpoint exceeds its storage budget.");
+            const reserved = reservation(planned.head.bytes, reservedBytes(stored), budget);
+            const head = { ...planned.head, reserved };
+            return { ...planned, head, state: { ...planned.state, head } };
+          },
+          (state) => remember(key, state),
+          totalBytes,
+        ),
+      );
+    },
+    async readMetadataRename(key) {
+      return decodeMetadataRename(await readStored(key));
+    },
+    async replaceMetadataRename(key, expectedToken, next) {
+      if (next !== undefined && 2 * JSON.stringify(next).length > MAX_CHECKPOINT_BYTES)
+        throw new Error("File rename checkpoint exceeds its storage budget.");
+      return replaceOther(key, expectedToken, next, decodeMetadataRename);
+    },
+  };
+}
+
+export const indexedDbMarkdownDrafts: MarkdownDraftCheckpointStore =
+  createIndexedDbMarkdownDrafts();
 
 function replaceDraft<T extends { readonly token: string }>(
   transaction: IDBTransaction,
@@ -385,7 +569,122 @@ function replaceDraft<T extends { readonly token: string }>(
         write();
         return;
       }
-      const count = store.count();
+      const count = store.count(heads());
+      count.addEventListener("success", () => {
+        if (count.result >= MAX_CHECKPOINTS) transaction.abort();
+        else write();
+      });
+    });
+  });
+}
+
+/** Smallest step a reservation grows by, so typing outgrows it rarely. */
+const RESERVATION_STEP = 1024 * 1024;
+
+/**
+ * A copy's share after a write of `bytes`: kept while it fits; grown by a step
+ * (checked against the total) once outgrown; released to one step of headroom,
+ * which needs no check, after the copy shrinks.
+ */
+function reservation(bytes: number, held: number, budget: number): number {
+  const step = Math.max(RESERVATION_STEP, bytes >> 3);
+  if (bytes > held) return Math.max(bytes, Math.min(budget, bytes + step));
+  return bytes + 2 * step < held ? bytes + step : held;
+}
+
+/** A head-store record's share of the total: a journal's reservation, otherwise its size. */
+function reservedBytes(value: unknown): number {
+  if (value === undefined) return 0;
+  if (isJournalHead(value)) return value.reserved ?? value.bytes;
+  let bytes = 512;
+  const visit = (item: unknown, depth: number) => {
+    if (typeof item === "string") bytes += 2 * item.length;
+    else if (typeof item === "object" && item !== null && depth < 4)
+      for (const child of Object.values(item)) visit(child, depth + 1);
+  };
+  visit(value, 0);
+  return bytes;
+}
+
+/**
+ * One compare-and-replace of a text checkpoint: ownership, journal records,
+ * compaction and removal of records no longer referenced commit together or
+ * not at all. `committed` runs only after the transaction completes.
+ */
+function replaceJournal(
+  transaction: IDBTransaction,
+  key: string,
+  expectedToken: string | undefined,
+  planFor: ((stored: unknown) => JournalPlan) | undefined,
+  committed: (state: JournalState | undefined) => void,
+  totalBytes = JOURNAL_TOTAL_BYTES,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const store = transaction.objectStore("drafts");
+    const records = transaction.objectStore(RECORDS);
+    let accepted: JournalPlan | "removed" | undefined;
+    let failure: unknown;
+    transaction.addEventListener("complete", () => {
+      if (accepted !== undefined) committed(accepted === "removed" ? undefined : accepted.state);
+      resolve(accepted !== undefined);
+    });
+    transaction.addEventListener("abort", () =>
+      reject(failure ?? transaction.error ?? new Error("Markdown recovery write was interrupted.")),
+    );
+    transaction.addEventListener("error", () => reject(failure ?? transaction.error));
+    const request = store.get(key);
+    request.addEventListener("success", () => {
+      let before: { readonly token: string } | undefined;
+      try {
+        before = decodeOwner(request.result);
+      } catch {
+        transaction.abort();
+        return;
+      }
+      if (before?.token !== expectedToken) return;
+      const commit = (plan: JournalPlan) => {
+        if (plan.replaceAll) records.delete(journalRecords(key));
+        for (const id of plan.deletes) records.delete([key, id]);
+        for (const record of plan.puts) records.put(record, [key, record.id]);
+        store.put(plan.head, key);
+        accepted = plan;
+      };
+      const write = () => {
+        if (planFor === undefined) {
+          records.delete(journalRecords(key));
+          store.delete(key);
+          accepted = "removed";
+          return;
+        }
+        let plan: JournalPlan;
+        try {
+          plan = planFor(request.result);
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+          return;
+        }
+        const held = reservedBytes(request.result);
+        if (plan.head.reserved <= held) {
+          commit(plan);
+          return;
+        }
+        // Outgrown, new or migrating: all shares together stay within the total.
+        const all = store.getAll(heads());
+        all.addEventListener("success", () => {
+          let total = plan.head.reserved - held;
+          for (const other of all.result as unknown[]) total += reservedBytes(other);
+          if (total > totalBytes) {
+            failure = new Error("Markdown recovery storage is full.");
+            transaction.abort();
+          } else commit(plan);
+        });
+      };
+      if (before || !planFor) {
+        write();
+        return;
+      }
+      const count = store.count(heads());
       count.addEventListener("success", () => {
         if (count.result >= MAX_CHECKPOINTS) transaction.abort();
         else write();
