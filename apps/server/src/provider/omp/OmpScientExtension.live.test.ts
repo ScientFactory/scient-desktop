@@ -32,6 +32,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
+import { scientAgentTarget } from "../scient/ScientAgentTarget.ts";
 import { customModelProviderId, type ResolvedModelConnection } from "../../customModels.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { nativeOmpOrchestration } from "../testUtils/nativeOmpOrchestration.ts";
@@ -816,7 +817,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
           expect(firstToolNames).toContain("delegate_task");
           // Runtimes with command/discoverable loading keep the 14 discoverable tools off the
           // top-level tool list while still executing them on demand.
-          if (ompQualifyTarget.driverKind === "scient-agent") {
+          if (ompQualifyTarget === scientAgentTarget) {
             expect(firstToolNames).not.toContain(discoverableTarget);
             expect(discoverableModes).not.toEqual(["direct"]);
           }
