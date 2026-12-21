@@ -625,6 +625,14 @@ export default defineConfig(({ command, mode }) => {
     },
     resolve: {
       tsconfigPaths: true,
+      // SCIENT-FORK:START — Markdown runs on the page and in a worker. Share the package's
+      // DOM-free default decoder so both parse entities identically, including in dev.
+      alias: {
+        "decode-named-character-reference": NodeURL.fileURLToPath(
+          import.meta.resolve("decode-named-character-reference"),
+        ),
+      },
+      // SCIENT-FORK:END
       dedupe: ["react", "react-dom"],
     },
     // Dev transforms default to esnext, so Safari gets `using` it cannot parse.

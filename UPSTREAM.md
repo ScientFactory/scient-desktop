@@ -2602,6 +2602,12 @@ heading sizes and the collapsed-table truncation (#393). Each is inside a
 behavior, and Markdown transport must remain outside inherited T3 components. See
 [Scient rich Markdown editor](docs/internals/scient-rich-markdown-editor.md).
 
+The alias in `apps/web/vite.config.ts` gives the page and Markdown worker
+the same DOM-free `decode-named-character-reference` implementation.
+The browser export touches `document` at module initialization. Keep the
+worker test for named entities and verify the production worker when
+updating Vite or the Markdown parser.
+
 The `@pierre/diffs` patch adds an opt-in `externalHistory` editor option.
 Paired Markdown Source uses the document's undo history and a separate
 retained session key. Preserve exact-text, version and composition checks
