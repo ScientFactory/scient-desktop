@@ -8502,6 +8502,8 @@
   "67869bdb794465ef": "Thread search results",
   "234faf7d865dd9e7": "Couldn't search thread messages",
   "783b07af89f80cc1": "No threads found",
+  "3178aff79131c999": "No active favorite threads",
+  "d364ee6ce6f595dd": "No favorite threads yet",
   "ca631f58b4dc43da": "No active threads in these projects",
   "90ed733a01d81862": ["No active threads in ", ["project"]],
   "88ebc386a522f422": "No threads in these projects yet",
@@ -23071,6 +23073,8 @@
   "3289313a9cc92802": "Done",
   "915c92ecde05b381": "Pending",
   "5d951bbad16901a1": "Pinned",
+  "6e3b69a10e54cf52": ["Remove ", ["name"], " from the selection"],
+  "27f6e9b3a87c70a1": ["Add ", ["name"], " to the selection"],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -33061,6 +33065,8 @@
   "4c71ad551b989b54": "Chat without a project",
   "5c0787e6ef9244ef": "Chat without a project",
   "aed763efb0a6d555": "New thread",
+  "8c1d33a53464ce69": "Remove from favorites",
+  "f5de5fc3f0951f85": "Add to favorites",
   "5b23b7ee83e8f01a": ["Could not update ", ["skill"]],
   "471e8fd69684899e": "Scient could not verify this skill's current state.",
   "aa7eac71d25c3435": "The provider did not apply your latest choice.",

@@ -6,7 +6,14 @@ import type {
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, FoldersIcon, SettingsIcon } from "lucide-react";
+import {
+  CheckIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  FoldersIcon,
+  SettingsIcon,
+  StarIcon,
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -21,6 +28,10 @@ import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "~/keybindings";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
+import { cn } from "~/lib/utils";
+// SCIENT-FORK:START — the Favorites row and direct multi-select toggles.
+import { FAVORITES_SCOPE_KEY } from "~/scient/sidebar/threadFavorites";
+// SCIENT-FORK:END
 import { SidebarEnvironmentFilter } from "./SidebarEnvironmentFilter";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
@@ -37,6 +48,7 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
@@ -49,21 +61,81 @@ function identityKey(value: string) {
   return value;
 }
 
+// SCIENT-FORK:START — every row's icon is followed by one selection slot, so names line up and the
+// mark never covers the icon: a filled check on chosen rows, an empty ring on rows the icon toggles,
+// and nothing on the rest (Add project, an unchosen All projects).
 function ProjectScopeRowIcon(props: {
   readonly isSelected: boolean;
   readonly children: ReactNode;
+  /** An empty ring marks a row whose icon adds it to the selection. */
+  readonly toggleable?: boolean;
 }) {
   return (
-    <span className="relative flex shrink-0">
+    <span className="flex shrink-0 items-center gap-1.5">
       {props.children}
-      {props.isSelected ? (
-        <span className="pointer-events-none absolute -end-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
-          <CheckIcon className="size-2 text-primary-foreground" strokeWidth={4} aria-hidden />
-        </span>
-      ) : null}
+      <span
+        data-testid="project-scope-check"
+        data-selected={props.isSelected ? "" : undefined}
+        className={cn(
+          "pointer-events-none grid size-3.5 shrink-0 place-items-center rounded-full",
+          props.isSelected
+            ? "bg-primary"
+            : props.toggleable
+              ? "border border-muted-foreground/55 transition-colors group-hover/scope-toggle:border-primary group-hover/scope-toggle:bg-primary/15 in-data-highlighted:border-foreground/70"
+              : null,
+        )}
+      >
+        {props.isSelected ? (
+          <CheckIcon className="size-2.5 text-primary-foreground" strokeWidth={3.5} aria-hidden />
+        ) : null}
+      </span>
     </span>
   );
 }
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — a row's icon adds it to or removes it from the selection without closing
+// the menu; its name still opens it alone. Keyboard users have Shift+Enter, so the button stays
+// out of the tab order like the row's pin.
+function ProjectScopeToggle(props: {
+  readonly name: string;
+  readonly isSelected: boolean;
+  readonly onToggle: () => void;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      label={
+        props.isSelected
+          ? gt`Remove ${{ name: props.name }} from the selection`
+          : gt`Add ${{ name: props.name }} to the selection`
+      }
+      render={
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          data-testid="project-scope-toggle"
+          className="group/scope-toggle -my-1 -ms-1.5 -me-1 flex shrink-0 cursor-pointer items-center self-stretch rounded-sm ps-1.5 pe-1 outline-none"
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.preventDefault()}
+          // Base UI items commit on mouseup once the popup has been open briefly.
+          onMouseUp={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            props.onToggle();
+          }}
+        />
+      }
+    >
+      {props.children}
+    </SharedTooltipTrigger>
+  );
+}
+// SCIENT-FORK:END
 
 export interface SidebarProjectScopeMenuProps {
   readonly environments: readonly { environmentId: EnvironmentId; label: string }[];
@@ -72,6 +144,11 @@ export interface SidebarProjectScopeMenuProps {
   readonly scopeGroups: readonly SidebarProjectSnapshot[];
   readonly scopedProjectGroups: readonly SidebarProjectSnapshot[];
   readonly projectScopeKeys: readonly string[];
+  // SCIENT-FORK:START — the Favorites row: starred threads across projects.
+  readonly favoritesSelected: boolean;
+  // Null while starred threads outside the shells are still being read: no count shows.
+  readonly favoriteCount: number | null;
+  // SCIENT-FORK:END
   readonly showProjectEnvironments: boolean;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
@@ -93,6 +170,8 @@ export function SidebarProjectScopeMenu({
   scopeGroups,
   scopedProjectGroups,
   projectScopeKeys,
+  favoritesSelected,
+  favoriteCount,
   showProjectEnvironments,
   primaryEnvironmentId,
   environmentMachineById,
@@ -122,15 +201,19 @@ export function SidebarProjectScopeMenu({
             },
           )}`;
 
+  const scopeNames = [
+    ...(favoritesSelected ? [gt`Favorites`] : []),
+    ...scopedProjectGroups.map((project) => project.displayName),
+  ];
   const projectLabel =
-    scopedProjectGroups.length > 0
-      ? gt`Projects: ${{ projects: scopedProjectGroups.map((project) => project.displayName).join(", ") }}`
-      : gt`Projects`;
+    scopeNames.length > 0 ? gt`Projects: ${{ projects: scopeNames.join(", ") }}` : gt`Projects`;
   const [menuState, dispatchMenu] = useReducer(reduceSidebarProjectScopeMenuState, {
     open: false,
     query: "",
   });
   const [popupMounted, setPopupMounted] = useState(false);
+  // SCIENT-FORK: a toggle keeps the menu open, so it offers Done to close it.
+  const [toggledWhileOpen, setToggledWhileOpen] = useState(false);
   const hasPopupContent = menuState.open || popupMounted;
   const baseFilter = ComboboxPrimitive.useFilter();
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
@@ -143,6 +226,7 @@ export function SidebarProjectScopeMenu({
   const baseKeys: readonly string[] = [
     ADD_PROJECT_SCOPE_ITEM_VALUE,
     ALL_PROJECTS_SCOPE_VALUE,
+    FAVORITES_SCOPE_KEY, // SCIENT-FORK
     ...scopeGroups.map((project) => project.projectKey),
   ];
   const projectGroupByScopeKey: ReadonlyMap<string, SidebarProjectSnapshot> = hasPopupContent
@@ -156,21 +240,29 @@ export function SidebarProjectScopeMenu({
     ? new Set(projectScopeKeys)
     : EMPTY_STRING_SET;
 
+  // SCIENT-FORK: Favorites counts as one more selected row.
+  const selectedRowKeys = favoritesSelected
+    ? [FAVORITES_SCOPE_KEY, ...projectScopeKeys]
+    : projectScopeKeys;
   const selectedKey =
-    projectScopeKeys.length > 1
+    selectedRowKeys.length > 1
       ? null
-      : (orderedKeys.find((key) => key === (projectScopeKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
+      : (orderedKeys.find((key) => key === (selectedRowKeys[0] ?? ALL_PROJECTS_SCOPE_VALUE)) ??
         ALL_PROJECTS_SCOPE_VALUE);
 
   const initialSelectedIndex =
-    hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
+    hasPopupContent && selectedRowKeys.length > 0 ? orderedKeys.indexOf(selectedRowKeys[0]!) : -1;
 
   const normalizedQuery = hasPopupContent ? menuState.query.trim().normalize("NFC") : "";
   const filteredKeys: readonly string[] =
     !hasPopupContent || normalizedQuery.length === 0
       ? orderedKeys
       : orderedKeys.filter((key) => {
-          if (key === ALL_PROJECTS_SCOPE_VALUE || key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+          if (
+            key === ALL_PROJECTS_SCOPE_VALUE ||
+            key === ADD_PROJECT_SCOPE_ITEM_VALUE ||
+            key === FAVORITES_SCOPE_KEY
+          ) {
             return false;
           }
           const project = projectGroupByScopeKey.get(key);
@@ -183,6 +275,7 @@ export function SidebarProjectScopeMenu({
   const labelForKey = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) return gt`Add project`;
     if (key === ALL_PROJECTS_SCOPE_VALUE) return gt`All projects`;
+    if (key === FAVORITES_SCOPE_KEY) return gt`Favorites`;
     return projectGroupByScopeKey.get(key)?.displayName ?? key;
   };
 
@@ -202,6 +295,11 @@ export function SidebarProjectScopeMenu({
     onOpenProjectSettings(projectGroup);
   };
 
+  const toggleScopeKey = (key: string) => {
+    setToggledWhileOpen(true);
+    onToggleProjectScopeKey(key);
+  };
+
   const commitKeySelection = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
       dispatchMenu({ type: "open-changed", open: false });
@@ -211,12 +309,15 @@ export function SidebarProjectScopeMenu({
     if (key === ALL_PROJECTS_SCOPE_VALUE) {
       onSetProjectScopeKeys([]);
     } else {
+      // A row's name, Favorites included, opens it alone.
       onSetProjectScopeKeys([key]);
     }
   };
 
   const listExtraData = {
     projectScopeKeys,
+    favoritesSelected,
+    favoriteCount,
     showProjectEnvironments,
     primaryEnvironmentId,
     environmentMachineById,
@@ -237,6 +338,7 @@ export function SidebarProjectScopeMenu({
         if (open) {
           suppressNextScopeChangeRef.current = false;
           setPopupMounted(true);
+          setToggledWhileOpen(false);
         }
         if (!open) combobox.clearHighlight();
         dispatchMenu({ type: "open-changed", open });
@@ -262,7 +364,7 @@ export function SidebarProjectScopeMenu({
         ) {
           // Canceling skips Base UI's commit, which would freeze the search query, and its close.
           eventDetails.cancel();
-          onToggleProjectScopeKey(key);
+          toggleScopeKey(key);
           return;
         }
         commitKeySelection(key);
@@ -279,7 +381,30 @@ export function SidebarProjectScopeMenu({
           />
         }
       >
-        {scopedProjectGroups.length > 1 ? (
+        {favoritesSelected ? (
+          // SCIENT-FORK: Favorites leads the trigger's icons, before the first project.
+          <span className="flex shrink-0">
+            <StarIcon
+              aria-hidden
+              className={cn(
+                "fill-current text-warning",
+                scopedProjectGroups.length > 0 ? "size-3.5" : "size-4",
+              )}
+            />
+            {scopedProjectGroups[0] ? (
+              <span className="-ms-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar">
+                <ProjectFavicon
+                  project={scopedProjectGroups[0]}
+                  fallbackProjects={groupIconFallbacks(
+                    scopedProjectGroups[0].memberProjects,
+                    scopedProjectGroups[0],
+                  )}
+                  className="size-3.5"
+                />
+              </span>
+            ) : null}
+          </span>
+        ) : scopedProjectGroups.length > 1 ? (
           <span className="flex shrink-0">
             {scopedProjectGroups.slice(0, 2).map((project, index) => (
               <span
@@ -351,9 +476,11 @@ export function SidebarProjectScopeMenu({
             }
             if (event.ctrlKey || event.altKey || event.metaKey) return;
             if (event.shiftKey && event.key === "Enter") {
-              if (!project) return;
+              // SCIENT-FORK: Favorites toggles like a project.
+              const toggleKey = scopeKey === FAVORITES_SCOPE_KEY ? scopeKey : project?.projectKey;
+              if (!toggleKey) return;
               event.preventDefault();
-              onToggleProjectScopeKey(project.projectKey);
+              toggleScopeKey(toggleKey);
               return;
             }
             if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
@@ -367,6 +494,21 @@ export function SidebarProjectScopeMenu({
               query: event.target.value,
             });
           }}
+          // SCIENT-FORK: a toggle keeps the menu open, so Done closes it.
+          endAction={
+            toggledWhileOpen ? (
+              <Button
+                size="micro"
+                variant="ghost-primary"
+                onClick={() => {
+                  combobox.clearHighlight();
+                  dispatchMenu({ type: "open-changed", open: false });
+                }}
+              >
+                <T>Done</T>
+              </Button>
+            ) : null
+          }
         />
         <ComboboxEmpty>
           <T>No matching projects.</T>
@@ -391,17 +533,57 @@ export function SidebarProjectScopeMenu({
                   hideIndicator
                   value={key}
                 >
-                  <FolderPlusIcon className="size-4 shrink-0" />
+                  {/* SCIENT-FORK: an empty selection slot keeps its name in line. */}
+                  <ProjectScopeRowIcon isSelected={false}>
+                    <FolderPlusIcon className="size-4 shrink-0" />
+                  </ProjectScopeRowIcon>
                   <span className="min-w-0 truncate text-sm">{label}</span>
                   {/* Keeps "Add project" as tall as the project rows. */}
                   <span className="ms-auto size-7 shrink-0 sm:size-6" />
                 </ComboboxItem>
               );
             }
+            // SCIENT-FORK:START — the Favorites row, then a rule above the projects.
+            if (key === FAVORITES_SCOPE_KEY) {
+              return (
+                <div key={key} className="flex flex-col">
+                  <ComboboxItem
+                    index={index}
+                    aria-posinset={index + 1}
+                    aria-setsize={filteredKeys.length}
+                    hideIndicator
+                    value={key}
+                    aria-selected={favoritesSelected}
+                    data-selected={undefined}
+                    data-testid="project-scope-favorites"
+                  >
+                    <ProjectScopeToggle
+                      name={label}
+                      isSelected={favoritesSelected}
+                      onToggle={() => toggleScopeKey(key)}
+                    >
+                      <ProjectScopeRowIcon isSelected={favoritesSelected} toggleable>
+                        <StarIcon className="size-4 shrink-0 fill-current text-warning" />
+                      </ProjectScopeRowIcon>
+                    </ProjectScopeToggle>
+                    <span className="min-w-0 truncate text-sm">{label}</span>
+                    {/* A visual count; the list's rows already say how many threads it shows. */}
+                    <span
+                      aria-hidden
+                      className="ms-auto flex h-7 shrink-0 items-center pe-1.5 text-xs text-muted-foreground tabular-nums sm:h-6"
+                    >
+                      {favoriteCount}
+                    </span>
+                  </ComboboxItem>
+                  <div role="separator" className="mx-2 my-1 border-t border-border/70" />
+                </div>
+              );
+            }
+            // SCIENT-FORK:END
             const project = projectGroupByScopeKey.get(key) ?? null;
             const isSelected = project
               ? projectScopeKeySet.has(key)
-              : projectScopeKeys.length === 0;
+              : projectScopeKeys.length === 0 && !favoritesSelected;
             return (
               <ComboboxItem
                 key={key}
@@ -417,18 +599,26 @@ export function SidebarProjectScopeMenu({
                   if (project) handleProjectSettings(event, project);
                 }}
               >
-                <ProjectScopeRowIcon isSelected={isSelected}>
-                  {project ? (
-                    <ProjectFavicon
-                      project={project}
-                      fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                      className="size-4 shrink-0"
-                      defer
-                    />
-                  ) : (
+                {project ? (
+                  <ProjectScopeToggle
+                    name={label}
+                    isSelected={isSelected}
+                    onToggle={() => toggleScopeKey(key)}
+                  >
+                    <ProjectScopeRowIcon isSelected={isSelected} toggleable>
+                      <ProjectFavicon
+                        project={project}
+                        fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
+                        className="size-4 shrink-0"
+                        defer
+                      />
+                    </ProjectScopeRowIcon>
+                  </ProjectScopeToggle>
+                ) : (
+                  <ProjectScopeRowIcon isSelected={isSelected}>
                     <FolderIcon className="size-4 shrink-0" />
-                  )}
-                </ProjectScopeRowIcon>
+                  </ProjectScopeRowIcon>
+                )}
                 <span
                   className="min-w-0 truncate text-sm"
                   dir={project ? textDirection(label) : undefined}

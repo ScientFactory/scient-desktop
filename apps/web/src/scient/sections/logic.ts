@@ -162,11 +162,14 @@ export function sectionGroupIdsInProjectScope(input: {
   readonly layouts: readonly EnvironmentSectionLayout[];
   /** The scope's `${environmentId}:${projectId}` keys; null for All projects. */
   readonly scopeProjectKeys: ReadonlySet<string> | null;
+  /** Starred threads the Favorites scope lists, whose sections it lists too. */
+  readonly scopeThreadKeys?: ReadonlySet<string> | null;
   /** Environments whose threads this client currently holds. */
   readonly loadedEnvironmentIds: ReadonlySet<string>;
   /** Every thread this client knows, across projects and shelves. */
   readonly threads: ReadonlyArray<
     SectionMember & {
+      readonly id?: string;
       readonly projectId: string | null;
       readonly archivedAt?: string | null | undefined;
     }
@@ -182,7 +185,13 @@ export function sectionGroupIdsInProjectScope(input: {
     const groupId = sectionGroupIdOf(thread, known);
     if (groupId === GENERAL_SECTION_GROUP_ID) continue;
     occupied.add(groupId);
-    if (scope.has(`${thread.environmentId}:${thread.projectId}`)) inScope.add(groupId);
+    if (
+      scope.has(`${thread.environmentId}:${thread.projectId}`) ||
+      (thread.id !== undefined &&
+        input.scopeThreadKeys?.has(`${thread.environmentId}:${thread.id}`))
+    ) {
+      inScope.add(groupId);
+    }
   }
   for (const layout of input.layouts) {
     if (!input.loadedEnvironmentIds.has(layout.environmentId)) continue;

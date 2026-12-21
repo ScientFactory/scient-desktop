@@ -727,6 +727,12 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   // SCIENT-FORK:END
   sidebarThreadGroupTint: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // SCIENT-FORK:START — starred threads, listed by the sidebar's Favorites scope. Independent of
+  // pins, sections and settlement; entries for threads this client no longer sees are kept.
+  sidebarFavoriteThreads: Schema.Array(
+    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  // SCIENT-FORK:END
   sidebarProjectGroupingMode: SidebarProjectGroupingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE)),
   ),

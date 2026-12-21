@@ -64,6 +64,9 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+// SCIENT-FORK:START — starred threads stay in a scope that includes Favorites.
+import { splitFavoritesScope } from "../scient/sidebar/threadFavorites";
+// SCIENT-FORK:END
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -104,8 +107,15 @@ export function startThreadNotifications(
   const presenter = acquireNotificationPresenter();
   // SCIENT-FORK:END
   let scopedProjectKeys: ReadonlySet<string> | null = null;
+  // SCIENT-FORK: the scope includes Favorites, so starred threads stay in it.
+  let favoritesInScope = false;
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
-    scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+    scopedProjectKeys === null ||
+    scopedProjectKeys.has(`${environmentId}:${thread.projectId}`) ||
+    (favoritesInScope &&
+      getClientSettings().sidebarFavoriteThreads.some(
+        (favorite) => favorite.environmentId === environmentId && favorite.threadId === thread.id,
+      ));
 
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
@@ -720,12 +730,16 @@ export function startThreadNotifications(
       },
       mSource,
     );
-    const scope = resolveSidebarProjectScope({
-      groups,
-      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
-      settings,
-    });
-    scopedProjectKeys = scope.scopedProjectKeys;
+    // SCIENT-FORK:START — Favorites alone keeps only starred threads in scope.
+    const { favorites, projectKeys } = splitFavoritesScope(
+      useUiStateStore.getState().sidebarProjectScopeKeys,
+    );
+    const scope = resolveSidebarProjectScope({ groups, keys: projectKeys, settings });
+    favoritesInScope = favorites;
+    scopedProjectKeys = favorites
+      ? (scope.scopedProjectKeys ?? new Set<string>())
+      : scope.scopedProjectKeys;
+    // SCIENT-FORK:END
     closeHiddenPending();
   };
   const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {

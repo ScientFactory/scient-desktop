@@ -834,6 +834,26 @@ describe("sections in a project scope", () => {
     expect(ids(listedB)).toEqual(["moved", "shared", "theirs"]);
   });
 
+  it("lists the sections of starred threads under Favorites, alone or with a project", () => {
+    const starredTheirs = [{ ...thread("project-b", "theirs"), id: "starred" }];
+    const favoritesOnly = sectionGroupIdsInProjectScope({
+      layouts,
+      scopeProjectKeys: new Set(),
+      scopeThreadKeys: new Set(["local:starred"]),
+      loadedEnvironmentIds: loaded,
+      threads: [...threads, ...starredTheirs],
+    });
+    expect(ids(favoritesOnly)).toEqual(["theirs"]);
+    const withProjectA = sectionGroupIdsInProjectScope({
+      layouts,
+      scopeProjectKeys: scopeA,
+      scopeThreadKeys: new Set(["local:starred"]),
+      loadedEnvironmentIds: loaded,
+      threads: [...threads, ...starredTheirs],
+    });
+    expect(ids(withProjectA)).toEqual(["fresh", "mine", "shared", "theirs"]);
+  });
+
   it("does not call a section empty while its environment's threads are not loaded", () => {
     const remoteOnly = { ...section("remote", "Remote", 0), createdInProjects: [A] };
     const args = {

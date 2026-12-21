@@ -8684,6 +8684,8 @@
   "67869bdb794465ef": "Résultats de la recherche de fils",
   "234faf7d865dd9e7": "Impossible de rechercher dans les messages des fils",
   "783b07af89f80cc1": "Aucun fil trouvé",
+  "3178aff79131c999": "Aucun fil favori actif",
+  "d364ee6ce6f595dd": "Aucun fil favori pour l’instant",
   "ca631f58b4dc43da": "Aucun fil actif dans ces projets",
   "90ed733a01d81862": ["Aucun fil actif dans ", ["project"]],
   "88ebc386a522f422": "Pas encore de fil dans ces projets",
@@ -23480,6 +23482,8 @@
   "3289313a9cc92802": "Terminé",
   "915c92ecde05b381": "En attente",
   "5d951bbad16901a1": "Épinglés",
+  "6e3b69a10e54cf52": ["Retirer ", ["name"], " de la sélection"],
+  "27f6e9b3a87c70a1": ["Ajouter ", ["name"], " à la sélection"],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -33588,6 +33592,8 @@
   "4c71ad551b989b54": "Discuter sans projet",
   "5c0787e6ef9244ef": "Discuter sans projet",
   "aed763efb0a6d555": "Nouveau fil",
+  "8c1d33a53464ce69": "Retirer des favoris",
+  "f5de5fc3f0951f85": "Ajouter aux favoris",
   "5b23b7ee83e8f01a": ["Impossible de mettre à jour ", ["skill"]],
   "471e8fd69684899e": "Scient n’a pas pu vérifier l’état actuel de ce skill.",
   "aa7eac71d25c3435": "Le fournisseur n’a pas appliqué votre dernier choix.",
