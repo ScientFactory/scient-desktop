@@ -65,7 +65,7 @@ function footnoteFixture(
     ),
   } as unknown as EditorView;
   const register: ScientMarkdownFootnoteNodeViewRegistrar = (registration) => {
-    registration.refresh(scientMarkdownFootnotePresentation(doc));
+    registration.refresh(() => scientMarkdownFootnotePresentation(doc));
     return vi.fn();
   };
   const nodeView = createScientReferenceNodeView(

@@ -19,7 +19,11 @@ import {
 export interface ScientMarkdownFootnoteNodeViewRegistration {
   readonly element: HTMLElement;
   readonly getPos: () => number | undefined;
-  readonly refresh: (presentation: ScientMarkdownFootnotePresentation) => void;
+  /**
+   * Hands the node view the document's footnote numbering. It is a getter: the owner computes it
+   * once per document only when a node view asks, so typing elsewhere does not renumber anything.
+   */
+  readonly refresh: (presentation: () => ScientMarkdownFootnotePresentation) => void;
   readonly setEditable: (editable: boolean) => void;
 }
 
@@ -58,7 +62,7 @@ class ScientReferenceNodeView implements NodeView {
   private readonly sourceEditor: HTMLInputElement | HTMLTextAreaElement | null;
   private readonly unregisterFootnote: (() => void) | null;
   private node: ProseMirrorNode;
-  private presentation: ScientMarkdownFootnotePresentation = new Map();
+  private presentation: () => ScientMarkdownFootnotePresentation = () => new Map();
 
   constructor(
     node: ProseMirrorNode,
@@ -183,7 +187,7 @@ class ScientReferenceNodeView implements NodeView {
   private readonly handleMarkerClick = (event: MouseEvent) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    const entry = this.presentation.get(String(this.node.attrs.label));
+    const entry = this.presentation().get(String(this.node.attrs.label));
     if (entry?.definitionPosition === null || entry?.definitionPosition === undefined) return;
     this.navigateToDefinition(entry.definitionPosition);
   };
@@ -283,7 +287,7 @@ class ScientReferenceNodeView implements NodeView {
     }
 
     const label = String(this.node.attrs.label);
-    const entry = this.presentation.get(label);
+    const entry = this.presentation().get(label);
     const number = entry?.number;
     if (this.marker) {
       const occurrence = Math.max(

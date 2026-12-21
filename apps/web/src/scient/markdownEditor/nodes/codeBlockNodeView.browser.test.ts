@@ -3,6 +3,7 @@ import { EditorState, NodeSelection, type Selection, type Transaction } from "pr
 import { DecorationSet, type EditorView, type NodeView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { buildScientMarkdownPlugins } from "../prosemirror/plugins";
 import { scientMarkdownSchema } from "../prosemirror/schema";
 import {
   createScientCodeBlockNodeView,
@@ -67,6 +68,7 @@ describe("persistent nested code editor", () => {
     input: {
       readonly editable?: boolean;
       readonly params?: string;
+      readonly plugins?: EditorState["plugins"];
       readonly registerCodeEditor?: ScientMarkdownCodeEditorRegistrar;
       readonly registerExternalPresentation?: ScientMarkdownExternalPresentationRegistrar;
       readonly resolveTheme?: ScientMarkdownThemeResolver;
@@ -77,7 +79,7 @@ describe("persistent nested code editor", () => {
       scientMarkdownSchema.text("code"),
     );
     const doc = scientMarkdownSchema.topNodeType.create(null, [node]);
-    let state = EditorState.create({ doc });
+    let state = EditorState.create({ doc, ...(input.plugins ? { plugins: input.plugins } : {}) });
     let nodeView: NodeView | undefined;
     const selectsBlock = (selection: Selection) =>
       selection instanceof NodeSelection && selection.from === 0;
@@ -136,6 +138,30 @@ describe("persistent nested code editor", () => {
     );
     expect(mocks.create).toHaveBeenCalledOnce();
     expect(editorHost.querySelector(".cm-content")).toBe(editorContent);
+    nodeView.destroy?.();
+  });
+
+  it("sends the code editor's undo and redo to the document's shared history", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const history = {
+      undo: vi.fn(() => true),
+      redo: vi.fn(() => true),
+      canUndo: () => true,
+      canRedo: () => true,
+      subscribe: () => () => undefined,
+    };
+
+    const { nodeView } = fixture(_fixture, {
+      params: "javascript",
+      plugins: [...buildScientMarkdownPlugins({ history })],
+    });
+    const commands = mocks.create.mock.calls[0]![0].historyCommands!;
+    commands.undo();
+    commands.redo();
+    expect(history.undo).toHaveBeenCalledOnce();
+    expect(history.redo).toHaveBeenCalledOnce();
     nodeView.destroy?.();
   });
 });

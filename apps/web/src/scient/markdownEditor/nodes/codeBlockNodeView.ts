@@ -1,11 +1,8 @@
-import { undo, redo } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { msg } from "gt-react";
-import { I18nProvider } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 
 import type {
@@ -15,9 +12,11 @@ import type {
 import { resolveScientRichFenceKind } from "~/scient/presentation/ScientRichFence";
 
 import { getClientSettings } from "~/hooks/useSettings";
+import { createEditorWidgetRoot, type EditorWidgetRoot } from "../editorWidgetRoots";
 import { mountCodeBlockHeader } from "./codeBlockActions";
 import { extractFenceTitle } from "~/components/chat/MarkdownCodeBlock.logic";
 
+import { runScientMarkdownHistory } from "../prosemirror/plugins";
 import { leaveAtomEditor } from "../prosemirror/safeSelection";
 import {
   createScientNestedCodeEditor,
@@ -30,6 +29,7 @@ import type {
   ScientMarkdownTheme,
   ScientMarkdownThemeResolver,
 } from "./externalPresentation";
+import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
 import { ScientEditableRichFence } from "./ScientEditableRichFence";
 
 export type ScientMarkdownCodeEditorRegistrar = ScientNestedCodeEditorRegistrar;
@@ -63,11 +63,21 @@ class ScientCodeBlockNodeView implements NodeView {
   private readonly editorHost = document.createElement("div");
   private readonly loadError = document.createElement("div");
   private readonly retryButton = document.createElement("button");
-  private readonly header: ReturnType<typeof mountCodeBlockHeader>;
+  private readonly headerHost = document.createElement("div");
+  /** The header's React content; null while the block shows its stand-in. */
+  private header: ReturnType<typeof mountCodeBlockHeader> | null = null;
+  private readonly viewport: LazyViewport | null;
+  private stopObserving: (() => void) | undefined;
+  /**
+   * Whether the header and rich render are built. Ordinary code is always one persistent code
+   * editor, built at once. A rich fence (a diagram, a chart) in a long document is built near the
+   * visible part only; until then it shows its language and source as plain text.
+   */
+  private materialized = false;
   private wrapped = getClientSettings().wordWrap;
   private nestedEditor: ScientNestedCodeEditor | null = null;
   private unregisterCodeEditor: (() => void) | undefined;
-  private reactRoot: Root | null = null;
+  private reactRoot: EditorWidgetRoot | null = null;
   private node: ProseMirrorNode;
   private destroyed = false;
   private selected = false;
@@ -102,11 +112,9 @@ class ScientCodeBlockNodeView implements NodeView {
       this.openSourceEditor(false);
       return true;
     });
-    const header = document.createElement("div");
-    header.className = "scient-markdown-code-header";
-    this.header = mountCodeBlockHeader(header, () => this.node.textContent, this.setWordWrap);
+    this.headerHost.className = "scient-markdown-code-header";
     this.dom.dataset.wrap = String(this.wrapped);
-    this.dom.append(header);
+    this.dom.append(this.headerHost);
     this.rendered.className = "scient-markdown-code-render";
     this.dom.append(this.rendered);
     this.editorHost.className = "scient-markdown-code-editor";
@@ -129,6 +137,7 @@ class ScientCodeBlockNodeView implements NodeView {
     // event in their rendered surface and expose source editing explicitly.
     this.dom.addEventListener("mousedown", this.handleMouseDown);
     this.editorHost.addEventListener("focusin", this.handleEditorFocus);
+    this.dom.addEventListener("focusout", this.handleFocusOut);
     this.unregisterExternalPresentation = registerExternalPresentation?.((change) => {
       if (change === "appearance" || (change === "mode" && this.isRichFence())) {
         if (!this.view.editable) {
@@ -138,7 +147,70 @@ class ScientCodeBlockNodeView implements NodeView {
         this.render();
       }
     });
+    this.viewport = resolveScientRichFenceKind(codeLanguage(node)) ? lazyViewportOf(view) : null;
+    if (this.viewport) {
+      this.stopObserving = this.viewport.observe(
+        this.dom,
+        { materialize: () => this.materialize(), release: () => this.release() },
+        { eager: true },
+      );
+      if (!this.materialized) this.render();
+    } else {
+      this.materialize();
+    }
+  }
+
+  private materialize(): void {
+    if (this.destroyed || this.materialized) return;
+    this.materialized = true;
+    this.headerHost.replaceChildren();
+    this.header = mountCodeBlockHeader(
+      this.headerHost,
+      () => this.node.textContent,
+      this.setWordWrap,
+      this.view,
+    );
+    this.dom.removeAttribute("data-scient-markdown-code-stand-in");
     this.render();
+  }
+
+  /** Returns a distant rich fence to its stand-in, unless the writer is working with it. */
+  private release(): boolean {
+    if (this.destroyed || !this.materialized) return true;
+    if (
+      !this.isRichFence() ||
+      this.selected ||
+      this.richSourceOpen ||
+      this.inlineSourceHost ||
+      this.dom.contains(document.activeElement)
+    )
+      return false;
+    this.materialized = false;
+    this.unregisterCodeEditor?.();
+    this.unregisterCodeEditor = undefined;
+    this.nestedEditor?.destroy();
+    this.nestedEditor = null;
+    this.reactRoot?.unmount();
+    this.reactRoot = null;
+    this.header?.destroy();
+    this.header = null;
+    this.render();
+    return true;
+  }
+
+  /** Language and code as plain text: readable, searchable and as tall as the code. */
+  private renderStandIn(language: string, code: string, richKind: string | null): void {
+    this.dom.setAttribute("data-scient-markdown-code-stand-in", "true");
+    if (richKind) this.dom.setAttribute("data-scient-markdown-rich-fence", richKind);
+    else this.dom.removeAttribute("data-scient-markdown-rich-fence");
+    const label = document.createElement("span");
+    label.className = "scient-markdown-code-language";
+    label.textContent = language === "text" ? this.messages()(msg("Plain text")) : language;
+    this.headerHost.replaceChildren(label);
+    this.rendered.textContent = code;
+    this.rendered.hidden = false;
+    this.editorHost.hidden = true;
+    this.loadError.hidden = true;
   }
 
   update(node: ProseMirrorNode): boolean {
@@ -150,6 +222,7 @@ class ScientCodeBlockNodeView implements NodeView {
 
   selectNode(): void {
     this.selected = true;
+    this.viewport?.materializeNow(this.dom);
     if (!this.isRichFence() && this.view.editable) {
       this.activateEditor(!this.selectingFromEditorPointer);
     }
@@ -157,11 +230,15 @@ class ScientCodeBlockNodeView implements NodeView {
 
   deselectNode(): void {
     this.selected = false;
-    if (!this.isRichFence()) return;
+    if (!this.isRichFence()) {
+      this.viewport?.unpinned(this.dom);
+      return;
+    }
     this.richSourceOpen = false;
     this.editorHost.hidden = !this.inlineSourceHost;
     this.loadError.hidden = true;
     this.render();
+    this.viewport?.unpinned(this.dom);
   }
 
   stopEvent(event: Event): boolean {
@@ -180,7 +257,8 @@ class ScientCodeBlockNodeView implements NodeView {
   destroy(): void {
     this.destroyed = true;
     richFenceSourceOpeners.delete(this.dom);
-    this.header.destroy();
+    this.stopObserving?.();
+    this.header?.destroy();
     this.unregisterCodeEditor?.();
     this.unregisterCodeEditor = undefined;
     this.nestedEditor?.destroy();
@@ -191,7 +269,18 @@ class ScientCodeBlockNodeView implements NodeView {
     this.retryButton.removeEventListener("click", this.retryEditor);
     this.dom.removeEventListener("mousedown", this.handleMouseDown);
     this.editorHost.removeEventListener("focusin", this.handleEditorFocus);
+    this.dom.removeEventListener("focusout", this.handleFocusOut);
   }
+
+  /** Focus leaving a deselected block ends the writer's work with it, as deselection does. */
+  private readonly handleFocusOut = (event: FocusEvent) => {
+    if (this.selected || !this.viewport) return;
+    if (event.relatedTarget instanceof globalThis.Node && this.dom.contains(event.relatedTarget))
+      return;
+    queueMicrotask(() => {
+      if (!this.destroyed && !this.selected) this.viewport?.unpinned(this.dom);
+    });
+  };
 
   private isRichFenceRenderedTarget(target: EventTarget | null): boolean {
     return (
@@ -256,6 +345,7 @@ class ScientCodeBlockNodeView implements NodeView {
     if (this.destroyed || !this.view.editable) return;
     const position = this.getPos();
     if (position === undefined) return;
+    this.viewport?.materializeNow(this.dom);
     const selection = this.view.state.selection;
     if (!(selection instanceof NodeSelection && selection.from === position)) {
       this.view.dispatch(
@@ -286,7 +376,7 @@ class ScientCodeBlockNodeView implements NodeView {
   };
 
   private readonly retryEditor = () => {
-    if (this.destroyed) return;
+    if (this.destroyed || !this.materialized) return;
     if (this.inlineSourceHost) {
       this.activateEditor(false);
     } else if (this.isRichFence()) {
@@ -316,11 +406,13 @@ class ScientCodeBlockNodeView implements NodeView {
         wordWrap: this.wrapped,
         historyCommands: {
           undo: () => {
-            if (this.view.editable) undo(this.view.state, this.view.dispatch);
+            if (this.view.editable)
+              runScientMarkdownHistory("undo", this.view.state, this.view.dispatch);
             return true;
           },
           redo: () => {
-            if (this.view.editable) redo(this.view.state, this.view.dispatch);
+            if (this.view.editable)
+              runScientMarkdownHistory("redo", this.view.state, this.view.dispatch);
             return true;
           },
         },
@@ -344,7 +436,7 @@ class ScientCodeBlockNodeView implements NodeView {
   }
 
   private activateEditor(focus: boolean): void {
-    if (this.destroyed) return;
+    if (this.destroyed || !this.materialized) return;
     if (this.isRichFence() && !this.inlineSourceHost && (!this.selected || !this.richSourceOpen))
       return;
     const editor = this.ensureEditor();
@@ -388,8 +480,22 @@ class ScientCodeBlockNodeView implements NodeView {
     const code = this.node.textContent;
     const richKind = resolveScientRichFenceKind(language);
     const metadata = fenceMetadata(this.node);
+    // Fenced code that stops being a rich fence is ordinary code again: built now, for good.
+    if (!this.materialized && richKind === null) {
+      if (this.viewport) this.viewport.materializeNow(this.dom);
+      else this.materialize();
+      return;
+    }
+    if (!this.materialized) {
+      this.dom.classList.toggle(
+        "is-empty",
+        code.length === 0 && language === "text" && richKind === null,
+      );
+      this.renderStandIn(language, code, richKind);
+      return;
+    }
     const theme = this.resolveTheme();
-    this.header.updateTitle({
+    this.header?.updateTitle({
       language: language === "text" ? this.messages()(msg("Plain text")) : language,
       fenceTitle: extractFenceTitle(metadata),
       theme,
@@ -408,28 +514,28 @@ class ScientCodeBlockNodeView implements NodeView {
         this.editorHost.hidden = true;
         this.focusSourceOnMount = focusEditor;
       }
-      this.reactRoot ??= createRoot(this.rendered);
+      if (!this.reactRoot) {
+        // The stand-in's plain code goes; the rich render takes the container over.
+        this.rendered.replaceChildren();
+        this.reactRoot = createEditorWidgetRoot(this.view, this.rendered);
+      }
       this.reactRoot.render(
-        createElement(
-          I18nProvider,
-          null,
-          createElement(ScientEditableRichFence, {
-            authoringActions: this.view.editable ? this.authoringActions : undefined,
-            sourceEditor:
-              richKind === "mermaid"
-                ? {
-                    open: this.richSourceOpen,
-                    mount: this.mountSourceEditor,
-                  }
-                : undefined,
-            kind: richKind,
-            language,
-            source: code,
-            theme,
-            title: null,
-            ...(metadata ? { fenceMeta: metadata } : {}),
-          }),
-        ),
+        createElement(ScientEditableRichFence, {
+          authoringActions: this.view.editable ? this.authoringActions : undefined,
+          sourceEditor:
+            richKind === "mermaid"
+              ? {
+                  open: this.richSourceOpen,
+                  mount: this.mountSourceEditor,
+                }
+              : undefined,
+          kind: richKind,
+          language,
+          source: code,
+          theme,
+          title: null,
+          ...(metadata ? { fenceMeta: metadata } : {}),
+        }),
       );
       return;
     }

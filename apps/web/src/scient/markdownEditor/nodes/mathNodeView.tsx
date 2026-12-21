@@ -1,10 +1,8 @@
-import { createRoot, type Root } from "react-dom/client";
 import { msg } from "gt-react";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { closeHistory, undo, redo } from "prosemirror-history";
-import { I18nProvider } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { MathInputController } from "~/scient/math/input/controller";
 import { MathInputTools } from "~/scient/math/input/MathInputTools";
@@ -13,10 +11,18 @@ import { matchesScientMarkdownShortcut } from "../shortcuts";
 
 import {
   getScientKatexRuntimePromise,
+  mathMarkdownCopySource,
   renderCachedScientMath,
   ScientDisplayMath,
   ScientInlineMath,
 } from "~/scient/math/ScientMath";
+
+import { createEditorWidgetRoot, type EditorWidgetRoot } from "../editorWidgetRoots";
+import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
+import {
+  scientMarkdownExternalHistory,
+  scientMarkdownHistoryIntentKey,
+} from "../prosemirror/plugins";
 
 import {
   computedTextDirection,
@@ -29,8 +35,11 @@ class ScientMathNodeView implements NodeView {
   private readonly renderHost: HTMLSpanElement;
   private readonly sourceEditor: HTMLInputElement | HTMLTextAreaElement;
   private readonly retainedNotice: HTMLSpanElement;
-  private readonly reactRoot: Root;
-  private toolsRoot: Root | null = null;
+  /** The typeset preview; built only near the visible area (see `LazyViewport`). */
+  private reactRoot: EditorWidgetRoot | null = null;
+  private readonly viewport: LazyViewport | null;
+  private readonly stopObserving: (() => void) | null;
+  private toolsRoot: EditorWidgetRoot | null = null;
   private readonly mathInput: MathInputController;
   private readonly toolsHost: HTMLSpanElement;
   private readonly releaseMathInput: () => void;
@@ -40,6 +49,13 @@ class ScientMathNodeView implements NodeView {
   private lastValidTex: string | null = null;
   private renderedTex: string | undefined;
   private validationTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * With an external document history, the field's own steps since it opened: undo inside the
+   * open field walks these first, then hands over to the document history. Cleared when the field
+   * closes, so the document keeps one entry per accepted equation edit.
+   */
+  private fieldUndo: string[] = [];
+  private fieldRedo: string[] = [];
 
   constructor(
     node: ProseMirrorNode,
@@ -123,8 +139,65 @@ class ScientMathNodeView implements NodeView {
     this.retainedNotice.setAttribute("role", "status");
     this.retainedNotice.hidden = true;
     this.dom.append(this.retainedNotice);
-    this.reactRoot = createRoot(this.renderHost);
+    this.viewport = lazyViewportOf(view);
+    if (this.viewport) {
+      this.dom.setAttribute("data-scient-markdown-math-validity", "pending");
+      this.showStandIn(String(node.attrs.tex));
+      this.stopObserving = this.viewport.observe(this.dom, {
+        materialize: () => this.materialize(),
+        release: () => this.release(),
+      });
+    } else {
+      this.stopObserving = null;
+      this.materialize();
+    }
+  }
+
+  /** Typesets the equation: a React root, its KaTeX validation and preview. */
+  private materialize(): void {
+    if (this.destroyed || this.reactRoot) return;
+    this.renderHost.replaceChildren();
+    this.reactRoot = createEditorWidgetRoot(this.view, this.renderHost);
+    this.renderedTex = undefined;
     this.render();
+  }
+
+  /**
+   * Returns a distant equation to its source stand-in, unless the writer is working with it.
+   * The TeX, its validity and the last valid preview stay; only the typeset DOM goes.
+   */
+  private release(): boolean {
+    if (
+      this.destroyed ||
+      this.dom.classList.contains("is-selected") ||
+      !this.sourceEditor.hidden ||
+      this.dom.contains(document.activeElement)
+    )
+      return false;
+    this.validationVersion += 1;
+    clearTimeout(this.validationTimer);
+    this.reactRoot?.unmount();
+    this.reactRoot = null;
+    this.renderedTex = undefined;
+    this.retainedNotice.hidden = true;
+    this.showStandIn(String(this.node.attrs.tex));
+    return true;
+  }
+
+  /**
+   * The same accessible literal the typeset view shows while KaTeX loads, so reading, copying
+   * and find see the equation's source wherever it is not typeset yet.
+   */
+  private showStandIn(tex: string): void {
+    const display = this.isDisplay(this.node);
+    const literal = document.createElement("code");
+    literal.className = display ? "scient-math-display" : "scient-math-inline";
+    literal.dir = "ltr";
+    literal.dataset.markdownMath = display ? "display" : "inline";
+    literal.dataset.markdownCopy = mathMarkdownCopySource(tex, display);
+    literal.textContent = `$$${tex}$$`;
+    literal.dataset.scientMarkdownMathStandIn = "";
+    this.renderHost.replaceChildren(literal);
   }
 
   update(node: ProseMirrorNode): boolean {
@@ -141,13 +214,17 @@ class ScientMathNodeView implements NodeView {
 
   selectNode(): void {
     this.dom.classList.add("is-selected");
+    this.viewport?.materializeNow(this.dom);
     if (this.view.editable) this.showSourceEditor();
   }
 
   deselectNode(): void {
     this.dom.classList.remove("is-selected");
+    this.fieldUndo = [];
+    this.fieldRedo = [];
     this.sourceEditor.hidden = true;
     this.toolsHost.hidden = true;
+    this.viewport?.unpinned(this.dom);
   }
 
   stopEvent(event: Event): boolean {
@@ -162,6 +239,7 @@ class ScientMathNodeView implements NodeView {
   }
 
   destroy(): void {
+    this.stopObserving?.();
     this.releaseMathInput();
     this.toolsRoot?.unmount();
     this.destroyed = true;
@@ -171,7 +249,8 @@ class ScientMathNodeView implements NodeView {
     this.sourceEditor.removeEventListener("input", this.handleInput);
     this.sourceEditor.removeEventListener("compositionend", this.handleInput);
     this.sourceEditor.removeEventListener("keydown", this.handleKeyDown);
-    this.reactRoot.unmount();
+    this.reactRoot?.unmount();
+    this.reactRoot = null;
   }
 
   private readonly handleInput = (event: Event) => {
@@ -191,7 +270,18 @@ class ScientMathNodeView implements NodeView {
   };
 
   private writeTex(position: number, tex: string, separateHistory: boolean): void {
-    const tr = this.view.state.tr.setNodeAttribute(position, "tex", tex);
+    const previous = this.view.state.doc.nodeAt(position);
+    if (scientMarkdownExternalHistory(this.view.state) && previous) {
+      this.fieldUndo.push(String(previous.attrs.tex));
+      this.fieldRedo = [];
+    }
+    this.dispatchTex(position, tex, separateHistory);
+  }
+
+  private dispatchTex(position: number, tex: string, separateHistory: boolean): void {
+    const tr = this.view.state.tr
+      .setNodeAttribute(position, "tex", tex)
+      .setMeta(scientMarkdownHistoryIntentKey, { group: "nested" });
     // A partially typed expression is still an explicitly authored equation.
     // Keep it parseable after save/reopen, without relaxing currency detection.
     if (
@@ -231,6 +321,11 @@ class ScientMathNodeView implements NodeView {
       // when the document has nothing left to undo.
       event.preventDefault();
       event.stopPropagation();
+      const external = scientMarkdownExternalHistory(this.view.state);
+      if (external) {
+        this.replayExternal(isRedo, external);
+        return;
+      }
       const replay = isRedo ? redo : undo;
       if (replay(this.view.state, this.view.dispatch)) {
         const position = this.getPos();
@@ -258,9 +353,39 @@ class ScientMathNodeView implements NodeView {
     leaveAtomEditor(this.view, this.getPos, this.node);
   };
 
+  /** Field-local steps first; past them, the document's own history. */
+  private replayExternal(
+    isRedo: boolean,
+    external: NonNullable<ReturnType<typeof scientMarkdownExternalHistory>>,
+  ): void {
+    const position = this.getPos();
+    const current = position === undefined ? null : this.view.state.doc.nodeAt(position);
+    const from = isRedo ? this.fieldRedo : this.fieldUndo;
+    const to = isRedo ? this.fieldUndo : this.fieldRedo;
+    const target = from.pop();
+    if (position !== undefined && current?.type === this.node.type && target !== undefined) {
+      to.push(String(current.attrs.tex));
+      this.dispatchTex(position, target, false);
+      this.sourceEditor.value = target;
+      return;
+    }
+    if (isRedo) external.redo();
+    else external.undo();
+    const after = this.getPos();
+    const node = after === undefined ? null : this.view.state.doc.nodeAt(after);
+    if (node?.type === this.node.type) this.sourceEditor.value = String(node.attrs.tex);
+  }
+
   private render(): void {
     const tex = String(this.node.attrs.tex);
     if (this.sourceEditor !== document.activeElement) this.sourceEditor.value = tex;
+    if (!this.reactRoot) {
+      if (this.renderHost.textContent !== `$$${tex}$$`) {
+        this.dom.setAttribute("data-scient-markdown-math-validity", "pending");
+        this.showStandIn(tex);
+      }
+      return;
+    }
     if (this.renderedTex === tex) return;
     const initial = this.renderedTex === undefined;
     this.renderedTex = tex;
@@ -295,12 +420,8 @@ class ScientMathNodeView implements NodeView {
 
   private showSourceEditor(): void {
     if (!this.toolsRoot) {
-      this.toolsRoot = createRoot(this.toolsHost);
-      this.toolsRoot.render(
-        <I18nProvider>
-          <MathInputTools controller={this.mathInput} />
-        </I18nProvider>,
-      );
+      this.toolsRoot = createEditorWidgetRoot(this.view, this.toolsHost);
+      this.toolsRoot.render(<MathInputTools controller={this.mathInput} />);
     }
     this.sourceEditor.hidden = false;
     this.toolsHost.hidden = false;
@@ -314,20 +435,14 @@ class ScientMathNodeView implements NodeView {
   }
 
   private renderPreview(tex: string, retained: boolean): void {
-    if (this.destroyed) return;
+    if (this.destroyed || !this.reactRoot) return;
     this.retainedNotice.hidden = !retained;
     this.dom.setAttribute(
       "data-scient-markdown-math-source-state",
       retained ? "retained" : "current",
     );
     this.reactRoot.render(
-      <I18nProvider>
-        {this.isDisplay(this.node) ? (
-          <ScientDisplayMath tex={tex} />
-        ) : (
-          <ScientInlineMath tex={tex} />
-        )}
-      </I18nProvider>,
+      this.isDisplay(this.node) ? <ScientDisplayMath tex={tex} /> : <ScientInlineMath tex={tex} />,
     );
   }
 

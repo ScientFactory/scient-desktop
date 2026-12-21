@@ -2,11 +2,9 @@ import { closeHistory } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
-import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createElement, Fragment } from "react";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
-import { I18nProvider } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { observeResize } from "~/lib/observeResize";
@@ -24,8 +22,10 @@ import {
   isolateImage,
   standaloneImagePosition,
 } from "../prosemirror/imageFigures";
+import { createEditorWidgetRoot, type EditorWidgetRoot } from "../editorWidgetRoots";
 import { leaveAtomEditor } from "../prosemirror/safeSelection";
 import type { ScientMarkdownExternalPresentationRegistrar } from "./externalPresentation";
+import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
 import {
   ScientImageDetails,
   type ScientImageDetailsSession,
@@ -95,7 +95,13 @@ class ScientImageNodeView implements NodeView {
   private readonly placeholder = document.createElement("span");
   private readonly chrome = document.createElement("span");
   private readonly fileInput = document.createElement("input");
-  private readonly root: Root;
+  /**
+   * The controls overlay (absolutely positioned, so building it never moves layout). A long
+   * document builds it near the visible part, or when the writer selects or acts on the image.
+   */
+  private root: EditorWidgetRoot | null = null;
+  private viewport: LazyViewport | null = null;
+  private stopObserving: (() => void) | undefined;
   private readonly stopCaptionResize: () => void;
   private captionWidth = -1;
   private node: ProseMirrorNode;
@@ -173,7 +179,6 @@ class ScientImageNodeView implements NodeView {
     this.dom.append(this.image, this.placeholder, this.caption, this.chrome, this.fileInput);
     this.dom.addEventListener("mousedown", this.handleMouseDown);
     this.dom.addEventListener("scient-edit-image-caption", this.editCaption);
-    this.root = createRoot(this.chrome);
     this.stopCaptionResize = observeResize(this.dom, (entries) => {
       const width = entries[0]?.contentRect.width;
       if (width === undefined || width === this.captionWidth) return;
@@ -194,6 +199,45 @@ class ScientImageNodeView implements NodeView {
       showContextMenu: this.showContextMenu,
     });
     this.render();
+    this.viewport = lazyViewportOf(view);
+    if (this.viewport) {
+      this.stopObserving = this.viewport.observe(
+        this.dom,
+        { materialize: this.buildChrome, release: this.releaseChrome },
+        { eager: true },
+      );
+    } else {
+      this.buildChrome();
+    }
+  }
+
+  private readonly buildChrome = () => {
+    if (this.destroyed || this.root) return;
+    this.root = createEditorWidgetRoot(this.view, this.chrome);
+    this.renderChrome();
+  };
+
+  /** Drops a distant image's controls, unless the writer is working with the image. */
+  private readonly releaseChrome = (): boolean => {
+    if (this.destroyed || !this.root) return true;
+    if (
+      this.selected ||
+      this.details ||
+      this.captionActive ||
+      this.replacing ||
+      this.pendingReplacement ||
+      this.dom.contains(document.activeElement)
+    )
+      return false;
+    this.root.unmount();
+    this.root = null;
+    return true;
+  };
+
+  /** Builds the controls now, for an action that shows them. */
+  private ensureChrome(): void {
+    if (this.viewport) this.viewport.materializeNow(this.dom);
+    else this.buildChrome();
   }
 
   private applyLabels(m: MessageResolver = this.messages()): void {
@@ -224,12 +268,14 @@ class ScientImageNodeView implements NodeView {
   selectNode(): void {
     this.selected = true;
     this.dom.classList.add("is-selected");
+    this.ensureChrome();
     this.renderChrome();
   }
   deselectNode(): void {
     this.selected = false;
     this.dom.classList.remove("is-selected");
     this.renderChrome();
+    this.viewport?.unpinned(this.dom);
   }
   stopEvent(event: Event): boolean {
     if (!(event.target instanceof globalThis.Node)) return false;
@@ -253,7 +299,9 @@ class ScientImageNodeView implements NodeView {
     this.unregisterExternalPresentation?.();
     this.unregisterImage?.();
     this.stopCaptionResize();
-    this.root.unmount();
+    this.stopObserving?.();
+    this.root?.unmount();
+    this.root = null;
     this.dom.removeEventListener("mousedown", this.handleMouseDown);
     this.dom.removeEventListener("scient-edit-image-caption", this.editCaption);
     this.image.removeEventListener("load", this.handleLoad);
@@ -299,6 +347,8 @@ class ScientImageNodeView implements NodeView {
   };
   private readonly showContextMenu = (event: MouseEvent): boolean => {
     if (this.destroyed) return false;
+    // The controls own the image's context menu.
+    this.ensureChrome();
     event.preventDefault();
     event.stopPropagation();
     this.dom.dispatchEvent(
@@ -389,6 +439,7 @@ class ScientImageNodeView implements NodeView {
   private openDetails(intent: ScientImageDetailsSession["intent"]): void {
     const target = this.currentTarget();
     if (this.targetPosition(target) === null) return;
+    this.ensureChrome();
     this.nextDetails += 1;
     this.details = {
       id: this.nextDetails,
@@ -684,7 +735,7 @@ class ScientImageNodeView implements NodeView {
     this.placeholder.title = String(this.node.attrs.src);
   }
   private renderChrome(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || !this.root) return;
     const target = this.currentTarget();
     const source = String(this.node.attrs.src);
     const details = this.details;
@@ -734,7 +785,7 @@ class ScientImageNodeView implements NodeView {
     }
     this.root.render(
       createElement(
-        I18nProvider,
+        Fragment,
         null,
         createElement(ScientImageControls, {
           imageURL: this.resolvedSource,
