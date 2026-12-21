@@ -33,6 +33,14 @@ export function MoreSpeechModels({
   );
 }
 
+export function SpeechModelSummary({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 *:min-h-min *:max-w-full *:whitespace-normal *:data-[slot=badge]:leading-3.5 sm:*:data-[slot=badge]:leading-3">
+      {children}
+    </span>
+  );
+}
+
 export function CompactSpeechModelCard({
   name,
   summary,
@@ -50,7 +58,7 @@ export function CompactSpeechModelCard({
   const infoButton = useRef<HTMLButtonElement>(null);
   return (
     <Popover>
-      <div className="relative rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 transition-colors has-[[data-speech-model-body]:hover]:bg-muted/50 has-[[data-speech-model-body]:focus-visible]:outline has-[[data-speech-model-body]:focus-visible]:outline-ring">
+      <div className="relative min-w-0 rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 transition-colors has-[[data-speech-model-body]:hover]:bg-muted/50 has-[[data-speech-model-body]:focus-visible]:outline has-[[data-speech-model-body]:focus-visible]:outline-ring">
         <div className="flex items-center gap-2">
           <PopoverTrigger
             data-speech-model-body
@@ -58,12 +66,12 @@ export function CompactSpeechModelCard({
             render={
               <button
                 type="button"
-                className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-start outline-none after:absolute after:inset-0 after:rounded-xl"
+                className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-start wrap-anywhere outline-none after:absolute after:inset-0 after:rounded-xl"
               />
             }
           >
             <span className="text-sm font-medium leading-5">{name}</span>
-            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">{summary}</span>
+            <SpeechModelSummary>{summary}</SpeechModelSummary>
           </PopoverTrigger>
           <div className="pointer-events-none relative z-10 flex shrink-0 items-center gap-1.5 [&>button]:pointer-events-auto">
             <PopoverTrigger
