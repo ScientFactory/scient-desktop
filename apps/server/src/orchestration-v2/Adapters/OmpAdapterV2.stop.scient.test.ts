@@ -228,6 +228,23 @@ const harness = Effect.fnUntraced(function* (
 });
 
 it.layer(TestLayer)("OMP graceful Stop", (it) => {
+  it.effect(
+    "stops the owned process if an acknowledged abort leaves a background job running",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* harness({}, scientAgentTarget);
+          h.peer.state.pendingAsyncWork = true;
+          const stopping = yield* h.stop().pipe(Effect.forkChild);
+          yield* Deferred.await(h.abortSent);
+          yield* h.settle();
+          yield* Fiber.join(stopping);
+          assert.equal(h.peer.state.shutdowns, 1);
+          assert.isFalse(yield* h.lockExists());
+        }),
+      ),
+  );
+
   it.effect.each([ompTarget, scientAgentTarget])(
     "keeps $driverKind alive and fences autonomous starts until the next explicit send",
     (target) =>
