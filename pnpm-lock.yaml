@@ -1793,6 +1793,9 @@ importers:
       prosemirror-tables:
         specifier: ^1.8.5
         version: 1.8.5
+      prosemirror-transform:
+        specifier: ^1.12.1
+        version: 1.12.1
       prosemirror-view:
         specifier: 1.42.3
         version: 1.42.3(patch_hash=5572a459925f2f17d5e502575200d79cf603c88db37eeeaf22b702f6aedd13fc)

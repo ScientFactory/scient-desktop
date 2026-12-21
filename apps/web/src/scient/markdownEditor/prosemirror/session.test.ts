@@ -3,6 +3,7 @@ import { splitBlock } from "prosemirror-commands";
 import { TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { scientMarkdownSchema } from "./schema";
 import { ScientProseMirrorSession } from "./session";
 
 describe("ScientProseMirrorSession", () => {
@@ -76,6 +77,12 @@ describe("ScientProseMirrorSession", () => {
         expectedRevision: "sha256:before",
         editVersion: 1,
       }),
+      {
+        basedOnSource: "Paragraph\n",
+        patches: [{ start: 0, end: 0, replacement: "Edited " }],
+        historyIntent: null,
+        addToHistory: true,
+      },
     );
   });
 
@@ -219,6 +226,36 @@ describe("ScientProseMirrorSession", () => {
     expect(session.state.doc.nodeAt(mappedDocumentPosition!)?.textContent).toBe("Second");
   });
 
+  it("maps selections exactly across hidden inline syntax", () => {
+    const source = "Plain **bold** and [link](https://example.com) end\n";
+    const session = new ScientProseMirrorSession({ source, revision: "r0", mode: "write" });
+    const paragraphText = session.state.doc.child(0).textContent;
+    expect(paragraphText).toBe("Plain bold and link end");
+    const textPosition = (text: string) => 1 + paragraphText.indexOf(text);
+    const bold = { anchor: textPosition("bold"), head: textPosition(" and") };
+    const sourceBold = session.sourceSelectionForDocumentSelection(bold.anchor, bold.head);
+    expect(sourceBold).toEqual({ anchor: source.indexOf("bold"), head: source.indexOf("**", 8) });
+    expect(
+      session.documentSelectionForSourceSelection(sourceBold!.anchor, sourceBold!.head),
+    ).toEqual(bold);
+    // Inside text, collapsed.
+    const caret = session.sourceSelectionForDocumentSelection(
+      textPosition("old"),
+      textPosition("old"),
+    );
+    expect(caret).toEqual({ anchor: source.indexOf("old"), head: source.indexOf("old") });
+    // Navigation offsets stay block-granular.
+    expect(session.sourceOffsetForDocumentPosition(textPosition("old"))).toBe(0);
+    // After a rich edit the mapping follows the current draft.
+    session.applyTransaction(session.state.tr.insertText("Very ", 1, 1), "user");
+    const edited = session.session.draftSource;
+    const at = 1 + "Very Plain bold".indexOf("old");
+    expect(session.sourceSelectionForDocumentSelection(at, at)).toEqual({
+      anchor: edited.indexOf("old"),
+      head: edited.indexOf("old"),
+    });
+  });
+
   it.each([false, true])("maps an exact block start to its owner (preceding edit: %s)", (edit) => {
     const session = new ScientProseMirrorSession({
       source: "![Plot][figure]\n\n[figure]: plot.png\n",
@@ -262,5 +299,29 @@ describe("ScientProseMirrorSession", () => {
     expect(session.sourceOffsetForDocumentPosition(secondParagraphPosition + 1)).toBe(
       session.session.draftSource.indexOf("Second"),
     );
+  });
+
+  it("takes back held refused edits and shows the accepted text again", () => {
+    const source = "Result \\(x\n+y\\).\n\nFollowing paragraph.\n";
+    const onWritebackRefusal = vi.fn();
+    const session = new ScientProseMirrorSession({ source, revision: "r0", onWritebackRefusal });
+    const accepted = session.state;
+    expect(session.revertRefusedEdit()).toBe(false);
+    const heading = scientMarkdownSchema.nodes.heading!;
+    session.applyTransaction(
+      session.state.tr.setBlockType(0, session.state.doc.firstChild!.nodeSize, heading, {
+        level: 2,
+      }),
+      "user",
+    );
+    expect(session.pendingWriteback).not.toBeNull();
+    // A second edit while held still returns to the state before the first.
+    session.applyTransaction(session.state.tr.insertText("!", 1), "user");
+    expect(session.revertRefusedEdit()).toBe(true);
+    expect(session.pendingWriteback).toBeNull();
+    expect(onWritebackRefusal).toHaveBeenLastCalledWith(null);
+    expect(session.state).toBe(accepted);
+    expect(session.session.draftSource).toBe(source);
+    expect(session.sourceOffsetForDocumentPosition(1)).toBe(0);
   });
 });

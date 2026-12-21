@@ -74,15 +74,20 @@ export interface ScientMarkdownExternalHistory {
 
 export { scientMarkdownHistoryIntentKey, type ScientMarkdownHistoryIntent } from "./historyIntent";
 
-const externalHistoryKey = new PluginKey<ScientMarkdownExternalHistory | null>(
-  "scientMarkdownExternalHistory",
-);
+const externalHistoryKey = new PluginKey("scientMarkdownExternalHistory");
 
-/** The external history this editor state routes undo to, or null for ProseMirror's own. */
+/**
+ * The external history this editor state routes undo to, or null for ProseMirror's own. It lives
+ * on the plugin, not in plugin state: `state.reconfigure` with a new editor's plugins (a held
+ * edit moved to a remounted view) then routes to the new editor's history while ProseMirror's own
+ * plugin states carry over.
+ */
 export function scientMarkdownExternalHistory(
   state: EditorState,
 ): ScientMarkdownExternalHistory | null {
-  return externalHistoryKey.getState(state) ?? null;
+  const external: ScientMarkdownExternalHistory | undefined =
+    externalHistoryKey.get(state)?.spec.external;
+  return external ?? null;
 }
 
 /** Undo or redo through whichever history owns this editor state. */
@@ -102,7 +107,7 @@ export function runScientMarkdownHistory(
 function externalHistoryPlugin(external: ScientMarkdownExternalHistory): Plugin {
   return new Plugin({
     key: externalHistoryKey,
-    state: { init: () => external, apply: (_transaction, value) => value },
+    external,
     props: {
       handleDOMEvents: {
         // The browser's own Edit menu and touch-bar undo arrive as input events.
