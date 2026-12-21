@@ -1,6 +1,6 @@
 import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
+import { reconcileMarkdown, type MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import {
   applyExactSourcePatches,
   DocumentPersistenceCoordinator,
@@ -16,8 +16,10 @@ import {
   coordinatorHistoryLeaseMembers,
   documentReconcileStrategy,
   documentTracksSourceChanges,
+  keepBothVersions,
   MarkdownPersistenceRegistry,
   type MarkdownPersistenceTarget,
+  reconcileMarkdownDocument,
 } from "./markdownPersistenceRegistry";
 
 const target: MarkdownPersistenceTarget = {
@@ -68,7 +70,17 @@ function setup(
     byteLength: contents.length,
     truncated: false,
   };
-  return { registry, transport, initial, disk: () => source };
+  return {
+    registry,
+    transport,
+    initial,
+    disk: () => source,
+    /** Someone else writes the file. */
+    setDisk: (next: string) => {
+      source = next;
+      revision = `outside-${next.length}`;
+    },
+  };
 }
 
 describe("Markdown document history through leases", () => {
@@ -193,6 +205,61 @@ describe("Markdown document history through leases", () => {
     expect(members.planRedo()).toMatchObject({ basedOnVersion: 2 });
     expect(coordinator.getSnapshot().draftSource).toBe("a");
     coordinator.dispose();
+  });
+
+  it("takes a clean outside change as exact separate patches, without a merge", () => {
+    const lines = Array.from({ length: 2_000 }, (_, index) => `Line ${index}.\n`).join("");
+    const disk = `Top.\n${lines.replace("Line 1999.", "Last line.")}`;
+    const context = { localPatches: [] };
+    expect(reconcileMarkdownDocument(lines, lines, disk, context)).toEqual({
+      source: disk,
+      patches: [
+        { start: 0, end: 0, replacement: "Top.\n" },
+        // "Line 1999." to "Last line.": the shared "L" and "." stay.
+        { start: lines.indexOf("Line 1999.") + 1, end: lines.length - 2, replacement: "ast line" },
+      ],
+    });
+    // A draft with its own edits keeps Markdown's three-way merge.
+    const local = lines.replace("Line 7.", "Line seven.");
+    expect(reconcileMarkdownDocument(lines, local, disk, context)).toEqual(
+      reconcileMarkdown(lines, local, disk, context),
+    );
+  });
+
+  it("keeps undo of an earlier edit through a clean outside change at both ends", async () => {
+    const lines = Array.from({ length: 400 }, (_, index) => `Line ${index}.\n`).join("");
+    const { registry, initial, setDisk } = setup(lines);
+    const lease = registry.acquire(target, initial)!;
+    const at = lines.indexOf("Line 200.");
+    lease.applyEdit({
+      basedOnVersion: 0,
+      patches: [{ start: at, end: at + 4, replacement: "Row" }],
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(lease.getSnapshot().pending).toBe(false);
+    const saved = lease.getSnapshot().draftSource;
+    setDisk(`Top.\n${saved}Bottom.\n`);
+    await lease.refresh();
+    expect(lease.getSnapshot().draftSource).toBe(`Top.\n${saved}Bottom.\n`);
+    // The outside change came as two patches around the edit, so undo still finds it.
+    expect(lease.undo()).toMatchObject({ applied: true });
+    expect(lease.getSnapshot().draftSource).toBe(`Top.\n${lines}Bottom.\n`);
+    lease.release();
+  });
+
+  it("uses one Markdown merge for every Markdown path, and leaves other formats theirs", () => {
+    const { registry, initial } = setup("A\n", { reconcile: documentReconcileStrategy });
+    const owner = {};
+    const notes = registry.acquire(target, initial, undefined, owner)!;
+    // Same strategy at both paths: an in-place rename is allowed.
+    const move = notes.beginMove({ ...target, relativePath: "renamed.md" });
+    expect(move).not.toBeNull();
+    move?.finish();
+    expect(documentReconcileStrategy({ ...target, relativePath: "paper.tex" })).toBe(
+      keepBothVersions,
+    );
+    expect(documentReconcileStrategy(target)).toBeUndefined();
+    notes.release();
   });
 
   it("keeps no shared history for formats whose editors keep their own", () => {

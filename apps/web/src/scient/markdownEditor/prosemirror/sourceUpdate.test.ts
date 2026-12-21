@@ -296,6 +296,71 @@ describe("rich source updates", () => {
     expect(session.session.draftSource.startsWith("xParagraph 0")).toBe(true);
   });
 
+  it("keeps a pending update through a selection change, and keeps the selection", async () => {
+    const { parser, release } = heldParser();
+    const session = new ScientProseMirrorSession({
+      source: longSource,
+      revision: "r0",
+      ledgerParser: parser,
+    });
+    const update = updateOf(session, [{ start: 0, end: 0, replacement: "```\n" }]);
+    const prepared = session.prepareSourceUpdate(update);
+    if (prepared.kind !== "pending") throw new Error("expected pending");
+    const doc = session.state.doc;
+    const at = doc.child(0).nodeSize + 3;
+    session.applyTransaction(session.state.tr.setSelection(TextSelection.create(doc, at)), "user");
+    release();
+    const outcome = await prepared.ready;
+    expect(outcome.kind).toBe("ready");
+    if (outcome.kind !== "ready") return;
+    expect(outcome.apply()).toBe(true);
+    expect(session.session.draftSource).toBe(update.source);
+    expect(session.state.selection.head).not.toBe(1);
+  });
+
+  it("keeps a whole parse the editor outdated, so the next prepare needs none", async () => {
+    let parses = 0;
+    const held = heldParser();
+    const parser: MarkdownLedgerParser = {
+      ...held.parser,
+      parse: (source, signal) => {
+        parses += 1;
+        return held.parser.parse(source, signal);
+      },
+    };
+    const session = new ScientProseMirrorSession({
+      source: longSource,
+      revision: "r0",
+      ledgerParser: parser,
+    });
+    /** Text at both ends of the document: a whole parse. */
+    const bothEnds = () => {
+      const end = session.session.draftSource.length;
+      return updateOf(session, [
+        { start: 0, end: 0, replacement: "Intro.\n\n" },
+        { start: end, end, replacement: "\nOutro.\n" },
+      ]);
+    };
+    const first = session.prepareSourceUpdate(bothEnds());
+    if (first.kind !== "pending") throw new Error("expected pending");
+    // A replaced document (as the Source view of the pair sends it) does not stop the parse,
+    // nor does an update shown at once (as Rendered's undo prepares one).
+    session.replaceUserSource(longSource.replace("Paragraph 9 ", "Paragraph nine "));
+    const at = session.session.draftSource.indexOf("Paragraph 20 ");
+    applyReady(
+      session.prepareSourceUpdate(updateOf(session, [{ start: at, end: at, replacement: "A" }])),
+    );
+    held.release();
+    expect((await first.ready).kind).toBe("stale");
+    const parsed = parses;
+    const next = bothEnds();
+    applyReady(session.prepareSourceUpdate(next));
+    expect(parses).toBe(parsed);
+    expect(meaning(session.state.doc)).toEqual(
+      meaning(createScientMarkdownProjection(next.source).document),
+    );
+  });
+
   it("cancels on request and reports a refused whole parse as failed", async () => {
     const cancelled = heldParser();
     const session = new ScientProseMirrorSession({

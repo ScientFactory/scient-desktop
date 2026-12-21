@@ -407,6 +407,8 @@ export class ScientProseMirrorSession {
 
   private sourceState: ScientMarkdownSourceState;
   private pendingUpdate: { readonly cancel: () => void } | null = null;
+  /** The last whole parse in the worker. Still that text's ledger after the editor moves on. */
+  private parsedTarget: ScientMarkdownSourceState["ledger"] | null = null;
 
   constructor(private readonly options: ScientProseMirrorSessionOptions) {
     this.projection =
@@ -664,7 +666,7 @@ export class ScientProseMirrorSession {
   }
 
   private adopt(result: ScientSourceUpdateResult, resetHistory = false): EditorState {
-    this.cancelPendingUpdate();
+    // A pending update is not cancelled: it comes back stale, and its whole parse is kept.
     this.projection = result.projection;
     this.projectedBlockRanges = result.blockRanges;
     this.sourceState = result.sourceState;
@@ -681,6 +683,23 @@ export class ScientProseMirrorSession {
     return this.adopt(this.updateNow(previousSource, source), resetHistory);
   }
 
+  /** `source`'s ledger from the last whole parse, caught up by a window parse if it is behind. */
+  private parsedLedgerFor(source: string): ScientMarkdownSourceState["ledger"] | null {
+    const parsed = this.parsedTarget;
+    if (parsed === null) return null;
+    if (parsed.source === source) return parsed;
+    try {
+      const update = updateMarkdownSourceLedger(
+        parsed,
+        [minimalSourcePatch(parsed.source, source)],
+        source,
+      );
+      return update.status === "incremental" ? update.ledger : null;
+    } catch {
+      return null;
+    }
+  }
+
   private cancelPendingUpdate(): void {
     const pending = this.pendingUpdate;
     this.pendingUpdate = null;
@@ -689,30 +708,38 @@ export class ScientProseMirrorSession {
 
   /**
    * Prepare without changing the editor. Small edits resolve now, large parses in the worker.
-   * Newer edits supersede the result. Check `apply()` before handing input to Rendered,
+   * A newer prepare cancels it; a document edit (not a selection change) makes it stale, but the
+   * whole parse is kept for the next prepare. Check `apply()` before handing input to Rendered,
    * and keep Source editable when the parser refuses the text.
    */
   prepareSourceUpdate(
     update: MarkdownExternalUpdate,
     options: { readonly sync?: boolean } = {},
   ): ScientSourceUpdate {
-    this.cancelPendingUpdate();
     if (this.pending || this.documentSession.draftSource !== update.previousSource) {
       return { kind: "stale" };
     }
     const before = this.editorState;
     const targetVersion = update.editVersion;
-    const ready = (result: ScientSourceUpdateResult): ScientReadySourceUpdate => ({
+    /** `rebuild`: the same change on a state whose selection, not document, moved since. */
+    const ready = (
+      result: ScientSourceUpdateResult,
+      rebuild?: (state: EditorState) => ScientSourceUpdateResult | null,
+    ): ScientReadySourceUpdate => ({
       kind: "ready",
       targetVersion,
       apply: () => {
+        const current = this.editorState;
         if (
-          this.editorState !== before ||
+          current.doc !== before.doc ||
           this.pending ||
           this.documentSession.draftSource !== update.previousSource
         )
           return false;
-        this.adopt(result);
+        const applied = current === before ? result : rebuild?.(current);
+        if (!applied) return false;
+        this.adopt(applied);
+        this.parsedTarget = null;
         this.documentSession = {
           ...this.documentSession,
           draftSource: update.source,
@@ -756,6 +783,29 @@ export class ScientProseMirrorSession {
         }
       }
     }
+    // Whole-parsed already (a parse the editor outdated): only the blocks are built, now.
+    const parsed = this.parsedLedgerFor(update.source);
+    const shown =
+      caught?.state ??
+      (this.projection.ledger.source === update.previousSource
+        ? { ledger: this.projection.ledger, environment: this.projection.parseEnvironment }
+        : null);
+    if (parsed && shown) {
+      try {
+        const plan = planScientSourceUpdate({
+          document: before.doc,
+          ranges: this.projectedBlockRanges,
+          previous: shown,
+          nextLedger: parsed,
+          patches: update.patches,
+          definitionsTouched: true,
+        });
+        const result = applyScientSourceUpdate(before, plan, buildScientSourceUpdateNodesNow(plan));
+        return ready(result ?? this.freshResultFromLedger(parsed));
+      } catch (error) {
+        return failed(error);
+      }
+    }
     if (
       options.sync ||
       (update.source.length <= SYNC_FULL_PARSE_LENGTH &&
@@ -769,19 +819,20 @@ export class ScientProseMirrorSession {
     }
 
     // A whole parse of a long text: off the main thread, then build the new blocks in slices.
+    // It replaces an earlier one; a prepare ready now leaves that alone (its apply outdates it).
+    this.cancelPendingUpdate();
     const controller = new AbortController();
     const cancel = () => controller.abort();
     const parser = this.options.ledgerParser ?? sharedMarkdownLedgerParser();
     const outcome = (async (): Promise<ScientSourceUpdateOutcome> => {
       try {
         const previousLedger =
-          caught?.state.ledger ??
-          (this.projection.ledger.source === update.previousSource
-            ? this.projection.ledger
-            : await parser.parse(update.previousSource, controller.signal).catch(() => null));
-        const nextLedger = await parser.parse(update.source, controller.signal);
+          shown?.ledger ??
+          (await parser.parse(update.previousSource, controller.signal).catch(() => null));
+        const nextLedger = parsed ?? (await parser.parse(update.source, controller.signal));
         if (controller.signal.aborted) return { kind: "cancelled" };
-        if (this.editorState !== before) return { kind: "stale" };
+        this.parsedTarget = nextLedger;
+        if (this.editorState.doc !== before.doc) return { kind: "stale" };
         if (!previousLedger) {
           return ready(this.freshResultFromLedger(nextLedger));
         }
@@ -798,10 +849,10 @@ export class ScientProseMirrorSession {
         });
         const nodes = await buildScientSourceUpdateNodes(plan, sliceYielder());
         if (controller.signal.aborted) return { kind: "cancelled" };
-        if (this.editorState !== before) return { kind: "stale" };
-        return ready(
-          applyScientSourceUpdate(before, plan, nodes) ?? this.freshResultFromLedger(nextLedger),
-        );
+        if (this.editorState.doc !== before.doc) return { kind: "stale" };
+        const result = applyScientSourceUpdate(before, plan, nodes);
+        if (result === null) return ready(this.freshResultFromLedger(nextLedger));
+        return ready(result, (state) => applyScientSourceUpdate(state, plan, nodes));
       } catch (error) {
         if (error instanceof MarkdownLedgerCancelledError || controller.signal.aborted) {
           return { kind: "cancelled" };

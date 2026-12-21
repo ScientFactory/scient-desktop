@@ -46,6 +46,7 @@ export {
 export {
   applyExactSourcePatches,
   composeSourcePatches,
+  diffSourceLines,
   diffSourceStrings,
   exactSourcePatches,
   invertSourcePatches,

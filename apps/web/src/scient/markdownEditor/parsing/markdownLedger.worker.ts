@@ -10,9 +10,9 @@ import type {
 } from "./markdownLedgerProtocol";
 
 /**
- * Parses whole Markdown documents off the main thread. The reply carries the blocks without the
- * source, which the page already holds. A text the parser refuses is a normal reply, never a
- * worker error.
+ * Parses whole Markdown documents off the main thread. The reply carries each block’s text and
+ * parse information. The caller already has the full document, so we omit that copy.
+ * Text the parser refuses gets a normal reply.
  */
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 

@@ -1,4 +1,5 @@
 import {
+  diffSourceLines,
   DocumentPersistenceCoordinator,
   type DocumentChangeOptions,
   type DocumentHistoryOutcome,
@@ -60,6 +61,22 @@ export type DocumentReconcileStrategy = ReconcileDocument<DocumentPatchReconcili
  * asks. For formats that have no safe merge yet.
  */
 export const keepBothVersions: DocumentReconcileStrategy = () => null;
+
+/**
+ * Markdown's merge. A clean draft has nothing to merge: it takes the file, reached by exact line
+ * patches so separated changes stay separate (and undo steps on unchanged text survive).
+ */
+export const reconcileMarkdownDocument: DocumentReconcileStrategy = (base, local, disk, context) =>
+  base === local
+    ? {
+        source: disk,
+        patches: diffSourceLines(local, disk).map(({ start, end, replacement }) => ({
+          start,
+          end,
+          replacement,
+        })),
+      }
+    : reconcileMarkdown(base, local, disk, context);
 
 /** Markdown retains its existing reconciliation; native documents keep both versions. */
 export function documentReconcileStrategy(
@@ -522,7 +539,7 @@ export class MarkdownPersistenceRegistry {
   }
 
   private strategyFor(target: MarkdownPersistenceTarget): DocumentReconcileStrategy {
-    return this.options.reconcile?.(target) ?? reconcileMarkdown;
+    return this.options.reconcile?.(target) ?? reconcileMarkdownDocument;
   }
 
   has(target: MarkdownPersistenceTarget): boolean {
