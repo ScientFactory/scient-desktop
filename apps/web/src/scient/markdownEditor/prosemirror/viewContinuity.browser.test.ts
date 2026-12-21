@@ -407,7 +407,7 @@ describe("rich view continuity", () => {
     await vi.waitFor(() => expect(viewport.isMaterialized(last)).toBe(false));
   });
 
-  it("skips rendering only paragraphs and headings of long documents", async () => {
+  it("skips rendering only paragraphs, headings and lists of long documents", async () => {
     await using fixture = createFixture();
     const shortSource = "# Title\n\n> Quoted paragraph.\n\nPlain paragraph.\n";
     const short = mountInScroller(fixture, createController(fixture, shortSource)).view;
@@ -417,7 +417,11 @@ describe("rich view continuity", () => {
     expect(visibility(short.dom.querySelector("p")!)).toBe("visible");
 
     const longSource = Array.from({ length: 210 }, (_, index) =>
-      index % 3 === 0 ? `> Quote ${index}.` : `Paragraph ${index}.`,
+      index % 3 === 0
+        ? `> Quote ${index}.`
+        : index % 3 === 1
+          ? `- Item ${index}.`
+          : `Paragraph ${index}.`,
     ).join("\n\n");
     const controller = createController(fixture, longSource);
     const { view } = mountInScroller(fixture, controller);
@@ -425,8 +429,11 @@ describe("rich view continuity", () => {
     const last = view.dom.lastElementChild!;
     expect(last.tagName).toBe("P");
     expect(visibility(last)).toBe("auto");
-    // Blocks with block children keep normal layout, so their margins collapse as before.
+    // Quotes keep normal layout, so their margins collapse as before; lists are their own
+    // formatting context, so skipping or showing one changes nothing around it.
     expect(visibility(view.dom.querySelector(":scope > blockquote")!)).toBe("visible");
+    const list = view.dom.querySelector(":scope > ul:last-of-type")!;
+    expect([visibility(list), getComputedStyle(list).display]).toEqual(["auto", "flow-root"]);
 
     // Shrinking a little below the threshold keeps the class; well below drops it.
     const cut = (blocks: number) =>

@@ -1500,15 +1500,21 @@ textarea.scient-markdown-math-source {
 
 /*
  * Long documents (the editor's long-document class): the browser skips style, layout and paint
- * for offscreen paragraphs and headings. They stay in the DOM and the accessibility tree, so
- * selection, copy, find in page, screen readers and IME behave as before; `auto` sizes remember
- * each block's last rendered height, so the scrollbar and scroll anchoring stay put. Only blocks
- * with inline content take part: containing them changes no margin collapsing (their children
- * are lines), while lists, quotes, tables and code keep their normal layout everywhere.
+ * for offscreen paragraphs, headings and lists. They stay in the DOM and the accessibility tree,
+ * so selection, copy, find in page, screen readers and IME behave as before; `auto` sizes
+ * remember each block's last rendered height, so the scrollbar and scroll anchoring stay put.
+ * Containing a paragraph or heading changes no margin collapsing (its children are lines).
+ * A top-level list is its own formatting context here whether skipped or not, so a margin
+ * inside its first or last item stays in the list: rendering it, or the pointer or caret
+ * reaching it, moves nothing. Quotes, tables and code keep their normal layout everywhere.
  */
-.scient-markdown-document.is-scient-long-document > :is(p, h1, h2, h3, h4, h5, h6) {
+.scient-markdown-document.is-scient-long-document > :is(p, h1, h2, h3, h4, h5, h6, ul, ol) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 3lh;
+}
+
+.scient-markdown-document.is-scient-long-document > :is(ul, ol) {
+  display: flow-root;
 }
 
 .scient-markdown-document.is-scient-long-document > :is(h1, h2, h3, h4, h5, h6) {
@@ -1517,6 +1523,6 @@ textarea.scient-markdown-math-source {
 
 /* Where the writer works (the selection's blocks, the pointer, focus), nothing is clipped. */
 .scient-markdown-document.is-scient-long-document
-  > :is(p, h1, h2, h3, h4, h5, h6):is(.is-scient-pinned, :hover, :focus-within) {
+  > :is(p, h1, h2, h3, h4, h5, h6, ul, ol):is(.is-scient-pinned, :hover, :focus-within) {
   content-visibility: visible;
 }
