@@ -77,10 +77,40 @@ export interface DollarLookahead {
   readonly reach: ReadonlyArray<number>;
 }
 
+/**
+ * `$` runs of one text. Scient's patched GFM table extension checks each `$` run of a
+ * candidate table row with the math text tokenizer, which looks past the line for the next
+ * run of the same length (or the end of the file); later lines are read differently while
+ * that check is pending. Runs are maximal, so a run's lookahead ends at `next` or the end.
+ */
+export interface DollarRuns {
+  readonly starts: readonly number[];
+  /** Index of the next run of the same length, or -1. */
+  readonly next: readonly number[];
+}
+
+export function dollarRuns(text: string): DollarRuns {
+  const starts: number[] = [];
+  const lengths: number[] = [];
+  for (let index = text.indexOf("$"); index >= 0; index = text.indexOf("$", index)) {
+    let end = index + 1;
+    while (text.charCodeAt(end) === 0x24) end++;
+    starts.push(index);
+    lengths.push(end - index);
+    index = end;
+  }
+  const next = new Array<number>(starts.length);
+  const latest = new Map<number, number>();
+  for (let index = starts.length - 1; index >= 0; index--) {
+    next[index] = latest.get(lengths[index]!) ?? -1;
+    latest.set(lengths[index]!, index);
+  }
+  return { starts, next };
+}
+
 /** One forward pass: line starts and ends of the `$` runs advance monotonically. */
 export function dollarLookaheadOf(source: string): DollarLookahead {
-  const runStart: number[] = [];
-  const runLength: number[] = [];
+  const { starts: runStart, next: nextSameLength } = dollarRuns(source);
   const runLineStart: number[] = [];
   const runLineEnd: number[] = [];
   let nextFeed = source.indexOf("\n");
@@ -95,24 +125,13 @@ export function dollarLookaheadOf(source: string): DollarLookahead {
   };
   let lineStart = 0;
   let lineEnd = breakAtOrAfter(0);
-  for (let index = source.indexOf("$"); index >= 0; index = source.indexOf("$", index)) {
+  for (const index of runStart) {
     while (lineEnd < index) {
       lineStart = lineEnd + 1;
       lineEnd = breakAtOrAfter(lineStart);
     }
-    let end = index + 1;
-    while (source.charCodeAt(end) === 36) end += 1;
-    runStart.push(index);
-    runLength.push(end - index);
     runLineStart.push(lineStart);
     runLineEnd.push(lineEnd);
-    index = end;
-  }
-  const nextSameLength = new Array<number>(runStart.length).fill(-1);
-  const latest = new Map<number, number>();
-  for (let index = runStart.length - 1; index >= 0; index -= 1) {
-    nextSameLength[index] = latest.get(runLength[index]!) ?? -1;
-    latest.set(runLength[index]!, index);
   }
   const from: number[] = [];
   const reach: number[] = [];

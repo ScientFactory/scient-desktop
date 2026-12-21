@@ -3032,9 +3032,6 @@ importers:
       '@scientfactory/scient-document':
         specifier: workspace:*
         version: link:../scient-document
-      diff:
-        specifier: 9.0.0
-        version: 9.0.0
       mdast-util-from-markdown:
         specifier: 2.0.3
         version: 2.0.3(supports-color@8.1.1)
