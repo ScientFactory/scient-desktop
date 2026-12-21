@@ -43,6 +43,7 @@ import {
   parseWebhookFilterDrafts,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
+  webhookFilterDraftsChanged,
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
@@ -870,12 +871,16 @@ function TaskForm({
       return;
     }
     // SCIENT-FORK:END
+    const sendWebhookSettings = cannotInheritWebhookSettings(
+      draft.task?.schedule.type,
+      liveTask?.schedule.type,
+    );
     // Preserve signatures edited on other clients by sending the task's current value.
     const schedule = scheduleFromDraft(
       draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
         : draft.schedule,
-      cannotInheritWebhookSettings(draft.task?.schedule.type, liveTask?.schedule.type),
+      sendWebhookSettings,
     );
     if (
       draft.schedule.mode === "webhook" &&
@@ -894,10 +899,16 @@ function TaskForm({
       );
       return;
     }
-    const parsedFilters = parseWebhookFilterDrafts(draft.schedule.filters, m);
-    if (draft.schedule.mode === "webhook" && "error" in parsedFilters) {
-      Dialog.alert(gt`Invalid filter`, parsedFilters.error);
-      return;
+    if (
+      draft.schedule.mode === "webhook" &&
+      (sendWebhookSettings ||
+        webhookFilterDraftsChanged(draft.schedule.savedFilters, draft.schedule.filters))
+    ) {
+      const parsedFilters = parseWebhookFilterDrafts(draft.schedule.filters, m);
+      if ("error" in parsedFilters) {
+        Dialog.alert(gt`Invalid filter`, parsedFilters.error);
+        return;
+      }
     }
     if (draft.schedule.mode === "webhook" && schedule === null) {
       Dialog.alert(

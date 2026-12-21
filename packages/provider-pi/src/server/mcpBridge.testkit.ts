@@ -12,6 +12,12 @@ import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 import { PI_T3_MCP_EXTENSION_SOURCE } from "./mcpExtensionSource.ts";
 
+// Only stub modules supplied by Pi and Node. A leftover T3 import must fail here.
+const source = NodeModule.stripTypeScriptTypes(PI_T3_MCP_EXTENSION_SOURCE)
+  .replace(/^import [^;]+ from "(?:node:[^"]+|@earendil-works\/pi-coding-agent|typebox)";/gm, "")
+  .replace("export default async function", "async function");
+export const mcpExtensionScript = new NodeVM.Script(`${source}\nt3McpExtension(pi)`);
+
 // SCIENT-FORK:START — Scient Extensions connectors: tests type connector tool registrations.
 export interface RegisteredTool {
   // SCIENT-FORK:END
@@ -157,13 +163,7 @@ export async function loadMcpBridge(
       mode: 0o600,
     });
   // SCIENT-FORK:END
-  const source = NodeModule.stripTypeScriptTypes(
-    PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
-      "export default async function",
-      "async function",
-    ),
-  );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await mcpExtensionScript.runInNewContext({
     process: {
       // SCIENT-FORK:START — the project trust notice reads Pi's arguments.
       argv: options.argv ?? [],

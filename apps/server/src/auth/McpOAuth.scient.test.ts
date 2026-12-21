@@ -6,6 +6,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 
@@ -35,6 +36,7 @@ const capabilitiesOf = (access: AuthMcpClientAccess, peerLink: boolean) =>
             getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-here")),
           }),
         ),
+        Layer.provide(ManagedPolicy.layerTest()),
       ),
     ),
   );

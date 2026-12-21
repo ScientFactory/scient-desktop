@@ -1390,6 +1390,8 @@ export interface DesktopBridge extends ScientDesktopBridge {
     threadPopoutName?: string,
   ) => () => void;
   getWindowZoomFactor: () => number;
+  /** Whether the main window is minimized or hidden, which its page cannot see while a pop-out is open. */
+  onWindowHiddenStateChange: (listener: (hidden: boolean) => void) => () => void;
   getUpdateState: () => Promise<DesktopUpdateState>;
   /** `minimumVersion` is a track switch's checked release; nothing older is offered after. */
   setUpdateChannel: (

@@ -339,9 +339,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           { setModelsHidden: switches },
         );
         const settings = yield* service.getSettings;
+        // Removing the earlier instance cleared the order it saved; the new switches stay.
         const expected = {
           hiddenModels: ["openai-codex/gpt-6.1-terra"],
-          modelOrder: ["gpt-6.1-sol"],
+          modelOrder: [],
           shownModels: ["openai-codex/gpt-6.2-astra"],
         };
         assert.deepEqual(settings.providerModelPreferences?.[instanceId], expected);

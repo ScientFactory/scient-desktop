@@ -52,27 +52,27 @@ describe("chunked upload capability", () => {
     );
   });
 
-  it("takes files up to the direct limit through the relay and on a LAN", () => {
+  it("takes files up to the direct limit through the relay", () => {
     expect(scientChunkedUploadCapability(chunkingServer, relay)).toEqual(
       SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY,
     );
     expect(environmentFileAttachmentBytes(chunkingServer, relay)).toBe(
       PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
     );
-    expect(environmentFileAttachmentBytes(chunkingServer, lan)).toBe(
-      PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-    );
   });
 
-  it("leaves a direct route to its single request", () => {
+  it("leaves a direct route, on this machine or a LAN, to its single request", () => {
+    // The server offers the direct limit to a socket from this machine, the LAN or Tailscale.
     const direct = config({
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES },
       scientChunkedFileUploads: SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY,
     });
-    expect(scientChunkedUploadCapability(direct, loopback)).toBeNull();
-    expect(environmentFileAttachmentBytes(direct, loopback)).toBe(
-      PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-    );
+    for (const connection of [loopback, lan]) {
+      expect(scientChunkedUploadCapability(direct, connection)).toBeNull();
+      expect(environmentFileAttachmentBytes(direct, connection)).toBe(
+        PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+      );
+    }
   });
 
   it("takes nothing from a server without file attachments", () => {

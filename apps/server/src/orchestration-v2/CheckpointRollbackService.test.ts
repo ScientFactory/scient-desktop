@@ -112,13 +112,7 @@ it.effect.each(["waiting"])(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread,
             getCheckpointRollbackContext,
-            getShellSnapshot: () =>
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: [],
-                archivedThreads: [],
-              }),
+            getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
             getCheckpointScopeCwds: () => Effect.succeed(new Map()),
             getLiveSessionCwds: () => Effect.succeed(new Map()),
           }),
@@ -322,22 +316,19 @@ it.effect.each([
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread: () => Effect.succeed(projection.thread),
             getCheckpointRollbackContext: () => Effect.succeed(projection),
-            getShellSnapshot: () =>
+            getRestoreIsolationThreads: () =>
               Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
                 threads: shared
                   ? [
                       {
                         id: ThreadId.make("rollback-worktree-sharer"),
                         projectId,
                         worktreePath,
-                        deletedAt: null,
-                        lineage: {},
+                        lineage: { parentThreadId: null, relationshipToParent: null },
                       },
                     ]
                   : [],
-                archivedThreads: [],
+                peers: [],
               } as never),
             getCheckpointScopeCwds: () => Effect.succeed(new Map()),
             getLiveSessionCwds: () => Effect.succeed(new Map()),
@@ -575,13 +566,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThread: () => Effect.succeed(projection.thread),
               getCheckpointRollbackContext: () => Effect.succeed(projection),
-              getShellSnapshot: () =>
-                Effect.succeed({
-                  schemaVersion: 1,
-                  snapshotSequence: 0,
-                  threads: [],
-                  archivedThreads: [],
-                }),
+              getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
               getCheckpointScopeCwds: () => Effect.succeed(new Map()),
               getLiveSessionCwds: () => Effect.succeed(new Map()),
             }),

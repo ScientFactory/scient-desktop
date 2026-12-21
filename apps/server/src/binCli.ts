@@ -51,7 +51,7 @@ import type { workflowCommand } from "./cli/workflow.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 // SCIENT-FORK:START — Scient's Connect gate; the analytics worker shares this outbound setup.
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
-import { prepareOutboundNetworking } from "./outboundHttp.ts";
+import { prepareOutboundNetworking, trustSystemCertificates } from "./outboundHttp.ts";
 // SCIENT-FORK:END
 
 const layerCliRuntime = Layer.mergeAll(
@@ -424,6 +424,7 @@ export function runCli() {
   // SCIENT-FORK:START — the analytics worker shares this outbound setup.
   prepareOutboundNetworking();
   // SCIENT-FORK:END
+  trustSystemCertificates();
   const args = process.argv.slice(2);
   // A child started over IPC (a service launcher) has no one to answer.
   const interactive =

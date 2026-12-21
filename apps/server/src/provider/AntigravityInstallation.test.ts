@@ -26,7 +26,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { AntigravityInstallationError } from "./AntigravityInstallation.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
@@ -135,6 +135,9 @@ interface HarnessOptions {
   readonly body?: Stream.Stream<Uint8Array> | undefined;
   readonly contentLength?: number;
   readonly contentEncoding?: string;
+  readonly download?: (
+    request: HttpClientRequest.HttpClientRequest,
+  ) => HttpClientResponse.HttpClientResponse;
   readonly platform?: NodeJS.Platform;
   readonly arch?: NodeJS.Architecture;
   readonly path?: string;
@@ -275,6 +278,7 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
               }),
             );
           }
+          if (options.download) return Effect.succeed(options.download(request));
           const response = HttpClientResponse.fromWeb(
             request,
             new Response(null, {
@@ -1300,6 +1304,63 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
   // SCIENT-FORK:END
+
+  it.effect("resumes a download after the connection drops mid-stream", () =>
+    Effect.gen(function* () {
+      const archive = completeArchive;
+      const asset = yield* releaseAsset(archive);
+      const dropAfter = 10;
+      let attempts = 0;
+      const { installation } = yield* makeHarness({
+        archive,
+        asset,
+        previous: true,
+        download: (request) => {
+          attempts += 1;
+          const range = /^bytes=(\d+)-$/u.exec(request.headers["range"] ?? "");
+          const start = range ? Number(range[1]) : 0;
+          const body = archive.subarray(start);
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response(null, {
+              status: range ? 206 : 200,
+              headers: {
+                "accept-ranges": "bytes",
+                etag: '"antigravity-test"',
+                "content-length": String(body.byteLength),
+                ...(range
+                  ? {
+                      "content-range": `bytes ${start}-${archive.byteLength - 1}/${archive.byteLength}`,
+                    }
+                  : {}),
+              },
+            }),
+          );
+          const stream =
+            attempts === 1
+              ? Stream.make(body.subarray(0, dropAfter)).pipe(
+                  Stream.concat(
+                    Stream.fail(
+                      new HttpClientError.HttpClientError({
+                        reason: new HttpClientError.DecodeError({
+                          request,
+                          response,
+                          cause: new TypeError("terminated"),
+                        }),
+                      }),
+                    ),
+                  ),
+                )
+              : Stream.make(body);
+          return Object.defineProperty(response, "stream", { value: stream });
+        },
+      });
+      yield* installation.start;
+      expect(yield* terminalState(installation)).toMatchObject({ phase: "succeeded" });
+      // SCIENT-FORK: Scient's pinned release fixture carries its own version.
+      expect((yield* installation.resolve()).version).toBe(asset.version);
+    }),
+  );
 
   it.effect.each([
     { name: "checksum mismatch", completeAsset: { sha256: "2".repeat(64) } },

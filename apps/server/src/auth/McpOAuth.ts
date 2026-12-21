@@ -37,6 +37,8 @@ import { HttpServerRequest } from "effect/http";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ManagedLimits from "../policy/managedLimits.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
@@ -637,6 +639,12 @@ export const layerMcpClientAuthenticator = Layer.effect(
     // SCIENT-FORK:START — with no Scient origin yet, the web app the client reached.
     const hostedAppUrl = scientHostedThreadOrigin();
     // SCIENT-FORK:END
+    const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
+    // Without T3 Connect the hosted app cannot reach this server; link to the origin the client used.
+    const threadLinkOrigin = (request: HttpServerRequest.HttpServerRequest) =>
+      // SCIENT-FORK:START — no Scient hosted origin also links to the origin the client used.
+      connectAllowed && hostedAppUrl ? hostedAppUrl : requestUrls(request).issuer;
+    // SCIENT-FORK:END
     return McpHttpServer.McpClientAuthenticator.of({
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {
@@ -653,9 +661,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
                   access: client.access,
                   linked: client.peerLink,
                   linkExpiresAt: client.linkExpiresAt,
-                  ...(client.peerLink
-                    ? {}
-                    : { hostedAppUrl: hostedAppUrl ?? requestUrls(request).issuer }),
+                  ...(client.peerLink ? {} : { hostedAppUrl: threadLinkOrigin(request) }),
                 },
                 capabilities: new Set<McpInvocationContext.McpCapability>([
                   "orchestration",

@@ -385,6 +385,21 @@
       "path": "apps/server/src/cli/connect.ts",
       "anchor": "const hasManagedLink = ",
       "purpose": "T3's `mcp url` check for a live Connect tunnel connector; the word matches the connector signal but it carries no Scient connector."
+    },
+    {
+      "path": "packages/provider-pi/src/server/mcpExtension.ts",
+      "anchor": "const registerConnectorTools = () => {",
+      "purpose": "Register each delivered connector's tools in T3's typed Pi extension with a server prefix, following T3's tool exposure."
+    },
+    {
+      "path": "apps/mobile/src/features/settings/settings-search.ts",
+      "anchor": "`connector`,",
+      "purpose": "T3's own search keyword for the mobile Tools page; Scient adds nothing here. Classified so a later Scient edit is reviewed."
+    },
+    {
+      "path": "apps/mobile-nitro/src/features/settings/SettingsScreen.tsx",
+      "anchor": "`connector`,",
+      "purpose": "T3's own search keyword for the Nitro Tools page; Scient adds nothing here. Classified so a later Scient edit is reviewed."
     }
   ],
   "scientMounts": [

@@ -459,6 +459,13 @@ function OpenCommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "ScheduledTasks" } }),
       },
       {
+        key: "tools",
+        kind: "action",
+        title: m(msg("MCP servers")),
+        searchTerms: ["tools", "mcp", "sign in", "oauth"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Tools" } }),
+      },
+      {
         key: "homeWidgets",
         kind: "action",
         title: m(msg("Home Screen widgets")),
@@ -480,6 +487,10 @@ function OpenCommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "Archive" } }),
       },
     ];
+    // SCIENT-FORK:START — the MCP gateway stays off (UPSTREAM.md Decision A), so Tools isn't offered here.
+    const scientToolsIndex = actions.findIndex((action) => action.key === "tools");
+    if (scientToolsIndex !== -1) actions.splice(scientToolsIndex, 1);
+    // SCIENT-FORK:END
 
     if (canToggleActiveInspector()) {
       actions.push({

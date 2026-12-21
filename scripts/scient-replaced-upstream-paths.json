@@ -15,6 +15,14 @@
       "review": ["apps/web/src/components/files/PdfViewer*", "apps/web/src/components/files/pdf*"],
       "scient": "apps/web/src/scient/pdf/",
       "check": "Scient's PDF reader replaces T3's viewer. For each commit, record \"Scient's reader already does this (test: …)\" or \"port: …\"."
+    },
+    {
+      "id": "mac-permission-helper-page",
+      "title": "T3 macOS permission helper page",
+      "remove": ["apps/desktop/src/permissions/macPermissionHelper.html"],
+      "review": ["apps/desktop/src/permissions/macPermissionHelper.html"],
+      "scient": "apps/desktop/src/scient/permissions/macGuide.ts",
+      "check": "Scient's macOS permission guide replaces T3's helper page. For each commit, record \"Scient's guide already does this\" or \"port: …\"."
     }
   ]
 }

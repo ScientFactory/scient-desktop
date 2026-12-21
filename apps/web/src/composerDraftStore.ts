@@ -123,6 +123,7 @@ import { UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveAntigravityDraftSelection } from "./scient/providerConnection/antigravityDraftSelection";
 // SCIENT-FORK:START — app windows share this localStorage key; writes merge per draft entry.
 import { createComposerDraftCrossWindowSync } from "./scient/multiWindow/composerDraftSync";
+import { readStoredState } from "./scient/multiWindow/crossWindowMerge";
 // SCIENT-FORK:END
 
 const isElementContextDetails = Schema.is(ElementContextDetails);
@@ -167,6 +168,19 @@ const composerCrossWindowSync =
     key: COMPOSER_DRAFT_STORAGE_KEY,
     version: COMPOSER_DRAFT_STORAGE_VERSION,
   });
+
+/** Drafts saved by every tab, including ones this tab never loaded into memory. */
+export function readStoredComposerDrafts() {
+  // SCIENT-FORK:START — read what every window saved; Scient's sync owns the merge.
+  if (typeof localStorage === "undefined") return [];
+  const stored = readStoredState(
+    localStorage,
+    COMPOSER_DRAFT_STORAGE_KEY,
+    COMPOSER_DRAFT_STORAGE_VERSION,
+  ) as PersistedComposerDraftStoreState | null;
+  return Object.values(stored?.draftsByThreadKey ?? {});
+  // SCIENT-FORK:END
+}
 
 function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string | null {
   if (!("capturedState" in value.state)) {

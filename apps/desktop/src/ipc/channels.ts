@@ -26,6 +26,7 @@ export const OPEN_SYSTEM_SETTINGS_CHANNEL = "desktop:open-system-settings";
 export const PROBE_REMOTE_EDITORS_CHANNEL = "desktop:probe-remote-editors";
 export const GET_WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:get-window-fullscreen-state";
 export const WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:window-fullscreen-state";
+export const WINDOW_HIDDEN_STATE_CHANNEL = "desktop:window-hidden-state";
 export const MENU_ACTION_CHANNEL = "desktop:menu-action";
 export const RELOAD_MAIN_WINDOW_CHANNEL = "desktop:reload-main-window";
 export const RELOAD_BLOCKED_CHANNEL = "desktop:reload-blocked";

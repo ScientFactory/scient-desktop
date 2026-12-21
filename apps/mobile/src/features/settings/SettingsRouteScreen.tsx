@@ -20,6 +20,7 @@ import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
+import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
@@ -223,6 +224,12 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   );
 }
 
+// SCIENT-FORK:START — the MCP gateway stays off (UPSTREAM.md Decision A); as on web, Tools stays
+// out of the list and search until a server turns the gateway on. The page still opens directly.
+const scientHasToolsSettings = (settings: Parameters<typeof hasToolsSettings>[0]) =>
+  settings.mcpGatewayEnabled && hasToolsSettings(settings);
+// SCIENT-FORK:END
+
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
@@ -269,6 +276,11 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        // As on web, only once an environment has MCP servers or the Labs gateway on.
+        // SCIENT-FORK: the MCP gateway stays off, so Tools gets no row (UPSTREAM.md Decision A).
+        ...(selectedTargets.some((target) => scientHasToolsSettings(target.serverConfig.settings))
+          ? [serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`)]
+          : []),
       ],
     },
     {

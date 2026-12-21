@@ -5448,7 +5448,10 @@ describe("orchestration v2 provider switching", () => {
           turnFor("user-first")!.nativeThreadId,
         );
         // The task belongs to the user's session; the scheduled side session never saw it.
-        const wake = turns.find((turn) => turn.text.startsWith(`Delegated task ${taskId}`));
+        const wake = turns.find(
+          (turn) =>
+            turn.text.startsWith("Delegated task ") && turn.text.includes(`(…${taskId.slice(-4)})`),
+        );
         assert.equal(wake?.nativeThreadId, turnFor("user-first")!.nativeThreadId);
       }).pipe(
         Effect.provide(

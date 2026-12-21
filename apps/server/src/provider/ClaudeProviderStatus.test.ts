@@ -37,12 +37,11 @@ it.layer(NodeServices.layer)("Claude provider account status", (it) => {
       );
       yield* fs.chmod(executablePath, 0o755);
 
-      let capabilityProbeCalled = false;
+      // The SDK probe starts alongside `--version`; a signed-out CLI must discard its result.
       const snapshot = yield* checkClaudeProviderStatus(
         decodeClaudeSettings({ binaryPath: executablePath }),
-        () => {
-          capabilityProbeCalled = true;
-          return Effect.succeed({
+        () =>
+          Effect.succeed({
             email: "wrong@example.com",
             subscriptionType: "pro",
             tokenSource: "oauth",
@@ -50,13 +49,11 @@ it.layer(NodeServices.layer)("Claude provider account status", (it) => {
             apiProvider: "firstParty",
             slashCommands: [],
             skills: [],
-          });
-        },
+          }),
         process.env,
         tempDir,
       );
 
-      assert.equal(capabilityProbeCalled, false);
       assert.equal(snapshot.installed, true);
       assert.equal(snapshot.status, "warning");
       assert.deepEqual(snapshot.auth, {

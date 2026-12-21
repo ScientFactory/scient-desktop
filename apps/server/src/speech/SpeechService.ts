@@ -13,6 +13,7 @@ import {
   type SpeechModelUnloadTimeout,
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
+import { makeVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import * as Cause from "effect/Cause";
@@ -24,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -206,9 +208,9 @@ export class SpeechService extends Context.Service<
     readonly prepareModel: Effect.Effect<void, SpeechError>;
     readonly unloadModel: () => Effect.Effect<void, SpeechError>;
     readonly transcribe: (
-      pcmBytes: Uint8Array,
+      audioBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
-      encoding?: SpeechAudioEncoding,
+      encoding?: SpeechAudioEncoding | "m4a",
     ) => Effect.Effect<string, SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
@@ -246,6 +248,7 @@ const make = Effect.gen(function* () {
   const store = yield* SpeechModelStore.SpeechModelStore;
   const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
   const nativeRuntime = yield* NativeSpeechRuntime;
+  const decodeVoice = yield* makeVoiceDecoder;
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -785,16 +788,26 @@ const make = Effect.gen(function* () {
   });
 
   const transcribeHeld = Effect.fn("SpeechService.transcribeHeld")(function* (
-    pcmBytes: Uint8Array,
+    audioBytes: Uint8Array,
     options: SpeechTranscriptionOptions,
     modelId?: string,
-    encoding: SpeechAudioEncoding = "float32",
+    encoding: SpeechAudioEncoding | "m4a" = "float32",
   ) {
     const settings = yield* readSettings("transcription");
     return yield* Effect.gen(function* () {
       yield* requireSupported;
+      // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
+      const samples =
+        encoding === "m4a"
+          ? yield* decodeVoice(audioBytes, 512 * 1024 * 1024)
+          : Option.some(audioBytes);
+      if (Option.isNone(samples))
+        return yield* new SpeechInvalidAudioError({
+          byteLength: audioBytes.byteLength,
+          message: "Invalid M4A audio.",
+        });
       const pcm = yield* Effect.try({
-        try: () => decodeSpeechPcm(pcmBytes, encoding),
+        try: () => decodeSpeechPcm(samples.value, encoding === "m4a" ? "pcm16" : encoding),
         catch: (cause) => speechError("transcription", cause),
       });
       if (pcm.length === 0) return "";
@@ -899,7 +912,7 @@ const make = Effect.gen(function* () {
     pcm: Uint8Array,
     options: SpeechTranscriptionOptions,
     modelId?: string,
-    encoding: SpeechAudioEncoding = "float32",
+    encoding: SpeechAudioEncoding | "m4a" = "float32",
   ) {
     const usedModelId = modelId ?? selectedModel(yield* readSettings("transcription")).id;
     const outcome = yield* Effect.tryPromise({
