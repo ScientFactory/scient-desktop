@@ -114,3 +114,7 @@ Both ports are in Scient's reader with highlight assertions in
 - A further 168 tests passed for agent tools, access, archived threads, settings and secret
   persistence. The [first hosted provenance check](https://github.com/ScientFactory/scient-desktop/actions/runs/50717215399/job/156501013894)
   passed on the literal merge before advancing the cursor.
+- [Test Server 10](https://github.com/ScientFactory/scient-desktop/actions/runs/50717215513/job/156501100666)
+  failed on the first hosted run. The advertised tool list was 177,293 bytes locally and on CI,
+  13 fewer than the Scient budget, the same decrease as T3's. Updated the separate Scient
+  measurement and both agent context tests passed locally. No prompt or tool was removed.
