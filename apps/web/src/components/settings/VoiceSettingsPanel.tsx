@@ -1,5 +1,5 @@
 // SCIENT-FORK:START — compact dictation and narration catalogs share the same summary layout.
-import { MoreSpeechModels, SpeechModelSummary } from "./CompactSpeechModelCard";
+import { CompactSpeechModelCard, MoreSpeechModels } from "./CompactSpeechModelCard";
 // SCIENT-FORK:END
 import { VoiceLanguagePicker } from "../../scient/voice/VoiceLanguagePicker";
 import { useVoiceLanguageLabels } from "../../scient/voice/useVoiceLanguageLabels";
@@ -54,7 +54,6 @@ import {
   AudioLinesIcon,
   CheckIcon,
   DownloadIcon,
-  InfoIcon,
   LanguagesIcon,
   KeyRoundIcon,
   LaptopIcon,
@@ -106,14 +105,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
-import {
-  Popover,
-  PopoverClose,
-  PopoverDescription,
-  PopoverPopup,
-  PopoverTitle,
-  PopoverTrigger,
-} from "../ui/popover";
+import { PopoverClose, PopoverDescription } from "../ui/popover";
 import {
   Select,
   SelectGroup,
@@ -200,7 +192,6 @@ function EngineCard(props: ModelCardProps) {
   const gt = useGT();
   const locale = useLocale();
   const { model } = props;
-  const infoButton = useRef<HTMLButtonElement>(null);
   const downloading = model.state === "downloading" || model.state === "verifying";
   const removeLabel = model.linkedFrom
     ? gt`Stop using your ${{ name: model.name }} file; the file stays on disk`
@@ -224,7 +215,6 @@ function EngineCard(props: ModelCardProps) {
       ]}
     />
   );
-  const detailLabel = gt`Details for ${{ model: model.name }}`;
   const downloadAction = downloading ? (
     <Button
       size="icon-sm"
@@ -279,113 +269,78 @@ function EngineCard(props: ModelCardProps) {
   // SCIENT-FORK:START — keep the compact catalog controls clear of model names and recommendations.
   if (props.compact) {
     return (
-      <Popover>
-        <div className="relative min-w-0 rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 transition-colors has-[[data-speech-model-body]:hover]:bg-muted/50 has-[[data-speech-model-body]:focus-visible]:outline has-[[data-speech-model-body]:focus-visible]:outline-ring">
-          <div className="flex items-center gap-2">
-            <PopoverTrigger
-              data-speech-model-body
-              aria-label={gt`Open details for ${{ model: model.name }}`}
-              render={
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-start wrap-anywhere outline-none after:absolute after:inset-0 after:rounded-xl"
-                />
-              }
-            >
-              <span className="text-sm font-medium leading-5">{model.name}</span>
-              <SpeechModelSummary>
-                <span className="text-xs text-muted-foreground tabular-nums">{size}</span>
-                {props.catalogBadge ? (
-                  <Badge variant="info" size="sm">
-                    <StarIcon />
-                    {props.catalogBadge}
-                  </Badge>
-                ) : null}
-                {props.recommendationContext && !props.catalogBadge ? (
-                  <Badge variant="outline" size="sm">
-                    {props.recommendationContext}
-                  </Badge>
-                ) : null}
-              </SpeechModelSummary>
-            </PopoverTrigger>
-            <div className="pointer-events-none relative z-10 flex shrink-0 items-center gap-1.5 [&>button]:pointer-events-auto">
-              <PopoverTrigger
-                openOnHover
-                delay={150}
-                closeDelay={100}
-                render={
-                  <Button
-                    ref={infoButton}
-                    tabIndex={-1}
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={detailLabel}
-                  />
-                }
-              >
-                <InfoIcon />
-              </PopoverTrigger>
-              <div className="grid min-w-10 place-items-center [&>button]:pointer-events-auto">
-                {downloadAction ??
-                  (model.state === "installed" ? (
-                    model.active ? (
-                      <Badge size="sm" variant="success">
-                        <T>In use</T>
-                      </Badge>
-                    ) : (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        aria-label={gt`Use ${{ model: model.name }} for dictation`}
-                        disabled={props.busy || props.selectionPending}
-                        onClick={props.onSelect}
-                      >
-                        <T>Use</T>
-                      </Button>
-                    )
-                  ) : null)}
-              </div>
-            </div>
-          </div>
-          {progressBar}
-        </div>
-        <PopoverPopup anchor={infoButton} width="sm" padding="comfortable" align="end">
-          <div className="space-y-2">
-            <PopoverTitle>{model.name}</PopoverTitle>
-            {props.recommendationContext && props.catalogBadge ? (
+      <CompactSpeechModelCard
+        name={model.name}
+        summary={
+          <>
+            <span className="text-xs text-muted-foreground tabular-nums">{size}</span>
+            {props.catalogBadge ? (
+              <Badge variant="info" size="sm">
+                <StarIcon />
+                {props.catalogBadge}
+              </Badge>
+            ) : null}
+            {props.recommendationContext && !props.catalogBadge ? (
               <Badge variant="outline" size="sm">
                 {props.recommendationContext}
               </Badge>
             ) : null}
-            {model.description ? (
-              <PopoverDescription size="compact">{model.description}</PopoverDescription>
-            ) : null}
-            {model.linkedFrom ? (
-              <p className="text-xs text-muted-foreground">
-                <T>Uses a model file already on this computer.</T>
-              </p>
-            ) : null}
-            {benchmarks}
-            {model.state === "installed" ? (
-              <div className="flex justify-end border-t border-border/60 pt-2">
-                <PopoverClose
-                  render={
-                    <Button
-                      size="xs"
-                      variant="ghost-destructive"
-                      disabled={props.busy}
-                      onClick={props.onDelete}
-                    />
-                  }
-                >
-                  {model.linkedFrom ? <UnlinkIcon /> : <Trash2Icon />}
-                  {model.linkedFrom ? <T>Stop using file</T> : <T>Remove download</T>}
-                </PopoverClose>
-              </div>
-            ) : null}
+          </>
+        }
+        action={
+          downloadAction ??
+          (model.state === "installed" ? (
+            model.active ? (
+              <Badge size="sm" variant="success">
+                <T>In use</T>
+              </Badge>
+            ) : (
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={gt`Use ${{ model: model.name }} for dictation`}
+                disabled={props.busy || props.selectionPending}
+                onClick={props.onSelect}
+              >
+                <T>Use</T>
+              </Button>
+            )
+          ) : null)
+        }
+        progress={progressBar}
+      >
+        {props.recommendationContext && props.catalogBadge ? (
+          <Badge variant="outline" size="sm">
+            {props.recommendationContext}
+          </Badge>
+        ) : null}
+        {model.description ? (
+          <PopoverDescription size="compact">{model.description}</PopoverDescription>
+        ) : null}
+        {model.linkedFrom ? (
+          <p className="text-xs text-muted-foreground">
+            <T>Uses a model file already on this computer.</T>
+          </p>
+        ) : null}
+        {benchmarks}
+        {model.state === "installed" ? (
+          <div className="flex justify-end border-t border-border/60 pt-2">
+            <PopoverClose
+              render={
+                <Button
+                  size="xs"
+                  variant="ghost-destructive"
+                  disabled={props.busy}
+                  onClick={props.onDelete}
+                />
+              }
+            >
+              {model.linkedFrom ? <UnlinkIcon /> : <Trash2Icon />}
+              {model.linkedFrom ? <T>Stop using file</T> : <T>Remove download</T>}
+            </PopoverClose>
           </div>
-        </PopoverPopup>
-      </Popover>
+        ) : null}
+      </CompactSpeechModelCard>
     );
   }
   // SCIENT-FORK:END
