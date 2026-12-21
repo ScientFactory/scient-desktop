@@ -33,7 +33,7 @@ import {
 } from "~/components/ui/select";
 import { Textarea } from "~/components/ui/textarea";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
-import { languageLabel } from "~/lib/languageLabel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { newMessageId } from "~/lib/utils";
 import { useEnvironmentProviders } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
@@ -288,7 +288,7 @@ export function ThreadPodcastComposer({
       const prompts = createPodcastWritingPrompts({
         length: episodeLength,
         language: spoken,
-        languageName: languageLabel(spoken),
+        languageName: speechLanguageLabel(spoken, "en"),
         usesPhonon,
         twoHosts,
         focus: title,
@@ -458,7 +458,7 @@ export function ThreadPodcastComposer({
         lengthMode === "manual" && episodeLength
           ? "Listening time: about " + episodeLength + " minutes."
           : "Choose a length that fits the content.",
-        "Language: " + languageLabel(spoken) + ".",
+        "Language: " + speechLanguageLabel(spoken, "en") + ".",
         ...(sources.paths.length ? ["Selected project files: " + sources.paths.join(", ")] : []),
         ...(sources.library.length
           ? ["Selected Library papers: " + sources.library.map((source) => source.title).join(", ")]
@@ -590,7 +590,7 @@ export function ThreadPodcastComposer({
                 <p className="text-xs text-muted-foreground">
                   {submitted.twoHosts ? gt`Two hosts` : gt`Solo narration`}
                   {" · "}
-                  {languageLabel(submitted.language)}
+                  {speechLanguageLabel(submitted.language, "en")}
                 </p>
               </div>
             </header>
@@ -881,12 +881,12 @@ export function ThreadPodcastComposer({
                 >
                   {!languageAvailable && (
                     <option value={spoken} disabled>
-                      {languageLabel(spoken, navigator.language)}
+                      {speechLanguageLabel(spoken, navigator.language)}
                     </option>
                   )}
                   {languages.map((code) => (
                     <option key={code} value={code}>
-                      {languageLabel(code, navigator.language)}
+                      {speechLanguageLabel(code, navigator.language)}
                     </option>
                   ))}
                 </NativeSelect>

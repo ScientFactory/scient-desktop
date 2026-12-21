@@ -48,7 +48,7 @@ import {
 import { useDeferredValue, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useAtomCommand } from "../../state/use-atom-command";
-import { languageLabel } from "../../lib/languageLabel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { RecordingSelect } from "./RecordingSelect";
 import { copyRecording } from "./copyRecording";
 import { TranscribeDialog } from "./TranscribeDialog";
@@ -1420,7 +1420,7 @@ export function RecordingsPage({
                     language:
                       job.settings.language === "auto"
                         ? undefined
-                        : languageLabel(job.settings.language, locale),
+                        : speechLanguageLabel(job.settings.language, locale),
                     versions: recording.revisions.length,
                   }),
                 ),
@@ -1450,7 +1450,7 @@ export function RecordingsPage({
                           manyProjects ? project.title : undefined,
                           job.settings.language === "auto"
                             ? undefined
-                            : languageLabel(job.settings.language, locale),
+                            : speechLanguageLabel(job.settings.language, locale),
                         ]
                           .filter(Boolean)
                           .join(" · ")}

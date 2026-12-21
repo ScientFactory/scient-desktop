@@ -40,7 +40,7 @@ import {
 } from "../../components/ui/dialog";
 import { consentToTranscriptionEngine, transcriptionCommand } from "../../rpc/transcription";
 import { Badge } from "../../components/ui/badge";
-import { languageLabel } from "../../lib/languageLabel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { RecordingSelect } from "./RecordingSelect";
 import { useRecordingRead } from "./useRecordingRead";
 import { andFinally, fail } from "../../lib/compilerSafe";
@@ -455,12 +455,12 @@ export function TranscribeDialog({
                   {
                     value: "auto",
                     label: detected
-                      ? gt`${{ language: languageLabel(detected, locale) }} (detected)`
+                      ? gt`${{ language: speechLanguageLabel(detected, locale) }} (detected)`
                       : gt`Detect automatically`,
                   },
                   ...["en", "he", "ar"].map((value) => ({
                     value,
-                    label: languageLabel(value, locale),
+                    label: speechLanguageLabel(value, locale),
                   })),
                 ]}
                 onChange={(value) => {
@@ -480,7 +480,7 @@ export function TranscribeDialog({
                         language:
                           displayLanguage === "auto"
                             ? gt`automatic language detection`
-                            : languageLabel(displayLanguage, locale),
+                            : speechLanguageLabel(displayLanguage, locale),
                       }}: ${{ model: recommendedModel?.name ?? recommended.id }}`}{" "}
                       · {gt`Why?`}
                     </CollapsibleTrigger>
@@ -501,7 +501,7 @@ export function TranscribeDialog({
                 <div className="flex items-center justify-between gap-2 text-sm">
                   <span>
                     {quality?.subtitleLanguage
-                      ? gt`Subtitles · ${{ language: languageLabel(quality.subtitleLanguage, locale) }}`
+                      ? gt`Subtitles · ${{ language: speechLanguageLabel(quality.subtitleLanguage, locale) }}`
                       : gt`Subtitles`}
                   </span>
                 </div>

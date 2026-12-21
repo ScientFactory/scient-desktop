@@ -37,7 +37,9 @@ automatically, leaving 90 paths for manual resolution.
   delivery retry, session suggestion checks and authorized settlement write. Removed duplicate
   resets and wake filtering. Keep Scient's lifecycle lock, path validation, attachment receipts,
   guest state, scheduled-run exception and workspace-specific checkpoints. Revalidate the
-  checkout after setup and keep the same attempt when reacquiring leases. Steering keeps the
+  checkout after setup and keep the same attempt when reacquiring leases. Unlike T3 #61384,
+  Scient reruns setup when it rebuilds only a child repository in a plain task folder because
+  the rebuilt checkout needs its dependencies restored. Steering keeps the
   active session. A history-free import with no linked thread reports `thread_not_found` and
   can be retried with history. The handoff test double now supplies the turn's input intent.
 - **Packed history.** Adopt T3 tool and web references in deferred context and native estimates,
@@ -124,3 +126,20 @@ Both ports are in Scient's reader with highlight assertions in
   sending the next turn. All 114 tests across both checkpoint suites and the provider switch
   suite passed, with 11 relevant cases also passing three repeated runs. Production behavior
   and the assertions on delivered history are unchanged.
+
+## Independent review
+
+Claude Opus 5.5 at high effort reviewed the merge, then separate reviews checked the budget,
+provenance and server test corrections. No blocking regression or new agent limit was found.
+
+- Removed the web language label wrapper. All seven callers now use the shared speech label
+  function with an explicit locale. The 41-file web run passed 200 cases and reproduced a
+  macOS Control-click timeout in the unchanged podcast bulk selection test. That fixture is
+  being handled separately from the alignment.
+- Recorded the child-repository setup exception above. The guarded SSH launcher now succeeds
+  when an abandoned recovery marker exists. A separate test checks the recovery instructions
+  when neither flock nor Perl can guard removal. SSH and workspace checks passed 57 cases,
+  with nine platform skips.
+- Consider sharing the browser frame lookup with clipboard operations in a follow-up after
+  testing shadow roots, selection and cancellation. The separate mobile empty-language case
+  concerns a contract-valid model absent from today's catalog.
