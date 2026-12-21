@@ -1,4 +1,5 @@
 import { parseMarkdownRoot, rawBlocksFromRoot, type MarkdownRawBlock } from "./ledgerParse.ts";
+import { rowLiteralsOf, type RowLiterals } from "./ledgerRowLiterals.ts";
 import type { MarkdownSourceBlock, MarkdownSourceLedger } from "./sourceLedger.ts";
 
 /**
@@ -78,10 +79,9 @@ export interface DollarLookahead {
 }
 
 /**
- * `$` runs of one text. Scient's patched GFM table extension checks each `$` run of a
- * candidate table row with the math text tokenizer, which looks past the line for the next
- * run of the same length (or the end of the file); later lines are read differently while
- * that check is pending. Runs are maximal, so a run's lookahead ends at `next` or the end.
+ * `$` runs of one text. The patched table checks a row's `$` run with upstream math text,
+ * which reads past the line to the next run of the same length, or the end; later lines
+ * read differently while it is pending. `next` is that run.
  */
 export interface DollarRuns {
   readonly starts: readonly number[];
@@ -106,6 +106,25 @@ export function dollarRuns(text: string): DollarRuns {
     latest.set(lengths[index]!, index);
   }
   return { starts, next };
+}
+
+/**
+ * A line of 0-3 spaces, two or more dollars and blanks opens math flow wherever it starts
+ * a block or follows a paragraph, so no table row holds it. Elsewhere it is code, math or
+ * HTML content, which no table reads either.
+ */
+function isMathFenceLine(source: string, run: number, lineStart: number, lineEnd: number) {
+  if (run - lineStart > 3 || !isSpaces(source, lineStart, run)) return false;
+  let end = run;
+  while (source.charCodeAt(end) === 0x24) end += 1;
+  return end - run >= 2 && isBlankRange(source, end, lineEnd);
+}
+
+function isSpaces(source: string, from: number, to: number): boolean {
+  for (let index = from; index < to; index += 1) {
+    if (source.charCodeAt(index) !== 32) return false;
+  }
+  return true;
 }
 
 /** One forward pass: line starts and ends of the `$` runs advance monotonically. */
@@ -135,18 +154,36 @@ export function dollarLookaheadOf(source: string): DollarLookahead {
   }
   const from: number[] = [];
   const reach: number[] = [];
-  let index = 0;
-  while (index < runStart.length) {
+  // Which runs the table's scan can reach as openers. Each line's scan starts at its first
+  // run; where we cannot tell whether math is literal, both continuations are followed.
+  const reached = new Uint8Array(runStart.length + 1);
+  let rowLine = -1;
+  let row: RowLiterals | undefined;
+  for (let index = 0; index < runStart.length; index += 1) {
+    if (index === 0 || runLineStart[index] !== runLineStart[index - 1]) reached[index] = 1;
+    if (!reached[index]) continue;
+    // Every run closes a pending check, but a math fence never starts one: no table reads it.
+    if (isMathFenceLine(source, runStart[index]!, runLineStart[index]!, runLineEnd[index]!)) {
+      reached[index + 1] = 1;
+      continue;
+    }
     const close = nextSameLength[index]!;
-    // A run closed on its own line leaves no lookahead pending.
     if (close >= 0 && runLineStart[close] === runLineStart[index]) {
-      index = close + 1;
+      // The check ends on this line. Its math then covers the close, unless it starts in a
+      // link resource, code, autolink or tag: then the close starts its own check.
+      if (rowLine !== runLineStart[index]) {
+        rowLine = runLineStart[index]!;
+        row = rowLiteralsOf(source, rowLine, runLineEnd[index]!);
+      }
+      const literal = row!.classify(runStart[index]!);
+      if (literal !== "plain") reached[index + 1] = 1;
+      if (literal !== "literal") reached[close + 1] = 1;
       continue;
     }
     from.push(runLineStart[index]!);
     const end = close < 0 ? source.length : runLineEnd[close]!;
     reach.push(Math.max(end, reach.at(-1) ?? 0));
-    index += 1;
+    reached[index + 1] = 1;
   }
   return { from, reach };
 }

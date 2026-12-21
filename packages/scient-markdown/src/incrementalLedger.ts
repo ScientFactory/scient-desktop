@@ -271,7 +271,13 @@ export function updateMarkdownSourceLedger(
     );
   };
   let windowFirst = Math.max(0, lastStartingAtOrBefore(raw, editStart) - 1);
-  while (windowFirst > 0 && !restartable(windowFirst)) windowFirst -= 1;
+  while (windowFirst > 0 && !restartable(windowFirst)) {
+    // A restart further back than the window budget could not be parsed locally anyway.
+    if (editStart - raw[windowFirst]!.block.start > maxWindowLength) {
+      return { status: "global", reason: "window" };
+    }
+    windowFirst -= 1;
+  }
   const windowStart = windowStartOf(windowFirst);
   const firstCandidate = Math.max(windowFirst, firstStartingAtOrAfter(raw, editEnd));
 

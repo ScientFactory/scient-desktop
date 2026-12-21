@@ -420,6 +420,148 @@ describe("line and dollar scans", () => {
     expect(insideDollarLookahead(lookahead, source, source.indexOf("- item"))).toBe(true);
     expect(insideDollarLookahead(lookahead, source, source.indexOf("later"))).toBe(false);
   });
+
+  it("starts no lookahead at display math fences", () => {
+    const display = "$$\n\\int_0^1 f\n$$\n\n   $$$\nx\n$$$ \t\n\n  $$\r\ny\r\n  $$\r\n\r\n";
+    const source = `${display.repeat(3)}Inline $x$ and $y$.\n\nlater\n`;
+    expect(dollarLookaheadOf(source).from).toEqual([]);
+  });
+
+  it.each([
+    ["indented as code", "    $$\nx\n\nlater\n"],
+    ["after a list marker", "2. $$\nx\n\nlater\n"],
+    ["with text after the run", "$$ x\nx\n\nlater\n"],
+  ])("keeps a lookahead from a fence-like line %s", (_name, source) => {
+    const lookahead = dollarLookaheadOf(source);
+    expect(insideDollarLookahead(lookahead, source, source.indexOf("later"))).toBe(true);
+  });
+
+  // A table row's math check accepts a same-line pair only outside link destinations, code,
+  // autolinks and tags; inside one, the closing run starts its own check.
+  it.each([
+    ["link destination", "[f]($y$)"],
+    ["code", "Text `$a$` x"],
+    ["autolink", "<http://h/$x$>"],
+    ["code and a bare dollar", "a `$` b $"],
+  ])("keeps the close of a dollar pair in a %s pending", (_name, line) => {
+    const source = `${line}\n\nlater\n`;
+    const lookahead = dollarLookaheadOf(source);
+    expect(insideDollarLookahead(lookahead, source, source.indexOf("later"))).toBe(true);
+    const plain = "Math $x$ and $y$ here\n\nlater\n";
+    expect(insideDollarLookahead(dollarLookaheadOf(plain), plain, plain.indexOf("later"))).toBe(
+      false,
+    );
+  });
+
+  // Reduced from differential fuzz: a dollar pair in a literal let a later fence close early.
+  it.each([
+    ["link destination", "[f]($y$)\n\n~~~\n>", 14, "\n"],
+    ["link destination, later block", "[f]($y$)\n\nx\n\n~~~\n>\n\ny", 13, "\n"],
+    ["code", "Text `$a$` x\n\n~~~\n>", 18, "\n"],
+    ["autolink", "<http://h/$x$>\n\n~~~\n>", 20, "\n"],
+    ["code and a bare dollar", "a `$` b $\n\nx\n\n~~~\n>\n\ny", 14, "\n"],
+    // `<$>` is no tag, so the last `$` stays open; a later fence must not close early.
+    ["math that may sit in a tag", "$x$<$>$d$\n\nm\n$$\n>\n$", 2, "\n\n"],
+  ])("matches a fresh parse after a literal dollar pair: %s", (_name, before, offset, text) => {
+    const patches = [{ start: offset, end: offset, replacement: text }];
+    const after = applyMarkdownSourcePatches(before, patches);
+    for (const maxWindowLength of [40, undefined]) {
+      const result = updateMarkdownSourceLedger(
+        onePass(before),
+        patches,
+        after,
+        maxWindowLength === undefined ? {} : { maxWindowLength },
+      );
+      if (result.status === "incremental") {
+        expect(comparable(result.ledger)).toEqual(comparable(onePass(after)));
+      }
+    }
+  });
+});
+
+describe("dollar lookahead beside links and code", () => {
+  it.each([
+    ["math before a link", "Paragraph $x_1$ has [a link](https://e.com/) and `code`."],
+    ["math after a link", "Paragraph [a link](https://e.com/) then `code` and $x_1$."],
+    ["math between code spans", "Paragraph `a` and $x_1$ and `b`."],
+    ["math beside an autolink", "Paragraph <https://e.com/> and $x_1$."],
+  ])("leaves nothing pending after %s", (_name, line) => {
+    const source = `${line}\n\n${line}\n\nlater\n`;
+    expect(dollarLookaheadOf(source).from).toEqual([]);
+  });
+
+  /** Characters the scan reads: deterministic work, linear when doubling input doubles it. */
+  function scanWork(source: string): number {
+    const { charCodeAt, indexOf } = String.prototype;
+    let work = 0;
+    String.prototype.charCodeAt = function (this: string, index: number) {
+      work++;
+      return charCodeAt.call(this, index);
+    };
+    String.prototype.indexOf = function (this: string, search: string, from = 0) {
+      const found = indexOf.call(this, search, from);
+      work += Math.max(0, (found < 0 ? this.length : found) - from);
+      return found;
+    };
+    try {
+      dollarLookaheadOf(source);
+    } finally {
+      Object.assign(String.prototype, { charCodeAt, indexOf });
+    }
+    return work;
+  }
+
+  it.each([
+    ["Hebrew lines with math", (count: number) => "נתונים $x$\n".repeat(count)],
+    ["lines with tags", (count: number) => "<b>x</b> $x$\n".repeat(count)],
+    ["lines with links", (count: number) => "[ref](u) and $x$\n".repeat(count)],
+    [
+      "nested link openers",
+      (count: number) => `${"[".repeat(count)}${"[a](u)".repeat(count)} $x$\n`,
+    ],
+  ])("scans %s in linear work", (_name, build) => {
+    const single = scanWork(build(2_000));
+    const double = scanWork(build(4_000));
+    expect(double).toBeLessThan(single * 2.5);
+  });
+});
+
+describe("display math", () => {
+  const equation = (index: number) => `$$\n\\int_0^{${index}} f(x)\\,dx = ${index}\n$$\n\n`;
+  const paragraph = (index: number) => `Paragraph ${index} with $x_${index}$ and words.\n\n`;
+  const source = Array.from({ length: 300 }, (_, index) => equation(index) + paragraph(index)).join(
+    "",
+  );
+
+  it("edits a document of many equations locally and as a fresh parse would", () => {
+    expect(source.length).toBeGreaterThan(20_000);
+    const ledger = onePass(source);
+    for (const fraction of [0.1, 0.5, 0.9]) {
+      const offset = source.indexOf("words", Math.floor(source.length * fraction));
+      for (const replacement of ["q", "$", "$$", "\n$$\n"]) {
+        const patches = [{ start: offset, end: offset, replacement }];
+        const next = applyMarkdownSourcePatches(source, patches);
+        const result = updateMarkdownSourceLedger(ledger, patches, next);
+        if (replacement === "q") expect(result.status).toBe("incremental");
+        if (result.status === "incremental") {
+          expect(comparable(result.ledger)).toEqual(comparable(onePass(next)));
+        }
+      }
+    }
+  });
+
+  it("does not search back past the window for a restart", () => {
+    // An unclosed dollar keeps every later block from restarting a parse.
+    const pending = `Price $5\n\n${"Words and more words.\n\n".repeat(2000)}`;
+    const offset = pending.length - 10;
+    const patches = [{ start: offset, end: offset, replacement: "q" }];
+    const result = updateMarkdownSourceLedger(
+      onePass(pending),
+      patches,
+      applyMarkdownSourcePatches(pending, patches),
+    );
+    expect(result).toEqual({ status: "global", reason: "window" });
+  });
 });
 
 describe("chunked full parse", () => {
@@ -476,6 +618,8 @@ describe("chunked full parse", () => {
     ],
     ["indented code then list", "    code\n\n- a\n\n-\n\n1.\n"],
     ["dollar lookahead", "| $a |\n| - |\n\n- item\n\n-\n\nend $\n"],
+    ["dollar pair in a link destination", "\n[f]($y$)\n\n\n*\n\n[\n"],
+    ["display math fences", "$$\nx\n$$\n\n- a\n\n$$\ny\n$$\n\n> q\n\n$$\n\n- b\n"],
     ["interior byte order mark", "One\n\n\uFEFF# Two\n\nThree\n"],
     // A piece ending inside "-|-\n-k" made the piece's own ledger throw; the whole text parses.
     ["piece that throws", "[a]:k\n-|-\n-k"],
