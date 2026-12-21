@@ -1190,6 +1190,219 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
+  it.effect(
+    "runs /plan enter and /plan off even when the agent advertises /plan as a builtin command",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const peer = scriptedOmpRpc({
+            models: [{ provider: "test", id: "selected" }],
+            initial: { provider: "test", id: "selected" },
+            responseData: (frame) =>
+              frame.type === "get_available_commands"
+                ? {
+                    commands: [
+                      { name: "help", source: "builtin" },
+                      { name: "plan", source: "builtin" },
+                    ],
+                  }
+                : undefined,
+          });
+          const h = yield* harness(false, {
+            makeProcess: peer.makeProcess,
+            target: scientAgentTarget,
+          });
+
+          yield* h.runtime.startTurn({
+            ...h.input,
+            message: { ...h.input.message, text: "/plan off" },
+          });
+          const offTerminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+          assert.equal(offTerminal.type, "turn.terminal");
+          if (offTerminal.type === "turn.terminal") {
+            assert.equal(offTerminal.status, "completed");
+          }
+          assert.deepEqual(
+            peer.state.frames
+              .filter((frame) => frame.type === "plan")
+              .map((frame) => (frame as { readonly op?: unknown }).op),
+            ["exit"],
+          );
+          assert.lengthOf(peer.state.prompts, 0);
+
+          yield* h.runtime.startTurn({
+            ...h.input,
+            message: { ...h.input.message, text: "/plan compare the two models" },
+          });
+          yield* peer.promptDelivered();
+          yield* peer.finish();
+          const enterTerminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+          assert.equal(enterTerminal.type, "turn.terminal");
+          if (enterTerminal.type === "turn.terminal") {
+            assert.equal(enterTerminal.status, "completed");
+          }
+          assert.deepEqual(
+            peer.state.frames
+              .filter((frame) => frame.type === "plan")
+              .map((frame) => (frame as { readonly op?: unknown }).op),
+            ["exit", "enter"],
+          );
+          assert.equal(peer.state.prompts.at(-1)?.frame.message, "compare the two models");
+        }),
+      ),
+  );
+
+  it.effect(
+    "handles plan_proposed, approval-flagged select with planFilePath, refine input, and explicit approval",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const peer = scriptedOmpRpc({
+            models: [{ provider: "test", id: "selected" }],
+            initial: { provider: "test", id: "selected" },
+          });
+          const h = yield* harness(false, {
+            makeProcess: peer.makeProcess,
+            target: scientAgentTarget,
+          });
+          yield* h.runtime.startTurn({
+            ...h.input,
+            message: { ...h.input.message, text: "/plan draft the study" },
+          });
+          yield* peer.promptDelivered();
+          yield* peer.emit([
+            { type: "agent_start" },
+            { type: "plan_updated", enabled: true, planFilePath: "local://PLAN.md" },
+            {
+              type: "plan_proposed",
+              title: "study",
+              planFilePath: "local://study-plan.md",
+              markdown: "# Study Plan\n\n1. Collect data",
+            },
+            {
+              type: "extension_ui_request",
+              id: "plan-select-1",
+              method: "select",
+              title: 'Carry out the plan "study"?',
+              options: ["Approve and carry out", "Refine plan"],
+              approval: true,
+              planFilePath: "/tmp/artifacts/study-plan.md",
+            },
+          ]);
+
+          const planCard = yield* h.takeUntil(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "proposed_plan",
+          );
+          if (planCard.type !== "turn_item.updated" || planCard.turnItem.type !== "proposed_plan")
+            return yield* Effect.die("Missing proposed plan card");
+          assert.equal(planCard.turnItem.markdown, "# Study Plan\n\n1. Collect data");
+
+          const selectRequest = yield* h.takeUntil(
+            (event) =>
+              event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+          );
+          if (selectRequest.type !== "runtime_request.updated")
+            return yield* Effect.die("Missing plan approval select");
+
+          // Explicit approval only: an unlisted value is rejected without answering the agent.
+          const invalid = yield* h.runtime
+            .respondToRuntimeRequest({
+              requestId: selectRequest.runtimeRequest.id,
+              decision: "accept",
+              answers: { "plan-select-1": "auto-approve" },
+            })
+            .pipe(Effect.result);
+          assert.equal(invalid._tag, "Failure");
+
+          // Choosing Refine forwards the choice so the agent can open its feedback input dialog.
+          yield* h.runtime
+            .respondToRuntimeRequest({
+              requestId: selectRequest.runtimeRequest.id,
+              decision: "accept",
+              answers: { "plan-select-1": "Refine plan" },
+            })
+            .pipe(Effect.timeout("2 seconds"), TestClock.withLive);
+
+          yield* peer.emit([
+            {
+              type: "extension_ui_request",
+              id: "plan-refine-1",
+              method: "input",
+              title: "What should change in the plan?",
+              placeholder: "Describe changes",
+            },
+          ]);
+          const refineRequest = yield* h.takeUntil(
+            (event) =>
+              event.type === "runtime_request.updated" &&
+              event.runtimeRequest.status === "pending" &&
+              event.runtimeRequest.id !== selectRequest.runtimeRequest.id,
+          );
+          if (refineRequest.type !== "runtime_request.updated")
+            return yield* Effect.die("Missing refine input dialog");
+
+          yield* h.runtime
+            .respondToRuntimeRequest({
+              requestId: refineRequest.runtimeRequest.id,
+              decision: "accept",
+              answers: { "plan-refine-1": "Include validation step" },
+            })
+            .pipe(Effect.timeout("2 seconds"), TestClock.withLive);
+
+          // Second proposal approved explicitly; plan_updated turns plan mode off.
+          yield* peer.emit([
+            {
+              type: "plan_proposed",
+              title: "study",
+              planFilePath: "local://study-plan.md",
+              markdown: "# Study Plan v2\n\n1. Collect data\n2. Validate",
+            },
+            {
+              type: "extension_ui_request",
+              id: "plan-select-2",
+              method: "select",
+              title: 'Carry out the plan "study"?',
+              options: ["Approve and carry out", "Refine plan"],
+              approval: true,
+              planFilePath: "/tmp/artifacts/study-plan.md",
+            },
+          ]);
+          const approveRequest = yield* h.takeUntil(
+            (event) =>
+              event.type === "runtime_request.updated" &&
+              event.runtimeRequest.status === "pending" &&
+              event.runtimeRequest.id !== refineRequest.runtimeRequest.id,
+          );
+          if (approveRequest.type !== "runtime_request.updated")
+            return yield* Effect.die("Missing second plan approval select");
+
+          yield* h.runtime
+            .respondToRuntimeRequest({
+              requestId: approveRequest.runtimeRequest.id,
+              decision: "accept",
+              answers: { "plan-select-2": "Approve and carry out" },
+            })
+            .pipe(Effect.timeout("2 seconds"), TestClock.withLive);
+
+          yield* peer.emit([{ type: "plan_updated", enabled: false }]);
+          yield* peer.finish();
+          const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+          assert.equal(terminal.type, "turn.terminal");
+          if (terminal.type === "turn.terminal") assert.equal(terminal.status, "completed");
+
+          const responses = peer.state.frames
+            .filter((frame) => frame.type === "extension_ui_response")
+            .map((frame) => ({ id: frame.id, value: frame.value }));
+          assert.deepEqual(responses, [
+            { id: "plan-select-1", value: "Refine plan" },
+            { id: "plan-refine-1", value: "Include validation step" },
+            { id: "plan-select-2", value: "Approve and carry out" },
+          ]);
+        }),
+      ),
+  );
+
   it.effect.each([
     {
       caseTitle: "names a failure by the most specific kind Scient Agent reports",

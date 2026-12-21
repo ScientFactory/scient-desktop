@@ -2074,16 +2074,22 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 });
               if (model.provider.startsWith("scient_") && client.refreshModels)
                 yield* client.refreshModels();
-              // SCIENT-FORK: a /plan message sends its task as the prompt.
-              const prompt = yield* payload(
-                planCommand?.type === "enter"
-                  ? { ...turnInput.message, text: planCommand.task }
-                  : turnInput.message,
-                {
-                  provider: model.provider,
-                  id: model.modelId,
-                },
-              );
+              // SCIENT-FORK: /goal, /plan exit, and bare /plan answer through their own RPC
+              // commands without sending a prompt; only /plan <task> and ordinary turns build one.
+              const prompt =
+                goalCommand !== null ||
+                planCommand?.type === "exit" ||
+                (planCommand?.type === "enter" && planCommand.task === "")
+                  ? undefined
+                  : yield* payload(
+                      planCommand?.type === "enter"
+                        ? { ...turnInput.message, text: planCommand.task }
+                        : turnInput.message,
+                      {
+                        provider: model.provider,
+                        id: model.modelId,
+                      },
+                    );
               const selected = getModelSelectionStringOptionValue(
                 turnInput.modelSelection,
                 "thinkingLevel",
@@ -2304,6 +2310,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               )
                 return;
               // SCIENT-FORK:END
+              if (prompt === undefined) return;
               yield* onUpdate({ type: "offered", nativeTurnId });
               yield* client.prompt({ ...prompt, streamingBehavior: "steer" }).pipe(
                 // send() only writes/schedules the command. The correlated native
