@@ -17,6 +17,7 @@ export {
   applyDocumentSourcePatches,
   validateDocumentSourcePatches,
   DocumentSourcePatchError,
+  type DocumentChangeOptions,
   type DocumentSourceEdit,
   type DocumentSourceEditOutcome,
   type DocumentSourcePatch,
@@ -27,7 +28,10 @@ export {
   type DocumentAuthorizedCurrentReview,
   type DocumentFilePublicationAttention,
   type DocumentExternalUpdate,
+  type DocumentHistoryOutcome,
+  type DocumentHistoryStepOptions,
   type DocumentPatchReconciliation,
+  type DocumentReconcileContext,
   type DocumentPersistenceAttention,
   type DocumentPersistenceFailureKind,
   type DocumentPersistenceOptions,
@@ -39,3 +43,33 @@ export {
   type PrepareDocumentExternalUpdate,
   type ReconcileDocument,
 } from "./persistenceCoordinator.ts";
+export {
+  applyExactSourcePatches,
+  composeSourcePatches,
+  diffSourceStrings,
+  exactSourcePatches,
+  invertSourcePatches,
+  mapDocumentSelection,
+  mapSourceOffset,
+  rebaseSourcePatches,
+  type DocumentSelection,
+  type DocumentSourceChange,
+  type DocumentSourceChangeSpan,
+  type ExactSourcePatch,
+} from "./sourceChange.ts";
+export { SourceText, type SourceLineEnding } from "./sourceText.ts";
+export {
+  normalizedEditsFromSourcePatches,
+  normalizedOffsetOfSource,
+  normalizeSourceLineBreaks,
+  sourceOffsetOfNormalized,
+  sourcePatchesFromNormalizedEdits,
+  type NormalizedSourceEdit,
+} from "./lineEndings.ts";
+export {
+  DocumentHistory,
+  type DocumentHistoryMode,
+  type DocumentHistoryPlan,
+  type DocumentHistoryOptions,
+} from "./documentHistory.ts";
+export { detachedSourceText } from "./detachedSourceText.ts";

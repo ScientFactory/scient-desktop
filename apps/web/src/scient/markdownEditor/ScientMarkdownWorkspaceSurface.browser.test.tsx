@@ -25,7 +25,10 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { resolveChatShortcutCommand } from "../../keybindings";
 import type { MarkdownPersistenceLease } from "./persistence/markdownPersistenceRegistry";
-import { MarkdownPersistenceRegistry } from "./persistence/markdownPersistenceRegistry";
+import {
+  coordinatorHistoryLeaseMembers,
+  MarkdownPersistenceRegistry,
+} from "./persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./persistence/markdownDraftCheckpointTestkit";
 
 import {
@@ -102,6 +105,7 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
       return accepted;
     },
     applyEdit: coordinator.applyEdit.bind(coordinator),
+    ...coordinatorHistoryLeaseMembers(coordinator),
     noteFreshnessHint: (reason) => coordinator.noteFreshnessHint(reason),
     flushNow: () => coordinator.flushNow(),
     recreateMissingCurrent: () => coordinator.recreateMissingCurrent(),

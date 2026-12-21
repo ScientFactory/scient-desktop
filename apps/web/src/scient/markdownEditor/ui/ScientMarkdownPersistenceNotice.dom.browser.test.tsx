@@ -11,7 +11,10 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { reconcileMarkdown, type MarkdownReconciliation } from "@scientfactory/scient-markdown";
 import { EnvironmentId, ProjectWriteFileError } from "@t3tools/contracts";
-import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
+import {
+  coordinatorHistoryLeaseMembers,
+  type MarkdownPersistenceLease,
+} from "../persistence/markdownPersistenceRegistry";
 import { ScientMarkdownPersistenceNotice } from "./ScientMarkdownPersistenceNotice";
 import { classifyMarkdownPersistenceFailure } from "../persistence/markdownPersistenceTransport";
 import { MarkdownPersistenceRegistry } from "../persistence/markdownPersistenceRegistry";
@@ -54,6 +57,7 @@ describe("Markdown persistence feedback", () => {
       subscribe: coordinator.subscribe,
       change: (source, version) => coordinator.change(source, version),
       applyEdit: coordinator.applyEdit.bind(coordinator),
+      ...coordinatorHistoryLeaseMembers(coordinator),
       noteFreshnessHint: () => coordinator.noteFreshnessHint(),
       flushNow: () => coordinator.flushNow(),
       recreateMissingCurrent: () => coordinator.recreateMissingCurrent(),

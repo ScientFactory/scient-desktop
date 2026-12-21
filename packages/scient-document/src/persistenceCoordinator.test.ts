@@ -76,7 +76,14 @@ describe("DocumentPersistenceCoordinator with an injected reconciliation", () =>
     h.setDisk("a=1\nb=agent\n");
     h.coordinator.change("a=mine\nb=1\n");
     expect(await h.coordinator.flushNow()).toBe(true);
-    expect(h.reconcile).toHaveBeenCalledWith("a=1\nb=1\n", "a=mine\nb=1\n", "a=1\nb=agent\n");
+    expect(h.reconcile).toHaveBeenCalledWith(
+      "a=1\nb=1\n",
+      "a=mine\nb=1\n",
+      "a=1\nb=agent\n",
+      expect.objectContaining({
+        localPatches: [{ start: 2, end: 3, removed: "1", replacement: "mine" }],
+      }),
+    );
     expect(h.disk().source).toBe("a=mine\nb=agent\n");
     expect(h.coordinator.getSnapshot()).toMatchObject({
       draftSource: "a=mine\nb=agent\n",
@@ -534,7 +541,7 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
         basedOnVersion: version,
         patches: [{ start: 2, end: 3, replacement: "mine", expected: "1" }],
       }),
-    ).toEqual({ accepted: true });
+    ).toMatchObject({ accepted: true });
     expect(h.coordinator.getSnapshot()).toMatchObject({
       draftSource: "a=mine\nb=1\n",
       editVersion: version + 1,
@@ -599,7 +606,7 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
         basedOnVersion: version,
         patches: [{ start: 2, end: 3, replacement: "mine" }],
       }),
-    ).toEqual({ accepted: true });
+    ).toMatchObject({ accepted: true });
   });
 
   it("refuses a plan made before an outside change was merged in", async () => {
@@ -632,7 +639,7 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
         basedOnVersion: conflicted.editVersion,
         patches: [{ start: 9, end: 10, replacement: "2", expected: "1" }],
       }),
-    ).toEqual({ accepted: true });
+    ).toMatchObject({ accepted: true });
     expect(h.coordinator.getSnapshot()).toMatchObject({ draftSource: "a=mine\nb=2\n" });
     expect(h.coordinator.getSnapshot().conflict).not.toBeNull();
     expect(h.write.mock.calls.length).toBe(writes);

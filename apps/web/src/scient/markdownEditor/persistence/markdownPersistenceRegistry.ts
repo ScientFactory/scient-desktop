@@ -1,11 +1,19 @@
 import {
   DocumentPersistenceCoordinator,
+  type DocumentChangeOptions,
+  type DocumentHistoryOutcome,
+  type DocumentHistoryPlan,
+  type DocumentHistoryStepOptions,
   type DocumentPatchReconciliation,
   type DocumentPersistenceCurrentReview,
   type DocumentPersistenceOptions,
+  type DocumentReconciliation,
+  type DocumentSourceChange,
+  type DocumentSourceChangeSpan,
   type DocumentSourceEdit,
   type DocumentSourceEditOutcome,
   type ReconcileDocument,
+  type SourceText,
 } from "@scientfactory/scient-document";
 import {
   reconcileMarkdown,
@@ -67,6 +75,14 @@ export function documentKeepsCheckpoint(target: MarkdownPersistenceTarget): bool
   return isScientMarkdownDocumentPath(target.relativePath);
 }
 
+/**
+ * Whether the session keeps the shared change log and undo history. Native
+ * editors (LaTeX, bibliography) keep their own, so they pay for neither.
+ */
+export function documentTracksSourceChanges(target: MarkdownPersistenceTarget): boolean {
+  return isScientMarkdownDocumentPath(target.relativePath);
+}
+
 export interface MarkdownPersistenceRegistryState extends MarkdownPersistenceTarget {
   readonly pending: boolean;
   readonly attention: boolean;
@@ -95,9 +111,35 @@ export interface MarkdownPersistenceLease {
     input: DocumentPendingInput | null,
     editorOwner?: object,
   ) => boolean;
-  readonly change: (source: string, basedOnVersion: number) => boolean;
+  readonly change: (
+    source: string,
+    basedOnVersion: number,
+    options?: DocumentChangeOptions,
+  ) => boolean;
   /** A planned edit; refused with a reason, and the draft untouched, when it no longer fits. */
   readonly applyEdit: (edit: DocumentSourceEdit) => DocumentSourceEditOutcome;
+  /**
+   * The document's one undo history, shared by every view. The view that asks
+   * applies `change.patches` to itself (outside its own history) and restores
+   * `selection`. Refused while pending input holds the document; with
+   * `basedOnVersion`, refused as `stale` once the document has moved on.
+   */
+  readonly undo: (options?: DocumentHistoryStepOptions) => DocumentHistoryOutcome;
+  readonly redo: (options?: DocumentHistoryStepOptions) => DocumentHistoryOutcome;
+  /**
+   * The step `undo`/`redo` would take now, without taking it; null exactly when they would be
+   * refused. Take it with `{ basedOnVersion }` to get this step or `stale`, nothing else.
+   */
+  readonly planUndo: () => DocumentHistoryPlan | null;
+  readonly planRedo: () => DocumentHistoryPlan | null;
+  /** A view switch: the next edit starts a new undo step. Never an edit or a save. */
+  readonly closeHistoryGroup: () => void;
+  /** Exact composed change since `version`, or null when the log no longer reaches it. */
+  readonly getChangesSince: (version: number) => DocumentSourceChangeSpan | null;
+  /** Every accepted change, synchronously, before snapshot subscribers run. */
+  readonly subscribeChanges: (listener: (change: DocumentSourceChange) => void) => () => void;
+  /** The current draft as indexed pieces (line table, CRLF-aware offsets). */
+  readonly getDraftText: () => SourceText;
   readonly noteFreshnessHint: (reason?: string) => void;
   readonly flushNow: (options?: { readonly stopOnConflict?: boolean }) => Promise<boolean>;
   readonly recreateMissingCurrent: () => Promise<boolean>;
@@ -130,6 +172,35 @@ export interface MarkdownPersistenceLease {
   readonly registerExternalProjection: (prepare: PrepareMarkdownExternalUpdate) => () => void;
   readonly resumeExternalUpdates: () => void;
   readonly release: () => void;
+}
+
+/**
+ * The lease's history and change members, bound straight to one coordinator.
+ * For test fixtures and hosts that build a lease around their own coordinator.
+ */
+export function coordinatorHistoryLeaseMembers<R extends DocumentReconciliation>(
+  coordinator: DocumentPersistenceCoordinator<R>,
+): Pick<
+  MarkdownPersistenceLease,
+  | "undo"
+  | "redo"
+  | "planUndo"
+  | "planRedo"
+  | "closeHistoryGroup"
+  | "getChangesSince"
+  | "subscribeChanges"
+  | "getDraftText"
+> {
+  return {
+    undo: (options) => coordinator.undo(options),
+    redo: (options) => coordinator.redo(options),
+    planUndo: () => coordinator.planUndo(),
+    planRedo: () => coordinator.planRedo(),
+    closeHistoryGroup: () => coordinator.closeHistoryGroup(),
+    getChangesSince: (version) => coordinator.getChangesSince(version),
+    subscribeChanges: coordinator.subscribeChanges,
+    getDraftText: () => coordinator.getDraftText(),
+  };
 }
 
 interface RegistryEntry {
@@ -216,7 +287,7 @@ export function canMoveInPlace(lease: MarkdownPersistenceLease): boolean {
  * Raised whenever a registry built from older code could not serve this code:
  * a new lease method, a new rule for which strategy or checkpoint a file gets.
  */
-const REGISTRY_GENERATION = 15;
+const REGISTRY_GENERATION = 17;
 
 class CheckpointAdmissionError extends Schema.TaggedError<CheckpointAdmissionError>()(
   "CheckpointAdmissionError",
@@ -269,6 +340,8 @@ export class MarkdownPersistenceRegistry {
       readonly checkpointStore?: MarkdownDraftCheckpointStore;
       /** Files whose ordinary drafts use this store; exact publication intents always do. */
       readonly keepsCheckpoint?: (target: MarkdownPersistenceTarget) => boolean;
+      /** Files whose sessions keep the shared change log and undo history; all by default. */
+      readonly tracksSourceChanges?: (target: MarkdownPersistenceTarget) => boolean;
       /** Tests of what happens before a conflict is settled turn this off. */
       readonly keepLocalOverConflicts?: boolean;
       /** The merge strategy for a file; Markdown's block merge where it names none. */
@@ -613,6 +686,7 @@ export class MarkdownPersistenceRegistry {
         ? { initialPublication: checkpoint.publicationIntent }
         : {}),
       reconcile,
+      trackSourceChanges: this.options.tracksSourceChanges?.(target) ?? true,
       keepLocalOverConflicts: this.options.keepLocalOverConflicts ?? true,
       source: initial.contents,
       revision: initial.revision,
@@ -683,6 +757,8 @@ export class MarkdownPersistenceRegistry {
     // One view may hold several projections on a lease (a source pane and a
     // rendered pane). Each registration is its own participant.
     const registrations = new Set<object>();
+    // A released lease stops hearing changes even if its view forgets to unsubscribe.
+    const changeSubscriptions = new Set<() => void>();
     let active = true;
     ownedEntry.leases.set(token, owner);
     ownedEntry.lastUsed = Date.now();
@@ -695,6 +771,9 @@ export class MarkdownPersistenceRegistry {
     // Refused while unconverted editor input holds the document.
     const whenNoInput = (action: () => Promise<boolean>) =>
       guarded(() => (ownedEntry.pendingInput === null ? action() : Promise.resolve(false)));
+    // The one history moves only through an active lease, and not while input holds the document.
+    const historyOpen = () => isActive() && ownedEntry.pendingInput === null;
+    const historyClosed: DocumentHistoryOutcome = { applied: false, reason: "unavailable" };
     const notifyInput = () => {
       this.changed(ownedEntry);
       for (const listener of ownedEntry.inputListeners) {
@@ -801,18 +880,38 @@ export class MarkdownPersistenceRegistry {
         }
         for (const registration of registrations) ownedEntry.projections.delete(registration);
         registrations.clear();
+        for (const unsubscribe of changeSubscriptions) unsubscribe();
+        changeSubscriptions.clear();
         ownedEntry.coordinator.resumeExternalUpdates();
         ownedEntry.lastUsed = Date.now();
         this.changed(ownedEntry);
       },
-      change: (source, basedOnVersion) =>
+      change: (source, basedOnVersion, options) =>
         isActive() &&
         ownedEntry.pendingInput === null &&
-        ownedEntry.coordinator.change(source, basedOnVersion),
+        ownedEntry.coordinator.change(source, basedOnVersion, options),
       applyEdit: (edit) =>
         isActive() && ownedEntry.pendingInput === null
           ? ownedEntry.coordinator.applyEdit(edit)
           : { accepted: false, reason: "unavailable" },
+      undo: (options) => (historyOpen() ? ownedEntry.coordinator.undo(options) : historyClosed),
+      redo: (options) => (historyOpen() ? ownedEntry.coordinator.redo(options) : historyClosed),
+      planUndo: () => (historyOpen() ? ownedEntry.coordinator.planUndo() : null),
+      planRedo: () => (historyOpen() ? ownedEntry.coordinator.planRedo() : null),
+      closeHistoryGroup: () => {
+        if (isActive()) ownedEntry.coordinator.closeHistoryGroup();
+      },
+      getChangesSince: (version) => ownedEntry.coordinator.getChangesSince(version),
+      subscribeChanges: (listener) => {
+        if (!isActive()) return () => {};
+        const unsubscribe = ownedEntry.coordinator.subscribeChanges(listener);
+        changeSubscriptions.add(unsubscribe);
+        return () => {
+          changeSubscriptions.delete(unsubscribe);
+          unsubscribe();
+        };
+      },
+      getDraftText: () => ownedEntry.coordinator.getDraftText(),
       noteFreshnessHint: (reason) => {
         if (isActive()) ownedEntry.coordinator.noteFreshnessHint(reason);
       },
@@ -919,6 +1018,8 @@ export class MarkdownPersistenceRegistry {
       // Same kind of document: same merge rule at both paths.
       this.strategyFor(destination) !== entry.reconcile ||
       this.options.keepsCheckpoint?.(destination) !== this.options.keepsCheckpoint?.(from) ||
+      this.options.tracksSourceChanges?.(destination) !==
+        this.options.tracksSourceChanges?.(from) ||
       this.entries.has(toKey) ||
       this.initializing.has(toKey) ||
       this.reserved.has(fromKey) ||
@@ -1339,6 +1440,7 @@ const adopted = adoptRendererRegistry(
     new MarkdownPersistenceRegistry({
       reconcile: documentReconcileStrategy,
       keepsCheckpoint: documentKeepsCheckpoint,
+      tracksSourceChanges: documentTracksSourceChanges,
       checkpointStore: indexedDbMarkdownDrafts,
     }),
 );

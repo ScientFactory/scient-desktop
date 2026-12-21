@@ -655,6 +655,9 @@ describe("a merge strategy per file", () => {
       "First\n\nSecond\n",
       "Local\n\nSecond\n",
       "First\n\nSecond\n\nAgent\n",
+      expect.objectContaining({
+        localPatches: [{ start: 0, end: 5, removed: "First", replacement: "Local" }],
+      }),
     );
     expect(tex.getSnapshot()).toMatchObject({
       draftSource: "Local\n\nSecond\n",
@@ -747,7 +750,7 @@ describe("several projections and planned edits on one lease", () => {
         basedOnVersion: 0,
         patches: [{ start: 4, end: 7, replacement: "2", expected: "two" }],
       }),
-    ).toEqual({ accepted: true });
+    ).toMatchObject({ accepted: true });
     expect(lease.getSnapshot().draftSource).toBe("one 2");
     expect(
       lease.applyEdit({ basedOnVersion: 0, patches: [{ start: 0, end: 3, replacement: "1" }] }),
@@ -1235,6 +1238,43 @@ describe("moving an open document in place", () => {
     expect(again.documentId).toBe(lease.documentId);
     again.release();
     lease.release();
+  });
+
+  it("keeps a planned undo through an in-place rename, held while the move runs", async () => {
+    const fs = files();
+    const registry = new MarkdownPersistenceRegistry({
+      checkpointStore: durableStore().store,
+      createTransport: fs.createTransport,
+      debounceMs: 250,
+    });
+    const owner = {};
+    const lease = await registry.open(target, owner);
+    const before = lease.getSnapshot().draftSource;
+    expect(lease.change(`${before}more\n`, 0, { origin: "rendered" })).toBe(true);
+    expect(await lease.flushNow()).toBe(true);
+    const plan = lease.planUndo()!;
+    expect(plan.basedOnVersion).toBe(1);
+    const move = lease.beginMove(renamed)!;
+    // Held for the move: nothing is offered and nothing is taken.
+    expect(lease.planUndo()).toBeNull();
+    expect(lease.undo({ basedOnVersion: 1 })).toEqual({ applied: false, reason: "unavailable" });
+    expect(await move.preflight()).toBe("empty");
+    const intent = await move.admitRename();
+    fs.renameOnDisk();
+    await move.acknowledgeRename({
+      destinationRelativePath: renamed.relativePath,
+      revision: intent.expectedRevision,
+    });
+    expect(await move.commit()).toBe(true);
+    move.finish();
+    // Same document, same version: the same step, taken at the new path.
+    expect(lease.planUndo()).toEqual(plan);
+    expect(lease.undo({ origin: "rendered", basedOnVersion: 1 })).toMatchObject({ applied: true });
+    expect(lease.getSnapshot().draftSource).toBe(before);
+    lease.release();
+    // A released lease offers and takes nothing.
+    expect(lease.planRedo()).toBeNull();
+    expect(lease.redo({ basedOnVersion: 2 })).toEqual({ applied: false, reason: "unavailable" });
   });
 
   it("refuses to move when another view holds the document, or anything is unsettled", async () => {
