@@ -209,6 +209,11 @@
       "purpose": "Settle pending file saves before a chat link opens its turn in the changes panel."
     },
     {
+      "path": "apps/web/src/lib/revealThreadTerminal.ts",
+      "anchor": "requestActiveSurfaceDeparture(threadRef, null,",
+      "purpose": "Settle pending file saves before a terminal reveal closes the sheet or switches the panel to its terminal."
+    },
+    {
       "path": "apps/web/src/components/ChatView.tsx",
       "anchor": "ScientRightPanelContent",
       "purpose": "Mount Scient artifacts and compute in the inherited right panel; useScientBrowserPresentation consumes fresh browser reveal intents and suppresses only the matching browser surface."
