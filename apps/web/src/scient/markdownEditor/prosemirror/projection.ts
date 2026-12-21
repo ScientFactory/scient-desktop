@@ -1,3 +1,4 @@
+import { detachedSourceText } from "@scientfactory/scient-document";
 import {
   applyMarkdownSourcePatches,
   createMarkdownSourceLedger,
@@ -33,8 +34,33 @@ export interface ScientMarkdownProjection {
   readonly parseEnvironment: MarkdownParseEnvironment;
 }
 
-interface MarkdownParseEnvironment {
+export interface MarkdownParseEnvironment {
   readonly references?: Readonly<Record<string, { readonly href: string; readonly title: string }>>;
+}
+
+/** Reference definitions of a whole document, as markdown-it collects them while parsing. */
+export function scientMarkdownParseEnvironment(
+  source: string,
+  ledger: MarkdownSourceLedger,
+): MarkdownParseEnvironment {
+  const environment = {};
+  // References belong to the document, not the paragraph using them.
+  if (ledger.hasReferenceDefinitions) scientMarkdownParser.tokenizer.parse(source, environment);
+  return environment;
+}
+
+/** Whether two environments resolve every reference label the same way. */
+export function sameScientMarkdownReferences(
+  before: MarkdownParseEnvironment,
+  after: MarkdownParseEnvironment,
+): boolean {
+  const a = before.references ?? {};
+  const b = after.references ?? {};
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => a[key]?.href === b[key]?.href && a[key]?.title === b[key]?.title)
+  );
 }
 
 function parseWithContext(source: string, environment: MarkdownParseEnvironment) {
@@ -154,7 +180,7 @@ function headingsAreOneLine(node: ProseMirrorNode): boolean {
   return oneLine;
 }
 
-function parseBlock(
+function parseBlockUncached(
   block: MarkdownSourceBlock,
   environment: MarkdownParseEnvironment,
 ): ProseMirrorNode {
@@ -187,15 +213,82 @@ function parseBlock(
   return withMarkdownSourceId(node, block.id);
 }
 
-export function createScientMarkdownProjection(source: string): ScientMarkdownProjection {
-  const ledger = createMarkdownSourceLedger(source);
-  const parseEnvironment = {};
-  // References belong to the document, not the paragraph using them. Collect
-  // definitions once; keep individual source slices as the projection owners.
-  if (ledger.hasReferenceDefinitions) {
-    scientMarkdownParser.tokenizer.parse(source, parseEnvironment);
+/**
+ * Parsed blocks by everything their parse reads: kind, source, the ledger's facts about nested
+ * syntax and style tags, and, for blocks that can hold a reference, the document's reference
+ * definitions. Nodes are immutable, so a hit is shared; only its source id is set per use.
+ * Keys are detached copies, so the cache never keeps an old document alive.
+ */
+const BLOCK_CACHE_ENTRIES = 4096;
+const BLOCK_CACHE_CHARACTERS = 4 * 1024 * 1024;
+const BLOCK_CACHE_MAX_SOURCE = 64 * 1024;
+const blockCache = new Map<string, ProseMirrorNode>();
+let blockCacheCharacters = 0;
+const environmentKeys = new WeakMap<MarkdownParseEnvironment, string>();
+
+function environmentKey(environment: MarkdownParseEnvironment): string {
+  let key = environmentKeys.get(environment);
+  if (key === undefined) {
+    const references = environment.references ?? {};
+    key = JSON.stringify(
+      Object.keys(references)
+        .sort()
+        .map((label) => [label, references[label]!.href, references[label]!.title]),
+    );
+    environmentKeys.set(environment, key);
   }
-  const children = ledger.blocks.map((block) => parseBlock(block, parseEnvironment));
+  return key;
+}
+
+function blockCacheKey(block: MarkdownSourceBlock, environment: MarkdownParseEnvironment): string {
+  return [
+    block.kind,
+    block.directionWrappedKind ?? "",
+    block.nestedBlockKinds.join(","),
+    block.styleTags === "unreadable" ? "\u0000unreadable" : block.styleTags.join("\u0001"),
+    // Only text with a bracket can use a reference definition.
+    block.source.includes("[") ? environmentKey(environment) : "",
+    block.source,
+  ].join("\u0002");
+}
+
+function parseBlock(
+  block: MarkdownSourceBlock,
+  environment: MarkdownParseEnvironment,
+): ProseMirrorNode {
+  if (block.source.length > BLOCK_CACHE_MAX_SOURCE) return parseBlockUncached(block, environment);
+  const key = blockCacheKey(block, environment);
+  const cached = blockCache.get(key);
+  if (cached) {
+    // Most recently used last.
+    blockCache.delete(key);
+    blockCache.set(key, cached);
+    return cached.attrs.sourceId === block.id ? cached : withMarkdownSourceId(cached, block.id);
+  }
+  const node = parseBlockUncached(block, environment);
+  const owned = detachedSourceText(key);
+  blockCache.set(owned, node);
+  blockCacheCharacters += owned.length;
+  for (const [oldest] of blockCache) {
+    if (blockCache.size <= BLOCK_CACHE_ENTRIES && blockCacheCharacters <= BLOCK_CACHE_CHARACTERS) {
+      break;
+    }
+    blockCache.delete(oldest);
+    blockCacheCharacters -= oldest.length;
+  }
+  return node;
+}
+
+/** The rich node for one ledger block, as a fresh projection builds it. */
+export function parseScientMarkdownBlock(
+  block: MarkdownSourceBlock,
+  environment: MarkdownParseEnvironment,
+): ProseMirrorNode {
+  return parseBlock(block, environment);
+}
+
+/** The document a projection of `ledger` shows: one node per block, or one empty paragraph. */
+export function scientMarkdownDocument(children: ProseMirrorNode[]): ProseMirrorNode {
   if (children.length === 0) {
     const paragraph = scientMarkdownSchema.nodes.paragraph?.create();
     if (!paragraph) throw new Error("Scient Markdown schema is missing paragraph.");
@@ -203,7 +296,25 @@ export function createScientMarkdownProjection(source: string): ScientMarkdownPr
   }
   const document = scientMarkdownSchema.topNodeType.createAndFill(null, children);
   if (!document) throw new Error("Unable to create the Scient Markdown document.");
+  return document;
+}
+
+/** A projection of a ledger parsed elsewhere (a worker, or an incremental update). */
+export function createScientMarkdownProjectionFromLedger(
+  ledger: MarkdownSourceLedger,
+  parseEnvironment: MarkdownParseEnvironment = scientMarkdownParseEnvironment(
+    ledger.source,
+    ledger,
+  ),
+): ScientMarkdownProjection {
+  const document = scientMarkdownDocument(
+    ledger.blocks.map((block) => parseBlock(block, parseEnvironment)),
+  );
   return { ledger, baselineDocument: document, document, parseEnvironment };
+}
+
+export function createScientMarkdownProjection(source: string): ScientMarkdownProjection {
+  return createScientMarkdownProjectionFromLedger(createMarkdownSourceLedger(source));
 }
 
 function sourceIdOf(node: ProseMirrorNode): string | null {
