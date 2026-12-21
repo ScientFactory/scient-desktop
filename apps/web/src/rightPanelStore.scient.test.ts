@@ -20,6 +20,7 @@ import {
 import {
   scientComputeSurface,
   scientGeneratedPdfSurface,
+  scientNewTabSurface,
   scientSourcesSurface,
 } from "./scient/rightPanel/surfaces";
 import type { ComputeContextId } from "./scient/compute/computeContextStore";
@@ -73,6 +74,31 @@ const staticImage = (runId: string): PreviewStaticImageSurfaceDescriptor => ({
 });
 
 describe("Scient right panel surfaces", () => {
+  it("keeps the active PDF when New tab opens Files and previews another PDF", () => {
+    const store = useRightPanelStore.getState();
+    const launcher = scientNewTabSurface("next");
+    store.openFile(refA, "A.pdf", undefined, "preview");
+    store.openScient(refA, launcher);
+    store.open(refA, "files");
+    store.closeSurface(refA, launcher.id);
+    store.openFile(refA, "B.pdf", undefined, "preview");
+
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel().activeSurfaceId).toBe("file:B.pdf");
+    expect(panel().surfaces.map((surface) => surface.id)).toEqual(["file:A.pdf", "file:B.pdf"]);
+
+    // Opening New tab from elsewhere must leave the background preview reusable.
+    store.openScient(refA, scientSourcesSurface());
+    store.openScient(refA, launcher);
+    store.openFile(refA, "C.pdf", undefined, "preview");
+    expect(
+      panel()
+        .surfaces.filter((surface) => surface.kind === "file")
+        .map((file) => file.id),
+    ).toEqual(["file:A.pdf", "file:C.pdf"]);
+  });
+
   // A malformed persisted entry is dropped instead of crashing the panel store's migration.
   it("preserves a closed inline panel while discarding transient popover visibility", () => {
     expect(
