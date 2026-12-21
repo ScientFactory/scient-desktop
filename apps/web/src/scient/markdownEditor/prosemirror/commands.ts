@@ -9,6 +9,7 @@ import {
 } from "prosemirror-commands";
 import type { Attrs, MarkType, Node as ProseMirrorNode, NodeType } from "prosemirror-model";
 import { liftListItem, wrapInList } from "prosemirror-schema-list";
+import { scientMarkdownHistoryIntentKey } from "./historyIntent";
 import { closeHistory, redo, undo } from "prosemirror-history";
 import {
   NodeSelection,
@@ -850,6 +851,8 @@ function runExplicitScientMarkdownCommand(
     state,
     dispatch &&
       ((transaction) => {
+        if (transaction.docChanged && separateHistory)
+          transaction.setMeta(scientMarkdownHistoryIntentKey, { group: "command", close: true });
         dispatch(
           transaction.docChanged && separateHistory ? closeHistory(transaction) : transaction,
         );

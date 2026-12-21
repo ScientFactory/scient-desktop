@@ -8,8 +8,9 @@ import {
 } from "prosemirror-commands";
 import { dropCursor } from "prosemirror-dropcursor";
 import { gapCursor } from "prosemirror-gapcursor";
-import type { Mark } from "prosemirror-model";
+import type { Mark, Node as ProseMirrorNode } from "prosemirror-model";
 import { history } from "prosemirror-history";
+import type { EditorState } from "prosemirror-state";
 import {
   inputRules,
   textblockTypeInputRule,
@@ -19,8 +20,9 @@ import {
 import { keymap, keydownHandler } from "prosemirror-keymap";
 import { getKeyboardPreferences } from "../../keyboard/preferences";
 import { liftListItem, sinkListItem, splitListItem } from "prosemirror-schema-list";
-import { Plugin, PluginKey, type Command } from "prosemirror-state";
+import { Plugin, PluginKey, type Command, type Transaction } from "prosemirror-state";
 import { popupTargetPlugin } from "./popupTarget";
+import { topLevelWindow } from "./changedBlocks";
 import { goToNextCell, tableEditing } from "prosemirror-tables";
 
 import { scientMarkdownDirectionPresentationPlugin } from "./directionPresentation";
@@ -31,6 +33,7 @@ import { scientMarkdownSchema, unstyleBoundaryWhitespace } from "./schema";
 import { imageUploadPlugin } from "./imageUploads";
 import { imageFigurePlugin } from "./imageFigures";
 import { scientMarkdownOutlinePlugin } from "./outline";
+import { scientMarkdownViewportPinsPlugin } from "./viewportPins";
 import { scientMarkdownSearchPlugin } from "./search";
 import { inlineTableArrow, inlineTableEnter } from "./tableNavigation";
 import { markdownTablePlugin } from "./tables";
@@ -55,6 +58,66 @@ export const scientMarkdownTransactionOriginKey = new PluginKey<ScientMarkdownTr
 
 const sourceIdentityPluginKey = new PluginKey("scientMarkdownSourceIdentity");
 
+/**
+ * The document's one undo history when it lives outside ProseMirror (the persistence session).
+ * Undo and redo then change the source there, and the rich view receives the result as an
+ * external update; ProseMirror keeps no history of its own.
+ */
+export interface ScientMarkdownExternalHistory {
+  undo(): boolean;
+  redo(): boolean;
+  canUndo(): boolean;
+  canRedo(): boolean;
+  /** Notifies when `canUndo`/`canRedo` may have changed. */
+  subscribe(listener: () => void): () => void;
+}
+
+export { scientMarkdownHistoryIntentKey, type ScientMarkdownHistoryIntent } from "./historyIntent";
+
+const externalHistoryKey = new PluginKey<ScientMarkdownExternalHistory | null>(
+  "scientMarkdownExternalHistory",
+);
+
+/** The external history this editor state routes undo to, or null for ProseMirror's own. */
+export function scientMarkdownExternalHistory(
+  state: EditorState,
+): ScientMarkdownExternalHistory | null {
+  return externalHistoryKey.getState(state) ?? null;
+}
+
+/** Undo or redo through whichever history owns this editor state. */
+export function runScientMarkdownHistory(
+  direction: "undo" | "redo",
+  state: EditorState,
+  dispatch?: (transaction: Transaction) => void,
+): boolean {
+  const external = scientMarkdownExternalHistory(state);
+  if (external) {
+    if (!dispatch) return direction === "undo" ? external.canUndo() : external.canRedo();
+    return direction === "undo" ? external.undo() : external.redo();
+  }
+  return runScientMarkdownCommand(direction, state, dispatch);
+}
+
+function externalHistoryPlugin(external: ScientMarkdownExternalHistory): Plugin {
+  return new Plugin({
+    key: externalHistoryKey,
+    state: { init: () => external, apply: (_transaction, value) => value },
+    props: {
+      handleDOMEvents: {
+        // The browser's own Edit menu and touch-bar undo arrive as input events.
+        beforeinput(_view, event) {
+          if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
+          event.preventDefault();
+          if (event.inputType === "historyUndo") external.undo();
+          else external.redo();
+          return true;
+        },
+      },
+    },
+  });
+}
+
 function requiredNodeType(name: string) {
   const type = scientMarkdownSchema.nodes[name];
   if (!type) throw new Error(`Scient Markdown schema is missing '${name}'.`);
@@ -78,7 +141,7 @@ function buildInputRules(): ReadonlyArray<InputRule> {
   ];
 }
 
-function buildKeyBindings(): Readonly<Record<string, Command>> {
+function buildKeyBindings(routeHistory: boolean): Readonly<Record<string, Command>> {
   const listItem = requiredNodeType("list_item");
   const bindings: Record<string, Command> = {
     ArrowLeft: inlineTableArrow("left"),
@@ -105,38 +168,113 @@ function buildKeyBindings(): Readonly<Record<string, Command>> {
     for (const key of scientMarkdownKeymapNames(id)) bindings[key] = command;
   };
   for (const [id, command] of SCIENT_MARKDOWN_COMMAND_SHORTCUTS) {
-    bind(id, (state, dispatch) => runScientMarkdownCommand(command, state, dispatch));
+    bind(id, (state, dispatch) =>
+      routeHistory && (command === "undo" || command === "redo")
+        ? runScientMarkdownHistory(command, state, dispatch)
+        : runScientMarkdownCommand(command, state, dispatch),
+    );
   }
   return bindings;
 }
 
-function sourceIdentityPlugin(): Plugin {
+/**
+ * Counts of the top-level identities in use, blocks without one under "". One mutable count is shared along a line of states
+ * and advanced in place; `owner` names the document it describes. A state that branches off an
+ * older one (an edit refused and rolled back, then another applied) finds a different owner and
+ * recounts once.
+ */
+interface SourceIdentityCounts {
+  owner: ProseMirrorNode;
+  readonly counts: Map<string, number>;
+}
+
+interface SourceIdentityState {
+  readonly doc: ProseMirrorNode;
+  readonly shared: SourceIdentityCounts;
+}
+
+function countIdentities(
+  doc: ProseMirrorNode,
+  from = 0,
+  to = doc.childCount,
+  counts = new Map<string, number>(),
+  delta = 1,
+): Map<string, number> {
+  for (let index = from; index < to; index += 1) {
+    // A block with no identity counts under the empty name.
+    const attr = doc.child(index).attrs.sourceId;
+    const id = typeof attr === "string" ? attr : "";
+    const next = (counts.get(id) ?? 0) + delta;
+    if (next > 0) counts.set(id, next);
+    else counts.delete(id);
+  }
+  return counts;
+}
+
+/**
+ * Every top-level block carries a unique source identity. An ordinary edit checks only the
+ * blocks it replaced against the shared counts. A missing identity, or one now used twice, is
+ * fixed by the same full pass as before, so which duplicate keeps its name is unchanged (the
+ * first in reading order).
+ */
+function sourceIdentityPlugin(): Plugin<SourceIdentityState> {
   let nextIdentity = 1;
-  return new Plugin({
-    key: sourceIdentityPluginKey,
-    appendTransaction: (transactions, _oldState, newState) => {
-      if (!transactions.some((transaction) => transaction.docChanged)) return null;
-      const seen = new Set<string>();
-      let transaction = newState.tr;
-      let changed = false;
-      newState.doc.forEach((node, offset) => {
-        const current = node.attrs.sourceId;
-        if (typeof current === "string" && current.length > 0 && !seen.has(current)) {
-          seen.add(current);
-          return;
-        }
-        let sourceId = `local-${nextIdentity}`;
+  const assign = (newState: EditorState) => {
+    const seen = new Set<string>();
+    let transaction = newState.tr;
+    let changed = false;
+    newState.doc.forEach((node, offset) => {
+      const current = node.attrs.sourceId;
+      if (typeof current === "string" && current.length > 0 && !seen.has(current)) {
+        seen.add(current);
+        return;
+      }
+      let sourceId = `local-${nextIdentity}`;
+      nextIdentity += 1;
+      while (seen.has(sourceId)) {
+        sourceId = `local-${nextIdentity}`;
         nextIdentity += 1;
-        while (seen.has(sourceId)) {
-          sourceId = `local-${nextIdentity}`;
-          nextIdentity += 1;
+      }
+      seen.add(sourceId);
+      transaction = transaction.setNodeMarkup(offset, undefined, { ...node.attrs, sourceId });
+      changed = true;
+    });
+    if (!changed) return null;
+    return transaction.setMeta("addToHistory", false);
+  };
+  return new Plugin<SourceIdentityState>({
+    key: sourceIdentityPluginKey,
+    state: {
+      init: (_config, state) => ({
+        doc: state.doc,
+        shared: { owner: state.doc, counts: countIdentities(state.doc) },
+      }),
+      apply: (transaction, previous) => {
+        if (!transaction.docChanged) return previous;
+        const { before, doc } = transaction;
+        if (previous.doc !== before || previous.shared.owner !== before)
+          return { doc, shared: { owner: doc, counts: countIdentities(doc) } };
+        const window = topLevelWindow(before, doc);
+        const { counts } = previous.shared;
+        countIdentities(before, window.start, window.endBefore, counts, -1);
+        countIdentities(doc, window.start, window.endAfter, counts, 1);
+        previous.shared.owner = doc;
+        return { doc, shared: previous.shared };
+      },
+    },
+    appendTransaction: (transactions, oldState, newState) => {
+      if (!transactions.some((transaction) => transaction.docChanged)) return null;
+      const state = sourceIdentityPluginKey.getState(newState) as SourceIdentityState | undefined;
+      if (state && state.doc === newState.doc && state.shared.owner === newState.doc) {
+        const window = topLevelWindow(oldState.doc, newState.doc);
+        let valid = !state.shared.counts.has("");
+        for (let index = window.start; valid && index < window.endAfter; index += 1) {
+          const id = newState.doc.child(index).attrs.sourceId;
+          valid = typeof id === "string" && id.length > 0 && state.shared.counts.get(id) === 1;
         }
-        seen.add(sourceId);
-        transaction = transaction.setNodeMarkup(offset, undefined, { ...node.attrs, sourceId });
-        changed = true;
-      });
-      if (!changed) return null;
-      return transaction.setMeta("addToHistory", false);
+        if (valid) return null;
+      }
+      return assign(newState);
     },
   });
 }
@@ -234,8 +372,17 @@ function boundaryWhitespacePlugin(): Plugin {
   });
 }
 
-export function buildScientMarkdownPlugins(): ReadonlyArray<Plugin> {
+export interface ScientMarkdownPluginOptions {
+  /** Routes undo/redo to this history and leaves ProseMirror's own history out. */
+  readonly history?: ScientMarkdownExternalHistory | undefined;
+}
+
+export function buildScientMarkdownPlugins(
+  options: ScientMarkdownPluginOptions = {},
+): ReadonlyArray<Plugin> {
+  const external = options.history;
   return [
+    ...(external ? [externalHistoryPlugin(external)] : []),
     sourceIdentityPlugin(),
     popupTargetPlugin(),
     boundaryWhitespacePlugin(),
@@ -245,18 +392,19 @@ export function buildScientMarkdownPlugins(): ReadonlyArray<Plugin> {
     imageUploadPlugin(),
     scientMarkdownSearchPlugin(),
     scientMarkdownOutlinePlugin(),
+    scientMarkdownViewportPinsPlugin(),
     imageFigurePlugin(),
     scientMarkdownResultsPlugin(),
     inputRules({ rules: [...buildInputRules()] }),
     (() => {
       let snapshot = getKeyboardPreferences();
-      let handler = keydownHandler(buildKeyBindings());
+      let handler = keydownHandler(buildKeyBindings(external !== undefined));
       return new Plugin({
         props: {
           handleKeyDown(view, event) {
             if (snapshot !== getKeyboardPreferences()) {
               snapshot = getKeyboardPreferences();
-              handler = keydownHandler(buildKeyBindings());
+              handler = keydownHandler(buildKeyBindings(external !== undefined));
             }
             return handler(view, event);
           },
@@ -264,7 +412,7 @@ export function buildScientMarkdownPlugins(): ReadonlyArray<Plugin> {
       });
     })(),
     keymap(baseKeymap),
-    history(),
+    ...(external ? [] : [history()]),
     markdownTablePlugin(),
     tableEditing(),
     gapCursor(),

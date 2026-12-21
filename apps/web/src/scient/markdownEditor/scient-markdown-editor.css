@@ -1497,3 +1497,26 @@ textarea.scient-markdown-math-source {
   .scient-result[data-result-state="unrecorded"]:not([data-scient-result-value]):has(> table) {
   outline: none;
 }
+
+/*
+ * Long documents (the editor's long-document class): the browser skips style, layout and paint
+ * for offscreen paragraphs and headings. They stay in the DOM and the accessibility tree, so
+ * selection, copy, find in page, screen readers and IME behave as before; `auto` sizes remember
+ * each block's last rendered height, so the scrollbar and scroll anchoring stay put. Only blocks
+ * with inline content take part: containing them changes no margin collapsing (their children
+ * are lines), while lists, quotes, tables and code keep their normal layout everywhere.
+ */
+.scient-markdown-document.is-scient-long-document > :is(p, h1, h2, h3, h4, h5, h6) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 3lh;
+}
+
+.scient-markdown-document.is-scient-long-document > :is(h1, h2, h3, h4, h5, h6) {
+  contain-intrinsic-block-size: auto 1.5lh;
+}
+
+/* Where the writer works (the selection's blocks, the pointer, focus), nothing is clipped. */
+.scient-markdown-document.is-scient-long-document
+  > :is(p, h1, h2, h3, h4, h5, h6):is(.is-scient-pinned, :hover, :focus-within) {
+  content-visibility: visible;
+}
