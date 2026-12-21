@@ -73,7 +73,8 @@ const decodeEchoReply = Schema.decodeSync(
 );
 
 const binary = ompQualifyBinary;
-const SCIENT_TOOL = "scient_fixture_echo";
+// Use a core name for the fake echo server so command-capable agents also offer it directly.
+const SCIENT_TOOL = "scient_skill_load";
 const TOKEN = "Bearer synthetic-scient-live-token";
 
 type ChatRequest = {
@@ -130,6 +131,11 @@ const textOf = (content: unknown): string =>
 const makeStubModel = () => {
   const requests: Array<ChatRequest> = [];
   const server = NodeHttp.createServer((request, response) => {
+    // Local provider discovery probes the endpoint before sending a chat request.
+    if (request.method === "GET") {
+      response.writeHead(404).end();
+      return;
+    }
     void readBody(request).then((raw) => {
       const body = JSON.parse(raw) as ChatRequest;
       requests.push(body);
@@ -180,6 +186,11 @@ const makeScriptedStubModel = (
 ) => {
   const requests: Array<ChatRequest> = [];
   const server = NodeHttp.createServer((request, response) => {
+    // Local provider discovery probes the endpoint before sending a chat request.
+    if (request.method === "GET") {
+      response.writeHead(404).end();
+      return;
+    }
     void readBody(request).then((raw) => {
       const body = JSON.parse(raw) as ChatRequest;
       requests.push(body);
@@ -1142,6 +1153,11 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
           const assignment = "Call the Scient echo tool, then report its result.";
           const requests: Array<ChatRequest & { readonly subagent: boolean }> = [];
           const stub = NodeHttp.createServer((request, response) => {
+            // Local provider discovery probes the endpoint before sending a chat request.
+            if (request.method === "GET") {
+              response.writeHead(404).end();
+              return;
+            }
             void readBody(request).then((raw) => {
               const body = JSON.parse(raw) as ChatRequest;
               const names = body.tools?.map((tool) => tool.function?.name) ?? [];
@@ -1496,7 +1512,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
           const root = yield* scopedRoot("discoverable");
           const mcp = makeFakeScientMcp();
           const mcpPort = yield* listen(mcp.server);
-          const essential = 'loadMode: "essential",';
+          const essential = "loadMode: tool.loadMode,";
           const extension = yield* writeOmpExtensionFiles({
             target: ompQualifyTarget,
             directory: root,
@@ -1504,7 +1520,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
             source: (bootstrapPath) => {
               const source = ompScientExtensionSource(ompQualifyTarget, bootstrapPath);
               expect(source.split(essential)).toHaveLength(2);
-              return source.replace(essential, "");
+              return source.replace(essential, 'loadMode: "discoverable",');
             },
             bootstrap: {
               endpoint: `http://127.0.0.1:${mcpPort}/mcp`,
@@ -1548,7 +1564,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
 });
 
 describe.runIf(binary)("native OMP ordinary tool activity", () => {
-  it.effect.each(
+  it.live.each(
     (["completion", "stop", "process-loss"] as const).map((mode) => ({
       caseTitle:
         mode === "completion"
@@ -1625,7 +1641,7 @@ describe.runIf(binary)("native OMP ordinary tool activity", () => {
             yield* until(
               (event) =>
                 event.type === "turn_item.updated" &&
-                event.turnItem.type === "dynamic_tool" &&
+                event.turnItem.type === "command_execution" &&
                 typeof event.turnItem.output === "string" &&
                 event.turnItem.output.includes("OMP_TOOL_PARTIAL"),
             );
@@ -1641,39 +1657,36 @@ describe.runIf(binary)("native OMP ordinary tool activity", () => {
             const terminal = yield* until((event) => event.type === "turn.terminal");
             expect(terminal).toMatchObject({ status: "completed" });
           }
-          const starts = events.flatMap((event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "dynamic_tool" &&
-            event.turnItem.status === "running"
-              ? [event.turnItem]
-              : [],
+          const items = events.flatMap((event) =>
+            event.type === "turn_item.updated" ? [event.turnItem] : [],
           );
-          const bash = starts.find((item) => item.toolName === "bash");
+          const commands = items.filter((item) => item.type === "command_execution");
+          const bash = commands.find((item) => item.status === "running");
           expect(bash, "native bash did not start").toBeDefined();
           if (!bash) return yield* Effect.die(new Error("Native bash did not start."));
-          expect(bash.input).toEqual({ command });
-          const completed = events.flatMap((event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "dynamic_tool" &&
-            event.turnItem.status !== "running"
-              ? [event.turnItem]
-              : [],
+          expect(bash.input).toBe(command);
+          const bashEnds = commands.filter(
+            (item) => item.id === bash.id && item.status !== "running",
           );
-          const bashEnds = completed.filter((item) => item.id === bash.id);
           expect(bashEnds).toHaveLength(1);
-          expect(bashEnds[0]?.toolName).toBe("bash");
           expect(bashEnds[0]?.status).toBe(
             mode === "stop" ? "interrupted" : mode === "process-loss" ? "failed" : "completed",
           );
-          expect(bashEnds[0]?.input).toEqual({ command });
+          expect(bashEnds[0]?.input).toBe(command);
           expect(bashEnds[0]?.output).toContain(
             mode !== "completion" ? "OMP_TOOL_PARTIAL" : "OMP_TOOL_RESULT",
           );
           if (mode === "completion") {
-            const read = starts.find((item) => item.toolName === "read");
+            expect(bashEnds[0]?.exitCode).toBe(0);
+            const reads = items
+              .filter((item) => item.type === "dynamic_tool")
+              .filter((item) => item.toolName === "read");
+            const read = reads.find((item) => item.status === "running");
             expect(read, "native read did not start").toBeDefined();
             expect(read?.input).toEqual({ path: filePath });
-            const readEnds = completed.filter((item) => item.id === read?.id);
+            const readEnds = reads.filter(
+              (item) => item.id === read?.id && item.status !== "running",
+            );
             expect(readEnds).toHaveLength(1);
             expect(readEnds[0]?.output).toContain("OMP_FILE_RESULT");
             expect(readEnds[0]?.input).toEqual({ path: filePath });

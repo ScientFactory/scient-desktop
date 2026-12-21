@@ -1283,8 +1283,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
               type: "extension_ui_request",
               id: "plan-select-1",
               method: "select",
-              title: 'Carry out the plan "study"?',
-              options: ["Approve and carry out", "Refine plan"],
+              title: 'Approve plan "study" and start implementation?',
+              options: ["Approve and execute", "Refine plan"],
               approval: true,
               planFilePath: "/tmp/artifacts/study-plan.md",
             },
@@ -1362,8 +1362,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
               type: "extension_ui_request",
               id: "plan-select-2",
               method: "select",
-              title: 'Carry out the plan "study"?',
-              options: ["Approve and carry out", "Refine plan"],
+              title: 'Approve plan "study" and start implementation?',
+              options: ["Approve and execute", "Refine plan"],
               approval: true,
               planFilePath: "/tmp/artifacts/study-plan.md",
             },
@@ -1381,7 +1381,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
             .respondToRuntimeRequest({
               requestId: approveRequest.runtimeRequest.id,
               decision: "accept",
-              answers: { "plan-select-2": "Approve and carry out" },
+              answers: { "plan-select-2": "Approve and execute" },
             })
             .pipe(Effect.timeout("2 seconds"), TestClock.withLive);
 
@@ -1397,7 +1397,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           assert.deepEqual(responses, [
             { id: "plan-select-1", value: "Refine plan" },
             { id: "plan-refine-1", value: "Include validation step" },
-            { id: "plan-select-2", value: "Approve and carry out" },
+            { id: "plan-select-2", value: "Approve and execute" },
           ]);
         }),
       ),

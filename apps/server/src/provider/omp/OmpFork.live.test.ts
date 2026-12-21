@@ -63,6 +63,11 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi fork history", () => {
           let sawImage = false;
           let failure: string | undefined;
           const server = NodeHttp.createServer((request, response) => {
+            // Local provider discovery probes the endpoint before sending a chat request.
+            if (request.method === "GET") {
+              response.writeHead(404).end();
+              return;
+            }
             let raw = "";
             request.on("data", (chunk) => {
               raw += chunk;

@@ -88,6 +88,11 @@ const startStub = () =>
           (resolve) => {
             const requests: Array<StubRequest> = [];
             const server = NodeHttp.createServer((request, response) => {
+              // Local provider discovery probes the endpoint before sending a chat request.
+              if (request.method === "GET") {
+                response.writeHead(404).end();
+                return;
+              }
               let raw = "";
               request.on("data", (chunk) => (raw += chunk));
               request.on("end", () => {
