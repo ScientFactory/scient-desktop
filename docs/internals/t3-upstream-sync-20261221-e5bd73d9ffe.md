@@ -108,7 +108,7 @@ deleted automatically, leaving 80 paths for manual resolution.
   after credentials. A single word followed by a backslash path is still searched, as
   `intranet/report.pdf` already was.
 - On macOS, the provider-switch case `prior-images-reasoning-change-replacement-small-native`
-  fails locally but passed on hosted Linux at the merge commit. Backing out this branch's shared
+  fails locally but passed on hosted Linux at the merge commit and at `0b62faf0448`. Backing out this branch's shared
   edits did not change the local result.
 
 - Known gaps: native Windows and Linux, mobile devices, real provider calls, live Scient
@@ -120,6 +120,15 @@ GPT-6.3 Astra at high effort reviewed the merge read-only. It found no new agent
 and confirmed asset packaging, the extracted sources, speech dependencies and the recording
 correction cleanup. Its six test-fixture findings, the mobile Tools exposure, the terminal
 save guard and the French string were fixed as listed above.
+
+## Live review
+
+On macOS, the isolated Electron app at `2e5c5586590` showed the Scient Connect join request
+switch with Scient wording, kept its value across reopening Settings and was restored. Settings
+navigation and search offer no Tools page. Checked light, dark, Hebrew and 400 px layouts, and
+the ported microphone refresh. The screenshots and limits are in the ScientFactory workspace
+under `reviews/t3-sync-e5bd73d9ffe-20261221/`. The owner accepts this agent review for the
+alignment.
 
 ## Follow-ups
 
