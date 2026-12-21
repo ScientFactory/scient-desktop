@@ -552,10 +552,14 @@ export const makeOmpRpcProcess = Effect.fn("makeOmpRpcProcess")(function* (
             }),
       ),
     );
-  env[SCIENT_CONNECTOR_LOAD_MODE_ENV] = scientConnectorLoadMode(target, {
+  const loadMode = scientConnectorLoadMode(target, {
     version,
     runtimeVersion,
   });
+  // The extension defaults to essential. Older stock OMP also passes the
+  // launch environment to shell commands, so omit the redundant setting.
+  if (loadMode === "essential") delete env[SCIENT_CONNECTOR_LOAD_MODE_ENV];
+  else env[SCIENT_CONNECTOR_LOAD_MODE_ENV] = loadMode;
   if (target.driverKind === "scient") {
     delete env.SCIENT_AGENT_ENABLE_SOURCES;
     // Scient shows pages in its own browser, so the agent opens no system browser beside it.

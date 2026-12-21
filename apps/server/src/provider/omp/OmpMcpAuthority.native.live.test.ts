@@ -107,6 +107,11 @@ describe.runIf(ompQualifyBinary)("installed native OMP MCP authority", () => {
             Layer.build,
           );
           const modelServer = NodeHttp.createServer((request, response) => {
+            // Local provider discovery probes the endpoint before sending a chat request.
+            if (request.method === "GET") {
+              response.writeHead(404).end();
+              return;
+            }
             let raw = "";
             request.setEncoding("utf8");
             request.on("data", (chunk: string) => {

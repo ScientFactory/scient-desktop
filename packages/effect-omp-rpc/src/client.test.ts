@@ -1355,4 +1355,57 @@ describe("desktop RPC observations", () => {
       }),
     ),
   );
+
+  it.effect("accepts OMP 19.8.6 additive state fields and approval-flagged select metadata", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* negotiate(h.stdout, h.stdin);
+        const pending = yield* h.client.getState().pipe(Effect.forkScoped);
+        const request = yield* h.takeCommand;
+        yield* h.respond(request, {
+          isStreaming: false,
+          planModeEnabled: true,
+          fastModeSupported: true,
+          extendedContextEnabled: false,
+          computerActive: true,
+          dictationAvailable: true,
+          advisorEnabled: true,
+          advisors: [
+            {
+              name: "reviewer",
+              status: "running",
+              model: { provider: "openai", id: "gpt-6" },
+            },
+          ],
+        });
+        expect(yield* Fiber.join(pending)).toEqual({ isStreaming: false });
+
+        const selectFrame = {
+          type: "extension_ui_request",
+          id: "plan-approve-1",
+          method: "select",
+          title: "Approve plan?",
+          options: ["Approve and execute", "Refine plan"],
+          approval: true,
+          toolCallId: "call-1",
+          parentToolCallId: "parent-call-1",
+          planFilePath: "/tmp/PLAN.md",
+        };
+        yield* Queue.offer(h.stdout, line(selectFrame));
+        const notifications = yield* h.drain;
+        expect(notifications).toHaveLength(1);
+        expect(notifications[0]?._tag).toBe("Event");
+        expect(eventsOf(notifications)).toEqual([
+          expect.objectContaining({
+            type: "extension_ui_request",
+            id: "plan-approve-1",
+            method: "select",
+            title: "Approve plan?",
+            options: ["Approve and execute", "Refine plan"],
+          }),
+        ]);
+      }),
+    ),
+  );
 });

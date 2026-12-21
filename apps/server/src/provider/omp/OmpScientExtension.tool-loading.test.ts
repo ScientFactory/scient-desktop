@@ -212,10 +212,19 @@ it("bounds always-sent schemas on capable runtimes and preserves deferred and le
           mode === "discoverable" ? "discoverable" : "essential",
         );
         expect(tools.find((tool) => tool.name === "delegate_task")?.loadMode).toBe("essential");
+        // Essential Scient core tools omit MCP server route metadata so OMP 19.8.6+ MCP
+        // auto-namespacing cannot evict them from the top-level tool list into eval.
+        const coreTool = tools.find((tool) => tool.name === "delegate_task") as
+          | Record<string, unknown>
+          | undefined;
+        expect(coreTool?.mcpServerName).toBeUndefined();
+        expect(coreTool?.mcpServerDescription).toBeUndefined();
+        expect(coreTool?.mcpToolName).toBeUndefined();
         // The server's first instruction line becomes its catalog description.
         expect(tools.find((tool) => tool.name === "scient_connector_list")).toMatchObject({
           mcpServerName: "Scient",
           mcpServerDescription: "Scient workspace tools.",
+          mcpToolName: "scient_connector_list",
         });
         // A connector whose server sends no instructions is described by its name.
         expect(tools.find((tool) => tool.name === "github__search_records")).toMatchObject({

@@ -1875,7 +1875,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
         let interruptBreaksSession = false;
         const interrupt = Effect.fn("OmpAdapterV2.interrupt")(function* () {
           const graceful = Effect.gen(function* () {
-            const { settled } = yield* runtime.pause;
+            const { settled, betweenTurns } = yield* runtime.pause;
+            // Between turns Stop targets background work. A foreground abort
+            // can acknowledge without cancelling the already promoted shell.
+            if (betweenTurns) return false;
             const result = yield* client.command({ type: "abort_and_restore_queue" });
             const data = result.data;
             if (isRecord(data)) {
@@ -1903,20 +1906,26 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             }
             yield* settled;
             yield* recordTurnEntry;
+            // An abort can settle the turn while an earlier shell job keeps running.
+            // Use the owned-process fallback before reporting that work as stopped.
+            const state = yield* client.getState();
+            if (state.hasPendingAsyncWork || state.awaitedJobs?.length) return false;
             yield* onUpdate({ type: "background", pending: false });
+            return true;
           });
           // Bound command acknowledgement and event settlement together. A hung RPC
           // must take the same owned-process cleanup path as a failed abort.
-          yield* graceful.pipe(
+          const stopped = yield* graceful.pipe(
             Effect.timeout("3 seconds"),
-            Effect.catch(() =>
-              Effect.gen(function* () {
-                interruptBreaksSession = true;
-                yield* stopOwnedProcess;
-                yield* closeSession(Exit.void);
-              }).pipe(Effect.uninterruptible),
-            ),
+            Effect.orElseSucceed(() => false),
           );
+          if (!stopped) {
+            yield* Effect.gen(function* () {
+              interruptBreaksSession = true;
+              yield* stopOwnedProcess;
+              yield* closeSession(Exit.void);
+            }).pipe(Effect.uninterruptible);
+          }
         });
         const native: NativeSession = {
           stopSubagent: Effect.fn("OmpAdapterV2.stopSubagent")(
@@ -2074,16 +2083,22 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 });
               if (model.provider.startsWith("scient_") && client.refreshModels)
                 yield* client.refreshModels();
-              // SCIENT-FORK: a /plan message sends its task as the prompt.
-              const prompt = yield* payload(
-                planCommand?.type === "enter"
-                  ? { ...turnInput.message, text: planCommand.task }
-                  : turnInput.message,
-                {
-                  provider: model.provider,
-                  id: model.modelId,
-                },
-              );
+              // SCIENT-FORK: /goal, /plan exit, and bare /plan answer through their own RPC
+              // commands without sending a prompt; only /plan <task> and ordinary turns build one.
+              const prompt =
+                goalCommand !== null ||
+                planCommand?.type === "exit" ||
+                (planCommand?.type === "enter" && planCommand.task === "")
+                  ? undefined
+                  : yield* payload(
+                      planCommand?.type === "enter"
+                        ? { ...turnInput.message, text: planCommand.task }
+                        : turnInput.message,
+                      {
+                        provider: model.provider,
+                        id: model.modelId,
+                      },
+                    );
               const selected = getModelSelectionStringOptionValue(
                 turnInput.modelSelection,
                 "thinkingLevel",
@@ -2304,6 +2319,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               )
                 return;
               // SCIENT-FORK:END
+              if (prompt === undefined) return;
               yield* onUpdate({ type: "offered", nativeTurnId });
               yield* client.prompt({ ...prompt, streamingBehavior: "steer" }).pipe(
                 // send() only writes/schedules the command. The correlated native

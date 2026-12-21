@@ -90,6 +90,11 @@ describe.runIf(ompQualifyBinary)("installed native OMP background continuation",
           });
           const thirdRequest = Promise.withResolvers<void>();
           const server = NodeHttp.createServer((request, response) => {
+            // Local provider discovery probes the endpoint before sending a chat request.
+            if (request.method === "GET") {
+              response.writeHead(404).end();
+              return;
+            }
             let body = "";
             request.setEncoding("utf8");
             request.on("data", (chunk: string) => {
@@ -115,9 +120,11 @@ describe.runIf(ompQualifyBinary)("installed native OMP background continuation",
                       function: {
                         name: "bash",
                         arguments: JSON.stringify({
-                          command: `echo $$ > '${pidFile}'; read -r release < '${releaseFile}'; printf 'BACKGROUND_RESULT'; : > '${doneFile}'`,
-                          async: true,
-                          timeout: 60,
+                          // The embedded shell's $$ is the agent. Record the child itself.
+                          command: `/bin/sh -c 'echo $$ > "$1"; read -r release < "$2"; printf BACKGROUND_RESULT; : > "$3"' sh "${pidFile}" "${releaseFile}" "${doneFile}"`,
+                          // Current bash promotes a long call after 60 seconds.
+                          // Leave the job alive for the receipt and the release gate.
+                          timeout: 120,
                         }),
                       },
                     },
@@ -200,7 +207,7 @@ describe.runIf(ompQualifyBinary)("installed native OMP background continuation",
             stateDir: NodePath.join(root, "state"),
             attachmentsDir: root,
             environment,
-            receiptTimeoutMs: 30_000,
+            receiptTimeoutMs: 80_000,
             makeProcess: (options) =>
               factory(options).pipe(
                 Effect.map((client) => ({
@@ -223,7 +230,9 @@ describe.runIf(ompQualifyBinary)("installed native OMP background continuation",
               yield* send("Run the background job");
               const parent = yield* waitFor(
                 (p) =>
+                  // Stop during the turn-end checkpoint interrupts the parent itself.
                   p.runs[0]?.status === "completed" &&
+                  p.runs[0].checkpointId !== null &&
                   p.providerThreads.some(
                     (thread) => (thread.pendingBackgroundTasks?.length ?? 0) > 0,
                   ),
@@ -374,6 +383,6 @@ describe.runIf(ompQualifyBinary)("installed native OMP background continuation",
           );
         }),
       ).pipe(Effect.provide(dependencies)),
-    90_000,
+    150_000,
   );
 });
