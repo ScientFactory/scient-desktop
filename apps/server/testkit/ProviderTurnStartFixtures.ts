@@ -38,6 +38,7 @@ export const layer = Layer.mergeAll(
   layerNoTaskFolders,
   Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
   Layer.mock(GitWorkflow.GitWorkflowService)({
+    repositoryRoot: () => Effect.succeed(null),
     pruneWorktrees: () => Effect.void,
     createWorktree: () => Effect.succeed({} as never),
   }),

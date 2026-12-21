@@ -226,9 +226,16 @@ export function evaluateRouteQuota(
     };
 
     if (provider.driver === "cursor" && canonical) {
-      const rails = /^(auto|default|grok|composer)/.test(canonical)
-        ? ["apiPercentUsed", "autoPercentUsed"]
-        : ["apiPercentUsed"];
+      const total = accountWindows.find((window) => window.id === "totalPercentUsed");
+      const rails =
+        total &&
+        current(total) === "blocked" &&
+        (!accountWindows.some(({ id }) => id === "apiPercentUsed") ||
+          !accountWindows.some(({ id }) => id === "autoPercentUsed"))
+          ? ["totalPercentUsed"]
+          : /^(auto|default|grok|composer)/.test(canonical)
+            ? ["apiPercentUsed", "autoPercentUsed"]
+            : ["apiPercentUsed"];
       const readings = rails.map((id) => accountWindows.find((window) => window.id === id));
       const blocked = readings.filter(
         (window): window is ServerProviderUsageWindow =>
@@ -361,12 +368,17 @@ export function exhaustedUsageWindow(
         return limits.find(({ id }) => id === "totalPercentUsed");
       return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
     case "antigravity": {
+      const requiredPools =
+        windows.some(({ id }) => id.startsWith("gemini-")) &&
+        windows.some(({ id }) => id.startsWith("3p-"))
+          ? 2
+          : 1;
       const pools = new Set<string>();
       return limits.find(({ id }) => {
         const pool = /^(gemini|3p)-/.exec(id)?.[1];
         if (!pool) return true;
         pools.add(pool);
-        return pools.size === 2;
+        return pools.size === requiredPools;
       });
     }
     default:

@@ -29,6 +29,7 @@ it.effect("preserves the settings failure when provider environment resolution f
       updateSettings: () => Effect.fail(settingsError),
       updateProviderInstance: () => Effect.fail(settingsError),
       updateProjectMcpServer: () => Effect.fail(settingsError),
+      updateProjectSettingsOverrides: () => Effect.fail(settingsError),
       withThreadSectionCatalog: () => Effect.die("unused in this fixture"),
       hasLegacyAntigravityHistory: () => Effect.die("Unexpected Antigravity history read"),
       withSettingsSnapshot: () => Effect.fail(settingsError),

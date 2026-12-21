@@ -80,7 +80,8 @@ import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
 import { useEnvironmentQuery } from "~/state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
 import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
-import { formatRelativeTimeLabel, formatShortTimestamp } from "~/timestampFormat";
+import { formatShortTimestamp } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { orderSavedLogins, possibleDuplicates, savedLogins, type SavedLogin } from "./savedLogins";
 import { HujiSetup } from "./HujiSetup";
 import { VerificationCode } from "./VerificationCode";
@@ -258,7 +259,7 @@ function AccountRow({
     ? messages(UNIVERSITY_STATUS_LABELS["signing-in"])
     : accountStatusLabel(
         account,
-        (iso) => formatRelativeTimeLabel(iso, undefined, messages),
+        (iso) => formatRelativeTimeLabel(iso, messages),
         messages,
         interrupted,
         snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
@@ -266,7 +267,7 @@ function AccountRow({
   const showSignedIn = university && !working && account.signIn?.state === "signed-in";
   const lastSeen =
     university && account.signIn?.state === "signed-in"
-      ? formatRelativeTimeLabel(account.signIn.at, undefined, messages)
+      ? formatRelativeTimeLabel(account.signIn.at, messages)
       : undefined;
   const signInAsPerson = useSignIn(environmentId);
   const signIn = (accountId: AccountId) => {
@@ -941,7 +942,7 @@ export function SavedPasswordsDialog({
                           )
                             ? gt`Password refused`
                             : login.workedAt
-                              ? gt`Worked ${{ time: formatRelativeTimeLabel(login.workedAt, undefined, messages) }}`
+                              ? gt`Worked ${{ time: formatRelativeTimeLabel(login.workedAt, messages) }}`
                               : undefined,
                         ]
                           .filter(Boolean)

@@ -14,6 +14,7 @@ import {
   withComposerCitationComment,
 } from "@t3tools/shared/composerCitations";
 // SCIENT-FORK:END
+import type { ComposerContextReferenceOccurrence } from "@t3tools/shared/composerContextReferences";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
@@ -35,6 +36,7 @@ export {
 // SCIENT-FORK: "feedback" opens "Send feedback to Scient".
 export type ComposerSlashCommand =
   | "model"
+  | "secret"
   | "side"
   | "btw"
   | "clear"
@@ -232,10 +234,11 @@ export function collapseExpandedComposerCursor(
   text: string,
   cursorInput: number,
   literalText = false,
+  contextReferences?: ReadonlyArray<ComposerContextReferenceOccurrence>,
 ): number {
   if (literalText) return clampCursor(text, cursorInput);
   const expandedCursor = clampCursor(text, cursorInput);
-  const segments = splitPromptIntoComposerSegments(text);
+  const segments = splitPromptIntoComposerSegments(text, contextReferences);
   if (segments.length === 0) {
     return expandedCursor;
   }

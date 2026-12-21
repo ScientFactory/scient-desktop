@@ -158,7 +158,7 @@ describe("WSL package capability in slim Windows builds", () => {
                 Effect.sync(() => {
                   relaunchReasons.push(reason);
                 }),
-              register: Effect.void,
+              register: () => Effect.void,
             }),
           ),
         );

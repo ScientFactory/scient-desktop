@@ -16,7 +16,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 179 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 183 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
@@ -151,6 +151,10 @@ layer("059_OrchestrationV2", (it) => {
         [177, "RemoteDelegatedTaskIndex"],
         [178, "TurnPlanningIndexes"],
         [179, "LiveWindowReadIndexes"],
+        [180, "TaskFolderBaseBranch"],
+        [181, "DeletedThreadWorktreeIndex"],
+        [182, "PullRequestWatchCandidateIndex"],
+        [183, "RemoteResultIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -295,6 +299,10 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 177, name: "RemoteDelegatedTaskIndex" },
         { migration_id: 178, name: "TurnPlanningIndexes" },
         { migration_id: 179, name: "LiveWindowReadIndexes" },
+        { migration_id: 180, name: "TaskFolderBaseBranch" },
+        { migration_id: 181, name: "DeletedThreadWorktreeIndex" },
+        { migration_id: 182, name: "PullRequestWatchCandidateIndex" },
+        { migration_id: 183, name: "RemoteResultIndex" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

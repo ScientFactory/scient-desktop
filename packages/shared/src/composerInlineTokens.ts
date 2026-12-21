@@ -43,6 +43,8 @@ export interface CollectComposerInlineTokensOptions {
   readonly preserveTrailingFrom?: ReadonlyArray<ComposerInlineToken>;
   /** Formulas keep their literal tokens; without it, nothing is read as math. */
   readonly findMath?: FindMathRanges;
+  /** The text's own `collectComposerContextReferences` result, when the caller already has it. */
+  readonly contextReferences?: ReadonlyArray<{ start: number; end: number }>;
 }
 
 export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
@@ -224,10 +226,14 @@ export function composerMathRanges(
   text: string,
   findMath: FindMathRanges,
   mentions: ReadonlyArray<ComposerInlineToken> = collectMentionTokens(text),
+  contextReferences: ReadonlyArray<{
+    start: number;
+    end: number;
+  }> = collectComposerContextReferences(text),
 ) {
   const links = [
     ...mentions.filter((mention) => mention.type === "mention" && mention.source.startsWith("[")),
-    ...collectComposerContextReferences(text),
+    ...contextReferences,
   ];
   let masked = "";
   let maskedThrough = 0;
@@ -350,13 +356,13 @@ export function collectComposerInlineTokens(
 
   // Context chip labels are captured/display data, not composer Skill or file
   // selections. Preserve token offsets for the editor without parsing the labels.
-  const references = collectComposerContextReferences(text);
+  const references = options.contextReferences ?? collectComposerContextReferences(text);
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.
   // Confirmed trailing file links are masked too, so a kept chip is not read as TeX.
   const math =
     matches.length > 0 && options.findMath
-      ? composerMathRanges(text, options.findMath, matches)
+      ? composerMathRanges(text, options.findMath, matches, references)
       : [];
   const excludedRanges = [...references, ...math];
   const sorted = matches

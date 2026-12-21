@@ -64,6 +64,7 @@ describe("Antigravity Gemini quotas", () => {
 
   it("an older account's one Gemini quota still holds back every Gemini model", () => {
     const aggregate = withWindows([quota("gemini-quota", 100)]);
+    expect(exhaustedUsageWindow(aggregate, now, null)?.id).toBe("gemini-quota");
     expect(exhaustedUsageWindow(aggregate, now, "gemini-4-argon-high")?.id).toBe("gemini-quota");
     expect(exhaustedUsageWindow(aggregate, now, "gemini-4-carbon")?.id).toBe("gemini-quota");
   });
@@ -71,6 +72,8 @@ describe("Antigravity Gemini quotas", () => {
 
 describe("Scient quota pools", () => {
   it.each([
+    ["cursor", "totalPercentUsed", "auto"],
+    ["cursor", "totalPercentUsed", "claude-opus-5-5"],
     ["antigravity", "3p-weekly", "claude-opus-5-5"],
     ["claudeAgent", "seven_day_fable", "claude-fable-5-1"],
   ] as const)("a spent %s %s pool holds back %s", (driver, id, model) => {

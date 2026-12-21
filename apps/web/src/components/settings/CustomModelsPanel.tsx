@@ -59,7 +59,7 @@ import { useAccounts } from "~/scient/accounts/useAccounts";
 import { accountEditorLink } from "~/scient/accounts/accountsLink";
 import { customModelTarget } from "~/scient/accounts/keyUses";
 import { accountStatusLabel } from "~/scient/accounts/accountsView";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { CustomModelSavedKeyPicker } from "./CustomModelSavedKeyPicker";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -296,7 +296,7 @@ export function EditableCustomModelsContent({
   const keyLine = (account: AccountSummary) => {
     const state = accountStatusLabel(
       account,
-      (iso) => formatRelativeTimeLabel(iso, undefined, messages),
+      (iso) => formatRelativeTimeLabel(iso, messages),
       messages,
     );
     return state

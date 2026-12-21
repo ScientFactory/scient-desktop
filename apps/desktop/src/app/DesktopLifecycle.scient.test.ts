@@ -198,7 +198,7 @@ describe("Scient DesktopLifecycle background running", () => {
     );
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+        yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
         const state = yield* DesktopState.DesktopState;
         appListeners.get("window-all-closed")?.();
         if (expectQuit) yield* Deferred.await(quitRequested);
@@ -290,7 +290,7 @@ describe("Scient DesktopLifecycle background running", () => {
       quitGuard.sources.length = 0;
       yield* Effect.scoped(
         Effect.gen(function* () {
-          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
           const desktop = yield* DesktopState.DesktopState;
           if (duringSave) yield* Ref.set(desktop.quitting, true);
           yield* Ref.set(desktop.updateOnQuit, (choice) =>
@@ -365,7 +365,7 @@ describe("Scient DesktopLifecycle background running", () => {
         );
         const result = yield* Effect.scoped(
           Effect.gen(function* () {
-            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+            yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
             // The backend launch reads it first; its keychain deferral is fixed from then on.
             yield* backgroundRunningInEffect;
             yield* (yield* DesktopAppSettings.DesktopAppSettings).setKeepRunningInBackground(
@@ -469,7 +469,7 @@ describe("Scient DesktopLifecycle background running", () => {
         quitGuard.prompt = "cancelled";
         yield* Effect.scoped(
           Effect.gen(function* () {
-            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+            yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
             yield* Ref.set((yield* DesktopState.DesktopState).background, background);
             appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
             if (shows === "nothing") {

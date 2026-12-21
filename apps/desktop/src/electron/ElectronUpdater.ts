@@ -7,12 +7,18 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { AppImageUpdater, DebUpdater, MacUpdater, autoUpdater } from "electron-updater";
-import { autoUpdater as nativeUpdater } from "electron";
+import * as Electron from "electron";
+import {
+  AppImageUpdater,
+  autoUpdater,
+  CancellationToken,
+  DebUpdater,
+  MacUpdater,
+} from "electron-updater";
 import { MacUpdatePreparation } from "./MacUpdatePreparation.ts";
 
 let macPreparation: MacUpdatePreparation | undefined;
-const getMacPreparation = () => (macPreparation ??= new MacUpdatePreparation(nativeUpdater));
+const getMacPreparation = () => (macPreparation ??= new MacUpdatePreparation(Electron.autoUpdater));
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -308,16 +314,23 @@ export const make = ElectronUpdater.of({
       catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),
-  downloadUpdate: Effect.suspend(() => {
+  downloadUpdate: Effect.callback<void, ElectronUpdaterDownloadUpdateError>((resume) => {
     const channel = autoUpdater.channel;
-    return Effect.tryPromise({
-      // Native preparation arms install-on-quit; never replace its consent-bound generation.
-      try: () => {
-        if (autoUpdater instanceof MacUpdater) getMacPreparation().assertCanDownload();
-        return autoUpdater.downloadUpdate();
-      },
-      catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
-    }).pipe(Effect.asVoid);
+    const token = new CancellationToken();
+    const settled = Promise.try(() => {
+      // SCIENT-FORK:START — preserve the consent-bound native installation.
+      if (autoUpdater instanceof MacUpdater) getMacPreparation().assertCanDownload();
+      // SCIENT-FORK:END
+      return autoUpdater.downloadUpdate(token);
+    }).then(
+      () => resume(Effect.void),
+      (cause) => resume(Effect.fail(new ElectronUpdaterDownloadUpdateError({ channel, cause }))),
+    );
+    // electron-updater reuses the same promise across channels until cancellation cleanup finishes.
+    return Effect.promise(() => {
+      token.cancel();
+      return settled;
+    });
   }),
   prepareUpdate: Effect.fn("ElectronUpdater.prepareUpdate")(function (expectedVersion) {
     if (!(autoUpdater instanceof MacUpdater)) return Effect.void;

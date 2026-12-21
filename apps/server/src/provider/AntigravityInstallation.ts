@@ -23,6 +23,7 @@ import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -30,6 +31,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -333,8 +336,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const managedSelectionPath = path.join(managedDirectory, "scient-selection.json");
   const managedSelected = fs.exists(managedSelectionPath).pipe(Effect.orElseSucceed(() => false));
   // SCIENT-FORK:END
-  // SCIENT-FORK: installerFs retries the renames and removals Windows briefly blocks after
-  // taskkill or an antivirus scan, so T3's retryWhileWindowsHoldsHandles is not needed here.
   const manifestVersion = yield* SubscriptionRef.make<string | null>(releaseAsset?.version ?? null);
   // Keep the probe cache outside managedDirectory so PATH-only installs leave canRemove false.
   const localProbeCache = makeLocalBinaryProbeCache<ProbedExternalAntigravity>({
@@ -346,9 +347,30 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     fromPersisted: (version) => ({ version, supportsAcp: true }),
     shouldRetry: (probed) => probed?.retryable === true,
   });
+  // Windows briefly keeps handles on fresh runtime files after taskkill or an antivirus scan; retry for up to 10 seconds.
+  const retryWhileWindowsHoldsHandles = <
+    A,
+    E extends PlatformError | AntigravityInstallationError,
+    R,
+  >(
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    effect.pipe(
+      Effect.retry({
+        times: platform === "win32" ? 40 : 0,
+        schedule: Schedule.spaced("250 millis"),
+        while: (error) =>
+          error._tag === "PlatformError" &&
+          (error.reason._tag === "PermissionDenied" ||
+            error.reason._tag === "Busy" ||
+            error.reason._tag === "Unknown"),
+      }),
+    );
   const gate = yield* Semaphore.make(1);
   const refreshLock = yield* Semaphore.make(1);
   const leases = new Map<string, number>();
+  // Only the detached root falls outside future removals. Never sweep another server's trees.
+  let pendingRootRemoval: Effect.Effect<void, PlatformError> | undefined;
   let running:
     | {
         readonly operationId: string;
@@ -507,6 +529,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   // install creates versions/ before downloading, so a failed install can leave it empty with nothing to remove.
   // A directory that exists but cannot be listed still counts: remove() restores access before deleting it.
   const holdsManagedRuntime = Effect.gen(function* () {
+    if (pendingRootRemoval) return true;
     if (yield* hasSymlinkedManagedRoot) return true;
     if (!(yield* fs.exists(managedDirectory))) return false;
     const entries = yield* fs.readDirectory(managedDirectory).pipe(Effect.option);
@@ -534,10 +557,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Predicate.hasProperty(cause.cause, "code") &&
     cause.cause.code === "ELOCKED";
 
+  type LockGuard = Effect.Effect<void, AntigravityInstallationError>;
+
   // Prevent the native CLI auto-updater from staging and replacing the managed binary in place.
   const lockReleaseDirectory = Effect.fn("AntigravityInstallation.lockReleaseDirectory")(function* (
     directory: string,
     executablePath: string,
+    ensureLockHeld: LockGuard,
     strict: boolean,
     // SCIENT-FORK: a managed 1.4.5 pair locks its harness too.
     harnessPath: string | null = null,
@@ -561,9 +587,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           "The managed Antigravity runtime contains an unexpected symbolic link. Reinstall it.",
         );
       }
+      yield* ensureLockHeld;
       yield* fs.chmod(executablePath, 0o555);
-      if (harnessPath !== null) yield* fs.chmod(harnessPath, 0o555);
+      if (harnessPath !== null) {
+        yield* ensureLockHeld;
+        yield* fs.chmod(harnessPath, 0o555);
+      }
+      yield* ensureLockHeld;
       yield* fs.chmod(recordPath, 0o400);
+      yield* ensureLockHeld;
       yield* fs.chmod(directory, 0o500);
     });
     if (strict) {
@@ -575,7 +607,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   const unlockDirectoryTree = Effect.fn("AntigravityInstallation.unlockDirectoryTree")(function* (
     directory: string,
-  ): Effect.fn.Return<void> {
+    ensureLockHeld: LockGuard,
+  ): Effect.fn.Return<void, AntigravityInstallationError> {
     if (platform === "win32") return;
     if (
       (yield* hasSymlinkedManagedRoot) ||
@@ -586,18 +619,52 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     }
     const info = yield* fs.stat(directory).pipe(Effect.option);
     if (Option.isNone(info) || info.value.type !== "Directory") return;
+    yield* ensureLockHeld;
     yield* fs.chmod(directory, 0o700).pipe(Effect.ignore);
     const entries = yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []));
     for (const { name, type } of entries) {
       if (type === "Directory" || type === "Unknown")
-        yield* unlockDirectoryTree(path.join(directory, name));
+        yield* unlockDirectoryTree(path.join(directory, name), ensureLockHeld);
     }
   });
 
+  // A recursive delete cannot be cancelled. Detach the tree so a new lock owner can reuse its path.
+  const removeManagedTree = Effect.fn("AntigravityInstallation.removeManagedTree")(function* (
+    directory: string,
+    ensureLockHeld: LockGuard,
+  ) {
+    const detached = path.join(path.dirname(directory), `.remove-${yield* random.uuidV4()}`);
+    const removeDetached = fs
+      .remove(detached, { recursive: true, force: true })
+      .pipe(retryWhileWindowsHoldsHandles);
+    const restoreForRetry = Effect.gen(function* () {
+      if (directory === managedDirectory) {
+        pendingRootRemoval = removeDetached;
+        yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove: true }));
+      }
+      if ((yield* fs.exists(directory)) || (yield* isSymlink(directory))) return;
+      yield* ensureLockHeld;
+      yield* fs.rename(detached, directory);
+      if (directory === managedDirectory) pendingRootRemoval = undefined;
+    });
+    yield* ensureLockHeld.pipe(
+      Effect.andThen(fs.rename(directory, detached)),
+      retryWhileWindowsHoldsHandles,
+      Effect.andThen(
+        removeDetached.pipe(Effect.onError(() => restoreForRetry.pipe(Effect.ignore))),
+      ),
+      Effect.catchIf(
+        (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+        () => Effect.void,
+      ),
+      Effect.uninterruptible,
+    );
+  });
+
   const removeReleaseDirectory = Effect.fn("AntigravityInstallation.removeReleaseDirectory")(
-    function* (directory: string) {
-      yield* unlockDirectoryTree(directory);
-      yield* installerFs.remove(directory);
+    function* (directory: string, ensureLockHeld: LockGuard) {
+      yield* unlockDirectoryTree(directory, ensureLockHeld);
+      yield* removeManagedTree(directory, ensureLockHeld);
     },
   );
 
@@ -605,32 +672,50 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   // Locking managedDirectory places the lock directory beside it so remove() can delete managedDirectory safely.
   const withManagedLock = <A, E, R>(
     operation: "activate" | "remove" | "resolve",
-    effect: Effect.Effect<A, E, R>,
+    effect: (ensureLockHeld: LockGuard) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | AntigravityInstallationError, R> =>
     Effect.scoped(
-      Effect.acquireRelease(
-        Effect.tryPromise({
-          try: () =>
-            lock(managedDirectory, {
-              realpath: false,
-              stale: 30_000,
-              update: 10_000,
-              retries: { retries: 60, minTimeout: 25, maxTimeout: 150 },
-              onCompromised: () => {},
-            }),
-          catch: (cause) =>
-            installationError(
-              operation,
-              Predicate.isObject(cause) &&
-                Predicate.hasProperty(cause, "code") &&
-                cause.code === "ELOCKED"
-                ? "Another Antigravity installation is already in progress. Try again."
-                : "Could not lock the managed Antigravity directory. Try again.",
-              cause,
-            ),
-        }),
-        (release) => Effect.promise(() => release().catch(() => undefined)),
-      ).pipe(Effect.andThen(effect)),
+      Effect.gen(function* () {
+        const lostError = (cause?: unknown) =>
+          installationError(
+            operation,
+            "Lost the lock on the managed Antigravity directory. Try again.",
+            cause,
+          );
+        const lost = yield* Deferred.make<never, AntigravityInstallationError>();
+        yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () =>
+              lock(managedDirectory, {
+                realpath: false,
+                stale: 30_000,
+                update: 10_000,
+                retries: { retries: 60, minTimeout: 25, maxTimeout: 150 },
+                onCompromised: (cause) => {
+                  Deferred.doneUnsafe(lost, Effect.fail(lostError(cause)));
+                },
+              }),
+            catch: (cause) =>
+              installationError(
+                operation,
+                Predicate.isObject(cause) &&
+                  Predicate.hasProperty(cause, "code") &&
+                  cause.code === "ELOCKED"
+                  ? "Another Antigravity installation is already in progress. Try again."
+                  : "Could not lock the managed Antigravity directory. Try again.",
+                cause,
+              ),
+          }),
+          (release) =>
+            Deferred.isDoneUnsafe(lost)
+              ? Effect.void
+              : Effect.promise(() => release().catch(() => undefined)),
+        );
+        const ensureLockHeld = Effect.suspend(() =>
+          Deferred.isDoneUnsafe(lost) ? Deferred.await(lost) : Effect.void,
+        );
+        return yield* Effect.raceFirst(effect(ensureLockHeld), Deferred.await(lost));
+      }),
     );
 
   const inspectManagedFile = Effect.fn("AntigravityInstallation.inspectManagedFile")(function* (
@@ -1056,7 +1141,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       yield* syncManagedState(null);
       return null;
     }
-    return yield* withManagedLock("resolve", resolveManagedUnlocked());
+    return yield* withManagedLock("resolve", () => resolveManagedUnlocked());
   });
 
   const resolveOverrideUnlocked = Effect.fn("AntigravityInstallation.resolveOverrideUnlocked")(
@@ -1088,8 +1173,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     // Wait on the managed lock before concluding an override into versions/ is missing,
     // because a concurrent repair temporarily displaces the release directory.
     if (yield* fs.exists(managedDirectory)) {
-      return yield* withManagedLock(
-        "resolve",
+      return yield* withManagedLock("resolve", () =>
         resolveOverrideUnlocked(override, processEnvironment),
       );
     }
@@ -1187,8 +1271,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   // SCIENT-FORK:START — see managedSelectionPath.
-  const selectManaged = withManagedLock(
-    "activate",
+  const selectManaged = withManagedLock("activate", (ensureLockHeld) =>
     Effect.gen(function* () {
       yield* ensureRealManagedRoot("activate");
       if (!(yield* fs.exists(activePath))) {
@@ -1197,6 +1280,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           "Install Scient's Antigravity runtime before choosing it.",
         );
       }
+      yield* ensureLockHeld;
       yield* writeFileStringAtomically({
         filePath: managedSelectionPath,
         contents: '{"selection":"managed"}\n',
@@ -1343,16 +1427,19 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   // Each update lands in its own directory. Best effort: a busy gate means a session is
   // resolving, so the next start or update finishes the cleanup.
-  const pruneInactiveReleasesBody = Effect.gen(function* () {
-    if ((yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory))) return;
-    const active = yield* readRecord(activePath, ActiveRelease);
-    for (const entry of yield* fs.readDirectory(versionsDirectory)) {
-      if (entry === active.releaseId || !/^[a-f0-9]{64}$/u.test(entry)) continue;
-      const directory = path.join(versionsDirectory, entry);
-      if (leases.has(directory)) continue;
-      yield* removeReleaseDirectory(directory).pipe(Effect.ignore);
-    }
-  });
+  const pruneInactiveReleasesBody = Effect.fn("AntigravityInstallation.pruneInactiveReleasesBody")(
+    function* (ensureLockHeld: LockGuard) {
+      if ((yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory))) return;
+      const active = yield* readRecord(activePath, ActiveRelease);
+      for (const entry of yield* fs.readDirectory(versionsDirectory)) {
+        if (entry === active.releaseId || !/^[a-f0-9]{64}$/u.test(entry)) continue;
+        const directory = path.join(versionsDirectory, entry);
+        if (leases.has(directory)) continue;
+        yield* ensureLockHeld;
+        yield* removeReleaseDirectory(directory, ensureLockHeld).pipe(Effect.ignore);
+      }
+    },
+  );
 
   const pruneInactiveReleases = Effect.gen(function* () {
     if (!(yield* fs.exists(activePath))) return;
@@ -1401,6 +1488,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const destination = path.join(versionsDirectory, releaseId);
       const writeAndActivate = Effect.fn("AntigravityInstallation.writeAndActivate")(function* (
         pointerDirectory: string,
+        ensureLockHeld: LockGuard,
       ) {
         yield* ensureRealManagedRoot("activate");
         yield* ensureEligible(asset.version);
@@ -1414,16 +1502,19 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         yield* lockReleaseDirectory(
           destination,
           inspected.executable.executablePath,
+          ensureLockHeld,
           true,
           inspected.executable.harnessPath,
         );
         const pointerPath = path.join(pointerDirectory, "contents.tmp");
+        yield* ensureLockHeld;
         yield* fs.writeFileString(pointerPath, yield* encodeActiveRelease({ releaseId }), {
           flag: "wx",
           mode: 0o600,
         });
+        yield* ensureLockHeld;
         yield* fs.rename(pointerPath, activePath);
-        yield* pruneInactiveReleasesBody.pipe(Effect.ignore);
+        yield* pruneInactiveReleasesBody(ensureLockHeld).pipe(Effect.ignore);
         yield* SubscriptionRef.update(
           state,
           (current) =>
@@ -1444,9 +1535,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             prefix: "active.json.",
           });
           yield* gate.withPermit(
-            withManagedLock(
-              "activate",
-              writeAndActivate(pointerDirectory).pipe(Effect.uninterruptible),
+            withManagedLock("activate", (ensureLockHeld) =>
+              writeAndActivate(pointerDirectory, ensureLockHeld).pipe(Effect.uninterruptible),
             ),
           );
         },
@@ -1482,11 +1572,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               harness: asset.harness,
             });
             yield* gate.withPermit(
-              withManagedLock(
-                "activate",
+              withManagedLock("activate", (ensureLockHeld) =>
                 Effect.gen(function* () {
                   // Activation locks the release again.
-                  yield* unlockDirectoryTree(destination);
+                  yield* unlockDirectoryTree(destination, ensureLockHeld);
+                  yield* ensureLockHeld;
                   yield* writeFileStringAtomically({
                     filePath: path.join(destination, RELEASE_RECORD),
                     contents,
@@ -1528,7 +1618,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         directory: versionsDirectory,
         prefix: ".install-",
       });
-      yield* Effect.addFinalizer(() => unlockDirectoryTree(staging).pipe(Effect.ignore));
+      yield* Effect.addFinalizer(() =>
+        unlockDirectoryTree(staging, Effect.void).pipe(Effect.ignore),
+      );
       const archivePath = path.join(staging, "download.zip");
       const pairDirectory = path.join(staging, "runtime");
       yield* fs.makeDirectory(pairDirectory);
@@ -1814,20 +1906,25 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         prefix: "active.json.",
       });
       const published = yield* gate.withPermit(
-        withManagedLock(
-          "activate",
+        withManagedLock("activate", (ensureLockHeld) =>
           Effect.gen(function* () {
             yield* ensureRealManagedRoot("activate");
+            const rename = (from: string, to: string) =>
+              ensureLockHeld.pipe(
+                Effect.andThen(fs.rename(from, to)),
+                retryWhileWindowsHoldsHandles,
+              );
             if (!replaceExisting) {
-              const renamed = yield* installerFs
-                .rename(pairDirectory, destination)
-                .pipe(Effect.result);
+              const renamed = yield* rename(pairDirectory, destination).pipe(Effect.result);
               if (renamed._tag === "Failure") {
+                if (isInstallationError(renamed.failure)) return yield* renamed.failure;
                 return { _tag: "existing" as const, cause: renamed.failure };
               }
-              const activated = yield* writeAndActivate(pointerDirectory).pipe(Effect.result);
+              const activated = yield* writeAndActivate(pointerDirectory, ensureLockHeld).pipe(
+                Effect.result,
+              );
               if (activated._tag === "Failure") {
-                yield* removeReleaseDirectory(destination).pipe(Effect.ignore);
+                yield* removeReleaseDirectory(destination, ensureLockHeld).pipe(Effect.ignore);
                 return yield* activationFailed(activated.failure);
               }
               return { _tag: "published" as const };
@@ -1838,24 +1935,25 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 "Stop Antigravity sessions and sign-in flows before repairing this runtime.",
               );
             }
+            yield* ensureLockHeld;
             const backupRoot = yield* fs.makeTempDirectory({
               directory: versionsDirectory,
               prefix: ".repair-",
             });
             const backup = path.join(backupRoot, "displaced");
-            yield* unlockDirectoryTree(destination);
-            yield* installerFs
-              .rename(destination, backup)
-              .pipe(Effect.tapError(() => installerFs.remove(backupRoot).pipe(Effect.ignore)));
+            yield* unlockDirectoryTree(destination, ensureLockHeld);
+            yield* rename(destination, backup).pipe(
+              Effect.tapError(() => installerFs.remove(backupRoot).pipe(Effect.ignore)),
+            );
             const restore = Effect.fn("AntigravityInstallation.restoreRepairBackup")(function* (
               detail: string,
               cause: unknown,
             ) {
               const restored = yield* Effect.gen(function* () {
                 if ((yield* fs.exists(destination)) || (yield* isSymlink(destination))) {
-                  yield* removeReleaseDirectory(destination);
+                  yield* removeReleaseDirectory(destination, ensureLockHeld);
                 }
-                yield* installerFs.rename(backup, destination);
+                yield* rename(backup, destination);
               }).pipe(Effect.result);
               if (restored._tag === "Failure") {
                 return yield* installationError(
@@ -1867,16 +1965,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               yield* installerFs.remove(backupRoot).pipe(Effect.ignore);
               return yield* installationError("repair", detail, cause);
             });
-            const replaced = yield* installerFs
-              .rename(pairDirectory, destination)
-              .pipe(Effect.result);
+            const replaced = yield* rename(pairDirectory, destination).pipe(Effect.result);
             if (replaced._tag === "Failure") {
               return yield* restore(
                 "Could not replace the runtime. The previous copy was restored.",
                 replaced.failure,
               );
             }
-            const activated = yield* writeAndActivate(pointerDirectory).pipe(Effect.result);
+            const activated = yield* writeAndActivate(pointerDirectory, ensureLockHeld).pipe(
+              Effect.result,
+            );
             if (activated._tag === "Failure") {
               return yield* restore(
                 "Could not activate the repaired runtime. The previous copy was restored.",
@@ -2270,10 +2368,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
             );
           }
+          if (pendingRootRemoval) {
+            yield* pendingRootRemoval;
+            pendingRootRemoval = undefined;
+          }
           if ((yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory))) {
             const homeDirectory = yield* HostProcess.HomeDirectory;
-            yield* withManagedLock(
-              "remove",
+            yield* withManagedLock("remove", (ensureLockHeld) =>
               Effect.gen(function* () {
                 const managedIsSymlink = yield* isSymlink(managedDirectory);
                 if (!managedIsSymlink) {
@@ -2304,10 +2405,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     }
                   }
                   if (!(yield* isSymlink(versionsDirectory))) {
-                    yield* unlockDirectoryTree(versionsDirectory);
+                    yield* unlockDirectoryTree(versionsDirectory, ensureLockHeld);
                   }
                 }
-                yield* installerFs.remove(managedDirectory);
+                yield* removeManagedTree(managedDirectory, ensureLockHeld);
               }),
             );
           }
@@ -2343,8 +2444,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
     if (!(yield* fs.exists(activePath))) return;
     yield* gate.withPermit(
-      withManagedLock(
-        "activate",
+      withManagedLock("activate", (ensureLockHeld) =>
         Effect.gen(function* () {
           if (!(yield* fs.exists(activePath))) {
             const canRemove = yield* holdsManagedRuntime;
@@ -2358,6 +2458,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             yield* lockReleaseDirectory(
               installed.managedVersionDirectory,
               installed.executablePath,
+              ensureLockHeld,
               false,
               installed.harnessPath,
             );

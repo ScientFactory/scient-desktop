@@ -76,7 +76,7 @@ export interface ProjectSetupScriptRunnerInput {
   /** The lifecycle owner validates the delayed command write; `false` drops the command.
    * Preparation and the shell-readiness wait never hold its thread lock.
    */
-  readonly startCommand?: <E>(write: Effect.Effect<void, E>) => Effect.Effect<boolean, E>;
+  readonly startCommand?: <E>(write: Effect.Effect<boolean, E>) => Effect.Effect<boolean, E>;
   // SCIENT-FORK:END settle-command-revalidation
   readonly trigger?: "setup" | "settle";
   readonly canWriteCommand?: Effect.Effect<boolean>;
@@ -649,29 +649,6 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-    // SCIENT-FORK:START settle-command-revalidation
-    // The lifecycle owner rechecks at the delayed write; a refusal drops the command and its terminal.
-    // Succeeds with whether the command was written, as the generic write does.
-    const offerCommand = <E>(write: Effect.Effect<void, E>) =>
-      input.startCommand === undefined
-        ? write.pipe(Effect.as(true))
-        : input
-            .startCommand(write)
-            .pipe(
-              Effect.flatMap((started) =>
-                started
-                  ? Effect.succeed(true)
-                  : (observed?.abandon() ?? Effect.void).pipe(
-                      Effect.andThen(Effect.sync(() => observed?.unsubscribe())),
-                      Effect.andThen(
-                        terminalManager.closeIdle({ threadId: input.threadId, terminalId }),
-                      ),
-                      Effect.as(false),
-                    ),
-              ),
-            );
-    // SCIENT-FORK:END settle-command-revalidation
-
     // Return once the terminal exists so callers can show it while a startup prompt waits.
     // PowerShell and cmd have no line-editor signal.
     const commandWriter = yield* (
@@ -698,12 +675,25 @@ export const make = Effect.gen(function* () {
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
                 : projectScriptTerminalInput(commandLine),
           };
-          // SCIENT-FORK: a settlement command goes through its lifecycle owner's own recheck.
-          if (input.canWriteCommand === undefined) {
-            return yield* offerCommand(terminalManager.write(writeInput));
+          // SCIENT-FORK:START — the thread's last lifecycle check covers the authorized write.
+          if (input.canWriteCommand === undefined && input.startCommand === undefined) {
+            yield* terminalManager.write(writeInput);
+            return true;
           }
-          const written = yield* terminalManager.writeAuthorized(writeInput, input.canWriteCommand);
-          if (!written) yield* observed?.abandon(true) ?? Effect.void;
+          const write = terminalManager.writeAuthorized(
+            writeInput,
+            input.canWriteCommand ?? Effect.succeed(true),
+          );
+          const written = yield* input.startCommand === undefined
+            ? write
+            : input.startCommand(write);
+          if (!written) {
+            yield* observed?.abandon(true) ?? Effect.void;
+            if (input.startCommand !== undefined) {
+              yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
+            }
+          }
+          // SCIENT-FORK:END
           return written;
         }),
       ),

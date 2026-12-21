@@ -52,6 +52,7 @@ function fixture(chromeLifetime?: AbortController, cancelOnConnect?: AbortContro
   );
   const page = Object.assign(new NodeEvents.EventEmitter(), {
     url: () => base.url,
+    frames: () => [{}],
     evaluate: async () => false,
     locator: () => ({ count: async () => 0 }),
     // A page with nothing to scroll under the wheel.

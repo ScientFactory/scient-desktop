@@ -2874,9 +2874,10 @@ describe("orchestration v2 provider switching", () => {
             if (keptCheckpoint === undefined) {
               return yield* Effect.die("Expected a checkpoint after the first turn.");
             }
+            const rollbackId = CommandId.make(`${name}:rollback`);
             yield* orchestrator.dispatch({
               type: "checkpoint.rollback",
-              commandId: CommandId.make(`${name}:rollback`),
+              commandId: rollbackId,
               threadId,
               scopeId: keptCheckpoint.scopeId,
               checkpointId: keptCheckpoint.id,
@@ -2894,6 +2895,12 @@ describe("orchestration v2 provider switching", () => {
               Stream.runHead,
             );
             yield* worker.drain();
+            // SCIENT-FORK:START — the daemon can still own the rewind after it publishes rolled_back.
+            const outbox = yield* EffectOutbox.EffectOutboxV2;
+            for (const effect of yield* outbox.listByCommandId(rollbackId)) {
+              yield* outbox.awaitSettled(effect.id);
+            }
+            // SCIENT-FORK:END
             assert.deepEqual(
               (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
               scenario.history === "forked_to_baseline"

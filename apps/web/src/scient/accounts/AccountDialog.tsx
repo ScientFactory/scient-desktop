@@ -42,7 +42,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { toastManager } from "~/components/ui/toast";
 import { PasswordReveal } from "./PasswordReveal";
 import { wrongAccountField } from "./accountsView";
@@ -1556,11 +1556,7 @@ export function AccountDialog({
                             ? gt`Imported`
                             : gt`Saved in Scient`,
                           account.secrets.password.changedAt &&
-                            formatRelativeTimeLabel(
-                              account.secrets.password.changedAt,
-                              undefined,
-                              messages,
-                            ),
+                            formatRelativeTimeLabel(account.secrets.password.changedAt, messages),
                           account.secrets.password.refusedAt
                             ? gt`Rejected`
                             : account.secrets.password.verifiedAt
@@ -1613,7 +1609,7 @@ export function AccountDialog({
                               Previous password ·{" "}
                               <Var>
                                 {earlier.savedAt
-                                  ? formatRelativeTimeLabel(earlier.savedAt, undefined, messages)
+                                  ? formatRelativeTimeLabel(earlier.savedAt, messages)
                                   : ""}
                               </Var>
                             </T>
@@ -1686,11 +1682,7 @@ export function AccountDialog({
                         <T>
                           Previous password ·{" "}
                           <Var>
-                            {formatRelativeTimeLabel(
-                              account.secrets.password.previousAt,
-                              undefined,
-                              messages,
-                            )}
+                            {formatRelativeTimeLabel(account.secrets.password.previousAt, messages)}
                           </Var>
                         </T>
                         <PasswordReveal

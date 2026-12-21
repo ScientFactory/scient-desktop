@@ -51,6 +51,7 @@ function settings(): ServerSettingsService["Service"] {
     updateSettings: () => Effect.succeed(current),
     updateProviderInstance: () => Effect.succeed(current),
     updateProjectMcpServer: () => Effect.die("Unexpected project MCP edit"),
+    updateProjectSettingsOverrides: () => Effect.die("Unexpected project settings edit"),
     withThreadSectionCatalog: () => Effect.die("unused in this fixture"),
     hasLegacyAntigravityHistory: () => Effect.succeed(false), // SCIENT-FORK
     withSettingsSnapshot: (use) => use(current),

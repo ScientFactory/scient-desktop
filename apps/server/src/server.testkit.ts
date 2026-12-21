@@ -1278,6 +1278,7 @@ export const buildAppUnderTest = (options?: {
             Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({
               requestCatchUp: () => Effect.void,
               // SCIENT-FORK: a link change runs in the relay's acknowledgement turn.
+              forgetLink: Effect.void,
               replacingLink: (change) => change,
               ...options?.layers?.agentAwarenessRelay,
             }),

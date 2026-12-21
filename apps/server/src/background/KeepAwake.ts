@@ -255,11 +255,12 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
       Effect.map((afterSequence) =>
         Stream.concat(
           Stream.succeed(undefined),
-          events
-            .streamApplicationEvents({ afterSequence })
-            .pipe(
-              Stream.filter((stored) => "event" in stored && workEvents.has(stored.event.type)),
-            ),
+          // Filter before the live buffer so streaming message updates are never queued or sized.
+          events.streamProjectedApplicationEvents({
+            afterSequence,
+            filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
+            project: ({ sequence }) => ({ sequence }),
+          }),
         ),
       ),
     ),
@@ -306,10 +307,13 @@ export const layer = Layer.effectDiscard(
             Stream.succeed(undefined),
             // SCIENT-FORK:START — any thread event can change Scient's work; see scientWork.
             Stream.merge(
-              events.streamApplicationEvents({ afterSequence }).pipe(
-                Stream.filter((stored) => "event" in stored),
-                Stream.groupedWithin(10_000, "1 second"),
-              ),
+              events
+                .streamProjectedApplicationEvents({
+                  afterSequence,
+                  filter: (stored) => "event" in stored,
+                  project: ({ sequence }) => ({ sequence }),
+                })
+                .pipe(Stream.groupedWithin(10_000, "1 second")),
               Stream.tick("1 minute").pipe(Stream.drop(1)),
             ),
             // SCIENT-FORK:END

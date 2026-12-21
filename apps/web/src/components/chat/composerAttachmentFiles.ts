@@ -18,7 +18,7 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../../comp
 import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
-import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
+import { GENERIC_MIME_TYPES, imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 // SCIENT-FORK: chunked file uploads (new file).
 import {
   scientChunkedFileAttachmentBytes,
@@ -58,7 +58,7 @@ export function environmentFileAttachmentBytes(
  */
 function composerImageMimeTypeOverride(file: Pick<File, "name" | "type">): string | null {
   const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (mimeType !== "" && mimeType !== "application/octet-stream" && mimeType !== "image/jpg") {
+  if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType) && mimeType !== "image/jpg") {
     return null;
   }
   return imageMimeType({ name: file.name, mimeType });

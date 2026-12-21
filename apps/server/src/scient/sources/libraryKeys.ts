@@ -36,10 +36,13 @@ export const libraryKey = Effect.fn("LibraryKeys.resolve")(function* (input: {
   }
   const picked = input.pick(input.candidates.filter(mayUse));
   // Kept only if nothing was chosen meanwhile, checked inside the settings write.
-  const keep = Option.isSome(settings) ? settings.value.updateSettingsIf : undefined;
+  const keep = Option.isSome(settings) ? settings.value.updateSettings : undefined;
   if (picked && input.caller === "person" && keep)
-    yield* keep((current) => current.scientSources.keys[input.use] === undefined, {
-      scientSources: { keys: { [input.use]: picked.accountId } },
-    }).pipe(Effect.ignore);
+    yield* keep(
+      {
+        scientSources: { keys: { [input.use]: picked.accountId } },
+      },
+      (current) => current.scientSources.keys[input.use] === undefined,
+    ).pipe(Effect.ignore);
   return picked;
 });

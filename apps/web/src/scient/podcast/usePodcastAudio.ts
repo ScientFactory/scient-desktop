@@ -28,7 +28,7 @@ import {
   subscribeProjectFilesRefresh,
 } from "~/components/files/projectFilesQueryState";
 import { useClientSettings, useClientSettingsHydrationStatus } from "~/hooks/useSettings";
-import { languageLabel } from "~/lib/languageLabel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { appAtomRegistry, subscribeAtomChanges } from "~/rpc/atomRegistry";
 import { useProject } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
@@ -286,7 +286,7 @@ export function usePodcastAudio({
       case "cloud-unselected":
         return gt`Choose a cloud narrator connected to this environment.`;
       case "language":
-        return gt`${{ narrator: narratorName }} can’t narrate in ${{ language: languageLabel(language, navigator.language) }}. Choose another narrator or language.`;
+        return gt`${{ narrator: narratorName }} can’t narrate in ${{ language: speechLanguageLabel(language, navigator.language) }}. Choose another narrator or language.`;
       case "project":
         return gt`Select a project to use cloud narration.`;
       case "permission":

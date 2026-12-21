@@ -96,6 +96,10 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [177, "RemoteDelegatedTaskIndex"],
       [178, "TurnPlanningIndexes"],
       [179, "LiveWindowReadIndexes"],
+      [180, "TaskFolderBaseBranch"],
+      [181, "DeletedThreadWorktreeIndex"],
+      [182, "PullRequestWatchCandidateIndex"],
+      [183, "RemoteResultIndex"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

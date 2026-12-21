@@ -100,6 +100,7 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
 
 const makeHarness = Effect.fn(function* (options: {
   readonly canWriteCommand?: Effect.Effect<boolean>;
+  readonly startCommand?: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput["startCommand"];
   readonly command?: string;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSessionHistory?: string;
@@ -291,6 +292,7 @@ const makeHarness = Effect.fn(function* (options: {
     threadId,
     worktreePath,
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
+    ...(options.startCommand ? { startCommand: options.startCommand } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
       id: ProjectId.make("project-1"),
@@ -361,6 +363,7 @@ const makeHarness = Effect.fn(function* (options: {
 const setup = Effect.fn(function* (
   options: {
     readonly canWriteCommand?: Effect.Effect<boolean>;
+    readonly startCommand?: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput["startCommand"];
     readonly command?: string;
     readonly previousSessionHistory?: string;
     readonly shell?: string;
@@ -443,24 +446,44 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
-  it.effect("skips the setup command if permission changes while the shell starts", () =>
-    Effect.gen(function* () {
-      let permitted = true;
-      const { result, completion, writes, emitOutput } = yield* setup({
-        canWriteCommand: Effect.sync(() => permitted),
-      });
-      if (result.status !== "started" || result.commandWritten === undefined) {
-        return yield* Effect.die("the run reports no command write");
-      }
+  // SCIENT-FORK:START — a delayed settle write must pass both lifecycle and terminal checks.
+  it.effect.each(["setup", "settle"] as const)(
+    "skips the %s command if permission changes while the shell starts",
+    (trigger) =>
+      Effect.gen(function* () {
+        let permitted = true;
+        let locked = false;
+        let checkedUnderLock = false;
+        const { result, completion, writes, emitOutput } = yield* setup({
+          startCommand:
+            trigger === "setup"
+              ? undefined
+              : (write) =>
+                  Effect.gen(function* () {
+                    locked = true;
+                    const written = yield* write;
+                    locked = false;
+                    return written;
+                  }),
+          canWriteCommand: Effect.sync(() => {
+            checkedUnderLock = locked;
+            return permitted;
+          }),
+        });
+        if (result.status !== "started" || result.commandWritten === undefined) {
+          return yield* Effect.die("the run reports no command write");
+        }
 
-      permitted = false;
-      yield* emitOutput("% \x1b[?2004h");
+        permitted = false;
+        yield* emitOutput("% \x1b[?2004h");
 
-      expect(yield* result.commandWritten).toBe(false);
-      expect(yield* completion).toMatchObject({ exitCode: null, skipped: true });
-      expect(yield* Queue.size(writes)).toBe(0);
-    }),
+        expect(yield* result.commandWritten).toBe(false);
+        expect(checkedUnderLock).toBe(trigger === "settle");
+        expect(yield* completion).toMatchObject({ exitCode: null, skipped: true });
+        expect(yield* Queue.size(writes)).toBe(0);
+      }),
   );
+  // SCIENT-FORK:END
 
   it.effect("types into a quiet shell that has no line editor and completes at its prompt", () =>
     Effect.gen(function* () {

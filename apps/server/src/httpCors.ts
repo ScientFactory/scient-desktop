@@ -14,9 +14,11 @@ export const browserApiCorsAllowedHeaders = [
   "range",
   "if-none-match",
   "if-modified-since",
+  // Disk-image previews probe with a suffix range (`bytes=-512`), which is not CORS-safelisted.
+  "range",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
-export const browserApiCorsExposedHeaders = ["etag"] as const;
+export const browserApiCorsExposedHeaders = ["etag", "content-range"] as const;
 
 // SCIENT-FORK:START desktop-renderer-identity
 export const DESKTOP_RENDERER_ORIGINS = [

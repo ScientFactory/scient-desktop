@@ -313,15 +313,34 @@ export function applyServerConfigProjection(
         });
       });
     case "usageLimitSourcesUpdated":
-      return Option.map(current, (projection) => ({
-        config: {
-          ...projection.config,
-          resetActivity: event.payload.resetActivity, // SCIENT-FORK
-          usageLimitSources: event.payload.sources.length > 0 ? event.payload.sources : undefined,
-        },
-        latestEvent: event,
-        source: "live",
-      }));
+      return Option.flatMap(current, (projection) => {
+        // SCIENT-FORK:START — reset activity can change without a usage source update.
+        const resetActivity = reuseUnchanged(
+          projection.config.resetActivity,
+          event.payload.resetActivity,
+        );
+        let base = projection.config;
+        if (resetActivity !== base.resetActivity) {
+          const { resetActivity: _previous, ...rest } = base;
+          base = resetActivity === undefined ? rest : { ...rest, resetActivity };
+        }
+        // SCIENT-FORK:END
+        const previous = base.usageLimitSources;
+        if (event.payload.sources.length === 0) {
+          // Omit rather than set undefined, so a reconnect snapshot still reuses this config.
+          if (base === projection.config && !Object.hasOwn(base, "usageLimitSources"))
+            return current;
+          const { usageLimitSources: _previous, ...config } = base;
+          return Option.some({ config, latestEvent: event, source: "live" });
+        }
+        const usageLimitSources = reuseUnchanged(previous, event.payload.sources);
+        if (base === projection.config && usageLimitSources === previous) return current;
+        return Option.some({
+          config: { ...base, usageLimitSources },
+          latestEvent: event,
+          source: "live",
+        });
+      });
     // Callers expand compact and unchanged wire events first.
     case "compactSnapshot":
     case "snapshotUnchanged":

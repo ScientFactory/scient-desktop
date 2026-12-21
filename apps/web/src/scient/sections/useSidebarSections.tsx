@@ -566,6 +566,7 @@ export function useSidebarSections(input: {
   ) : null;
 
   return {
+    serverConfigs,
     /** True while the sidebar is grouped by section. */
     sectionsView,
     onInteractionChange: placement.onInteractionChange,

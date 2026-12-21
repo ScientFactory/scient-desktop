@@ -163,7 +163,7 @@ export function resolveProviderRuntimeForPresentation(
 function ProviderRuntimeCatalogLine({ runtime }: { readonly runtime: ProviderRuntimeSummary }) {
   useNowMinute();
   const messages = useMessages();
-  const line = describeProviderRuntimeCatalog(runtime, undefined, messages);
+  const line = describeProviderRuntimeCatalog(runtime, messages);
   if (!line) return null;
   return (
     <p

@@ -5,7 +5,10 @@ import { CheckpointRef, CheckpointScopeId, RunId, ThreadId } from "@t3tools/cont
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
+import {
+  checkpointRefForScopeOrdinal,
+  turnStartRef,
+} from "../orchestration-v2/CheckpointService.ts";
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -75,6 +78,11 @@ const workspaceScopeId = CheckpointScopeId.make(
   "checkpoint-scope:thread:test:name:root-workspace-v1-test",
 );
 const baselineRef = CheckpointRef.make("refs/t3/test/baseline");
+const missingZero = CheckpointRef.make("refs/t3/test/missing-zero");
+// These workspaces predate per-turn start snapshots. Keep every other ref discoverable
+// so using a foreign ref or deriving an implicit zero would still fail the tests.
+const hasWorkspaceRef = (ref: CheckpointRef) =>
+  ref !== turnStartRef(secondRef) && ref !== missingZero;
 function workspaceProjection(): ProjectionCheckpointContext {
   const projection = makeProjection();
   return {
@@ -98,7 +106,7 @@ function workspaceProjection(): ProjectionCheckpointContext {
         appRunOrdinal: null,
         ordinalWithinScope: 0,
         status: "missing",
-        ref: CheckpointRef.make("refs/t3/test/missing-zero"),
+        ref: missingZero,
       },
       {
         scopeId: workspaceScopeId,
@@ -118,8 +126,8 @@ it.effect(
   () => {
     const diff = vi.fn((_input: CheckpointStore.DiffCheckpointsInput) => Effect.succeed("diff"));
     const hasRef = vi.fn(
-      (_input: Parameters<CheckpointStore.CheckpointStore["Service"]["hasCheckpointRef"]>[0]) =>
-        Effect.succeed(true),
+      (input: Parameters<CheckpointStore.CheckpointStore["Service"]["hasCheckpointRef"]>[0]) =>
+        Effect.succeed(hasWorkspaceRef(input.checkpointRef)),
     );
     return Effect.gen(function* () {
       const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
@@ -139,6 +147,8 @@ it.effect(
         hasRef.mock.calls.map(([input]) => input),
         [
           { cwd: "/repo", checkpointRef: baselineRef },
+          { cwd: "/repo", checkpointRef: turnStartRef(secondRef) },
+          { cwd: "/repo", checkpointRef: missingZero },
           { cwd: "/repo", checkpointRef: baselineRef },
         ],
       );
@@ -189,7 +199,11 @@ it.effect.each(
       layerFor({
         projection: Effect.succeed({ ...projection, checkpoints }),
         diffCheckpoints: diff,
-        hasCheckpointRef: () => Effect.succeed(scenario !== "missing physical ref"),
+        hasCheckpointRef: ({ checkpointRef }) =>
+          Effect.succeed(
+            hasWorkspaceRef(checkpointRef) &&
+              (scenario !== "missing physical ref" || checkpointRef !== baselineRef),
+          ),
       }),
     ),
   );
