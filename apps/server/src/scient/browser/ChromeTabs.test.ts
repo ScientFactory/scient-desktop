@@ -20,6 +20,7 @@ import { chromium, type Page, type CDPSession } from "playwright-core";
 import type { PreviewAutomationInvokeInput } from "../../mcp/PreviewAutomationBroker.ts";
 import { SessionControl } from "../../preview/SessionControl.ts";
 import { BrowserActivity } from "./BrowserActivity.ts";
+import { typeAndObserve } from "./BrowserActivity.testkit.ts";
 import { HumanControl } from "./HumanControl.ts";
 import { ChromeTabs, newChromeLifetime, targetsChrome } from "./ChromeTabs.ts";
 
@@ -557,7 +558,7 @@ it("a Chrome write waits while the person types, masks their edit, and goes on o
   const { page, invoke, list, call, tabId, released } = loan;
   using clock = vi.spyOn(performance, "now").mockReturnValue(0);
   await page.locator("#name").click();
-  await page.keyboard.type("a");
+  await typeAndObserve(loan.cdp, () => page.keyboard.type("a"));
   // While they type, the tab is theirs, and its page is not shown to agents.
   const status = await invoke("status");
   expect(status.control).toMatchObject({ owner: "human", ownedByCaller: false });
@@ -579,7 +580,7 @@ it("a Chrome write waits while the person types, masks their edit, and goes on o
   // After a long use the agent looks before it acts.
   for (let typed = 4_000; typed <= 16_000; typed += 900) {
     clock.mockReturnValue(typed);
-    await page.keyboard.type("b");
+    await typeAndObserve(loan.cdp, () => page.keyboard.type("b"));
   }
   clock.mockReturnValue(20_000);
   const act = () => invoke("evaluate", { expression: "1 + 1" });
@@ -601,7 +602,7 @@ it("waits outside Chrome's queue and returns a fresh snapshot with the person's 
   await page.locator("#name").click();
   for (const [index, letter] of [..."draft"].entries()) {
     clock.mockReturnValue(index * 2_500);
-    await page.keyboard.type(letter);
+    await typeAndObserve(loan.cdp, () => page.keyboard.type(letter));
   }
   const waiting = invoke("status", { waitForQuiet: true });
   await page.mouse.move(150, 120);

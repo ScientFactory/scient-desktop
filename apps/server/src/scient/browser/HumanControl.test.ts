@@ -3,6 +3,7 @@ import { chromium, type CDPSession, type Page } from "playwright-core";
 import { BrowserControlInterrupted, SessionControl } from "../../preview/SessionControl.ts";
 import { type as typeText } from "../../preview/ServerBrowserPage.ts";
 import { BrowserActivity, PERSON_SESSION_METHOD } from "./BrowserActivity.ts";
+import { typeAndObserve } from "./BrowserActivity.testkit.ts";
 import { HumanControl } from "./HumanControl.ts";
 
 function tab() {
@@ -600,14 +601,14 @@ it("distinguishes individual relay presses from real trusted input in a loaded p
     const recorded = JSON.parse(forward.message);
     expect(recorded).toMatchObject(original);
     expect(recorded.params.timestamp).toBeGreaterThan(0);
-    await cdp.send("Input.dispatchKeyEvent", recorded.params);
+    await typeAndObserve(cdp, () => cdp.send("Input.dispatchKeyEvent", recorded.params));
     await cdp.send("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
     expect(await page.locator("input").inputValue()).toBe("a");
     expect(human.paused).toBe(false);
     await page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown'))");
     await page.mouse.move(100, 90);
     expect(human.paused).toBe(false);
-    await page.keyboard.press("b");
+    await typeAndObserve(cdp, () => page.keyboard.press("b"));
     expect(await page.locator("input").inputValue()).toBe("ab");
     expect(human.paused).toBe(true);
     // The agent's next key waits for the person to pause, then goes.
@@ -615,12 +616,14 @@ it("distinguishes individual relay presses from real trusted input in a loaded p
     advance(3_000);
     const released = await held;
     if (!("message" in released)) throw new Error("The held key was not sent.");
-    await cdp.send("Input.dispatchKeyEvent", JSON.parse(released.message).params);
+    await typeAndObserve(cdp, () =>
+      cdp.send("Input.dispatchKeyEvent", JSON.parse(released.message).params),
+    );
     await cdp.send("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
     expect(await page.locator("input").inputValue()).toBe("aba");
     // After a long use it is refused instead, and the agent looks first.
     for (let used = 0; used <= 10_000; used += 900) {
-      await page.keyboard.press("c");
+      await typeAndObserve(cdp, () => page.keyboard.press("c"));
       advance(900);
     }
     const blocked = await activity.forward(JSON.stringify(original));
