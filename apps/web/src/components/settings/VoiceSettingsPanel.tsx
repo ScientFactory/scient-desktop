@@ -1,5 +1,8 @@
-import { MoreSpeechModels } from "./CompactSpeechModelCard";
+// SCIENT-FORK:START — compact dictation and narration catalogs share the same summary layout.
+import { MoreSpeechModels, SpeechModelSummary } from "./CompactSpeechModelCard";
+// SCIENT-FORK:END
 import { VoiceLanguagePicker } from "../../scient/voice/VoiceLanguagePicker";
+import { useVoiceLanguageLabels } from "../../scient/voice/useVoiceLanguageLabels";
 import { WordsSettingsSection } from "~/scient/transcription/WordsPanel";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
@@ -273,10 +276,11 @@ function EngineCard(props: ModelCardProps) {
       </p>
     </div>
   ) : null;
+  // SCIENT-FORK:START — keep the compact catalog controls clear of model names and recommendations.
   if (props.compact) {
     return (
       <Popover>
-        <div className="relative rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 transition-colors has-[[data-speech-model-body]:hover]:bg-muted/50 has-[[data-speech-model-body]:focus-visible]:outline has-[[data-speech-model-body]:focus-visible]:outline-ring">
+        <div className="relative min-w-0 rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 transition-colors has-[[data-speech-model-body]:hover]:bg-muted/50 has-[[data-speech-model-body]:focus-visible]:outline has-[[data-speech-model-body]:focus-visible]:outline-ring">
           <div className="flex items-center gap-2">
             <PopoverTrigger
               data-speech-model-body
@@ -284,12 +288,12 @@ function EngineCard(props: ModelCardProps) {
               render={
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-start outline-none after:absolute after:inset-0 after:rounded-xl"
+                  className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-start wrap-anywhere outline-none after:absolute after:inset-0 after:rounded-xl"
                 />
               }
             >
               <span className="text-sm font-medium leading-5">{model.name}</span>
-              <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              <SpeechModelSummary>
                 <span className="text-xs text-muted-foreground tabular-nums">{size}</span>
                 {props.catalogBadge ? (
                   <Badge variant="info" size="sm">
@@ -302,7 +306,7 @@ function EngineCard(props: ModelCardProps) {
                     {props.recommendationContext}
                   </Badge>
                 ) : null}
-              </span>
+              </SpeechModelSummary>
             </PopoverTrigger>
             <div className="pointer-events-none relative z-10 flex shrink-0 items-center gap-1.5 [&>button]:pointer-events-auto">
               <PopoverTrigger
@@ -384,6 +388,7 @@ function EngineCard(props: ModelCardProps) {
       </Popover>
     );
   }
+  // SCIENT-FORK:END
   return (
     <div className="@container/model px-3 py-3">
       <div
@@ -1074,7 +1079,7 @@ export function DictationEngineCatalog({
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const locale = useLocale();
+  const { recommendationFor } = useVoiceLanguageLabels();
   const formatSize = useSpeechModelSizeFormatter();
   const { status, models, run, controlsDisabled, canCancel, requestedDownload } = catalog;
   const selectedModelId = useClientSettings((settings) =>
@@ -1125,7 +1130,7 @@ export function DictationEngineCatalog({
     if (model.id === HEBREW_RECORDING_MODEL_ID) return gt`Recommended for Hebrew`;
     if (model.id === multilingualModel?.id) return gt`Recommended for mixed languages`;
     if (model.id === recommendedModel?.id && effectiveLanguage !== "he")
-      return gt`Recommended for ${{ language: speechLanguageLabel(effectiveLanguage, locale) }}`;
+      return recommendationFor(effectiveLanguage);
     return undefined;
   };
   const renderModel = (model: EnvironmentSpeechModel) => (
