@@ -18,7 +18,7 @@ import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { isAutomaticCompletionRun } from "../../orchestration-v2/QueuedRunOrder.ts";
-import { isBufferedProviderNotification } from "../../orchestration-v2/NotificationMailbox.ts";
+import { scheduledRunTaskId } from "../../orchestration-v2/contextBoundary.ts";
 
 /** A run stopped to start a queued command lets that command and the queue behind it proceed. */
 const QUEUED_COMMAND_STOP_REASONS: ReadonlySet<string> = new Set([
@@ -65,7 +65,7 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
       {
         messageRoles: ["user", "system"],
         turnItemRunIds: [terminal.id],
-        turnItemTypes: ["error", "run_interrupt_request"],
+        turnItemTypes: ["error", "run_interrupt_request", "user_message"],
       },
     );
     const run = projection.runs.find((candidate) => candidate.id === terminal.id);
@@ -84,18 +84,26 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
           item.message !== undefined &&
           QUEUED_COMMAND_STOP_REASONS.has(item.message),
       );
-    // A buffered provider wake prompts nothing: it replays output the CLI already produced.
-    const bufferedWake = (candidate: (typeof projection.runs)[number]) => {
-      const message = projection.messages.find((entry) => entry.id === candidate.userMessageId);
-      return message !== undefined && isBufferedProviderNotification(message);
-    };
+    const failure =
+      run.status === "failed" ? latestRootProviderFailure(run, projection.turnItems) : undefined;
+    const failedTaskId =
+      failure?.class === "provider_error" || failure?.class === "transport_error"
+        ? scheduledRunTaskId(run, projection.turnItems)
+        : undefined;
     const queued = projection.runs.filter(
       (candidate) =>
         !stoppedForQueuedCommand &&
         candidate.status === "queued" &&
         candidate.queueHeld !== true &&
         !isAutomaticCompletionRun(projection, candidate) &&
-        !(run.status === "failed" && bufferedWake(candidate)),
+        !(
+          candidate.freshContext === true &&
+          failedTaskId !== undefined &&
+          projection.messages.some(
+            (message) =>
+              message.id === candidate.userMessageId && message.scheduledTaskId === failedTaskId,
+          )
+        ),
     );
     const queueBoundaries = new Map<RunId, number>();
     const releasedAfterStop = new Set<RunId>();
@@ -254,8 +262,8 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
         payload: { ...candidate, queueHeld: true },
       }));
     if (retryable) {
-      const failure =
-        latestRootProviderFailure(run, projection.turnItems) ??
+      const startFailure =
+        failure ??
         makeProviderFailure({
           class: "unknown",
           message: "The queued provider could not start.",
@@ -286,7 +294,7 @@ export const makeScientTerminalQueueHold = <OrdinalError, WriteError>({
           completedAt: now,
           updatedAt: now,
           type: "error",
-          failure: { ...failure, code: "queued_start_failed" },
+          failure: { ...startFailure, code: "queued_start_failed" },
         },
       });
       events.push(

@@ -14,6 +14,7 @@ import {
   type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
@@ -242,7 +243,14 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
+      getClientSettings();
+    // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
+    const mode =
+      kind === "completion" &&
+      !resolveThreadAlertKinds(notificationsOnlyWhenNeeded).notifyOnCompletion
+        ? "off"
+        : notificationMode;
     const active = activeThread();
     // SCIENT-FORK:START — Account attention uses its instruction as the notification title.
     const accountTitle = accountNotice?.title;

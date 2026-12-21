@@ -238,6 +238,13 @@ updated by restarting it from the newer release.
 4. If a desktop update cannot be checked or downloaded, install the same or a
    newer official release manually; do not remove the existing data directory.
 
+If an older background service might time out during a large database upgrade,
+Scient refuses the update and keeps the service running. On the server machine,
+open a terminal outside Scient. Stop the service and back up the named database
+along with any matching `-wal` and `-shm` files. Run the command from the warning,
+including `--base-dir`, to update that installation. The server is unavailable
+until the upgrade finishes.
+
 If you decline the restart for a background service installed by an older
 release, the service can stay down after a crash or reboot until you run
 `scient service restart`.

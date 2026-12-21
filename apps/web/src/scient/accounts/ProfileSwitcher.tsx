@@ -25,6 +25,7 @@ import {
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useClientSettings } from "~/hooks/useSettings";
+import { textDirection } from "~/textDirection";
 import { useQuietThreadShell } from "~/state/entities";
 
 import { accountsState } from "./accountsState";
@@ -168,7 +169,9 @@ export function ProfileSwitcher({
                     browser={profile.record.source?.browser}
                   />
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{profile.name}</span>
+                    <span className="truncate" dir={textDirection(profile.name)}>
+                      {profile.name}
+                    </span>
                     {detail ? (
                       <span className="truncate text-xs text-muted-foreground">{detail}</span>
                     ) : null}

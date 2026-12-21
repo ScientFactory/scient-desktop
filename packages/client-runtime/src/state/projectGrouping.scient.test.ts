@@ -33,24 +33,10 @@ const hebrew: M = (encodedMsg, options) => {
 
 const settings = { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} };
 
-it.each([false, true])(
-  "labels the scratch project in the interface language (scratch homes grouped: %s)",
-  (groupScratchProjects) => {
-    const [group] = buildProjectGroups(
-      { projects: [scratchProject()], settings: settings as never, groupScratchProjects },
-      hebrew,
-    );
-    expect(group?.label).toBe("ללא פרויקט");
-  },
-);
-
-it("keeps the name the user gave the scratch project", () => {
+it("translates the scratch title when scratch homes are grouped", () => {
   const [group] = buildProjectGroups(
-    {
-      projects: [scratchProject({ title: "Brouillons", hasCustomTitle: true })],
-      settings: settings as never,
-    },
+    { projects: [scratchProject()], settings: settings as never, groupScratchProjects: true },
     hebrew,
   );
-  expect(group?.label).toBe("Brouillons");
+  expect(group?.label).toBe("ללא פרויקט");
 });

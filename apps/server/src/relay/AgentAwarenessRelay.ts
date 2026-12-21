@@ -77,6 +77,8 @@ export class AgentAwarenessRelay extends Context.Service<
     readonly publishThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly drain: Effect.Effect<void>;
     readonly requestCatchUp: () => Effect.Effect<void>;
+    /** Call once the link's credential is gone, before another link is stored. */
+    readonly forgetLink: Effect.Effect<void>;
     // SCIENT-FORK:START — Scient Accounts: a link change waits for a notice acknowledgement's commit.
     /** Runs a change of the relay link in the acknowledgements' turn, then ends the old connection. */
     readonly replacingLink: <A, E, R>(change: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -569,7 +571,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
 export interface AgentAwarenessSource {
   readonly threads: Pick<
     ThreadManagement.ThreadManagementService["Service"],
-    "getAgentAwarenessSnapshot" | "streamDomainEvents"
+    "getAgentAwarenessSnapshot" | "streamReactorEvents"
   >;
   readonly projects: Pick<ProjectService.ProjectService["Service"], "getById" | "snapshot">;
 }
@@ -751,6 +753,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
   const heldCompletions = new Set<ThreadId>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
+  // Bumped when the link is forgotten, so nothing armed or in flight under it reaches the next.
+  let linkGeneration = 0;
   const publishRetries = new Map<
     ThreadId,
     { readonly attempts: number; timer: Fiber.Fiber<void> | undefined }
@@ -806,6 +810,29 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     publishedWaitByThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
+
+  // Everything published or owed belongs to the link, so the next link must not replay it. This
+  // never waits on a publish: unlink has to answer within the CLI's deadline. The rate limit is
+  // the environment's, so its deadline stays.
+  const forgetLink = Effect.suspend(() => {
+    linkGeneration += 1;
+    pendingRemovals.clear();
+    pausedThreads.clear();
+    return Effect.all(
+      [
+        cancelPublishRetries,
+        resetPublishedConnection,
+        secrets
+          .remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("failed to clear pending agent activity removals", { error }),
+            ),
+          ),
+      ],
+      { discard: true },
+    );
+  }).pipe(Effect.uninterruptible, Effect.withSpan("AgentAwarenessRelay.forgetLink"));
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (
     threadId: ThreadId,
@@ -1225,6 +1252,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   });
 
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const generation = linkGeneration;
     const retry = publishRetries.get(threadId);
     if (retry?.timer !== undefined) {
       const timer = retry.timer;
@@ -1241,7 +1269,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     yield* publishThreadUnsafe(threadId, attempt).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
       Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+        if (Cause.hasInterruptsOnly(cause) || generation !== linkGeneration) return Effect.void;
         const error = Cause.findErrorOption(cause);
         // SCIENT-FORK: only the link this attempt used, and only while it is still current.
         const rejectedCredential = attempt.stale() ? undefined : attempt.credential;
@@ -1266,6 +1294,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       }),
       Effect.withSpan("AgentAwarenessRelay.publishThread"),
     );
+    // The link was forgotten while this publish ran, so what it recorded belongs to no link.
+    if (generation !== linkGeneration) yield* forgetLink;
   });
 
   const worker = yield* makeAgentAwarenessPublishWorker(processThreadPublish);
@@ -1465,12 +1495,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     }
   });
 
-  schedulePublishConfirm = (threadId) =>
-    Effect.forkIn(
+  schedulePublishConfirm = (threadId) => {
+    const generation = linkGeneration;
+    return Effect.forkIn(
       Effect.sleep("5 seconds").pipe(
-        // SCIENT-FORK:START — Scient Accounts: a notice row confirms on its own queue.
-        Effect.andThen(queueFor(threadId).enqueue(threadId)),
-        // SCIENT-FORK:END
+        Effect.andThen(
+          Effect.suspend(() =>
+            generation === linkGeneration ? queueFor(threadId).enqueue(threadId) : Effect.void,
+          ),
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("deferred agent activity confirmation failed", {
             threadId,
@@ -1480,6 +1513,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ),
       scope,
     ).pipe(Effect.asVoid);
+  };
 
   const start: AgentAwarenessRelay["Service"]["start"] = Effect.fn("AgentAwarenessRelay.start")(
     function* () {
@@ -1540,7 +1574,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       );
       const isForegroundItem = makeForegroundWorkTracker();
       yield* forkParked(
-        Stream.runForEach(threads.streamDomainEvents, (event) => {
+        Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
           if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
             return Effect.void;
@@ -1596,6 +1630,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         Effect.asVoid,
       );
     }),
+    forgetLink,
     start,
   });
 });

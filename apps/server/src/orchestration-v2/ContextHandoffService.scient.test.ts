@@ -51,6 +51,7 @@ const prompt = (runId: string, scheduledTaskId?: string) =>
     threadId,
     runId: RunId.make(runId),
     type: "user_message",
+    inputIntent: "turn_start",
     messageId: MessageId.make(`message:${runId}`),
     ordinal: 1,
     ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),

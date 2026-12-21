@@ -23,7 +23,7 @@ import { readProjects, useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { StepShell } from "./StepShell";
@@ -359,7 +359,7 @@ export function ProjectImportStep({
                 {candidate.sources.map(formatSource).join(", ")} ·{" "}
                 {gt`${plural({ count: candidate.threadCount }, { one: part`${{ count: candidate.threadCount }} thread`, other: part`${{ count: candidate.threadCount }} threads` })}`}
                 {candidate.lastActiveAt
-                  ? ` · ${formatRelativeTimeLabel(candidate.lastActiveAt, undefined, messages)}`
+                  ? ` · ${formatRelativeTimeLabel(candidate.lastActiveAt, messages)}`
                   : ""}
               </span>
             </label>

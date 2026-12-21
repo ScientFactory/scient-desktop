@@ -494,6 +494,27 @@ function isOffered(state: DesktopUpdateState): boolean {
   return state.status === "available" || state.status === "manual" || state.status === "downloaded";
 }
 
+function shouldBroadcastDownloadProgress(
+  currentState: DesktopUpdateState,
+  nextPercent: number,
+): boolean {
+  if (currentState.status === "downloaded") {
+    return false;
+  }
+  if (currentState.status !== "downloading") {
+    return true;
+  }
+
+  const currentPercent = currentState.downloadPercent;
+  if (currentPercent === null) {
+    return true;
+  }
+
+  const previousStep = Math.floor(currentPercent / 10);
+  const nextStep = Math.floor(nextPercent / 10);
+  return nextStep !== previousStep || nextPercent === 100;
+}
+
 function getAutoUpdateDisabledReason(args: {
   policy: DesktopUpdatePolicy.UpdatePolicy;
   isDevelopment: boolean;
@@ -2091,10 +2112,33 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK: never make Quit wait for a replacement download.
       if (options?.automatic)
         return { accepted: false, completed: false, failed: false, state: retained };
+      const cleared = yield* stateMutex.withPermits(1)(
+        Effect.gen(function* () {
+          if (Option.isSome(yield* Ref.get(activeUpdateActionRef))) {
+            return false;
+          }
+          const current = yield* Ref.get(updateStateRef);
+          if (current.downloadedVersion !== retainedVersion) {
+            return false;
+          }
+          const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
+          yield* Ref.set(updateStateRef, nextState);
+          yield* PubSub.publish(stateChanges, nextState);
+          return true;
+        }),
+      );
+      if (!cleared) {
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
+      yield* emitState;
       yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
         version: retainedVersion,
       });
-      yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
       const download = yield* downloadAvailableUpdate("explicit", retainedVersion);
       if (!download.completed) {
         return {
@@ -2372,16 +2416,33 @@ export const make = Effect.gen(function* () {
     yield* decodeDownloadProgressInfo(raw).pipe(
       Effect.flatMap(
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
-          if (yield* installerReserved) return;
-          // SCIENT-FORK:START — a late progress event cannot revive a finished download.
-          const state = yield* updateState((current) =>
-            current.status === "downloading"
-              ? reduceDesktopUpdateStateOnDownloadProgress(current, progress.percent)
-              : current,
-          );
-          if (state.status !== "downloading") return;
-          // SCIENT-FORK:END
           const percent = Math.floor(progress.percent);
+          const outcome = yield* stateMutex.withPermits(1)(
+            Effect.gen(function* () {
+              const state = yield* Ref.get(updateStateRef);
+              // SCIENT-FORK:START — late progress must not revive any finished download.
+              if (state.status !== "downloading" || (yield* installerReserved)) {
+                return "ignored" as const;
+              }
+              // SCIENT-FORK:END
+              if (
+                !shouldBroadcastDownloadProgress(state, progress.percent) &&
+                state.message === null
+              ) {
+                return "unchanged" as const;
+              }
+              const nextState = reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent);
+              yield* Ref.set(updateStateRef, nextState);
+              yield* PubSub.publish(stateChanges, nextState);
+              return "updated" as const;
+            }),
+          );
+          if (outcome === "ignored") {
+            return;
+          }
+          if (outcome === "updated") {
+            yield* emitState;
+          }
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
           if (milestone > lastLoggedMilestone) {

@@ -1025,6 +1025,34 @@ it.effect("a defaulted worktree launch stays shared only when Git says HEAD has 
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+// SCIENT-FORK:START — a retry without history only confirms an existing move.
+it.effect("a linked peer can check a missing import without creating an empty thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        linked: true,
+        launched: [],
+      });
+      const move = {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-1",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection,
+      };
+      const missing = yield* call("scient_thread_import", move);
+      expect(missing.at(-1)?.result).toMatchObject({ code: "thread_not_found" });
+      const imported = yield* call("scient_thread_import", { ...move, messages: [] });
+      expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
+    }),
+  ),
+);
+// SCIENT-FORK:END
+
 it.effect("a client that is not a linked environment cannot import a thread", () =>
   Effect.scoped(
     Effect.gen(function* () {

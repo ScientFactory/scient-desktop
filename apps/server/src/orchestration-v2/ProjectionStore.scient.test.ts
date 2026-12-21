@@ -501,7 +501,7 @@ it.effect("pages packed history by expanded bytes for turn start and provider sw
     const threadId = ThreadId.make("packed-history");
     yield* store.apply(threadCreatedEvent("create", makeThread(threadId, NOW)));
     // Each packed command is just over half a page. Insert out of order and
-    // leave a small plain command and a skipped tool between the large outputs.
+    // leave a small plain command and a tool reference between the large outputs.
     for (const ordinal of [5, 1, 4, 2]) {
       const id = TurnItemId.make("command-" + ordinal);
       yield* store.apply(
@@ -538,22 +538,27 @@ it.effect("pages packed history by expanded bytes for turn start and provider sw
 
     const { queries, trace } = traceSqlRouting();
     const pages = () => queries.filter(({ query }) => query.includes("scient_unpack_v1(")).length;
-    const commands = ["command-1", "command-2", "command-4", "command-5"];
     const start = yield* store.getTurnStartHistory(threadId).pipe(trace);
-    expect(start.map((item) => item.id)).toEqual(commands);
+    expect(start.map((item) => item.id)).toEqual([
+      "command-1",
+      "command-2",
+      "tool",
+      "command-4",
+      "command-5",
+    ]);
     expect(
-      start.map((item) => item.type === "command_execution" && item.output?.slice(-9)),
-    ).toEqual(["command-1", "plain", "command-4", "command-5"]);
+      start.map((item) => (item.type === "command_execution" ? item.output?.slice(-9) : item)),
+    ).toEqual([
+      "command-1",
+      "plain",
+      expect.objectContaining({ type: "dynamic_tool", toolName: tool.toolName, input: null }),
+      "command-4",
+      "command-5",
+    ]);
     const startPages = pages();
     queries.length = 0;
     const switched = yield* store.getProviderSwitchHistory(threadId).pipe(trace);
-    expect(switched).toEqual([
-      start[0],
-      start[1],
-      { id: tool.id, skipped: true },
-      start[2],
-      start[3],
-    ]);
+    expect(switched).toEqual(start);
     expect([startPages, pages()]).toEqual([3, 3]);
   }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
 );

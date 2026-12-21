@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
@@ -18,7 +19,7 @@ import {
   threadSearchSubject,
 } from "@t3tools/client-runtime/state/thread-search";
 // SCIENT-FORK:START
-import { projectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 // SCIENT-FORK:END
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
@@ -48,7 +49,7 @@ import { isHostPath } from "@t3tools/shared/path";
 import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import { formatRelativeTimeLabel } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
@@ -604,6 +605,7 @@ export type BuildThreadActionItemsThread = Pick<
   | "environmentId"
   | "id"
   | "lineage"
+  | "latestRun"
   | "latestUserMessageAt"
   | "modelSelection"
   | "projectId"
@@ -653,7 +655,9 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
     // SCIENT-FORK: the scratch project's stored English title follows the interface language.
-    const projectTitle = project ? projectDisplayTitle(project, resolve) : undefined;
+    const projectTitle = project
+      ? (scratchProjectDefaultLabel(project, resolve) ?? project.title)
+      : undefined;
     const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 
@@ -692,8 +696,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         description,
         descriptionBelow: true,
         timestamp: formatRelativeTimeLabel(
-          thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
-          undefined,
+          resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
           resolve,
         ),
         icon: input.icon,

@@ -359,9 +359,12 @@ const makeStartFixture = Effect.fnUntraced(function* () {
         ),
         ServerSettings.layerTest(),
         FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
-        Layer.mock(GitWorkflow.GitWorkflowService)({ pruneWorktrees: () => Effect.void }),
+        Layer.mock(GitWorkflow.GitWorkflowService)({
+          repositoryRoot: () => Effect.succeed(null),
+          pruneWorktrees: () => Effect.void,
+        }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: () => Effect.succeedSome({ workspaceRoot: cwd } as never),
+          get: () => Effect.succeedSome({ workspaceRoot: cwd, trackedFolders: [] } as never),
         }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () => Effect.succeedSome({ workspaceRoot: cwd } as never),

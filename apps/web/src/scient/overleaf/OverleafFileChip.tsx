@@ -30,7 +30,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { OverleafMark } from "~/scient/files/ExternalFolderMarks";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
 import {
   cancelOverleafRun,
@@ -59,13 +59,11 @@ export function lastSyncLabel(
 ): string {
   if (input.lastSyncAt !== null) {
     return resolve(
-      msg`Last synced ${{ time: formatRelativeTimeLabel(new Date(input.lastSyncAt).toISOString(), undefined, resolve) }}`,
+      msg`Last synced ${{ time: formatRelativeTimeLabel(new Date(input.lastSyncAt).toISOString(), resolve) }}`,
     );
   }
   if (input.completedSyncCount === 0) return resolve(msg("Not synced yet"));
-  return resolve(
-    msg`Last synced ${{ time: formatRelativeTimeLabel(input.updatedAt, undefined, resolve) }}`,
-  );
+  return resolve(msg`Last synced ${{ time: formatRelativeTimeLabel(input.updatedAt, resolve) }}`);
 }
 
 export function OverleafFileChip(props: {

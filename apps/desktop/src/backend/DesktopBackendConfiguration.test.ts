@@ -407,6 +407,8 @@ describe("DesktopBackendConfiguration", () => {
             "~",
             "--exec",
             "env",
+            "-u",
+            "SHELL",
             "PATH=/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/bin:/bin",
             "/usr/bin/node",
             `${linuxAppRoot}/apps/server/dist/bin.mjs`,

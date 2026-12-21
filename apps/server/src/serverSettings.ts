@@ -94,7 +94,6 @@ import {
 import {
   makeThreadSectionSettingsGate,
   type WithThreadSectionCatalog,
-  type WriteCatalog,
 } from "./scient/threadSections/settingsGate.ts";
 // SCIENT-FORK:END
 import {
@@ -449,6 +448,20 @@ function withoutProjectSettingsOverrides(
   return { ...settings, projectSettingsOverrides };
 }
 // SCIENT-FORK:END
+/** Applies an updater to one project's overrides without replacing concurrent changes. */
+function applyProjectSettingsOverridesUpdate(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  update: (current: ProjectSettingsOverrides | undefined) => ProjectSettingsOverrides,
+): ServerSettings {
+  return {
+    ...settings,
+    projectSettingsOverrides: {
+      ...settings.projectSettingsOverrides,
+      [projectId]: update(settings.projectSettingsOverrides[projectId]),
+    },
+  };
+}
 
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
@@ -484,6 +497,7 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      guard?: (current: ServerSettings) => boolean,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     // SCIENT-FORK: serialize thread filing with catalog edits from clients and agents.
@@ -499,6 +513,13 @@ export class ServerSettingsService extends Context.Service<
       projectId: ProjectId,
       name: McpServerName,
       server: McpServerProjectOverride | null,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    /** Updates one project's overrides on the latest settings so no other change is lost. */
+    readonly updateProjectSettingsOverrides: (
+      projectId: ProjectId,
+      update: (current: ProjectSettingsOverrides | undefined) => ProjectSettingsOverrides,
+      patch?: ProjectSettingsOverrides,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     // SCIENT-FORK:START — provider revocation can read current unresolved settings without trusting an older emission.
@@ -521,13 +542,6 @@ export class ServerSettingsService extends Context.Service<
         value: NonNullable<ProviderInstanceConfig["environment"]>[number]["value"],
       ) => string | undefined,
     ) => Effect.Effect<boolean, ServerSettingsError>;
-    // SCIENT-FORK:END
-
-    // SCIENT-FORK:START — Scient Library: a write that lands only while the settings still allow it.
-    readonly updateSettingsIf?: (
-      precondition: (current: ServerSettings) => boolean,
-      patch: ServerSettingsPatch,
-    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
     // SCIENT-FORK:END
 
     readonly streamChanges: Stream.Stream<ServerSettings>;
@@ -608,16 +622,19 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
 
   const updateTestSettings = (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    guard?: (current: ServerSettings) => boolean,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
-      Ref.get(currentSettingsRef).pipe(
-        Effect.flatMap(update),
-        Effect.flatMap(normalizeServerSettings),
-        Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-        // SCIENT-FORK: agent feedback and the MCP gateway read as off, as in the live service.
-        Effect.map(toTestEffective),
-        Effect.tap((resolved) => PubSub.publish(changesPubSub, resolved)),
-      ),
+      Effect.gen(function* () {
+        const current = yield* Ref.get(currentSettingsRef);
+        if (guard && !guard(current)) return toTestEffective(current);
+        return yield* update(current).pipe(
+          Effect.flatMap(normalizeServerSettings),
+          Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
+          Effect.map(toTestEffective),
+          Effect.tap((resolved) => PubSub.publish(changesPubSub, resolved)),
+        );
+      }),
     );
 
   // SCIENT-FORK:START — Scient's settings capabilities share the snapshot and writer.
@@ -633,17 +650,23 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   // SCIENT-FORK:END
 
-  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
-    updateTestSettings((currentSettings) =>
-      translateEdit(currentSettings, currentSettings, patch, "test settings").pipe(
-        Effect.map((translatedPatch) =>
-          withDeletedSections(
-            applyServerSettingsPatch(currentSettings, translatedPatch),
-            translatedPatch,
-            deletedSections,
+  const updateSettings = (
+    patch: ServerSettingsPatch,
+    deletedSections?: ServerSettings["threadSectionsDeleted"],
+    guard?: (current: ServerSettings) => boolean,
+  ) =>
+    updateTestSettings(
+      (currentSettings) =>
+        translateEdit(currentSettings, currentSettings, patch, "test settings").pipe(
+          Effect.map((translatedPatch) =>
+            withDeletedSections(
+              applyServerSettingsPatch(currentSettings, translatedPatch),
+              translatedPatch,
+              deletedSections,
+            ),
           ),
         ),
-      ),
+      guard,
     );
 
   const service = {
@@ -669,7 +692,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     hasLegacyAntigravityHistory: () => Effect.succeed(false),
     // SCIENT-FORK:START — catalog settings and membership use the same gate.
     withThreadSectionCatalog: sectionSettings.withCatalog(getSettings, updateSettings),
-    updateSettings: (patch) => sectionSettings.write(patch, updateSettings(patch)),
+    updateSettings: (patch, guard) =>
+      sectionSettings.write(patch, updateSettings(patch, undefined, guard)),
     // SCIENT-FORK:END
     updateProviderInstance: (mutation, patch = {}) =>
       sectionSettings.write(
@@ -701,14 +725,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
       ),
+    updateProjectSettingsOverrides: (projectId, update) =>
+      updateTestSettings((currentSettings) =>
+        Effect.succeed(applyProjectSettingsOverridesUpdate(currentSettings, projectId, update)),
+      ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
-    // SCIENT-FORK:START — Scient Library: a write that lands only while the settings still allow it.
-    updateSettingsIf: (precondition, patch) =>
-      updateTestSettings((current) =>
-        Effect.succeed(precondition(current) ? applyServerSettingsPatch(current, patch) : current),
-      ),
-    // SCIENT-FORK:END
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },
@@ -2055,6 +2077,7 @@ const make = Effect.gen(function* () {
   const updateAndPersistSettings = Effect.fn("serverSettings.updateAndPersistSettings")(function* (
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    guard?: (current: ServerSettings) => boolean,
     beforeSecretChanges?: (current: ServerSettings) => Effect.Effect<void, ServerSettingsError>,
   ): Effect.fn.Return<ServerSettings, ServerSettingsError> {
     let kept: Effect.Success<ReturnType<typeof prepareRemovedAgentKeys>> = [];
@@ -2068,6 +2091,11 @@ const make = Effect.gen(function* () {
               operation: "read-file",
               cause: parseFailure.value,
             });
+          }
+          if (guard) {
+            // Stored settings contain redaction markers in place of the credentials being compared.
+            const snapshot = yield* getMaterializedSettings;
+            if (!guard(snapshot)) return { resolved: snapshot } as const;
           }
           // An older client echoes a reference as the redacted marker; restore it before vetting so
           // a removed provider's reference is cleared below rather than restored by persistence.
@@ -2398,28 +2426,35 @@ const make = Effect.gen(function* () {
   });
   // SCIENT-FORK:END
 
-  const updateSettings: WriteCatalog<ServerSettingsPatch> = (patch, deletedSections) =>
-    updateAndPersistSettings(patch, (current) =>
-      ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-        // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
-        Effect.andThen(
-          translateEdit(
-            current,
-            // Callers read the catalog with the administrator's locks applied.
-            managed.applyLocks(current),
-            patch,
-            settingsPath,
+  const updateSettings = (
+    patch: ServerSettingsPatch,
+    deletedSections?: ServerSettings["threadSectionsDeleted"],
+    guard?: (current: ServerSettings) => boolean,
+  ) =>
+    updateAndPersistSettings(
+      patch,
+      (current) =>
+        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+          // SCIENT-FORK:START — thread-section edits apply only to the catalog they were based on.
+          Effect.andThen(
+            translateEdit(
+              current,
+              // Callers read the catalog with the administrator's locks applied.
+              managed.applyLocks(current),
+              patch,
+              settingsPath,
+            ),
           ),
-        ),
-        Effect.map((translatedPatch) =>
-          withDeletedSections(
-            applyServerSettingsPatch(current, translatedPatch),
-            translatedPatch,
-            deletedSections,
+          Effect.map((translatedPatch) =>
+            withDeletedSections(
+              applyServerSettingsPatch(current, translatedPatch),
+              translatedPatch,
+              deletedSections,
+            ),
           ),
+          // SCIENT-FORK:END
         ),
-        // SCIENT-FORK:END
-      ),
+      guard,
     );
 
   const service = {
@@ -2445,6 +2480,7 @@ const make = Effect.gen(function* () {
             accountId,
           );
         }),
+        undefined,
         Effect.fnUntraced(function* (current) {
           if (current.legacySpeechAccountIds?.[provider] === accountId) return;
           // Publish the verified reference before the settings writer removes the old vault slot.
@@ -2512,7 +2548,8 @@ const make = Effect.gen(function* () {
       getSettingsFromCache.pipe(Effect.map(managed.applyLocks)),
       updateSettings,
     ),
-    updateSettings: (patch) => sectionSettings.write(patch, updateSettings(patch)),
+    updateSettings: (patch, guard) =>
+      sectionSettings.write(patch, updateSettings(patch, undefined, guard)),
     // SCIENT-FORK:END
     updateProviderInstance: (mutation, patch = {}) =>
       sectionSettings.write(
@@ -2541,13 +2578,13 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
       ),
-    withSettingsSnapshot,
-    // SCIENT-FORK:START — Scient Library: a write that lands only while the settings still allow it.
-    updateSettingsIf: (precondition, patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.succeed(precondition(current) ? applyServerSettingsPatch(current, patch) : current),
+    updateProjectSettingsOverrides: (projectId, update, patch) =>
+      updateAndPersistSettings(
+        patch === undefined ? {} : { projectSettingsOverrides: { [projectId]: patch } },
+        (current) =>
+          Effect.succeed(applyProjectSettingsOverridesUpdate(current, projectId, update)),
       ),
-    // SCIENT-FORK:END
+    withSettingsSnapshot,
     // SCIENT-FORK:START — Scient Accounts: keep a removed agent's keys before its secrets are deleted.
     setRemovedAgentKeeper: (keeper) =>
       Effect.sync(() => {

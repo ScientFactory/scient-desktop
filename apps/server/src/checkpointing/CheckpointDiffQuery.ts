@@ -22,6 +22,7 @@ import {
   checkpointRefForScopeOrdinal,
   isWorkspaceBoundRootScopeId,
   nestedScopePaths,
+  turnStartRef,
 } from "../orchestration-v2/CheckpointService.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -287,14 +288,15 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
       );
-      // Stopped runs capture a checkpoint too (RunExecutionService), so they are turns with a diff.
+      // Settled runs capture a checkpoint (RunExecutionService), so they are turns with a diff.
       const turnRunIds = new Set(
         projection.runs
           .filter(
             (run) =>
               run.status === "completed" ||
               run.status === "interrupted" ||
-              run.status === "cancelled",
+              run.status === "cancelled" ||
+              run.status === "failed",
           )
           .map((run) => run.id),
       );
@@ -391,6 +393,37 @@ export const make = Effect.gen(function* () {
       });
       if (toCheckpoint.status === "missing") return yield* withRepositories("");
 
+      const isSingleTurn = input.fromTurnCount > 0 && input.toTurnCount === input.fromTurnCount + 1;
+      const startRef = turnStartRef(toCheckpoint.ref);
+      const hasStart =
+        isSingleTurn &&
+        (yield* checkpointStore
+          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: startRef })
+          .pipe(Effect.orElseSucceed(() => false)));
+
+      // Capture compares against the preceding scope ordinal, even when that
+      // checkpoint belongs to a stopped run, has no run, or kept a non-ready run row
+      // whose baseline ref was later captured in Git.
+      const parentCheckpoint =
+        isSingleTurn && !hasStart
+          ? projection.checkpoints.find(
+              (checkpoint) =>
+                checkpoint.status !== "stale" &&
+                checkpoint.scopeId === toCheckpoint.scopeId &&
+                checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
+            )
+          : undefined;
+      const parentCheckpointRef =
+        parentCheckpoint === undefined
+          ? undefined
+          : parentCheckpoint.status === "ready"
+            ? parentCheckpoint.ref
+            : (yield* checkpointStore
+                  .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: parentCheckpoint.ref })
+                  .pipe(Effect.orElseSucceed(() => false)))
+              ? parentCheckpoint.ref
+              : undefined;
+
       // SCIENT-FORK:START — baselines and adjacent parents never cross workspace roots.
       const workspaceRoots = projection.checkpointScopes.filter(
         (scope) => scope.kind === "root_run" && scope.cwd === toScope.cwd,
@@ -405,7 +438,9 @@ export const make = Effect.gen(function* () {
           checkpoint.ordinalWithinScope < input.toTurnCount,
       );
       let fromCheckpointRef;
-      if (input.fromTurnCount === 0) {
+      if (hasStart) {
+        fromCheckpointRef = startRef;
+      } else if (input.fromTurnCount === 0) {
         // Historical roots can predate baseline metadata. Their implicit zero
         // still precedes a newer ready boundary in the same workspace.
         const implicitLegacyBaselines = yield* Effect.forEach(
@@ -429,20 +464,12 @@ export const make = Effect.gen(function* () {
           (a, b) =>
             a.ordinalWithinScope - b.ordinalWithinScope || a.scopeId.localeCompare(b.scopeId),
         )[0]?.ref;
+      } else if (parentCheckpointRef !== undefined) {
+        fromCheckpointRef = parentCheckpointRef;
       } else {
-        // Capture's parent can belong to a stopped run or be a runless boundary.
-        const parentCheckpoint =
-          input.fromTurnCount === input.toTurnCount - 1
-            ? projection.checkpoints.find(
-                (checkpoint) =>
-                  checkpoint.status === "ready" &&
-                  checkpoint.scopeId === toCheckpoint.scopeId &&
-                  checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
-              )
-            : undefined;
-        const fromCheckpoint =
-          parentCheckpoint ??
-          readyCheckpoints.find((checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount);
+        const fromCheckpoint = readyCheckpoints.find(
+          (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
+        );
         const fromScope = projection.checkpointScopes.find(
           (scope) => scope.id === fromCheckpoint?.scopeId,
         );

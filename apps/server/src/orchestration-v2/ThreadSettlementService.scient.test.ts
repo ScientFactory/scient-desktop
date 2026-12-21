@@ -120,7 +120,7 @@ const makeHarness = Effect.fn("makeScientSettlementHarness")(function* (
 
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
-      streamDomainEvents: Stream.never,
+      streamReactorEvents: () => Stream.never,
       dispatch: (command) =>
         command.type === "thread.auto-settle"
           ? Ref.update(commands, (recorded) => [...recorded, command]).pipe(
@@ -259,7 +259,7 @@ const makeRefusingHarness = Effect.fn("makeRefusingSettlementHarness")(function*
   const dependencies = Layer.mergeAll(
     harness.dependencies,
     Layer.mock(Orchestrator.OrchestratorV2)({
-      streamDomainEvents: Stream.fromPubSub(events),
+      streamReactorEvents: () => Stream.fromPubSub(events),
       dispatch: (command) =>
         command.type === "thread.auto-settle"
           ? Ref.update(attempts, (count) => count + 1).pipe(

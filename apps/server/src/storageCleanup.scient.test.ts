@@ -49,6 +49,7 @@ import {
   CheckoutBarrier,
   CheckoutRecoveryRequiredError,
 } from "./scient/workspace/CheckoutBarrier.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -192,6 +193,7 @@ const cleanupFixture = (
     let completions: Stream.Stream<void> = Stream.empty;
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
+      Effect.provide(ThreadCommandExecutor.layer),
       Effect.provideService(ServerConfig.ServerConfig, config),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
         ...git,
@@ -318,7 +320,7 @@ const cleanupFixture = (
           ),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
-        streamDomainEvents: Stream.suspend(() => events),
+        streamReactorEvents: () => Stream.suspend(() => events),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
       Effect.provideService(EffectOutbox.EffectOutboxV2, {
         subscribeCompletions: Effect.succeed(Stream.suspend(() => completions)),

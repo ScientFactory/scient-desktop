@@ -76,6 +76,7 @@ import {
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
@@ -514,7 +515,10 @@ export class CloudLink extends Context.Service<
     readonly recoverManagedTunnel: (
       localOrigin: string,
       expectedConfig?: RelayManagedEndpointRuntimeConfig,
-      options?: { readonly retryRuntimeFailures?: boolean },
+      options?: {
+        readonly retryRuntimeFailures?: boolean;
+        readonly onRelayRequest?: Effect.Effect<void>;
+      },
     ) => Effect.Effect<boolean, CloudLinkBackgroundError>;
     readonly startManagedTunnelIfOriginConfirmed: (
       localOrigin: string,
@@ -552,6 +556,7 @@ export class CloudLink extends Context.Service<
 
 const make = Effect.fn("CloudLink.make")(function* (options?: {
   readonly requestAwarenessCatchUp?: () => Effect.Effect<void>;
+  readonly forgetAwarenessLink?: Effect.Effect<void>;
   // SCIENT-FORK:START — Scient Accounts: a link change runs in the relay's acknowledgement turn.
   readonly replacingLink?: AgentAwarenessRelay.AgentAwarenessRelay["Service"]["replacingLink"];
   // SCIENT-FORK:END
@@ -566,10 +571,19 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const httpClient = yield* HttpClient.HttpClient;
   const httpServer = yield* HttpServer.HttpServer;
   const requestAwarenessCatchUp = options?.requestAwarenessCatchUp ?? (() => Effect.void);
+  const forgetAwarenessLink = options?.forgetAwarenessLink ?? Effect.void;
   // SCIENT-FORK:START — Scient Accounts: without a relay, a link change runs on its own.
+  const withSecrets = Effect.provideService(ServerSecretStore.ServerSecretStore, secrets);
   const awarenessRelay = {
     replacingLink: options?.replacingLink ?? (<A, E, R>(change: Effect.Effect<A, E, R>) => change),
   };
+  const dropRevokedLinkInTurn = awarenessRelay.replacingLink(
+    dropRevokedCloudLink.pipe(
+      withSecrets,
+      Effect.tap((dropped) => (dropped ? forgetAwarenessLink : Effect.void)),
+      Effect.uninterruptible,
+    ),
+  );
   // SCIENT-FORK:END
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -587,7 +601,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     return `${prefix}${Hex.encode(hash)}`;
   });
 
-  const withSecrets = Effect.provideService(ServerSecretStore.ServerSecretStore, secrets);
   const withRuntimeFiles = <A, E>(
     effect: Effect.Effect<A, E, ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path>,
   ) =>
@@ -848,9 +861,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         ) {
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
         }
-        // SCIENT-FORK:START — Scient Accounts: the drop changes the link in the relay's acknowledgement turn.
-        yield* awarenessRelay.replacingLink(dropRevokedCloudLink.pipe(withSecrets));
-        // SCIENT-FORK:END
+        yield* dropRevokedLinkInTurn;
       }
       // SCIENT-FORK:START — scient/connect: a desktop sign-in moves the computer to its account.
       if (options?.replaceLinkedAccount !== true)
@@ -1308,7 +1319,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const recoverManagedTunnel = Effect.fn("environment.cloud.recoverManagedCloudTunnel")(function* (
     localOrigin: string,
     expectedConfig?: RelayManagedEndpointRuntimeConfig,
-    options?: { readonly retryRuntimeFailures?: boolean },
+    options?: {
+      readonly retryRuntimeFailures?: boolean;
+      readonly onRelayRequest?: Effect.Effect<void>;
+    },
   ) {
     const [runtimeConfig, relayUrl, cloudUserId, environmentCredential] = yield* Effect.all([
       secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
@@ -1354,6 +1368,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       origin,
     });
     const credential = bytesToString(environmentCredential.value);
+    if (options?.onRelayRequest !== undefined) {
+      yield* options.onRelayRequest;
+    }
     const recovered = yield* relayClientRequest({
       url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel`,
       token: credential,
@@ -1565,9 +1582,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   // SCIENT-FORK:START — Scient Accounts: the CLI's drop of a revoked link, in the relay's turn.
   const dropRevokedLink = Effect.fn("environment.cloud.dropRevokedLink")(
     function* () {
-      return yield* endpointRuntime.withLinkStateLock(
-        awarenessRelay.replacingLink(dropRevokedCloudLink.pipe(withSecrets)),
-      );
+      return yield* endpointRuntime.withLinkStateLock(dropRevokedLinkInTurn);
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("remove-relay-config")),
   );
@@ -1601,11 +1616,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
                 secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
                 secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
                 secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
+                secrets.remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET),
                 secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
                 secrets.remove(CLOUD_LINK_REVOKED),
               ],
               { concurrency: 10 },
-            ),
+            ).pipe(Effect.ensuring(forgetAwarenessLink)),
           );
           // SCIENT-FORK:END
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
@@ -2020,6 +2036,7 @@ export const layer = Layer.effect(
   Effect.flatMap(AgentAwarenessRelay.AgentAwarenessRelay, (awarenessRelay) =>
     make({
       requestAwarenessCatchUp: awarenessRelay.requestCatchUp,
+      forgetAwarenessLink: awarenessRelay.forgetLink,
       // SCIENT-FORK: Scient Accounts link changes run in the relay's acknowledgement turn.
       replacingLink: awarenessRelay.replacingLink,
     }),
@@ -2028,10 +2045,15 @@ export const layer = Layer.effect(
 
 export const layerWithAwarenessCatchUp = (
   requestAwarenessCatchUp: () => Effect.Effect<void> = () => Effect.void,
+  forgetAwarenessLink: Effect.Effect<void> = Effect.void,
   // SCIENT-FORK: tests observe the relay's acknowledgement turn.
   replacingLink?: AgentAwarenessRelay.AgentAwarenessRelay["Service"]["replacingLink"],
 ) =>
   Layer.effect(
     CloudLink,
-    make({ requestAwarenessCatchUp, ...(replacingLink === undefined ? {} : { replacingLink }) }),
+    make({
+      requestAwarenessCatchUp,
+      forgetAwarenessLink,
+      ...(replacingLink === undefined ? {} : { replacingLink }),
+    }),
   );

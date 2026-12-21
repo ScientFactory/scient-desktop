@@ -434,6 +434,73 @@ it.effect("shares a nested block across a reset and quotes a packed command's co
 );
 
 it.layer(TestLayer)("bounded immutable context sources", (it) => {
+  it.effect("keeps tool and web references alongside imported activity in a deferred handoff", () =>
+    Effect.gen(function* () {
+      const items: OrchestrationV2TurnItem[] = [
+        {
+          ...itemBase(1),
+          type: "dynamic_tool",
+          runId: RunId.make("run"),
+          toolName: "Read",
+          input: { path: "file" },
+          output: "contents".repeat(20_000),
+        },
+        {
+          ...itemBase(2),
+          type: "web_search",
+          results: [{ url: "https://example.com/docs", snippet: "full result".repeat(20_000) }],
+        },
+        {
+          ...itemBase(3),
+          type: "dynamic_tool",
+          id: TurnItemId.make("server:conversation-import:1:item:3"),
+          toolName: "inspect",
+          input: {
+            kind: "activity",
+            summary: "Imported result",
+            tone: "info",
+            payload: "retained",
+          },
+        },
+      ];
+      const { store, handoff } = yield* fixture(items);
+      assert.deepEqual(
+        (yield* store.getContextHistoryCandidates(threadId)).map((item) => item.id),
+        items.map((item) => item.id),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const expected = [
+        "Tool call: Read (arguments and result not included)",
+        "Web search: https://example.com/docs (results not included)",
+        'Imported result\n"retained"',
+      ];
+      const check = Effect.gen(function* () {
+        const chosen = yield* selectContextHistory(sql, {
+          handoffs: [handoff],
+          budget: 8000,
+          coverage: handoff.history!.coverage,
+          alreadyDeliveredItemIds: new Set(),
+        });
+        assert.deepEqual(
+          chosen.messages.map((m) => m.text),
+          expected,
+        );
+        const estimates = yield* store.getNativeHistoryEstimates(threadId);
+        assert.deepEqual(
+          items.map(({ id }) => estimates.find((item) => item.id === id)?.textBytes),
+          expected.map((text) => Buffer.byteLength(text)),
+        );
+      });
+      yield* check;
+      const tool = items[0]!;
+      const packed = yield* packFrame(Buffer.from(yield* encodeItem(tool)));
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json=json_remove(payload_json, '$.output'), scient_packed=${packed}
+        WHERE turn_item_id=${tool.id}`;
+      yield* check;
+    }),
+  );
+
   it.effect(
     "matches whole-item selection while the source greatly exceeds the receiving allowance",
     () =>

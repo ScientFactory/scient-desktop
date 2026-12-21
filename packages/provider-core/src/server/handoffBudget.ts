@@ -205,6 +205,21 @@ export function historicalMessage(
         item.output ?? "",
       ].join("\n");
       break;
+    case "dynamic_tool":
+      // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
+      text = `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
+      break;
+    case "web_search": {
+      const refs = new Set([
+        ...(item.patterns ?? []),
+        ...(item.results ?? []).flatMap((result) => result.url ?? []),
+      ]);
+      const listed = [...refs]
+        .slice(0, 5)
+        .map((ref) => ref.slice(0, 300).replace(/[\uD800-\uDBFF]$/u, ""));
+      text = `Web search: ${listed.join(", ") || item.title} (results not included)`;
+      break;
+    }
     case "error":
       text = item.failure.message;
       break;
@@ -297,6 +312,8 @@ export function historyCost(
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+// These carry only a name and an item ID, so they never stand in for the newest outcome.
+const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
 
 // SCIENT-FORK:START — use the same reservations and admission rules for deferred reads.
 // tryAdd prices each message by itself. Measure the actual envelope once per role,
@@ -434,7 +451,7 @@ function historySelectionOrder(messages: ReadonlyArray<HistorySelectionMessage>)
         messages.findLastIndex(isInstruction),
         messages.findLastIndex((message) => message.kind === "assistant_message"),
         messages.findIndex(isInstruction),
-        messages.findLastIndex((message) => !isTurn(message)),
+        messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
         messages.findLastIndex((message) => message.kind === "file_change"),
         ...newestFirst.filter((index) => isTurn(messages[index]!)),
         ...newestFirst,

@@ -1,7 +1,7 @@
 /**
  * Scient additions to V2's `historicalMessage` rendering and handoff policy choice.
  *
- * Imported and forked history carries items V2 portable handoffs drop: frozen
+ * Imported and forked history carries text V2 portable handoffs drop: frozen
  * reasoning, imported or inherited tool activity, and native question answers.
  * Their text is inert history; items that still hold execution authority stay out.
  */
@@ -137,6 +137,8 @@ export function hasHistoricalContext(item: OrchestrationV2TurnItem): boolean {
     case "user_message":
     case "assistant_message":
     case "command_execution":
+    case "dynamic_tool":
+    case "web_search":
     case "error":
     case "run_interrupt_result":
     case "file_change":
@@ -144,12 +146,6 @@ export function hasHistoricalContext(item: OrchestrationV2TurnItem): boolean {
       return true;
     case "reasoning":
       return !hasArtifactExecutionAuthority(item) && hasPortableArtifactOwner(item);
-    case "dynamic_tool":
-      return (
-        !hasArtifactExecutionAuthority(item) &&
-        ((hasPortableArtifactOwner(item) && isImportedActivity(item.input)) ||
-          item.inheritedFrom?.runId != null)
-      );
     case "user_input_request":
       return (
         item.status === "completed" &&

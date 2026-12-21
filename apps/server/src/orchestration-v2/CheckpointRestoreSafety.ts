@@ -116,6 +116,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           ReadonlyArray<OrchestrationV2ProviderThread>
         >();
         const checkedPaths = new Set<string>();
+        const projectRoots = new Map<OrchestrationV2ThreadShell["projectId"], string | null>();
         const sessionCwds = yield* projections.getLiveSessionCwds();
         // SCIENT-FORK:START retiring-session-worktree-retention — a session whose close timed
         // out is recorded stopped, and a deleted thread's binding is gone, while its process can
@@ -236,9 +237,14 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             ...(sessionCwds.get(otherThread.id) ?? []).map((session) => session.cwd),
           ].filter((value): value is string => value !== null);
           if (otherThread.worktreePath === null) {
-            const project = yield* projects.get(otherThread.projectId, { includeDeleted: true });
-            if (Option.isNone(project)) return false;
-            paths.push(project.value.workspaceRoot);
+            let root = projectRoots.get(otherThread.projectId);
+            if (root === undefined) {
+              const project = yield* projects.get(otherThread.projectId, { includeDeleted: true });
+              root = Option.isSome(project) ? project.value.workspaceRoot : null;
+              projectRoots.set(otherThread.projectId, root);
+            }
+            if (root === null) return false;
+            paths.push(root);
           }
           for (const candidate of paths) {
             if (checkedPaths.has(candidate)) continue;

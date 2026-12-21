@@ -1,7 +1,7 @@
 import { MoreSpeechModels } from "./CompactSpeechModelCard";
-import { languageLabel } from "../../lib/languageLabel";
 import { VoiceLanguagePicker } from "../../scient/voice/VoiceLanguagePicker";
 import { WordsSettingsSection } from "~/scient/transcription/WordsPanel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -125,7 +125,11 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { DictationInputSettings } from "./DictationInputSettings";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
-import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
+import {
+  ModelBenchmarks,
+  orderSpeechLanguages,
+  useSpeechModelSizeFormatter,
+} from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
@@ -149,7 +153,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const OFF = "off";
 const UNSET = "unset";
 const DEVICE = "device";
-const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | Msg> = {
   never: msg({ context: "unload the speech model" })`Never`,
   immediately: msg("Immediately"),
@@ -190,6 +193,7 @@ function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) 
 }
 
 function EngineCard(props: ModelCardProps) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const locale = useLocale();
   const { model } = props;
@@ -211,7 +215,7 @@ function EngineCard(props: ModelCardProps) {
               gt`${plural({ count: model.languages.length }, { one: part`${{ count: model.languages.length }} language`, other: part`${{ count: model.languages.length }} languages` })}`,
             ]
           : !model.benchmark && model.languages[0]
-            ? [languageLabel(model.languages[0], locale)]
+            ? [speechLanguageLabel(model.languages[0], locale)]
             : []),
         ...(props.compact ? [] : [size]),
       ]}
@@ -944,6 +948,7 @@ function SpeechModelSummaryRow({
   language: string;
   catalog: VoiceModels;
 }) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const [preferred] = useState(preferredSpeechLanguages);
   if (!status) return null;
@@ -1070,6 +1075,7 @@ export function DictationEngineCatalog({
   const setting = useSearchableSetting();
   const gt = useGT();
   const locale = useLocale();
+  const formatSize = useSpeechModelSizeFormatter();
   const { status, models, run, controlsDisabled, canCancel, requestedDownload } = catalog;
   const selectedModelId = useClientSettings((settings) =>
     settings.voiceDictationEngine === "local" ? settings.voiceCatalogModelId : null,
@@ -1119,7 +1125,7 @@ export function DictationEngineCatalog({
     if (model.id === HEBREW_RECORDING_MODEL_ID) return gt`Recommended for Hebrew`;
     if (model.id === multilingualModel?.id) return gt`Recommended for mixed languages`;
     if (model.id === recommendedModel?.id && effectiveLanguage !== "he")
-      return gt`Recommended for ${{ language: languageLabel(effectiveLanguage, locale) }}`;
+      return gt`Recommended for ${{ language: speechLanguageLabel(effectiveLanguage, locale) }}`;
     return undefined;
   };
   const renderModel = (model: EnvironmentSpeechModel) => (
@@ -1249,6 +1255,7 @@ function SpeechModelBrowser(props: {
     models,
     {
       search,
+      locale,
       languages: selectedLanguages,
       downloadedOnly,
       sort,
@@ -1290,7 +1297,7 @@ function SpeechModelBrowser(props: {
         sortLabels={sortLabels}
         sortMenuLabel={(value) =>
           value === "accuracy"
-            ? gt`Most accurate in ${{ language: languageLabel(accuracyLanguage, locale) }}`
+            ? gt`Most accurate in ${{ language: speechLanguageLabel(accuracyLanguage, locale) }}`
             : sortLabels[value]
         }
         onSort={setSort}
