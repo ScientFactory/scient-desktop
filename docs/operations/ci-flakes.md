@@ -181,6 +181,21 @@ split one continuous use into two. The tests now wait for the observer's typing 
 each letter before moving the clock. All four forced cases passed. The hosted logs show
 the symptoms but do not record event ordering.
 
+- Linux packaging › AppImage and native runtime › Qualify extracted package › packaged desktop launch.
+  [Queue run](https://github.com/ScientFactory/scient-desktop/actions/runs/50805896697/job/156791864416)
+  failed with `Packaged desktop launch/shutdown failed` at `qualify-linux-packaged-runtime.mjs:278`
+  and removed #1413, which changes only starter files and a skill. The same job passed on that
+  PR's head and on main that day (1).
+
+The app started slowly, and its backend was still starting when the smoke sent SIGTERM 8 s
+after launch. The output pipe then stayed open until the 8 s drainage limit. The log shows
+neither whether the main process had exited nor which process held the pipe, so the cause
+is unknown. The check now writes output to files, as on Windows. After the app exits, it
+waits up to 15 s, then fails if any process started from the package is still running, and
+names each one. It also names, without failing, any other process still holding the output.
+The failure message now gives the exit code, signal and whether a forced kill was needed.
+Owner: Linux packaging.
+
 ### December 19, 2026
 
 - Test Web 12 › Test › `LatexVisualEditor.documentBoundary.browser.test.tsx` › keeps the end in view through the layout that follows opening.

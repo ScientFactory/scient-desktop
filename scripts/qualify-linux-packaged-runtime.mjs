@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { extractFile, listPackage, statFile } from "@electron/asar";
-import { runDesktopSmoke } from "../apps/desktop/scripts/smoke-test.mjs";
+import { runDesktopSmokeWithOutputFiles } from "../apps/desktop/scripts/smoke-test.mjs";
 
 const runtimeFiles = [
   "resource-monitor/scient-resource-monitor",
@@ -137,6 +137,48 @@ export function compareLinuxPayloads(cleanRoot, baselineRoot) {
     );
   }
   return { restoredBytes, retainedArchiveBytesVerified: true, externalBytesAndModesVerified: true };
+}
+
+const readLink = (path) => {
+  try {
+    return NodeFS.readlinkSync(path);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Running processes other than this one, from /proc. Exited processes, zombies included, have no
+ * readable executable and are left out.
+ */
+export function listLinuxProcesses() {
+  return NodeFS.readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name))
+    .map(Number)
+    .filter((pid) => pid !== process.pid)
+    .flatMap((pid) => {
+      const exe = readLink(`/proc/${pid}/exe`);
+      if (exe === undefined) return [];
+      let cmdline = "";
+      try {
+        cmdline = NodeFS.readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim();
+      } catch {}
+      return [{ pid, exe, cmdline }];
+    });
+}
+
+/** Of `processes`, those with one of `paths` open, as stdout or stderr or otherwise. */
+export function linuxProcessesHolding(processes, paths) {
+  const held = new Set(paths);
+  return processes.filter(({ pid }) => {
+    let fds;
+    try {
+      fds = NodeFS.readdirSync(`/proc/${pid}/fd`);
+    } catch {
+      return false;
+    }
+    return fds.some((fd) => held.has(readLink(`/proc/${pid}/fd/${fd}`)));
+  });
 }
 
 /** Static helpers have no interpreter/needed libraries; dynamic helpers must resolve every dependency. */
@@ -268,14 +310,68 @@ async function qualify() {
     const hyprland = run(binary("hyprland-capture/scient-hyprland-snap-shot"), ["check"]);
     NodeAssert.equal(hyprland.status, 1);
     NodeAssert.match(hyprland.stderr, /requires a native Hyprland session/);
-    const smoke = await runDesktopSmoke({
+    // The app's own processes run from the package: main, zygotes, renderers, GPU, utility,
+    // backend, recovery worker and native helpers. Ones already running are not this launch's.
+    const packagePrefix = `${NodeFS.realpathSync(root)}${NodePath.sep}`;
+    const appProcesses = (processes) =>
+      processes.filter(({ exe }) => exe.startsWith(packagePrefix));
+    const running = appProcesses(listLinuxProcesses());
+    if (running.length > 0)
+      console.log(`Package processes running before the launch: ${JSON.stringify(running)}`);
+    const earlier = new Set(running.map(({ pid }) => pid));
+    // Output goes to files: a pipe waits for the last process that inherited it, which may be
+    // a helper outside the app, and cannot say which one. The scan waits until the app's
+    // processes and every holder of the output are gone, so their last output is in it.
+    const outputDirectory = NodePath.join(profile, "launch-output");
+    const outputFiles = () =>
+      ["stdout.log", "stderr.log"].map((name) =>
+        NodeFS.realpathSync(NodePath.join(outputDirectory, name)),
+      );
+    let leftover = { app: [], others: [] };
+    const smoke = await runDesktopSmokeWithOutputFiles({
       executable: NodePath.join(root, "scient"),
       args: ["--no-sandbox"],
       cwd: root,
       env,
+      outputDirectory,
+      beforeScan: async () => {
+        const deadline = Date.now() + 15_000;
+        for (;;) {
+          const processes = listLinuxProcesses().filter(({ pid }) => !earlier.has(pid));
+          const app = appProcesses(processes);
+          const others = linuxProcessesHolding(processes, outputFiles()).filter(
+            ({ exe }) => !exe.startsWith(packagePrefix),
+          );
+          leftover = { app, others };
+          if ((app.length === 0 && others.length === 0) || Date.now() >= deadline) return;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      },
     });
     NodeFS.writeFileSync(`${reportPath}.launch.log`, smoke.output);
-    NodeAssert.ok(smoke.passed, `Packaged desktop launch/shutdown failed: ${smoke.output}`);
+    const describeSmoke = JSON.stringify({
+      code: smoke.code,
+      signal: smoke.signal,
+      shutdownRequested: smoke.shutdownRequested,
+      forcedKill: smoke.forcedKill,
+      error: smoke.error,
+      failures: smoke.failures,
+      leftover,
+    });
+    NodeAssert.ok(
+      smoke.passed,
+      `Packaged desktop launch/shutdown failed: ${describeSmoke}\n${smoke.output}`,
+    );
+    NodeAssert.deepEqual(
+      leftover.app,
+      [],
+      `The app's processes must end after it quits: ${describeSmoke}\n${smoke.output}`,
+    );
+    // Helpers outside the package may finish in their own time; name them for diagnosis.
+    if (leftover.others.length > 0)
+      console.log(
+        `Still holding the launch output 15 s after the app ended: ${JSON.stringify(leftover.others)}`,
+      );
     const icon = NodePath.join(env.XDG_DATA_HOME, "icons/scient.desktop.png");
     NodeAssert.equal(
       digest(NodeFS.readFileSync(icon)),
