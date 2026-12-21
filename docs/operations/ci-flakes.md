@@ -97,17 +97,6 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `Edge did not request the page within 45 s` or `Error: Test timed out in 120000ms.` with no page request in the Edge window abort logs.     | [PR on 2026-11-14](https://github.com/ScientFactory/scient-desktop/actions/runs/43543762156) (1), [PR on 11-30](https://github.com/ScientFactory/scient-desktop/actions/runs/46507323217/job/142161488845) (2, first request after F5, attempt 2 passed). Closed on 12-07. [Queue on 12-11](https://github.com/ScientFactory/scient-desktop/actions/runs/48810540234/job/150072724507) removed #1229 (3).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Listed. Two page loads after the stall probe make the first launch inconclusive. #1366 removes the reload and second launch and retains the same 45 s limit as Chrome. Startup delay unresolved. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `AssertionError: expected [] to deeply equal [ [ '127.0.0.1' ] ]` on `outcome.units` after `outcome.outcome` was `read`                     | 11-28, PR run [46133493187](https://github.com/ScientFactory/scient-desktop/actions/runs/46133493187/job/140943715286), passed on the same head on attempt 2 (1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Listed. Cause open. The test reached the read assertion and got no units. Trace the cookie read and the test page's requests on the next occurrence. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-### December 20, 2026
-
-- Test Server 9 › Test › `ChromeTabs.test.ts` › a Chrome write waits while the person types, masks their edit, and goes on once they pause.
-  [Queue run](https://github.com/ScientFactory/scient-desktop/actions/runs/50609354161/job/156162090153) expected `agent` after the snapshot and got `human` at line 590.
-  The [same test on the queue base](https://github.com/ScientFactory/scient-desktop/actions/runs/50608645582/job/156159872797) passed.
-  Browser owns checking when the last input reaches the tab relative to the test clock and snapshot.
-- Test Server 11 › Test › `HumanControl.test.ts` › distinguishes individual relay presses from real trusted input in a loaded page and after navigation.
-  [Queue run](https://github.com/ScientFactory/scient-desktop/actions/runs/50609354161/job/156162090207) timed out after 120 s.
-  The [same test on the queue base](https://github.com/ScientFactory/scient-desktop/actions/runs/50608645582/job/156159872903) passed.
-  Browser owns locating the stalled step and checking input delivery against the simulated clock.
-
 ### December 18, 2026
 
 - Test Web 7 › Test › `LatexSourcePieceDraft.browser.test.tsx` › keeps an unapplied draft when the source changes before its paragraph.
@@ -169,6 +158,28 @@ Seven distinct runs with the pack error, nine with the object. The object is the
 the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not establish corruption.
 
 ## Fixed
+
+### December 21, 2026
+
+- Test Server 9 › Test › `ChromeTabs.test.ts` › a Chrome write waits while the person types, masks their edit, and goes on once they pause.
+  [Queue run](https://github.com/ScientFactory/scient-desktop/actions/runs/50609354161/job/156162090153) expected `agent` after the snapshot and got `human` at line 590.
+  The [same test on the queue base](https://github.com/ScientFactory/scient-desktop/actions/runs/50608645582/job/156159872797) passed.
+  One occurrence on December 20.
+- Test Server 11 › Test › `HumanControl.test.ts` › distinguishes individual relay presses from real trusted input in a loaded page and after navigation.
+  [Queue run](https://github.com/ScientFactory/scient-desktop/actions/runs/50609354161/job/156162090207) timed out after 120 s.
+  The [same test on the queue base](https://github.com/ScientFactory/scient-desktop/actions/runs/50608645582/job/156159872903) passed.
+  [Queue Server 3](https://github.com/ScientFactory/scient-desktop/actions/runs/50609593841/job/156162853529)
+  also timed out on December 20 (2 total). Later that day
+  [PR Server 3](https://github.com/ScientFactory/scient-desktop/actions/runs/50677804232/job/156376402951)
+  still saw a pause after observation at line 638 (1).
+
+Playwright can finish a key before the activity observer on a different session receives it.
+Delaying the first repeated key by one event loop turn left only 9,900 ms of simulated use.
+The relay waited for 10,000 ms on a clock that had stopped. Delaying the last key instead
+reproduced both ownership failures. The same delay on the second letter of the draft test
+split one continuous use into two. The tests now wait for the observer's typing event for
+each letter before moving the clock. All four forced cases passed. The hosted logs show
+the symptoms but do not record event ordering.
 
 ### December 19, 2026
 
