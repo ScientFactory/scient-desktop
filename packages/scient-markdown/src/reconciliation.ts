@@ -8,7 +8,7 @@ import {
   rawBlocksFromRoot,
   type MarkdownSourcePatch,
 } from "./sourceLedger.ts";
-import { type DollarRuns, dollarRuns, lineEndOf } from "./ledgerWindow.ts";
+import { type DollarRuns, dollarRuns, followDollarRow, lineEndOf } from "./ledgerWindow.ts";
 
 /** Whole-document parses stay within the sizes this merge has always parsed in full. */
 const MAX_FULL_SOURCE_LENGTH = 256_000;
@@ -205,6 +205,7 @@ class CutScanner {
 
   private readonly text: string;
   private readonly dollars: DollarRuns;
+  private readonly reached: Uint8Array;
   private run = 0;
   /** Last offset still read while a `$` lookahead from an earlier line is pending. */
   private pendingUntil = -1;
@@ -212,6 +213,7 @@ class CutScanner {
   constructor(text: string, start: number, dollars: DollarRuns) {
     this.text = text;
     this.dollars = dollars;
+    this.reached = new Uint8Array(dollars.starts.length + 1);
     this.position = start;
     this.firstLine = start === 0;
   }
@@ -279,32 +281,31 @@ class CutScanner {
   }
 
   /**
-   * Runs on a line read outside a top-level fence, math block, comment or front matter may
-   * start a lookahead (a math fence line is math, not a table row). A run whose same-length
-   * successor is on the same line is closed there and consumes it; any other run keeps later
-   * lines pending through the line of its successor, or to the end of the file.
+   * A row read outside a fence, math, comment or front matter may leave a `$` lookahead
+   * pending (`followDollarRow`, shared with the parser); a math fence line starts none.
    */
   private dollarLookahead(lineEnd: number, leafBefore: Leaf): void {
-    const { starts, next } = this.dollars;
-    let index = this.run;
-    while (index < starts.length && starts[index]! < this.position) index++;
+    const { starts } = this.dollars;
+    let first = this.run;
+    while (first < starts.length && starts[first]! < this.position) first++;
+    let last = first;
+    while (last < starts.length && starts[last]! < lineEnd) last++;
+    this.run = last;
     const mathFence = leafBefore === "none" && this.leaf === "fence" && this.fenceChar === "$";
-    if (leafBefore !== "none" || mathFence) {
-      while (index < starts.length && starts[index]! < lineEnd) index++;
-      this.run = index;
-      return;
-    }
-    while (index < starts.length && starts[index]! < lineEnd) {
-      const close = next[index]!;
-      if (close >= 0 && starts[close]! < lineEnd) {
-        index = close + 1;
-        continue;
-      }
-      const reach = close < 0 ? this.text.length : lineEndOf(this.text, starts[close]!);
-      this.pendingUntil = Math.max(this.pendingUntil, reach);
-      index++;
-    }
-    this.run = index;
+    if (first === last || leafBefore !== "none" || mathFence) return;
+    const text = this.text;
+    const close = followDollarRow(
+      text,
+      this.dollars,
+      this.reached,
+      first,
+      last,
+      this.position,
+      lineEnd,
+    );
+    if (close === starts.length) this.pendingUntil = text.length;
+    else if (close >= 0 && starts[close]! > this.pendingUntil)
+      this.pendingUntil = lineEndOf(text, starts[close]!);
   }
 
   private consume(line: string, pending: boolean): void {
@@ -656,15 +657,34 @@ function windowsFor(
   return windows;
 }
 
-/** One side's changes as block hunks, sorted and disjoint, from parses of its windows. */
+/**
+ * One side's block hunks, sorted and disjoint. They must own its exact text changes: no
+ * region touches a kept block's content, and both place each kept block at the same side
+ * offset, so text matching never pairs a kept block with an identical passage elsewhere.
+ */
 function sideChanges(
   base: string,
   role: "local" | "disk",
   side: string,
   windows: readonly Window[],
   budget: Budget,
-): readonly Hunk[] | typeof CONFLICT {
+  regions: readonly Region[],
+): readonly Hunk[] | typeof CONFLICT | typeof UNPROVEN {
   const hunks: Hunk[] = [];
+  let region = 0;
+  let regionShift = 0;
+  let hunk = 0;
+  let hunkShift = 0;
+  /** The base block at `start` with `length` content characters is kept where it was. */
+  const keptInPlace = (start: number, length: number) => {
+    for (; hunk < hunks.length && hunks[hunk]!.end <= start; hunk++)
+      hunkShift += delta(hunks[hunk]!);
+    // An insertion at the block start precedes it.
+    for (; region < regions.length && regions[region]!.end <= start; region++)
+      regionShift += delta(regions[region]!);
+    if (region < regions.length && regions[region]!.start < start + length) return false;
+    return regionShift === hunkShift;
+  };
   for (const window of windows) {
     const original = budget.parse("base", base, window.start, window.end);
     const changed = budget.parse(role, side, window.sideStart, window.sideEnd);
@@ -683,6 +703,16 @@ function sideChanges(
         removed: original.keys.slice(hunk.start, hunk.end),
       });
     }
+    let covered = 0;
+    for (const { start, end } of blockHunks) {
+      for (let block = covered; block < start; block++)
+        if (!keptInPlace(original.starts[block]!, keyIdentity(original.keys[block]!).length))
+          return UNPROVEN;
+      covered = Math.max(covered, end);
+    }
+    for (let block = covered; block < original.keys.length; block++)
+      if (!keptInPlace(original.starts[block]!, keyIdentity(original.keys[block]!).length))
+        return UNPROVEN;
   }
   return hunks;
 }
@@ -814,19 +844,21 @@ function merge(
     context === null
       ? [fullWindow(base, source)]
       : windowsFor(base, source, combined, context, budget.left);
+  // A window parse that disagrees proves nothing about the whole document (a reference can
+  // resolve against a definition one window holds and another lacks): a full parse decides.
   let hunk = 0;
   for (const window of windows) {
     const original = budget.parse("base", base, window.start, window.end);
     const parsed = budget.parse("merged", source, window.sideStart, window.sideEnd);
-    if (original.prefix !== parsed.prefix || original.context !== parsed.context) return CONFLICT;
+    if (original.prefix !== parsed.prefix || original.context !== parsed.context) return UNPROVEN;
     const expected: string[] = [];
     let block = 0;
     for (; hunk < combined.length && combined[hunk]!.end <= window.end; hunk++) {
       const { start, end, inserted } = combined[hunk]!;
-      if (start < window.start) return CONFLICT;
+      if (start < window.start) return UNPROVEN;
       const from = original.starts.indexOf(start, block);
       const to = original.starts.indexOf(end, Math.max(from, 0));
-      if (from < 0 || to < 0) return CONFLICT;
+      if (from < 0 || to < 0) return UNPROVEN;
       expected.push(...original.keys.slice(block, from), ...inserted);
       block = to;
     }
@@ -835,9 +867,9 @@ function merge(
       parsed.keys.length !== expected.length ||
       parsed.keys.some((key, index) => key !== expected[index])
     )
-      return CONFLICT;
+      return UNPROVEN;
   }
-  if (hunk !== combined.length) return CONFLICT;
+  if (hunk !== combined.length) return UNPROVEN;
 
   // Minimal exact patches, one per changed window: outside the merged windows the local
   // draft and the result are the same text. Patches need not follow block boundaries.
@@ -883,11 +915,11 @@ function reconcileWithin(
     try {
       const budget = new Budget(MAX_WINDOW_PARSE);
       const localWindows = windowsFor(base, local, localRegions, context, budget.left);
-      const mine = sideChanges(base, "local", local, localWindows, budget);
-      if (mine === CONFLICT) return CONFLICT;
+      const mine = sideChanges(base, "local", local, localWindows, budget, localRegions);
+      if (typeof mine === "string") return mine;
       const diskWindows = windowsFor(base, disk, diskRegions, context, budget.left);
-      const theirs = sideChanges(base, "disk", disk, diskWindows, budget);
-      if (theirs === CONFLICT) return CONFLICT;
+      const theirs = sideChanges(base, "disk", disk, diskWindows, budget, diskRegions);
+      if (typeof theirs === "string") return theirs;
       return merge(base, local, mine, theirs, budget, context);
     } catch (error) {
       if (error === needsContext) continue;
@@ -898,7 +930,12 @@ function reconcileWithin(
   return UNPROVEN;
 }
 
-function reconcileWhole(base: string, local: string, disk: string): Outcome {
+function reconcileWhole(
+  base: string,
+  local: string,
+  disk: string,
+  localHint: readonly DocumentSourcePatch[] | undefined,
+): Outcome {
   if (Math.max(base.length, local.length, disk.length) > MAX_FULL_SOURCE_LENGTH) return UNPROVEN;
   const budget = new Budget(Number.POSITIVE_INFINITY);
   for (const [role, text] of [
@@ -908,10 +945,12 @@ function reconcileWhole(base: string, local: string, disk: string): Outcome {
   ] as const) {
     if (budget.parse(role, text, 0, text.length).keys.length > MAX_FULL_BLOCKS) return UNPROVEN;
   }
-  const mine = sideChanges(base, "local", local, [fullWindow(base, local)], budget);
-  if (mine === CONFLICT) return CONFLICT;
-  const theirs = sideChanges(base, "disk", disk, [fullWindow(base, disk)], budget);
-  if (theirs === CONFLICT) return CONFLICT;
+  const localRegions = sortedRegions(base, local, localHint);
+  const mine = sideChanges(base, "local", local, [fullWindow(base, local)], budget, localRegions);
+  if (typeof mine === "string") return mine;
+  const diskRegions = sortedRegions(base, disk);
+  const theirs = sideChanges(base, "disk", disk, [fullWindow(base, disk)], budget, diskRegions);
+  if (typeof theirs === "string") return theirs;
   return merge(base, local, mine, theirs, budget, null);
 }
 
@@ -936,7 +975,7 @@ export function reconcileMarkdown(
     const windowed = reconcileWithin(base, local, disk, hint);
     if (windowed === CONFLICT) return null;
     if (windowed !== UNPROVEN) return windowed;
-    const whole = reconcileWhole(base, local, disk);
+    const whole = reconcileWhole(base, local, disk, hint);
     return whole === CONFLICT || whole === UNPROVEN ? null : whole;
   } catch {
     return null;

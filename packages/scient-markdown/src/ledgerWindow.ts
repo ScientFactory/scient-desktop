@@ -109,6 +109,39 @@ export function dollarRuns(text: string): DollarRuns {
 }
 
 /**
+ * Follows the table's scan of a row's runs `[first, last)`, marking openers in `reached`
+ * (one byte per run plus one). Math possibly starting in a literal follows both ways.
+ * Returns the furthest pending successor: -1 for none, `runs.starts.length` for the end.
+ */
+export function followDollarRow(
+  source: string,
+  runs: DollarRuns,
+  reached: Uint8Array,
+  first: number,
+  last: number,
+  lineStart: number,
+  lineEnd: number,
+): number {
+  let pending = -1;
+  let row: RowLiterals | undefined;
+  reached[first] = 1;
+  for (let index = first; index < last; index += 1) {
+    if (!reached[index]) continue;
+    const close = runs.next[index]!;
+    if (close >= 0 && close < last) {
+      row ??= rowLiteralsOf(source, lineStart, lineEnd);
+      const literal = row.classify(runs.starts[index]!);
+      if (literal !== "plain") reached[index + 1] = 1;
+      if (literal !== "literal") reached[close + 1] = 1;
+      continue;
+    }
+    pending = Math.max(pending, close < 0 ? runs.starts.length : close);
+    reached[index + 1] = 1;
+  }
+  return pending;
+}
+
+/**
  * A line of 0-3 spaces, two or more dollars and blanks opens math flow wherever it starts
  * a block or follows a paragraph, so no table row holds it. Elsewhere it is code, math or
  * HTML content, which no table reads either.
@@ -129,7 +162,8 @@ function isSpaces(source: string, from: number, to: number): boolean {
 
 /** One forward pass: line starts and ends of the `$` runs advance monotonically. */
 export function dollarLookaheadOf(source: string): DollarLookahead {
-  const { starts: runStart, next: nextSameLength } = dollarRuns(source);
+  const runs = dollarRuns(source);
+  const runStart = runs.starts;
   const runLineStart: number[] = [];
   const runLineEnd: number[] = [];
   let nextFeed = source.indexOf("\n");
@@ -154,36 +188,22 @@ export function dollarLookaheadOf(source: string): DollarLookahead {
   }
   const from: number[] = [];
   const reach: number[] = [];
-  // Which runs the table's scan can reach as openers. Each line's scan starts at its first
-  // run; where we cannot tell whether math is literal, both continuations are followed.
   const reached = new Uint8Array(runStart.length + 1);
-  let rowLine = -1;
-  let row: RowLiterals | undefined;
-  for (let index = 0; index < runStart.length; index += 1) {
-    if (index === 0 || runLineStart[index] !== runLineStart[index - 1]) reached[index] = 1;
-    if (!reached[index]) continue;
-    // Every run closes a pending check, but a math fence never starts one: no table reads it.
-    if (isMathFenceLine(source, runStart[index]!, runLineStart[index]!, runLineEnd[index]!)) {
-      reached[index + 1] = 1;
-      continue;
-    }
-    const close = nextSameLength[index]!;
-    if (close >= 0 && runLineStart[close] === runLineStart[index]) {
-      // The check ends on this line. Its math then covers the close, unless it starts in a
-      // link resource, code, autolink or tag: then the close starts its own check.
-      if (rowLine !== runLineStart[index]) {
-        rowLine = runLineStart[index]!;
-        row = rowLiteralsOf(source, rowLine, runLineEnd[index]!);
+  for (let first = 0; first < runStart.length;) {
+    let last = first + 1;
+    while (last < runStart.length && runLineStart[last] === runLineStart[first]) last += 1;
+    const lineStart = runLineStart[first]!;
+    const lineEnd = runLineEnd[first]!;
+    // A math fence line holds one run and starts no check: no table reads it.
+    if (!isMathFenceLine(source, runStart[first]!, lineStart, lineEnd)) {
+      const pending = followDollarRow(source, runs, reached, first, last, lineStart, lineEnd);
+      if (pending >= 0) {
+        from.push(lineStart);
+        const end = pending === runStart.length ? source.length : runLineEnd[pending]!;
+        reach.push(Math.max(end, reach.at(-1) ?? 0));
       }
-      const literal = row!.classify(runStart[index]!);
-      if (literal !== "plain") reached[index + 1] = 1;
-      if (literal !== "literal") reached[close + 1] = 1;
-      continue;
     }
-    from.push(runLineStart[index]!);
-    const end = close < 0 ? source.length : runLineEnd[close]!;
-    reach.push(Math.max(end, reach.at(-1) ?? 0));
-    reached[index + 1] = 1;
+    first = last;
   }
   return { from, reach };
 }

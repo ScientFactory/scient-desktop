@@ -24,6 +24,40 @@ function treeShape(node: Nodes, shift: number): string {
   return `${type}@${at}[${fields.join(",")}](${children.map((child) => treeShape(child, shift)).join(";")})`;
 }
 
+/** Every link and footnote definition label of a parsed document, nested ones included. */
+function definitionLabels(node: Nodes, labels: string[] = []): string[] {
+  if (node.type === "definition") labels.push(`[${node.label}]: /`);
+  if (node.type === "footnoteDefinition") labels.push(`[^${node.label}]: .`);
+  if ("children" in node) for (const child of node.children) definitionLabels(child, labels);
+  return labels;
+}
+
+/**
+ * Top-level trees of a piece parsed alone with the document's definition labels supplied,
+ * since a reference's node depends only on whether its label is defined. The labels go
+ * after a comment, before the piece, or after the first piece (front matter, BOM).
+ */
+function pieceTrees(doc: string, start: number, end: number, labels: readonly string[]): string[] {
+  const piece = doc.slice(start, end);
+  const bom = start === 0 && doc.startsWith("\uFEFF") ? 1 : 0;
+  if (labels.length === 0 || (start === 0 && end === doc.length))
+    return parseMarkdownRoot(piece, start === 0).children.map((node) =>
+      treeShape(node, start === 0 ? bom : start),
+    );
+  const definitions = `<!-- definitions -->\n\n${labels.join("\n\n")}\n`;
+  if (start === 0) {
+    const root = parseMarkdownRoot(`${piece}${definitions}`, true);
+    return root.children
+      .filter((node) => node.position!.start.offset! + bom < piece.length)
+      .map((node) => treeShape(node, bom));
+  }
+  const prefix = `${definitions}\n`;
+  const root = parseMarkdownRoot(`${prefix}${piece}`, false);
+  return root.children
+    .filter((node) => node.position!.start.offset! >= prefix.length)
+    .map((node) => treeShape(node, start - prefix.length));
+}
+
 describe("conservative Markdown reconciliation", () => {
   const base = "First paragraph.\n\nSecond paragraph.\n";
   it("combines independent edits and returns exact local-to-merged patches", () => {
@@ -195,6 +229,103 @@ describe("conservative Markdown reconciliation", () => {
       "Intro.\n\nA\n\nB\n\nSummary.\n\nEnd\n",
       "Intro.\n\nA\n\nB\n\nSummary.\n\nEnd\n",
     );
+  });
+  it("never moves an edit to an identical passage that the other side's change frees", () => {
+    // Disk removes a closing `$$` or turns a `<div dir>` opener into `$$`: the first copy
+    // joins a new math block, and an identical passage that was inside math becomes the
+    // only top-level copy. Matching by text would move the local edit onto it.
+    const cases = [
+      [
+        "Another paragraph\n\nSame\n\n<div>\nhtml\n</div>\n\n$$\nx\n$$\n\n* star\n\nText with ``` inline\n\na | $x$\n\n$$\n\n1. one\n2. two\n\na | $x$\n\n$$\n\n",
+        (text: string) => text.replace("a | $x$\n\n$$\n\n1.", "a | $x$\n edited\n$$\n\n1."),
+        (text: string) => text.replace("$$\nx\n$$\n", "$$\nx\n"),
+      ],
+      [
+        '<!--\nmulti\n\nline\n-->\n\n<div dir="rtl">\n\nשלום\n\n</div>\n\nמילה עברית\n\n$$\n\n<div dir="rtl">\n\nשלום\n\n</div>\n\n$x$\n\n',
+        (text: string) => text.replace("שלום", "שלום edited"),
+        (text: string) => text.replace('<div dir="rtl">', "$$"),
+      ],
+    ] as const;
+    for (const [base, edit, outside] of cases) {
+      const local = edit(base);
+      const disk = outside(base);
+      expect(local).not.toBe(base);
+      expect(disk).not.toBe(base);
+      expect(reconcileMarkdown(base, local, disk)).toBeNull();
+      expect(reconcileMarkdown(base, disk, local)).toBeNull();
+      // The same edits far apart in a large document, merged in windows.
+      const filler = "Filler paragraph.\n\n".repeat(16_000);
+      const large = (text: string) => filler + text + filler;
+      expect(reconcileMarkdown(large(base), large(local), large(disk))).toBeNull();
+      expect(reconcileMarkdown(large(base), large(disk), large(local))).toBeNull();
+    }
+    // An identical passage elsewhere does not block an edit that stays in place.
+    const twice = "Same\n\nMiddle\n\nSame\n\nEnd\n";
+    expectMerged(
+      twice,
+      twice.replace("Middle", "Middle edited"),
+      twice.replace("End", "End edited"),
+      "Same\n\nMiddle edited\n\nSame\n\nEnd edited\n",
+    );
+  });
+  it("resolves a reference in one window against its definition in another", () => {
+    const doc = "- a\n- b [ref] c\n\nMiddle\n\n[ref]: /url\n";
+    const cuts = markdownProvenCuts(doc);
+    // The reference and its definition fall in different pieces.
+    expect(
+      cuts.filter((cut) => cut > doc.indexOf("[ref] c") && cut <= doc.indexOf("[ref]:")),
+    ).not.toHaveLength(0);
+    const whole = parseMarkdownRoot(doc, true).children.map((node) => treeShape(node, 0));
+    expect(whole.join()).toContain("linkReference");
+    const bounds = [...cuts, doc.length];
+    const pieces = (labels: readonly string[]) =>
+      bounds
+        .slice(0, -1)
+        .flatMap((start, index) => pieceTrees(doc, start, bounds[index + 1]!, labels));
+    expect(pieces(definitionLabels(parseMarkdownRoot(doc, true)))).toEqual(whole);
+    // Without the document's definitions the piece is plain text: the oracle needs them.
+    expect(pieces([])).not.toEqual(whole);
+
+    // Merges: unchanged definitions keep the reference resolved; a definition that appears,
+    // goes or changes elsewhere changes how the reference parses, so it stays a conflict.
+    const filler = "Filler paragraph.\n\n".repeat(16_000);
+    for (const pad of ["", filler]) {
+      const base = `See [ref] here.\n\n${pad}Middle.\n\n${pad}[ref]: /url\n`;
+      const local = base.replace("See [ref] here.", "See [ref] there.");
+      const merged = reconcileMarkdown(base, local, base.replace("Middle.", "Middle!"));
+      expect(merged?.source).toBe(local.replace("Middle.", "Middle!"));
+      expectExactPatches(local, merged!);
+      const tree = parseMarkdownRoot(merged!.source, true).children[0]!;
+      expect(treeShape(tree, 0)).toContain('linkReference@4-9[label="ref"');
+      expect(reconcileMarkdown(base, local, base.replace("[ref]: /url\n", ""))).toBeNull();
+      expect(reconcileMarkdown(base, local, base.replace("/url", "/other"))).toBeNull();
+      const unresolved = base.replace("[ref]: /url\n", "Last.\n");
+      expect(
+        reconcileMarkdown(
+          unresolved,
+          unresolved.replace("here", "there"),
+          `${unresolved}\n[ref]: /url\n`,
+        ),
+      ).toBeNull();
+      expect(
+        reconcileMarkdown(
+          unresolved,
+          unresolved.replace("Middle.", "Middle [ref]."),
+          `${unresolved}\n[ref]: /url\n`,
+        ),
+      ).toBeNull();
+    }
+  });
+  it("keeps a conflict when an unpaired `$` after a tag swallows a definition", () => {
+    // `$` inside the href pairs with nothing the table extension accepts, so the closing
+    // `$` looks ahead and disk's emptied list item lets it take the footnote definition.
+    const base =
+      '<a href="$">x</a> $\n\n<!-- comment -->\n\nParagraph text here\n\n$$\n\n$$\n\n```\n```\n\n$$\n\n- $$\n\n$ $ $\n\n[^n]: note\n\n';
+    const local = base
+      .replace("Paragraph text here\n\n", "```\n```\nParagraph text here\n\n")
+      .replace("```\n```\n\n$$", "$$");
+    const disk = base.replace("- $$\n\n", "\n\n\n");
+    expect(reconcileMarkdown(base, local, disk)).toBeNull();
   });
   it("keeps insertions where the other side changed both neighbouring blocks", () => {
     // Both sides replaced the blank line under the heading; their order would be a guess.
@@ -421,58 +552,84 @@ const FRAGMENTS = [
   "*emph* start",
   "123456789012. long",
   "שלום 😀",
+  // Math the table extension rejects inside a link destination, code span or tag.
+  "[f]($y$)",
+  "[x]($x) $",
+  "`$x`end$",
+  '<a href="$">x</a> $',
+  "See [ref](u) and $x$.",
+  "`code` then $y$",
+  '[l](u "t)") $m$',
+  "`` $a` `` $",
+  "`` $a ` b$ $$ c $",
+  "a | <$> $ $$ $",
+  "a | `x` $a$ `y` $$",
+  "a | www.x$y.com $ $$ $",
 ];
 
-describe("proven cut points", () => {
-  it("cuts only where parsing the pieces separately gives the whole-document blocks", () => {
-    const next = random(20261221);
-    let cuts = 0;
-    for (let iteration = 0; iteration < 1500; iteration++) {
-      let doc = "";
-      const count = 3 + next(12);
-      for (let index = 0; index < count; index++)
-        doc += `${FRAGMENTS[next(FRAGMENTS.length)]}${["\n", "\n\n", "\n\n\n"][next(3)]}`;
-      if (next(5) === 0) doc = doc.replaceAll("\n", "\r\n");
-      if (next(7) === 0) doc = "\uFEFF" + doc;
-      if (next(6) === 0) doc = "---\ntitle: x\n---\n\n" + doc;
-      let full;
-      try {
-        full = createMarkdownSourceLedgerInOnePass(doc);
-      } catch {
-        continue;
-      }
-      const bounds = [...new Set([...markdownProvenCuts(doc), doc.length])].toSorted(
-        (a, b) => a - b,
-      );
-      cuts += bounds.length;
-      const pieces: Array<[string, string]> = [];
-      const context: string[] = [];
-      const trees: string[] = [];
-      const bom = doc.startsWith("\uFEFF") ? 1 : 0;
-      for (let index = 0; index + 1 < bounds.length; index++) {
-        const [start, end] = [bounds[index]!, bounds[index + 1]!];
-        const ledger = createMarkdownSourceLedgerInOnePass(doc.slice(start, end));
-        if (start > 0) expect(ledger.prefix).toBe("");
-        // A piece after the start parses as body text, as merge windows do.
-        const root = parseMarkdownRoot(doc.slice(start, end), start === 0);
-        trees.push(...root.children.map((node) => treeShape(node, start === 0 ? bom : start)));
-        pieces.push(
-          ...ledger.blocks.map((block): [string, string] => [
-            block.kind,
-            doc.slice(start + block.start, start + block.end),
-          ]),
-        );
-        context.push(...ledger.contextSources);
-      }
-      expect(pieces).toEqual(
-        full.blocks.map((block) => [block.kind, doc.slice(block.start, block.end)]),
-      );
-      expect(context).toEqual(full.contextSources);
-      expect(trees).toEqual(
-        parseMarkdownRoot(doc, true).children.map((node) => treeShape(node, bom)),
-      );
+/**
+ * Checks the documents `[from, to)` of one seeded sequence of 1,500: pieces parsed alone
+ * give the whole document's blocks, definitions and trees. Returns the cuts checked.
+ */
+function checkCutProof(from: number, to: number): number {
+  const next = random(20261221);
+  let cuts = 0;
+  for (let iteration = 0; iteration < to; iteration++) {
+    let doc = "";
+    const count = 3 + next(12);
+    for (let index = 0; index < count; index++)
+      doc += `${FRAGMENTS[next(FRAGMENTS.length)]}${["\n", "\n\n", "\n\n\n"][next(3)]}`;
+    if (next(5) === 0) doc = doc.replaceAll("\n", "\r\n");
+    if (next(7) === 0) doc = "\uFEFF" + doc;
+    if (next(6) === 0) doc = "---\ntitle: x\n---\n\n" + doc;
+    if (iteration < from) continue;
+    let full;
+    try {
+      full = createMarkdownSourceLedgerInOnePass(doc);
+    } catch {
+      continue;
     }
-    expect(cuts).toBeGreaterThan(3000);
+    const bounds = [...new Set([...markdownProvenCuts(doc), doc.length])].toSorted((a, b) => a - b);
+    cuts += bounds.length;
+    const pieces: Array<[string, string]> = [];
+    const context: string[] = [];
+    const trees: string[] = [];
+    const bom = doc.startsWith("\uFEFF") ? 1 : 0;
+    const whole = parseMarkdownRoot(doc, true);
+    const labels = definitionLabels(whole);
+    for (let index = 0; index + 1 < bounds.length; index++) {
+      const [start, end] = [bounds[index]!, bounds[index + 1]!];
+      const ledger = createMarkdownSourceLedgerInOnePass(doc.slice(start, end));
+      if (start > 0) expect(ledger.prefix).toBe("");
+      // A piece after the start parses as body text, as merge windows do.
+      trees.push(...pieceTrees(doc, start, end, labels));
+      pieces.push(
+        ...ledger.blocks.map((block): [string, string] => [
+          block.kind,
+          doc.slice(start + block.start, start + block.end),
+        ]),
+      );
+      context.push(...ledger.contextSources);
+    }
+    expect(pieces).toEqual(
+      full.blocks.map((block) => [block.kind, doc.slice(block.start, block.end)]),
+    );
+    expect(context).toEqual(full.contextSources);
+    expect(trees).toEqual(whole.children.map((node) => treeShape(node, bom)));
+  }
+  return cuts;
+}
+
+// Three parts of one sequence, each well inside the default timeout.
+describe("proven cut points", () => {
+  it("cuts only where pieces parse as the whole document (documents 0-499)", () => {
+    expect(checkCutProof(0, 500)).toBeGreaterThan(1000);
+  });
+  it("cuts only where pieces parse as the whole document (documents 500-999)", () => {
+    expect(checkCutProof(500, 1000)).toBeGreaterThan(1000);
+  });
+  it("cuts only where pieces parse as the whole document (documents 1000-1499)", () => {
+    expect(checkCutProof(1000, 1500)).toBeGreaterThan(1000);
   });
 
   it("does not cut while a top-level fence, math block, comment or `$` lookahead is open", () => {
@@ -488,6 +645,42 @@ describe("proven cut points", () => {
       expect(markdownProvenCuts(doc)).toEqual([0, doc.length]);
     }
     expect(markdownProvenCuts("A\n\nB $x$ c\n\nC\n")).toEqual([0, 3, 12, 14]);
+  });
+
+  it("keeps a `$` lookahead open when its pair may sit inside a link, code span or tag", () => {
+    // The table extension rejects math starting inside a literal range on its row, and the
+    // closing run then looks ahead on its own, here to the end of the file.
+    for (const line of ["[x]($x) $", "`$x`end$", '<a href="$">x</a> $']) {
+      // The `$$` line is read while that lookahead is pending, so the proof stops there.
+      expect(markdownProvenCuts(`${line}\n\nA\n\n$$\n\nB\n`)).toEqual([0]);
+    }
+    // A literal that ends before the math leaves the pair closed on its line.
+    for (const line of ["See [ref](u) and $x$.", "`code` then $y$", "<b>bold</b> $z$"]) {
+      const doc = `${line}\n\nA\n`;
+      expect(markdownProvenCuts(doc)).toEqual([0, line.length + 2, doc.length]);
+    }
+    // Where the row may or may not hold a literal, both readings are followed: one pairs the
+    // first `$` and leaves `$$` looking ahead past the blank line, which keeps the cut back.
+    for (const [doc, cuts] of [
+      ["* x\na | <$> $ $$ $\n\n$$\n", [0]],
+      ["* x\n`` $a ` b$ $$ c $\n\n\nText\n", [0, 29]],
+    ] as const) {
+      expect(markdownProvenCuts(doc)).toEqual(cuts);
+      const bounds = [...cuts, doc.length];
+      expect(
+        bounds
+          .slice(0, -1)
+          .flatMap((start, index) =>
+            createMarkdownSourceLedgerInOnePass(doc.slice(start, bounds[index + 1])).blocks.map(
+              (block) => doc.slice(start + block.start, start + block.end),
+            ),
+          ),
+      ).toEqual(
+        createMarkdownSourceLedgerInOnePass(doc).blocks.map((block) =>
+          doc.slice(block.start, block.end),
+        ),
+      );
+    }
   });
 });
 
@@ -539,6 +732,21 @@ describe("large documents", () => {
       expect(reconcileMarkdown(base, local, base + `${nl}[new]: /x${nl}`)).toBeNull();
     },
   );
+
+  it("merges beside repeated display equations, links and code spans in 600 KiB", () => {
+    let base = "";
+    for (let index = 1; base.length < 600 * 1024; index++)
+      base += `Paragraph ${index}: see [ref](https://x.org/${index}) and $x_{${index}}$, \`code\` then $y$.\n\n$$\n\\sum_{k=1}^{${index}} k^2\n$$\n\nNote <b>${index}</b> then $z$.\n\n`;
+    const local = insertAt(base, 0.1, "Paragraph", "Mine ");
+    reconciliationWork.parsedCharacters = 0;
+    expectMerged(
+      base,
+      local,
+      insertAt(base, 0.9, "Paragraph", "Theirs "),
+      insertAt(local, 0.9, "Paragraph", "Theirs "),
+    );
+    expect(reconciliationWork.parsedCharacters).toBeLessThan(16 * 1024);
+  });
 
   it("keeps a local fence that swallows the rest of a large document in conflict", () => {
     const base = dense(600 * 1024);
