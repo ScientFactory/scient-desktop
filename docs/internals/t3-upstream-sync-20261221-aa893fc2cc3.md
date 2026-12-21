@@ -110,7 +110,6 @@ Both ports are in Scient's reader with highlight assertions in
   with `GIT_DEFAULT_REF_FORMAT=reftable`. Platform skips remain. Local checks exclude the
   full unsharded suite, native Windows, Linux and mobile, real provider calls, live account
   sign-in, installed upgrades and publication.
-
 - A further 168 tests passed for agent tools, access, archived threads, settings and secret
   persistence. The [first hosted provenance check](https://github.com/ScientFactory/scient-desktop/actions/runs/50717215399/job/156501013894)
   passed on the literal merge before advancing the cursor.
@@ -118,3 +117,10 @@ Both ports are in Scient's reader with highlight assertions in
   failed on the first hosted run. The advertised tool list was 177,293 bytes locally and on CI,
   13 fewer than the Scient budget, the same decrease as T3's. Updated the separate Scient
   measurement and both agent context tests passed locally. No prompt or tool was removed.
+- [Test Server 1](https://github.com/ScientFactory/scient-desktop/actions/runs/50717872123/job/156503299069)
+  found three checkpoint fixture failures and a provider switch race. Reproduced all four
+  locally. The old workspace fixture now distinguishes absent start and zero refs from a
+  stored baseline. The switch test awaits settlement of the rollback command's effects before
+  sending the next turn. All 114 tests across both checkpoint suites and the provider switch
+  suite passed, with 11 relevant cases also passing three repeated runs. Production behavior
+  and the assertions on delivered history are unchanged.
