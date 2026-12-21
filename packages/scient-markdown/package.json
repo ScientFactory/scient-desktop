@@ -8,6 +8,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./ledger": {
+      "types": "./src/ledger.ts",
+      "import": "./src/ledger.ts"
+    },
     "./fonts": {
       "types": "./src/fonts.ts",
       "import": "./src/fonts.ts"

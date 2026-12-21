@@ -1,6 +1,7 @@
 export {
   applyMarkdownSourcePatches,
   createMarkdownSourceLedger,
+  markdownSourceLedgerSteps,
   type MarkdownSourceBlock,
   type MarkdownSourceLedger,
   type MarkdownSourcePatch,
@@ -70,3 +71,13 @@ export {
   type CatalogueFont,
   type FontCategory,
 } from "./fontCatalogue.ts";
+export {
+  adoptMarkdownSourceLedgerSnapshot,
+  INCREMENTAL_WINDOW_LENGTH,
+  markdownSourceLedgerSnapshot,
+  updateMarkdownSourceLedger,
+  type MarkdownLedgerChange,
+  type MarkdownLedgerUpdate,
+  type MarkdownLedgerUpdateOptions,
+  type MarkdownSourceLedgerSnapshot,
+} from "./incrementalLedger.ts";
