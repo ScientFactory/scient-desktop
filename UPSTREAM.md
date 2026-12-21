@@ -2602,6 +2602,13 @@ heading sizes and the collapsed-table truncation (#393). Each is inside a
 behavior, and Markdown transport must remain outside inherited T3 components. See
 [Scient rich Markdown editor](docs/internals/scient-rich-markdown-editor.md).
 
+The `@pierre/diffs` patch adds an opt-in `externalHistory` editor option.
+Paired Markdown Source uses the document's undo history and a separate
+retained session key. Preserve exact-text, version and composition checks
+when applying outside edits. Other editors still use Pierre's native history.
+On a dependency update run `pierre-editor-external-history.browser.test.ts`
+against the installed package, including keyed session reuse in both modes.
+
 LaTeX Source saving shares the Scient-owned document session and
 `apps/web/src/scient/markdownEditor/persistence/markdownPersistenceRegistry.ts`.
 The registry selects conflict-only reconciliation for LaTeX and keeps one saver
