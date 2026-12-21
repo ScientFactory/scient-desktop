@@ -245,8 +245,16 @@ export function resolveAddressBarInput(
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
-    // SCIENT-FORK:START — a dotted number is no website; a domain ends in letters.
-    const named = DOMAIN_NAME_PATTERN.test(host);
+    // SCIENT-FORK:START — a dotted number is no website; a domain ends in letters. Any
+    // `.localhost` name is loopback, and with credentials (`alice@127.1`) a dotted name is an
+    // address. The host ends at a backslash, as browsers read one as a slash.
+    const typedHost = (address.split(/[/?#\\]/, 1)[0] ?? "")
+      .replace(/^[^@]*@/, "")
+      .replace(/:\d+$/, "");
+    const named =
+      DOMAIN_NAME_PATTERN.test(typedHost) ||
+      normalizeHostname(typedHost).endsWith(".localhost") ||
+      (authority.includes("@") && /^[^.]+(?:\.[^.]+)+\.?$/.test(typedHost));
     // SCIENT-FORK:END
     if (hasPort || ADDRESS_HOST_PATTERN.test(host) || named) {
       try {

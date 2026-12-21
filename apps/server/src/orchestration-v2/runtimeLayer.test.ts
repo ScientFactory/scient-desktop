@@ -6986,9 +6986,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       const finalNotice =
         mode === "closed notice" || mode === "closed notice unlinked and relinked";
+      // An unlinked pull request keeps a tombstone with its ended watch, and linking it again
+      // restores that link, so the final notice its watch queued is still owed.
       const deliverable =
         mode === "still watching" ||
-        mode === "closed notice" ||
+        finalNotice ||
         mode === "reopened" ||
         mode === "comments then newer head" ||
         mode === "comment limit";

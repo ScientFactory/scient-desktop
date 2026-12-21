@@ -68,10 +68,11 @@ const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
 
 const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
-// SCIENT-FORK:START — `%` admits percent-encoded names (`docs/My%20File.md`); the decoded name is
-// checked below. `$` admits route files (`routes/$threadId.tsx`); a leading shell variable is
-// rejected before this check.
-const INLINE_CODE_RELATIVE_PATH_CHARACTER_PATTERN = /^[A-Za-z0-9._:/%$-]+$/;
+// SCIENT-FORK:START — relative inline code takes letters, marks and digits of any script
+// (`config/.café`) but no other punctuation. `%` admits percent-encoded names
+// (`docs/My%20File.md`); the decoded name is checked below. `$` admits route files
+// (`routes/$threadId.tsx`); a leading shell variable is rejected before this check.
+const INLINE_CODE_RELATIVE_PATH_CHARACTER_PATTERN = /^[\p{L}\p{M}\p{N}._:/%$-]+$/u;
 // SCIENT-FORK:END
 
 // Inline code with spaces is a file only when it is absolute and every word is a plain name:
@@ -325,7 +326,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     candidate.startsWith("/") ||
     isWindowsAbsolutePath(candidate);
   if (!hasExplicitPathShape) {
-    // SCIENT-FORK:START — relative inline code stays to ASCII path characters.
+    // SCIENT-FORK:START — relative inline code stays to name characters, without punctuation.
     if (!INLINE_CODE_RELATIVE_PATH_CHARACTER_PATTERN.test(withoutPosition)) return null;
     // SCIENT-FORK:END
     // Markdown destinations accept `patches/`. Inline code still needs a

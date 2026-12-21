@@ -3597,12 +3597,16 @@ it.layer(
       Effect.gen(function* () {
         const versionStarted = yield* Deferred.make<void>();
         const probeStarted = yield* Deferred.make<void>();
-        const spawner = ChildProcessSpawner.make(() =>
-          Deferred.succeed(versionStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(probeStarted)),
-            Effect.as(mockHandle({ stdout: "2.1.0\n", stderr: "", code: 0 })),
-          ),
+        // SCIENT-FORK:START — Scient checks the CLI sign-in after `--version`.
+        const spawner = ChildProcessSpawner.make((command) =>
+          command._tag === "StandardCommand" && command.args.join(" ") === "auth status --json"
+            ? Effect.succeed(mockHandle(SIGNED_IN))
+            : Deferred.succeed(versionStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(probeStarted)),
+                Effect.as(mockHandle({ stdout: "2.1.0\n", stderr: "", code: 0 })),
+              ),
         );
+        // SCIENT-FORK:END
         const check = yield* checkClaudeProviderStatus(
           defaultClaudeSettings,
           () =>

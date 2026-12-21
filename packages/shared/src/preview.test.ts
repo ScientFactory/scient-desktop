@@ -78,7 +78,10 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
-    expect(resolveAddressBarInput("intranet\\report.pdf")).toBe("https://intranet/report.pdf");
+    // SCIENT-FORK: a single-label name needs a port to open, with a backslash as with a slash.
+    expect(resolveAddressBarInput("intranet\\report.pdf")).toBe(
+      "https://duckduckgo.com/?q=intranet%5Creport.pdf",
+    );
   });
 
   it("opens addresses with credentials directly", () => {
@@ -91,8 +94,9 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("alice@example.com\\docs")).toBe(
       "https://alice@example.com/docs",
     );
+    // SCIENT-FORK: a single-label name needs a port to open, with a backslash as with a slash.
     expect(resolveAddressBarInput("alice@intranet\\report.pdf")).toBe(
-      "https://alice@intranet/report.pdf",
+      "https://duckduckgo.com/?q=alice%40intranet%5Creport.pdf",
     );
     expect(resolveAddressBarInput("alice@localhost")).toBe("http://alice@localhost/");
     expect(resolveAddressBarInput("alice@app.localhost")).toBe("http://alice@app.localhost/");

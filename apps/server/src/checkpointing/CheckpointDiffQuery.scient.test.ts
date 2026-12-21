@@ -164,8 +164,45 @@ it.effect(
   },
 );
 
+// A baseline whose capture was recorded as missing is still used once its ref exists,
+// like the materialized checkpoints a mid-thread Git init recovers.
+it.effect(
+  "uses a materialized workspace baseline with missing metadata, never a new-namespace zero or a foreign ref",
+  () => {
+    const projection = workspaceProjection();
+    const diff = vi.fn((_input: CheckpointStore.DiffCheckpointsInput) => Effect.succeed("diff"));
+    const checkpoints = projection.checkpoints.map((checkpoint) =>
+      checkpoint.ref === baselineRef ? { ...checkpoint, status: "missing" as const } : checkpoint,
+    );
+    return Effect.gen(function* () {
+      const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+      yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
+      assert.deepEqual(
+        diff.mock.calls.map(([input]) => [input.fromCheckpointRef, input.toCheckpointRef]),
+        [[baselineRef, secondRef]],
+      );
+      // The adjacent read has no run checkpoint for turn 1 in this workspace.
+      const error = yield* query
+        .getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, CheckpointRefUnavailableError);
+      assert.equal(error.checkpoint, "from");
+      assert.equal(error.turnCount, 1);
+      assert.lengthOf(diff.mock.calls, 1);
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          projection: Effect.succeed({ ...projection, checkpoints }),
+          diffCheckpoints: diff,
+          hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(hasWorkspaceRef(checkpointRef)),
+        }),
+      ),
+    );
+  },
+);
+
 it.effect.each(
-  (["missing metadata", "foreign baseline", "missing physical ref"] as const).map((scenario) => ({
+  (["foreign baseline", "missing physical ref"] as const).map((scenario) => ({
     caseTitle: `refuses ${scenario} without deriving a new-namespace zero or reading a foreign ref`,
     scenario,
   })),
@@ -175,13 +212,9 @@ it.effect.each(
     Effect.succeed("unexpected"),
   );
   const checkpoints = projection.checkpoints.map((checkpoint) =>
-    checkpoint.ref !== baselineRef
-      ? checkpoint
-      : scenario === "missing metadata"
-        ? { ...checkpoint, status: "missing" as const }
-        : scenario === "foreign baseline"
-          ? { ...checkpoint, scopeId: firstScopeId }
-          : checkpoint,
+    checkpoint.ref === baselineRef && scenario === "foreign baseline"
+      ? { ...checkpoint, scopeId: firstScopeId }
+      : checkpoint,
   );
   return Effect.gen(function* () {
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
