@@ -18,6 +18,8 @@ import {
 } from "~/scient/math/ScientMath";
 
 import { createEditorWidgetRoot, type EditorWidgetRoot } from "../editorWidgetRoots";
+import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
+import { registerNestedField, selectTextareaRange, textareaSelection } from "./nestedField";
 import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
 import {
   scientMarkdownExternalHistory,
@@ -43,6 +45,7 @@ class ScientMathNodeView implements NodeView {
   private readonly mathInput: MathInputController;
   private readonly toolsHost: HTMLSpanElement;
   private readonly releaseMathInput: () => void;
+  private readonly unregisterField: () => void;
   private node: ProseMirrorNode;
   private destroyed = false;
   private validationVersion = 0;
@@ -118,7 +121,7 @@ class ScientMathNodeView implements NodeView {
           !this.view.editable ||
           !current ||
           current.type !== this.node.type ||
-          String(current.attrs.tex) !== expected.source ||
+          fieldText(String(current.attrs.tex)) !== expected.source ||
           this.sourceEditor.value !== expected.source
         )
           return false;
@@ -132,6 +135,20 @@ class ScientMathNodeView implements NodeView {
       focus: () => this.sourceEditor.focus(),
     });
     this.releaseMathInput = controller.attach(this.sourceEditor);
+    this.unregisterField = registerNestedField(this.dom, {
+      element: this.sourceEditor,
+      position: this.getPos,
+      text: () => (this.sourceEditor.hidden ? null : this.sourceEditor.value),
+      selection: () => (this.sourceEditor.hidden ? null : textareaSelection(this.sourceEditor)),
+      place: (selection, selectNode) => {
+        if (!this.view.editable) return false;
+        selectNode();
+        if (this.sourceEditor.hidden) return false;
+        selectTextareaRange(this.sourceEditor, selection);
+        return true;
+      },
+      focus: () => this.sourceEditor.focus({ preventScroll: true }),
+    });
     this.mathInput = controller;
     this.retainedNotice = document.createElement("span");
     this.retainedNotice.className = "scient-markdown-math-retained";
@@ -205,8 +222,10 @@ class ScientMathNodeView implements NodeView {
       return false;
     }
     this.node = node;
-    if (this.sourceEditor !== document.activeElement) {
-      this.sourceEditor.value = String(node.attrs.tex);
+    // Rewriting an unchanged value would move a caret placed while the field is not focused.
+    const tex = fieldText(String(node.attrs.tex));
+    if (this.sourceEditor !== document.activeElement && this.sourceEditor.value !== tex) {
+      this.sourceEditor.value = tex;
     }
     this.render();
     return true;
@@ -244,6 +263,7 @@ class ScientMathNodeView implements NodeView {
   destroy(): void {
     this.stopObserving?.();
     this.releaseMathInput();
+    this.unregisterField();
     this.toolsRoot?.unmount();
     this.destroyed = true;
     this.validationVersion += 1;
@@ -265,19 +285,21 @@ class ScientMathNodeView implements NodeView {
     if (
       !currentNode ||
       currentNode.type !== this.node.type ||
-      this.sourceEditor.value === String(currentNode.attrs.tex)
+      this.sourceEditor.value === fieldText(String(currentNode.attrs.tex))
     ) {
       return;
     }
     this.writeTex(position, this.sourceEditor.value, false);
   };
 
-  private writeTex(position: number, tex: string, separateHistory: boolean): void {
+  /** Writes the field's text; CRLF TeX keeps its line ends, so it reads back as entered. */
+  private writeTex(position: number, value: string, separateHistory: boolean): void {
     const previous = this.view.state.doc.nodeAt(position);
     if (scientMarkdownExternalHistory(this.view.state) && previous) {
       this.fieldUndo.push(String(previous.attrs.tex));
       this.fieldRedo = [];
     }
+    const tex = previous ? withLineEndsOf(value, String(previous.attrs.tex)) : value;
     this.dispatchTex(position, tex, separateHistory);
   }
 
@@ -333,7 +355,8 @@ class ScientMathNodeView implements NodeView {
       if (replay(this.view.state, this.view.dispatch)) {
         const position = this.getPos();
         const node = position === undefined ? null : this.view.state.doc.nodeAt(position);
-        if (node?.type === this.node.type) this.sourceEditor.value = String(node.attrs.tex);
+        if (node?.type === this.node.type)
+          this.sourceEditor.value = fieldText(String(node.attrs.tex));
       }
       return;
     }
@@ -369,19 +392,21 @@ class ScientMathNodeView implements NodeView {
     if (position !== undefined && current?.type === this.node.type && target !== undefined) {
       to.push(String(current.attrs.tex));
       this.dispatchTex(position, target, false);
-      this.sourceEditor.value = target;
+      this.sourceEditor.value = fieldText(target);
       return;
     }
     if (isRedo) external.redo();
     else external.undo();
     const after = this.getPos();
     const node = after === undefined ? null : this.view.state.doc.nodeAt(after);
-    if (node?.type === this.node.type) this.sourceEditor.value = String(node.attrs.tex);
+    if (node?.type === this.node.type) this.sourceEditor.value = fieldText(String(node.attrs.tex));
   }
 
   private render(): void {
     const tex = String(this.node.attrs.tex);
-    if (this.sourceEditor !== document.activeElement) this.sourceEditor.value = tex;
+    // Rewriting an unchanged value would move a caret placed while the field is not focused.
+    if (this.sourceEditor !== document.activeElement && this.sourceEditor.value !== fieldText(tex))
+      this.sourceEditor.value = fieldText(tex);
     if (!this.reactRoot) {
       if (this.renderHost.textContent !== `$$${tex}$$`) {
         this.dom.setAttribute("data-scient-markdown-math-validity", "pending");
@@ -428,7 +453,8 @@ class ScientMathNodeView implements NodeView {
     }
     this.sourceEditor.hidden = false;
     this.toolsHost.hidden = false;
-    this.sourceEditor.value = String(this.node.attrs.tex);
+    const tex = fieldText(String(this.node.attrs.tex));
+    if (this.sourceEditor.value !== tex) this.sourceEditor.value = tex;
   }
 
   private settleInvalid(version: number, tex: string): void {

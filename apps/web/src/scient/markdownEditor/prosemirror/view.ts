@@ -91,6 +91,7 @@ import {
 } from "./plugins";
 import { destroyLazyViewport, setLazyViewportActive } from "../nodes/lazyViewport";
 import { scientMarkdownHistoryIntentKey } from "./historyIntent";
+import { ScientNestedFieldCarets } from "./nestedFieldCarets";
 import type {
   ScientMarkdownLinkCopyRequest,
   ScientMarkdownLinkContextMenuAction,
@@ -598,6 +599,8 @@ export class ScientMarkdownEditorView {
   private fieldComposition: HTMLElement | null = null;
   private readonly compositionListeners = new Set<() => void>();
   private compositionCheck: number | null = null;
+  /** The caret between Source and an equation's, code block's or caption's own field. */
+  private readonly nestedCarets: ScientNestedFieldCarets;
   private releaseHistory: (() => void) | null = null;
   private footnotePresentationCache: {
     readonly doc: ProseMirrorNode;
@@ -607,6 +610,7 @@ export class ScientMarkdownEditorView {
   constructor(private readonly options: ScientMarkdownEditorViewOptions) {
     this.mode = options.mode ?? "read";
     this.session = new ScientProseMirrorSession(options);
+    this.nestedCarets = new ScientNestedFieldCarets(this.session);
     this.snapshot = this.createSnapshot();
     this.releaseHistory = options.history?.subscribe(() => this.publishSnapshot(false)) ?? null;
   }
@@ -627,6 +631,7 @@ export class ScientMarkdownEditorView {
       this.keyboardSequence.cancel();
       this.popupTargetFollowed = false;
       this.anchorAlignment += 1;
+      this.nestedCarets.forgetHandoff();
       const composing = this.isComposing();
       // Blurring ends a composition; ProseMirror commits its text a little later.
       if (view && view.dom.contains(document.activeElement))
@@ -702,6 +707,12 @@ export class ScientMarkdownEditorView {
     this.scheduleCompositionSettled();
   };
 
+  /** Focus elsewhere in the editor ends working in a nested field; focus outside does not. */
+  private readonly trackNestedField = (event: FocusEvent) => {
+    const dom = this.editorView?.dom;
+    if (dom) this.nestedCarets.track(event, dom);
+  };
+
   /** Leaving a composing field ends its composition, even if no `compositionend` comes. */
   private readonly handleFieldFocusOut = (event: FocusEvent) => {
     const field = this.fieldComposition;
@@ -749,8 +760,11 @@ export class ScientMarkdownEditorView {
     const view = this.editorView;
     if (!view) return null;
     const { anchor, head } = view.state.selection;
-    // Exact inside text (the parser's inline spans); the first visible line stays block-granular.
-    const selection = this.session.sourceSelectionForDocumentSelection(anchor, head);
+    // Exact inside text (the parser's inline spans) or inside a nested field (TeX, code, a
+    // caption); the first visible line stays block-granular.
+    const selection =
+      this.nestedCarets.capture(view) ??
+      this.session.sourceSelectionForDocumentSelection(anchor, head);
     const bounds = scroller.getBoundingClientRect();
     const content = view.dom.getBoundingClientRect();
     let top: MarkdownViewAnchor["top"] = null;
@@ -772,12 +786,20 @@ export class ScientMarkdownEditorView {
   applyViewAnchor(anchor: MarkdownViewAnchor, scroller: HTMLElement): void {
     const view = this.editorView;
     if (!view) return;
-    const mapped = anchor.selection
-      ? this.session.documentSelectionForSourceSelection(
-          anchor.selection.anchor,
-          anchor.selection.head,
-        )
-      : null;
+    // An anchor with no selection (the host aligning the line after activation) keeps the caret
+    // and its nested field handoff.
+    if (anchor.selection) this.nestedCarets.forgetHandoff();
+    const field =
+      anchor.selection && modeIsEditable(this.mode)
+        ? this.nestedCarets.place(view, anchor.selection)
+        : false;
+    const mapped =
+      anchor.selection && !field
+        ? this.session.documentSelectionForSourceSelection(
+            anchor.selection.anchor,
+            anchor.selection.head,
+          )
+        : null;
     if (mapped) {
       const doc = view.state.doc;
       const clamp = (position: number) => Math.max(0, Math.min(position, doc.content.size));
@@ -970,6 +992,7 @@ export class ScientMarkdownEditorView {
     dom.addEventListener("compositionstart", this.handleCompositionStart, true);
     dom.addEventListener("compositionend", this.handleCompositionEnd, true);
     dom.addEventListener("focusout", this.handleFieldFocusOut, true);
+    dom.addEventListener("focusin", this.trackNestedField, true);
     this.releaseKeyboard = () => {
       releaseClaim();
       refreshKeys();
@@ -977,6 +1000,7 @@ export class ScientMarkdownEditorView {
       dom.removeEventListener("compositionstart", this.handleCompositionStart, true);
       dom.removeEventListener("compositionend", this.handleCompositionEnd, true);
       dom.removeEventListener("focusout", this.handleFieldFocusOut, true);
+      dom.removeEventListener("focusin", this.trackNestedField, true);
     };
     this.releaseMathInput = this.mathInput.attach(
       this.editorView.dom,
@@ -1013,9 +1037,15 @@ export class ScientMarkdownEditorView {
   }
 
   focus(): void {
-    if (this.editorView && this.active && modeIsEditable(this.mode)) {
-      this.editorView.focus();
+    const view = this.editorView;
+    if (!view || !this.active || !modeIsEditable(this.mode)) {
+      this.nestedCarets.forgetHandoff();
+      return;
     }
+    // The anchor put the caret in a nested field whose node is still selected (uploads that went
+    // in since moved it with the document): the writer continues there.
+    if (this.nestedCarets.focusHandoff(view)) return;
+    view.focus();
   }
 
   selectAll(): boolean {

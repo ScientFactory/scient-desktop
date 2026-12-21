@@ -30,6 +30,7 @@ import type {
   ScientMarkdownThemeResolver,
 } from "./externalPresentation";
 import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
+import { registerNestedField } from "./nestedField";
 import { ScientEditableRichFence } from "./ScientEditableRichFence";
 
 export type ScientMarkdownCodeEditorRegistrar = ScientNestedCodeEditorRegistrar;
@@ -81,12 +82,14 @@ class ScientCodeBlockNodeView implements NodeView {
   private node: ProseMirrorNode;
   private destroyed = false;
   private selected = false;
-  private selectingFromEditorPointer = false;
+  /** Selecting the block from its code (a click, focus, the other view's caret): focus stays. */
+  private selectingWithoutFocus = false;
   private richSourceOpen = false;
   private inlineSourceHost: HTMLElement | null = null;
   private focusSourceOnMount = false;
   private readonly authoringActions: ScientRichFenceAuthoringActions;
   private readonly unregisterExternalPresentation: (() => void) | undefined;
+  private readonly unregisterField: () => void;
 
   constructor(
     node: ProseMirrorNode,
@@ -137,6 +140,26 @@ class ScientCodeBlockNodeView implements NodeView {
     // event in their rendered surface and expose source editing explicitly.
     this.dom.addEventListener("mousedown", this.handleMouseDown);
     this.editorHost.addEventListener("focusin", this.handleEditorFocus);
+    this.unregisterField = registerNestedField(this.dom, {
+      element: this.editorHost,
+      position: this.getPos,
+      text: () => this.shownEditor()?.selection().code ?? null,
+      selection: () => {
+        const selection = this.shownEditor()?.selection();
+        return selection ? { anchor: selection.anchor, head: selection.head } : null;
+      },
+      place: (selection, selectNode) => {
+        // A card shows its source on request only; it is selected instead.
+        if (this.destroyed || !this.view.editable || (this.isRichFence() && !this.inlineSourceHost))
+          return false;
+        this.selectWithoutFocus(selectNode);
+        const editor = this.shownEditor();
+        if (!editor) return false;
+        editor.select(selection.anchor, selection.head);
+        return true;
+      },
+      focus: () => this.shownEditor()?.focus(),
+    });
     this.dom.addEventListener("focusout", this.handleFocusOut);
     this.unregisterExternalPresentation = registerExternalPresentation?.((change) => {
       if (change === "appearance" || (change === "mode" && this.isRichFence())) {
@@ -224,7 +247,7 @@ class ScientCodeBlockNodeView implements NodeView {
     this.selected = true;
     this.viewport?.materializeNow(this.dom);
     if (!this.isRichFence() && this.view.editable) {
-      this.activateEditor(!this.selectingFromEditorPointer);
+      this.activateEditor(!this.selectingWithoutFocus);
     }
   }
 
@@ -270,6 +293,7 @@ class ScientCodeBlockNodeView implements NodeView {
     this.dom.removeEventListener("mousedown", this.handleMouseDown);
     this.editorHost.removeEventListener("focusin", this.handleEditorFocus);
     this.dom.removeEventListener("focusout", this.handleFocusOut);
+    this.unregisterField();
   }
 
   /** Focus leaving a deselected block ends the writer's work with it, as deselection does. */
@@ -302,14 +326,7 @@ class ScientCodeBlockNodeView implements NodeView {
       }
       if (this.isRichFence() || this.selected) return;
       const position = this.getPos();
-      if (position !== undefined) {
-        this.selectingFromEditorPointer = true;
-        try {
-          this.selectSelf(position);
-        } finally {
-          this.selectingFromEditorPointer = false;
-        }
-      }
+      if (position !== undefined) this.selectWithoutFocus(() => this.selectSelf(position));
       // Keep the native CodeMirror pointer event. It owns exact caret placement.
       return;
     }
@@ -337,9 +354,31 @@ class ScientCodeBlockNodeView implements NodeView {
 
   private readonly requestSourceEdit = () => this.openSourceEditor(true);
 
+  private selectWithoutFocus(select: () => void): void {
+    this.selectingWithoutFocus = true;
+    try {
+      select();
+    } finally {
+      this.selectingWithoutFocus = false;
+    }
+  }
+
   private readonly handleEditorFocus = () => {
-    if (this.inlineSourceHost) this.openSourceEditor(false);
+    if (this.inlineSourceHost) {
+      this.openSourceEditor(false);
+      return;
+    }
+    // Working in the code selects its block, as a click in it does (keyboard focus too), so the
+    // Source view continues from the caret in the code.
+    if (this.selected || this.isRichFence() || !this.view.editable) return;
+    const position = this.getPos();
+    if (position !== undefined) this.selectWithoutFocus(() => this.selectSelf(position));
   };
+
+  /** The code editor while it is shown. */
+  private shownEditor(): ScientNestedCodeEditor | null {
+    return this.nestedEditor && !this.editorHost.hidden ? this.nestedEditor : null;
+  }
 
   private openSourceEditor(focus: boolean): void {
     if (this.destroyed || !this.view.editable) return;

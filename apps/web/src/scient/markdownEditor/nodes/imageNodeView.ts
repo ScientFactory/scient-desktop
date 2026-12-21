@@ -28,6 +28,8 @@ import { createEditorWidgetRoot, type EditorWidgetRoot } from "../editorWidgetRo
 import { leaveAtomEditor } from "../prosemirror/safeSelection";
 import type { ScientMarkdownExternalPresentationRegistrar } from "./externalPresentation";
 import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
+import { registerNestedField, selectTextareaRange, textareaSelection } from "./nestedField";
+import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
 import {
   ScientImageDetails,
   type ScientImageDetailsSession,
@@ -131,6 +133,7 @@ class ScientImageNodeView implements NodeView {
   private destroyed = false;
   private readonly unregisterExternalPresentation: (() => void) | undefined;
   private readonly unregisterImage: (() => void) | undefined;
+  private readonly unregisterField: () => void;
   private readonly stopLabels: () => void;
 
   constructor(
@@ -186,6 +189,20 @@ class ScientImageNodeView implements NodeView {
     this.dom.addEventListener("mousedown", this.handleMouseDown);
     this.dom.addEventListener("contextmenu", this.handleContextMenu, true);
     this.dom.addEventListener("scient-edit-image-caption", this.editCaption);
+    this.unregisterField = registerNestedField(this.dom, {
+      element: this.caption,
+      position: this.getPos,
+      text: () => (this.captionEditable() ? this.caption.value : null),
+      selection: () => (this.captionEditable() ? textareaSelection(this.caption) : null),
+      place: (selection, selectNode) => {
+        if (!this.captionEditable()) return false;
+        selectNode();
+        if (!this.captionEditable()) return false;
+        selectTextareaRange(this.caption, selection);
+        return true;
+      },
+      focus: () => this.caption.focus({ preventScroll: true }),
+    });
     this.stopCaptionResize = observeResize(this.dom, (entries) => {
       const width = entries[0]?.contentRect.width;
       if (width === undefined || width === this.captionWidth) return;
@@ -302,6 +319,7 @@ class ScientImageNodeView implements NodeView {
   }
 
   destroy(): void {
+    this.unregisterField();
     this.stopLabels();
     this.destroyed = true;
     this.generation += 1;
@@ -595,7 +613,11 @@ class ScientImageNodeView implements NodeView {
   private publishCaption(): void {
     if (!this.captionActive || this.captionTarget !== this.node || this.referenceLabel() !== null)
       return;
-    this.patch(this.currentTarget(), { title: this.caption.value || null });
+    // A CRLF caption keeps its line ends, so it reads back as entered.
+    const title = this.caption.value
+      ? withLineEndsOf(this.caption.value, String(this.node.attrs.title ?? ""))
+      : null;
+    this.patch(this.currentTarget(), { title });
     this.fitCaption();
   }
   private readonly handleCaptionKeyDown = (event: KeyboardEvent) => {
@@ -747,13 +769,26 @@ class ScientImageNodeView implements NodeView {
     this.caption.style.height = "auto";
     if (this.caption.scrollHeight > 0) this.caption.style.height = `${this.caption.scrollHeight}px`;
   }
+  /** The caption field is shown and edits this image's own title. */
+  private captionEditable(): boolean {
+    return (
+      !this.caption.hidden &&
+      !this.caption.readOnly &&
+      this.editable &&
+      this.view.editable &&
+      this.referenceLabel() === null
+    );
+  }
   private renderCaption(): void {
     const title = String(this.node.attrs.title ?? "");
     this.caption.hidden = !this.standalone || (title.length === 0 && !this.captionActive);
     this.caption.readOnly = !this.editable || this.referenceLabel() !== null;
     this.caption.tabIndex = this.editable && this.standalone && !this.caption.hidden ? 0 : -1;
-    if ((!this.captionActive || this.captionTarget !== this.node) && this.caption.value !== title)
-      this.caption.value = title;
+    if (
+      (!this.captionActive || this.captionTarget !== this.node) &&
+      this.caption.value !== fieldText(title)
+    )
+      this.caption.value = fieldText(title);
     this.fitCaption();
   }
   private renderLoadState(): void {

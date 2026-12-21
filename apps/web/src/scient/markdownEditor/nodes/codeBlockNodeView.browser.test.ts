@@ -49,6 +49,8 @@ describe("persistent nested code editor", () => {
         focus: vi.fn(),
         focusAt: vi.fn(),
         caretAtEdge: vi.fn(() => false),
+        selection: vi.fn(() => ({ code: "", anchor: 0, head: 0 })),
+        select: vi.fn(),
         refreshAppearance: vi.fn(),
         replaceExternalCode: vi.fn(),
         setEditable: vi.fn(),
@@ -88,6 +90,8 @@ describe("persistent nested code editor", () => {
       focus: vi.fn(),
       focusAt: vi.fn(),
       caretAtEdge: vi.fn(() => false),
+      selection: vi.fn(() => ({ code: "", anchor: 0, head: 0 })),
+      select: vi.fn(),
       get state() {
         return state;
       },
