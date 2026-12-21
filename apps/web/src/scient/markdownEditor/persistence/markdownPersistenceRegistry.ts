@@ -35,9 +35,12 @@ import {
 } from "./markdownPersistenceTransport";
 
 import {
+  asRecoveryCopyFailure,
   checkpointHoldsNothing,
   indexedDbMarkdownDrafts,
   MarkdownDraftCheckpointWriter,
+  type RecoveryCopyFailure,
+  type RecoveryCopyFailureKind,
   type MarkdownDraftCheckpoint,
   type MarkdownDraftCheckpointStore,
   type DocumentRenameIntent,
@@ -162,6 +165,11 @@ export interface MarkdownPersistenceLease {
   readonly holdForRename: () => (() => void) | null;
   /** Removes only a clean ordinary recovery copy; never a pending namespace intent. */
   readonly settleRecoveryCopy?: () => Promise<boolean>;
+  /**
+   * Why this file's recovery copies are not being kept, or null while they
+   * are. Changes once per episode and notifies `subscribe` listeners.
+   */
+  readonly getRecoveryCopyStatus?: () => RecoveryCopyFailureKind | null;
   /**
    * Starts an in-place rename to `destination`, or null when this document
    * cannot move in place (the caller then renames the ordinary way).
@@ -296,6 +304,43 @@ class CheckpointAdmissionError extends Schema.TaggedError<CheckpointAdmissionErr
 
 const isCheckpointAdmissionError = Schema.is(CheckpointAdmissionError);
 
+/** Waits before rereading recovery storage that could not be reached at open. */
+const OPEN_READ_RETRY_MS = [100, 400] as const;
+
+/**
+ * The stored copy a file opens with. One holding nothing is removed (or, if
+ * that fails, passed on so this file's copies take over its token). One that
+ * cannot be read is never taken for absent: it comes back as `unreadable`,
+ * untouched, after a few rereads when storage itself was out of reach.
+ */
+async function readRecoveryCopy(
+  store: MarkdownDraftCheckpointStore,
+  key: string,
+): Promise<{
+  readonly checkpoint: MarkdownDraftCheckpoint | undefined;
+  readonly unreadable: RecoveryCopyFailure | undefined;
+}> {
+  for (let attempt = 0; ; attempt++) {
+    let checkpoint: MarkdownDraftCheckpoint | undefined;
+    try {
+      checkpoint = await store.read(key);
+    } catch (error) {
+      const unreadable = asRecoveryCopyFailure(error);
+      const wait = OPEN_READ_RETRY_MS[attempt];
+      if (unreadable.kind === "unavailable" && wait !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        continue;
+      }
+      console.error("Markdown recovery checkpoint could not be loaded:", error);
+      return { checkpoint: undefined, unreadable };
+    }
+    if (checkpoint === undefined || !checkpointHoldsNothing(checkpoint))
+      return { checkpoint, unreadable: undefined };
+    const removed = await store.replace(key, checkpoint.token, undefined).catch(() => false);
+    return { checkpoint: removed ? undefined : checkpoint, unreadable: undefined };
+  }
+}
+
 /** An acknowledged rename that already landed at the path `key`. */
 function landedAt(intent: DocumentRenameIntent, key: string): boolean {
   return (
@@ -312,6 +357,7 @@ export class MarkdownPersistenceRegistry {
       initial: ProjectReadFileResult;
       transport: MarkdownPersistenceTransport;
       checkpoint: MarkdownDraftCheckpoint | undefined;
+      unreadable: RecoveryCopyFailure | undefined;
       currentMissing: boolean;
     }>
   >();
@@ -512,23 +558,12 @@ export class MarkdownPersistenceRegistry {
         const store = this.options.checkpointStore;
         opening = Promise.all([
           transport.readForReview?.() ?? transport.read(),
-          (this.retiring.get(key) ?? Promise.resolve())
-            .then(() => store?.read(key))
-            .then(async (checkpoint) => {
-              if (store === undefined || checkpoint === undefined) return checkpoint;
-              if (!checkpointHoldsNothing(checkpoint)) return checkpoint;
-              // Nothing to recover: remove it rather than admit it. If removal fails it
-              // is passed on only so this file's own copies can take over its token.
-              const removed = await store
-                .replace(key, checkpoint.token, undefined)
-                .catch(() => false);
-              return removed ? undefined : checkpoint;
-            })
-            .catch((error: unknown) => {
-              console.error("Markdown recovery checkpoint could not be loaded:", error);
-              return undefined;
-            }),
-        ]).then(([disk, checkpoint]) => {
+          (this.retiring.get(key) ?? Promise.resolve()).then(() =>
+            store === undefined
+              ? { checkpoint: undefined, unreadable: undefined }
+              : readRecoveryCopy(store, key),
+          ),
+        ]).then(([disk, { checkpoint, unreadable }]) => {
           if (disk.missing) {
             if (!checkpoint)
               throw new Error(
@@ -547,6 +582,7 @@ export class MarkdownPersistenceRegistry {
               },
               transport,
               checkpoint,
+              unreadable,
               currentMissing: true,
             };
           }
@@ -570,13 +606,14 @@ export class MarkdownPersistenceRegistry {
             },
             transport,
             checkpoint,
+            unreadable,
             currentMissing: false,
           };
         });
         this.initializing.set(key, opening);
       }
       try {
-        const { initial, transport, checkpoint, currentMissing } = await opening;
+        const { initial, transport, checkpoint, unreadable, currentMissing } = await opening;
         // Creating the entry and acquiring its first lease are synchronous.
         // No clean-limit sweep can observe an unleased bootstrap entry.
         if (!this.entries.has(key)) {
@@ -644,6 +681,7 @@ export class MarkdownPersistenceRegistry {
             checkpoint,
             conflict,
             currentMissing,
+            unreadable,
           );
         }
         return this.acquire(target, null, undefined, owner)!;
@@ -665,6 +703,7 @@ export class MarkdownPersistenceRegistry {
     checkpoint?: MarkdownDraftCheckpoint,
     initialConflict?: MarkdownExternalConflict,
     initialCurrentMissing = false,
+    unreadableCheckpoint?: RecoveryCopyFailure,
   ): RegistryEntry {
     const projections = new Map<object, PrepareMarkdownExternalUpdate>();
     const reconcile = this.strategyFor(target);
@@ -717,10 +756,12 @@ export class MarkdownPersistenceRegistry {
       projections,
       unsubscribe: coordinator.subscribe(() => this.changed(entry)),
       checkpoint: checkpointStore
-        ? new MarkdownDraftCheckpointWriter(
+        ? this.checkpointWriter(
+            () => entry,
             projectFileOperationKey(target),
             checkpointStore,
             checkpoint,
+            unreadableCheckpoint,
           )
         : undefined,
       renameIntent: checkpoint?.renameIntent ?? null,
@@ -737,6 +778,36 @@ export class MarkdownPersistenceRegistry {
     };
     this.entries.set(projectFileOperationKey(target), entry);
     return entry;
+  }
+
+  /** A writer whose status changes reach the entry's lease subscribers while it is the entry's. */
+  private checkpointWriter(
+    getEntry: () => RegistryEntry,
+    key: string,
+    store: MarkdownDraftCheckpointStore,
+    checkpoint?: MarkdownDraftCheckpoint,
+    unreadable?: RecoveryCopyFailure,
+  ): MarkdownDraftCheckpointWriter {
+    const writer: MarkdownDraftCheckpointWriter = new MarkdownDraftCheckpointWriter(
+      key,
+      store,
+      checkpoint,
+      {
+        unreadable,
+        onStatus: () => {
+          const entry = getEntry();
+          if (entry.checkpoint !== writer) return;
+          for (const listener of entry.inputListeners) {
+            try {
+              listener();
+            } catch (error) {
+              console.error("Document recovery status observer failed:", error);
+            }
+          }
+        },
+      },
+    );
+    return writer;
   }
 
   /** Acquire after a view commits, never during React render. */
@@ -791,6 +862,7 @@ export class MarkdownPersistenceRegistry {
       documentId: ownedEntry.id,
       owner,
       getSnapshot: entry.coordinator.getSnapshot,
+      getRecoveryCopyStatus: () => ownedEntry.checkpoint?.getStatus() ?? null,
       subscribe: (listener) => {
         const unsubscribe = ownedEntry.coordinator.subscribe(listener);
         ownedEntry.inputListeners.add(listener);
@@ -1128,7 +1200,8 @@ export class MarkdownPersistenceRegistry {
           console.error("The renamed document could not be moved in place:", error);
           return false;
         }
-        const destinationWriter = new MarkdownDraftCheckpointWriter(
+        const destinationWriter = this.checkpointWriter(
+          () => entry,
           toKey,
           store,
           destinationCheckpoint,

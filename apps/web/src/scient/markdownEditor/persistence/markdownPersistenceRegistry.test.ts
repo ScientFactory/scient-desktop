@@ -3,9 +3,11 @@ import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import type { MarkdownPersistenceTransport } from "./markdownPersistenceTransport";
-import type {
-  MarkdownDraftCheckpoint,
-  MarkdownDraftCheckpointStore,
+import {
+  RecoveryCopyFailure,
+  recoveryCopyFailureKind,
+  type MarkdownDraftCheckpoint,
+  type MarkdownDraftCheckpointStore,
 } from "./markdownDraftCheckpoint";
 
 vi.mock("./markdownPersistenceTransport", () => ({ createMarkdownPersistenceTransport: vi.fn() }));
@@ -955,34 +957,142 @@ it("recovers an undo that followed an ambiguously completed publication", async 
   }
 });
 
-it("keeps file admission available when optional recovery storage is unavailable", async () => {
-  vi.useFakeTimers();
-  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-  try {
+describe("a recovery copy that cannot be read at open", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  function open(read: MarkdownDraftCheckpointStore["read"]) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let stored: MarkdownDraftCheckpoint | undefined;
+    const store: MarkdownDraftCheckpointStore = {
+      read: vi.fn(read),
+      replace: vi.fn(async (_key, expected, next) => {
+        if (stored?.token !== expected) return false;
+        stored = next;
+        return true;
+      }),
+    };
+    const write = vi.fn(async (intent: MarkdownSaveIntent) => ({ revision: `r${intent.source}` }));
     const registry = new MarkdownPersistenceRegistry({
-      checkpointStore: {
-        read: async () => {
-          throw new Error("storage unavailable");
-        },
-        replace: async () => true,
-      },
+      checkpointStore: store,
       createTransport: () => ({
         read: async () => ({ source: "disk", revision: "r1" }),
-        write: async () => ({ revision: "r2" }),
-        classifyFailure: () => "terminal",
+        write,
+        classifyFailure: () => "transient",
         subscribe: () => () => {},
         project: () => {},
       }),
     });
-    const lease = await registry.open(target);
-    expect(lease.getSnapshot().draftSource).toBe("disk");
-    expect(logged).toHaveBeenCalledOnce();
-    lease.release();
-  } finally {
-    logged.mockRestore();
-    vi.clearAllTimers();
-    vi.useRealTimers();
+    const opening = registry.open(target);
+    return {
+      store,
+      write,
+      stored: () => stored,
+      lease: async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+        return opening;
+      },
+    };
   }
+  const failure = (kind: RecoveryCopyFailure["kind"]) =>
+    new RecoveryCopyFailure({ kind, message: `copy is ${kind}` });
+
+  it("opens the file but publishes nothing until storage is back, then saves", async () => {
+    let reachable = false;
+    const {
+      store,
+      write,
+      stored,
+      lease: opened,
+    } = open(async () => {
+      if (!reachable) throw new Error("storage unavailable");
+      return undefined;
+    });
+    const lease = await opened();
+    // Rereads a few times at open before taking storage as unreachable, and says so once.
+    expect(store.read).toHaveBeenCalledTimes(3);
+    expect(
+      vi
+        .mocked(console.error)
+        .mock.calls.filter(([message]) => String(message).includes("could not be loaded")),
+    ).toHaveLength(1);
+    expect(lease.getSnapshot().draftSource).toBe("disk");
+    expect(lease.getRecoveryCopyStatus?.()).toBe("unavailable");
+    expect(lease.change("edited", 0)).toBe(true);
+    expect(await lease.flushNow()).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    expect(store.replace).not.toHaveBeenCalled();
+    expect(recoveryCopyFailureKind(lease.getSnapshot().error)).toBe("unavailable");
+    expect(lease.getSnapshot()).toMatchObject({ draftSource: "edited", pending: true });
+    reachable = true;
+    expect(await lease.flushNow()).toBe(true);
+    expect(write).toHaveBeenCalledOnce();
+    expect(lease.getRecoveryCopyStatus?.()).toBeNull();
+    expect(stored()?.draftSource).toBe("edited");
+    lease.release();
+  });
+
+  it.each(["damaged", "unknown-format", "owned"] as const)(
+    "keeps a %s copy byte for byte and refuses to publish over it",
+    async (kind) => {
+      const {
+        store,
+        write,
+        lease: opened,
+      } = open(async () => {
+        throw failure(kind);
+      });
+      const lease = await opened();
+      // Only an unreachable store is read again at open.
+      expect(store.read).toHaveBeenCalledOnce();
+      const notified = vi.fn();
+      const unsubscribe = lease.subscribe(notified);
+      expect(lease.change("edited", 0)).toBe(true);
+      expect(await lease.flushNow()).toBe(false);
+      expect(recoveryCopyFailureKind(lease.getSnapshot().error)).toBe(kind);
+      expect(lease.getSnapshot()).toMatchObject({ draftSource: "edited", pending: true });
+      // Its message names the copy, never what storage said.
+      expect(String(lease.getSnapshot().error)).not.toContain("storage");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(write).not.toHaveBeenCalled();
+      expect(store.replace).not.toHaveBeenCalled();
+      unsubscribe();
+      lease.release();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(store.replace).not.toHaveBeenCalled();
+    },
+  );
+
+  it("asks for a reopen when a copy unreadable at open turns out to hold text", async () => {
+    let reachable = false;
+    const held: MarkdownDraftCheckpoint = {
+      token: "held",
+      baselineSource: "disk",
+      baselineRevision: "r1",
+      draftSource: "unsaved elsewhere",
+      conflict: false,
+    };
+    const {
+      store,
+      write,
+      lease: opened,
+    } = open(async () => {
+      if (!reachable) throw new Error("storage unavailable");
+      return held;
+    });
+    const lease = await opened();
+    lease.change("edited", 0);
+    reachable = true;
+    expect(await lease.flushNow()).toBe(false);
+    expect(recoveryCopyFailureKind(lease.getSnapshot().error)).toBe("unreviewed");
+    expect(lease.getRecoveryCopyStatus?.()).toBe("unreviewed");
+    expect(write).not.toHaveBeenCalled();
+    expect(store.replace).not.toHaveBeenCalled();
+    lease.release();
+  });
 });
 
 describe("recovery copies across a rename", () => {

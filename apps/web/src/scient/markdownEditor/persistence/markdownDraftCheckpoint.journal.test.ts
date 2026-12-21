@@ -10,6 +10,7 @@ import {
   documentRecoveryDatabase,
   indexedDbMarkdownDrafts,
   MarkdownDraftCheckpointWriter,
+  recoveryCopyFailureKind,
   type MarkdownDraftCheckpoint,
   type MarkdownDraftCheckpointStore,
 } from "./markdownDraftCheckpoint";
@@ -524,6 +525,85 @@ describe("Markdown recovery journal in IndexedDB", () => {
     created.delete(key);
     await putRawDraft(key, copy("legacy", "repaired", "A"));
     created.add(key);
+  });
+
+  it("says why a stored copy cannot be read, and leaves every byte of it", async () => {
+    const text = mixedDocument(30_000, 9);
+    const journal = async (name: string) => {
+      const key = keyFor(name);
+      expect(
+        await indexedDbMarkdownDrafts.replace(
+          key,
+          undefined,
+          copy("journal", type(text, random(10)), text),
+        ),
+      ).toBe(true);
+      return key;
+    };
+    const kindOf = (key: string) =>
+      createIndexedDbMarkdownDrafts()
+        .read(key)
+        .then(
+          () => "read",
+          (error: unknown) => recoveryCopyFailureKind(error),
+        );
+    const putRecord = (key: string, record: unknown, id: number) =>
+      documentRecoveryDatabase.transaction(
+        RECORDS,
+        "readwrite",
+        (transaction) =>
+          new Promise<void>((resolve) => {
+            if (record === undefined) transaction.objectStore(RECORDS).delete([key, id]);
+            else transaction.objectStore(RECORDS).put(record, [key, id]);
+            transaction.addEventListener("complete", () => resolve());
+          }),
+      );
+
+    const missing = await journal("unreadable-missing-record");
+    const firstId = ((await rawCopy(missing)).records[0] as { id: number }).id;
+    await putRecord(missing, undefined, firstId);
+    const corrupt = await journal("unreadable-corrupt-record");
+    const record = (await rawCopy(corrupt)).records[0] as { id: number; text?: string };
+    await putRecord(corrupt, { ...record, text: `x${record.text?.slice(1) ?? ""}` }, record.id);
+    const newer = keyFor("unreadable-newer-format");
+    await putRawDraft(newer, { recoveryJournal: 2, token: "future" });
+    const foreign = keyFor("unreadable-foreign");
+    await putRawDraft(foreign, ["not", "a", "checkpoint"]);
+    const legacy = keyFor("unreadable-legacy");
+    await putRawDraft(legacy, { token: "legacy", baselineSource: "A", baselineRevision: 1 });
+    const rename = keyFor("unreadable-metadata-rename");
+    const target = {
+      environmentId: EnvironmentId.make("journal-test"),
+      cwd: "/w",
+      relativePath: "a",
+    };
+    await putRawDraft(rename, {
+      kind: "file-rename",
+      token: "rename",
+      intent: { mutationId: "m", from: target, destination: { ...target, relativePath: "b" } },
+    });
+    const cases = [
+      [missing, "damaged"],
+      [corrupt, "damaged"],
+      [newer, "unknown-format"],
+      [foreign, "unknown-format"],
+      [legacy, "damaged"],
+      [rename, "owned"],
+    ] as const;
+    const before = await Promise.all(cases.map(([key]) => rawCopy(key)));
+    for (const [key, kind] of cases) expect(await kindOf(key), key).toBe(kind);
+    expect(await Promise.all(cases.map(([key]) => rawCopy(key)))).toEqual(before);
+
+    const outage = createIndexedDbMarkdownDrafts({
+      transaction: () => Promise.reject(new DOMException("closing", "InvalidStateError")),
+    });
+    const failure = await outage.read(missing).catch((error: unknown) => error);
+    expect(recoveryCopyFailureKind(failure)).toBe("unavailable");
+    // The sentence is fixed; what storage said stays in the cause, for logs.
+    expect((failure as Error).message).not.toContain("closing");
+
+    // Restore readable copies so cleanup can remove them.
+    for (const [key] of cases) await putRawDraft(key, copy("cleanup", "A", "A"));
   });
 
   it("keeps a pre-journal copy intact when its migration fails, and migrates it on retry", async () => {
