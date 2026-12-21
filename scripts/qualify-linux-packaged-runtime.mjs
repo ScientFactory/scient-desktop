@@ -311,7 +311,8 @@ async function qualify() {
     NodeAssert.equal(hyprland.status, 1);
     NodeAssert.match(hyprland.stderr, /requires a native Hyprland session/);
     // The app's own processes run from the package: main, zygotes, renderers, GPU, utility,
-    // backend, recovery worker and native helpers. Ones already running are not this launch's.
+    // backend, recovery worker and native helpers. Only those whose executable this process can
+    // read are seen. Ones already running are not this launch's.
     const packagePrefix = `${NodeFS.realpathSync(root)}${NodePath.sep}`;
     const appProcesses = (processes) =>
       processes.filter(({ exe }) => exe.startsWith(packagePrefix));
@@ -370,7 +371,7 @@ async function qualify() {
     // Helpers outside the package may finish in their own time; name them for diagnosis.
     if (leftover.others.length > 0)
       console.log(
-        `Still holding the launch output 15 s after the app ended: ${JSON.stringify(leftover.others)}`,
+        `Still holding the launch output after the shutdown wait: ${JSON.stringify(leftover.others)}`,
       );
     const icon = NodePath.join(env.XDG_DATA_HOME, "icons/scient.desktop.png");
     NodeAssert.equal(
