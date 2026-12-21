@@ -12,6 +12,7 @@ import {
   relayDeliveryAttempts,
   relayEnvironmentCredentials,
   relayEnvironmentLinks,
+  relayHostRequestAddresses,
   relayLiveActivities,
   relayManagedEndpointAllocations,
   relayManagedTunnelLimits,
@@ -75,6 +76,7 @@ export const accountRecordDeletions = (userId: string): ReadonlyArray<SQL> => {
     sql`delete from ${relayMobileDevices} where ${relayMobileDevices.userId} = ${userId}`,
     sql`delete from ${relayEnvironmentLinks} where ${relayEnvironmentLinks.userId} = ${userId}`,
     sql`delete from ${relayManagedTunnelLimits} where ${relayManagedTunnelLimits.userId} = ${userId}`,
+    sql`delete from ${relayHostRequestAddresses} where ${relayHostRequestAddresses.userId} = ${userId}`,
   ];
 };
 

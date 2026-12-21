@@ -224,6 +224,12 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   );
 }
 
+// SCIENT-FORK:START — the MCP gateway stays off (UPSTREAM.md Decision A); as on web, Tools stays
+// out of the list and search until a server turns the gateway on. The page still opens directly.
+const scientHasToolsSettings = (settings: Parameters<typeof hasToolsSettings>[0]) =>
+  settings.mcpGatewayEnabled && hasToolsSettings(settings);
+// SCIENT-FORK:END
+
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
@@ -271,7 +277,8 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
         // As on web, only once an environment has MCP servers or the Labs gateway on.
-        ...(selectedTargets.some((target) => hasToolsSettings(target.serverConfig.settings))
+        // SCIENT-FORK: the MCP gateway stays off, so Tools gets no row (UPSTREAM.md Decision A).
+        ...(selectedTargets.some((target) => scientHasToolsSettings(target.serverConfig.settings))
           ? [serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`)]
           : []),
       ],

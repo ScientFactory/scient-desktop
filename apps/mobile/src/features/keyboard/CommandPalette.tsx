@@ -414,6 +414,10 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
+    // SCIENT-FORK:START — the MCP gateway stays off (UPSTREAM.md Decision A), so Tools isn't offered here.
+    const scientToolsIndex = actions.findIndex((action) => action.key === "tools");
+    if (scientToolsIndex !== -1) actions.splice(scientToolsIndex, 1);
+    // SCIENT-FORK:END
     if (boringSidebarEnabled !== null) {
       actions.push({
         key: "toggleBoringSidebar",

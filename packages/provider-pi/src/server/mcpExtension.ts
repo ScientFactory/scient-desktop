@@ -813,7 +813,8 @@ function connectorToolName(
 export default async function t3McpExtension(pi: ExtensionAPI) {
   // Runs even when MCP is disabled: native model input still includes system
   // instructions, tools and images that the conversation meter cannot count.
-  piContextExtension(pi);
+  // The meter types only the events it uses; Pi's API overloads every event.
+  piContextExtension(pi as unknown as Parameters<typeof piContextExtension>[0]);
 
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and the app drops notices outside a turn,

@@ -93,6 +93,7 @@ vi.mock("../scient/accounts/profileCookieJar.ts", async (importOriginal) => ({
 // SCIENT-FORK:END
 vi.mock("./ServerBrowserContexts.ts", () => ({
   presentAsChrome: async () => {},
+  grantPreviewPermissions: async () => {},
   ServerBrowserContexts: class {
     private readonly onClose: ((context: BrowserContext) => void) | undefined;
     constructor(options: { onContextClose?: (context: BrowserContext) => void }) {
@@ -1110,11 +1111,7 @@ it.effect("makes no page in a profile held while its context was being prepared"
       const newPage = vi.fn();
       // The hold lands while the context is being prepared for the tab.
       onContextMade = (context) => {
-        const grant = context.grantPermissions;
-        context.grantPermissions = vi.fn(async (...args: Parameters<typeof grant>) => {
-          quarantined.push("profile-work");
-          return grant(...args);
-        });
+        quarantined.push("profile-work");
         const made = context.newPage;
         context.newPage = async () => {
           newPage();

@@ -38,7 +38,13 @@ async function loadBridge(result: unknown, mode = "full-access", cwd = process.c
   let hook: ToolHook | undefined;
   let extension = makePiMcpExtensionSource(SCIENT_ORCHESTRATION_INSTRUCTIONS);
   for (const declaration of [
-    'import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";',
+    `import {
+  stripFrontmatter,
+  type AgentToolResult,
+  type CompactionResult,
+  type ExtensionAPI,
+  type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";`,
     'import * as NodeChildProcess from "node:child_process";',
     'import * as NodeFS from "node:fs";',
     'import * as NodeCrypto from "node:crypto";',

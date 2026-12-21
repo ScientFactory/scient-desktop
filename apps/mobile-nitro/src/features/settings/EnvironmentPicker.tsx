@@ -225,9 +225,14 @@ export function useSettingsEnvironmentMenu(): {
   return {
     noServerTargets: selectedTargets.length === 0,
     // As on web, Tools shows once an environment has MCP servers or the Labs gateway on.
-    hasToolsSettings: selectedTargets.some((target) =>
-      hasToolsSettings(target.serverConfig.settings),
+    // SCIENT-FORK:START — the MCP gateway stays off (UPSTREAM.md Decision A); as on web, Tools stays
+    // out of the list and search until a server turns the gateway on. The page still opens directly.
+    hasToolsSettings: selectedTargets.some(
+      (target) =>
+        target.serverConfig.settings.mcpGatewayEnabled &&
+        hasToolsSettings(target.serverConfig.settings),
     ),
+    // SCIENT-FORK:END
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),
