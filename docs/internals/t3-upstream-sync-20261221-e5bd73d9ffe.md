@@ -97,6 +97,20 @@ deleted automatically, leaving 80 paths for manual resolution.
   Each was fixed. The relay, Overleaf crash, delegated delivery, MCP authentication, outside
   Library, Pi bridge, browser, rollback and enrollment test files passed locally after the fixes.
 
+- The rest of that run found more Scient expectations that T3 changed on purpose. T3 now
+  starts Claude's capabilities probe alongside `claude --version`, and uses a recorded
+  workspace baseline once its ref exists. It drops a removed provider instance's model order,
+  makes LAN attachments direct up to 2 GiB and keeps a pull request's ended watch after the
+  link is removed. The tests now expect each of these.
+- Two compositions were fixed in shared code. Scient's relative-path check in inline code
+  accepts letters and accents in any script, as T3 now does. Scient's stricter address-bar
+  domain check ends the host at a backslash, opens `.localhost` names and opens any dotted host
+  after credentials. A single word followed by a backslash path is still searched, as
+  `intranet/report.pdf` already was.
+- On macOS, the provider-switch case `prior-images-reasoning-change-replacement-small-native`
+  fails locally but passed on hosted Linux at the merge commit. Backing out this branch's shared
+  edits did not change the local result.
+
 - Known gaps: native Windows and Linux, mobile devices, real provider calls, live Scient
   Connect enrollment and installed upgrades were not exercised locally.
 
