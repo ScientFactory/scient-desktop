@@ -34,7 +34,7 @@ import {
   HANDOFF_ITEM_SUMMARY_BODY_FIELD,
   SHARED_SUMMARY_FIELD,
   convertLegacySourceToShared,
-  listLargeHandoffItemSummaries,
+  scanHandoffItemSummaries,
   readSharedSource,
   shareHandoffItemSummary,
 } from "./SharedHistoryBodies.ts";
@@ -241,13 +241,16 @@ export const shareLegacyContextHistories = Effect.fn("ContextHistory.shareLegacy
   const counts = { converted: 0, skipped: 0, failed: 0, items: 0 };
   let after = "";
   while (true) {
-    const rows = yield* sql<{ readonly source_id: string }>`
-      SELECT source.source_id FROM scient_handoff_legacy_sources AS source
-      WHERE source.source_id > ${after} AND NOT EXISTS (
-        SELECT 1 FROM scient_handoff_shared_sources AS shared WHERE shared.source_id = source.source_id)
-      ORDER BY source.source_id LIMIT 16`;
+    // Already shared sources count toward the scan budget too.
+    const rows = yield* sql<{ readonly source_id: string; readonly candidate: number }>`
+      SELECT source.source_id, NOT EXISTS (
+        SELECT 1 FROM scient_handoff_shared_sources AS shared WHERE shared.source_id = source.source_id
+      ) AS candidate FROM scient_handoff_legacy_sources AS source
+      WHERE source.source_id > ${after}
+      ORDER BY source.source_id LIMIT 128`.pipe(readOnly);
     if (rows.length === 0) break;
     for (const row of rows) {
+      if (!row.candidate) continue;
       const result = yield* shareLegacyContextHistory(
         sql,
         ContextHandoffId.make(row.source_id),
@@ -266,13 +269,15 @@ export const shareLegacyContextHistories = Effect.fn("ContextHistory.shareLegacy
       yield* between;
     }
     after = rows.at(-1)!.source_id;
+    yield* between;
   }
   // Timeline items whose large summary equals their own converted source's summary.
   let afterItem = "";
   while (true) {
-    const rows = yield* listLargeHandoffItemSummaries(sql, afterItem);
+    const rows = yield* scanHandoffItemSummaries(sql, afterItem);
     if (rows.length === 0) return counts;
     for (const row of rows) {
+      if (!row.candidate) continue;
       const result = yield* shareHandoffItemSummary(sql, row.turn_item_id).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not share a handoff item summary", {
@@ -286,6 +291,7 @@ export const shareLegacyContextHistories = Effect.fn("ContextHistory.shareLegacy
       yield* between;
     }
     afterItem = rows.at(-1)!.turn_item_id;
+    yield* between;
   }
 });
 
