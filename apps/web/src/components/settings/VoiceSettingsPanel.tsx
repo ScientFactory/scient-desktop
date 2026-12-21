@@ -2,6 +2,7 @@
 import { MoreSpeechModels, SpeechModelSummary } from "./CompactSpeechModelCard";
 // SCIENT-FORK:END
 import { VoiceLanguagePicker } from "../../scient/voice/VoiceLanguagePicker";
+import { useVoiceLanguageLabels } from "../../scient/voice/useVoiceLanguageLabels";
 import { WordsSettingsSection } from "~/scient/transcription/WordsPanel";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
@@ -1078,7 +1079,7 @@ export function DictationEngineCatalog({
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const locale = useLocale();
+  const { recommendationFor } = useVoiceLanguageLabels();
   const formatSize = useSpeechModelSizeFormatter();
   const { status, models, run, controlsDisabled, canCancel, requestedDownload } = catalog;
   const selectedModelId = useClientSettings((settings) =>
@@ -1129,7 +1130,7 @@ export function DictationEngineCatalog({
     if (model.id === HEBREW_RECORDING_MODEL_ID) return gt`Recommended for Hebrew`;
     if (model.id === multilingualModel?.id) return gt`Recommended for mixed languages`;
     if (model.id === recommendedModel?.id && effectiveLanguage !== "he")
-      return gt`Recommended for ${{ language: speechLanguageLabel(effectiveLanguage, locale) }}`;
+      return recommendationFor(effectiveLanguage);
     return undefined;
   };
   const renderModel = (model: EnvironmentSpeechModel) => (

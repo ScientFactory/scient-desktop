@@ -1,5 +1,6 @@
 import { readDictationWords } from "../transcription/readDictationWords";
 import type { ProjectId } from "@t3tools/contracts";
+import { useVoiceLanguageLabels } from "./useVoiceLanguageLabels";
 // Thin composer presentation for Scient-owned local voice dictation.
 import { T, useGT, Var } from "gt-react";
 // Async lifecycle and stale-operation protection live in the controller hook;
@@ -190,7 +191,8 @@ function VoiceModelSetupPicker({
   onChooseChatGpt,
 }: VoiceModelSetupPickerProps): ReactNode {
   // Models this computer cannot run are not offered; ChatGPT may still be.
-  const gt = useGT();
+  const { recommendationFor } = useVoiceLanguageLabels();
+  const recommendedLanguage = snapshot?.recommendation?.language;
   const recommendedModelId = snapshot?.recommendation?.modelId ?? null;
   const availableModels = snapshot?.runtimeAvailable ? snapshot.models : [];
   const recommended =
@@ -239,12 +241,8 @@ function VoiceModelSetupPicker({
                     ) : null}
                     {recommended ? (
                       <Badge size="sm" variant="info">
-                        {snapshot?.recommendation?.language ? (
-                          gt`Recommended for ${{
-                            language: new Intl.DisplayNames(undefined, { type: "language" }).of(
-                              snapshot.recommendation.language,
-                            ),
-                          }}`
+                        {recommendedLanguage ? (
+                          recommendationFor(recommendedLanguage)
                         ) : (
                           <T>Recommended</T>
                         )}

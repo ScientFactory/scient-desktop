@@ -1,4 +1,4 @@
-import { T, useGT, useLocale } from "gt-react";
+import { T, useGT } from "gt-react";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -7,6 +7,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
+import { useVoiceLanguageLabels } from "./useVoiceLanguageLabels";
 
 const PRIMARY_LANGUAGES: ReadonlyArray<string> = ["fr", "en", "he", "ar"];
 
@@ -24,14 +25,12 @@ export function VoiceLanguagePicker<Language extends string>({
   onChange: (language: Language) => void;
 }) {
   const gt = useGT();
-  const locale = useLocale();
+  const { locale, labelForLanguage } = useVoiceLanguageLabels();
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const term = query.trim().toLocaleLowerCase();
-  const labelForLanguage = (code: string) =>
-    code === "tl" ? gt`Tagalog` : speechLanguageLabel(code, locale);
   const options = [...new Set(languages)]
     .map((code) => ({ code, name: labelForLanguage(code) }))
     .sort((a, b) => a.name.localeCompare(b.name, locale));
