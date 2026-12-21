@@ -165,6 +165,13 @@ import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+// SCIENT-FORK:START — starred threads, listed by the project picker's Favorites row.
+import {
+  ThreadFavoriteHoverButton,
+  ThreadFavoriteIndicator,
+} from "../../scient/sidebar/ThreadFavoriteButton";
+import { useIsThreadFavorite } from "../../scient/sidebar/threadFavorites";
+// SCIENT-FORK:END
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import {
   SidebarThreadHostPressureIcon,
@@ -1316,7 +1323,13 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
     onRetainChange(snoozeMenuOpen);
   }, [onRetainChange, snoozeMenuOpen]);
   // SCIENT-FORK:END
-  const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
+  // SCIENT-FORK:START — a starred thread shows its star; the others offer one on hover.
+  const isFavorite = useIsThreadFavorite(threadRef);
+  const showFavoriteHover = !isFavorite && !props.preview;
+  const favoriteIndicator = isFavorite ? <ThreadFavoriteIndicator threadRef={threadRef} /> : null;
+  // SCIENT-FORK:END
+  const hasStatusSlotControls =
+    props.settlementSupported || showSnoozeButton || hasUnsentDraft || showFavoriteHover;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
@@ -1907,10 +1920,14 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
     // the traits at the end of the line.
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
     // The label only steps aside for a control that takes its place.
+    // SCIENT-FORK: the star takes room beside Snooze, so the time steps aside for it too.
+    const showRowFavorite = variantAction === "settle" && showFavoriteHover;
     const hoverControlRenders =
       variantAction === "unsnooze"
         ? props.snoozeSupported
-        : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
+        : props.settlementSupported ||
+          (variantAction !== "unsettle" && showSnoozeButton) ||
+          showRowFavorite;
     return (
       // SCIENT-FORK:START — SidebarRowWindow owns the <li>, its sortable props and the
       // thread key; the body root is a plain element, and its trigger takes restored focus.
@@ -2027,6 +2044,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
               titleLineItems
             ) : null}
             {pinIndicator}
+            {favoriteIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
@@ -2053,7 +2071,8 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     hoverControlRenders &&
-                      ((variantAction === "settle" && showSnoozeButton) || outline) &&
+                      ((variantAction === "settle" && (showSnoozeButton || showRowFavorite)) ||
+                        outline) &&
                       "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:end-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
                     snoozeMenuOpen && "pointer-events-none absolute end-0 opacity-0",
@@ -2133,12 +2152,15 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                   <span
                     className={cn(
                       "pointer-events-none absolute inset-y-0 end-0 -me-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                      showSnoozeButton && "group-any-hover/sidebar-row:static",
+                      (showSnoozeButton || showRowFavorite) && "group-any-hover/sidebar-row:static",
                       controlsTakeRoom,
-                      showSnoozeButton && "has-[:focus-visible]:static",
+                      (showSnoozeButton || showRowFavorite) && "has-[:focus-visible]:static",
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
                     )}
                   >
+                    {showRowFavorite ? (
+                      <ThreadFavoriteHoverButton threadRef={threadRef} className="px-1.5" />
+                    ) : null}
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
                         open={snoozeMenuOpen}
@@ -2254,6 +2276,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
+              {favoriteIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
@@ -2317,6 +2340,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                         <XIcon className="size-3.5" />
                       </SharedTooltipTrigger>
                     ) : null}
+                    {showFavoriteHover ? <ThreadFavoriteHoverButton threadRef={threadRef} /> : null}
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
                         open={snoozeMenuOpen}

@@ -32,6 +32,7 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeDroidSettings = Schema.decodeUnknownSync(DroidSettings);
+const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 
 describe("ClientSettings typography defaults", () => {
   it("returns every saved font size to the defaults once", () => {
@@ -241,5 +242,17 @@ describe("ClientSettings podcast narration", () => {
     expect(decodeClientSettings({ podcastNarrationEngine: "phonon" }).podcastNarrationEngine).toBe(
       "phonon",
     );
+  });
+});
+
+describe("ClientSettings sidebar favorites", () => {
+  it("starts empty for saved settings from before favorites and keeps the starred threads", () => {
+    expect(decodeClientSettings({}).sidebarFavoriteThreads).toEqual([]);
+    const starred = [
+      { environmentId: "local", threadId: "thread-a" },
+      { environmentId: "remote", threadId: "thread-a" },
+    ];
+    const encoded = encodeClientSettings(decodeClientSettings({ sidebarFavoriteThreads: starred }));
+    expect(decodeClientSettings(encoded).sidebarFavoriteThreads).toEqual(starred);
   });
 });

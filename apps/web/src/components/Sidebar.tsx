@@ -51,6 +51,7 @@ import {
 import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
+  filterVisibleThreadListThreads,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
@@ -320,11 +321,17 @@ import {
 } from "../scient/sidebar/statusAutomaticPlacement";
 import { useStatusAutomaticPlacement } from "../scient/sidebar/useStatusAutomaticPlacement";
 import {
+  FAVORITES_SCOPE_KEY,
+  splitFavoritesScope,
+  useFavoriteThreadKeys,
+} from "../scient/sidebar/threadFavorites";
+import {
   SidebarNewThreadRow,
   useSidebarNewThreadRowActions,
 } from "../scient/sidebar/SidebarNewThreadRow";
 import { handleConversationExportMenuAction } from "../scient/conversationExport/menu";
 import { handleShareLinkMenuAction } from "../scient/cloud/menu";
+import { favoriteMenuItem, handleFavoriteMenuAction } from "../scient/sidebar/favoriteMenu";
 import {
   handleOpenInNewWindowMenuAction,
   openInNewWindowMenuItem,
@@ -494,6 +501,8 @@ type SidebarOptimisticDrop = {
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly scopedProjectKeys: ReadonlySet<string> | null;
+  // SCIENT-FORK: starred threads the scope lists whatever their project.
+  readonly scopedThreadKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
@@ -509,6 +518,8 @@ interface SidebarThreadPartitionInput {
 }
 
 const EMPTY_ORDER_KEYS: ReadonlyMap<string, string | null> = new Map();
+// SCIENT-FORK: a scope of Favorites alone, which lists no project's threads.
+const EMPTY_SCOPE_KEYS: ReadonlySet<string> = new Set();
 const EMPTY_REORDERABLE_KEYS: ReadonlySet<string> = new Set();
 
 function deriveSidebarReorderKeys(input: {
@@ -587,6 +598,7 @@ function routeThreadOnly(
 function useSidebarThreads(input: {
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly scopedThreadKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
@@ -602,6 +614,7 @@ function useSidebarThreads(input: {
   const {
     projectScopeKey,
     scopedProjectKeys,
+    scopedThreadKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -656,6 +669,7 @@ function useSidebarThreads(input: {
   const partition = partitionSidebarThreads({
     threads,
     scopedProjectKeys,
+    scopedThreadKeys,
     delegatedUnderParent,
     serverConfigs,
     connectedEnvironmentIds,
@@ -804,6 +818,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const {
     threads,
     scopedProjectKeys,
+    scopedThreadKeys,
     delegatedUnderParent,
     serverConfigs,
     optimisticDrop,
@@ -817,6 +832,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     threads,
     now: preciseNow,
     scopedProjectKeys,
+    scopedThreadKeys,
     delegatedUnderParent,
     workingShelfEnabled,
     sortActiveBySend,
@@ -1334,16 +1350,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
+  // SCIENT-FORK:START — the Favorites row lists starred threads beside the chosen projects.
+  const { favorites: chosenFavoritesScope, projectKeys: persistedProjectOnlyScopeKeys } =
+    splitFavoritesScope(persistedProjectScopeKeys);
+  const favoriteThreadKeys = useFavoriteThreadKeys();
+  // SCIENT-FORK:END
   const {
     projectScopeKeys: chosenProjectScopeKeys,
     projectGroups: chosenProjectGroups,
-    scopedProjectKeys: chosenScopeProjectKeys,
+    scopedProjectKeys: chosenProjectOnlyScopeKeys,
   } = resolveSidebarProjectScope({
     groups: projectGroups,
-    keys: persistedProjectScopeKeys,
+    keys: persistedProjectOnlyScopeKeys,
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
+  // SCIENT-FORK:START — Favorites alone lists no project's threads but the starred ones.
+  const chosenScopeProjectKeys = chosenFavoritesScope
+    ? (chosenProjectOnlyScopeKeys ?? EMPTY_SCOPE_KEYS)
+    : chosenProjectOnlyScopeKeys;
+  const chosenScopeThreadKeys = chosenFavoritesScope ? favoriteThreadKeys : null;
+  // SCIENT-FORK:END
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
@@ -1389,6 +1416,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeKeyInPlace,
     isSearching: !showThreadList,
     scopedProjectKeys: chosenScopeProjectKeys,
+    scopedThreadKeys: chosenScopeThreadKeys,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
     findThread: (key) =>
@@ -1397,7 +1425,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : undefined,
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
-  const projectScopeKey = JSON.stringify([projectScopeKeys, excludedIds]);
+  // SCIENT-FORK:START
+  const favoritesInScope = chosenFavoritesScope && !revealWidensScope;
+  const scopedThreadKeys = revealWidensScope ? null : chosenScopeThreadKeys;
+  const projectScopeKey = JSON.stringify([projectScopeKeys, favoritesInScope, excludedIds]);
+  // SCIENT-FORK:END
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
     const keys = filterSidebarProjectScopeKeysByEnvironment({
       groups: projectGroups,
@@ -1416,16 +1448,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const toggleProjectScopeKey = useStableCallback((key: string) =>
     setProjectScopeKeys(
-      projectScopeKeys.includes(key)
-        ? persistedProjectScopeKeys.filter(
-            (candidate) =>
-              resolveSidebarProjectScopeKey({
-                groups: projectGroups,
-                key: candidate,
-                settings: projectGroupingSettings,
-              }) !== key,
-          )
-        : [...persistedProjectScopeKeys, key],
+      // SCIENT-FORK: the Favorites row toggles beside the projects.
+      key === FAVORITES_SCOPE_KEY
+        ? favoritesInScope
+          ? persistedProjectScopeKeys.filter((candidate) => candidate !== FAVORITES_SCOPE_KEY)
+          : [...persistedProjectScopeKeys, FAVORITES_SCOPE_KEY]
+        : projectScopeKeys.includes(key)
+          ? persistedProjectScopeKeys.filter(
+              (candidate) =>
+                resolveSidebarProjectScopeKey({
+                  groups: projectGroups,
+                  key: candidate,
+                  settings: projectGroupingSettings,
+                }) !== key,
+            )
+          : [...persistedProjectScopeKeys, key],
     ),
   );
   // The widened scope outlives the reveal, so it is written back to the persisted
@@ -1460,10 +1497,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }),
         )
       : undefined;
+  // SCIENT-FORK:START — the starred threads the Favorites row would list here: archived ones,
+  // hidden environments and threads shown under a parent stay out, as in the list.
+  const favoriteThreadCount =
+    favoriteThreadKeys.size === 0
+      ? 0
+      : filterVisibleThreadListThreads(threads, {
+          scopedProjectKeys: EMPTY_SCOPE_KEYS,
+          scopedThreadKeys: favoriteThreadKeys,
+          delegatedUnderParent,
+        }).length;
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — message search also covers the projects of starred threads; the
+  // scope's thread filter then keeps only the starred ones from those projects.
+  const searchScopeProjectRefs = favoritesInScope
+    ? [
+        ...scopedProjectRefs,
+        ...(isSearchingThreads
+          ? threads.flatMap((thread) =>
+              thread.projectId !== null && favoriteThreadKeys.has(threadShellKey(thread))
+                ? [{ environmentId: thread.environmentId, projectId: thread.projectId }]
+                : [],
+            )
+          : []),
+      ]
+    : scopedProjectRefs;
+  // SCIENT-FORK:END
   const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
-    ...(scopedProjectGroups.length === 0
+    ...(scopedProjectGroups.length === 0 && !favoritesInScope
       ? {}
-      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(searchScopeProjectRefs) }),
     ...(searchEnvironmentLabels === undefined
       ? {}
       : { environmentLabels: searchEnvironmentLabels }),
@@ -1631,6 +1694,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
+    scopedThreadKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -1639,13 +1703,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowThreadKey,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
-      ? scopedProjectGroups.length === 0
+      ? // SCIENT-FORK: starred threads can sit in any project's folder.
+        scopedProjectGroups.length === 0 || favoritesInScope
         ? // An archived project keeps a folder for its active threads, below the rest.
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      // SCIENT-FORK: under Favorites, only the chosen projects keep an empty folder.
+      favoritesInScope
+        ? scopedProjectGroups.includes(group)
+        : scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });
 
   // SCIENT-FORK:START — user-defined sections (see scient/sections).
@@ -1654,7 +1722,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const sections = useSidebarSections({
     threads,
-    scopeProjectRefs: scopedProjectGroups.length === 0 ? null : scopedProjectRefs,
+    scopeProjectRefs:
+      scopedProjectGroups.length === 0 && !favoritesInScope ? null : scopedProjectRefs,
+    scopeThreadKeys: scopedThreadKeys,
     pinnedThreads,
     // Sections see the complete inbox, so the Working beta never removes or
     // reorders a thread inside a section.
@@ -1667,7 +1737,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Scoped to only the WhatsApp project, its threads group by the chat they answer.
   const whatsAppLayout = useWhatsAppSidebar({
     projectRef:
-      scopedProjectGroups.length === 1 && scopedProjectGroups[0]!.memberProjectRefs.length === 1
+      // SCIENT-FORK: Favorites beside WhatsApp lists the starred threads as rows.
+      !favoritesInScope &&
+      scopedProjectGroups.length === 1 &&
+      scopedProjectGroups[0]!.memberProjectRefs.length === 1
         ? scopedProjectGroups[0]!.memberProjectRefs[0]!
         : null,
     threads,
@@ -2683,7 +2756,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     !hasProjectFolders &&
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0 &&
-    (settledCount === 0 || scopedProjectGroups.length > 0);
+    (settledCount === 0 || scopedProjectGroups.length > 0 || favoritesInScope);
   const showEmptyState = useComposerDraftStore(
     (store) =>
       canShowEmptyState &&
@@ -3300,6 +3373,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       // SCIENT-FORK:START
       const bulkSectionMenu = sectionMenuFor(selectedThreads);
+      const bulkFavoriteMenu = favoriteMenuItem(
+        selectedThreads.every((thread) => favoriteThreadKeys.has(threadShellKey(thread))),
+        messages,
+      );
       onSectionInteractionChange(true);
       // SCIENT-FORK:END
       const groups = joinableGroups(selectedThreads);
@@ -3354,6 +3431,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     )
                   : []),
                 ...(bulkSectionMenu ? [bulkSectionMenu] : []),
+                {
+                  ...bulkFavoriteMenu,
+                  label: `${bulkFavoriteMenu.label} (${selectedThreads.length})`,
+                },
               ].map(({ icon: _icon, ...item }) => item),
               // SCIENT-FORK:END
               ...(titleRegenerationMenuItem
@@ -3397,6 +3478,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         scopeThreadRef(thread.environmentId, thread.id),
       );
       if (await handleSectionMenuAction(clicked.value, selectedRefs, position)) {
+        clearSelection();
+        return;
+      }
+      if (handleFavoriteMenuAction(clicked.value, selectedRefs)) {
         clearSelection();
         return;
       }
@@ -3714,6 +3799,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 sectionMenu: sectionMenuFor([thread]),
                 openInNewWindow: openInNewWindowMenuItem(messages),
                 browserProfileMenu,
+                favoriteMenu: favoriteMenuItem(favoriteThreadKeys.has(threadKey), messages),
                 // SCIENT-FORK:END
                 confirmsDelete: confirmThreadDelete,
               },
@@ -3735,6 +3821,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (handleShareLinkMenuAction(clicked.value, threadRef)) return;
         if (handleOpenInNewWindowMenuAction(clicked.value, threadRef)) return;
         if (await handleBrowserProfileMenuAction(clicked.value, threadRef)) return;
+        if (handleFavoriteMenuAction(clicked.value, [threadRef])) return;
         // SCIENT-FORK:END
         if (
           threadActionRequiresOperate(clicked.value) &&
@@ -4195,6 +4282,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   scopeGroups={scopeGroups}
                   scopedProjectGroups={scopedProjectGroups}
                   projectScopeKeys={projectScopeKeys}
+                  favoritesSelected={favoritesInScope}
+                  favoriteCount={favoriteThreadCount}
                   showProjectEnvironments={showProjectEnvironments}
                   primaryEnvironmentId={primaryEnvironmentId}
                   environmentMachineById={environmentMachineById}
@@ -4412,16 +4501,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <T>Add project</T>
                   </button>
                 </>
-              ) : scopedProjectGroups.length > 0 ? (
+              ) : scopedProjectGroups.length > 0 || favoritesInScope ? (
                 <>
                   <span>
-                    {settledCount > 0
-                      ? scopedProjectGroups.length > 1
-                        ? gt`No active threads in these projects`
-                        : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
-                      : scopedProjectGroups.length > 1
-                        ? gt`No threads in these projects yet`
-                        : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
+                    {/* SCIENT-FORK: Favorites counts as one more project in the scope. */}
+                    {scopedProjectGroups.length === 0
+                      ? settledCount > 0
+                        ? gt`No active favorite threads`
+                        : gt`No favorite threads yet`
+                      : settledCount > 0
+                        ? scopedProjectGroups.length > 1 || favoritesInScope
+                          ? gt`No active threads in these projects`
+                          : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
+                        : scopedProjectGroups.length > 1 || favoritesInScope
+                          ? gt`No threads in these projects yet`
+                          : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
                   </span>
                   <button
                     type="button"

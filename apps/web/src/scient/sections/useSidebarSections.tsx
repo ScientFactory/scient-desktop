@@ -124,6 +124,8 @@ export function useSidebarSections(input: {
   readonly threads: readonly Shell[];
   /** The projects of the sidebar's selected project; null under All projects. */
   readonly scopeProjectRefs: readonly ThreadSectionProjectRef[] | null;
+  /** Starred threads the Favorites scope lists whatever their project; null without Favorites. */
+  readonly scopeThreadKeys?: ReadonlySet<string> | null;
   readonly pinnedThreads: readonly Shell[];
   readonly activeThreads: readonly Shell[];
   readonly routeThreadKey: string | null;
@@ -140,6 +142,9 @@ export function useSidebarSections(input: {
     routeThreadKey,
     scopeProjectRefs,
   } = input;
+  const scopeThreadKeys = input.scopeThreadKeys ?? null;
+  // Starred threads can sit in any project, so menus outside the sidebar list every section.
+  const menuScopeProjectRefs = scopeThreadKeys === null ? scopeProjectRefs : null;
   const m = useMessages();
   const catalogs = useThreadSectionCatalogs();
   const layouts = catalogs.catalogs;
@@ -147,9 +152,9 @@ export function useSidebarSections(input: {
   // Section creation outside the sidebar records the same selected project.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the sidebar section scope in the module-level store until unmount
   useEffect(() => {
-    setSidebarSectionScope(scopeProjectRefs);
+    setSidebarSectionScope(menuScopeProjectRefs);
     return () => setSidebarSectionScope(null);
-  }, [scopeProjectRefs]);
+  }, [menuScopeProjectRefs]);
   const { environments } = useEnvironments();
   const machineById = useEnvironmentMachines();
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
@@ -192,6 +197,7 @@ export function useSidebarSections(input: {
   const listedGroupIds = sectionGroupIdsInProjectScope({
     layouts,
     scopeProjectKeys,
+    scopeThreadKeys,
     loadedEnvironmentIds,
     threads: input.threads,
   });

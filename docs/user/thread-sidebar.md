@@ -585,6 +585,23 @@ you hide every environment that holds the project you picked, the filter returns
 projects**; when you uncheck every environment, Scient keeps that project and picks it again once
 you show an environment that holds it. A dot on **Projects** shows while environments are hidden.
 
+Click a project's name to show only that project. To combine several, click the icon at the start
+of each row, or **Shift-click** or **Shift+Enter** a row, then **Done**. **All projects** clears the
+filter.
+
+### Favorite threads
+
+Star a thread to keep it in **Favorites**. Hover a thread and click its star, or choose **Add to
+favorites** from its context menu; with several threads selected, the menu stars them all. A starred
+thread shows a filled star; click it to remove the thread from favorites. Starring doesn't move a
+thread: it stays pinned, active, snoozed or settled as before, and keeps its project.
+
+**Favorites** sits below **All projects** in **Projects**. Choose it alone to show your starred
+threads from every project. Add projects to it to show every thread in those projects plus your
+starred threads elsewhere; a starred thread in a chosen project appears once. Search and section
+lists follow the same selection. Favorites are saved on this device and survive reloads, but they
+don't sync to your other devices.
+
 ## Find threads
 
 On web and desktop, press `Cmd/Ctrl+K` to open the command palette and search threads across

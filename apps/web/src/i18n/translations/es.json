@@ -8647,6 +8647,8 @@
   "67869bdb794465ef": "Resultados de búsqueda de hilos",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
   "783b07af89f80cc1": "No se encontraron hilos",
+  "3178aff79131c999": "No hay hilos favoritos activos",
+  "d364ee6ce6f595dd": "Aún no hay hilos favoritos",
   "ca631f58b4dc43da": "No hay hilos activos en estos proyectos",
   "90ed733a01d81862": ["No hay hilos activos en ", ["project"]],
   "88ebc386a522f422": "Aún no hay hilos en estos proyectos",
@@ -23359,6 +23361,8 @@
   "3289313a9cc92802": "Hecho",
   "915c92ecde05b381": "Pendiente",
   "5d951bbad16901a1": "Fijados",
+  "6e3b69a10e54cf52": ["Quitar ", ["name"], " de la selección"],
+  "27f6e9b3a87c70a1": ["Añadir ", ["name"], " a la selección"],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -33427,6 +33431,8 @@
   "4c71ad551b989b54": "Chatear sin un proyecto",
   "5c0787e6ef9244ef": "Chatear sin un proyecto",
   "aed763efb0a6d555": "Nuevo hilo",
+  "8c1d33a53464ce69": "Quitar de favoritos",
+  "f5de5fc3f0951f85": "Añadir a favoritos",
   "5b23b7ee83e8f01a": ["No se pudo actualizar ", ["skill"]],
   "471e8fd69684899e": "Scient no pudo verificar el estado actual de esta skill.",
   "aa7eac71d25c3435": "El proveedor no aplicó tu última elección.",

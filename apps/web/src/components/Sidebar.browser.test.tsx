@@ -67,6 +67,9 @@ import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
+// SCIENT-FORK:START
+import { FAVORITES_SCOPE_KEY } from "../scient/sidebar/threadFavorites";
+// SCIENT-FORK:END
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -547,13 +550,15 @@ describe("sidebar render isolation", () => {
     expect(rowRenders() - beforeOpen, "opening Projects menu re-rendered thread rows").toBe(0);
 
     const mountedOnOpen = document.querySelectorAll('[data-slot="combobox-item"]');
-    expect(mountedOnOpen[0]?.getAttribute("aria-setsize")).toBe("122");
+    // SCIENT-FORK: 120 projects, Add project, All projects and Favorites.
+    expect(mountedOnOpen[0]?.getAttribute("aria-setsize")).toBe("123");
     expect(requestedMenuProjectCwds().size).toBeLessThan(mountedOnOpen.length);
 
     // Highlight an early option via keyboard before manually scrolling far away;
     // aria-activedescendant must keep resolving to that same mounted option.
     const searchInputEl = searchInput.element() as HTMLInputElement;
-    await userEvent.keyboard("{ArrowDown}");
+    // SCIENT-FORK: Favorites sits between All projects and the first project.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     let activeIdBeforeScroll = "";
     await vi.waitFor(() => {
       const activeId = searchInputEl.getAttribute("aria-activedescendant");
@@ -1721,3 +1726,248 @@ describe("sidebar thread project name", () => {
       .toBeInTheDocument();
   });
 });
+
+// SCIENT-FORK:START — the project picker's Favorites row and its direct toggles. These need
+// this suite's module mocks, which new suites may not add.
+describe("sidebar favorites", () => {
+  const favoritesEnv = EnvironmentId.make("local");
+
+  function favoritesProject(id: string): Project {
+    return {
+      id: ProjectId.make(id),
+      environmentId: favoritesEnv,
+      title: id,
+      workspaceRoot: `/projects/${id}`,
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      scripts: [],
+    };
+  }
+
+  function favoritesThread(projectId: string, id: string): EnvironmentThreadShell {
+    return makeThreadFixture({
+      environmentId: favoritesEnv,
+      id: ThreadId.make(id),
+      projectId: ProjectId.make(projectId),
+      title: id,
+    });
+  }
+
+  const favoritesProjectKey = (id: string) => `local:/projects/${id}`;
+  const favoritesThreadKey = (id: string) =>
+    scopedThreadKey(scopeThreadRef(favoritesEnv, ThreadId.make(id)));
+
+  /** The thread rows the list shows, in order; a thread listed twice would appear twice. */
+  function listedFavoritesRows(): string[] {
+    return [...document.querySelectorAll("[data-sidebar-row]")]
+      .map((row) => row.getAttribute("data-sidebar-row") ?? "")
+      .filter((key) => key.startsWith("local:"));
+  }
+
+  async function openProjectPicker() {
+    await userEvent.click(page.getByRole("combobox", { name: /^Projects/ }));
+    await expect.element(page.getByPlaceholder("Search projects...")).toBeVisible();
+  }
+
+  async function clickScopeToggle(name: string) {
+    const option =
+      name === "Favorites"
+        ? page.getByTestId("project-scope-favorites")
+        : page.getByRole("option", { name, exact: true });
+    await expect.element(option).toBeVisible();
+    const toggle = option.element().querySelector('[data-testid="project-scope-toggle"]');
+    expect(toggle, `${name} has an icon toggle`).not.toBeNull();
+    await userEvent.click(page.elementLocator(toggle!));
+  }
+
+  function setupFavorites(stack: DisposableStack) {
+    // Rows lay out as in the app, so a click on a name lands on the name.
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    const ui = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(ui, true));
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarWorkingShelfEnabled: false,
+      // alpha-starred is in a chosen project later on; gamma-starred is not.
+      sidebarFavoriteThreads: [
+        { environmentId: favoritesEnv, threadId: ThreadId.make("alpha-starred") },
+        { environmentId: favoritesEnv, threadId: ThreadId.make("gamma-starred") },
+        // A starred thread this client does not hold is kept but never listed.
+        { environmentId: EnvironmentId.make("gone"), threadId: ThreadId.make("elsewhere") },
+      ],
+    });
+    vi.mocked(useProjects).mockReturnValue([
+      favoritesProject("alpha"),
+      favoritesProject("beta"),
+      favoritesProject("gamma"),
+    ]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      favoritesThread("alpha", "alpha-plain"),
+      favoritesThread("alpha", "alpha-starred"),
+      favoritesThread("beta", "beta-plain"),
+      favoritesThread("gamma", "gamma-starred"),
+      favoritesThread("gamma", "gamma-plain"),
+    ]);
+    stack.defer(() => vi.mocked(useProjects).mockRestore());
+    stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  }
+
+  it("lists starred threads under Favorites, alone or beside projects, each once", async () => {
+    using stack = new DisposableStack();
+    setupFavorites(stack);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("gamma-plain").first()).toBeInTheDocument();
+    await vi.waitFor(() => expect(listedFavoritesRows()).toHaveLength(5));
+
+    // Favorites lists the two starred threads this client holds, across projects.
+    await openProjectPicker();
+    // The row counts the starred threads it would list, not the one this client lacks.
+    await vi.waitFor(() =>
+      expect(
+        JSON.stringify(page.getByTestId("project-scope-favorites").element().textContent),
+      ).toBe(JSON.stringify("Favorites2")),
+    );
+    await expect
+      .element(page.getByRole("option", { name: "Favorites", exact: true }))
+      .toBeVisible();
+    await userEvent.click(page.getByTestId("project-scope-favorites"));
+    await expect.element(page.getByPlaceholder("Search projects...")).not.toBeInTheDocument();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([FAVORITES_SCOPE_KEY]);
+    await vi.waitFor(() =>
+      expect(listedFavoritesRows().toSorted()).toEqual(
+        [favoritesThreadKey("alpha-starred"), favoritesThreadKey("gamma-starred")].toSorted(),
+      ),
+    );
+
+    // Alpha's icon adds it without closing the menu; Done then closes it.
+    await openProjectPicker();
+    await clickScopeToggle("alpha");
+    await expect.element(page.getByPlaceholder("Search projects...")).toBeVisible();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      FAVORITES_SCOPE_KEY,
+      favoritesProjectKey("alpha"),
+    ]);
+    await userEvent.click(page.getByRole("button", { name: "Done", exact: true }));
+    await expect.element(page.getByPlaceholder("Search projects...")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("combobox", { name: "Projects: Favorites, alpha" }))
+      .toBeInTheDocument();
+    // alpha-starred is both in alpha and starred: it is listed once.
+    await vi.waitFor(() =>
+      expect(listedFavoritesRows().toSorted()).toEqual(
+        [
+          favoritesThreadKey("alpha-plain"),
+          favoritesThreadKey("alpha-starred"),
+          favoritesThreadKey("gamma-starred"),
+        ].toSorted(),
+      ),
+    );
+
+    // Shift-click on a project's name still adds it, and keeps the menu open.
+    await openProjectPicker();
+    await userEvent.click(
+      page.getByRole("option", { name: "beta", exact: true }).getByText("beta", { exact: true }),
+      { modifiers: ["Shift"] },
+    );
+    await expect.element(page.getByPlaceholder("Search projects...")).toBeVisible();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      FAVORITES_SCOPE_KEY,
+      favoritesProjectKey("alpha"),
+      favoritesProjectKey("beta"),
+    ]);
+
+    // Favorites' own icon removes it; the projects stay as they were.
+    await clickScopeToggle("Favorites");
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      favoritesProjectKey("alpha"),
+      favoritesProjectKey("beta"),
+    ]);
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() =>
+      expect(listedFavoritesRows().toSorted()).toEqual(
+        [
+          favoritesThreadKey("alpha-plain"),
+          favoritesThreadKey("alpha-starred"),
+          favoritesThreadKey("beta-plain"),
+        ].toSorted(),
+      ),
+    );
+
+    // A project's name opens it alone, and All projects clears the filter.
+    await openProjectPicker();
+    await userEvent.click(page.getByRole("option", { name: "gamma", exact: true }));
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      favoritesProjectKey("gamma"),
+    ]);
+    await openProjectPicker();
+    await userEvent.click(page.getByRole("option", { name: "All projects", exact: true }));
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+    await vi.waitFor(() => expect(listedFavoritesRows()).toHaveLength(5));
+  });
+
+  it("toggles Favorites with Shift+Enter from the search field", async () => {
+    using stack = new DisposableStack();
+    setupFavorites(stack);
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [favoritesProjectKey("beta")] });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("beta-plain").first()).toBeInTheDocument();
+    await openProjectPicker();
+    await userEvent.hover(page.getByTestId("project-scope-favorites"));
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await vi.waitFor(() =>
+      expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+        favoritesProjectKey("beta"),
+        FAVORITES_SCOPE_KEY,
+      ]),
+    );
+    await expect.element(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+  });
+
+  it("stars and unstars a thread from its row", async () => {
+    using stack = new DisposableStack();
+    setupFavorites(stack);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = page.elementLocator(
+      await vi.waitUntil(() =>
+        screen.container.querySelector(`[data-sidebar-row="${favoritesThreadKey("beta-plain")}"]`),
+      ),
+    );
+    await userEvent.hover(row);
+    await userEvent.click(row.getByRole("button", { name: "Add to favorites" }));
+    await vi.waitFor(() =>
+      expect(getClientSettings().sidebarFavoriteThreads.map((ref) => ref.threadId)).toContain(
+        "beta-plain",
+      ),
+    );
+    // The starred row shows its star, which unstars it.
+    await userEvent.click(row.getByRole("button", { name: "Remove from favorites" }));
+    await vi.waitFor(() =>
+      expect(getClientSettings().sidebarFavoriteThreads.map((ref) => ref.threadId)).toEqual([
+        "alpha-starred",
+        "gamma-starred",
+        "elsewhere",
+      ]),
+    );
+  });
+});
+// SCIENT-FORK:END

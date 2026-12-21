@@ -8637,6 +8637,8 @@
   "67869bdb794465ef": "Resultados da pesquisa de threads",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
   "783b07af89f80cc1": "Nenhuma thread encontrada",
+  "3178aff79131c999": "Nenhuma thread favorita ativa",
+  "d364ee6ce6f595dd": "Ainda não há threads favoritas",
   "ca631f58b4dc43da": "Nenhuma thread ativa nestes projetos",
   "90ed733a01d81862": ["Nenhuma thread ativa em ", ["project"]],
   "88ebc386a522f422": "Ainda não há threads nestes projetos",
@@ -23374,6 +23376,8 @@
   "3289313a9cc92802": "Pronta",
   "915c92ecde05b381": "Pendente",
   "5d951bbad16901a1": "Fixadas",
+  "6e3b69a10e54cf52": ["Remover ", ["name"], " da seleção"],
+  "27f6e9b3a87c70a1": ["Adicionar ", ["name"], " à seleção"],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -33459,6 +33463,8 @@
   "4c71ad551b989b54": "Chat sem projeto",
   "5c0787e6ef9244ef": "Chat sem projeto",
   "aed763efb0a6d555": "Nova thread",
+  "8c1d33a53464ce69": "Remover dos favoritos",
+  "f5de5fc3f0951f85": "Adicionar aos favoritos",
   "5b23b7ee83e8f01a": ["Não foi possível atualizar ", ["skill"]],
   "471e8fd69684899e": "O Scient não conseguiu verificar o estado atual desta skill.",
   "aa7eac71d25c3435": "O provedor não aplicou sua escolha mais recente.",

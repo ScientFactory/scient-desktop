@@ -9475,6 +9475,8 @@
   "67869bdb794465ef": "Wyniki wyszukiwania wątków",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątków",
   "783b07af89f80cc1": "Nie znaleziono wątków",
+  "3178aff79131c999": "Brak aktywnych ulubionych wątków",
+  "d364ee6ce6f595dd": "Nie ma jeszcze ulubionych wątków",
   "ca631f58b4dc43da": "Brak aktywnych wątków w tych projektach",
   "90ed733a01d81862": ["Brak aktywnych wątków w ", ["project"]],
   "88ebc386a522f422": "Nie ma jeszcze wątków w tych projektach",
@@ -25034,6 +25036,8 @@
   "3289313a9cc92802": "Gotowe",
   "915c92ecde05b381": "Oczekujące",
   "5d951bbad16901a1": "Przypięty",
+  "6e3b69a10e54cf52": ["Usuń ", ["name"], " z wyboru"],
+  "27f6e9b3a87c70a1": ["Dodaj ", ["name"], " do wyboru"],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -35619,6 +35623,8 @@
   "4c71ad551b989b54": "Czat bez projektu",
   "5c0787e6ef9244ef": "Czat bez projektu",
   "aed763efb0a6d555": "Nowy wątek",
+  "8c1d33a53464ce69": "Usuń z ulubionych",
+  "f5de5fc3f0951f85": "Dodaj do ulubionych",
   "5b23b7ee83e8f01a": ["Nie udało się zaktualizować umiejętności: ", ["skill"]],
   "471e8fd69684899e": "Scient nie mógł sprawdzić bieżącego stanu tej umiejętności.",
   "aa7eac71d25c3435": "Dostawca nie zastosował Twojego ostatniego wyboru.",

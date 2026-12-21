@@ -8691,6 +8691,8 @@
   "67869bdb794465ef": "Suchergebnisse für Threads",
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
   "783b07af89f80cc1": "Keine Threads gefunden",
+  "3178aff79131c999": "Keine aktiven favorisierten Threads",
+  "d364ee6ce6f595dd": "Noch keine favorisierten Threads",
   "ca631f58b4dc43da": "Keine aktiven Threads in diesen Projekten",
   "90ed733a01d81862": ["Keine aktiven Threads in ", ["project"]],
   "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
@@ -23414,6 +23416,8 @@
   "3289313a9cc92802": "Fertig",
   "915c92ecde05b381": "Ausstehend",
   "5d951bbad16901a1": "Angeheftet",
+  "6e3b69a10e54cf52": ["", ["name"], " aus der Auswahl entfernen"],
+  "27f6e9b3a87c70a1": ["", ["name"], " zur Auswahl hinzufügen"],
   "c44f94c59e5d5430": [
     [
       "count",
@@ -33537,6 +33541,8 @@
   "4c71ad551b989b54": "Ohne Projekt chatten",
   "5c0787e6ef9244ef": "Ohne Projekt chatten",
   "aed763efb0a6d555": "Neuer Thread",
+  "8c1d33a53464ce69": "Aus Favoriten entfernen",
+  "f5de5fc3f0951f85": "Zu Favoriten hinzufügen",
   "5b23b7ee83e8f01a": [["skill"], " konnte nicht aktualisiert werden"],
   "471e8fd69684899e": "Scient konnte den aktuellen Zustand dieses Skills nicht überprüfen.",
   "aa7eac71d25c3435": "Der Anbieter hat deine letzte Auswahl nicht übernommen.",
