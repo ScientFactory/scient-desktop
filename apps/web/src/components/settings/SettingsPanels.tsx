@@ -564,6 +564,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
       ? [gt`Only when a thread needs you`]
       : []),
+    ...(isElectron && !settings.hostRequestNotificationsEnabled
+      ? [gt`Scient Connect join requests`]
+      : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
       : []),
@@ -764,6 +767,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
+      hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
@@ -949,6 +953,26 @@ export function GeneralSettingsPanel() {
         />
         {/* SCIENT-FORK: the unread-answer app icon badge. */}
         <AppBadgeSettings />
+        {isElectron ? (
+          <SettingsRow
+            {...setting("host-request-notifications")}
+            description={
+              <T>
+                Show a notification when a machine asks to join. Dismissing or rejecting a request
+                silences new notifications for 24 hours.
+              </T>
+            }
+            control={
+              <Switch
+                checked={settings.hostRequestNotificationsEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ hostRequestNotificationsEnabled: checked })
+                }
+                aria-label={gt`Scient Connect join requests`}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       {/* SCIENT-FORK: device permissions are independent of project settings. */}

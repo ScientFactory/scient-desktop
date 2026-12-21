@@ -25,6 +25,7 @@ import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import newWorkflow from "./newWorkflow.js.template?raw";
 import {
   type DiskChange,
   diskChange,
@@ -352,19 +353,10 @@ function Surface({
   );
 }
 
-// SCIENT-FORK: New drafts must run on the selected server, including older remote servers.
-const newFile = (
-  scientApi: boolean,
-) => `const { workflow, step, agent, ask, stop } = ${scientApi ? "Scient" : "T3"};
-
-workflow(
-  "my-workflow",
-  { version: 1, payload: Schema.Struct({}) },
-  Effect.fn(function* () {
-    // yield* agent("first", { project: "/path/to/project", brief: "What to do." });
-  }),
-);
-`;
+// SCIENT-FORK:START — New drafts must run on the selected server, including older remote servers.
+const newFile = (scientApi: boolean) =>
+  scientApi ? newWorkflow.replace(/(stop \} = )T3;/, "$1Scient;") : newWorkflow;
+// SCIENT-FORK:END
 
 /**
  * The files that define this server's workflows: the list of them, or `file` in an editor. A

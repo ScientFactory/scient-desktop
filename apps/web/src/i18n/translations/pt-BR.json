@@ -3074,6 +3074,11 @@
   "b069ded57ef01684": "Revisar os textos de boas-vindas",
   "01f591cca48d38b4": "Atualizar o editor para a nova API",
   "10205cfa484b5416": "Descobrir por que a barra lateral pula ao redimensionar a janela na tela dividida",
+  "cbf47c59b0ae22c4": "Conectado",
+  "a41f942a5d5544d7": "Precisa de login",
+  "c7b3ae5f93e6f973": "Outros servidores",
+  "e68dd637d9cfef4e": "O Gateway MCP está desativado, então você não pode fazer login aqui.",
+  "ebdbdde697bb064d": "O Gateway MCP está desativado, então os agentes não usam estes logins.",
   "d6064ab3de2ceb9b": "Esquecer esta tentativa de envio?",
   "95f6e6eb39eb739a": "A entrega não foi confirmada. A mensagem original ainda pode chegar.",
   "5862b59a59f2ffb3": "Seu rascunho ficará aqui. Se você esquecer esta tentativa, o próximo envio iniciará outro chat lateral.",
@@ -6719,32 +6724,32 @@
   "6201064c845571c1": "Reconecte-se ao ambiente e tente novamente.",
   "973ddef4f49f2163": "Dispositivo",
   "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Provedor recuperado (", ["progress"], " tentativas)"],
+        "one": ["Provedor recuperado (", ["progress"], " tentativa)"],
         "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Limite de uso atingido após ", ["progress"], " tentativas"],
+        "one": ["Limite de uso atingido após ", ["progress"], " tentativa"],
         "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Erro do provedor após ", ["progress"], " tentativas"],
+        "one": ["Erro do provedor após ", ["progress"], " tentativa"],
         "other": ["Erro do provedor após ", ["progress"], " tentativas"]
       }
     ]
@@ -13037,24 +13042,9 @@
   "f86e7e678621647e": "Não foi possível adicionar a máquina",
   "8b883c038d6b98a6": "Não foi possível rejeitar a máquina",
   "d87189f4efe88d9a": "Tente novamente em instantes.",
+  "64a37e3c5bb91644": "Adicionar máquina ao Scient Connect?",
+  "d6f83525c01392d2": "Revisar",
   "cd54512f1e4f9f95": "Máquinas aguardando entrada",
-  "ec486e02d1ccf2e1": [
-    "Informado: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", Scient ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "e68641b96cc3941d": [
     "Visto de ",
     {
@@ -20884,6 +20874,7 @@
   "c3a48b9bbe9004ae": "Mostrar uso consumido",
   "3ac964c639e5b2de": "Formato de horário",
   "652e3e4292197762": "Só quando uma thread precisar de você",
+  "341b4057178f8a46": "Solicitações de entrada no Scient Connect",
   "6a994710fa6038b8": "Notificações no app",
   "34e6a30e96e3a25c": "Agrupamento de projetos",
   "c1ad7ceaf68ebad5": "Ordem dos projetos",
@@ -22504,6 +22495,8 @@
   "0462bb0803bc46c8": "Local",
   "160b60c20be3dec4": "Roda nesta máquina. O Scient ainda mantém o login.",
   "4fb23f60717d69d3": "HTTP simples",
+  "500ee9f256ddaf2f": "Certificado não confiável",
+  "05004a1980d11236": "O Scient não conseguiu verificar o certificado TLS do servidor MCP ao consultar as opções de login. Se você usa uma autoridade certificadora privada, defina NODE_EXTRA_CA_CERTS com o caminho do arquivo PEM dessa autoridade e reinicie o servidor do Scient.",
   "efaee1444594a711": "HTTP sem criptografia para outra máquina; o Scient não envia login para ele. O Scient ainda mantém o login.",
   "eb18941d08cbd941": "Inacessível",
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
@@ -22523,11 +22516,6 @@
   "dd2e77252c30ab9d": "Nenhum servidor MCP configurado neste ambiente.",
   "d2186474e9a34805": "Servidor",
   "e0f1789c4964d62c": "Endereço ou comando",
-  "27e7ad8e58037a82": "O Gateway MCP está desativado, então você não pode fazer login aqui.",
-  "19eb5d33bba23381": "O Gateway MCP está desativado, então os agentes não usam estes logins.",
-  "1513719fec2eab1c": "Conectado",
-  "09699211838572a5": "Precisa de login",
-  "4cfc9c05b5b568d7": "Outros servidores",
   "ce3e67b64d87bb9c": "Saindo…",
   "71cc9b919808a205": "Os agentes deixam de recebê-lo do Scient.",
   "6e033e6754f40bdd": "Ativar",
@@ -24273,14 +24261,28 @@
   "d1d1a52cef61e4ec": "Padrão",
   "713e62905a105d79": "Rápido",
   "b451c62a2d45932a": "Ultrarrápido",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " mapeia este modelo. Remova-o de \"Aplicar a\" ou limpe o mapeamento dele primeiro."
-  ],
   "bb2db27d3ed868e3": "Mapeie para outro modelo.",
-  "71d97f138542bbf4": [["field"], " é obrigatório em ", ["target"], "."],
+  "71d97f138542bbf4": [["field"], " é obrigatória em ", ["target"], "."],
+  "49a7a4ee4cebf518": "Os mapeamentos de modelos não podem formar um ciclo.",
   "e54f751c41b4342b": "Use números não negativos para os preços.",
+  "479fd7841e2bcf7c": [["field"], " é obrigatória."],
   "ffcc98184d347eb2": ["Os mapeamentos de modelos não podem formar um ciclo em ", ["target"], "."],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " mapeia este modelo. Remova-o de \"Aplicar a\" ou limpe o mapeamento dele primeiro."
+        ],
+        "other": [
+          ["target"],
+          " mapeiam este modelo. Remova-os de \"Aplicar a\" ou limpe os mapeamentos deles primeiro."
+        ]
+      }
+    ]
+  ],
   "bb73dd0d9c91a45a": "Atualize o servidor para mapear modelos",
   "00933e00ea3ba26b": "Não foi possível salvar. Tente novamente.",
   "99a4c3e88fad5453": "Limites",
@@ -37972,6 +37974,26 @@
   ],
   "945d51eefb352167": "Um convidado enviou uma mensagem para esta thread. Revise-a antes de adiar a thread.",
   "1e7db752035af50b": "Esta thread ainda está iniciando um turno. Tente novamente quando ela estiver em execução.",
+  "af82430ae1f4707a": "Mostrar uma notificação quando uma máquina solicitar acesso. Dispensar a notificação ou rejeitar a solicitação silencia novas notificações por 24 horas.",
+  "01a419e11bbdf6df": "Adicionar máquina",
+  "db97f5806fa2df30": "Nome informado",
+  "d538ea5a816cc26c": [
+    "Informado: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", Scient ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "01a07a3e26c3af43": "Make default",
   "2a6bcae74800747a": "Create a new assistant",
   "87ff2a59e13f8485": "Notifications",

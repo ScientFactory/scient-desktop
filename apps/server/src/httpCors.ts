@@ -18,7 +18,7 @@ export const browserApiCorsAllowedHeaders = [
   "range",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
-export const browserApiCorsExposedHeaders = ["etag", "content-range"] as const;
+export const browserApiCorsExposedHeaders = ["etag", "content-range", "content-encoding"] as const;
 
 // SCIENT-FORK:START desktop-renderer-identity
 export const DESKTOP_RENDERER_ORIGINS = [

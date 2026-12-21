@@ -636,6 +636,10 @@ function OpenCommandPaletteDialog(props: {
     clearHighlightedItem();
     // SCIENT-FORK:END
   }
+  function highlightItem(value: string | null): void {
+    setHighlightedItemValue(value);
+    if (value === "action:open-thread-pull-requests") preloadThreadPullRequestsPanel();
+  }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const boringSidebarEnabled = useClientSettings((settings) =>
     settings.labsWarningAccepted ? settings.boringSidebarEnabled : null,
@@ -3863,7 +3867,7 @@ function OpenCommandPaletteDialog(props: {
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       event.preventDefault();
       highlightClearedRef.current = false;
-      setHighlightedItemValue(firstItemValue);
+      highlightItem(firstItemValue);
       if (threadSearchQuery.length > 0) {
         setInteractedSearchQuery(threadSearchQuery);
       }
@@ -4473,7 +4477,7 @@ function OpenCommandPaletteDialog(props: {
           onHoverItem={(value) => {
             if (!highlightClearedRef.current) return;
             highlightClearedRef.current = false;
-            setHighlightedItemValue(value);
+            highlightItem(value);
             if (threadSearchQuery.length > 0) setInteractedSearchQuery(threadSearchQuery);
           }}
           {...(addProjectCloneFlow?.step === "repository"

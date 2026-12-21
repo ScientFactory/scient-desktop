@@ -1,5 +1,5 @@
 // SCIENT-FORK:START — Scient's Files panel lists each folder lazily through a command and has no
-// useDirectoryEntries hook, so upstream's harness cannot mock it; its two cases run on this harness.
+// useDirectoryEntries hook, so upstream's harness cannot mock it; its cases run on this harness.
 import "~/index.css";
 
 import {
@@ -12,6 +12,7 @@ import { AsyncResult } from "effect/reactivity";
 import { type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
+import { isMacPlatform } from "~/lib/utils";
 import { act, render } from "../../../test/render";
 
 import FileBrowserPanel from "./FileBrowserPanel";
@@ -87,6 +88,18 @@ function entry(
   kind: ProjectDirectoryEntry["kind"] = "file",
 ): ProjectDirectoryEntry {
   return { name: relativePath.split("/").at(-1)!, relativePath, kind, readOnly: false };
+}
+
+function openContextMenu(row: HTMLElement) {
+  row.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX: 10,
+      clientY: 10,
+    }),
+  );
 }
 
 describe("FileBrowserPanel", () => {
@@ -199,6 +212,80 @@ describe("FileBrowserPanel", () => {
     // The selection stays put, so reopening the selected file must not depend on a selection change.
     row.click();
     await expect.poll(() => props.onOpenFile.mock.calls.length).toBe(2);
+  });
+
+  function treeRow(container: HTMLElement, path: string) {
+    return (
+      container
+        .querySelector("file-tree-container")
+        ?.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`) ?? null
+    );
+  }
+
+  it("opens a file under a folder literally named ~ as a workspace-relative path", async () => {
+    setup();
+    files.directories = { "": [entry("~", "directory")], "~": [entry("~/notes.txt")] };
+    await using screen = await renderPanel({ cwd: "/repo-tilde" });
+    await expect.poll(screen.visiblePaths).toContain("~/");
+    files.searchEntries = [{ path: "~/notes.txt", kind: "file" }];
+    await screen.search("notes");
+    await vi.waitFor(() => expect(treeRow(screen.container, "~/notes.txt")).not.toBeNull());
+    treeRow(screen.container, "~/notes.txt")!.click();
+
+    await vi.waitFor(() =>
+      expect(props.onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"),
+    );
+  });
+
+  it("Cmd/Ctrl+F focuses the file search on a non-Latin keyboard layout", async () => {
+    setup();
+    await using screen = await renderPanel({ cwd: "/repo-find-shortcut-layout" });
+    await expect.poll(screen.visiblePaths).toContain("package.json");
+    const tree = screen.container.querySelector<HTMLElement>("file-tree-container")!;
+
+    const isMac = isMacPlatform(navigator.platform);
+    // A Russian layout's physical F key reports "а".
+    tree.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "а",
+        code: "KeyF",
+        metaKey: isMac,
+        ctrlKey: !isMac,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    await expect.poll(() => document.activeElement).toBe(screen.searchInput());
+  });
+
+  it("downloads a file under a folder literally named ~ as a workspace-relative path", async () => {
+    setup();
+    files.directories = {
+      "": [entry("~", "directory"), entry("README.md")],
+      "~": [entry("~/notes.txt")],
+    };
+    downloadFile.mockClear();
+    files.localApi = { contextMenu: { show: async () => "download" } };
+    try {
+      await using screen = await renderPanel({ cwd: "/repo-tilde" });
+      await expect.poll(screen.visiblePaths).toContain("README.md");
+      files.searchEntries = [{ path: "~/notes.txt", kind: "file" }];
+      await screen.search("notes");
+      await vi.waitFor(() => expect(treeRow(screen.container, "~/notes.txt")).not.toBeNull());
+      openContextMenu(treeRow(screen.container, "~/notes.txt")!);
+      await vi.waitFor(() =>
+        expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "./~/notes.txt"),
+      );
+
+      files.searchEntries = [{ path: "README.md", kind: "file" }];
+      await screen.search("README");
+      await vi.waitFor(() => expect(treeRow(screen.container, "README.md")).not.toBeNull());
+      openContextMenu(treeRow(screen.container, "README.md")!);
+      await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "README.md"));
+    } finally {
+      files.localApi = undefined;
+    }
   });
 
   const LARGE_FOLDER_SIZE = 50_000;

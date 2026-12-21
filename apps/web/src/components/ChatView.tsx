@@ -374,6 +374,10 @@ import {
   type SideChatParentPanel,
 } from "~/lib/sideChatPane";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import {
+  lockSelectionDuringTimelineDrag,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+} from "~/lib/timelineSelectionDragLock";
 import { useThreadPopoutStore } from "~/threadPopoutStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
@@ -5320,6 +5324,10 @@ function ChatViewContent(props: ChatViewProps) {
             />
             <div
               {...conversationArea}
+              onPointerDownCapture={(event) => {
+                if (!event.isPrimary || event.button !== 0) return;
+                lockSelectionDuringTimelineDrag(composerOverlayElement, view);
+              }}
               // SCIENT-FORK:START — a fork landing stays inert and hidden until it is positioned.
               inert={forkLanding.pending}
               className={cn(
@@ -5535,6 +5543,7 @@ function ChatViewContent(props: ChatViewProps) {
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
               className={cn(
+                TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                 "scrollbar-gutter-both",
                 hasStartCards
                   ? "absolute inset-0 z-20 flex flex-col overflow-y-auto overscroll-contain py-5 *:my-auto *:shrink-0"

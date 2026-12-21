@@ -393,13 +393,13 @@ export const make = Effect.gen(function* () {
       });
       if (toCheckpoint.status === "missing") return yield* withRepositories("");
 
+      const hasRef = (checkpointRef: CheckpointRef) =>
+        checkpointStore
+          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef })
+          .pipe(Effect.orElseSucceed(() => false));
       const isSingleTurn = input.fromTurnCount > 0 && input.toTurnCount === input.fromTurnCount + 1;
       const startRef = turnStartRef(toCheckpoint.ref);
-      const hasStart =
-        isSingleTurn &&
-        (yield* checkpointStore
-          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: startRef })
-          .pipe(Effect.orElseSucceed(() => false)));
+      const hasStart = isSingleTurn && (yield* hasRef(startRef));
 
       // Capture compares against the preceding scope ordinal, even when that
       // checkpoint belongs to a stopped run, has no run, or kept a non-ready run row
@@ -416,13 +416,9 @@ export const make = Effect.gen(function* () {
       const parentCheckpointRef =
         parentCheckpoint === undefined
           ? undefined
-          : parentCheckpoint.status === "ready"
+          : parentCheckpoint.status === "ready" || (yield* hasRef(parentCheckpoint.ref))
             ? parentCheckpoint.ref
-            : (yield* checkpointStore
-                  .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: parentCheckpoint.ref })
-                  .pipe(Effect.orElseSucceed(() => false)))
-              ? parentCheckpoint.ref
-              : undefined;
+            : undefined;
 
       // SCIENT-FORK:START — baselines and adjacent parents never cross workspace roots.
       const workspaceRoots = projection.checkpointScopes.filter(
@@ -484,13 +480,88 @@ export const make = Effect.gen(function* () {
                     checkpoint.ordinalWithinScope === input.fromTurnCount,
                 )?.ref;
       }
-      if (
-        fromCheckpointRef === undefined ||
-        !(yield* checkpointStore.hasCheckpointRef({
+      // A failed lookup must not drop the baseline: that would return a partial diff.
+      let fromCheckpointAvailable =
+        fromCheckpointRef !== undefined &&
+        (yield* checkpointStore.hasCheckpointRef({
           cwd: toScope.cwd,
           checkpointRef: fromCheckpointRef,
-        }))
+        }));
+      // A workspace baseline whose capture failed (Git initialized mid-thread) may have been
+      // materialized later; otherwise fall back to the thread's materialized checkpoints below.
+      const missingBaselines =
+        input.fromTurnCount === 0 && !fromCheckpointAvailable
+          ? projection.checkpoints
+              .filter(
+                (checkpoint) =>
+                  (checkpoint.status === "missing" || checkpoint.status === "error") &&
+                  checkpoint.runId === null &&
+                  checkpoint.appRunOrdinal === null &&
+                  workspaceRootIds.has(checkpoint.scopeId) &&
+                  checkpoint.ordinalWithinScope < input.toTurnCount,
+              )
+              .toSorted(
+                (a, b) =>
+                  a.ordinalWithinScope - b.ordinalWithinScope || a.scopeId.localeCompare(b.scopeId),
+              )
+          : [];
+      for (const baseline of missingBaselines) {
+        if (yield* hasRef(baseline.ref)) {
+          fromCheckpointRef = baseline.ref;
+          fromCheckpointAvailable = true;
+          break;
+        }
+      }
+      const missingBaseline = missingBaselines.length > 0 && !fromCheckpointAvailable;
+      if (missingBaseline) fromCheckpointRef = undefined;
+      // SCIENT-FORK:END
+      if (
+        missingBaseline ||
+        (!hasStart && input.fromTurnCount > 0 && fromCheckpointRef === undefined)
       ) {
+        const candidates = projection.checkpoints
+          .filter(
+            (checkpoint) =>
+              checkpoint.scopeId === toScope.id &&
+              checkpoint.status !== "stale" &&
+              (checkpoint.runId === null || turnRunIds.has(checkpoint.runId)) &&
+              (input.fromTurnCount === 0
+                ? checkpoint.ordinalWithinScope > 0 &&
+                  checkpoint.ordinalWithinScope <= toCheckpoint.ordinalWithinScope
+                : checkpoint.appRunOrdinal === input.fromTurnCount && checkpoint.runId !== null),
+          )
+          .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope);
+        for (const candidate of candidates) {
+          if (
+            input.fromTurnCount === 0 &&
+            candidate.ordinalWithinScope > 1 &&
+            candidate.runId !== null
+          ) {
+            const candidateStartRef = turnStartRef(candidate.ref);
+            if (yield* hasRef(candidateStartRef)) {
+              fromCheckpointRef = candidateStartRef;
+              break;
+            }
+          }
+          if (
+            candidate.ordinalWithinScope < toCheckpoint.ordinalWithinScope &&
+            (candidate.status === "ready" || (yield* hasRef(candidate.ref)))
+          ) {
+            fromCheckpointRef = candidate.ref;
+            break;
+          }
+        }
+        // SCIENT-FORK:START — a recovered ref is verified like any other.
+        if (fromCheckpointRef !== undefined) {
+          fromCheckpointAvailable = yield* checkpointStore.hasCheckpointRef({
+            cwd: toScope.cwd,
+            checkpointRef: fromCheckpointRef,
+          });
+        }
+        // SCIENT-FORK:END
+      }
+      // SCIENT-FORK:START — every from ref must exist in the store.
+      if (fromCheckpointRef === undefined || !fromCheckpointAvailable) {
         return yield* new CheckpointRefUnavailableError({
           operation,
           threadId: input.threadId,

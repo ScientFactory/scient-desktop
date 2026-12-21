@@ -103,34 +103,6 @@
     "reason": "Upstream package default product name; Scient compositions pass productName or app identity \"Scient\" instead."
   },
   {
-    "path": "apps/server/src/device/deviceToolMaintenance.ts",
-    "line": "// Keep installs used by any running helper, including older T3 releases.",
-    "rules": ["bare-t3"],
-    "kind": "upstream-reference",
-    "reason": "Upstream comment inside the device helper source this file embeds as a string; never shown to users."
-  },
-  {
-    "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
-    "line": "// may inherit the canonical T3 server's read-only annotation.",
-    "rules": ["bare-t3"],
-    "kind": "upstream-reference",
-    "reason": "Upstream comment inside the Pi extension source this file embeds as a string; never shown to users."
-  },
-  {
-    "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
-    "line": "// Off until T3 asks, so the status exists only while background compaction is on.",
-    "rules": ["bare-t3"],
-    "kind": "upstream-reference",
-    "reason": "Upstream comment inside the Pi extension source this file embeds as a string; never shown to users."
-  },
-  {
-    "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
-    "line": "// A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from",
-    "rules": ["bare-t3"],
-    "kind": "upstream-reference",
-    "reason": "Upstream comment inside the Pi extension source this file embeds as a string; never shown to users."
-  },
-  {
     "path": "packages/ssh/src/tunnel.ts",
     "line": "# Unpacked into the pinned-runtime layout so \\`t3 service install\\` reuses it.",
     "rules": ["t3-command"],
@@ -201,13 +173,6 @@
     "rules": ["bare-t3", "t3-connect"],
     "kind": "rewritten-agent-copy",
     "reason": "Upstream MCP schema descriptions kept verbatim; ScientMcpProtocol's tools/list rewrites them through ScientAgentCopy.ts. ScientAgentCopy.test.ts fails on any T3 name an agent would see."
-  },
-  {
-    "path": "apps/web/src/lib/diffRendering.ts",
-    "line": "/* The page sets --diff-modified-icon to a muted T3 blue, so the common case stays quiet. */",
-    "rules": ["bare-t3"],
-    "kind": "internal",
-    "reason": "Unchanged upstream CSS comment describes the donor theme colour; it is not rendered product copy. The alignment protocol preserves accurate upstream developer comments."
   },
   {
     "path": "apps/web/src/components/sidebar/UpdateEverythingDialog.tsx",
@@ -626,7 +591,7 @@
   },
   {
     "path": "apps/web/src/components/workflows/WorkflowDefinitionEditor.tsx",
-    "line": ") => `const { workflow, step, agent, ask, stop } = ${scientApi ? \"Scient\" : \"T3\"};",
+    "line": "scientApi ? newWorkflow.replace(/(stop \\} = )T3;/, \"$1Scient;\") : newWorkflow;",
     "rules": ["bare-t3"],
     "kind": "api-name",
     "reason": "New files on older servers must use the global they support."

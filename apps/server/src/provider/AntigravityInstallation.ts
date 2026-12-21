@@ -24,6 +24,7 @@ import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -79,6 +80,10 @@ import {
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const DOWNLOAD_TIMEOUT = "45 minutes";
+const DOWNLOAD_STALLED_RETRIES = 3;
+const isInterruptedTransfer = (error: unknown): error is HttpClientError.HttpClientError =>
+  HttpClientError.isHttpClientError(error) &&
+  (error.reason._tag === "TransportError" || error.reason._tag === "DecodeError");
 // SCIENT-FORK:START — Antigravity unpacks itself (~320 MiB) on every start; slow disks need minutes.
 const VALIDATION_TIMEOUT = "5 minutes";
 // SCIENT-FORK:END
@@ -1624,32 +1629,51 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const archivePath = path.join(staging, "download.zip");
       const pairDirectory = path.join(staging, "runtime");
       yield* fs.makeDirectory(pairDirectory);
-      const hash = NodeCrypto.createHash(cli ? "sha512" : "sha256");
       let downloadedBytes = 0;
       let lastProgressAt = yield* Clock.currentTimeMillis;
-      yield* Effect.gen(function* () {
+      const downloadAttempt = Effect.gen(function* () {
+        const resumeFrom = (yield* fs.exists(archivePath))
+          ? Number((yield* fs.stat(archivePath)).size)
+          : 0;
+        const request = HttpClientRequest.get(asset.url);
         const response = yield* http
-          .execute(HttpClientRequest.get(asset.url))
+          .execute(
+            resumeFrom > 0
+              ? HttpClientRequest.setHeader(request, "range", `bytes=${resumeFrom}-`)
+              : request,
+          )
           .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
-        // dl.google.com may gzip the zip: content-length is encoded, while byte/hash checks use decoded data.
+        // SCIENT-FORK:START — dl.google.com may gzip the zip: content-length is encoded, while
+        // byte/hash checks use decoded data, and a range of an encoded body cannot be appended.
         const contentLength = response.headers["content-length"];
         const contentEncoding = response.headers["content-encoding"]?.trim().toLowerCase();
         const identityBody = contentEncoding === undefined || contentEncoding === "identity";
+        // SCIENT-FORK:END
+        // A server that ignores Range answers 200 with the whole file, so start over.
+        const resumed =
+          resumeFrom > 0 &&
+          response.status === 206 &&
+          // SCIENT-FORK: only plain bytes continue the decoded file on disk.
+          identityBody &&
+          response.headers["content-range"]?.startsWith(`bytes ${resumeFrom}-`) === true;
+        downloadedBytes = resumed ? resumeFrom : 0;
+        // SCIENT-FORK:START — a pinned release's size is known before its bytes arrive.
         if (
           identityBody &&
           contentLength !== undefined &&
           archiveBytes !== null &&
-          Number(contentLength) !== archiveBytes
+          downloadedBytes + Number(contentLength) !== archiveBytes
         ) {
           return yield* installationError(
             "download",
             "The Antigravity download size did not match the pinned release.",
           );
         }
+        // SCIENT-FORK:END
         // SCIENT-FORK: a pinned release already reports its size; a CLI download takes the header's.
         const parsedTotalBytes =
           identityBody && contentLength !== undefined && /^\d+$/u.test(contentLength.trim())
-            ? Number.parseInt(contentLength.trim(), 10)
+            ? downloadedBytes + Number.parseInt(contentLength.trim(), 10)
             : null;
         const totalBytes =
           archiveBytes === null &&
@@ -1671,7 +1695,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   "The Antigravity download exceeded its allowed size.",
                 );
               }
-              hash.update(chunk);
               const now = yield* Clock.currentTimeMillis;
               if (now - lastProgressAt >= 250 || downloadedBytes === archiveBytes) {
                 lastProgressAt = now;
@@ -1682,9 +1705,26 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               }
             }),
           ),
-          Stream.run(fs.sink(archivePath, { flag: "wx", mode: 0o600 })),
+          Stream.run(fs.sink(archivePath, { flag: resumed ? "a" : "w", mode: 0o600 })),
         );
-      }).pipe(
+      });
+      // A dropped connection resumes right away while bytes keep arriving; attempts
+      // that make no progress back off and give up after DOWNLOAD_STALLED_RETRIES.
+      const downloadWithRetry = (stalledAttempts: number): typeof downloadAttempt =>
+        Effect.suspend(() => {
+          const before = downloadedBytes;
+          return downloadAttempt.pipe(
+            Effect.catchIf(isInterruptedTransfer, (error) => {
+              const stalled = downloadedBytes > before ? 0 : stalledAttempts + 1;
+              return stalled > DOWNLOAD_STALLED_RETRIES
+                ? Effect.fail(error)
+                : Effect.sleep(Duration.seconds(2 ** stalled - 1)).pipe(
+                    Effect.andThen(downloadWithRetry(stalled)),
+                  );
+            }),
+          );
+        });
+      yield* downloadWithRetry(0).pipe(
         Effect.timeout(DOWNLOAD_TIMEOUT),
         Effect.mapError((cause) =>
           HttpClientError.isHttpClientError(cause) || Cause.isTimeoutError(cause)
@@ -1696,6 +1736,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             : cause,
         ),
       );
+      // SCIENT-FORK: a pinned release is checked by its size and SHA-256; a CLI download by SHA-512.
+      const hash = NodeCrypto.createHash(cli ? "sha512" : "sha256");
+      yield* fs
+        .stream(archivePath)
+        .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
       if (
         (archiveBytes !== null && downloadedBytes !== archiveBytes) ||
         hash.digest("hex") !== (cli ? asset.sha512 : asset.sha256)

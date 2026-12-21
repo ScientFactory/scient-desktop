@@ -31,6 +31,7 @@ allowBuilds:
   # The package ships ready to use. Its postinstall only warns about version ranges.
   "protobufjs@7.6.6": false
   "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz": true
+  protobufjs: false
   sharp: true
   # Its only install script asks for donations.
   tesseract.js: false

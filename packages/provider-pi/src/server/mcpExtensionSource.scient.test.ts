@@ -46,7 +46,9 @@ type RequestContext = Parameters<ContextHook>[1] & {
 
 function compileExtension(source: string) {
   const executable = NodeModule.stripTypeScriptTypes(
-    source.replace(/^import .*;$/gm, "").replace("export default async function", "async function"),
+    source
+      .replace(/^import [^;]+;$/gm, "")
+      .replace("export default async function", "async function"),
   );
   return new NodeVM.Script(`${executable}\nt3McpExtension(pi)`);
 }

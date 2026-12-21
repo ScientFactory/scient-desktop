@@ -128,6 +128,32 @@ Connect and the service together, on macOS, Windows and Linux.
 
 - **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
+### Add a machine without signing in on it
+
+On the machine you want to add, run this command with a verified email address
+on your Scient Connect account. Check the address carefully: whoever owns it can
+approve the request and control this machine.
+
+```sh
+scient connect --for you@example.com
+```
+
+Save the code the command prints. You can close the terminal. In the Scient
+desktop app, click the Scient Connect notification to review the request. Select
+**Add machine** only if the code matches the one you saved. The background
+service then connects the machine.
+
+Closing the notification, selecting **Not now**, or rejecting a request silences
+join requests for this account on that desktop for 24 hours. To turn them off,
+go to **Settings → General → Notifications → Scient Connect join requests**.
+Pending requests are also listed under your account menu → **Scient Connect** on
+any signed-in device. A request lasts up to 7 days and can expire sooner if the
+list fills up; if it disappears before you approve it, run the command again and
+compare the new code.
+
+Run `scient connect request status` to check progress or
+`scient connect request cancel` to withdraw the request.
+
 ### Name your environments
 
 Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `scient environment name "Big Box"` on the host, or set `"environmentName"` in its `~/.scient-next/userdata/settings.json`. Connected devices show the new name right away.

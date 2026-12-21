@@ -239,6 +239,9 @@ custom server name as GitHub once it has a credential for that host.
    ```
 3. Check **Settings → Source Control & Issues** to confirm the connection
 
+Images and videos uploaded to a private project's merge requests load through this
+login on GitLab 17.4 or later. Older GitLab versions show them as unavailable.
+
 ### For Forgejo and Gitea
 
 Install [Forgejo CLI (`fj`)](https://codeberg.org/forgejo-contrib/forgejo-cli) or

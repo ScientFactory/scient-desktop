@@ -47,6 +47,7 @@ import { ProfileContextLeases } from "../scient/accounts/profileContextLeases.ts
 
 const profileContexts = new WeakMap<object, string>(); // SCIENT-FORK: Accounts profile pool.
 const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvider, {
+  grantPreviewPermissions: async () => {},
   presentAsChrome: async () => {},
   create: (options) => ({
     async contextFor(profileId: string, isolationKey?: string) {
