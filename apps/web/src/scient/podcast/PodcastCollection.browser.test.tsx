@@ -1,6 +1,7 @@
 import "../../index.css";
 import { page } from "vite-plus/test/browser";
 import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
+import { isMacPlatform } from "~/lib/utils";
 import { defaultEpisode } from "./podcastVersions";
 import { lookUpPodcastEpisode, podcastEpisode, retainPodcastEpisode } from "./podcastEpisodeJobs";
 import { formatPodcastDocument } from "./podcastDocument";
@@ -298,7 +299,7 @@ it("keeps a desktop render in Collections when trashing a bulk selection", async
   await using screen = await render(<PodcastsPage project={talks} />);
   const active = screen.getByRole("button", { name: /^Active/u });
   const idle = screen.getByRole("button", { name: /^Idle/u });
-  await active.click({ modifiers: ["Control"] });
+  await active.click({ modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"] });
   await idle.click();
   await screen.getByRole("button", { name: "Move selected podcasts to Trash" }).click();
   await expect.element(idle).not.toBeInTheDocument();
