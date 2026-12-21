@@ -1167,20 +1167,38 @@ export class ScientMarkdownEditorView {
     const apply = this.session.prepareExternalUpdate(update);
     if (!apply) return null;
     return () => {
-      apply();
-      this.showSessionState();
+      this.showOutsideChange(update.patches, () => {
+        apply();
+        return true;
+      });
     };
   }
 
   /**
-   * Shows an update from `session.prepareSourceUpdate` (ready at once or after its parse) and
-   * refreshes the view as `prepareExternalUpdate` does. False when it is stale: the editor
-   * changed since it was prepared, so nothing was applied. Like `prepareExternalUpdate`, callers
-   * wait while `isComposing()`: replacing text an input method is composing breaks it.
+   * Wait for composition to finish before applying. A stale update returns false.
+   * Pass patches for outside changes to keep the writer in a rebuilt nested field,
+   * with the caret mapped through the edit.
    */
-  applyPreparedSourceUpdate(prepared: ScientReadySourceUpdate): boolean {
+  applyPreparedSourceUpdate(
+    prepared: ScientReadySourceUpdate,
+    outside?: { readonly patches: MarkdownExternalUpdate["patches"] },
+  ): boolean {
+    if (outside) return this.showOutsideChange(outside.patches, () => prepared.apply());
     if (!prepared.apply()) return false;
     this.showSessionState();
+    return true;
+  }
+
+  private showOutsideChange(
+    patches: MarkdownExternalUpdate["patches"],
+    apply: () => boolean,
+  ): boolean {
+    const view = this.editorView;
+    const working = view ? this.nestedCarets.captureFocused(view) : null;
+    if (!apply()) return false;
+    this.showSessionState();
+    if (view && working && view === this.editorView && modeIsEditable(this.mode))
+      this.nestedCarets.keepWorking(view, working, patches);
     return true;
   }
 

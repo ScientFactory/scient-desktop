@@ -1,5 +1,5 @@
 import type { Node as ProseMirrorNode } from "prosemirror-model";
-import { NodeSelection } from "prosemirror-state";
+import { NodeSelection, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 
 import {
@@ -10,11 +10,12 @@ import {
 } from "../nodes/nestedField";
 import {
   alignFieldText,
-  captionFieldSourceOffsets,
+  captionFieldSpan,
   fieldOffsetForSourceOffset,
   fieldText,
-  mathFieldSourceOffsets,
-  type SourceOffsets,
+  mathFieldSpan,
+  sourceOffsetForFieldOffset,
+  type FieldSpan,
 } from "./nestedFieldSource";
 import { scientMarkdownTransactionOriginKey } from "./plugins";
 
@@ -36,10 +37,31 @@ interface SourceSelection {
   readonly head: number;
 }
 
-/** Where a node's field text is written: each boundary's offset, and the span that maps to it. */
+/** A replacement of `start`…`end` in the source before a change. */
+interface SourcePatch {
+  readonly start: number;
+  readonly end: number;
+  readonly replacement: string;
+}
+
+/**
+ * A source offset after non-overlapping patches; one at an insertion stays before it, one inside
+ * a replaced range goes to its start.
+ */
+function mapSourceOffset(offset: number, patches: ReadonlyArray<SourcePatch>): number {
+  let shift = 0;
+  for (const patch of [...patches].sort((a, b) => a.start - b.start)) {
+    if (offset <= patch.start) break;
+    if (offset < patch.end) return patch.start + shift;
+    shift += patch.replacement.length - (patch.end - patch.start);
+  }
+  return offset + shift;
+}
+
+/** Where a node's field text is written, and the source selections that map into it. */
 interface FieldSource {
   readonly text: string;
-  readonly offsets: SourceOffsets;
+  readonly span: FieldSpan;
   /** Source selections from `from` to `to` (inclusive) are inside the field. */
   readonly from: number;
   readonly to: number;
@@ -77,9 +99,13 @@ export class ScientNestedFieldCarets {
     const located = this.locate(selection.from, selection.node);
     const current = field.selection();
     if (!located || !current || field.text() !== located.text) return null;
-    const anchor = located.offsets[current.anchor];
-    const head = located.offsets[current.head];
-    return anchor === undefined || head === undefined ? null : { anchor, head };
+    const inField = (offset: number) => offset >= 0 && offset <= located.span.length;
+    if (!inField(current.anchor) || !inField(current.head)) return null;
+    const source = this.map.session.draftSource;
+    return {
+      anchor: sourceOffsetForFieldOffset(source, located.span, current.anchor),
+      head: sourceOffsetForFieldOffset(source, located.span, current.head),
+    };
   }
 
   /**
@@ -104,8 +130,8 @@ export class ScientNestedFieldCarets {
       if (Math.max(mapped.anchor, mapped.head) > end) return false;
       const located = this.locate(position, node);
       // Unverified code (an indented fence) opens at its start rather than at a guess.
-      const from = located ? fieldOffsetForSourceOffset(located.offsets, low) : 0;
-      const to = located ? fieldOffsetForSourceOffset(located.offsets, high) : 0;
+      const from = located ? this.fieldOffset(located, low) : 0;
+      const to = located ? this.fieldOffset(located, high) : 0;
       return this.open(
         view,
         position,
@@ -121,8 +147,8 @@ export class ScientNestedFieldCarets {
     for (const position of candidates) {
       const located = this.locate(position, doc.nodeAt(position)!);
       if (!located || low < located.from || high > located.to) continue;
-      const from = fieldOffsetForSourceOffset(located.offsets, low);
-      const to = fieldOffsetForSourceOffset(located.offsets, high);
+      const from = this.fieldOffset(located, low);
+      const to = this.fieldOffset(located, high);
       if (
         this.open(
           view,
@@ -134,6 +160,47 @@ export class ScientNestedFieldCarets {
         return true;
     }
     return false;
+  }
+
+  /** `capture`, while the field has focus. */
+  captureFocused(view: EditorView): SourceSelection | null {
+    const focused = nestedFieldContaining(view.root.activeElement, view.dom);
+    return focused !== null && focused === this.last ? this.capture(view) : null;
+  }
+
+  /**
+   * After an outside change: if it rebuilt or closed the field the writer was typing in, they go
+   * on in the field now holding their caret, mapped through the change, or in the editor there.
+   */
+  keepWorking(
+    view: EditorView,
+    before: SourceSelection,
+    patches: ReadonlyArray<SourcePatch>,
+  ): void {
+    if (nestedFieldContaining(view.root.activeElement, view.dom)) return;
+    const source = {
+      anchor: mapSourceOffset(before.anchor, patches),
+      head: mapSourceOffset(before.head, patches),
+    };
+    this.handoff = null;
+    if (this.place(view, source) && this.focusHandoff(view)) return;
+    const mapped = this.map.documentSelectionForSourceSelection(source.anchor, source.head);
+    if (mapped) {
+      const doc = view.state.doc;
+      const clamp = (position: number) => Math.max(0, Math.min(position, doc.content.size));
+      view.dispatch(
+        view.state.tr
+          .setSelection(
+            TextSelection.between(
+              doc.resolve(clamp(mapped.anchor)),
+              doc.resolve(clamp(mapped.head)),
+            ),
+          )
+          .setMeta(scientMarkdownTransactionOriginKey, "system")
+          .setMeta("addToHistory", false),
+      );
+    }
+    view.focus();
   }
 
   /** Focuses the field `place` opened, if its node is still selected. False otherwise. */
@@ -178,6 +245,10 @@ export class ScientNestedFieldCarets {
     return true;
   }
 
+  private fieldOffset(located: FieldSource, sourceOffset: number): number {
+    return fieldOffsetForSourceOffset(this.map.session.draftSource, located.span, sourceOffset);
+  }
+
   /** Where the field text of the node at `position` is written, or null when not exactly. */
   private locate(position: number, node: ProseMirrorNode): FieldSource | null {
     const source = this.map.session.draftSource;
@@ -187,8 +258,8 @@ export class ScientNestedFieldCarets {
       const end = this.map.sourceSelectionForDocumentSelection(inner, inner);
       if (!start || !end) return null;
       const text = fieldText(node.textContent);
-      const offsets = alignFieldText(source, start.head, end.head, text);
-      return offsets ? { text, offsets, from: start.head, to: end.head } : null;
+      const span = alignFieldText(source, start.head, end.head, text);
+      return span ? { text, span, from: span.from, to: span.to } : null;
     }
     const span = this.map.sourceSelectionForDocumentSelection(position, position + node.nodeSize);
     if (!span) return null;
@@ -196,14 +267,14 @@ export class ScientNestedFieldCarets {
     const to = Math.max(span.anchor, span.head);
     if (node.type.name === "image") {
       const text = fieldText(String(node.attrs.title ?? ""));
-      const offsets = captionFieldSourceOffsets(source, from, to, text);
-      return offsets ? { text, offsets, from: offsets[0]!, to: offsets.at(-1)! } : null;
+      const span = captionFieldSpan(source, from, to, text);
+      return span ? { text, span, from: span.from, to: span.to } : null;
     }
     if (node.type.name === "inline_math" || node.type.name === "display_math") {
       const text = fieldText(String(node.attrs.tex));
-      const offsets = mathFieldSourceOffsets(source, from, to, text);
+      const span = mathFieldSpan(source, from, to, text);
       // Anywhere between the delimiters; the delimiters' edges are the text around it.
-      return offsets ? { text, offsets, from: from + 1, to: to - 1 } : null;
+      return span ? { text, span, from: from + 1, to: to - 1 } : null;
     }
     return null;
   }

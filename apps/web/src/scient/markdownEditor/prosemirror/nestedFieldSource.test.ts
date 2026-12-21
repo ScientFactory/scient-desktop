@@ -2,12 +2,30 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   alignFieldText,
-  captionFieldSourceOffsets,
+  captionFieldSpan,
   fieldOffsetForSourceOffset,
   fieldText,
-  mathFieldSourceOffsets,
+  mathFieldSpan,
+  sourceOffsetForFieldOffset,
   withLineEndsOf,
+  type FieldSpan,
 } from "./nestedFieldSource";
+
+/** The source offset of every field offset, or null without a span (for comparing whole maps). */
+function allOffsets(source: string, span: FieldSpan | null): number[] | null {
+  if (!span) return null;
+  return Array.from({ length: span.length + 1 }, (_, offset) =>
+    sourceOffsetForFieldOffset(source, span, offset),
+  );
+}
+
+function mathFieldSourceOffsets(source: string, from: number, to: number, tex: string) {
+  return allOffsets(source, mathFieldSpan(source, from, to, tex));
+}
+
+function captionFieldSourceOffsets(source: string, from: number, to: number, text: string) {
+  return allOffsets(source, captionFieldSpan(source, from, to, text));
+}
 
 /** The offsets for the equation written as `equation`, its first occurrence from `after`. */
 function offsetsAt(source: string, equation: string, tex: string, after = 0) {
@@ -38,10 +56,11 @@ describe("equation TeX in its source", () => {
 
   it("counts a CRLF line end as one TeX newline", () => {
     const source = "$$\r\na \\\\\r\nb\r\n$$\r\n";
-    const offsets = mathFieldSourceOffsets(source, 0, source.length, "a \\\\\nb");
-    expect(offsets).toEqual([4, 5, 6, 7, 8, 10, 11]);
+    const span = mathFieldSpan(source, 0, source.length, "a \\\\\nb")!;
+    expect(span).toEqual({ from: 4, to: 11, length: 6, crlf: 1 });
+    expect(allOffsets(source, span)).toEqual([4, 5, 6, 7, 8, 10, 11]);
     // Between the CR and the LF: before that line end.
-    expect(fieldOffsetForSourceOffset(offsets!, 9)).toBe(4);
+    expect(fieldOffsetForSourceOffset(source, span, 9)).toBe(4);
   });
 
   it("maps each of two identical equations by its own span", () => {
@@ -63,10 +82,10 @@ describe("equation TeX in its source", () => {
   });
 
   it("clamps source offsets in the delimiters to the TeX's ends", () => {
-    const offsets = mathFieldSourceOffsets("$$x$$", 0, 5, "x")!;
-    expect(fieldOffsetForSourceOffset(offsets, 1)).toBe(0);
-    expect(fieldOffsetForSourceOffset(offsets, 3)).toBe(1);
-    expect(fieldOffsetForSourceOffset(offsets, 4)).toBe(1);
+    const span = mathFieldSpan("$$x$$", 0, 5, "x")!;
+    expect(fieldOffsetForSourceOffset("$$x$$", span, 1)).toBe(0);
+    expect(fieldOffsetForSourceOffset("$$x$$", span, 3)).toBe(1);
+    expect(fieldOffsetForSourceOffset("$$x$$", span, 4)).toBe(1);
   });
 });
 
@@ -110,10 +129,53 @@ describe("caption titles in their source", () => {
 describe("field text and line ends", () => {
   it("aligns code between boundaries the parser gives, CRLF as one LF", () => {
     const source = "```js\r\nlet a;\r\nb();\r\n```";
-    expect(alignFieldText(source, 7, 19, "let a;\nb();")).toEqual([
+    expect(allOffsets(source, alignFieldText(source, 7, 19, "let a;\nb();"))).toEqual([
       7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19,
     ]);
     expect(alignFieldText(source, 7, 19, "let a;\nb()")).toBeNull();
+    // Verbatim text needs no line-end walk.
+    expect(alignFieldText("xlet a;\nb();", 1, 12, "let a;\nb();")).toEqual({
+      from: 1,
+      to: 12,
+      length: 11,
+      crlf: 0,
+    });
+  });
+
+  it("maps every offset both ways across mixed LF and CRLF, as a per-character map would", () => {
+    const text = "ab\n\ncd\nef\n";
+    const source = "<<ab\r\n\ncd\r\nef\r\n>>";
+    const span = alignFieldText(source, 2, source.length - 2, text)!;
+    expect(span.crlf).toBe(3);
+    // The reference: walk the characters as the field and the source write them.
+    const reference: number[] = [];
+    let at = 2;
+    for (const character of text) {
+      reference.push(at);
+      at += character === "\n" && source[at] === "\r" ? 2 : 1;
+    }
+    reference.push(at);
+    expect(allOffsets(source, span)).toEqual(reference);
+    for (let offset = 0; offset <= source.length; offset += 1) {
+      // The last field boundary at or before it, clamped to the field.
+      let expected = 0;
+      for (let field = 0; field < reference.length; field += 1)
+        if (reference[field]! <= offset) expected = field;
+      expect(fieldOffsetForSourceOffset(source, span, offset)).toBe(expected);
+    }
+  });
+
+  it("refuses text the source does not hold verbatim, a lone CR, or a field holding CR", () => {
+    expect(alignFieldText("a\rb", 0, 3, "a\nb")).toBeNull();
+    expect(alignFieldText("a\r\nb", 0, 4, "a\r\nb")).toEqual({
+      from: 0,
+      to: 4,
+      length: 4,
+      crlf: 0,
+    });
+    expect(alignFieldText("a\r\n\r\nb", 0, 6, "a\r\nb")).toBeNull();
+    // Running past the span end is a mismatch, not a match into the text after it.
+    expect(alignFieldText("ab\r\ncd", 0, 3, "ab\nc")).toBeNull();
   });
 
   it("shows LF and writes back the original's CRLF", () => {

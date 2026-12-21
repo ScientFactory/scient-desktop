@@ -105,7 +105,7 @@ export function registerRichExternalProjection(
       shared.prepared = null;
     if (!shownUpdates.has(ready)) {
       // Thrown: the coordinator keeps both texts and handles it as an update the view cannot show.
-      if (!controller.applyPreparedSourceUpdate(ready))
+      if (!controller.applyPreparedSourceUpdate(ready, { patches: update.patches }))
         throw new Error("The Rendered view changed before the outside change could be shown.");
       shownUpdates.add(ready);
       shared.cancellations = 0;

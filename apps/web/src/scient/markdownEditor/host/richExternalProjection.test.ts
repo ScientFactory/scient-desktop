@@ -127,7 +127,10 @@ function setup(initial: string) {
       settled.add(listener);
       return () => settled.delete(listener);
     },
-    applyPreparedSourceUpdate: vi.fn((prepared: ScientReadySourceUpdate) => prepared.apply()),
+    applyPreparedSourceUpdate: vi.fn(
+      (prepared: ScientReadySourceUpdate, _outside?: { readonly patches: unknown }) =>
+        prepared.apply(),
+    ),
   };
   const view = controller as unknown as ScientMarkdownEditorView;
   // As the host does: metadata follows the document (no reparse when the source already matches).
@@ -137,6 +140,7 @@ function setup(initial: string) {
     session,
     controller: view,
     applies: () => controller.applyPreparedSourceUpdate.mock.calls.length,
+    applied: () => controller.applyPreparedSourceUpdate.mock.calls,
     gate,
     disk: () => disk.source,
     /** The writer types a letter into paragraph 5 in Rendered, as the host passes it on. */
@@ -184,6 +188,11 @@ describe("outside changes in the Rendered view", () => {
     expect(await h.lease.refresh()).toBe(true);
     expect(h.session.session.draftSource).toBe("# Title\n\nOne.\n\nTwo, changed.\n");
     expect(h.session.state.doc.child(0)).toBe(before);
+    // Shown as an outside change: a field the writer is typing in keeps them, mapped through it.
+    const start = "# Title\n\nOne.\n\nTwo".length;
+    expect(h.applied()[0]![1]).toEqual({
+      patches: [{ start, end: start, replacement: ", changed" }],
+    });
     expect(shown).toEqual([1]);
     expect(h.lease.getSnapshot()).toMatchObject({ editVersion: 1, pending: false });
     expect(h.gate.calls).toHaveLength(0);
