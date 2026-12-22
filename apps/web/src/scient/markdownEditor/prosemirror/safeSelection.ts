@@ -1,7 +1,9 @@
 import { GapCursor } from "prosemirror-gapcursor";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
-import { Selection } from "prosemirror-state";
+import { Selection, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
+
+import { isLeadingFrontMatter } from "./blocks";
 
 /**
  * Find a writable text position or legal block gap without selecting the node
@@ -17,6 +19,46 @@ export function selectionOutsideNode(
     selectionBesideNode(document, position, nodeSize, "after") ??
     selectionBesideNode(document, position, nodeSize, "before")
   );
+}
+
+/** A textblock the outer editor types into itself; a code block is its own nested editor. */
+function isWritableTextblock(node: ProseMirrorNode): boolean {
+  return node.isTextblock && !node.type.spec.code;
+}
+
+/** The first or last writable text position inside `node`'s content, or null. */
+function edgeTextPosition(
+  node: ProseMirrorNode,
+  contentStart: number,
+  edge: "start" | "end",
+): number | null {
+  let position = edge === "start" ? contentStart : contentStart + node.content.size;
+  for (let step = 0; step < node.childCount; step += 1) {
+    const child = node.child(edge === "start" ? step : node.childCount - 1 - step);
+    const childStart = edge === "start" ? position : position - child.nodeSize;
+    if (isWritableTextblock(child)) {
+      return edge === "start" ? childStart + 1 : childStart + child.nodeSize - 1;
+    }
+    if (!child.isAtom && !child.isTextblock) {
+      const inner = edgeTextPosition(child, childStart + 1, edge);
+      if (inner !== null) return inner;
+    }
+    position = edge === "start" ? childStart + child.nodeSize : childStart;
+  }
+  return null;
+}
+
+/**
+ * Where a move to the document's start or end lands: its first or last writable text, so the
+ * next key never replaces a selected atom or goes to a nested editor. With no such text, the gap
+ * at the edge (after leading front matter), where typing makes a paragraph.
+ */
+export function documentEdgeSelection(document: ProseMirrorNode, edge: "start" | "end"): Selection {
+  const text = edgeTextPosition(document, 0, edge);
+  if (text !== null) return TextSelection.create(document, text);
+  const first = document.firstChild;
+  const start = first && isLeadingFrontMatter(first) ? first.nodeSize : 0;
+  return new GapCursor(document.resolve(edge === "end" ? document.content.size : start));
 }
 
 export type AtomBoundarySide = "after" | "before";

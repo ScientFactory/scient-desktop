@@ -133,17 +133,18 @@ export function richViewParticipant(
         controller.applyViewAnchor({ selection: anchor.selection, top: null }, element);
       const before = controller.session.session.draftSource;
       controller.setActive(true);
-      // Scrolling needs the shown view; its line is moved past what went in.
-      if (anchor?.top && element !== null) {
-        const top = {
+      // Scrolling needs the shown view; its line is moved past what went in. A caret the writer
+      // could see stays in view.
+      if ((anchor?.top || anchor?.caretVisible) && element !== null) {
+        const after = controller.session.session.draftSource;
+        const top = anchor.top && {
           ...anchor.top,
-          sourceOffset: mapSourceOffset(
-            anchor.top.sourceOffset,
-            before,
-            controller.session.session.draftSource,
-          ),
+          sourceOffset: mapSourceOffset(anchor.top.sourceOffset, before, after),
         };
-        controller.applyViewAnchor({ selection: null, top }, element);
+        controller.applyViewAnchor(
+          { selection: null, top, caretVisible: anchor.caretVisible === true },
+          element,
+        );
       }
       if (options.focus !== false) controller.focus();
     },

@@ -1,14 +1,17 @@
 import type { MarkdownExternalUpdate } from "@scientfactory/scient-markdown";
 import { mSource } from "gt-react";
 import { undo } from "prosemirror-history";
-import { EditorState, NodeSelection, TextSelection } from "prosemirror-state";
+import { GapCursor } from "prosemirror-gapcursor";
+import { EditorState, NodeSelection, type Selection, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import "../../../index.css";
 import "../scient-markdown-editor.css";
 import { act, fakeTimers } from "../../../../test/render";
 import { nativeShortcut } from "../../../../test/nativeShortcut";
+import { isMacPlatform } from "~/lib/utils";
 import { existingLazyViewport } from "../nodes/lazyViewport";
 import {
   buildScientMarkdownPlugins,
@@ -865,6 +868,254 @@ describe("anchor alignment after the first frame", () => {
     controller.applyViewAnchor({ selection: null, top: null }, scroller);
     await runFrames(3);
     expect(scroller.scrollTop).toBe(aligned);
+  });
+});
+
+describe("dense long documents", () => {
+  /** The QA dense fixture: short sections of a heading, a paragraph and a list, about `bytes` long. */
+  function dense(bytes: number): string {
+    const sections: string[] = ["# Dense fixture ⟦D00000⟧\n\n"];
+    let length = sections[0]!.length;
+    for (let index = 1; length < bytes; index += 1) {
+      const id = String(index).padStart(5, "0");
+      const section = `## Heading ⟦D${id}⟧\n\nShort paragraph ⟦S${id}⟧ with **bold** and *italic* text.\n\n- bullet one\n- bullet two\n\n`;
+      sections.push(section);
+      length += section.length;
+    }
+    return `${sections.join("")}⟦END⟧ Last paragraph.\n`;
+  }
+
+  /** One frame as the browser runs it: a real rendering update, then the editor's frame callbacks. */
+  async function renderedFrame(scroller: HTMLElement, view: EditorView): Promise<void> {
+    await intersectionDelivered(scroller, view.dom);
+    await runFrames(1);
+  }
+
+  it("lands a far anchor exactly once the blocks it brings in take their real height", async () => {
+    await using fixture = createFixture();
+    controlFrames(fixture);
+    const source = dense(100 * 1024);
+    const controller = createController(fixture, source);
+    const { scroller, view } = mountInScroller(fixture, controller, 700);
+    await renderedFrame(scroller, view);
+    const lineStart = source.indexOf("## Heading ⟦D00267⟧");
+    controller.applyViewAnchor(
+      { selection: null, top: { sourceOffset: lineStart, pixelOffset: 0 } },
+      scroller,
+    );
+    // Each frame shows blocks near the line at their real height, moving it until corrected.
+    for (let frame = 0; frame < 16; frame += 1) await renderedFrame(scroller, view);
+    const heading = [...view.dom.querySelectorAll(":scope > h2")].find((element) =>
+      element.textContent?.includes("⟦D00267⟧"),
+    )!;
+    const offset = heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    expect(Math.abs(offset)).toBeLessThan(1);
+  });
+
+  /** A long document anchored with its line at section 100's heading and the caret at `caret`. */
+  async function anchoredAt(fixture: Fixture, caretSection: number, caretVisible: boolean) {
+    controlFrames(fixture);
+    const source = dense(30 * 1024);
+    const controller = createController(fixture, source);
+    const { scroller, view } = mountInScroller(fixture, controller);
+    await renderedFrame(scroller, view);
+    const caret = source.indexOf(`⟦S${String(caretSection).padStart(5, "0")}⟧`);
+    controller.applyViewAnchor(
+      {
+        selection: { anchor: caret, head: caret },
+        top: { sourceOffset: source.indexOf("## Heading ⟦D00100⟧"), pixelOffset: 0 },
+        caretVisible,
+      },
+      scroller,
+    );
+    for (let frame = 0; frame < 16; frame += 1) await renderedFrame(scroller, view);
+    const bounds = scroller.getBoundingClientRect();
+    const head = view.coordsAtPos(view.state.selection.head);
+    const heading = [...view.dom.querySelectorAll(":scope > h2")].find((element) =>
+      element.textContent?.includes("⟦D00100⟧"),
+    )!;
+    return {
+      // Within a pixel, as scroll positions round.
+      caretInView: head.top >= bounds.top - 1 && head.bottom <= bounds.bottom + 1,
+      lineOffset: Math.round(heading.getBoundingClientRect().top - bounds.top) || 0,
+    };
+  }
+
+  it("keeps the other view's line in place when the caret it showed is in view there too", async () => {
+    await using fixture = createFixture();
+    expect(await anchoredAt(fixture, 100, true)).toEqual({ caretInView: true, lineOffset: 0 });
+  });
+
+  it("brings a caret the writer could see into view where the line alone would leave it out", async () => {
+    await using fixture = createFixture();
+    const { caretInView, lineOffset } = await anchoredAt(fixture, 110, true);
+    expect(caretInView).toBe(true);
+    expect(lineOffset).toBeLessThan(0);
+  });
+
+  it("leaves a caret the writer could not see off screen", async () => {
+    await using fixture = createFixture();
+    expect(await anchoredAt(fixture, 110, false)).toEqual({ caretInView: false, lineOffset: 0 });
+  });
+
+  it("says whether the writer can see the caret, also in a focused equation field", async () => {
+    await using fixture = createFixture();
+    const source = `Text with $x^2$ here.\n\n${dense(30 * 1024)}`;
+    const controller = createController(fixture, source);
+    const { scroller } = mountInScroller(fixture, controller);
+    const inField = source.indexOf("x^2") + 1;
+    controller.applyViewAnchor(
+      { selection: { anchor: inField, head: inField }, top: null },
+      scroller,
+    );
+    await act(() => controller.focus());
+    expect(controller.captureViewAnchor(scroller)).toMatchObject({
+      selection: { anchor: inField, head: inField },
+      caretVisible: true,
+    });
+    scroller.scrollTop = 2000;
+    expect(controller.captureViewAnchor(scroller)?.caretVisible).toBe(false);
+  });
+
+  it("moves to the document's end or start at once, so typing straight after lands there", async () => {
+    await using fixture = createFixture();
+    const controller = createController(fixture, dense(100 * 1024));
+    const { scroller, view } = mountInScroller(fixture, controller, 700);
+    scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
+    await intersectionDelivered(scroller, view.dom);
+    const bounds = scroller.getBoundingClientRect();
+    const paragraph = [...view.dom.querySelectorAll(":scope > p")].find(
+      (element) => element.getBoundingClientRect().top > bounds.top + 100,
+    )!;
+    await userEvent.click(paragraph);
+    const mac = isMacPlatform(navigator.platform);
+    // The last blocks are skipped by the browser: its own move would stop short of them.
+    await userEvent.keyboard(
+      mac ? "{Meta>}{ArrowDown}{/Meta}Zk0r0Q" : "{Control>}{End}{/Control}Zk0r0Q",
+    );
+    const end = "- bullet two\n\n⟦END⟧ Last paragraph.Zk0r0Q\n";
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource.slice(-end.length)).toBe(end),
+    );
+    await userEvent.keyboard(mac ? "{Meta>}{ArrowUp}{/Meta}A" : "{Control>}{Home}{/Control}A");
+    const start = "# ADense fixture ⟦D00000⟧\n";
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource.slice(0, start.length)).toBe(start),
+    );
+  });
+});
+
+describe("moves to the document's edges", () => {
+  /** Cmd+Up/Down on macOS, Ctrl+Home/End elsewhere, optionally with Shift. */
+  function edgeKeys(edge: "start" | "end", shift = false): string {
+    const mac = isMacPlatform(navigator.platform);
+    const modifier = mac ? "Meta" : "Control";
+    const key = mac ? (edge === "end" ? "ArrowDown" : "ArrowUp") : edge === "end" ? "End" : "Home";
+    return shift
+      ? `{Shift>}{${modifier}>}{${key}}{/${modifier}}{/Shift}`
+      : `{${modifier}>}{${key}}{/${modifier}}`;
+  }
+
+  /** A short document focused with the caret at `caret` (the initial caret when omitted). */
+  async function focused(
+    fixture: Fixture,
+    source: string,
+    caret?: (view: EditorView) => Selection,
+  ) {
+    const controller = createController(fixture, source);
+    const { view } = mountInScroller(fixture, controller);
+    await act(() => {
+      view.focus();
+      if (caret) view.dispatch(view.state.tr.setSelection(caret(view)));
+    });
+    return { controller, view };
+  }
+
+  it.each([
+    {
+      what: "front matter",
+      source: "---\ntitle: Testing\n---\n\nParagraph\n",
+      edge: "start",
+      typed: "---\ntitle: Testing\n---\n\nXParagraph\n",
+    },
+    {
+      what: "an equation",
+      source: "$$\nx^2\n$$\n\nParagraph\n",
+      edge: "start",
+      typed: "$$\nx^2\n$$\n\nXParagraph\n",
+    },
+    {
+      what: "an equation",
+      source: "Paragraph\n\n$$\nx^2\n$$\n",
+      edge: "end",
+      typed: "ParagraphX\n\n$$\nx^2\n$$\n",
+    },
+    {
+      what: "a code block",
+      source: "```text\nalpha\n```\n\nParagraph\n",
+      edge: "start",
+      typed: "```text\nalpha\n```\n\nXParagraph\n",
+    },
+    {
+      what: "a code block",
+      source: "Paragraph\n\n```text\nalpha\n```\n",
+      edge: "end",
+      typed: "ParagraphX\n\n```text\nalpha\n```\n",
+    },
+    { what: "a rule", source: "---\n\nParagraph\n", edge: "start", typed: "---\n\nXParagraph\n" },
+    { what: "a rule", source: "Paragraph\n\n---\n", edge: "end", typed: "ParagraphX\n\n---\n" },
+    {
+      what: "only front matter",
+      source: "---\ntitle: Testing\n---\n",
+      edge: "start",
+      typed: "---\ntitle: Testing\n---\n\nX\n",
+    },
+    {
+      what: "only an equation",
+      source: "$$\nx^2\n$$\n",
+      edge: "start",
+      typed: "X\n\n$$\nx^2\n$$\n",
+    },
+    { what: "only an equation", source: "$$\nx^2\n$$\n", edge: "end", typed: "$$\nx^2\n$$\n\nX\n" },
+  ] as const)(
+    "keeps $what whole when moving to the $edge and typing",
+    async ({ source, edge, typed }) => {
+      await using fixture = createFixture();
+      const { controller, view } = await focused(fixture, source);
+      await userEvent.keyboard(edgeKeys(edge));
+      expect(view.state.selection).not.toBeInstanceOf(NodeSelection);
+      await userEvent.keyboard("X");
+      await vi.waitFor(() => expect(controller.session.session.draftSource).toBe(typed));
+    },
+  );
+
+  it("extends a selection to the first text, keeping front matter", async () => {
+    await using fixture = createFixture();
+    const source = "---\nt: 1\n---\n\nFirst\n\nLast\n";
+    const { controller } = await focused(fixture, source, (view) =>
+      TextSelection.atEnd(view.state.doc),
+    );
+    await userEvent.keyboard(edgeKeys("start", true));
+    await userEvent.keyboard("X");
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource).toBe("---\nt: 1\n---\n\nX\n"),
+    );
+  });
+
+  it("extends from a gap beside an equation without taking the equation", async () => {
+    await using fixture = createFixture();
+    const source = "Alpha\n\n$$\nx^2\n$$\n";
+    const { controller, view } = await focused(
+      fixture,
+      source,
+      (view) => new GapCursor(view.state.doc.resolve(view.state.doc.content.size)),
+    );
+    await userEvent.keyboard(edgeKeys("start", true));
+    expect(view.state.selection.toJSON()).toEqual({ type: "text", anchor: 6, head: 1 });
+    await userEvent.keyboard("X");
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource).toBe("X\n\n$$\nx^2\n$$\n"),
+    );
   });
 });
 

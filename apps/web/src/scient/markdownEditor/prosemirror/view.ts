@@ -20,6 +20,7 @@ import { EditorView, type DirectEditorProps } from "prosemirror-view";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
+import { isMacPlatform } from "~/lib/utils";
 
 import type { ScientRichFenceContextMenuHandler } from "~/scient/presentation/RichFenceSourceActions";
 
@@ -92,6 +93,7 @@ import {
 import { destroyLazyViewport, setLazyViewportActive } from "../nodes/lazyViewport";
 import { scientMarkdownHistoryIntentKey } from "./historyIntent";
 import { ScientNestedFieldCarets } from "./nestedFieldCarets";
+import { documentEdgeSelection } from "./safeSelection";
 import type {
   ScientMarkdownLinkCopyRequest,
   ScientMarkdownLinkContextMenuAction,
@@ -273,6 +275,11 @@ export interface ScientMarkdownEditorViewOptions extends Pick<
 export interface MarkdownViewAnchor {
   readonly selection: { readonly anchor: number; readonly head: number } | null;
   readonly top: { readonly sourceOffset: number; readonly pixelOffset: number } | null;
+  /**
+   * Whether the writer could see the selection's head. The view taking over keeps it in view
+   * after placing `top`; when false or absent, a caret left off screen stays there.
+   */
+  readonly caretVisible?: boolean;
 }
 
 const FOOTNOTE_NODE_NAMES = new Set(["footnote_reference", "footnote_definition"]);
@@ -769,7 +776,36 @@ export class ScientMarkdownEditorView {
         top = { sourceOffset, pixelOffset: view.coordsAtPos(position).top - bounds.top };
       }
     }
-    return { selection, top };
+    const caret = selection ? this.headRect(view) : null;
+    const caretVisible =
+      caret !== null && caret.height > 0 && caret.bottom > bounds.top && caret.top < bounds.bottom;
+    return { selection, top, caretVisible };
+  }
+
+  /**
+   * Where the caret is drawn: in the nested field that holds it (at its own caret when focused),
+   * else at the selection's head. Its block is pinned, so this lays out nothing off screen.
+   */
+  private headRect(view: EditorView): DOMRect | null {
+    const { selection } = view.state;
+    if (selection instanceof NodeSelection) {
+      const dom = view.nodeDOM(selection.from);
+      if (!(dom instanceof HTMLElement)) return null;
+      const active = dom.ownerDocument.activeElement;
+      if (active instanceof HTMLElement && dom.contains(active)) {
+        const domSelection = dom.ownerDocument.getSelection();
+        if (domSelection?.focusNode && active.contains(domSelection.focusNode)) {
+          const range = document.createRange();
+          range.setStart(domSelection.focusNode, domSelection.focusOffset);
+          const rect = range.getClientRects()[0];
+          if (rect) return rect;
+        }
+        return active.getBoundingClientRect();
+      }
+      return dom.getBoundingClientRect();
+    }
+    const coords = view.coordsAtPos(selection.head);
+    return new DOMRect(coords.left, coords.top, 0, coords.bottom - coords.top);
   }
 
   /** Continues from another view's anchor: same selection, same line at the same height. */
@@ -807,12 +843,20 @@ export class ScientMarkdownEditorView {
       }
     }
     const alignment = ++this.anchorAlignment;
-    const top = anchor.top;
-    if (!top || !this.active) return;
-    const mappedTop = this.session.documentPositionForSourceOffset(top.sourceOffset);
-    if (mappedTop === null) return;
+    const keepCaret = anchor.caretVisible === true;
+    if ((!anchor.top && !keepCaret) || !this.active) return;
     const doc = view.state.doc;
-    const position = Math.max(0, Math.min(mappedTop, doc.content.size));
+    const mappedTop = anchor.top
+      ? this.session.documentPositionForSourceOffset(anchor.top.sourceOffset)
+      : null;
+    const top =
+      anchor.top && mappedTop !== null
+        ? {
+            position: Math.max(0, Math.min(mappedTop, doc.content.size)),
+            pixelOffset: anchor.top.pixelOffset,
+          }
+        : null;
+    if (!top && !keepCaret) return;
     // The writer scrolling, clicking or typing takes over from the alignment.
     const yield_ = () => {
       if (this.anchorAlignment === alignment) this.anchorAlignment += 1;
@@ -822,9 +866,13 @@ export class ScientMarkdownEditorView {
     const finish = () => {
       for (const type of inputs) scroller.removeEventListener(type, yield_);
     };
-    // Blocks laid out for the first time can differ from their reserved size; correct twice.
-    // A later frame does nothing once the view is hidden or closed, another anchor or the writer
-    // has taken over, or the document changed under it.
+    // A long document's blocks near the line take their real height a frame after the scroll that
+    // brought them in, so the line is corrected until it stays put for `STABLE_FRAMES` frames
+    // (`MAX_FRAMES` at most). It stops once the view is hidden or closed, another anchor or the
+    // writer takes over, or the document changes.
+    const STABLE_FRAMES = 2;
+    const MAX_FRAMES = 12;
+    let stable = 0;
     const align = (remaining: number) => {
       if (
         this.editorView !== view ||
@@ -836,16 +884,32 @@ export class ScientMarkdownEditorView {
         finish();
         return;
       }
-      const offset = view.coordsAtPos(position).top - scroller.getBoundingClientRect().top;
-      const delta = offset - top.pixelOffset;
-      if (Math.abs(delta) >= 1) scroller.scrollTop += delta;
-      if (Math.abs(delta) < 1 || remaining === 0) {
+      const bounds = scroller.getBoundingClientRect();
+      let delta = top ? view.coordsAtPos(top.position).top - bounds.top - top.pixelOffset : 0;
+      // Then the caret into view where the line alone would leave it out (further down than the
+      // other view's screen was tall); a field taller than the screen shows its start.
+      const caret = keepCaret ? this.headRect(view) : null;
+      if (caret && caret.height > 0) {
+        const height = scroller.clientHeight;
+        const caretTop = caret.top - bounds.top - delta;
+        const caretBottom = caretTop + caret.height;
+        const tall = caret.height >= height;
+        const inView = tall
+          ? caretTop <= 1 && caretBottom >= height - 1
+          : caretTop >= -1 && caretBottom <= height + 1;
+        if (!inView) delta += caretTop < 0 || tall ? caretTop : caretBottom - height;
+      }
+      if (Math.abs(delta) >= 1) {
+        scroller.scrollTop += delta;
+        stable = 0;
+      } else stable += 1;
+      if (stable >= STABLE_FRAMES || remaining === 0) {
         finish();
         return;
       }
       requestAnimationFrame(() => align(remaining - 1));
     };
-    align(2);
+    align(MAX_FRAMES);
   }
 
   get view(): EditorView | null {
@@ -2862,6 +2926,10 @@ export class ScientMarkdownEditorView {
         return true;
       }
     }
+    if (this.moveToDocumentBoundary(event)) {
+      event.preventDefault();
+      return true;
+    }
     if (matchesScientMarkdownShortcut(event, "find")) {
       event.preventDefault();
       this.requestFind();
@@ -2897,6 +2965,38 @@ export class ScientMarkdownEditorView {
       return true;
     }
     return this.handleCitationKeyDown(event) || this.handleSlashKeyDown(event);
+  }
+
+  /**
+   * Cmd+Up/Down on macOS, Ctrl+Home/End elsewhere (with Shift, extending the selection). The
+   * browser's own move cannot reach text it skipped rendering (a long document's last blocks) and
+   * leaves its selection for ProseMirror to read only later, so typing at once lands elsewhere.
+   * The move goes to the first or last writable text instead (`documentEdgeSelection`).
+   */
+  private moveToDocumentBoundary(event: KeyboardEvent): boolean {
+    const view = this.editorView;
+    if (!view || !modeIsEditable(this.mode) || event.altKey || event.isComposing) return false;
+    // A nested field (an equation, a code block) keeps its own moves.
+    if (event.target !== view.dom) return false;
+    const mac = isMacPlatform(navigator.platform);
+    const toEnd = mac
+      ? event.metaKey && !event.ctrlKey && event.key === "ArrowDown"
+      : event.ctrlKey && !event.metaKey && event.key === "End";
+    const toStart = mac
+      ? event.metaKey && !event.ctrlKey && event.key === "ArrowUp"
+      : event.ctrlKey && !event.metaKey && event.key === "Home";
+    if (!toEnd && !toStart) return false;
+    const { state } = view;
+    const target = documentEdgeSelection(state.doc, toEnd ? "end" : "start");
+    let selection: Selection = target;
+    if (event.shiftKey) {
+      // With no text to extend to, the selection stays as it is.
+      if (!(target instanceof TextSelection)) return true;
+      selection = TextSelection.between(state.selection.$anchor, target.$head);
+    }
+    const transaction = selection.eq(state.selection) ? state.tr : state.tr.setSelection(selection);
+    view.dispatch(transaction.scrollIntoView());
+    return true;
   }
 
   /**
