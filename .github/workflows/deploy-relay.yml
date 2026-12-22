@@ -77,9 +77,10 @@ jobs:
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
         with:
           node-version-file: package.json
-          cache: true
-          # SCIENT-FORK:START — a full install: `vp run` loads every package's config, and
-          # Scient's server config imports workspace packages a relay-only install lacks.
+          # SCIENT-FORK:START — no store: slower than installing without it, and it evicts CI's
+          # caches (docs/internals/ci.md). A full install: `vp run` loads every package's config,
+          # and Scient's server config imports workspace packages a relay-only install lacks.
+          cache: false
           run-install: true
           # SCIENT-FORK:END
 

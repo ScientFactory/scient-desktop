@@ -718,6 +718,80 @@ describe("CI workflow decisions", () => {
       ).toBe(runs);
   });
 
+  it("keeps setup-vp's own dependency store out of the workflows that share CI's 10 GB cache", () => {
+    const directory = new URL("../.github/workflows/", import.meta.url);
+    const users: string[] = [];
+    for (const file of NodeFS.readdirSync(directory).filter((name) => name.endsWith(".yml"))) {
+      const { jobs } = YAML.parse(NodeFS.readFileSync(new URL(file, directory), "utf8")) as {
+        jobs: Record<string, { steps?: Array<{ uses?: string; with?: Record<string, unknown> }> }>;
+      };
+      const cached = Object.values(jobs).some((job) =>
+        job.steps?.some(
+          (step) =>
+            step.uses?.startsWith("voidzero-dev/setup-vp@") &&
+            (step.with?.cache ?? false) !== false,
+        ),
+      );
+      if (cached) users.push(file);
+    }
+    // Releases, and T3's mobile and preview workflows, which Scient's runs skip. Anything else
+    // evicts main's caches with a second whole store: see Dependency caches in ci.md.
+    expect(users.toSorted()).toEqual([
+      "mobile-eas-preview.yml",
+      "mobile-eas-production.yml",
+      "mobile-showcase-screenshots.yml",
+      "relay-preview-cleanup.yml",
+      "relay-preview.yml",
+      "release.yml",
+      "scheduled-stable-candidate.yml",
+      "web-preview.yml",
+    ]);
+  });
+
+  it("saves packaging's large caches only from main", () => {
+    type Step = { name?: string; if?: string; uses?: string; with?: { path?: string } };
+    const LARGE = /scient-speech-probe|msvc\.outputs\.spectre|electron-builder/;
+    const contexts = {
+      pull_request: "refs/pull/1/merge",
+      merge_group: "refs/heads/gh-readonly-queue/main/pr-1-abc",
+      push: "refs/heads/main",
+      schedule: "refs/heads/main",
+    };
+    const saves: string[] = [];
+    for (const [file, id] of [
+      ["windows-packaging.yml", "package_windows"],
+      ["linux-packaging.yml", "appimage"],
+    ] as const) {
+      const { jobs } = YAML.parse(
+        NodeFS.readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8"),
+      ) as { jobs: Record<string, { steps: Array<Step> }> };
+      for (const step of jobs[id]!.steps) {
+        if (!step.uses?.startsWith("actions/cache") || !LARGE.test(step.with?.path ?? "")) continue;
+        if (step.uses.startsWith("actions/cache/restore@")) continue;
+        // A plain actions/cache step has no condition here, so it would save from every event.
+        const condition = (step.if ?? "true")
+          .replace(/^\$\{\{ | \}\}$/g, "")
+          .replaceAll(".cache-hit", '["cache-hit"]');
+        const missed = { outputs: { "cache-hit": "false" } };
+        for (const [event_name, ref] of Object.entries(contexts))
+          expect(
+            NodeVM.runInNewContext(condition, {
+              github: { event_name, ref },
+              steps: { speech_cache: missed, spectre_cache: missed, electron_cache: missed },
+            }),
+            `${file}: ${step.name} on ${event_name}`,
+          ).toBe(ref === "refs/heads/main");
+        saves.push(`${file}: ${step.name}`);
+      }
+    }
+    expect(saves).toEqual([
+      "windows-packaging.yml: Save Spectre-mitigated MSVC libraries",
+      "windows-packaging.yml: Save verified speech probe inputs",
+      "windows-packaging.yml: Save Electron downloads",
+      "linux-packaging.yml: Save verified speech probe inputs",
+    ]);
+  });
+
   it("installs the C toolchain only when the image's cannot build a pthread program", () => {
     type Step = { name?: string; id?: string; if?: string; run?: string };
     const steps = workflow.jobs.test!.steps! as Array<Step>;
