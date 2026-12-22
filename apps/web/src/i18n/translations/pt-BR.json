@@ -30120,9 +30120,9 @@
   "22cf74b9bb13079a": ["Pré-visualização dividida: ", ["mode"]],
   "4c43e45cea232c94": "Visualização do documento",
   "ad353a1db8bf4916": "Procurando o documento",
-  "e6de9458fa36e7be": "Escolha o documento a compilar",
   "cf9db2cc9c882b31": "Nenhum documento compilável encontrado",
   "756cc50489dc986e": [["status"], " · PDF anterior"],
+  "6b0b236741971672": "Verificando a origem do PDF",
   "0784b8513fecb30b": [
     [
       "count",
@@ -30159,7 +30159,6 @@
       }
     ]
   ],
-  "e0eae022391a3cdb": [["label"], ": ", ["message"]],
   "3d7bbc303ccd2dd1": "Mais ações",
   "90e97666af20d9d8": "Mensagens de compilação",
   "9060708839de962f": "A compilação falhou sem diagnósticos do compilador. Verifique a cadeia de ferramentas LaTeX e recompile.",
@@ -30171,10 +30170,7 @@
   "ecbace0988d04291": "Escolha Recompilar PDF para criar o documento tipografado com sua instalação local do TeX.",
   "70ecbe028585bdad": "Mensagens de compilação",
   "880fcf69f33d19c8": "Verificar referências",
-  "bedb5b6e645c757a": "Status da compilação indisponível",
   "39c0255aa5f67a91": "A compilação falhou · Ver detalhes",
-  "9c7810b746c9388f": "Recompilação necessária",
-  "484b0b712c89b447": "Verificando a origem do PDF",
   "77fd4606dcd75091": [
     "Compilado a partir de ",
     {
@@ -30182,6 +30178,7 @@
       "v": "v"
     }
   ],
+  "3cf9a2b956fdfed2": "Escolha o documento a compilar",
   "be4453b240f760dd": "Falha ao salvar",
   "ff018970417afef3": "Não foi possível guardar a cópia de recuperação local. Mantenha este documento aberto até que o salvamento no workspace seja concluído.",
   "0003f29a84aef790": "O algoritmo não é editável.",
@@ -30370,7 +30367,6 @@
   "ba67a7713244bfe2": "Lado a lado",
   "af880212ddb2538a": "Visual",
   "31fd8dc3c2f208d5": "Nenhuma cadeia de ferramentas LaTeX encontrada",
-  "4cd37e6e1e7e76e6": "Instale o TeX Live, o MiKTeX ou o Tectonic para compilar PDFs.",
   "11558aea3a434bb2": "Instalando o TinyTeX…",
   "de4aa17786854707": ["Instalando pacotes LaTeX: ", ["packages"], "…"],
   "6c61538f322b7b2a": [

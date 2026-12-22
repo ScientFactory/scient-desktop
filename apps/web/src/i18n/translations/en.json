@@ -29800,9 +29800,9 @@
   "22cf74b9bb13079a": ["Split preview: ", ["mode"]],
   "4c43e45cea232c94": "Document view",
   "ad353a1db8bf4916": "Finding document",
-  "e6de9458fa36e7be": "Choose the document to compile",
   "cf9db2cc9c882b31": "No compiling document found",
   "756cc50489dc986e": [["status"], " · Previous PDF"],
+  "6b0b236741971672": "Checking PDF source",
   "0784b8513fecb30b": [
     [
       "count",
@@ -29839,7 +29839,6 @@
       }
     ]
   ],
-  "e0eae022391a3cdb": [["label"], ": ", ["message"]],
   "3d7bbc303ccd2dd1": "More actions",
   "90e97666af20d9d8": "Build messages",
   "9060708839de962f": "The build failed without compiler diagnostics. Check the LaTeX toolchain and rebuild.",
@@ -29851,10 +29850,7 @@
   "ecbace0988d04291": "Choose Rebuild PDF to create the typeset document with your local TeX installation.",
   "70ecbe028585bdad": "Build messages",
   "880fcf69f33d19c8": "Check references",
-  "bedb5b6e645c757a": "Build status unavailable",
   "39c0255aa5f67a91": "Build failed · View details",
-  "9c7810b746c9388f": "Rebuild required",
-  "484b0b712c89b447": "Checking PDF source",
   "77fd4606dcd75091": [
     "Compiled from ",
     {
@@ -29862,6 +29858,7 @@
       "v": "v"
     }
   ],
+  "3cf9a2b956fdfed2": "Choose the document to compile",
   "be4453b240f760dd": "Save failed",
   "ff018970417afef3": "The local recovery copy could not be stored. Keep this document open until its workspace save succeeds.",
   "0003f29a84aef790": "The algorithm is not editable.",
@@ -30045,7 +30042,6 @@
   "ba67a7713244bfe2": "Split",
   "af880212ddb2538a": "Visual",
   "31fd8dc3c2f208d5": "No LaTeX toolchain found",
-  "4cd37e6e1e7e76e6": "Install TeX Live, MiKTeX, or Tectonic to build PDFs.",
   "11558aea3a434bb2": "Installing TinyTeX…",
   "de4aa17786854707": ["Installing LaTeX packages: ", ["packages"], "…"],
   "6c61538f322b7b2a": [

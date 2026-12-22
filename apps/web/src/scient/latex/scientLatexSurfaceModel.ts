@@ -53,9 +53,6 @@ const LATEX_SPLIT_BOUNDS = {
 
 /** `msg()` strings: resolve them with `useMessages()` where they are shown. */
 export const LATEX_TOOLCHAIN_MISSING_TITLE = msg("No LaTeX toolchain found");
-export const LATEX_TOOLCHAIN_MISSING_HINT = msg(
-  "Install TeX Live, MiKTeX, or Tectonic to build PDFs.",
-);
 const LATEX_INSTALLING_LABEL = msg("Installing TinyTeX…");
 
 /** Past this many names the count says more than the list the strip can show. */
@@ -165,6 +162,8 @@ export interface LatexStatusStripModel {
   readonly state: ScientLatexBuildState;
   readonly busy: boolean;
   readonly label: string;
+  /** A first build fetching packages, which may take minutes: the sentence that says so. */
+  readonly firstBuildInstall: string | null;
   readonly errorCount: number;
   readonly warningCount: number;
   readonly stale: boolean;
@@ -425,19 +424,22 @@ export function latexStatusStripModel(
     snapshot?.diagnostics.find((diagnostic) => diagnostic.severity === "error") ??
     snapshot?.diagnostics[0] ??
     null;
+  // No descriptor means this document has never produced a PDF here, so this fetch is the one
+  // standing between the reader and their first one — and the only one worth setting
+  // expectations for: it may take minutes.
+  const firstBuildInstall =
+    !installing && installingPackages.length > 0 && descriptor === null
+      ? latexFirstBuildInstallingLabel(installingPackages, resolve)
+      : null;
 
   return {
     state,
     busy,
+    // A first build's fetch is said by `firstBuildInstall`; the label keeps the build's state.
     label: installing
       ? resolve(LATEX_INSTALLING_LABEL)
-      : installingPackages.length > 0
-        ? // No descriptor means this document has never produced a PDF here, so
-          // this fetch is the one standing between the reader and their first
-          // one — and the only one worth setting expectations for.
-          descriptor === null
-          ? latexFirstBuildInstallingLabel(installingPackages, resolve)
-          : latexInstallingPackagesLabel(installingPackages, resolve)
+      : installingPackages.length > 0 && firstBuildInstall === null
+        ? latexInstallingPackagesLabel(installingPackages, resolve)
         : toolchainMissing
           ? resolve(LATEX_TOOLCHAIN_MISSING_TITLE)
           : busy
@@ -447,6 +449,7 @@ export function latexStatusStripModel(
               : generated?.bindingStatus === "stale" && state === "idle"
                 ? resolve(msg("Rebuild required"))
                 : buildLabel(state, resolve),
+    firstBuildInstall,
     errorCount: counts.errors,
     warningCount: counts.warnings,
     stale: generated?.bindingStatus === "stale",
@@ -460,4 +463,77 @@ export function latexStatusStripModel(
     viewer:
       descriptor !== null ? "pdf" : state === "failed" ? "diagnostics" : busy ? "building" : "idle",
   };
+}
+
+/**
+ * The header's messages beyond the result counts, each said once. The build cycle's state comes
+ * with every save: beside Rebuild, giving way first. A problem that blocks the build or asks for
+ * an action, or a first build's wait of minutes, is rare and needs a sentence: in the band under
+ * the row, beside the toolchain card.
+ */
+export interface LatexHeaderMessages {
+  readonly progress: LatexHeaderProgress | null;
+  readonly problems: ReadonlyArray<LatexHeaderProblem>;
+}
+
+export type LatexHeaderProgress =
+  | "finding-document"
+  | "building"
+  | "rebuild-required"
+  | "checking-source";
+
+export type LatexHeaderProblem =
+  | { readonly kind: "choose-document" }
+  | { readonly kind: "no-document"; readonly message: string | null }
+  | { readonly kind: "status-unavailable" }
+  | { readonly kind: "overleaf-conflicts"; readonly count: number }
+  | { readonly kind: "save-failed"; readonly message: string }
+  | { readonly kind: "navigation"; readonly label: string; readonly message: string }
+  | { readonly kind: "first-build-install"; readonly message: string };
+
+export function latexHeaderMessages(input: {
+  readonly status: LatexStatusStripModel;
+  /** The document to compile: found, still looked for, to choose, or none. */
+  readonly document: "found" | "finding" | "choose" | { readonly none: string | null };
+  /** The toolchain card is on screen and says the missing toolchain and its install. */
+  readonly toolchainCardShown: boolean;
+  readonly pdfOutdated: boolean;
+  /** Rebuild cannot start, so the row does not ask for it. */
+  readonly rebuildBlocked: boolean;
+  readonly checkingSource: boolean;
+  readonly overleafConflicts: number;
+  readonly saveError: string | null;
+  readonly navigationNotice: { readonly label: string; readonly message: string } | null;
+}): LatexHeaderMessages {
+  const { status } = input;
+  const problems: LatexHeaderProblem[] = [];
+  if (input.document === "choose") problems.push({ kind: "choose-document" });
+  else if (typeof input.document === "object") {
+    problems.push({ kind: "no-document", message: input.document.none });
+  }
+  if (status.offline) problems.push({ kind: "status-unavailable" });
+  if (input.overleafConflicts > 0) {
+    problems.push({ kind: "overleaf-conflicts", count: input.overleafConflicts });
+  }
+  if (input.saveError !== null) problems.push({ kind: "save-failed", message: input.saveError });
+  if (input.navigationNotice !== null)
+    problems.push({ kind: "navigation", ...input.navigationNotice });
+  if (status.firstBuildInstall !== null) {
+    problems.push({ kind: "first-build-install", message: status.firstBuildInstall });
+  }
+
+  const progress: LatexHeaderProgress | null =
+    input.document === "finding"
+      ? "finding-document"
+      : status.busy && !input.toolchainCardShown
+        ? "building"
+        : // A failure is said by its result, and the status by the band, before an outdated PDF.
+          status.busy || status.offline || status.state === "failed"
+          ? null
+          : input.pdfOutdated && !input.rebuildBlocked
+            ? "rebuild-required"
+            : input.checkingSource
+              ? "checking-source"
+              : null;
+  return { progress, problems };
 }

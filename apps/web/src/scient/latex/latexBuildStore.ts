@@ -221,6 +221,8 @@ async function pollStatus(
     });
     if (!isCurrentIssue(loop, issued)) return;
     applySnapshot(key, snapshot);
+    // Asked after any request still unanswered, this answer covers it.
+    setRequesting(key, false);
     if (buildOnOpen === "always") {
       pendingRebuilds.delete(key);
       runBuild(key, target, loop);
@@ -230,6 +232,7 @@ async function pollStatus(
   } catch (error) {
     if (!isCurrentIssue(loop, issued)) return;
     applyTransportError(key, error);
+    setRequesting(key, false);
     // The retry inherits the open's intent: a document opened with a build
     // owed to it still owes that build once the environment answers.
     schedulePoll(key, target, loop, LATEX_OFFLINE_POLL_INTERVAL_MS, buildOnOpen);
@@ -258,7 +261,9 @@ async function runRequest(
     applyTransportError(key, error);
     schedulePoll(key, target, loop, LATEX_OFFLINE_POLL_INTERVAL_MS);
   } finally {
-    setRequesting(key, false);
+    // An answer a newer poll overtook was dropped: the request stays pending
+    // until that poll's answer, asked after it, is shown, or the loop stops.
+    if (isCurrentIssue(loop, issued)) setRequesting(key, false);
   }
 }
 
@@ -333,7 +338,10 @@ function releaseWatcher(key: string, loop: WatchLoop): void {
   if (loop.watchers > 0) return;
   loop.stopped = true;
   clearTimer(loop);
-  if (loops.get(key) === loop) loops.delete(key);
+  if (loops.get(key) !== loop) return;
+  loops.delete(key);
+  // Its answers are no longer shown: nothing it asked for is pending.
+  setRequesting(key, false);
 }
 
 /**

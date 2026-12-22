@@ -30108,9 +30108,9 @@
   "22cf74b9bb13079a": ["Vista previa dividida: ", ["mode"]],
   "4c43e45cea232c94": "Vista del documento",
   "ad353a1db8bf4916": "Buscando el documento",
-  "e6de9458fa36e7be": "Elige el documento que compilar",
   "cf9db2cc9c882b31": "No se encontró ningún documento compilable",
   "756cc50489dc986e": [["status"], " · PDF anterior"],
+  "6b0b236741971672": "Comprobando el origen del PDF",
   "0784b8513fecb30b": [
     [
       "count",
@@ -30147,7 +30147,6 @@
       }
     ]
   ],
-  "e0eae022391a3cdb": [["label"], ": ", ["message"]],
   "3d7bbc303ccd2dd1": "Más acciones",
   "90e97666af20d9d8": "Mensajes de compilación",
   "9060708839de962f": "La compilación falló sin diagnósticos del compilador. Revisa las herramientas de LaTeX y vuelve a compilar.",
@@ -30159,10 +30158,7 @@
   "ecbace0988d04291": "Elige Volver a compilar el PDF para crear el documento compuesto con tu instalación local de TeX.",
   "70ecbe028585bdad": "Mensajes de compilación",
   "880fcf69f33d19c8": "Revisar las referencias",
-  "bedb5b6e645c757a": "El estado de compilación no está disponible",
   "39c0255aa5f67a91": "La compilación falló · Ver detalles",
-  "9c7810b746c9388f": "Hay que volver a compilar",
-  "484b0b712c89b447": "Comprobando el origen del PDF",
   "77fd4606dcd75091": [
     "Compilado a partir de ",
     {
@@ -30170,6 +30166,7 @@
       "v": "v"
     }
   ],
+  "3cf9a2b956fdfed2": "Elige el documento que compilar",
   "be4453b240f760dd": "Falló el guardado",
   "ff018970417afef3": "No se pudo guardar la copia de recuperación local. Mantén este documento abierto hasta que se guarde correctamente en el espacio de trabajo.",
   "0003f29a84aef790": "El algoritmo no es editable.",
@@ -30353,7 +30350,6 @@
   "ba67a7713244bfe2": "Dividido",
   "af880212ddb2538a": "Visual",
   "31fd8dc3c2f208d5": "No se encontraron herramientas de LaTeX",
-  "4cd37e6e1e7e76e6": "Instala TeX Live, MiKTeX o Tectonic para compilar PDF.",
   "11558aea3a434bb2": "Instalando TinyTeX…",
   "de4aa17786854707": ["Instalando paquetes de LaTeX: ", ["packages"], "…"],
   "6c61538f322b7b2a": [

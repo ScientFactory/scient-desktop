@@ -7,7 +7,8 @@ import type {
   ScientLatexManagedInstallState,
   ScientLatexUnusableToolchain,
 } from "@t3tools/contracts";
-import { Download, LoaderCircle, RotateCw, TriangleAlert } from "lucide-react";
+import { Download, RotateCw, TriangleAlert } from "lucide-react";
+import { Spinner } from "~/components/ui/spinner";
 import { useGT, useMessages } from "gt-react";
 
 import { latexSetupCardModel } from "./latexToolchainSetupModel";
@@ -45,7 +46,13 @@ export function LatexToolchainSetupCard(props: {
   return (
     <div className="scient-latex-placeholder scient-latex-tools-notice" aria-live="polite">
       {model.busy ? (
-        <LoaderCircle className="size-5 text-muted-foreground" aria-hidden="true" />
+        <Spinner
+          size="lg"
+          tone="muted"
+          role={undefined}
+          aria-label={undefined}
+          aria-hidden="true"
+        />
       ) : model.kind === "failed" ? (
         <TriangleAlert className="size-5 text-destructive" aria-hidden="true" />
       ) : model.kind === "offer" ? (

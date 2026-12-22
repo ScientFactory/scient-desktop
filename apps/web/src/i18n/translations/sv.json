@@ -29940,9 +29940,9 @@
   "22cf74b9bb13079a": ["Delad förhandsvisning: ", ["mode"]],
   "4c43e45cea232c94": "Dokumentvy",
   "ad353a1db8bf4916": "Söker dokument",
-  "e6de9458fa36e7be": "Välj dokumentet som ska kompileras",
   "cf9db2cc9c882b31": "Inget dokument att kompilera hittades",
   "756cc50489dc986e": [["status"], " · Föregående PDF"],
+  "6b0b236741971672": "Kontrollerar PDF-källan",
   "0784b8513fecb30b": [
     [
       "count",
@@ -29979,7 +29979,6 @@
       }
     ]
   ],
-  "e0eae022391a3cdb": [["label"], ": ", ["message"]],
   "3d7bbc303ccd2dd1": "Fler åtgärder",
   "90e97666af20d9d8": "Byggmeddelanden",
   "9060708839de962f": "Bygget misslyckades utan kompilatordiagnostik. Kontrollera LaTeX-verktygskedjan och bygg om.",
@@ -29991,10 +29990,7 @@
   "ecbace0988d04291": "Välj Bygg om PDF för att skapa det typsatta dokumentet med din lokala TeX-installation.",
   "70ecbe028585bdad": "Byggmeddelanden",
   "880fcf69f33d19c8": "Kontrollera referenser",
-  "bedb5b6e645c757a": "Byggstatus är inte tillgänglig",
   "39c0255aa5f67a91": "Bygget misslyckades · Visa detaljer",
-  "9c7810b746c9388f": "Ombyggnad krävs",
-  "484b0b712c89b447": "Kontrollerar PDF-källan",
   "77fd4606dcd75091": [
     "Kompilerad från ",
     {
@@ -30002,6 +29998,7 @@
       "v": "v"
     }
   ],
+  "3cf9a2b956fdfed2": "Välj dokumentet som ska kompileras",
   "be4453b240f760dd": "Sparningen misslyckades",
   "ff018970417afef3": "Den lokala återställningskopian kunde inte lagras. Håll dokumentet öppet tills sparningen i arbetsytan lyckas.",
   "0003f29a84aef790": "Algoritmen kan inte redigeras.",
@@ -30185,7 +30182,6 @@
   "ba67a7713244bfe2": "Delad",
   "af880212ddb2538a": "Visuell",
   "31fd8dc3c2f208d5": "Ingen LaTeX-verktygskedja hittades",
-  "4cd37e6e1e7e76e6": "Installera TeX Live, MiKTeX eller Tectonic för att bygga PDF:er.",
   "11558aea3a434bb2": "Installerar TinyTeX…",
   "de4aa17786854707": ["Installerar LaTeX-paket: ", ["packages"], "…"],
   "6c61538f322b7b2a": [

@@ -80,7 +80,7 @@ service is required for the writing workflow.
 ### Save and manage personal templates
 
 Open the document's main `.tex` file, then choose **Document > Save as template…**
-in Visual, or **More > Save as template…** in the other views. Enter a name and
+in Visual, or **More > Save as template…** in any view. Enter a name and
 choose **Save**. If that name already exists, the action becomes **Replace**.
 The saved template clears its supported title field for the next document.
 When this file is associated with a personal template, **Update “name”** replaces
@@ -118,10 +118,26 @@ change the right pane, and drag the divider to resize it. Choosing a view also
 updates the device preference used when opening other LaTeX files. Newly created
 LaTeX documents open in Visual.
 
-PDF, Visual and Split share one header row: build status and search, the view
-switch, sidebar/page/zoom controls, then Rebuild and More. Split also offers its
-PDF/Visual selector. In narrow panes some controls move into More. Source keeps
-the view switch in the same position.
+PDF, Visual and Split share one header row. On the left: the view switch,
+Split's PDF/Visual selector beside it, then search and the sidebar, page and
+zoom controls. PDF and Visual leave the selector's place empty, so going to or
+from Split moves nothing else in the row. At the right end: the build messages,
+Rebuild and More. Source shows the view switch, the build messages, Rebuild and
+More in the same places.
+A longer build message moves nothing else, and selecting a count opens the
+messages under it, at the right. While a build runs, the messages say so
+(Building…, with Previous PDF while the last PDF stays on screen) and Rebuild's
+icon turns; pointing at Rebuild or reaching it with the keyboard shows its
+cross, with the word Cancel when the header has room. In narrow panes some controls move into More, and the build
+messages give way first: Rebuild then shows the state itself, with a dot when
+the PDF is out of date (its tooltip gives the reason). A save never moves
+the other controls. A problem that stops the build or asks for something (no
+document or several to compile, build status unavailable, Overleaf conflicts, a
+failed save, a missing LaTeX toolchain or its installation) is said once, in a
+band under the header row, which moves the document down until it is settled.
+The first build of a document that needs LaTeX packages says there which
+packages it installs, since that can take a few minutes; later installs take
+seconds and show as the build's progress.
 
 The sidebar's **Outline** navigates document headings. Visual's page controls use
 its current browser layout; PDF's controls use the compiled PDF. Clicking a
@@ -449,17 +465,19 @@ as Figure and Table are.
 Babel and custom language setups show their current language but stay controlled
 in Source. Compiler and font configuration can also be edited there. Changing a
 document's language does not change the language default for new documents.
-Use **Document > Compiler** in Visual, or **More > Compiler** in the other views,
+Use **Document > Compiler** in Visual, or **More > Compiler** in any view,
 for this document's compiler.
 
 ### Find and replace
 
 Click the header search field or press Ctrl/Cmd+F. Type a query to show the
 match count and navigation arrows; Enter advances, and Escape clears the search
-and returns to the text. Visual's **Document > Find & Replace** opens the full
-bar under the writing toolbar, with Replace and Replace all. The menu items
-**Find & Replace** and **Symbols & structures** have the same names and shortcuts
-as in the Markdown editor.
+and returns to the text. In a narrow header the field gets shorter, then becomes
+a magnifier icon that opens it; there the count and arrows are left out, and
+Enter and Shift+Enter still move between matches. Visual's **Document > Find &
+Replace** opens the full bar under the writing toolbar, with Replace and Replace
+all. The menu items **Find & Replace** and **Symbols & structures** have the
+same names and shortcuts as in the Markdown editor.
 
 Visual search covers text in the main document editor. It does not search every
 visible field: titles, captions, table cells and other nested object fields are
@@ -1641,7 +1659,8 @@ fragment on its own. A single, unambiguous static dependency is enough; common
 
 If the source belongs to more than one document, or Scient cannot safely infer
 the root (for example, because an input is computed by a TeX macro or uses an
-unsupported inclusion command), choose the document in the LaTeX toolbar.
+unsupported inclusion command), choose the document in the band under the
+header row.
 Scient will not guess between possible roots.
 You can also state the root explicitly near the top of the included file:
 
@@ -1904,14 +1923,15 @@ and save. Active composition, unconverted input or a failed save can stop that
 preparation. Overleaf conflicts require a decision; ordinary local-save conflict
 handling does not authorize sync to overwrite a collaborator's changes.
 
-While this file has Overleaf conflict marks, the build status explains how many
-conflicts need settling. See [Overleaf](./overleaf.md) for linking, syncing and
+While this file has Overleaf conflict marks, the band under the header row says
+how many conflicts need settling. See [Overleaf](./overleaf.md) for linking, syncing and
 conflict resolution.
 
 ## Build and review
 
 Choose **Rebuild PDF** to build after the current source has been saved. When a
-build can be cancelled, that header action becomes **Cancel**. It requests
+build can be cancelled, pointing at that header action, or reaching it with the
+keyboard, shows a cross, and **Cancel** when the header has room. It requests
 cancellation; it does not delete the last successful PDF or promise an immediate
 stop.
 **Settings → Documents → LaTeX → PDF compilation** offers **Auto-compile**, **On save**,
@@ -1932,8 +1952,9 @@ The last successful PDF stays readable while building.
 A failed unchanged revision is not retried automatically; change the source or
 choose Rebuild. Compile errors leave the last successful PDF readable.
 
-Open build errors and warnings from their counts in the header, or from
-**Build failed · View details**; each one shows
+Open build errors and warnings from their counts in the header. A failed build
+with no error count shows **Build failed · View details** instead, which opens
+the same messages; each one shows
 the file and line it came from when the compiler reported one. Click a message
 that names a project file to open that file at the reported line.
 
@@ -1961,8 +1982,8 @@ were read, not visual identity between PDF and Visual.
 
 ### Save a PDF copy
 
-Choose **Document > Export > PDF** in Visual or **More > Export > PDF** in the
-other views. The file-header download action offers the same export. Export first
+Choose **Document > Export > PDF** in Visual or **More > Export > PDF** in any
+view. The file-header download action offers the same export. Export first
 finishes pending document input and saves, then rechecks the build; update the PDF
 if the action is unavailable or asks for a rebuild. Export does not turn an old
 PDF into a current one.
@@ -1973,8 +1994,8 @@ LaTeX export error, so a closed export action alone is not proof of delivery.
 
 ## Export to Word
 
-Save the source, choose the document root in the LaTeX toolbar if Scient has not
-found one, then select **Document > Export > Word** in Visual, or
+Save the source, choose the document root in the band under the header row if
+Scient has not found one, then select **Document > Export > Word** in Visual, or
 **More > Export > Word** in the other views.
 Word export waits for the same document saves and field completion as Rebuild
 PDF. Scient converts the selected LaTeX
@@ -2036,14 +2057,16 @@ document's source mapping and does not require a PDF build.
 
 The PDF keeps your place across rebuilds: your page, zoom, scroll position, and
 search query stay put while a new version comes in. The LaTeX header shows
-**Rebuild required** when the source is newer than the compiled PDF, and
-**Previous PDF** while a rebuild is running. If the replacement cannot be
+**Rebuild required** when the source is newer than the compiled PDF and a
+rebuild can start (not while a problem under the header blocks it), and
+**Previous PDF** while a rebuild is running; in a narrow header, Rebuild shows
+them with a dot and a turning icon. If the replacement cannot be
 authorized or loaded, the previous PDF stays readable and **Try again** retries
 the update without discarding your place.
 
 ## Choose a LaTeX engine
 
-**Document > Compiler** in Visual, or **More > Compiler** in the other views,
+**Document > Compiler** in Visual, or **More > Compiler** in any view,
 offers **Automatic**, **Tectonic**, **pdfLaTeX**, **XeLaTeX** (recommended for Hebrew), and **LuaLaTeX**.
 Choosing an engine first saves pending document edits, updates
 the root's portable compiler directive, saves it, and rebuilds:
