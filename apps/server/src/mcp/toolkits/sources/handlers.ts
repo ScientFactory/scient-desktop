@@ -26,6 +26,7 @@ import {
   type ScientSourcesOrganizeAction,
   scientSourceReadingState,
   type ScientSourceReadingStatus,
+  type ScientSourceRecord,
   type ScientSourceStudyDesign,
   type ScientSourceType,
 } from "@scientfactory/scient-sources";
@@ -218,6 +219,7 @@ import {
 import { ReferenceIdentifierLookup } from "../../../scient/references/ReferenceCheck.ts";
 import {
   checkSourceQuotes,
+  pdfAttachments,
   readSourceText,
   searchSourceFullText,
 } from "../../../scient/sources/SourceFullText.ts";
@@ -628,17 +630,23 @@ const heldHere = (input: {
 }) =>
   input.scope === "project" || (input.includeSublibraries === true && input.scope !== "library");
 
-/** The store that holds this source: the project's own first, then My Library beside it. */
+/**
+ * The store that holds this source: the project's own first, then My Library beside it. A project
+ * moved back shares its IDs with the Library, so a copy without what is asked for gives way.
+ */
 const resolveStoreHolding = Effect.fn("ScientSourcesToolkit.resolveHolding")(function* (
   input: Destination,
   sourceId: string,
+  has: (record: ScientSourceRecord) => boolean = () => true,
 ) {
   const store = yield* resolveReadableStore(input);
   const beside = yield* libraryBeside(store);
-  if (!beside || (yield* attempt(() => readScientSourceRecord(store.store, sourceId))))
-    return store;
+  if (!beside) return store;
+  const own = yield* attempt(() => readScientSourceRecord(store.store, sourceId));
+  if (own && has(own)) return store;
   const held = yield* sourceIdIn(beside, sourceId);
-  return (yield* attempt(() => readScientSourceRecord(beside.store, held))) ? beside : store;
+  const theirs = yield* attempt(() => readScientSourceRecord(beside.store, held));
+  return theirs && (!own || has(theirs)) ? beside : store;
 });
 
 /** An outside call that names no project. */
@@ -2693,8 +2701,9 @@ export const searchScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.
   if (!beside) return own;
   const theirs = yield* searchStore(beside, input);
   // Scores of two stores do not compare, so their hits take turns.
-  const seen = new Set(own.hits.map((hit) => hit.sourceId));
-  const added = theirs.hits.filter((hit) => !seen.has(hit.sourceId));
+  const pdfOf = (hit: (typeof own.hits)[number]) => `${hit.sourceId}\0${hit.attachmentId}`;
+  const seen = new Set(own.hits.map(pdfOf));
+  const added = theirs.hits.filter((hit) => !seen.has(pdfOf(hit)));
   const hits = Array.from({ length: Math.max(own.hits.length, added.length) }, (_, index) => [
     ...own.hits.slice(index, index + 1),
     ...added.slice(index, index + 1),
@@ -2711,14 +2720,19 @@ export const searchScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.
   };
 });
 
-const readScientSourceTextForInvocation = Effect.fn("ScientSourcesToolkit.readText")(
+export const readScientSourceTextForInvocation = Effect.fn("ScientSourcesToolkit.readText")(
   function* (input: {
     readonly sourceId: string;
     readonly attachmentId?: string;
     readonly fromPage?: number;
     readonly maxCharacters?: number;
   }) {
-    const store = yield* resolveStoreHolding({}, input.sourceId);
+    const store = yield* resolveStoreHolding({}, input.sourceId, (record) =>
+      pdfAttachments(record).some(
+        ({ attachmentId }) =>
+          input.attachmentId === undefined || attachmentId === input.attachmentId,
+      ),
+    );
     if (store.kind !== "project" && !store.exists) return { outcome: "source-not-found" as const };
     const sourceId = yield* sourceIdIn(store, input.sourceId);
     const persist = yield* storesFullText(store);
@@ -2735,70 +2749,51 @@ const readScientSourceTextForInvocation = Effect.fn("ScientSourcesToolkit.readTe
   },
 );
 
-interface QuoteCheck {
-  readonly libraryId?: string;
-  readonly projectId?: string;
-  readonly quotes: ReadonlyArray<{ readonly quote: string; readonly sourceId?: string }>;
-  readonly includeSublibraries?: boolean;
-  readonly scope?: "project" | "library";
-}
-
-const checkQuotesIn = Effect.fn("ScientSourcesToolkit.checkQuotesIn")(function* (
-  store: ReadableStore,
-  input: QuoteCheck,
-) {
-  if (store.kind !== "project" && !store.exists) {
-    return {
-      results: input.quotes.slice(0, 25).map(() => ({ outcome: "not-indexed" as const })),
-    };
-  }
-  const quotes = yield* Effect.forEach(input.quotes.slice(0, 25), ({ quote, sourceId }) =>
-    sourceId === undefined
-      ? Effect.succeed({ quote })
-      : sourceIdIn(store, sourceId).pipe(Effect.map((resolved) => ({ quote, sourceId: resolved }))),
-  );
-  const persist = yield* storesFullText(store);
-  const { ids: sourceIds, warning } = yield* projectSourceIds(store, input);
-  const results = yield* attempt(() =>
-    checkSourceQuotes({
-      root: store.store,
-      quotes,
-      persist,
-      ...(sourceIds ? { sourceIds } : {}),
-    }),
-  );
-  return { results, ...(warning ? { warning } : {}) };
-});
-
 export const checkScientSourceQuotesForInvocation = Effect.fn("ScientSourcesToolkit.checkQuotes")(
-  function* (input: QuoteCheck) {
+  function* (input: {
+    readonly libraryId?: string;
+    readonly projectId?: string;
+    readonly quotes: ReadonlyArray<{ readonly quote: string; readonly sourceId?: string }>;
+    readonly includeSublibraries?: boolean;
+    readonly scope?: "project" | "library";
+  }) {
     const store = yield* resolveReadableStore(input);
-    const own = yield* checkQuotesIn(store, input);
-    const beside = heldHere(input) ? null : yield* libraryBeside(store);
-    const missed = own.results.flatMap((result, index) => (located(result) ? [] : [index]));
-    if (!beside || missed.length === 0) return own;
-    const { results } = yield* checkQuotesIn(beside, {
-      ...input,
-      quotes: missed.map((index) => input.quotes[index]!),
+    if (store.kind !== "project" && !store.exists) {
+      return {
+        results: input.quotes.slice(0, 25).map(() => ({ outcome: "not-indexed" as const })),
+      };
+    }
+    const quotes = yield* Effect.forEach(input.quotes.slice(0, 25), ({ quote, sourceId }) =>
+      sourceId === undefined
+        ? Effect.succeed({ quote })
+        : sourceIdIn(store, sourceId).pipe(
+            Effect.map((resolved) => ({ quote, sourceId: resolved })),
+          ),
+    );
+    const persist = yield* storesFullText(store);
+    const { ids: sourceIds, warning } = yield* projectSourceIds(store, input);
+    const whole = heldHere(input) ? null : yield* libraryBeside(store);
+    const results = yield* attempt(async () => {
+      const aliases = whole ? await readScientLibraryAliases(whole.library) : null;
+      return checkSourceQuotes({
+        root: store.store,
+        quotes,
+        persist,
+        ...(sourceIds ? { sourceIds } : {}),
+        ...(whole && aliases
+          ? {
+              beside: {
+                root: whole.store,
+                persist: false,
+                idOf: (sourceId: string) => resolveScientLibraryAlias(aliases, sourceId),
+              },
+            }
+          : {}),
+      });
     });
-    const better = new Map(missed.map((index, position) => [index, results[position]!]));
-    return {
-      results: own.results.map((result, index) => {
-        const theirs = better.get(index);
-        return theirs && (located(theirs) || result.outcome === "source-not-found")
-          ? theirs
-          : result;
-      }),
-    };
+    return { results, ...(warning ? { warning } : {}) };
   },
 );
-
-/** Whether a check settled where the quote is, or that several sources hold it. */
-const located = ({ outcome }: { readonly outcome: string }) =>
-  outcome !== "not-found" &&
-  outcome !== "not-indexed" &&
-  outcome !== "no-text" &&
-  outcome !== "source-not-found";
 
 const saveScientSourcePageForInvocation = Effect.fn("ScientSourcesToolkit.savePage")(
   function* (input: {

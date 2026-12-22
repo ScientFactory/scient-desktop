@@ -19,9 +19,11 @@ import {
 } from "@scientfactory/scient-sources/project-pins";
 import { readScientSourcesOrganization } from "@scientfactory/scient-sources/collections";
 import {
+  attachScientSourcePdf,
   createSourceImportOperation,
   importScientSource,
   listScientSourceRecords,
+  readScientSourceRecord,
 } from "@scientfactory/scient-sources/store";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -56,6 +58,7 @@ import {
   getScientSourceForInvocation,
   libraryCopyFolder,
   citeScientSourcesForInvocation,
+  readScientSourceTextForInvocation,
   searchScientSourcesForInvocation,
   checkScientSourceQuotesForInvocation,
   listScientSourcesForInvocation,
@@ -614,6 +617,121 @@ describe("Sources tools on the library backend", () => {
         "not-found",
       ]);
       expect(yield* Effect.promise(() => folderBytes(root))).toEqual(before);
+    }),
+  );
+
+  it.effect("a quote is judged over a project's own store and My Library together", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const root = NodePath.join(fixture.base, "own-quotes");
+      const quote = "Early antibiotics lowered mortality";
+      const check = (sourceId?: string) =>
+        run(
+          checkScientSourceQuotesForInvocation({
+            quotes: [{ quote, ...(sourceId && { sourceId }) }],
+          }),
+          { ...fixture, root },
+          { write: false },
+        ).pipe(Effect.map(({ results }) => results[0]));
+      const add = async (store: Parameters<typeof importScientSource>[0]["root"], text: string) => {
+        const name = NodeCrypto.randomUUID();
+        const pdfPath = NodePath.join(fixture.base, `${name}.pdf`);
+        await NodeFSP.writeFile(pdfPath, textPdf([[text]]));
+        const imported = await importScientSource({
+          root: store,
+          operationId: NodeCrypto.randomUUID(),
+          candidate: candidate(name, { pdfAvailable: true, pdfFileName: `${name}.pdf` }),
+          allowPossibleMetadataMatch: true,
+          pdfPath,
+        });
+        return imported.record!.sourceId;
+      };
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(root);
+        await initializeScientProject({ root });
+        await ensureScientLibrary(fixture.libraryRoot);
+        await add(fixture.library, "Nothing about this at all");
+      });
+      // No PDF in the project; one in My Library whose text is not read yet, and then is.
+      expect(yield* check()).toMatchObject({ outcome: "not-indexed", pending: 1 });
+      yield* Effect.promise(() => indexSourceFullText(fixture.library));
+      expect(yield* check()).toMatchObject({ outcome: "not-found" });
+
+      const mine = yield* Effect.promise(async () => {
+        const id = await add(root, `${quote} in this trial.`);
+        await indexSourceFullText(root);
+        return id;
+      });
+      expect(yield* check()).toMatchObject({ outcome: "exact", sourceId: mine });
+      const theirs = yield* Effect.promise(async () => {
+        const id = await add(fixture.library, `${quote} in another trial.`);
+        await indexSourceFullText(fixture.library);
+        return id;
+      });
+      expect(yield* check()).toEqual({ outcome: "ambiguous", sourceIds: [mine, theirs] });
+      expect(yield* check(mine)).toMatchObject({ outcome: "exact", sourceId: mine });
+      expect(yield* check(theirs)).toMatchObject({ outcome: "exact", sourceId: theirs });
+    }),
+  );
+
+  it.effect("a PDF only My Library's copy has is read after the project moved back", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const { sourceId } = yield* Effect.promise(async () => {
+        const imported = await importScientSource({
+          root: fixture.root,
+          operationId: NodeCrypto.randomUUID(),
+          candidate: candidate("moved-back"),
+        });
+        return imported.record!;
+      });
+      // The first change moves the project's papers into My Library; then they are moved back.
+      for (const change of [{ action: "pin", sourceId }, { action: "move-back" }] as const)
+        yield* run(organizeLibrarySourcesForInvocation({ change }), fixture);
+      const attachmentId = yield* Effect.promise(async () => {
+        const pdfPath = NodePath.join(fixture.base, "later.pdf");
+        await NodeFSP.writeFile(pdfPath, textPdf([["Added to the Library later"]]));
+        const { revision } = (await readScientSourceRecord(fixture.library, sourceId))!;
+        await attachScientSourcePdf({
+          root: fixture.library,
+          sourceId,
+          expectedRevision: revision,
+          pdfPath,
+          fileName: "later.pdf",
+        });
+        await indexSourceFullText(fixture.library);
+        return (await readScientSourceRecord(fixture.library, sourceId))!.attachments[0]!
+          .attachmentId;
+      });
+      // The project's own copy keeps the ID and has no PDF.
+      expect(
+        (yield* Effect.promise(() => readScientSourceRecord(fixture.root, sourceId)))?.attachments,
+      ).toEqual([]);
+      const { hits } = yield* run(searchScientSourcesForInvocation({ query: "later" }), fixture);
+      expect(hits).toMatchObject([{ sourceId, attachmentId }]);
+      for (const input of [{ sourceId, attachmentId }, { sourceId }])
+        expect(yield* run(readScientSourceTextForInvocation(input), fixture)).toMatchObject({
+          outcome: "read",
+          pages: [{ page: 1, text: expect.stringContaining("Added to the Library later") }],
+        });
+
+      // Both copies of the paper now have a PDF of their own that matches.
+      yield* Effect.promise(async () => {
+        const pdfPath = NodePath.join(fixture.base, "own-later.pdf");
+        await NodeFSP.writeFile(pdfPath, textPdf([["Added to the project later"]]));
+        const { revision } = (await readScientSourceRecord(fixture.root, sourceId))!;
+        await attachScientSourcePdf({
+          root: fixture.root,
+          sourceId,
+          expectedRevision: revision,
+          pdfPath,
+          fileName: "own-later.pdf",
+        });
+        await indexSourceFullText(fixture.root);
+      });
+      const both = yield* run(searchScientSourcesForInvocation({ query: "later" }), fixture);
+      expect(both.hits.map((hit) => hit.sourceId)).toEqual([sourceId, sourceId]);
+      expect(new Set(both.hits.map((hit) => hit.attachmentId)).size).toBe(2);
     }),
   );
 

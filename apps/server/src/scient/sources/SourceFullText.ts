@@ -218,7 +218,7 @@ interface LibraryMaterial {
   }>;
 }
 
-function pdfAttachments(record: ScientSourceRecord): ReadonlyArray<ScientSourceAttachment> {
+export function pdfAttachments(record: ScientSourceRecord): ReadonlyArray<ScientSourceAttachment> {
   return record.attachments.filter(
     (attachment) =>
       attachment.kind === "pdf" &&
@@ -652,7 +652,8 @@ export type SourceQuoteCheck =
 /**
  * Checks quotes against stored text. With a source, its PDFs are read now if
  * needed; without one, the whole library is searched and a quote found in
- * several sources is ambiguous.
+ * several sources is ambiguous. A second store's PDFs are weighed with the
+ * first's, so a quote is unique, or absent, only when it is so in both.
  */
 export async function checkSourceQuotes(
   input: SourceFullTextPersistence & {
@@ -660,30 +661,54 @@ export async function checkSourceQuotes(
     readonly quotes: ReadonlyArray<{ readonly quote: string; readonly sourceId?: string }>;
     /** Where a quote without its own source is looked for; the whole store otherwise. */
     readonly sourceIds?: ReadonlyArray<string>;
+    readonly beside?: SourceFullTextPersistence & {
+      readonly root: ScientSourceStoreLocation;
+      /** The ID a named source has in this store. */
+      readonly idOf: (sourceId: string) => string;
+    };
   },
 ): Promise<ReadonlyArray<SourceQuoteCheck>> {
-  const persist = input.persist !== false;
-  const root = await canonicalScientSourceLocation(input.root);
-  const records = await listScientSourceRecords(root);
+  const stores = await Promise.all(
+    [
+      { ...input, idOf: (sourceId: string) => sourceId },
+      ...(input.beside ? [input.beside] : []),
+    ].map(async (store) => {
+      const root = await canonicalScientSourceLocation(store.root);
+      return {
+        root,
+        idOf: store.idOf,
+        persist: store.persist !== false,
+        records: await listScientSourceRecords(root),
+      };
+    }),
+  );
   const within = input.sourceIds ? new Set(input.sourceIds) : null;
-  const searched = within ? records.filter((record) => within.has(record.sourceId)) : records;
   const results: SourceQuoteCheck[] = [];
   for (const { quote, sourceId } of input.quotes) {
-    const scoped =
-      sourceId === undefined ? searched : records.filter((record) => record.sourceId === sourceId);
-    if (sourceId !== undefined && scoped.length === 0) {
+    const scoped = stores.map(({ records, idOf }, index) =>
+      sourceId !== undefined
+        ? records.filter((record) => record.sourceId === idOf(sourceId))
+        : within && index === 0
+          ? records.filter((record) => within.has(record.sourceId))
+          : records,
+    );
+    if (sourceId !== undefined && scoped.every((records) => records.length === 0)) {
       results.push({ outcome: "source-not-found" });
       continue;
     }
-    const materials = libraryMaterials(scoped);
+    const materials = libraryMaterials(scoped.flat());
     const texts = new Map<string, ScientSourceFullText | null>();
-    for (const material of materials.values()) {
-      texts.set(
-        material.sha256,
-        sourceId === undefined
-          ? await readStoredText(root, material.sha256)
-          : await ensureMaterialText(root, material, persist).catch(() => null),
-      );
+    const awaiting = new Set<(typeof stores)[number]>();
+    for (const [index, store] of stores.entries()) {
+      for (const material of libraryMaterials(scoped[index]!).values()) {
+        if (texts.get(material.sha256)) continue;
+        const text =
+          sourceId === undefined
+            ? await readStoredText(store.root, material.sha256)
+            : await ensureMaterialText(store.root, material, store.persist).catch(() => null);
+        texts.set(material.sha256, text);
+        if (!text) awaiting.add(store);
+      }
     }
     const extracted = [...texts.values()].filter(
       (text): text is ScientSourceExtractedFullText =>
@@ -723,7 +748,8 @@ export async function checkSourceQuotes(
     }
     const pending = [...texts.values()].filter((text) => text === null).length;
     if (pending > 0 && sourceId === undefined) {
-      if (persist) void scheduleSourceFullTextIndexing(root);
+      for (const store of awaiting)
+        if (store.persist) void scheduleSourceFullTextIndexing(store.root);
       results.push({ outcome: "not-indexed", pending });
       continue;
     }
