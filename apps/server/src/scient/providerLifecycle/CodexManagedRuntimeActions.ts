@@ -127,6 +127,8 @@ export type CodexCapabilityCheck =
   | { readonly healthy: false; readonly reason: string };
 
 const CODEX_CAPABILITY_TIMEOUT = "8 seconds";
+/** How long a running Codex may take over the account request; a missing account API answers at once. */
+const CODEX_ACCOUNT_ANSWER_WAIT = "3 seconds";
 
 /** A short, credential-free reason for a failed capability check. */
 export function describeCodexCapabilityFailure(cause: Cause.Cause<unknown>): string {
@@ -183,16 +185,19 @@ const hasCapableCodex = Effect.fn("CodexManagedRuntime.hasCapableCodex")(functio
       cwd: input.cwd,
       environment: input.environment,
     }).pipe(
+      Effect.timeout(CODEX_CAPABILITY_TIMEOUT),
       Effect.flatMap(({ client, version }) =>
         client.request("account/read", {}).pipe(
           Effect.catchIf(isCodexAccountReadIncomplete, () => Effect.void),
+          // Still waiting on OpenAI: a network that drops connections holds Codex's answer for
+          // longer than this check, and the installation is as good as when the network refuses.
+          Effect.timeoutOption(CODEX_ACCOUNT_ANSWER_WAIT),
           Effect.as(version ?? null),
         ),
       ),
     ),
   ).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.timeout(CODEX_CAPABILITY_TIMEOUT),
     Effect.map((version): CodexCapabilityCheck => ({ healthy: true, version })),
     Effect.catchCause((cause) =>
       Effect.succeed<CodexCapabilityCheck>({

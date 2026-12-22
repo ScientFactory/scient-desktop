@@ -338,6 +338,64 @@ describe("Codex managed runtime policy", () => {
   });
 });
 
+const decodeCodexSettingsEffect = Schema.decodeEffect(CodexSettings);
+
+describe("Codex capability check", () => {
+  /** An app-server that starts, then answers the account request as given. */
+  const checkCodex = (account: string) =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-codex-check-")),
+        ),
+        (path) => Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true })),
+      );
+      const binaryPath = NodePath.join(directory, "codex");
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          binaryPath,
+          `#!${process.execPath}
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  const send = (answer) => process.stdout.write(JSON.stringify({ id, ...answer }) + "\\n");
+  if (method === "initialize") send({ result: { userAgent: "codex/1.2.3 (test)", codexHome: "/", platformFamily: "unix", platformOs: "macos" } });
+  if (method === "account/read") { ${account} }
+});
+`,
+          { mode: 0o755 },
+        ),
+      );
+      const { summary } = yield* makeCodexManagedRuntimeResolution({
+        settings: yield* decodeCodexSettingsEffect({ binaryPath }),
+        baseDir: directory,
+        cwd: directory,
+        environment: { HOME: directory },
+        spawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+        managedInstallationAllowed: true,
+      });
+      return summary.source;
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+  // The check runs a script by its first line, which Windows does not read.
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- decides whether the test runs, before any Effect does
+  effectIt.live.skipIf(process.platform === "win32")(
+    "passes a Codex still waiting on OpenAI, but not one without the account API",
+    () =>
+      Effect.gen(function* () {
+        const [waiting, withoutAccounts] = yield* Effect.all(
+          [
+            checkCodex("/* the network drops the connection, so no answer comes */"),
+            checkCodex('send({ error: { code: -32601, message: "Method not found" } });'),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(waiting).toBe("custom");
+        expect(withoutAccounts).toBe("unknown");
+      }),
+    15_000,
+  );
+});
+
 describe("Codex managed runtime release selection", () => {
   const bundled = resolveReviewedCodexArtifact({ platform: "darwin", arch: "arm64" });
   if (!bundled) throw new Error("Reviewed Codex darwin-arm64 artifact is missing.");
