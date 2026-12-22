@@ -92,26 +92,26 @@ function textLayerFor(
   });
 }
 
+type RenderedPage = PdfCurrentPage & { readonly sourceText?: string };
+
 async function currentPage(
   runtime: ScientPdfRuntime,
   page: number,
   signal: AbortSignal,
-  expectedHash?: string,
-): Promise<(PdfCurrentPage & { sourceOrder?: boolean }) | undefined> {
+): Promise<RenderedPage | undefined> {
   if (page > runtime.document.numPages) return undefined;
   const layer = await textLayerFor(runtime, page, signal);
   const view = pdfPageView(runtime, page);
   const geometry = view ? pdfPageGeometry(view, page) : null;
   const text = layer ? textLayerText(layer) : null;
   if (!geometry || text === null) return undefined;
-  const textHash = pdfTextHash(text);
-  if (layer && hasReorderedText(layer) && expectedHash !== textHash) {
-    // Server captures, older readers and documentText() use the original order.
-    const source = textLayerText(layer, true);
-    if (source !== null)
-      return { ...geometry, text: source, textHash: pdfTextHash(source), sourceOrder: true };
-  }
-  return { ...geometry, text, textHash };
+  const sourceText = layer && hasReorderedText(layer) ? textLayerText(layer, true) : null;
+  return {
+    ...geometry,
+    text,
+    textHash: pdfTextHash(text),
+    ...(sourceText === null ? {} : { sourceText }),
+  };
 }
 
 /** Every page's text, two pages at a time, until the deadline; never longer. */
@@ -178,15 +178,22 @@ export async function locatePdfQuote(
 ): Promise<{ outcome: PdfRevealOutcome; highlight: PdfQuoteHighlight | null }> {
   const stored = target.selector.pages;
   const first = stored[0]!.page;
-  const live = new Map<number, PdfCurrentPage & { sourceOrder?: boolean }>();
+  const live = new Map<number, RenderedPage>();
+  const sourcePages = new Map<number, PdfCurrentPage>();
   for (const page of stored) {
     throwIfAborted(signal);
-    const current = await currentPage(runtime, page.page, signal, page.pageTextHash);
-    if (current) live.set(page.page, current);
+    const current = await currentPage(runtime, page.page, signal);
+    if (!current) continue;
+    live.set(page.page, current);
+    if (current.sourceText !== undefined && current.textHash !== page.pageTextHash) {
+      const textHash = pdfTextHash(current.sourceText);
+      if (textHash === page.pageTextHash)
+        sourcePages.set(page.page, { ...current, text: current.sourceText, textHash });
+    }
   }
   const verification = verifyPdfTarget(target, {
     material: null,
-    page: (page) => live.get(page),
+    page: (page) => sourcePages.get(page) ?? live.get(page),
   });
   if (verification.selectorValid) {
     return {
@@ -196,7 +203,7 @@ export async function locatePdfQuote(
           page,
           start,
           end,
-          ...(live.get(page)?.sourceOrder ? { sourceOrder: true } : {}),
+          ...(sourcePages.has(page) ? { sourceOrder: true } : {}),
         })),
       },
     };
@@ -204,21 +211,48 @@ export async function locatePdfQuote(
 
   const document = await documentText(runtime, signal);
   throwIfAborted(signal);
-  const relocation = relocatePdfText(target, document);
+  let relocation = relocatePdfText(target, document);
+  // Re-export can change the page hash without changing the selected line.
+  // Also search the corrected order on the pages we rendered above. Keep
+  // every other page in the search, and never override an ambiguous result.
+  const corrected = new Map<number, string>();
+  if (document.complete && relocation._tag !== "Ambiguous") {
+    for (const page of document.pages) {
+      const current = live.get(page.page);
+      if (current?.sourceText === page.text) {
+        corrected.set(page.page, current.text);
+      }
+    }
+    if (corrected.size) {
+      const alternate = relocatePdfText(target, {
+        complete: true,
+        pages: document.pages.map(({ page, text }) => ({
+          page,
+          text: corrected.get(page) ?? text,
+        })),
+      });
+      if (alternate._tag === "Ambiguous" || relocation._tag === "NotFound") relocation = alternate;
+      else corrected.clear();
+    }
+  }
   const fallbackPage = Math.min(first, runtime.document.numPages);
   if (relocation._tag !== "Found") {
     return { outcome: { _tag: relocation._tag, page: fallbackPage }, highlight: null };
   }
   const ranges: HighlightRange[] = [];
   for (const range of relocation.ranges) {
-    const extracted = document.pages.find((page) => page.page === range.page)?.text ?? "";
+    const reading = corrected.get(range.page);
+    const extracted =
+      reading ?? document.pages.find((page) => page.page === range.page)?.text ?? "";
     throwIfAborted(signal);
     const rendered = await currentPage(runtime, range.page, signal);
-    const mapped = rendered ? renderedRange(range, extracted, rendered.text) : null;
+    const sourceOrder = reading === undefined && rendered?.sourceText !== undefined;
+    const text = sourceOrder ? rendered.sourceText : rendered?.text;
+    const mapped = text === undefined ? null : renderedRange(range, extracted, text);
     if (!mapped) {
       return { outcome: { _tag: "NotFound", page: range.page }, highlight: null };
     }
-    ranges.push(rendered?.sourceOrder ? { ...mapped, sourceOrder: true } : mapped);
+    ranges.push(sourceOrder ? { ...mapped, sourceOrder: true } : mapped);
   }
   return { outcome: { _tag: "Relocated" }, highlight: { ranges } };
 }

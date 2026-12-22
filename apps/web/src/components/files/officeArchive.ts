@@ -1413,8 +1413,7 @@ export async function prepareOffice(
     xml = omitXmlRanges(xml, removed);
     // SCIENT-FORK:START — resolve Word paragraph alignment in the bounded preview copy.
     const styles = await result.archive.file("word/styles.xml")?.async("string");
-    const aligned = wordPreviewAlignment(xml, styles ?? "");
-    if (aligned.length <= WORD_LIMITS.bodyBytes) xml = aligned;
+    xml = wordPreviewAlignment(xml, styles ?? "");
     // SCIENT-FORK:END
     result.archive.file(root, xml);
   }

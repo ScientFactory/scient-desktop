@@ -30,19 +30,43 @@ function bounds(span: HTMLElement, rotation: string | undefined) {
   }
 }
 
-function candidate(middle: HTMLElement, rotation: string | undefined) {
+// Between Hebrew runs, digits stay inside the RTL run. A Latin word can
+// instead be the centre of a correctly ordered LTR line. Require a nearby
+// Hebrew line ending at the same right margin. Justified lines share both
+// margins, so also require a sentence ending at the left in that case.
+function rtlNeighbour(
+  wrapper: Element | null,
+  rotation: string | undefined,
+  line: { left: number; right: number; bottom: number; height: number; endsAtLeft: boolean },
+) {
+  const span = wrapper?.lastElementChild;
+  if (!(span instanceof HTMLElement) || span.dir !== "rtl" || !/[א-ת]/.test(span.textContent))
+    return false;
+  const box = bounds(span, rotation);
+  const distance = Math.abs(box.bottom - line.bottom) / line.height;
+  return (
+    distance >= 0.7 &&
+    distance <= 2.5 &&
+    Math.abs(box.right - line.right) < 0.3 * line.height &&
+    (Math.abs(box.left - line.left) > 0.5 * line.height || line.endsAtLeft)
+  );
+}
+
+function candidate(middle: HTMLElement, layer: HTMLElement) {
+  const rotation = layer.dataset.mainRotation;
   const left = middle.previousElementSibling;
   const right = middle.nextElementSibling;
   if (!left || !right || !left.matches(".markedContent") || !right.matches(".markedContent"))
     return;
   // Match one complete line: [break, Hebrew] [space, token] [space, Hebrew].
   // Empty marked-content wrappers sometimes precede the next line break.
-  const br = left.firstElementChild;
+  const br = left.firstElementChild instanceof HTMLBRElement ? left.firstElementChild : null;
+  // PDF.js omits the leading break on the first line of a page.
+  if (!br && layer.querySelector("br, span[dir]") !== left.firstElementChild) return;
   const space = right.firstElementChild;
   if (
-    left.childElementCount !== 2 ||
+    left.childElementCount !== (br ? 2 : 1) ||
     right.childElementCount !== 2 ||
-    br?.localName !== "br" ||
     space?.textContent !== " "
   )
     return;
@@ -82,12 +106,24 @@ function candidate(middle: HTMLElement, rotation: string | undefined) {
     ![m.left - l.right, r.left - m.right].every((gap) => gap >= -0.25 && gap < em * 0.8)
   )
     return;
+  if (/^[A-Za-z]/.test(b.textContent)) {
+    let previous = left.previousElementSibling;
+    while (previous?.matches(".markedContent:empty")) previous = previous.previousElementSibling;
+    const line = {
+      left: l.left,
+      right: r.right,
+      bottom: m.bottom,
+      height: em,
+      endsAtLeft: a.textContent.endsWith("."),
+    };
+    if (!rtlNeighbour(previous, rotation, line) && !rtlNeighbour(next, rotation, line)) return;
+  }
   return () => {
     // Keep PDF.js's positioned spans, marked-content identities and Find mapping intact.
     // The break stays first and the intervening spaces stay between words.
     original.set(a, c);
     original.set(c, a);
-    right.prepend(br);
+    if (br) right.prepend(br);
     left.prepend(space);
     left.before(right, middle);
   };
@@ -104,7 +140,7 @@ export function repairPdfReadingOrder(layer: HTMLElement) {
       middle.lastElementChild?.getAttribute("dir") !== "ltr"
     )
       continue;
-    const apply = candidate(middle, layer.dataset.mainRotation);
+    const apply = candidate(middle, layer);
     if (apply) pending.push(apply);
   }
   // Read all geometry before changing the tree, including on pages with many lines.

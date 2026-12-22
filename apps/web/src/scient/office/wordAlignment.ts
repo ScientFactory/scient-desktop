@@ -45,7 +45,7 @@ function paragraphStyles(xml: string) {
   });
   parser.write(xml).close();
 
-  return (direct: Properties) => {
+  return (direct: Properties, inCell: boolean) => {
     let { bidi, alignment } = direct;
     let id = direct.base ?? defaultId;
     // Refuse cyclic or excessively deep chains, even on an already bounded archive.
@@ -56,6 +56,9 @@ function paragraphStyles(xml: string) {
       alignment ??= style.alignment;
       id = style.base ?? "";
     }
+    // Table styles can override document defaults, but not the paragraph
+    // style or direct paragraph properties. Leave unresolved cells alone.
+    if (inCell && (bidi === undefined || alignment === undefined)) return;
     return { bidi: bidi ?? defaults.bidi, alignment: alignment ?? defaults.alignment };
   };
 }
@@ -64,62 +67,94 @@ function paragraphStyles(xml: string) {
 // alignment is relative to the paragraph direction. Resolve it in the preview copy,
 // after style inheritance, so an explicit bidi=0 still wins over an RTL style.
 export function wordPreviewAlignment(xml: string, styles: string) {
-  if (!/\bbidi\b/.test(xml) && !/\bbidi\b/.test(styles)) return xml;
+  const bidiElement = /<(?:[\w.-]+:)?bidi(?=[\s/>])/;
+  if (!bidiElement.test(xml) && !bidiElement.test(styles)) return xml;
   const resolve = paragraphStyles(styles || "<styles/>");
   const edits: Edit[] = [];
   const parser = new SaxesParser({ xmlns: true });
   const path: string[] = [];
+  const containers = new Set(["sdt", "sdtContent", "tbl", "tr", "tc"]);
   let paragraph:
     | {
+        depth: number;
         direct: Properties;
         insert: number;
         hasProperties: boolean;
+        prefix: string;
         jc?: { start: number; end: number };
       }
     | undefined;
+
+  // Saxes reports the position just after the closing quote. Only replace
+  // the value itself, preserving prefixes and other attributes even on
+  // documents already at the archive's input limit.
+  const values = new Map<string, number>();
+  parser.on("opentagstart", () => values.clear());
+  parser.on("attribute", (attr) => {
+    if (attr.local === "val") values.set(attr.name, parser.position - 1);
+  });
   parser.on("opentag", (tag) => {
     const name = tag.uri === word ? tag.local : "";
     path.push(name);
-    if (name === "p" && path.length === 3 && path[1] === "body" && !tag.isSelfClosing) {
-      paragraph = { direct: {}, insert: parser.position, hasProperties: false };
+    if (
+      name === "p" &&
+      !tag.isSelfClosing &&
+      path[1] === "body" &&
+      path.slice(2, -1).every((parent) => containers.has(parent))
+    ) {
+      paragraph = {
+        depth: path.length,
+        direct: {},
+        insert: parser.position,
+        hasProperties: false,
+        prefix: tag.prefix,
+      };
     }
     if (!paragraph) return;
-    if (name === "pPr" && path.length === 4) {
+    const depth = path.length - paragraph.depth;
+    if (name === "pPr" && depth === 1) {
       if (tag.isSelfClosing) {
         paragraph = undefined;
         return;
       }
       paragraph.hasProperties = true;
+      paragraph.prefix = tag.prefix;
       paragraph.insert = parser.position;
     }
-    if (!name || path.length !== 5 || path[3] !== "pPr") return;
+    if (!name || depth !== 2 || path.at(-2) !== "pPr") return;
     properties(tag, paragraph.direct);
     if (name === "jc") {
-      if (paragraph.jc) {
+      const attr = Object.values(tag.attributes).find((a) => a.uri === word && a.local === "val");
+      const end = attr && values.get(attr.name);
+      if (paragraph.jc || end === undefined) {
         paragraph = undefined;
         return;
       }
-      paragraph.jc = { start: xml.lastIndexOf("<", parser.position - 1), end: parser.position };
+      paragraph.jc = { start: xml.lastIndexOf(xml[end]!, end - 1) + 1, end };
     }
   });
-  parser.on("closetag", (tag) => {
+  parser.on("closetag", () => {
     const depth = path.length;
     path.pop();
-    if (!paragraph) return;
-    if (depth === 5 && tag.uri === word && tag.local === "jc" && paragraph.jc)
-      paragraph.jc.end = parser.position;
-    if (depth !== 3) return;
-    const { direct, insert, hasProperties, jc } = paragraph;
+    if (!paragraph || depth !== paragraph.depth) return;
+    const { direct, insert, hasProperties, jc, prefix } = paragraph;
     paragraph = undefined;
-    const style = resolve(direct);
-    const alignment = style?.alignment;
-    if (!alignment || !["start", "end", "left", "right"].includes(alignment)) return;
-    if (!style.bidi && (style.bidi !== false || alignment !== "end")) return;
-    const right = !style.bidi || alignment === "left" || alignment === "start";
-    const value = right ? "right" : "left";
-    const prop = `<w:jc xmlns:w="${word}" w:val="${value}"/>`;
-    const replacement = hasProperties ? prop : `<w:pPr xmlns:w="${word}">${prop}</w:pPr>`;
-    edits.push({ start: jc?.start ?? insert, end: jc?.end ?? insert, replacement });
+    const style = resolve(direct, path.includes("tc"));
+    if (!style?.alignment) return;
+    const { alignment, bidi } = style;
+    if (!["start", "end", "left", "right"].includes(alignment)) return;
+    if (!bidi && !(bidi === false && alignment === "end")) return;
+    const value = !bidi || alignment === "left" || alignment === "start" ? "right" : "left";
+    if (jc) {
+      edits.push({ ...jc, replacement: value });
+      return;
+    }
+    // Reuse the in-scope Word prefix for an inherited alignment. Bound
+    // additional markup independently of the size of source attributes.
+    if (!prefix || prefix.length > 16) return;
+    const prop = `<${prefix}:jc ${prefix}:val="${value}"/>`;
+    const replacement = hasProperties ? prop : `<${prefix}:pPr>${prop}</${prefix}:pPr>`;
+    edits.push({ start: insert, end: insert, replacement });
   });
   parser.write(xml).close();
   let out = "";

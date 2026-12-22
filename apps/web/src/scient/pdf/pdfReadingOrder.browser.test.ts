@@ -1,3 +1,4 @@
+import { paintPdfAnnotations } from "../annotations/pdfAnnotationPaint";
 import { EnvironmentId } from "@t3tools/contracts";
 import { workspacePdfSource } from "./pdfSource";
 import { pdfDocumentIdentity, pdfTextTarget } from "./anchors/pdfTextTarget";
@@ -14,7 +15,7 @@ function fixture(token: string) {
   <span class="markedContent"><br><span dir="rtl" style="position:absolute;top:0;left:0;width:96px;height:20px">סוף שורה</span></span>
   <span class="markedContent"><span dir="ltr"> </span><span dir="ltr" style="position:absolute;top:0;left:100px;width:32px;height:20px"></span></span>
   <span class="markedContent"><span dir="ltr"> </span><span dir="rtl" style="position:absolute;top:0;left:136px;width:100px;height:20px">תחילת שורה</span></span>
-  <span class="markedContent"></span><span class="markedContent"><br><span dir="rtl">המשך</span></span></div></div>`.replaceAll(
+  <span class="markedContent"></span><span class="markedContent"><br><span dir="rtl" style="position:absolute;top:25px;left:176px;width:60px;height:20px">המשך</span></span></div></div>`.replaceAll(
       />\s*\n\s*</g,
       "><",
     );
@@ -23,7 +24,13 @@ function fixture(token: string) {
   const [a, b, c, d] = Array.from(layer.querySelectorAll<HTMLElement>("span[dir]:last-child"));
   b!.textContent = token;
   const runtime = {
-    document: { numPages: 1 },
+    document: {
+      numPages: 1,
+      getPage: async () => ({
+        getTextContent: async () => ({ items: [{ str: textLayerText(layer, true)! }] }),
+      }),
+    },
+    eventBus: { on: () => {}, off: () => {} },
     viewer: {
       viewer,
       getPageView: () => ({
@@ -136,6 +143,41 @@ it.each([true, false])(
         .map((r) => r.toString())
         .join(""),
     ).toBe(quote);
+
+    // The same passage survives an unrelated change elsewhere on the page.
+    f.last.textContent = "עמוד חדש";
+    const moved = await locatePdfQuote(f.runtime, result.target, new AbortController().signal);
+    expect(moved.outcome._tag).toBe("Relocated");
+    const found = moved.highlight!.ranges[0]!;
+    expect(
+      textRangeDomRanges(f.layer, found.start, found.end, found.sourceOrder)
+        .map((r) => r.toString())
+        .join(""),
+    ).toBe(quote);
+    const painter = paintPdfAnnotations(f.runtime, f.layer.parentElement!);
+    try {
+      painter.update([
+        {
+          annotationId: "ann_original",
+          anchor: { extractor: result.target.extractor, selector: result.target.selector },
+          revision: 1,
+          highlighted: true,
+          note: "",
+          createdAt: "t",
+          createdBy: "user",
+          updatedAt: "t",
+          updatedBy: "user",
+          deletedAt: null,
+        },
+      ]);
+      expect(painter.boundsOf("ann_original")).not.toBeNull();
+    } finally {
+      painter.dispose();
+    }
+    f.last.textContent = quote;
+    expect(
+      (await locatePdfQuote(f.runtime, result.target, new AbortController().signal)).outcome._tag,
+    ).toBe("Ambiguous");
   },
 );
 
@@ -145,4 +187,24 @@ it.each([90, 180, 270])("keeps the same reading order on a page rotated %i degre
   f.layer.style.transform = "rotate(" + rotation + "deg)";
   repairPdfReadingOrder(f.layer);
   expect(textLayerText(f.layer)).toBe("\nתחילת שורה MRI סוף שורה\nהמשך");
+});
+
+it("leaves Latin tokens in an English paragraph in source order", () => {
+  using f = fixture("MRI");
+  f.last.dir = "ltr";
+  f.last.textContent = "English paragraph";
+  const previous = f.last.parentElement!.cloneNode(true);
+  f.layer.prepend(previous);
+  const before = f.layer.innerHTML;
+  repairPdfReadingOrder(f.layer);
+  expect(f.layer.innerHTML).toBe(before);
+});
+
+it.each(["65", "MRI"])("recognizes a first line with no break before %s", (token) => {
+  using f = fixture(token);
+  f.layer.querySelector("br")!.remove();
+  const before = textLayerText(f.layer);
+  repairPdfReadingOrder(f.layer);
+  expect(textLayerText(f.layer)).toBe("תחילת שורה " + token + " סוף שורה\nהמשך");
+  expect(textLayerText(f.layer, true)).toBe(before);
 });
