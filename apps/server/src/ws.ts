@@ -2782,21 +2782,28 @@ export const layerServerConfigWsRpc = (options: {
               if (input.instanceId === undefined) {
                 yield* usageLimitSources.refresh;
               }
-              let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
-                ? providerRegistry.refreshWorkspaceSnapshot({
-                    instanceId: input.instanceId,
-                    cwd: input.cwd,
-                    scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
-                    fresh: input.fresh === true,
-                    // SCIENT-FORK:START — full inventory replies include completed native listings.
-                    awaitNativeInventory: input.workspaceSnapshotsOnDemand === false,
-                    // SCIENT-FORK:END
-                  })
-                : input.reloadSecrets === true
-                  ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
-                  : input.instanceId !== undefined
-                    ? providerRegistry.refreshInstance(input.instanceId)
-                    : providerRegistry.refresh();
+              let providers = yield* (
+                input.cwd !== undefined && input.instanceId !== undefined
+                  ? providerRegistry.refreshWorkspaceSnapshot({
+                      instanceId: input.instanceId,
+                      cwd: input.cwd,
+                      scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
+                      fresh: input.fresh === true,
+                      // SCIENT-FORK:START — full inventory replies include completed native listings.
+                      awaitNativeInventory: input.workspaceSnapshotsOnDemand === false,
+                      // SCIENT-FORK:END
+                    })
+                  : input.reloadSecrets === true
+                    ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
+                    : input.instanceId !== undefined
+                      ? providerRegistry.refreshInstance(input.instanceId)
+                      : providerRegistry.refresh()
+              ).pipe(
+                Effect.provideService(
+                  ProviderRegistry.NativeModelRefreshOwnsProbe,
+                  input.refreshModels === true,
+                ),
+              );
               if (input.refreshModels) {
                 const failures: ProviderSetupError[] = [];
                 const instances = yield* providerInstances.listInstances;
@@ -2804,12 +2811,14 @@ export const layerServerConfigWsRpc = (options: {
                   if (
                     !instance.refreshModels ||
                     (input.instanceId !== undefined && input.instanceId !== instance.instanceId) ||
-                    !providers.some(
-                      (provider) =>
-                        provider.instanceId === instance.instanceId &&
-                        provider.enabled &&
-                        provider.installed,
-                    )
+                    // A native instance needs no published row: its refresh is the first probe.
+                    (!ProviderRegistry.refreshesModelsWithProbe(instance) &&
+                      !providers.some(
+                        (provider) =>
+                          provider.instanceId === instance.instanceId &&
+                          provider.enabled &&
+                          provider.installed,
+                      ))
                   )
                     continue;
                   const result = yield* (

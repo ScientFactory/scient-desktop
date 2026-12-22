@@ -3420,20 +3420,23 @@ const make = Effect.gen(function* () {
             }
           }
           yield* providerRegistry.invalidateModelCaches({ cwd, fresh: true });
-          yield* providerRegistry.refresh();
+          yield* providerRegistry
+            .refresh()
+            .pipe(Effect.provideService(ProviderRegistry.NativeModelRefreshOwnsProbe, true));
           if (Option.isSome(providerInstances)) {
             const refreshedProviders = yield* loadProviders;
             const instances = yield* providerInstances.value.listInstances;
             yield* Effect.forEach(
               instances.filter(
                 (instance) =>
-                  instance.refreshModels !== undefined &&
-                  refreshedProviders.some(
-                    (provider) =>
-                      provider.instanceId === instance.instanceId &&
-                      provider.enabled &&
-                      provider.installed,
-                  ),
+                  ProviderRegistry.refreshesModelsWithProbe(instance) ||
+                  (instance.refreshModels !== undefined &&
+                    refreshedProviders.some(
+                      (provider) =>
+                        provider.instanceId === instance.instanceId &&
+                        provider.enabled &&
+                        provider.installed,
+                    )),
               ),
               (instance) =>
                 (reservations.get(instance) ?? instance.refreshModels?.() ?? Effect.void).pipe(

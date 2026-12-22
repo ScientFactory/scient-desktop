@@ -190,6 +190,14 @@ describe("Agent refresh through the managed snapshot", () => {
         expect((yield* owner.snapshot.getSnapshot).modelFreshness?.error).toContain(
           "Could not refresh",
         );
+        // Without an executable there is nothing to refresh, so a global refresh must not fail.
+        yield* Ref.set(value, {
+          ...withoutFreshness,
+          status: "error",
+          version: null,
+          installed: false,
+        });
+        yield* owner.refreshModels();
       }).pipe(Effect.scoped),
   );
 });

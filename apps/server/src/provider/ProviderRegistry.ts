@@ -122,6 +122,18 @@ export class ProviderRegistryRefreshError extends Schema.TaggedError<ProviderReg
   },
 ) {}
 
+// SCIENT-FORK:START — an explicit model refresh is also the native health probe.
+/** Set while a caller prepares an explicit refresh, so its preliminary probes leave these alone. */
+export const NativeModelRefreshOwnsProbe = Context.Reference<boolean>(
+  "scient/NativeModelRefreshOwnsProbe",
+  { defaultValue: () => false },
+);
+
+/** `refreshModels` on these instances runs and publishes the whole health probe. */
+export const refreshesModelsWithProbe = (instance: ProviderInstance) =>
+  instance.driverKind === "scient" && instance.enabled && instance.refreshModels !== undefined;
+// SCIENT-FORK:END
+
 export interface ProviderRegistryShape {
   readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly preloadAdapter: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
@@ -1271,6 +1283,11 @@ export const layer = Layer.effect(
     });
 
     const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
+      // SCIENT-FORK:START — a late preliminary probe must not replace the explicit result.
+      if (refreshesModelsWithProbe(instance) && (yield* NativeModelRefreshOwnsProbe)) {
+        return yield* Ref.get(providersRef);
+      }
+      // SCIENT-FORK:END
       const providerSource = buildSnapshotSource(instance);
       // Enrichment can publish a newer snapshot before refresh returns its pre-enrichment probe.
       const probe = yield* providerSource.refresh.pipe(
@@ -1364,7 +1381,11 @@ export const layer = Layer.effect(
     );
     const cacheGenerationRef = yield* Ref.make(0);
     const refreshAllInFlightRef = yield* Ref.make<
-      Option.Option<{ readonly completion: RefreshAllCompletion; readonly generation: number }>
+      Option.Option<{
+        readonly completion: RefreshAllCompletion;
+        readonly generation: number;
+        readonly skipsNativeProbe: boolean;
+      }>
     >(Option.none());
 
     // What the last full pass could see; a later manifest fetch does not reach providers by itself.
@@ -1373,6 +1394,7 @@ export const layer = Layer.effect(
     const refreshAll = Effect.fn("refreshAll")(function* () {
       yield* refreshHostPath;
       const targetGeneration = yield* Ref.get(cacheGenerationRef);
+      const skipsNativeProbe = yield* NativeModelRefreshOwnsProbe;
       while (true) {
         const currentGeneration = yield* Ref.get(cacheGenerationRef);
         const claimed = yield* Ref.modify(
@@ -1387,12 +1409,18 @@ export const layer = Layer.effect(
             Option.Option<{
               readonly completion: RefreshAllCompletion;
               readonly generation: number;
+              readonly skipsNativeProbe: boolean;
             }>,
           ] => {
             if (Option.isSome(inFlight)) {
               return [
                 {
-                  kind: inFlight.value.generation >= targetGeneration ? "join" : "wait-stale",
+                  // An ordinary refresh cannot settle for a pass that skipped the native probe.
+                  kind:
+                    inFlight.value.generation >= targetGeneration &&
+                    (skipsNativeProbe || !inFlight.value.skipsNativeProbe)
+                      ? "join"
+                      : "wait-stale",
                   completion: inFlight.value.completion,
                 },
                 inFlight,
@@ -1401,7 +1429,7 @@ export const layer = Layer.effect(
             const completion = Deferred.makeUnsafe<ReadonlyArray<ServerProvider>>();
             return [
               { kind: "owner", completion },
-              Option.some({ completion, generation: currentGeneration }),
+              Option.some({ completion, generation: currentGeneration, skipsNativeProbe }),
             ];
           },
         );

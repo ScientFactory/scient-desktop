@@ -108,7 +108,10 @@ export const makeScientAgentModelRefresh = Effect.fn("makeScientAgentModelRefres
                 Effect.provideService(ForceNativeModelRefresh, force),
                 Effect.flatMap(decorate),
                 Effect.flatMap((result) =>
-                  result.modelFreshness?.supported !== false && result.modelFreshness?.error
+                  // An absent executable is reported by the snapshot; there was nothing to refresh.
+                  result.installed &&
+                  result.modelFreshness?.supported !== false &&
+                  result.modelFreshness?.error
                     ? Effect.fail(
                         new ProviderDriverError({
                           driver: ProviderDriverKind.make("scient"),

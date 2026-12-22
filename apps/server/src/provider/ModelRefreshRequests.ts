@@ -38,7 +38,7 @@ export const makeModelRefreshRequests = Effect.fn("makeModelRefreshRequests")(fu
 });
 
 /** Reserve by live instance before a caller waits on its own preliminary probes.
- * Keep completed work until every overlapping caller has consumed its reservation.
+ * Existing reservations keep their result; new callers never join completed work.
  */
 export const makeInstanceModelRefreshReservations = Effect.fn(
   "makeInstanceModelRefreshReservations",
@@ -54,7 +54,11 @@ export const makeInstanceModelRefreshReservations = Effect.fn(
   };
   const flights = new Map<Instance, Flight>();
   const cleanup = (instance: Instance, flight: Flight) => {
-    if (flight.users === 0 && (!flight.started || flight.completed)) flights.delete(instance);
+    if (
+      flights.get(instance) === flight &&
+      (flight.completed || (flight.users === 0 && !flight.started))
+    )
+      flights.delete(instance);
   };
   return (instance: Instance) =>
     Effect.gen(function* () {
