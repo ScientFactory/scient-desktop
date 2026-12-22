@@ -1294,6 +1294,11 @@ export function EditableFileEditor({
     onSelectionChange?.(range);
   };
   const surfaceRef = useRef<HTMLDivElement>(null);
+  // SCIENT-FORK:START — the shown file's virtualizer, for a paired Source view to scroll with.
+  const virtualFileRef = useRef<Pick<VirtualizedFile, "scrollToLine" | "cancelScroll"> | null>(
+    null,
+  );
+  // SCIENT-FORK:END
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const attachSurface = useStableCallback((element: HTMLDivElement | null) => {
@@ -1610,6 +1615,12 @@ export function EditableFileEditor({
     shownSource,
     appliedVersion: () => readAppliedVersion?.() ?? null,
     shownText: shownSourceText,
+    scrollToLine: (lineNumber, align, onDone) => {
+      const file = virtualFileRef.current;
+      if (file === null) return null;
+      file.scrollToLine(lineNumber, align, onDone);
+      return () => file.cancelScroll(onDone);
+    },
     onShown: (source, version) => {
       lastEditorSource.current = { file: externalFileRef.current, contents: source };
       setEditedContents(source);
@@ -1840,6 +1851,10 @@ export function EditableFileEditor({
   const noteLongLines = useLongLineNotes();
   const handlePostRender: FilePostRender = (fileContainer, instance, phase) => {
     noteLongLines(fileContainer);
+    // SCIENT-FORK:START — the shown file's virtualizer, for a paired Source view to scroll with.
+    virtualFileRef.current =
+      phase !== "unmount" && instance instanceof VirtualizedFile ? instance : null;
+    // SCIENT-FORK:END
     onPostRender(fileContainer, instance, phase);
     onEditablePostRender(instance.file, phase);
 

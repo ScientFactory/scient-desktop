@@ -1,6 +1,7 @@
 import { render } from "../../../../test/render";
 import "../../../index.css";
 
+import { VirtualizedFile } from "@pierre/diffs";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -15,7 +16,12 @@ import {
 import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
 import { MarkdownPairedViews, type MarkdownViewBinding } from "./MarkdownPairedViews";
 import { leaseSharesHistory } from "./sharedHistoryLease";
-import type { MarkdownViewParticipant, MarkdownViewSwitch } from "./markdownViewSwitch";
+import type {
+  MarkdownViewAnchor,
+  MarkdownViewParticipant,
+  MarkdownViewRequestOptions,
+  MarkdownViewSwitch,
+} from "./markdownViewSwitch";
 
 /**
  * The paired Source view with a real Pierre editor and a real document lease. The rendered view
@@ -69,7 +75,10 @@ function olderLease(lease: MarkdownPersistenceLease): MarkdownPersistenceLease {
 }
 
 type StandInBehaviour = Partial<
-  Pick<MarkdownViewParticipant, "holdReason" | "shownVersion" | "prepare">
+  Pick<
+    MarkdownViewParticipant,
+    "holdReason" | "shownVersion" | "prepare" | "captureAnchor" | "activate"
+  >
 >;
 
 function RenderedStandIn(props: {
@@ -100,7 +109,11 @@ function RenderedStandIn(props: {
 async function renderPaired(
   name: string,
   source: string,
-  options: { readonly older?: boolean; readonly rendered?: StandInBehaviour } = {},
+  options: {
+    readonly older?: boolean;
+    readonly rendered?: StandInBehaviour;
+    readonly wordWrap?: boolean;
+  } = {},
 ): Promise<{
   lease: MarkdownPersistenceLease;
   viewSwitch: () => MarkdownViewSwitch;
@@ -137,7 +150,7 @@ async function renderPaired(
           }}
           resolvedTheme="light"
           revealRequestId={0}
-          wordWrap={false}
+          wordWrap={options.wordWrap ?? false}
           onPostRender={() => {}}
         />
       )}
@@ -158,8 +171,12 @@ async function renderPaired(
   };
 }
 
-async function show(viewSwitch: MarkdownViewSwitch, kind: "rendered" | "source") {
-  viewSwitch.request(kind);
+async function show(
+  viewSwitch: MarkdownViewSwitch,
+  kind: "rendered" | "source",
+  options?: MarkdownViewRequestOptions,
+) {
+  viewSwitch.request(kind, options);
   await expect
     .poll(() => viewSwitch.getState())
     .toMatchObject({
@@ -372,6 +389,281 @@ describe("paired Markdown Source view", () => {
     );
     expect(lease.getSnapshot().draftSource).toBe("TEXT\n");
     expect(lease.getSnapshot().canUndo).toBe(true);
+  });
+});
+
+/** Long documents whose lines wrap in Source, one kind of Markdown each, with numbered lines. */
+const WRAPPED_DOCUMENTS = {
+  prose: (n: number) => `L${n} ${"words that wrap across the width of the view ".repeat(5)}`,
+  Hebrew: (n: number) => `L${n} ${"שלום עולם, זו שורה ארוכה שנגלשת לרוחב התצוגה ".repeat(5)}`,
+  references: (n: number) =>
+    `[ref-${n}]: https://example.com/a/rather/long/path/${n} "Reference ${n}, titled at length so it wraps in the view"`,
+  tables: (n: number) => `| L${n} | ${"cell text ".repeat(9)} | ${"more cell text ".repeat(6)} |`,
+} as const;
+type WrappedKind = keyof typeof WRAPPED_DOCUMENTS;
+const WRAPPED_KINDS = Object.keys(WRAPPED_DOCUMENTS) as WrappedKind[];
+
+function wrappedDocument(kind: WrappedKind) {
+  const lines = Array.from({ length: 400 }, (_, n) => WRAPPED_DOCUMENTS[kind](n));
+  if (kind === "tables") lines.splice(0, 2, "| a | b | c |", "| --- | --- | --- |");
+  const lineStart = (line: number) =>
+    lines.slice(0, line).reduce((offset, text) => offset + text.length + 1, 0);
+  return { source: `${lines.join("\n")}\n`, lineStart };
+}
+
+function sourceViewport(): HTMLElement {
+  const viewport = document.querySelector<HTMLElement>(".file-preview-virtualizer");
+  if (viewport === null) throw new Error("The Source view has no viewport.");
+  return viewport;
+}
+
+/** Where the 0-based `line` starts, from the top of Source's viewport; null while not drawn. */
+function lineOffset(line: number): number | null {
+  const viewport = sourceViewport();
+  const row = viewport
+    .querySelector("diffs-container")
+    ?.shadowRoot?.querySelector<HTMLElement>(`[data-line="${line + 1}"]`);
+  if (!row) return null;
+  return Math.round(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top);
+}
+
+/** The whole of the 0-based `line` is in Source's viewport. */
+function lineInView(line: number): boolean {
+  const viewport = sourceViewport();
+  const row = viewport
+    .querySelector("diffs-container")
+    ?.shadowRoot?.querySelector<HTMLElement>(`[data-line="${line + 1}"]`);
+  if (!row) return false;
+  const bounds = viewport.getBoundingClientRect();
+  const rect = row.getBoundingClientRect();
+  return rect.height > 0 && rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1;
+}
+
+/** The whole of `text`, as Source draws it, is in Source's viewport. */
+function textInView(text: string): boolean {
+  const viewport = sourceViewport();
+  const root = viewport.querySelector("diffs-container")?.shadowRoot;
+  if (!root) return false;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const at = node.textContent?.indexOf(text) ?? -1;
+    if (at < 0) continue;
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + text.length);
+    const rect = range.getBoundingClientRect();
+    const bounds = viewport.getBoundingClientRect();
+    return rect.height > 0 && rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1;
+  }
+  return false;
+}
+
+/** Line 10 wraps far taller than the view (some 2500px), with a word at its start and middle. */
+const TALL_LINE_SOURCE = [
+  ...Array.from({ length: 10 }, (_, n) => `L${n}`),
+  `FIRSTMARK ${"filler words ".repeat(500)}MIDMARK ${"tail words ".repeat(500)}`,
+  ...Array.from({ length: 40 }, (_, n) => `L${n + 11}`),
+  "",
+].join("\n");
+
+describe("where Source opens from Rendered", () => {
+  it.each(["keydown", "beforeinput", "pointerdown", "wheel", "touchstart", "switch"])(
+    "stops only the outstanding placement on %s",
+    async (action) => {
+      const { source, lineStart } = wrappedDocument("prose");
+      const anchor = {
+        selection: { anchor: lineStart(280), head: lineStart(280) },
+        caretVisible: true,
+        top: { sourceOffset: lineStart(300), pixelOffset: -8 },
+      };
+      await using screen = await renderPaired(`interrupt-${action}`, source, {
+        wordWrap: true,
+        rendered: { captureAnchor: () => anchor },
+      });
+      // Hold the scroll open until we deliver the input. No timing dependency on frame rate.
+      using scroll = vi
+        .spyOn(VirtualizedFile.prototype, "scrollToLine")
+        .mockImplementation(() => {});
+      using cancel = vi.spyOn(VirtualizedFile.prototype, "cancelScroll");
+      await show(screen.viewSwitch(), "source");
+      const request = scroll.mock.calls.find(([line]) => line === 301);
+      if (!request) throw new Error("Expected an outstanding top-line placement.");
+      if (action === "switch") await show(screen.viewSwitch(), "rendered");
+      else {
+        const event =
+          action === "keydown"
+            ? new KeyboardEvent("keydown", { key: "x", bubbles: true })
+            : new Event(action, { bubbles: true });
+        const target =
+          action === "keydown" || action === "beforeinput"
+            ? document.activeElement
+            : sourceViewport();
+        if (!target || !sourceViewport().contains(target))
+          throw new Error("Expected Source focus.");
+        target.dispatchEvent(event);
+      }
+      expect(cancel).toHaveBeenCalledWith(request[2]);
+      request[2]("settled");
+      expect(scroll.mock.calls.some(([line]) => line === 281)).toBe(false);
+    },
+  );
+
+  it.each([
+    { where: "below", pixelOffset: 0 },
+    { where: "above", pixelOffset: -1800 },
+  ])(
+    "shows the caret Rendered showed $where the screen, on a line taller than the view",
+    async ({ where, pixelOffset }) => {
+      const caret = TALL_LINE_SOURCE.indexOf("MIDMARK") + 3;
+      const anchor: MarkdownViewAnchor = {
+        selection: { anchor: caret, head: caret },
+        top: { sourceOffset: TALL_LINE_SOURCE.indexOf("FIRSTMARK"), pixelOffset },
+        caretVisible: true,
+      };
+      await using screen = await renderPaired(`tall-${where}`, TALL_LINE_SOURCE, {
+        wordWrap: true,
+        rendered: { captureAnchor: () => anchor },
+      });
+      await show(screen.viewSwitch(), "source");
+      await expect.poll(() => textInView("MIDMARK")).toBe(true);
+    },
+  );
+
+  it("shows the caret Rendered showed when it had no first line, without taking focus", async () => {
+    const { source, lineStart } = wrappedDocument("prose");
+    const caret = lineStart(320) + 30;
+    const anchor: MarkdownViewAnchor = {
+      selection: { anchor: caret, head: caret },
+      top: null,
+      caretVisible: true,
+    };
+    await using screen = await renderPaired("no-top", source, {
+      wordWrap: true,
+      rendered: { captureAnchor: () => anchor },
+    });
+    await show(screen.viewSwitch(), "source", { focus: false });
+    await expect.poll(() => lineInView(320)).toBe(true);
+    expect(sourceViewport().contains(document.activeElement)).toBe(false);
+  });
+
+  it.each(WRAPPED_KINDS)(
+    "puts Rendered's first line at the same height in wrapped %s",
+    async (kind) => {
+      const { source, lineStart } = wrappedDocument(kind);
+      const top = { sourceOffset: lineStart(300), pixelOffset: -7 };
+      await using screen = await renderPaired(`top-${kind}`, source, {
+        wordWrap: true,
+        rendered: { captureAnchor: () => ({ selection: null, top }) },
+      });
+      await show(screen.viewSwitch(), "source");
+      await expect.poll(() => lineOffset(300)).toBe(-7);
+    },
+  );
+
+  it("puts Rendered's first line at the same height far into a long unwrapped document", async () => {
+    const lines = Array.from({ length: 6000 }, (_, n) => `L${n} dense line`);
+    const lineStart = (line: number) =>
+      lines.slice(0, line).reduce((offset, text) => offset + text.length + 1, 0);
+    const top = { sourceOffset: lineStart(5000), pixelOffset: 13 };
+    await using screen = await renderPaired("top-dense", `${lines.join("\n")}\n`, {
+      rendered: { captureAnchor: () => ({ selection: null, top }) },
+    });
+    await show(screen.viewSwitch(), "source");
+    await expect.poll(() => lineOffset(5000)).toBe(13);
+  });
+
+  it.each(WRAPPED_KINDS.flatMap((kind) => [[kind, 315] as const, [kind, 320] as const]))(
+    "shows the caret Rendered showed below its first line in wrapped %s, at line %i",
+    async (kind, caretLine) => {
+      const { source, lineStart } = wrappedDocument(kind);
+      const caret = lineStart(caretLine) + 30;
+      const anchor: MarkdownViewAnchor = {
+        selection: { anchor: caret, head: caret },
+        top: { sourceOffset: lineStart(300), pixelOffset: 0 },
+        caretVisible: true,
+      };
+      await using screen = await renderPaired(`caret-${kind}-${caretLine}`, source, {
+        wordWrap: true,
+        rendered: { captureAnchor: () => anchor },
+      });
+      await show(screen.viewSwitch(), "source");
+      await expect.poll(() => lineInView(caretLine)).toBe(true);
+    },
+  );
+
+  it.each(WRAPPED_KINDS)(
+    "leaves a caret the writer scrolled away from out of view in wrapped %s",
+    async (kind) => {
+      const { source, lineStart } = wrappedDocument(kind);
+      // Near the start, both lines are drawn from the first frame: a reveal would move the view at once.
+      const caret = lineStart(16) + 30;
+      const anchor: MarkdownViewAnchor = {
+        selection: { anchor: caret, head: caret },
+        top: { sourceOffset: lineStart(2), pixelOffset: 0 },
+        caretVisible: false,
+      };
+      await using screen = await renderPaired(`away-${kind}`, source, {
+        wordWrap: true,
+        rendered: { captureAnchor: () => anchor },
+      });
+      await show(screen.viewSwitch(), "source");
+      await expect.poll(() => lineOffset(2)).toBe(0);
+      expect(lineOffset(16)).not.toBeNull();
+      expect(lineInView(16)).toBe(false);
+    },
+  );
+
+  it("tells Rendered a caret below the screen on a line taller than the view was not seen", async () => {
+    const caret = TALL_LINE_SOURCE.indexOf("MIDMARK") + 3;
+    const anchor: MarkdownViewAnchor = {
+      selection: { anchor: caret, head: caret },
+      top: { sourceOffset: TALL_LINE_SOURCE.indexOf("FIRSTMARK"), pixelOffset: 0 },
+      caretVisible: false,
+    };
+    const activate = vi.fn<MarkdownViewParticipant["activate"]>();
+    await using screen = await renderPaired("tall-unseen", TALL_LINE_SOURCE, {
+      wordWrap: true,
+      rendered: { captureAnchor: () => anchor, activate },
+    });
+    await show(screen.viewSwitch(), "source");
+    await expect.poll(() => textInView("FIRSTMARK")).toBe(true);
+    expect(textInView("MIDMARK")).toBe(false);
+    await show(screen.viewSwitch(), "rendered");
+    expect(activate.mock.lastCall?.[0]).toEqual({ ...anchor, top: expect.anything() });
+  });
+
+  it("tells Rendered whether the writer could see Source's caret", async () => {
+    const { source, lineStart } = wrappedDocument("prose");
+    const caret = lineStart(320) + 30;
+    const anchor: MarkdownViewAnchor = {
+      selection: { anchor: caret, head: caret },
+      top: { sourceOffset: lineStart(300), pixelOffset: 0 },
+      caretVisible: true,
+    };
+    const activate = vi.fn<MarkdownViewParticipant["activate"]>();
+    await using screen = await renderPaired("caret-visible", source, {
+      wordWrap: true,
+      rendered: { captureAnchor: () => anchor, activate },
+    });
+    await show(screen.viewSwitch(), "source");
+    await expect.poll(() => lineInView(320)).toBe(true);
+    await show(screen.viewSwitch(), "rendered");
+    expect(activate.mock.lastCall?.[0]).toEqual({
+      selection: { anchor: caret, head: caret },
+      top: expect.anything(),
+      caretVisible: true,
+    });
+
+    await show(screen.viewSwitch(), "source");
+    await expect.poll(() => lineInView(320)).toBe(true);
+    sourceViewport().scrollTop = 0;
+    await expect.poll(() => lineOffset(0)).not.toBeNull();
+    await show(screen.viewSwitch(), "rendered");
+    expect(activate.mock.lastCall?.[0]).toEqual({
+      selection: { anchor: caret, head: caret },
+      top: { sourceOffset: 0, pixelOffset: lineOffset(0) },
+      caretVisible: false,
+    });
   });
 });
 
