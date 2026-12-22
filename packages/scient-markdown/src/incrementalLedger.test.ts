@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 
 import {
   adoptMarkdownSourceLedgerSnapshot,
@@ -80,7 +80,17 @@ const TAIL = [
   "[^note]: Second note with **bold**.\n",
 ];
 
-function fixture(seed: number, options: { crlf: boolean; bom: boolean; front: boolean }): string {
+const FIXTURE_VARIANTS = [
+  { crlf: false, bom: false, front: false },
+  { crlf: true, bom: false, front: true },
+  { crlf: false, bom: true, front: true },
+  { crlf: true, bom: true, front: false },
+];
+
+function fixture(
+  seed: number,
+  options = FIXTURE_VARIANTS[seed % FIXTURE_VARIANTS.length]!,
+): string {
   const next = random(seed);
   const parts: string[] = [];
   if (options.front) parts.push("---\ntitle: ניסוי\n---\n");
@@ -164,71 +174,77 @@ function randomPatches(source: string, next: () => number): MarkdownSourcePatch[
 }
 
 describe("updateMarkdownSourceLedger", () => {
-  // Seeds 1-24 in groups of six, so each group stays well within the test timeout; every
-  // group on its own keeps the window's share of incremental updates.
-  it.each([1, 7, 13, 19])(
-    "matches a fresh parse after every randomized edit, seeds %i+",
-    (first) => {
+  describe.each([1, 7, 13, 19])("randomized edits starting at seed %i", (first) => {
+    const seeds = Array.from({ length: 6 }, (_, index) => first + index);
+    const results = new Map<number, { incremental: number; global: number }>();
+
+    it.each(seeds)("matches a fresh parse after every randomized edit, seed %i", (seed) => {
       let incremental = 0;
       let global = 0;
-      const variants = [
-        { crlf: false, bom: false, front: false },
-        { crlf: true, bom: false, front: true },
-        { crlf: false, bom: true, front: true },
-        { crlf: true, bom: true, front: false },
-      ];
-      for (let seed = first; seed < first + 6; seed += 1) {
-        const variant = variants[seed % variants.length]!;
-        let source = fixture(seed, variant);
-        let ledger = createMarkdownSourceLedger(source);
-        const next = random(seed * 7919);
-        for (let step = 0; step < 60; step += 1) {
-          const patches = randomPatches(source, next);
-          let updated: string;
-          try {
-            updated = applyMarkdownSourcePatches(source, patches);
-          } catch {
-            continue;
-          }
-          const fresh = onePass(updated);
-          const result = updateMarkdownSourceLedger(ledger, patches, updated);
-          if (result.status === "incremental") {
-            incremental += 1;
-            expect(
-              comparable(result.ledger),
-              `seed ${seed} step ${step} ${JSON.stringify(patches)}`,
-            ).toEqual(comparable(fresh));
-            expect(new Set(result.ledger.blocks.map((block) => block.id)).size).toBe(
-              result.ledger.blocks.length,
-            );
-            const { from, removed, inserted } = result.change;
-            expect(ledger.blocks.length - removed + inserted).toBe(result.ledger.blocks.length);
-            const withIds = (value: MarkdownSourceLedger) =>
-              comparable(value).blocks.map((block, index) => ({
-                ...block,
-                id: value.blocks[index]!.id,
-              }));
-            expect(withIds(result.ledger).slice(0, from)).toEqual(withIds(ledger).slice(0, from));
-            ledger = result.ledger;
-          } else {
-            global += 1;
-            ledger = fresh;
-          }
-          source = updated;
+      let source = fixture(seed);
+      let ledger = createMarkdownSourceLedger(source);
+      const next = random(seed * 7919);
+      for (let step = 0; step < 60; step += 1) {
+        const patches = randomPatches(source, next);
+        let updated: string;
+        try {
+          updated = applyMarkdownSourcePatches(source, patches);
+        } catch {
+          continue;
         }
+        const fresh = onePass(updated);
+        const result = updateMarkdownSourceLedger(ledger, patches, updated);
+        if (result.status === "incremental") {
+          incremental += 1;
+          const parsed = comparable(result.ledger);
+          expect(parsed, `seed ${seed} step ${step} ${JSON.stringify(patches)}`).toEqual(
+            comparable(fresh),
+          );
+          expect(new Set(result.ledger.blocks.map((block) => block.id)).size).toBe(
+            result.ledger.blocks.length,
+          );
+          const { from, removed, inserted } = result.change;
+          expect(ledger.blocks.length - removed + inserted).toBe(result.ledger.blocks.length);
+          // The unchanged prefix retains every field, including its original ids.
+          expect(parsed.blocks.slice(0, from)).toEqual(comparable(ledger).blocks.slice(0, from));
+          expect(result.ledger.blocks.slice(0, from).map((block) => block.id)).toEqual(
+            ledger.blocks.slice(0, from).map((block) => block.id),
+          );
+          ledger = result.ledger;
+        } else {
+          global += 1;
+          ledger = fresh;
+        }
+        source = updated;
       }
-      // The point of the window is that ordinary edits do not need a full parse.
+      results.set(seed, { incremental, global });
+    });
+
+    // The ratio describes six seeds together. A single seed selected with -t
+    // may open a fence early and require a full parse for most of its edits.
+    afterAll(() => {
+      if (results.size !== seeds.length) return;
+      let incremental = 0;
+      let global = 0;
+      for (const result of results.values()) {
+        incremental += result.incremental;
+        global += result.global;
+      }
       expect(incremental).toBeGreaterThan(global * 3);
-    },
-  );
+    });
+  });
 
   it("re-parses only a small window for an edit in a long document", () => {
-    const blocks = Array.from(
-      { length: 3000 },
-      (_, index) => `## Heading ${index}\n\nParagraph **${index}** with *text*.\n\n- a\n- b\n`,
+    // Keep 9,000 blocks and a formatted section at the edit. Lists occur periodically
+    // because the independent one-pass parser splices its event array for every item.
+    const blocks = Array.from({ length: 3000 }, (_, index) =>
+      index % 50 === 0
+        ? `## Heading ${index}\n\nParagraph **${index}** with *text*.\n\n- a\n- b\n`
+        : `Plain paragraph ${index} with some unformatted text.\n\n***\n\n    Section ${index}\n`,
     );
     const source = blocks.join("\n");
     const ledger = createMarkdownSourceLedger(source);
+    expect(ledger.blocks).toHaveLength(9000);
     const offset = source.indexOf("Paragraph **1500**");
     const patches = [{ start: offset, end: offset, replacement: "New " }];
     const next = applyMarkdownSourcePatches(source, patches);
@@ -612,15 +628,10 @@ describe("chunked full parse", () => {
     }
   }
 
-  it("equals one parse of the whole text for every piece length", () => {
-    const variants = [
-      { crlf: false, bom: false, front: false },
-      { crlf: true, bom: false, front: true },
-      { crlf: false, bom: true, front: true },
-      { crlf: true, bom: true, front: false },
-    ];
-    for (let seed = 1; seed <= 16; seed += 1) {
-      let source = fixture(seed, variants[seed % variants.length]!);
+  it.each(Array.from({ length: 16 }, (_, index) => index + 1))(
+    "equals one parse of the whole text for every piece length, seed %i",
+    (seed) => {
+      let source = fixture(seed);
       const next = random(seed * 104_729);
       for (let step = 0; step < 12; step += 1) {
         let expected: ReturnType<typeof withIds> | null = null;
@@ -641,8 +652,8 @@ describe("chunked full parse", () => {
         }
         source = applyMarkdownSourcePatches(source, randomPatches(source, next));
       }
-    }
-  });
+    },
+  );
 
   it.each([
     ["unclosed front matter", "---\ntitle: x\n\n- a\n\n> b\n\n- c\n"],

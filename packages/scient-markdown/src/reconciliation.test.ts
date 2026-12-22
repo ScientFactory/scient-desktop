@@ -288,7 +288,9 @@ describe("conservative Markdown reconciliation", () => {
 
     // Merges: unchanged definitions keep the reference resolved; a definition that appears,
     // goes or changes elsewhere changes how the reference parses, so it stays a conflict.
-    const filler = "Filler paragraph.\n\n".repeat(16_000);
+    // Keep the definition 600 KiB away, beyond the whole-file fallback. Use
+    // longer paragraphs so the independent full parse need not build 32,000 nodes.
+    const filler = ("Filler".repeat(120) + "\n\n").repeat(430);
     for (const pad of ["", filler]) {
       const base = `See [ref] here.\n\n${pad}Middle.\n\n${pad}[ref]: /url\n`;
       const local = base.replace("See [ref] here.", "See [ref] there.");
@@ -620,17 +622,13 @@ function checkCutProof(from: number, to: number): number {
   return cuts;
 }
 
-// Three parts of one sequence, each well inside the default timeout.
 describe("proven cut points", () => {
-  it("cuts only where pieces parse as the whole document (documents 0-499)", () => {
-    expect(checkCutProof(0, 500)).toBeGreaterThan(1000);
-  });
-  it("cuts only where pieces parse as the whole document (documents 500-999)", () => {
-    expect(checkCutProof(500, 1000)).toBeGreaterThan(1000);
-  });
-  it("cuts only where pieces parse as the whole document (documents 1000-1499)", () => {
-    expect(checkCutProof(1000, 1500)).toBeGreaterThan(1000);
-  });
+  it.each([0, 250, 500, 750, 1000, 1250])(
+    "cuts only where pieces parse as the whole document (250 documents starting at %i)",
+    (start) => {
+      expect(checkCutProof(start, start + 250)).toBeGreaterThan(500);
+    },
+  );
 
   it("does not cut while a top-level fence, math block, comment or `$` lookahead is open", () => {
     for (const open of [
@@ -819,75 +817,81 @@ describe("large documents", () => {
 });
 
 describe("randomized merges against whole-document parses", () => {
-  it("merges only provably independent changes, exactly", () => {
-    const next = random(7);
-    const pool = FRAGMENTS.filter(
-      (fragment) => !fragment.startsWith("<script") && !fragment.startsWith("<?"),
-    );
-    const edits = [
-      "```",
-      "$$",
-      "<!--",
-      "- ",
-      "> ",
-      "---",
-      "",
-      "Changed words",
-      "[x]: /y",
-      "😀",
-      "$",
-      "a | $",
-    ];
-    const edit = (doc: string) => {
-      const lines = doc.split("\n");
-      const at = next(lines.length);
-      const kind = next(4);
-      if (kind === 0) lines[at] = edits[next(edits.length)]!;
-      else if (kind === 1) lines.splice(at, 0, edits[next(edits.length)]!);
-      else if (kind === 2) lines.splice(at, 1);
-      else lines[at] += " edited";
-      return lines.join("\n");
-    };
-    const tokens = (text: string) => {
-      const ledger = createMarkdownSourceLedgerInOnePass(text);
-      return { ledger, tokens: ledger.blocks.map((block) => text.slice(block.start, block.end)) };
-    };
-    let merged = 0;
-    for (let iteration = 0; iteration < 600; iteration++) {
-      let base = "";
-      for (let index = 4 + next(10); index > 0; index--) base += `${pool[next(pool.length)]}\n\n`;
-      if (next(4) === 0) base = base.replaceAll("\n", "\r\n");
-      const local = edit(base);
-      const disk = edit(base);
-      if (disk === base || disk === local) continue;
-      const result = reconcileMarkdown(base, local, disk);
-      if (!result) continue;
-      merged += 1;
-      expectExactPatches(local, result);
-      let whole;
-      try {
-        whole = [tokens(base), tokens(local), tokens(disk), tokens(result.source)] as const;
-      } catch {
-        continue;
+  it.each([0, 200, 400])(
+    "merges only provably independent changes, exactly (200 cases starting at %i)",
+    (start) => {
+      const next = random(7);
+      const pool = FRAGMENTS.filter(
+        (fragment) => !fragment.startsWith("<script") && !fragment.startsWith("<?"),
+      );
+      const edits = [
+        "```",
+        "$$",
+        "<!--",
+        "- ",
+        "> ",
+        "---",
+        "",
+        "Changed words",
+        "[x]: /y",
+        "😀",
+        "$",
+        "a | $",
+      ];
+      const edit = (doc: string) => {
+        const lines = doc.split("\n");
+        const at = next(lines.length);
+        const kind = next(4);
+        if (kind === 0) lines[at] = edits[next(edits.length)]!;
+        else if (kind === 1) lines.splice(at, 0, edits[next(edits.length)]!);
+        else if (kind === 2) lines.splice(at, 1);
+        else lines[at] += " edited";
+        return lines.join("\n");
+      };
+      const tokens = (text: string) => {
+        const ledger = createMarkdownSourceLedgerInOnePass(text);
+        return { ledger, tokens: ledger.blocks.map((block) => text.slice(block.start, block.end)) };
+      };
+      let merged = 0;
+      // Replay the generator up to this batch so each case keeps the same inputs.
+      for (let iteration = 0; iteration < start + 200; iteration++) {
+        let base = "";
+        for (let index = 4 + next(10); index > 0; index--) base += `${pool[next(pool.length)]}\n\n`;
+        if (next(4) === 0) base = base.replaceAll("\n", "\r\n");
+        const local = edit(base);
+        const disk = edit(base);
+        if (iteration < start || disk === base || disk === local) continue;
+        const result = reconcileMarkdown(base, local, disk);
+        if (!result) continue;
+        merged += 1;
+        expectExactPatches(local, result);
+        let whole;
+        try {
+          whole = [tokens(base), tokens(local), tokens(disk), tokens(result.source)] as const;
+        } catch {
+          continue;
+        }
+        const [original, mine, theirs, combined] = whole;
+        const context = (item: (typeof whole)[number]) =>
+          JSON.stringify(item.ledger.contextSources);
+        // No merge across a definition, footnote, front matter or HTML change.
+        expect(context(mine)).toBe(context(original));
+        expect(context(theirs)).toBe(context(original));
+        expect(context(combined)).toBe(context(original));
+        // No merge of two different changes to one block, judged on whole-document parses.
+        const mineHunks = markdownBlockHunks(original.tokens, mine.tokens);
+        const theirHunks = markdownBlockHunks(original.tokens, theirs.tokens);
+        const equal = (a: (typeof mineHunks)[number], b: (typeof mineHunks)[number]) =>
+          a.start === b.start && a.end === b.end && a.inserted.join("") === b.inserted.join("");
+        const touch = (a: (typeof mineHunks)[number], b: (typeof mineHunks)[number]) =>
+          a.start === a.end && b.start === b.end
+            ? a.start === b.start
+            : a.start < b.end && b.start < a.end;
+        for (const theirs of theirHunks)
+          for (const own of mineHunks)
+            if (touch(own, theirs)) expect(equal(own, theirs)).toBe(true);
       }
-      const [original, mine, theirs, combined] = whole;
-      const context = (item: (typeof whole)[number]) => JSON.stringify(item.ledger.contextSources);
-      // No merge across a definition, footnote, front matter or HTML change.
-      expect(context(mine)).toBe(context(original));
-      expect(context(theirs)).toBe(context(original));
-      expect(context(combined)).toBe(context(original));
-      // No merge of two different changes to one block, judged on whole-document parses.
-      const mineHunks = markdownBlockHunks(original.tokens, mine.tokens);
-      const theirHunks = markdownBlockHunks(original.tokens, theirs.tokens);
-      const equal = (a: (typeof mineHunks)[number], b: (typeof mineHunks)[number]) =>
-        a.start === b.start && a.end === b.end && a.inserted.join("") === b.inserted.join("");
-      const touch = (a: (typeof mineHunks)[number], b: (typeof mineHunks)[number]) =>
-        a.start === a.end && b.start === b.end
-          ? a.start === b.start
-          : a.start < b.end && b.start < a.end;
-      for (const theirs of theirHunks)
-        for (const own of mineHunks) if (touch(own, theirs)) expect(equal(own, theirs)).toBe(true);
-    }
-    expect(merged).toBeGreaterThan(50);
-  });
+      expect(merged).toBeGreaterThan(16);
+    },
+  );
 });
