@@ -1,4 +1,9 @@
-import { DEFAULT_MODEL, type ModelSelection, type ServerProvider } from "@t3tools/contracts";
+import {
+  DEFAULT_MODEL,
+  defaultInstanceIdForDriver,
+  type ModelSelection,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -22,8 +27,10 @@ export function resolveUnstartedThreadModelSelection(
       ? providers.length > 0
       : !provider.enabled ||
         provider.status === "disabled" ||
-        // SCIENT-FORK:START
+        // SCIENT-FORK:START — exactly the seed: a pick on another instance or with options stays.
         (provider.driver === "codex" &&
+          selection.instanceId === defaultInstanceIdForDriver(provider.driver) &&
+          !selection.options?.length &&
           provider.status === "ready" &&
           selection.model === DEFAULT_MODEL &&
           provider.models.length > 0 &&

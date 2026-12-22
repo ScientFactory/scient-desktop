@@ -18,7 +18,7 @@ import {
 import * as Clock from "effect/Clock";
 import {
   pickModelSelection,
-  resolveChatModelFromOptions,
+  resolveInstanceAutomaticModel,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -119,9 +119,19 @@ export function resolveRecordingNotesModel(
     )
       return null;
     const models = provider.models.filter((model) => model.supportsTextGeneration !== false);
-    const slug = automatic
-      ? resolveChatModelFromOptions(provider.driver, selection.model, models)
-      : resolveSelectableModel(provider.driver, selection.model, models);
+    const slug =
+      resolveSelectableModel(provider.driver, selection.model, models) ??
+      (automatic
+        ? resolveInstanceAutomaticModel({
+            driver: provider.driver,
+            models: provider.models,
+            preferences: defaults.providerModelPreferences?.[provider.instanceId],
+            favoriteSlugs: (defaults.favorites ?? []).flatMap((favorite) =>
+              favorite.provider === provider.instanceId ? [favorite.model] : [],
+            ),
+            accepts: (model) => model.supportsTextGeneration !== false,
+          })
+        : undefined);
     return slug && models.some((model) => model.slug === slug && !model.unavailableReason)
       ? pickModelSelection(selection, provider.instanceId, slug)
       : null;

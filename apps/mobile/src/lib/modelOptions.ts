@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import {
   normalizeSelectionOptions,
+  preferReadyDefaults,
   resolveHiddenModels,
   resolveInstanceAutomaticModel,
 } from "@t3tools/shared/model";
@@ -608,7 +609,7 @@ function computeModelOptions(
     }
   }
 
-  return [...options.values()];
+  return preferReadyDefaults([...options.values()], config?.providers ?? []); // SCIENT-FORK
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {

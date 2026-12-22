@@ -16,6 +16,7 @@ import { preferredReasoningLevel, resolveAutomaticModel } from "./scientModel.ts
 export {
   applyAutomaticModelDefaults,
   type ManifestDefaultModels,
+  preferReadyDefaults,
   preferredReasoningLevel,
   resolveAutomaticModel,
   resolveProviderModelPreferences,

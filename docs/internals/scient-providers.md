@@ -57,9 +57,11 @@ reordered. A listed model counts even when the manifest calls it legacy, so an o
 drops to the smallest tier.
 
 `resolveInstanceAutomaticModel` applies that choice to the models a person shows, in their order:
-both mobile apps mark their default with it, and automatic text generation uses it. The thread the
-server makes at startup carries `DEFAULT_MODEL` as a seed; a client replaces it when the installed
-Codex doesn't offer that model.
+both mobile apps mark their default with it, on providers that can take a chat when any can, and
+automatic text generation and recording notes use it. Web and onboarding read the same choice from
+the picker's list. The thread the server makes at startup carries `DEFAULT_MODEL` on the built-in
+Codex instance, without options, as a seed; a client replaces exactly that when the installed Codex
+doesn't offer the model.
 
 | Driver                | Automatic model                                                                                                               | Reasoning for new selections                                                                    |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |

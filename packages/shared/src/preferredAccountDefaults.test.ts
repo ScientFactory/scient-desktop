@@ -146,7 +146,18 @@ describe("preferred account defaults", () => {
   it("takes the manifest's default while a cached catalog still marks it legacy", () => {
     const codex = ProviderDriverKind.make("codex");
     const cached = [model("gpt-6.3-astra"), model("gpt-6.2-sol", { isLegacy: true })];
-    expect(resolveAutomaticModel(codex, cached, { codex: "gpt-6.2-sol" })).toBe("gpt-6.2-sol");
+    const next = { codex: "gpt-6.2-sol" };
+    expect(resolveAutomaticModel(codex, cached, next)).toBe("gpt-6.2-sol");
+    // Clients follow the published mark, unless the person hid that model.
+    const published = applyAutomaticModelDefaults(codex, cached, next);
+    const client = (hiddenModels: ReadonlyArray<string>) =>
+      resolveInstanceAutomaticModel({
+        driver: codex,
+        models: published,
+        preferences: { hiddenModels, modelOrder: [] },
+      });
+    expect(client([])).toBe("gpt-6.2-sol");
+    expect(client(["gpt-6.2-sol"])).toBe("gpt-6.3-astra");
   });
 
   it("preserves account order when several preferred accounts are present", () => {

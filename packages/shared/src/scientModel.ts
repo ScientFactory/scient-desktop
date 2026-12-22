@@ -8,6 +8,7 @@ import {
   PREFERRED_DEFAULT_CODEX_MODELS,
   type ModelCapabilities,
   type ProviderDriverKind,
+  type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 
@@ -210,18 +211,18 @@ export function resolveAutomaticModel(
   const staysInAccount =
     account !== undefined &&
     (account === "cursor" || preferredScientSubscriptionModels(account).length > 0);
-  const reported = available.find(
-    (model) => model.isDefault && (!staysInAccount || model.slug.startsWith(`${account}/`)),
-  );
+  const isReported = (model: (typeof models)[number]) =>
+    model.isDefault === true && (!staysInAccount || model.slug.startsWith(`${account}/`));
+  const reported = available.find(isReported);
   const manifestDefault =
     manifestDefaults && Object.hasOwn(manifestDefaults, account ?? driver)
       ? manifestDefaults[account ?? driver]
       : undefined;
   const decided =
+    // A cached catalog may still mark a newly chosen default legacy, on the server and in clients.
     manifestDefaults === undefined
-      ? reported
-      : // A cached catalog may still mark a newly chosen default legacy.
-        listed.find(
+      ? (listed.find((model) => !model.hiddenByDefault && isReported(model)) ?? reported)
+      : listed.find(
           (model) =>
             !model.hiddenByDefault &&
             (account === undefined
@@ -306,6 +307,42 @@ export function resolveInstanceAutomaticModel(input: {
     .map(({ model: { hiddenByDefault: _settled, ...model } }) => model)
     .filter((model) => accepts?.(model) ?? true);
   return options.length > 0 ? resolveAutomaticModel(driver, options) : undefined;
+}
+
+/** Whether a provider can take a new chat; the web picker's `isProviderInstancePickerReady`. */
+function isProviderPickerReady(provider: ServerProvider): boolean {
+  const { auth, enabled, installed, models, modelsRetained, status, subProviders } = provider;
+  if (!enabled || provider.availability === "unavailable") return false;
+  if (status === "ready") return true;
+  if (subProviders !== undefined) {
+    const usable = new Set(
+      subProviders.flatMap((entry) => (entry.unavailableReason === undefined ? [entry.name] : [])),
+    );
+    return (
+      status === "warning" &&
+      models.some((model) => model.subProvider !== undefined && usable.has(model.subProvider))
+    );
+  }
+  return (
+    modelsRetained === true ||
+    (status === "warning" && installed && auth.status === "authenticated" && models.length > 0)
+  );
+}
+
+/** Leaves the default mark to providers that can take a new chat, when any can. */
+export function preferReadyDefaults<
+  T extends { readonly providerKey: string; readonly isDefault: boolean },
+>(options: ReadonlyArray<T>, providers: ReadonlyArray<ServerProvider>): ReadonlyArray<T> {
+  const ready = new Set<string>(
+    providers.filter(isProviderPickerReady).map((provider) => provider.instanceId),
+  );
+  return options.some((option) => option.isDefault && ready.has(option.providerKey))
+    ? options.map((option) =>
+        option.isDefault && !ready.has(option.providerKey)
+          ? { ...option, isDefault: false }
+          : option,
+      )
+    : options;
 }
 
 /** Publish the same automatic choice to every client without altering catalog order or IDs. */

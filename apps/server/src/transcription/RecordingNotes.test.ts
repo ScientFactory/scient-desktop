@@ -59,3 +59,45 @@ it("replaces a retired stored model with the provider's actual default and never
   ).toBeNull();
   expect(resolveRecordingNotesModel(settings, project, [provider], 0, stored)).toBeNull();
 });
+
+it("replaces a retired model with the one a new chat would start on", () => {
+  const notes = (
+    driver: string,
+    slugs: ReadonlyArray<string>,
+    published: string,
+    preferences: { hiddenModels: ReadonlyArray<string>; modelOrder: ReadonlyArray<string> },
+    model = "retired",
+  ) => {
+    const instanceId = ProviderInstanceId.make(driver);
+    const provider = {
+      instanceId,
+      driver,
+      enabled: true,
+      models: slugs.map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        isDefault: slug === published,
+      })),
+    } as unknown as ServerProvider;
+    return resolveRecordingNotesModel(
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: { instanceId, model },
+        providerModelPreferences: { [instanceId]: preferences },
+      },
+      { id: ProjectId.make("lecture") },
+      [provider],
+      0,
+    )?.model;
+  };
+  const codex = ["gpt-6.3-astra", "gpt-6.2-sol"];
+  const hidden = { hiddenModels: ["gpt-6.3-astra"], modelOrder: [] };
+  expect(notes("codex", codex, "gpt-6.3-astra", hidden)).toBe("gpt-6.2-sol");
+  // A saved model stays, even one hidden from the picker.
+  expect(notes("codex", codex, "gpt-6.3-astra", hidden, "gpt-6.3-astra")).toBe("gpt-6.3-astra");
+  const [opus, astra] = ["anthropic/claude-opus-5-6", "openai-codex/gpt-6.3-astra"] as const;
+  expect(
+    notes("scient", [opus, astra], opus, { hiddenModels: [], modelOrder: [astra, opus] }),
+  ).toBe(astra);
+});
