@@ -333,20 +333,38 @@ const CELLS = [
 ];
 const TABLE_INSERTS = ["x", "x", "x", "ב", " ", "$", "|", "<", "\\", "*", "`", "[", "😀", "1. "];
 
-/** A table with uneven cell padding, inline syntax in cells, and `$` runs before it. */
+/** Starts of a row not led by `|` that other blocks could read as theirs. */
+const ROW_STARTS = ["", "", "2. ", "- ", "> ", "1) ", "```"];
+/** Text after the table: some of it reads differently while a `$` lookahead is pending. */
+const TABLE_AFTER = [
+  "",
+  "\nafter $z$ text\n",
+  "2. item\n",
+  "> quote\n",
+  "\n```\n1. a\n```\n",
+  "\n<!--\nc\n> q\n",
+];
+
+/**
+ * A table with uneven cell padding, inline syntax in cells, `$` runs before it, rows not led by
+ * `|`, and text after it that a pending `$` reads differently.
+ */
 function randomTable(next: () => number): string {
   const pick = <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]!;
   const eol = next() < 0.2 ? "\r\n" : "\n";
   const pad = () => " ".repeat(1 + Math.floor(next() * 3));
+  const bare = next() < 0.3;
   const row = (cells: readonly string[]) =>
-    `|${cells.map((cell) => pad() + cell + pad()).join("|")}|`;
+    bare && next() < 0.5
+      ? `${pick(ROW_STARTS)}${cells.join(" | ")}`
+      : `|${cells.map((cell) => pad() + cell + pad()).join("|")}|`;
   const rows = Array.from({ length: 3 + Math.floor(next() * 20) }, (_, i) =>
     row([`${pick(CELLS)} ${i}`, `${pick(CELLS)} text ${pick(CELLS)}`]),
   );
-  const after = next() < 0.5 ? `${eol}after $z$ text${eol}` : "";
+  const after = (next() < 0.5 ? pick(TABLE_AFTER) : "").replace(/\n/gu, eol);
   return (
     pick(TABLE_PREFIXES).replace(/\n/gu, eol) +
-    [row(["A", "B"]), "| --- | :-: |", ...rows].join(eol) +
+    [`|${pad()}A${pad()}|${pad()}B${pad()}|`, "| --- | :-: |", ...rows].join(eol) +
     eol +
     after
   );
@@ -371,6 +389,43 @@ function tableEdit(state: EditorState, next: () => number): Transaction | null {
   }
   (choice < 0.96 ? undo : redo)(state, capture);
   return result;
+}
+
+/** Mostly plain cells: typing in their rows is in-line. */
+const PLAIN_CELLS = ["sample", "בדיקה", "**2.40**", "😀", "שלום עולם", "text"];
+const PENDING_OPENERS = ["\\$ open\n\n", "a `$` b $\n\n", "", ""];
+
+/**
+ * A `|`-led table, mostly plain, that a `$` before it or in one of its rows looks ahead into;
+ * some rows not led by `|`, and text after it that the lookahead reads differently.
+ */
+function pendingTable(next: () => number): string {
+  const pick = <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]!;
+  const eol = next() < 0.2 ? "\r\n" : "\n";
+  const opener = pick(PENDING_OPENERS);
+  const count = 5 + Math.floor(next() * 30);
+  const dollarRow = opener === "" ? Math.floor(next() * count) : -1;
+  const rows = Array.from({ length: count }, (_, i) => {
+    const cells = [
+      `${pick(PLAIN_CELLS)} ${i}${i === dollarRow ? " $" : ""}`,
+      next() < 0.1 ? pick(CELLS) : next() < 0.1 ? "" : pick(PLAIN_CELLS),
+    ];
+    return next() < 0.15 ? `${pick(ROW_STARTS)}${cells.join(" | ")}` : `| ${cells.join(" |  ")} |`;
+  });
+  const after = (next() < 0.5 ? pick(TABLE_AFTER) : "").replace(/\n/gu, eol);
+  return (
+    opener.replace(/\n/gu, eol) + ["| A | B |", "| --- | --- |", ...rows].join(eol) + eol + after
+  );
+}
+
+/** Mostly plain keys in the table's cells; otherwise any table edit. */
+function pendingEdit(state: EditorState, next: () => number): Transaction | null {
+  const inTable = textPositions(state.doc).filter(
+    (pos) => state.doc.resolve(pos).node(1).type.name === "table",
+  );
+  if (inTable.length === 0 || next() >= 0.7) return tableEdit(state, next);
+  const text = PLAIN_CELLS[Math.floor(next() * 4)]!.slice(0, 1);
+  return state.tr.insertText(text, inTable[Math.floor(next() * inTable.length)]!);
 }
 
 interface Run {
@@ -573,6 +628,22 @@ describe("incremental rich → source writeback", () => {
     }
   });
 
+  it("agrees on random typing in tables a `$` looks ahead into", () => {
+    for (let seed = 1; seed <= 30; seed++) {
+      const next = random(seed * 15_485_863);
+      const run = start(pendingTable(next));
+      for (let edit = 0; edit < 60; edit++) {
+        const tr = pendingEdit(run.state, next);
+        if (!tr || !tr.docChanged) continue;
+        try {
+          step(run, tr, next);
+        } catch (error) {
+          throw new Error(`pending seed ${seed}, edit ${edit}: ${String(error)}`, { cause: error });
+        }
+      }
+    }
+  });
+
   it("types at cell ends and starts across rows in place, reading no more than a row", () => {
     const tail = "|  בדיקה stable **2.40** and text |";
     for (const prefix of ["", "שלום $x+y$\n\n", "$$\nx\n$$\n\n"]) {
@@ -609,20 +680,117 @@ describe("incremental rich → source writeback", () => {
     }
   });
 
-  it("checks typing in a table against the whole text while a `$` looks ahead into it", () => {
-    const source = "\\$ open\n\n| A | B |\n| --- | --- |\n| one | two |\n";
+  it("types in `|`-led rows in place while a `$` looks ahead into them", () => {
+    const tail = "|  בדיקה stable **2.40** and text |";
+    for (const [prefix, opener] of [
+      ["\\$ open\n\n", ""],
+      ["", "| $ |  open |\n"],
+      ["a `$` b $\n\n", "| x $ |  y |\n"],
+    ] as const) {
+      const cells = Array.from({ length: 300 }, (_, i) => `sample ${i}`);
+      const text = () =>
+        `${prefix}| A | B |\n| --- | --- |\n${opener}${cells.map((cell) => `| ${cell} ${tail}`).join("\n")}\n`;
+      const run = start(text());
+      const { writeback, reads } = countingWriteback(run.projection);
+      let state = run.state;
+      for (const [row, at, typed] of [
+        [10, "end", "x"],
+        [10, "end", "ש"],
+        [250, "start", "x"],
+        [7, "middle", "ל"],
+      ] as const) {
+        let position = -1;
+        state.doc.descendants((node, offset) => {
+          if (node.isText && node.text === cells[row]) {
+            position = at === "start" ? offset : at === "end" ? offset + node.nodeSize : offset + 3;
+          }
+        });
+        const cell = cells[row]!;
+        const split = at === "start" ? 0 : at === "end" ? cell.length : 3;
+        cells[row] = `${cell.slice(0, split)}${typed}${cell.slice(split)}`;
+        state = state.apply(state.tr.insertText(typed, position));
+        reads.length = 0;
+        const snapshot = writeback.project(state.doc);
+        expect(snapshot.source).toBe(text());
+        expect(writeback.prepare(snapshot).status).toBe("accepted");
+        expect(reads.filter((length) => length > tail.length * 2)).toEqual([]);
+        // A fresh check of the whole text agrees, and the text opens again as the document.
+        const fresh = new ScientMarkdownWriteback(
+          withProjectedDocument(run.projection, state.doc),
+          parseScientMarkdownBlock,
+        );
+        expect(fresh.prepareUnrelated(state.doc, fresh.project(state.doc).projected).status).toBe(
+          "accepted",
+        );
+        expect(reopensAs(state.doc, snapshot.source, snapshot.projected.blockRanges)).toBe(true);
+      }
+    }
+  });
+
+  it.each([
+    ["a row not led by `|`", "\\$ open\n\n| A | B |\n| --- | --- |\none | two |\n", "one"],
+    ["the header row", "\\$ open\n\n| A | one |\n| --- | --- |\n| a | b |\n", "one"],
+  ])(
+    "checks typing in %s against the whole text while a `$` looks ahead into it",
+    (_n, source, cell) => {
+      const run = start(source);
+      const { writeback, reads } = countingWriteback(run.projection);
+      let position = -1;
+      run.state.doc.descendants((node, offset) => {
+        if (node.isText && node.text === cell) position = offset + node.nodeSize;
+      });
+      const state = run.state.apply(run.state.tr.insertText("x", position));
+      const snapshot = writeback.project(state.doc);
+      const edited = source.replace(cell, `${cell}x`);
+      expect(snapshot.source).toBe(edited);
+      expect(writeback.prepare(snapshot).status).toBe("accepted");
+      // The table was read again from the whole text.
+      expect(reads).toContain(edited.slice(edited.indexOf("| A")).trimEnd().length);
+    },
+  );
+
+  it("reads a `|`-led table once, in context, for a key that adds syntax", () => {
+    const rows = Array.from({ length: 40 }, (_, i) => `| cell ${i} | שלום ${i} |`);
+    for (const [led, inserted] of [
+      [true, "$"],
+      [true, "["],
+      [true, "\\"],
+      [false, "$"],
+    ] as const) {
+      const lines = led ? rows : rows.map((row) => row.slice(2, -2));
+      const source = `Intro.\n\n| A | B |\n| --- | --- |\n${lines.join("\n")}\n\nAfter.\n`;
+      const run = start(source);
+      const { writeback, reads } = countingWriteback(run.projection);
+      let position = -1;
+      run.state.doc.descendants((node, offset) => {
+        if (node.isText && node.text === "cell 20") position = offset + 5;
+      });
+      const state = run.state.apply(run.state.tr.insertText(inserted, position));
+      const snapshot = writeback.project(state.doc);
+      expect(snapshot.source).toBe(source.replace("cell 20", `cell ${inserted}20`));
+      expect(writeback.prepare(snapshot).status).toBe("accepted");
+      const table = snapshot.source.slice(
+        snapshot.source.indexOf("| A"),
+        snapshot.source.indexOf("\n\nAfter"),
+      );
+      // Read alone (rows not led by `|` only) and in context.
+      expect(reads.filter((length) => length === table.length)).toHaveLength(led ? 1 : 2);
+      expect(reopensAs(state.doc, snapshot.source, snapshot.projected.blockRanges)).toBe(true);
+    }
+  });
+
+  it("reads a header edit alone: a `$` pair across its `|` makes the ledger miscount its cells", () => {
+    const source = "Intro.\n\n| A | $B |\n| --- | --- |\n| a | b |\n";
     const run = start(source);
-    const { writeback, reads } = countingWriteback(run.projection);
     let position = -1;
     run.state.doc.descendants((node, offset) => {
-      if (node.isText && node.text === "one") position = offset + node.nodeSize;
+      if (node.isText && node.text === "A") position = offset + 1;
     });
-    const state = run.state.apply(run.state.tr.insertText("x", position));
-    const snapshot = writeback.project(state.doc);
-    expect(snapshot.source).toBe(source.replace("one", "onex"));
-    expect(writeback.prepare(snapshot).status).toBe("accepted");
-    // The table was read again from the whole text.
-    expect(reads).toContain("| A | B |\n| --- | --- |\n| onex | two |".length);
+    const tr = run.state.tr.insertText("$", position);
+    const projected = projectScientMarkdownSource(run.projection, run.state.apply(tr).doc);
+    // Kept raw, `A$ | $B` would be one math cell to the ledger, against two delimiter cells.
+    expect(projected.source).not.toContain("| A$ | $B |");
+    step(run, tr, () => 0.9);
   });
 
   it("checks typing next to a definition against the whole text: the line may be its title", () => {
@@ -662,6 +830,45 @@ describe("incremental rich → source writeback", () => {
       expect(projected.source).toBe(written);
       expect(reopensAs(state.doc, projected.source, projected.blockRanges)).toBe(true);
     }
+  });
+
+  it.each([
+    ["before math starting a cell", "| q | $z$ |", "| q | a\\(z\\) |", "before-math"],
+    ["after math ending a cell", "| q | $z$ |", "| q | $z$ b |", "after-math"],
+    ["into an empty cell", "| q |  |", "| q | a |", "empty"],
+    ["away from a cell's start", "| q | b $z$ |", "| q | $z$ |", "remove"],
+    ["from the end of a cell after math", "| q | $z$ b |", "| q | $z$ |", "remove-end"],
+    ["into a header cell before math", "HEADER", "", "header"],
+  ])("writes text added or removed %s in place", (_name, row, written, how) => {
+    const header = how === "header" ? "| x | $h$ |" : "| x | y |";
+    const source = `Intro.\n\n${header}\n|---|:-:|\n${how === "header" ? "| q | r |" : row}\n|  s |t|\n`;
+    const expected =
+      how === "header"
+        ? source.replace("| x | $h$ |", "| x | a\\(h\\) |")
+        : source.replace(row, written);
+    const run = start(source);
+    let tr: Transaction | null = null;
+    run.state.doc.descendants((node, offset) => {
+      if (tr) return false;
+      if (node.type.name === "inline_math" && (how === "before-math" || how === "header")) {
+        tr = run.state.tr.insertText("a", offset);
+      } else if (node.type.name === "inline_math" && how === "after-math") {
+        tr = run.state.tr.insertText(" b", offset + node.nodeSize);
+      } else if (node.type.name === "table_cell" && node.content.size === 0 && how === "empty") {
+        tr = run.state.tr.insertText("a", offset + 1);
+      } else if (
+        node.isText &&
+        ((node.text === "b " && how === "remove") || (node.text === " b" && how === "remove-end"))
+      ) {
+        tr = run.state.tr.delete(offset, offset + 2);
+      }
+      return true;
+    });
+    const { projected, result, state } = typed(run, tr!);
+    expect(result.status).toBe("accepted");
+    // Only the cell changed: the other rows keep their padding and the delimiter row its form.
+    expect(projected.source).toBe(expected);
+    expect(reopensAs(state.doc, projected.source, projected.blockRanges)).toBe(true);
   });
 
   it("refuses an edit the parser cannot read instead of failing", () => {

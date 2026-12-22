@@ -187,16 +187,57 @@ interface TextChange {
   readonly closedMath: string | null;
 }
 
-/** The changes between corresponding text nodes of two blocks of the same structure. */
-function textChanges(baseline: ProseMirrorNode, next: ProseMirrorNode): TextChange[] | null {
-  if (!sameTextStructure(baseline, next)) return null;
+/** A text node added at, or removed from, the start or end of a table cell. */
+interface CellEdgeChange {
+  readonly row: number;
+  readonly cell: number;
+  readonly atStart: boolean;
+  /** The text node's text: `added` when the cell gained it, else removed. */
+  readonly text: string;
+  readonly added: boolean;
+  /** The TeX of `$` inline math right after added text that no longer lets it open. */
+  readonly closedMath: string | null;
+}
+
+/**
+ * The cell's children aligned with `before`'s, and the one unmarked text node at either end
+ * that only one side has; null when they differ otherwise.
+ */
+function cellEdge(before: ProseMirrorNode, after: ProseMirrorNode) {
+  const longer = after.childCount > before.childCount ? after : before;
+  const shorter = longer === after ? before : after;
+  if (longer.childCount !== shorter.childCount + 1) return null;
+  for (const atStart of [true, false]) {
+    const edge = longer.child(atStart ? 0 : longer.childCount - 1);
+    if (!edge.isText || edge.marks.length > 0) continue;
+    const skip = atStart ? 1 : 0;
+    let same = true;
+    for (let index = 0; same && index < shorter.childCount; index += 1) {
+      same = sameTextStructure(shorter.child(index), longer.child(index + skip));
+    }
+    if (same) return { atStart, text: edge.text!, added: longer === after, skip };
+  }
+  return null;
+}
+
+/**
+ * The changes between corresponding text nodes of two blocks of the same structure, and, in a
+ * table, text nodes added or removed at a cell's ends.
+ */
+function textChanges(
+  baseline: ProseMirrorNode,
+  next: ProseMirrorNode,
+): { changes: TextChange[]; edges: CellEdgeChange[] } | null {
   const changes: TextChange[] = [];
+  const edges: CellEdgeChange[] = [];
   let offset = 0;
+  const following = (parent: ProseMirrorNode, index: number) =>
+    index + 1 < parent.childCount ? parent.child(index + 1) : null;
   const visit = (
     before: ProseMirrorNode,
     after: ProseMirrorNode,
     child: number,
-    following: ProseMirrorNode | null,
+    next: ProseMirrorNode | null,
   ): void => {
     if (before.isText) {
       const text = before.text!;
@@ -204,7 +245,7 @@ function textChanges(baseline: ProseMirrorNode, next: ProseMirrorNode): TextChan
         const diff = textDifference(text, after.text!);
         const closes =
           diff.beforeEnd === text.length &&
-          isDollarMath(following) &&
+          isDollarMath(next) &&
           ENDS_BEFORE_DOLLAR_MATH.test(after.text!);
         changes.push({
           child,
@@ -216,28 +257,165 @@ function textChanges(baseline: ProseMirrorNode, next: ProseMirrorNode): TextChan
           localBeforeEnd: diff.beforeEnd,
           beforeText: text,
           replacement: diff.replacement,
-          closedMath: closes ? String(following.attrs.tex) : null,
+          closedMath: closes ? String(next.attrs.tex) : null,
         });
       }
       offset += text.length;
     } else if (before === after || before.isLeaf) offset += before.textContent.length;
     else {
-      const children = (parent: ProseMirrorNode, index: number) =>
-        index + 1 < parent.childCount ? parent.child(index + 1) : null;
       before.forEach((node, _pos, index) =>
-        visit(node, after.child(index), child, children(after, index)),
+        visit(node, after.child(index), child, following(after, index)),
       );
     }
   };
+  const visitCell = (
+    before: ProseMirrorNode,
+    after: ProseMirrorNode,
+    row: number,
+    cell: number,
+  ) => {
+    if (sameTextStructure(before, after)) {
+      visit(before, after, row, null);
+      return true;
+    }
+    if (
+      before.type !== after.type ||
+      comparableAttrs(before) !== comparableAttrs(after) ||
+      JSON.stringify(before.marks) !== JSON.stringify(after.marks)
+    )
+      return false;
+    const edge = cellEdge(before, after);
+    if (!edge) return false;
+    const { atStart, text, added, skip } = edge;
+    const closes =
+      added && atStart && isDollarMath(following(after, 0)) && ENDS_BEFORE_DOLLAR_MATH.test(text);
+    edges.push({
+      row,
+      cell,
+      atStart,
+      text,
+      added,
+      closedMath: closes ? String(after.child(1).attrs.tex) : null,
+    });
+    // Visit the aligned children in order; the removed text node takes its place in `before`.
+    const shared = Math.min(before.childCount, after.childCount);
+    if (!added && atStart) offset += text.length;
+    for (let index = 0; index < shared; index += 1) {
+      const b = before.child(added ? index : index + skip);
+      const a = after.child(added ? index + skip : index);
+      visit(b, a, row, following(after, added ? index + skip : index));
+    }
+    if (!added && !atStart) offset += text.length;
+    return true;
+  };
+  if (baseline.type.name === "table" && next.type.name === "table") {
+    if (
+      baseline.childCount !== next.childCount ||
+      comparableAttrs(baseline) !== comparableAttrs(next) ||
+      JSON.stringify(baseline.marks) !== JSON.stringify(next.marks)
+    )
+      return null;
+    for (let row = 0; row < baseline.childCount; row += 1) {
+      const before = baseline.child(row);
+      const after = next.child(row);
+      if (
+        before.type !== after.type ||
+        before.childCount !== after.childCount ||
+        comparableAttrs(before) !== comparableAttrs(after)
+      )
+        return null;
+      for (let cell = 0; cell < before.childCount; cell += 1) {
+        if (!visitCell(before.child(cell), after.child(cell), row, cell)) return null;
+      }
+    }
+    return { changes, edges };
+  }
+  if (!sameTextStructure(baseline, next)) return null;
   baseline.forEach((node, _pos, index) =>
-    visit(
-      node,
-      next.child(index),
-      index,
-      index + 1 < next.childCount ? next.child(index + 1) : null,
-    ),
+    visit(node, next.child(index), index, following(next, index)),
   );
-  return changes;
+  return { changes, edges };
+}
+
+/**
+ * markdown-it's cells of the table row line `[lineStart, lineEnd)` (its `escapedSplit` on the
+ * trimmed line, an empty first and last cell dropped): each cell's segment between the pipes,
+ * and its trimmed content.
+ */
+function rowCells(source: string, lineStart: number, lineEnd: number) {
+  const line = source.slice(lineStart, lineEnd);
+  const from = lineStart + (line.length - line.trimStart().length);
+  const to = lineStart + line.trimEnd().length;
+  const segments: Array<{ from: number; to: number }> = [];
+  let last = from;
+  for (let at = from; at < to; at += 1) {
+    if (source.charCodeAt(at) === 0x7c && (at === from || source.charCodeAt(at - 1) !== 0x5c)) {
+      segments.push({ from: last, to: at });
+      last = at + 1;
+    }
+  }
+  segments.push({ from: last, to });
+  if (segments.length > 0 && segments[0]!.from === segments[0]!.to) segments.shift();
+  if (segments.length > 0 && segments.at(-1)!.from === segments.at(-1)!.to) segments.pop();
+  return segments.map((segment) => {
+    const text = source.slice(segment.from, segment.to);
+    const start = segment.from + (text.length - text.trimStart().length);
+    return { ...segment, start, end: Math.max(start, segment.from + text.trimEnd().length) };
+  });
+}
+
+/** One replacement of a narrow patch, in the original block's source. */
+interface PatchPart {
+  readonly start: number;
+  readonly end: number;
+  readonly replacement: string;
+  readonly removed: string;
+  readonly row: number;
+}
+
+/** The source replacement for a cell edge change in `block`, or null. */
+function cellEdgePart(block: MarkdownSourceBlock, edge: CellEdgeChange): PatchPart | null {
+  const source = block.source;
+  const lineStarts = [0];
+  for (let at = 0; at < source.length; at += 1) {
+    const code = source.charCodeAt(at);
+    if (code === 0x0a || (code === 0x0d && source.charCodeAt(at + 1) !== 0x0a)) {
+      lineStarts.push(at + 1);
+    }
+  }
+  const lineIndex = edge.row === 0 ? 0 : edge.row + 1;
+  const lineStart = lineStarts[lineIndex];
+  if (lineStart === undefined) return null;
+  let lineEnd = lineStart;
+  while (lineEnd < source.length && !/[\r\n]/u.test(source[lineEnd]!)) lineEnd += 1;
+  const cell = rowCells(source, lineStart, lineEnd)[edge.cell];
+  if (!cell) return null;
+  const row = edge.row;
+  if (!edge.added) {
+    const start = edge.atStart ? cell.start : cell.end - edge.text.length;
+    if (start < cell.start || source.slice(start, start + edge.text.length) !== edge.text) {
+      return null;
+    }
+    return { start, end: start + edge.text.length, replacement: "", removed: edge.text, row };
+  }
+  if (cell.start === cell.end) {
+    // An empty cell: its padding is written anew around the text.
+    const removed = source.slice(cell.from, cell.to);
+    return { start: cell.from, end: cell.to, replacement: ` ${edge.text} `, removed, row };
+  }
+  const at = edge.atStart ? cell.start : cell.end;
+  if (edge.closedMath === null) {
+    return { start: at, end: at, replacement: edge.text, removed: "", row };
+  }
+  const math = `$${edge.closedMath}$`;
+  if (!source.startsWith(math, at)) return null;
+  return {
+    start: at,
+    end: at + math.length,
+    replacement: `${edge.text}\\(${edge.closedMath}\\)`,
+    removed: math,
+    row,
+  };
 }
 
 /**
@@ -325,14 +503,18 @@ export function patchTextBlock(
   environment: MarkdownParseEnvironment,
   proven?: ProseMirrorNode,
 ): PatchedTextBlock | null {
-  const changes = textChanges(baseline, next);
-  if (changes === null || changes.length === 0) return null;
+  const found = textChanges(baseline, next);
+  if (found === null) return null;
+  const { changes, edges } = found;
+  if (changes.length + edges.length === 0) return null;
   // Soft breaks become spaces but retain UTF-16 width, preserving narrow source mapping without
   // reflow. Atoms with different display text need the conservative unique-span fallback.
   const aligned = block.logicalText.replace(/\n/gu, " ") === baseline.textContent;
   let located = -1;
   const patches: Array<{ start: number; end: number; replacement: string }> = [];
-  if (aligned) {
+  if (changes.length === 0) {
+    // Only cell edges: located by their cells.
+  } else if (aligned) {
     let from = 0;
     for (const change of changes) {
       while (from < block.textSpans.length && block.textSpans[from]!.textEnd < change.start) {
@@ -374,11 +556,7 @@ export function patchTextBlock(
       replacement: change.replacement,
     });
   }
-  // Children `proven` shares with `next` read as they did: their edits need no new proof.
-  const fresh = (child: number) => !proven || proven.child(child) !== next.child(child);
-  const edits: Array<TextPatchEdit & { readonly row: number }> = [];
-  const rows = new Set<number>();
-  let shift = 0;
+  const parts: PatchPart[] = [];
   for (const [index, patch] of patches.entries()) {
     const change = changes[index]!;
     const removed = change.beforeText.slice(change.localStart, change.localBeforeEnd);
@@ -386,23 +564,44 @@ export function patchTextBlock(
     // Math the new text no longer lets open follows the node's text: it is written `\(…\)`.
     const math = change.closedMath === null ? "" : `$${change.closedMath}$`;
     if (!block.source.startsWith(math, patch.end)) return null;
-    if (math) {
-      patch.end += math.length;
-      patch.replacement += `\\(${change.closedMath}\\)`;
-    }
-    if (fresh(change.child)) {
-      rows.add(change.child);
+    parts.push({
+      start: patch.start,
+      end: patch.end + math.length,
+      replacement: math ? `${patch.replacement}\\(${change.closedMath}\\)` : patch.replacement,
+      removed: removed + math,
+      row: change.child,
+    });
+  }
+  for (const edge of edges) {
+    const part = cellEdgePart(block, edge);
+    if (!part) return null;
+    parts.push(part);
+  }
+  parts.sort((a, b) => a.start - b.start || a.end - b.end);
+  for (let index = 1; index < parts.length; index += 1) {
+    const previous = parts[index - 1]!;
+    // Parts may not overlap, and two at one offset would leave their order to chance.
+    if (parts[index]!.start < previous.end || parts[index]!.start === previous.start) return null;
+  }
+  // Children `proven` shares with `next` read as they did: their edits need no new proof.
+  const fresh = (child: number) => !proven || proven.child(child) !== next.child(child);
+  const edits: Array<TextPatchEdit & { readonly row: number }> = [];
+  const rows = new Set<number>();
+  let shift = 0;
+  for (const part of parts) {
+    if (fresh(part.row)) {
+      rows.add(part.row);
       edits.push({
-        start: patch.start + shift,
-        end: patch.start + shift + patch.replacement.length,
-        removed: removed + math,
-        row: change.child,
+        start: part.start + shift,
+        end: part.start + shift + part.replacement.length,
+        removed: part.removed,
+        row: part.row,
       });
     }
-    shift += patch.replacement.length - (patch.end - patch.start);
+    shift += part.replacement.length - (part.end - part.start);
   }
   try {
-    const source = applyMarkdownSourcePatches(block.source, patches);
+    const source = applyMarkdownSourcePatches(block.source, parts);
     // A literal keystroke can introduce Markdown syntax. Only reuse a narrow patch when
     // reopening it means exactly the same thing as the live node.
     if (!hasSamePatchedTableRows(source, next, edits, rows, environment)) {

@@ -24,7 +24,12 @@ import {
   sourceCopyIdOf,
   sourceIdOf,
 } from "./writebackBlocks";
-import { isInlineEdit, isInlineTextEdit } from "./writebackInline";
+import {
+  isInlineEdit,
+  isInlineTextEdit,
+  readsAsPipeTable,
+  tableBodyStartOf,
+} from "./writebackInline";
 
 /**
  * Incremental rich → source writeback. A new document differs from the last one written in a
@@ -548,7 +553,8 @@ export class ScientMarkdownWriteback {
   /**
    * A narrow patch of `original` reading back alone as `node`; what it shares with `previous`'s
    * proven patch is not proven again. An edit outside `isInlineEdit` (syntax the ledger reads
-   * its own way) is read back as a fresh parse would, alone; else the serializer writes it.
+   * its own way) is read back as a fresh parse would, alone, unless the table is one the ledger
+   * reads row by row as markdown-it does (`readsAsPipeTable`), each row already proven.
    */
   private narrowPatch(
     node: ProseMirrorNode,
@@ -564,14 +570,16 @@ export class ScientMarkdownWriteback {
       this.projection.parseEnvironment,
       proven ? previous : undefined,
     );
-    if (
-      !patch ||
-      !(
-        patch.edits.every((edit) =>
-          isInlineEdit(patch.source, edit.start, edit.end, edit.removed),
-        ) || this.readsBackAlone(node, patch.source)
-      )
-    )
+    if (!patch) return null;
+    const table = node.type.name === "table";
+    const body = table ? tableBodyStartOf(patch.source, 0) : -1;
+    if (!(
+      patch.edits.every((edit) =>
+        isInlineEdit(patch.source, edit.start, edit.end, edit.removed, body),
+      ) ||
+      (table && readsAsPipeTable(patch.source, patch.edits)) ||
+      this.readsBackAlone(node, patch.source)
+    ))
       return null;
     return { original, source: patch.source };
   }
@@ -939,7 +947,9 @@ export class ScientMarkdownWriteback {
       if (other !== index && sources[other] !== base.sources[other]) return false;
     }
     // Nothing before the node changed, so it starts where it did.
-    return isInlineTextEdit(base.sources[index]!, sources[index]!, source, base.starts[index]!);
+    const start = base.starts[index]!;
+    const body = node.type.name === "table" ? tableBodyStartOf(source, start) : -1;
+    return isInlineTextEdit(base.sources[index]!, sources[index]!, source, start, body);
   }
 
   /**
