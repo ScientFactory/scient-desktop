@@ -475,3 +475,48 @@ it("confirms both endpoints before a move and asks before converting a linked li
   );
   expect(config.select).not.toHaveBeenCalled();
 });
+
+it("opens a project inside this one as itself and edits only this project's sublibraries", async () => {
+  setup();
+  const select = vi.fn();
+  const child = { projectId: "p-thesis", sourceIds: ["paper"] };
+  const config: NavigatorProps = {
+    environmentId: "environment-1" as EnvironmentId,
+    target: { owner: "/lab", root: "/lab", title: "Lab" },
+    nodes: [
+      { id: ".", parent: ".", root: "/lab", name: "Lab", sourceIds: ["paper"] },
+      { id: "course", parent: ".", root: "/course", name: "Course", sourceIds: [] },
+      { ...child, id: "project:p", parent: ".", root: "/lab/thesis", name: "Thesis" },
+      { ...child, id: "project:p/m", parent: "project:p", root: "/methods", name: "Methods" },
+    ],
+    direct: false,
+    group: false,
+    pinned: true,
+    write: true,
+    dragging: false,
+    selection: ["paper"],
+    refresh: vi.fn(async () => {}),
+    stop: vi.fn(),
+    select,
+    toggleDirect: vi.fn(),
+    toggleGroup: vi.fn(),
+    togglePin: vi.fn(),
+  };
+  await using screen = await render(<LibraryNavigator config={config} inline />, { router: false });
+  await expect.element(screen.getByRole("button", { name: "Edit Course" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Edit Thesis" })).not.toBeInTheDocument();
+  // A paper can be added to the other project's list; moving stays within one project.
+  await userEvent.click(screen.getByRole("checkbox", { name: "Add to Thesis" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Add to selected libraries" }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Move instead…" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /^Methods/u }));
+  expect(select).toHaveBeenLastCalledWith({
+    owner: "/lab/thesis",
+    title: "Thesis",
+    root: "/methods",
+  });
+});

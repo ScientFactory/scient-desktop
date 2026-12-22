@@ -76,7 +76,11 @@ import {
   restoreScientSource,
   revertScientSource,
 } from "@scientfactory/scient-sources/store";
-import type { ScientProjectCitationStyle, ScientSourceLibraryMatch } from "@t3tools/contracts";
+import {
+  ProjectId,
+  type ScientProjectCitationStyle,
+  type ScientSourceLibraryMatch,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -136,7 +140,19 @@ import {
   refreshZoteroForInvocation,
   sendToZoteroForInvocation,
 } from "./zoteroHandlers.ts";
-import { ScientSourcesOutsideCall } from "./outside.ts";
+import {
+  resolveNamedProject,
+  ScientSourcesOutsideCall,
+  ScientSourcesProjectRegistry,
+} from "./outside.ts";
+import {
+  childProjectNodeId,
+  childProjects,
+  readLibraryTree,
+  readLibraryTreeWorks,
+  type LibraryTree,
+  type LibraryTreeNode,
+} from "../../../scient/sources/LibraryTree.ts";
 import {
   ScientSourcesLibraryToolkit,
   ScientSourcesToolError,
@@ -409,61 +425,66 @@ const requireSourcesWrite = Effect.gen(function* () {
   }
 });
 
+/** The registered projects inside this one; an outside call and a thread see the same ones. */
+const childProjectsOf = Effect.fn("ScientSourcesToolkit.childProjects")(function* (root: string) {
+  const projects = yield* ScientSourcesProjectRegistry;
+  if (!projects) return [];
+  const registered = yield* projects
+    .listShells()
+    .pipe(Effect.mapError(() => toolError("operation-failed", "Could not read the project list.")));
+  return yield* attempt(() => childProjects(root, registered));
+});
+
+/** The papers of this list and every one below it, with the lists that hold each. */
 async function branchPapers(
   store: ScientSourcesLibraryStore,
-  available?: Awaited<ReturnType<typeof readNestedLibraries>>,
+  tree: LibraryTree,
+  records: ReadonlyArray<ListedRecord>,
 ) {
-  const loc = nestedLocation(store.root);
-  const owner = loc?.owner ?? store.root;
-  const warnings: string[] = [];
-  const nodes =
-    available ??
-    (await readNestedLibraries(owner).catch((error: unknown) => {
-      if (loc) throw error;
-      warnings.push("Cannot read sublibraries. Only direct papers were checked.");
-      return [];
-    }));
-  const ids = new Set([loc?.id ?? "."]);
-  for (let size = -1; size !== ids.size;) {
-    size = ids.size;
-    for (const n of nodes) if (ids.has(n.parent)) ids.add(n.id);
-  }
-  const works = new Map<string, Awaited<ReturnType<typeof listProjectPinnedWorks>>[number]>();
-  const memberships = new Map<string, string[]>();
-  const records = store.exists ? await listScientSourceRecords(store.library) : [];
-  const byId = new Map(records.map((r) => [r.sourceId, r]));
-  for (const id of ids) {
-    const child = { ...store, access: "read" as const, root: nestedStorage(owner, id) };
-    const items = await listProjectPinnedWorks(child, "agent", byId).catch((error: unknown) => {
-      if (child.root === store.root) throw error;
-      warnings.push(
-        "Could not read " + nodes.find((n) => n.id === id)?.name + ". Its papers are excluded.",
-      );
-      return [];
-    });
-    for (const work of distinctPinnedWorks(items)) {
+  const { lists, issues } = await readLibraryTreeWorks(store, tree, "agent", {
+    recordsById: new Map(records.map((record) => [record.sourceId, record])),
+    branchOnly: true,
+  });
+  const works = new Map<string, (typeof lists)[number]["works"][number]>();
+  const memberships = new Map<string, LibraryTreeNode[]>();
+  for (const { node, works: listed } of lists)
+    for (const work of listed) {
       const key = work.record.sourceId;
       if (!works.has(key)) works.set(key, work);
-      memberships.set(key, [...(memberships.get(key) ?? []), id]);
+      memberships.set(key, [...(memberships.get(key) ?? []), node]);
     }
-  }
-  return { works: [...works.values()], memberships, warning: warnings.join(" ") };
+  return {
+    works: [...works.values()],
+    memberships,
+    warning: issues.map((issue) => issue.message).join(" "),
+  };
 }
 interface Destination {
   readonly libraryId?: string;
   readonly projectId?: string;
 }
-// Outside MCP clients have their selected project admitted by outside.ts. A thread
-// must keep its own binding, even when another project shares this environment.
+/**
+ * The project a call names, or the caller's own. A thread's own project is its checkout, which a
+ * worktree keeps; another one is its registered folder, verified as an outside client's is. The
+ * thread's grants stay the same: what an agent may change here, it may change there.
+ */
 const resolveDestination = Effect.fn("ScientSourcesToolkit.destination")(function* (
   input: Destination,
 ) {
-  const project = yield* resolveScientSourcesProject();
-  if (input.projectId !== undefined && input.projectId !== project.projectId)
-    return yield* toolError(
-      "project-required",
-      "Open a thread in the destination project to use its Library.",
+  const own = yield* resolveScientSourcesProject();
+  let project = own;
+  if (input.projectId !== undefined && input.projectId !== own.projectId) {
+    const projects = yield* ScientSourcesProjectRegistry;
+    if (!projects)
+      return yield* toolError("project-required", "This tool acts on this thread's project only.");
+    const { environmentId } = yield* AgentInvocationContext;
+    project = yield* resolveNamedProject(
+      environmentId,
+      projects,
+      input.projectId,
+      !(yield* holdsSourcesWrite),
     );
+  }
   const id = input.libraryId;
   if (!id || id === ".") return project;
   const child = yield* attempt(async () => {
@@ -473,6 +494,30 @@ const resolveDestination = Effect.fn("ScientSourcesToolkit.destination")(functio
   });
   return { ...project, root: child.root };
 });
+/**
+ * A change handler whose result says which other project it changed. The change has landed, so a
+ * project whose title cannot be read is left out rather than reported as a failure.
+ */
+export const sayingProject =
+  <Input extends Destination, A extends object, E, R>(
+    handle: (input: Input) => Effect.Effect<A, E, R>,
+  ) =>
+  (input: Input) =>
+    Effect.gen(function* () {
+      const result = yield* handle(input);
+      const projects = yield* ScientSourcesProjectRegistry;
+      if (input.projectId === undefined || !projects) return result;
+      const own = yield* resolveScientSourcesProject();
+      if (input.projectId === own.projectId) return result;
+      const named = yield* projects
+        .getById(ProjectId.make(input.projectId))
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      return Option.match(named, {
+        onNone: () => result,
+        onSome: ({ id, title }) => ({ ...result, project: { projectId: id, title } }),
+      });
+    });
+
 /** Resolves only the access this operation needs; a broad grant never turns a read into a write. */
 export const resolveScientSourcesStore = Effect.fn("ScientSourcesToolkit.resolveStore")(function* (
   access: "read" | "write" = "read",
@@ -847,28 +892,30 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
           ? new Map<string, Awaited<ReturnType<typeof readScientSourcesRemovedByPerson>>[number]>()
           : null;
     const tree = library
-      ? yield* attempt(async () => {
-          const location = nestedLocation(library.root);
-          try {
-            return { libraries: await readNestedLibraries(location?.owner ?? library.root) };
-          } catch (error) {
-            if (location) throw error;
-            return {
-              libraries: [],
-              warning: "Cannot read .scient/library/libraries.json. Sublibraries are excluded.",
-            };
-          }
-        })
-      : { libraries: [] };
-    const { libraries } = tree;
+      ? yield* childProjectsOf(library.root).pipe(
+          Effect.flatMap((children) => attempt(() => readLibraryTree(library.root, children))),
+        )
+      : null;
+    const libraryRecords =
+      library?.exists && listsPins
+        ? yield* attempt(() => listScientSourceRecords(library.library))
+        : [];
     const branch =
-      listsPins && library && input.includeSublibraries
-        ? yield* attempt(() => branchPapers(library, libraries))
+      library && tree && listsPins && input.includeSublibraries
+        ? yield* attempt(() => branchPapers(library, tree, libraryRecords))
         : null;
     const pinnedWorks =
       listsPins && library
         ? (branch?.works ??
-          distinctPinnedWorks(yield* attempt(() => listProjectPinnedWorks(library, "agent"))))
+          distinctPinnedWorks(
+            yield* attempt(() =>
+              listProjectPinnedWorks(
+                library,
+                "agent",
+                new Map(libraryRecords.map((record) => [record.sourceId, record])),
+              ),
+            ),
+          ))
         : null;
     const records = trash
       ? [...trash.values()].map((entry) => entry.record)
@@ -885,10 +932,11 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
       ),
     );
     const categories = readable ? yield* attempt(() => readScientSourceCategories(root)) : {};
-    const all = records.map((record) => {
+    const categorized = (record: (typeof records)[number]) => {
       const category = scientSourceCategorySummaryFor(record, categories);
       return category ? { ...record, categories: category } : record;
-    });
+    };
+    const all = records.map(categorized);
     const narrowsByOrganization =
       input.collectionId !== undefined || input.savedSearchId !== undefined;
     const organization =
@@ -923,9 +971,15 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
         (input.starred === undefined || state.starred === input.starred)
       );
     };
-    const matching = all.filter(
-      (record) => predicates.every((matches) => matches(record)) && readingMatches(record),
-    );
+    const matches = (record: (typeof all)[number]) =>
+      predicates.every((matchesFilter) => matchesFilter(record)) && readingMatches(record);
+    const matching = all.filter(matches);
+    // What the same request finds in the whole Library, so an empty project never reads as an
+    // empty Library.
+    const libraryTotal =
+      library && listsPins
+        ? libraryRecords.filter((record) => matches(categorized(record))).length
+        : null;
     // The public schema rejects invalid values. Clamp here as a second
     // boundary so internal callers cannot accidentally create an unbounded
     // model payload by bypassing MCP decoding.
@@ -936,21 +990,42 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
     const snapshotIds = new Set(
       page.flatMap((record) => (fromSnapshot.has(record.sourceId) ? [record.sourceId] : [])),
     );
-    const matches =
+    const libraryMatches =
       library && snapshotIds.size > 0
         ? yield* attempt(() => libraryPinMatches(library, snapshotIds))
         : new Map<string, ScientSourceLibraryMatch>();
     const pinOf = (sourceId: string) => (pins ? pins.get(sourceId) : undefined);
+    const listedHere = (sourceId: string) =>
+      branch?.memberships.get(sourceId)?.some((node) => node.id === tree?.here) ?? false;
+    const listsHolding = (sourceId: string) => {
+      const nodes = branch?.memberships.get(sourceId) ?? [];
+      const projectIds = [...new Set(nodes.flatMap((node) => node.projectId ?? []))];
+      return {
+        libraryIds: nodes.flatMap((node) => (node.projectId === undefined ? [node.id] : [])),
+        ...(projectIds.length ? { projectIds } : {}),
+      };
+    };
     const citationKeyOf = (record: (typeof page)[number]) =>
-      branch &&
-      library &&
-      !branch.memberships.get(record.sourceId)?.includes(nestedLocation(library.root)?.id ?? ".")
+      branch && !listedHere(record.sourceId)
         ? undefined
         : (pinOf(record.sourceId)?.citationKey ?? record.citationKey);
+    const warning = branch?.warning ?? tree?.issues.map((issue) => issue.message).join(" ") ?? "";
+    const libraries = (tree?.nodes ?? []).flatMap(({ root: _root, projectId, ...node }) =>
+      projectId === undefined && node.id !== "." ? [node] : [],
+    );
+    const projectsInside = [
+      ...new Map(
+        (tree?.nodes ?? []).flatMap((node) =>
+          node.projectId !== undefined && node.id === childProjectNodeId(node.projectId)
+            ? [[node.projectId, { projectId: node.projectId, title: node.name }] as const]
+            : [],
+        ),
+      ).values(),
+    ];
     return {
-      ...("warning" in tree ? { warning: tree.warning } : {}),
-      ...(branch?.warning ? { warning: branch.warning } : {}),
+      ...(warning ? { warning } : {}),
       ...(libraries.length ? { libraries } : {}),
+      ...(projectsInside.length ? { projects: projectsInside } : {}),
       records: page.map((record) => ({
         sourceId: record.sourceId,
         revision: record.revision,
@@ -984,18 +1059,19 @@ export const listScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.li
         ...(library
           ? {
               pinned: branch
-                ? (branch.memberships
-                    .get(record.sourceId)
-                    ?.includes(nestedLocation(library.root)?.id ?? ".") ?? false)
+                ? listedHere(record.sourceId)
                 : pinnedWorks !== null || pinOf(record.sourceId) !== undefined,
             }
           : {}),
-        ...(branch ? { libraryIds: branch.memberships.get(record.sourceId) ?? [] } : {}),
+        ...(branch ? listsHolding(record.sourceId) : {}),
         ...(fromSnapshot.has(record.sourceId) ? { fromSnapshot: true } : {}),
-        ...(matches.has(record.sourceId) ? { libraryMatch: matches.get(record.sourceId)! } : {}),
+        ...(libraryMatches.has(record.sourceId)
+          ? { libraryMatch: libraryMatches.get(record.sourceId)! }
+          : {}),
         ...(store.kind === "project" ? null : scientSourceReadingState(record)),
       })),
       total: matching.length,
+      ...(libraryTotal === null ? {} : { libraryTotal }),
       ...(move ? { move } : {}),
       nextOffset: offset + page.length < matching.length ? offset + page.length : null,
     };
@@ -2419,10 +2495,18 @@ const projectSourceIds = (
   include?: boolean,
 ) =>
   include && scope !== "library" && store.kind === "library"
-    ? attempt(async () => {
-        const branch = await branchPapers(store);
-        return { ids: [...branch.memberships.keys()], warning: branch.warning };
-      })
+    ? childProjectsOf(store.root).pipe(
+        Effect.flatMap((children) =>
+          attempt(async () => {
+            const branch = await branchPapers(
+              store,
+              await readLibraryTree(store.root, children),
+              store.exists ? await listScientSourceRecords(store.library) : [],
+            );
+            return { ids: [...branch.memberships.keys()], warning: branch.warning };
+          }),
+        ),
+      )
     : scope === "project" && store.kind === "library"
       ? attempt(() => projectPinsByLibraryId(store)).pipe(
           Effect.map((pins) => ({ ids: [...pins.keys()], warning: "" })),
@@ -2716,9 +2800,10 @@ export const exportScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.
       ...(sourceIds ? { sourceIds } : {}),
       includeNotes: input.includeNotes ?? false,
     };
+    const children = sourceIds ? yield* childProjectsOf(root) : [];
     const exported = yield* attempt(() =>
       store.kind === "library"
-        ? exportLibrarySources(store, request, "agent")
+        ? exportLibrarySources(store, request, "agent", children)
         : exportBibliography({ root, ...request }),
     );
     const platform = yield* HostProcess.Platform;
@@ -2825,6 +2910,13 @@ export const ScientSourcesToolkitHandlersLive = ScientSourcesToolkit.toLayer(han
 
 export const ScientSourcesLibraryToolkitHandlersLive = ScientSourcesLibraryToolkit.toLayer({
   ...handlers,
-  scient_sources_update: updateLibrarySourceForInvocation,
-  scient_sources_organize: organizeLibrarySourcesForInvocation,
+  scient_sources_update: sayingProject(updateLibrarySourceForInvocation),
+  scient_sources_organize: sayingProject(organizeLibrarySourcesForInvocation),
+  scient_sources_add: sayingProject(addScientSourceForInvocation),
+  scient_sources_bibliography: sayingProject(syncScientBibliographyForInvocation),
+  scient_sources_cite: sayingProject(citeScientSourcesForInvocation),
+  scient_sources_save_page: sayingProject(saveScientSourcePageForInvocation),
+  scient_sources_import_file: sayingProject(importScientSourcesFileForInvocation),
+  scient_sources_export: sayingProject(exportScientSourcesForInvocation),
+  scient_sources_zotero_import: sayingProject(importZoteroForInvocation),
 });

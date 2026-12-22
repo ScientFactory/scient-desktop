@@ -3,7 +3,7 @@ import {
   type OperationCapability,
   type OperationDefinition,
 } from "@scientfactory/operations";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -30,9 +30,15 @@ export interface ScientSourcesOutsideCall {
   readonly project: ScientSourcesProject | null;
 }
 
-/** Unset for thread callers, which keep their verified thread checkout. */
+/** Unset for thread callers, which act in their thread's checkout unless they name a project. */
 export const ScientSourcesOutsideCall = Context.Reference<ScientSourcesOutsideCall | null>(
   "scient/mcp/sources/ScientSourcesOutsideCall",
+  { defaultValue: () => null },
+);
+
+/** The projects on this server, for a call that names one or lists those inside its own. */
+export const ScientSourcesProjectRegistry = Context.Reference<ProjectService["Service"] | null>(
+  "scient/mcp/sources/ScientSourcesProjectRegistry",
   { defaultValue: () => null },
 );
 
@@ -88,9 +94,9 @@ const failure = (code: "project-required" | "project-changed", message: string) 
 
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
 
-/** The registered project's verified checkout on this server, never a path the client sent. */
-const resolveOutsideProject = Effect.fn("ScientSourcesOutside.resolveProject")(function* (
-  scope: McpInvocationScope,
+/** The registered project's verified folder on this server, never a path the caller sent. */
+export const resolveNamedProject = Effect.fn("ScientSourcesOutside.resolveProject")(function* (
+  environmentId: EnvironmentId,
   projects: ProjectService["Service"],
   requested: unknown,
   readOnly: boolean,
@@ -112,7 +118,7 @@ const resolveOutsideProject = Effect.fn("ScientSourcesOutside.resolveProject")(f
   if (
     Option.isNone(resolved) ||
     resolved.value.binding.hostProjectId !== project.value.id ||
-    !verifiedFor(resolved.value.binding, scope.environmentId)
+    !verifiedFor(resolved.value.binding, environmentId)
   ) {
     return yield* failure("project-changed", "Scient could not verify this project's folder.");
   }
@@ -139,11 +145,12 @@ export const callAsOutsideClient = Effect.fn("ScientSourcesOutside.call")(functi
   const project =
     requested === undefined
       ? null
-      : yield* resolveOutsideProject(input.scope, input.projects, requested, readOnly);
+      : yield* resolveNamedProject(input.scope.environmentId, input.projects, requested, readOnly);
   return yield* handle(Predicate.isObject(input.payload) ? rest : input.payload).pipe(
     Effect.provideService(ScientSourcesOutsideCall, {
       capabilities: input.grants,
       project,
     }),
+    Effect.provideService(ScientSourcesProjectRegistry, input.projects),
   );
 });

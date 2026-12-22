@@ -171,7 +171,13 @@ export function useScientSources(input: {
     const scope = inLibraryView() ? "library" : undefined;
     const heldKey = `${contextKey}\0${scope ?? ""}`;
     const held = heldOverviews.current.get(heldKey);
-    return await readScientSources(input.environmentId, input.root, scope, held?.revision).then(
+    return await readScientSources(
+      input.environmentId,
+      input.root,
+      scope,
+      held?.revision,
+      true,
+    ).then(
       (answer) => {
         // Same revision: the rows, collections and notices held are this answer's.
         const { unchanged, ...fresh } = answer;

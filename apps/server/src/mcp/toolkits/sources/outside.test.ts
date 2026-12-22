@@ -225,6 +225,7 @@ const outsideClient = Effect.fn("outsideTest.client")(function* (
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
         Layer.mock(ProjectService)({
+          listShells: () => Effect.succeed([]),
           getById: (projectId) => Effect.succeed(Option.fromNullishOr(projects.get(projectId))),
         }),
       ),
@@ -483,6 +484,7 @@ it.effect(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
             Layer.mock(ProjectService)({
+              listShells: () => Effect.succeed([]),
               getById: (projectId) =>
                 Effect.succeed(Option.fromNullishOr(registered.get(projectId))),
             }),

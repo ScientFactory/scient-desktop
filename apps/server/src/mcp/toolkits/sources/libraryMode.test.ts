@@ -21,11 +21,13 @@ import { importScientSource, listScientSourceRecords } from "@scientfactory/scie
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 import { ScientSourceAgentDetail } from "./tools.ts";
 
 import { ServerConfig } from "../../../config.ts";
+import { ProjectService } from "../../../project/ProjectService.ts";
 import { exportLibraryProjectPackage } from "../../../scient/sources/LibraryProjectPackage.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
@@ -53,8 +55,10 @@ import {
   checkScientSourceQuotesForInvocation,
   listScientSourcesForInvocation,
   organizeLibrarySourcesForInvocation,
+  sayingProject,
   syncScientBibliographyForInvocation,
 } from "./handlers.ts";
+import { ScientSourcesProjectRegistry } from "./outside.ts";
 
 // Public abstract services answer as for an unknown DOI (HTTP 404); any other request is an escape.
 const metadataRequests = vi.hoisted(() => ({ abstracts: [] as string[], escaped: [] as string[] }));
@@ -110,20 +114,50 @@ type Fixture = Awaited<ReturnType<typeof setup>>;
 const run = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   fixture: Pick<Fixture, "root" | "stateDir">,
-  options: { readonly write?: boolean; readonly backend?: ScientSourcesBackendKind } = {},
+  options: {
+    readonly write?: boolean;
+    readonly backend?: ScientSourcesBackendKind;
+    /** Other registered projects, by ID. */
+    readonly others?: Readonly<Record<string, { readonly title: string; readonly root: string }>>;
+  } = {},
 ) => {
   const projectId = ProjectId.make("project-sources-library");
   const { root } = fixture;
+  const registered = [
+    { id: projectId, title: "Thread project", root },
+    ...Object.entries(options.others ?? {}).map(([id, other]) => ({
+      ...other,
+      id: ProjectId.make(id),
+    })),
+  ].map((entry) => ({
+    ...entry,
+    workspaceRoot: entry.root,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-12-22T00:00:00.000Z",
+    updatedAt: "2026-12-22T00:00:00.000Z",
+    deletedAt: null,
+  }));
   const base = workspaceResolverForTest(
-    new Map([[root, { projectId, scope: workspaceScopeForTest(`binding:${root}`, root) }]]),
+    new Map(
+      registered.map((entry) => [
+        entry.root,
+        { projectId: entry.id, scope: workspaceScopeForTest(`binding:${entry.root}`, entry.root) },
+      ]),
+    ),
   );
-  const resolveThread = () =>
-    base.resolveWorkspaceRoot(root).pipe(
+  const resolveWorkspaceRoot = (path: string) =>
+    base.resolveWorkspaceRoot(path).pipe(
       Effect.map((resolved) => ({
         ...resolved,
-        binding: { ...resolved.binding, environmentId, hostProjectId: projectId },
+        binding: {
+          ...resolved.binding,
+          environmentId,
+          hostProjectId: registered.find((entry) => entry.root === path)!.id,
+        },
       })),
     );
+  const resolveThread = () => resolveWorkspaceRoot(root);
   const provided = effect.pipe(
     Effect.provideService(
       AgentInvocationContext.AgentInvocationContext,
@@ -140,10 +174,19 @@ const run = <A, E, R>(
     ),
     Effect.provideService(WorkspaceBindingResolver, {
       ...base,
+      resolveWorkspaceRoot,
       resolveThread,
       assertCurrentThreadScope: () =>
         resolveThread().pipe(Effect.map((resolved) => resolved.binding)),
     }),
+    Effect.provideService(
+      ScientSourcesProjectRegistry,
+      ProjectService.of({
+        listShells: () => Effect.succeed(registered),
+        getById: (id: ProjectId) =>
+          Effect.succeed(Option.fromNullishOr(registered.find((entry) => entry.id === id))),
+      } as unknown as ProjectService["Service"]),
+    ),
     // Registries are never reached: every identifier is reported unreachable.
     Effect.provideService(SourceIdentifierLookup, async (identifiers) => {
       const identifier = verifiableSourceIdentifier(identifiers);
@@ -254,32 +297,160 @@ const addSource = (fixture: Fixture, title: string, doi: string, pdfRelativePath
   );
 
 describe("Sources tools on the library backend", () => {
-  it.effect("restricts reads and writes to the thread project and its libraries", () =>
+  it.effect("a thread reads and changes the project it names, and only that one", () =>
     Effect.gen(function* () {
       const fixture = yield* Effect.promise(setup);
-      const projectId = "project-sources-library";
-      const change = { action: "edit-library", name: "Course", parent: "." } as const;
-      expect(
-        yield* run(listScientSourcesForInvocation({ projectId: "other" }), fixture, {
-          write: false,
-        }).pipe(Effect.flip),
-      ).toMatchObject({ code: "project-required" });
+      const other = NodePath.join(fixture.base, "other");
+      const record = yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(other);
+        await initializeScientProject({ root: other });
+        return libraryRecord(fixture, "named", { citationKey: "named2026" });
+      });
+      const options = { others: { other: { title: "Other study", root: other } } };
+      const projectId = "other";
+      const pin = {
+        action: "pin",
+        sourceId: record.sourceId,
+        note: "For the other study",
+      } as const;
+
       expect(
         yield* run(
-          organizeLibrarySourcesForInvocation({ projectId: "other", change }),
+          organizeLibrarySourcesForInvocation({ projectId: "nobody", change: pin }),
           fixture,
+          options,
         ).pipe(Effect.flip),
-      ).toMatchObject({ code: "project-required" });
-      yield* run(organizeLibrarySourcesForInvocation({ projectId, change }), fixture);
-      const listed = yield* run(listScientSourcesForInvocation({ projectId }), fixture);
-      const libraryId =
-        "libraries" in listed ? listed.libraries?.find((l) => l.name === "Course")?.id : undefined;
-      if (!libraryId) throw new Error("Expected a Course sublibrary");
+      ).toMatchObject({
+        code: "project-required",
+        message: expect.stringContaining("scient_project_list"),
+      });
+      // Naming a project adds no grant: a thread that may only read cannot write there either.
       expect(
-        (yield* run(listScientSourcesForInvocation({ projectId, libraryId }), fixture, {
+        yield* run(organizeLibrarySourcesForInvocation({ projectId, change: pin }), fixture, {
+          ...options,
+          write: false,
+        }).pipe(Effect.flip),
+      ).toMatchObject({ message: expect.stringContaining("sources:write") });
+      expect(yield* Effect.promise(() => readScientProjectPins(other))).toEqual([]);
+
+      expect(
+        yield* run(
+          sayingProject(organizeLibrarySourcesForInvocation)({ projectId, change: pin }),
+          fixture,
+          options,
+        ),
+      ).toMatchObject({ outcome: "pinned", project: { projectId: "other", title: "Other study" } });
+      expect(yield* Effect.promise(() => readScientProjectPins(fixture.root))).toEqual([]);
+      expect(yield* Effect.promise(() => readScientProjectPins(other))).toMatchObject([
+        { citationKey: "named2026", note: "For the other study", pinnedBy: "agent" },
+      ]);
+      expect(
+        (yield* run(listScientSourcesForInvocation({ projectId }), fixture, {
+          ...options,
           write: false,
         })).records,
-      ).toEqual([]);
+      ).toMatchObject([{ sourceId: record.sourceId, pinned: true }]);
+
+      // Export paths are the named project's, and taking the paper out leaves the thread's alone.
+      yield* run(
+        exportScientSourcesForInvocation({ projectId, relativePath: "out.bib", format: "bibtex" }),
+        fixture,
+        options,
+      );
+      expect(yield* Effect.promise(() => exists(NodePath.join(other, "out.bib")))).toBe(true);
+      expect(yield* Effect.promise(() => exists(NodePath.join(fixture.root, "out.bib")))).toBe(
+        false,
+      );
+      yield* run(
+        organizeLibrarySourcesForInvocation({
+          projectId,
+          change: { action: "unpin", citationKey: "named2026" },
+        }),
+        fixture,
+        options,
+      );
+      expect(yield* Effect.promise(() => readScientProjectPins(other))).toEqual([]);
+    }),
+  );
+
+  it.effect("an empty project's list says how much of the whole Library the request matches", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      yield* Effect.promise(async () => {
+        await libraryRecord(fixture, "sepsis", { title: "Sepsis outcomes" });
+        await libraryRecord(fixture, "stroke", { title: "Stroke prevention" });
+      });
+      expect(yield* run(listScientSourcesForInvocation({}), fixture)).toMatchObject({
+        records: [],
+        total: 0,
+        libraryTotal: 2,
+      });
+      expect(
+        yield* run(listScientSourcesForInvocation({ query: "sepsis" }), fixture),
+      ).toMatchObject({ records: [], total: 0, libraryTotal: 1 });
+      const everything = yield* run(listScientSourcesForInvocation({ scope: "library" }), fixture);
+      expect(everything.total).toBe(2);
+      expect(everything).not.toHaveProperty("libraryTotal");
+    }),
+  );
+
+  it.effect("lists the projects inside this one and reads their papers with sublibraries", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const thesis = NodePath.join(fixture.root, "life/thesis");
+      const chapter = NodePath.join(thesis, "chapter");
+      const outside = NodePath.join(fixture.base, "project-two");
+      const record = yield* Effect.promise(async () => {
+        for (const root of [chapter, outside]) {
+          await NodeFSP.mkdir(root, { recursive: true });
+          await initializeScientProject({ root });
+        }
+        await initializeScientProject({ root: thesis });
+        return libraryRecord(fixture, "deep", { citationKey: "deep2026" });
+      });
+      const options = {
+        others: {
+          thesis: { title: "Thesis", root: thesis },
+          chapter: { title: "Chapter", root: chapter },
+          outside: { title: "Outside", root: outside },
+        },
+      };
+      for (const projectId of ["chapter", "outside"])
+        yield* run(
+          organizeLibrarySourcesForInvocation({
+            projectId,
+            change: { action: "pin", sourceId: record.sourceId },
+          }),
+          fixture,
+          options,
+        );
+
+      const direct = yield* run(listScientSourcesForInvocation({}), fixture, options);
+      expect(direct).toMatchObject({
+        total: 0,
+        projects: [
+          { projectId: "chapter", title: "Chapter" },
+          { projectId: "thesis", title: "Thesis" },
+        ],
+      });
+      const all = yield* run(
+        listScientSourcesForInvocation({ includeSublibraries: true }),
+        fixture,
+        options,
+      );
+      expect(all.records).toMatchObject([
+        { sourceId: record.sourceId, pinned: false, libraryIds: [], projectIds: ["chapter"] },
+      ]);
+      // The key belongs to the chapter's documents, so the parent does not offer it as its own.
+      expect(all.records[0]).not.toHaveProperty("citationKey");
+      expect(
+        (yield* run(
+          listScientSourcesForInvocation({ projectId: "thesis", includeSublibraries: true }),
+          fixture,
+          options,
+        )).records,
+      ).toHaveLength(1);
+      expect(yield* Effect.promise(() => readScientProjectPins(fixture.root))).toEqual([]);
     }),
   );
 

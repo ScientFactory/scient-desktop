@@ -2,6 +2,7 @@ import {
   filePapers,
   LibraryGroups,
   LibraryNavigator,
+  libraryTarget,
   branches,
   type LibraryTarget,
   type NavigatorProps,
@@ -1022,7 +1023,8 @@ export function ScientSourcesPanel(original: {
       canChangeProject: canPin,
       isCurrent: () => panelMounted.current && panelContextRef.current === panelContext,
       onView: () => {
-        if (group) return choose({ ...target, root: group.root, source: record.sourceId });
+        if (group)
+          return choose({ ...libraryTarget(libraries, group, target), source: record.sourceId });
         setEditingSource(false);
         openSourceDetails(record.sourceId);
       },
@@ -1715,7 +1717,10 @@ export function ScientSourcesPanel(original: {
                   size="xs"
                   variant="ghost"
                   onClick={() =>
-                    choose({ ...target, root: n.root, source: selectedRecord.sourceId })
+                    choose({
+                      ...libraryTarget(libraries, n, target),
+                      source: selectedRecord.sourceId,
+                    })
                   }
                 >
                   {n.name}
@@ -2602,7 +2607,7 @@ export function ScientSourcesPanel(original: {
               records={filteredSourceRecords}
               row={sourceRow}
               footer={fullTextFooter}
-              open={(node, source) => choose({ ...target, root: node.root, source })}
+              open={(node, source) => choose({ ...libraryTarget(libraries, node, target), source })}
             />
           ) : sourceView === "cards" ? (
             <SourceCards {...viewProps} />

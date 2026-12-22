@@ -200,6 +200,7 @@ describe("useScientSources mounted behavior", () => {
         "/project",
         undefined,
         undefined,
+        true,
       );
       await act(async () => {
         await probe.current.importReferenceFile(new File([""], "here.bib"));
@@ -214,6 +215,7 @@ describe("useScientSources mounted behavior", () => {
         "/project",
         "library",
         undefined,
+        true,
       );
       expect(probe.current.overview?.scopes?.listed).toBe("library");
       expect(probe.current.overview?.records).toHaveLength(2);
@@ -243,6 +245,7 @@ describe("useScientSources mounted behavior", () => {
         "/project",
         undefined,
         undefined,
+        true,
       );
       await act(async () => {
         await probe.current.reloadOverview();
@@ -252,6 +255,7 @@ describe("useScientSources mounted behavior", () => {
         "/project",
         undefined,
         "rev-1",
+        true,
       );
       expect(probe.current.overview?.records.map((record) => record.sourceId)).toEqual([
         "one",

@@ -65,11 +65,9 @@ export function normalizeProjectPathForComparison(value: string): string {
   return normalized;
 }
 
-// SCIENT-FORK:START — Scient's worktree checks use the literal `scientWorktreePath.ts`, so this
-// T3 helper has no caller here; `@public` keeps it for T3 merges.
-/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}.
- * @public
- */
+// SCIENT-FORK:START — Scient's worktree checks use the literal `scientWorktreePath.ts`; the
+// Library's project list is this helper's caller here.
+/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
 export function isSameOrInsideProjectPath(root: string, target: string): boolean {
   const rootKey = normalizeProjectPathForComparison(root);
   const targetKey = normalizeProjectPathForComparison(target);

@@ -43,7 +43,7 @@ import {
   refreshProjectAfterLibraryChange,
   resolveLibrarySourceId,
 } from "../../../scient/sources/LibraryProjectSources.ts";
-import { resolveScientSourcesStore } from "./handlers.ts";
+import { resolveScientSourcesProject, resolveScientSourcesStore } from "./handlers.ts";
 import { ScientSourcesToolError } from "./tools.ts";
 
 const MAX_COLLECTIONS_SHOWN = 1_000;
@@ -58,15 +58,19 @@ const zoteroAttempt = <A>(run: () => Promise<A>) =>
       new ScientSourcesToolError({ code: "operation-failed", message: safeZoteroMessage(cause) }),
   });
 
-/** The store and the Zotero access an agent in this project has, following the Accounts switches. */
+/**
+ * The store and the Zotero access this agent has, following the Accounts switches of its own
+ * project: naming another project never borrows a key that project alone may use.
+ */
 const agentZotero = Effect.fn("ScientSourcesToolkit.zoteroAccess")(function* (
   access: "read" | "write",
   target: { readonly libraryId?: string; readonly projectId?: string } = {},
 ) {
   const store = yield* resolveScientSourcesStore(access, target);
+  const { projectId } = yield* resolveScientSourcesProject();
   const zotero: ZoteroAccess = {
     ...(yield* ZoteroTransports),
-    webKey: yield* zoteroKeyLookup({ actor: "agent", projectId: ProjectId.make(store.projectId) }),
+    webKey: yield* zoteroKeyLookup({ actor: "agent", projectId: ProjectId.make(projectId) }),
   };
   return { store, root: store.store, zotero };
 });

@@ -170,9 +170,29 @@ same paper under each list that uses it. Select a group heading to collapse it.
 **My Library** still shows the whole collection on this computer.
 
 You can open another project’s Library in the same environment and file papers
-there. The conversation stays in its original project. A chat agent can select
-sublibraries in its own project. To have it edit another project’s lists, open
-a conversation in that project.
+there. The conversation stays in its original project.
+
+### Projects inside a project
+
+When a project’s folder is inside another project’s, the outer project’s Library
+lists it under its sublibraries and includes its papers. For example, a Research
+project shows the papers of the MD thesis project in `research/thesis`. Select
+the inner project to open its own Library. Each project keeps its own citation
+keys, notes, reviews and bibliography, and the inner project shows only its own
+papers. **Include sublibraries** and **Group by library** apply to these projects
+too. A project whose papers are still in its own folder is named in a message
+and left out until they move to My Library.
+
+### What agents can reach
+
+From any project, an agent can read all of **My Library**: it sees how many
+papers this project has and how many the whole Library has, and searches every
+PDF. It can also read and change another project’s Library when it names that
+project, with the same access it has here. For example, ask it to add three
+papers to your MD thesis from a conversation in Research. Its result names the
+project it changed. Files it exports go in that project’s folder. To undo a
+paper it added, open that project’s Library and choose **Remove from this
+project**, or ask the agent to take it out.
 
 Drag papers onto a library or choose **Add to libraries…** in a paper’s menu.
 You can select several destinations. The PDF and personal note stay shared.

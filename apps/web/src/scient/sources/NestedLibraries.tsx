@@ -7,6 +7,7 @@ import type {
 import { T, Var, useGT, useMessages } from "gt-react";
 import { ChevronDown, ChevronRight, Folder, Pin, Plus, Pencil } from "lucide-react";
 import { projectEnvironment } from "../../state/projects";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import { newProjectId } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useProjects } from "~/state/entities";
@@ -46,6 +47,40 @@ export function branches(nodes: readonly Node[], start: string) {
   }
   const root = nodes.find((n) => n.id === start);
   if (root) visit(root, 0, root.name);
+  return result;
+}
+
+/** Where opening a list leads: a project inside this one opens as itself, with its own lists. */
+export function libraryTarget(
+  nodes: readonly Node[],
+  node: Node,
+  target: LibraryTarget,
+): LibraryTarget {
+  if (node.projectId === undefined)
+    return { owner: target.owner, title: target.title, root: node.root };
+  // A grouped view names its nodes by path; the project keeps its own title.
+  let project = nodes.find((n) => n.id === node.id) ?? node;
+  for (;;) {
+    const above = nodes.find((n) => n.id === project.parent);
+    if (above?.projectId !== node.projectId) break;
+    project = above;
+  }
+  return { owner: project.root, title: project.name, root: node.root };
+}
+
+/** Projects under the ones whose folders hold them, each group in the order given. */
+export function projectTree<P extends { readonly workspaceRoot: string }>(projects: readonly P[]) {
+  const holds = (outer: P, inner: P) =>
+    isSameOrInsideProjectPath(outer.workspaceRoot, inner.workspaceRoot) &&
+    !isSameOrInsideProjectPath(inner.workspaceRoot, outer.workspaceRoot);
+  const depthOf = (project: P) => projects.filter((other) => holds(other, project)).length;
+  const result: { project: P; depth: number }[] = [];
+  const visit = (project: P, depth: number) => {
+    result.push({ project, depth });
+    for (const inner of projects)
+      if (holds(project, inner) && depthOf(inner) === depth + 1) visit(inner, depth + 1);
+  };
+  for (const project of projects) if (depthOf(project) === 0) visit(project, 0);
   return result;
 }
 
@@ -254,9 +289,13 @@ export function LibraryNavigator({
   const m = useMessages();
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const [confirm, setConfirm] = useState<"promote" | "move" | null>(null);
+  const inTree = new Set(c.nodes.flatMap((n) => n.projectId ?? []));
   const projects = useProjects().filter(
     (p) =>
-      !p.isScratch && p.environmentId === c.environmentId && p.workspaceRoot !== c.target.owner,
+      !p.isScratch &&
+      p.environmentId === c.environmentId &&
+      p.workspaceRoot !== c.target.owner &&
+      !inTree.has(p.id),
   );
   const [open, setOpen] = useState(create);
   const [query, setQuery] = useState("");
@@ -359,7 +398,7 @@ export function LibraryNavigator({
         throw new Error(gt`The folder is now a project. Open it with Add project.`);
     });
   const show = (node: Node) => {
-    c.select({ owner: c.target.owner, title: c.target.title, root: node.root });
+    c.select(libraryTarget(c.nodes, node, c.target));
     close();
   };
   const toggle = (id: string) => {
@@ -432,7 +471,7 @@ export function LibraryNavigator({
         <T>Parent library</T>
         <NativeSelect size="sm" value={parent} onChange={(e) => setParent(e.target.value)}>
           {tree
-            .filter((t) => !descendants.has(t.node.id))
+            .filter((t) => !descendants.has(t.node.id) && t.node.projectId === undefined)
             .map((t) => (
               <option key={t.node.id} value={t.node.id}>
                 {t.path}
@@ -555,7 +594,7 @@ export function LibraryNavigator({
                   <span className="text-muted-foreground">{ids.size}</span>
                 </Button>
               </div>
-              {node.id !== "." && c.write && (
+              {node.id !== "." && node.projectId === undefined && c.write && (
                 <Button
                   variant="ghost"
                   size="icon-xs"
@@ -574,12 +613,13 @@ export function LibraryNavigator({
             </div>
           );
         })}
-        {projects
-          .filter((p) => matches(p.title))
-          .map((p) => (
+        {projectTree(projects)
+          .filter(({ project }) => matches(project.title))
+          .map(({ project: p, depth }) => (
             <div
               key={p.id}
-              className="flex items-center gap-2 px-1"
+              style={{ paddingInlineStart: query ? 4 : 4 + Math.min(depth, 6) * 12 }}
+              className="flex items-center gap-2 pe-1"
               onDragOver={(e) => {
                 if (c.dragging && c.write) e.preventDefault();
               }}
@@ -624,6 +664,7 @@ export function LibraryNavigator({
       {destinations.size === 1 &&
         destination &&
         destination.root !== c.target.root &&
+        destination.projectId === undefined &&
         c.selection.length > 0 &&
         c.selection.every((id) => active?.sourceIds.includes(id)) && (
           <Button size="xs" variant="ghost" onClick={() => setConfirm("move")}>
