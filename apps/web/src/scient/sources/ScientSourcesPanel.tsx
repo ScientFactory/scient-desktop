@@ -639,8 +639,8 @@ export function ScientSourcesPanel(original: {
   };
   if (
     pendingDetail &&
-    sources.overview?.records.some((r) => r.sourceId === pendingDetail) &&
-    previousPanelContext.context === panelContext
+    sources.overviewIsCurrent &&
+    sources.overview?.records.some((r) => r.sourceId === pendingDetail)
   ) {
     setSelectedSourceId(pendingDetail);
     setPendingDetail(null);

@@ -67,6 +67,7 @@ import {
 import { ScientSourcesProjectRegistry } from "./outside.ts";
 import { importZoteroForInvocation } from "./zoteroHandlers.ts";
 import { textPdf } from "../../../scient/annotations/annotationTestUtils.ts";
+import { indexSourceFullText } from "../../../scient/sources/SourceFullText.ts";
 import { libraryImportPinInstance } from "../../../scient/sources/LibraryImportPins.ts";
 
 // Public abstract services answer as for an unknown DOI (HTTP 404); any other request is an escape.
@@ -535,6 +536,84 @@ describe("Sources tools on the library backend", () => {
         (yield* run(searchScientSourcesForInvocation({ query: "sepsis" }), plain, read)).hits,
       ).toEqual([]);
       expect(yield* Effect.promise(() => folderBytes(root))).toEqual([]);
+    }),
+  );
+
+  it.effect("a project that keeps its own store also reads My Library, and stays as it was", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const root = NodePath.join(fixture.base, "own-store");
+      const pdf = async (name: string, text: string) => {
+        const path = NodePath.join(fixture.base, `${name}.pdf`);
+        await NodeFSP.writeFile(path, textPdf([[text]]));
+        return path;
+      };
+      const [mine, shared] = yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(root);
+        await initializeScientProject({ root });
+        const imported = await importScientSource({
+          root,
+          operationId: NodeCrypto.randomUUID(),
+          candidate: candidate("own", { pdfAvailable: true, pdfFileName: "own.pdf" }),
+          pdfPath: await pdf("own", "Sepsis outcomes in this project"),
+        });
+        const record = await libraryRecord(
+          fixture,
+          "shared",
+          { note: "Private note" },
+          await pdf("shared", "Sepsis outcomes in the shared library"),
+        );
+        // A read-only search indexes nothing, so both stores have their PDF text already.
+        await indexSourceFullText(root);
+        await indexSourceFullText(fixture.library);
+        return [imported.record!.sourceId, record.sourceId] as const;
+      });
+      const before = yield* Effect.promise(() => folderBytes(root));
+      const own = { ...fixture, root };
+      const read = <A, E, R>(effect: Effect.Effect<A, E, R>) => run(effect, own, { write: false });
+      const list = (input: Parameters<typeof listScientSourcesForInvocation>[0]) =>
+        read(listScientSourcesForInvocation(input));
+
+      expect(yield* list({})).toMatchObject({ records: [{ sourceId: mine }], libraryTotal: 1 });
+      expect(yield* list({ query: "own" })).toMatchObject({ total: 1, libraryTotal: 0 });
+      expect((yield* list({ scope: "library" })).records).toMatchObject([{ sourceId: shared }]);
+      expect((yield* list({ scope: "project" })).records).toMatchObject([{ sourceId: mine }]);
+
+      const found = (scope?: "project" | "library", includeSublibraries = false) =>
+        read(
+          searchScientSourcesForInvocation({
+            query: "sepsis outcomes",
+            includeSublibraries,
+            ...(scope && { scope }),
+          }),
+        ).pipe(Effect.map(({ hits }) => hits.map((hit) => hit.sourceId)));
+      expect(yield* found()).toEqual([mine, shared]);
+      expect(yield* found("project")).toEqual([mine]);
+      expect(yield* found(undefined, true)).toEqual([mine]);
+      expect(yield* found("library")).toEqual([shared]);
+
+      expect(yield* read(getScientSourceForInvocation({ sourceId: shared }))).toMatchObject({
+        title: "Sepsis study shared",
+        note: null,
+      });
+      const quotes = [
+        { quote: "Sepsis outcomes in this project" },
+        { quote: "Sepsis outcomes in the shared library" },
+        { quote: "Sepsis outcomes in the shared library", sourceId: shared },
+        { quote: "Words that no paper here has" },
+      ];
+      const outcomes = (scope?: "project") =>
+        read(checkScientSourceQuotesForInvocation({ quotes, ...(scope && { scope }) })).pipe(
+          Effect.map(({ results }) => results.map(({ outcome }) => outcome)),
+        );
+      expect(yield* outcomes()).toEqual(["exact", "exact", "exact", "not-found"]);
+      expect(yield* outcomes("project")).toEqual([
+        "exact",
+        "not-found",
+        "source-not-found",
+        "not-found",
+      ]);
+      expect(yield* Effect.promise(() => folderBytes(root))).toEqual(before);
     }),
   );
 

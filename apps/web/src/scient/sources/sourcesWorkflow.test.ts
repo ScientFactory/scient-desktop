@@ -153,6 +153,7 @@ describe("sources workflow tokens", () => {
     });
     const stale = sourcesWorkflowReducer(superseded, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([{ sourceId: "late" }]),
     });
@@ -160,6 +161,7 @@ describe("sources workflow tokens", () => {
 
     const fresh = sourcesWorkflowReducer(superseded, {
       type: "overviewArrived",
+      context: "test",
       request: 2,
       overview: overviewWith([{ sourceId: "current" }]),
     });
@@ -183,6 +185,7 @@ describe("sources workflow tokens", () => {
       { type: "overviewRequestStarted", request: 7 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 7,
         overview: overviewWith([], null),
       },
@@ -263,6 +266,7 @@ describe("sources workflow tokens", () => {
       { type: "overviewRequestStarted", request: 1 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: overviewWith([{ sourceId: "old-context" }]),
       },
@@ -280,6 +284,7 @@ describe("sources workflow tokens", () => {
     expect(reset.zoteroRequest).toBe(1);
     const late = sourcesWorkflowReducer(reset, {
       type: "overviewArrived",
+      context: "test",
       request: started.overviewRequest,
       overview: overviewWith([{ sourceId: "late" }]),
     });
@@ -296,6 +301,7 @@ describe("sources workflow data consistency", () => {
     const running = operation(["pending", "imported"]);
     const state = sourcesWorkflowReducer(started, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([{ sourceId: "source-1" }], running),
     });
@@ -314,6 +320,7 @@ describe("sources workflow data consistency", () => {
     });
     const refreshed = sourcesWorkflowReducer(withOperation, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([], null),
     });
@@ -342,6 +349,7 @@ describe("sources workflow data consistency", () => {
     );
     const refreshed = sourcesWorkflowReducer(withDetails, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([
         { sourceId: "current", revision: 2 },
@@ -359,6 +367,7 @@ describe("sources workflow data consistency", () => {
       { type: "overviewRequestStarted", request: 1 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: overviewWith([
           { sourceId: "source-1", title: "Old title", identifiers: [doi], categories },
@@ -423,6 +432,7 @@ describe("sources workflow data consistency", () => {
       started,
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: {
           ...overviewWith([{ sourceId: "gone" }, { sourceId: "kept" }]),
@@ -454,6 +464,7 @@ describe("sources workflow on a personal Library", () => {
     });
     return sourcesWorkflowReducer(started, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith(records),
     });
@@ -563,6 +574,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 2 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 2,
         overview: overviewWith([
           { sourceId: "a", revision: 5, citationKey: "ada2026", pinned: true },
@@ -608,6 +620,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 2 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 2,
         overview: overviewWith([
           { sourceId: "kept", revision: 3, readingStatus: "unread", starred: false, pinned: true },
@@ -624,6 +637,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 3 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 3,
         overview: overviewWith([
           { sourceId: "kept", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -652,6 +666,7 @@ describe("sources workflow on a personal Library", () => {
     });
     const stale = sourcesWorkflowReducer(marked, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([
         { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -664,6 +679,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 2 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 2,
         overview: overviewWith([
           { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -690,6 +706,7 @@ describe("sources workflow on a personal Library", () => {
     });
     const withOverview = sourcesWorkflowReducer(marked, {
       type: "overviewArrived",
+      context: "test",
       request: 1,
       overview: overviewWith([
         { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -718,6 +735,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 1 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: overviewWith([
           { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -750,6 +768,7 @@ describe("sources workflow on a personal Library", () => {
       { type: "overviewRequestStarted", request: 1 },
       {
         type: "overviewArrived",
+        context: "test",
         request: 1,
         overview: overviewWith([
           { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
@@ -878,6 +897,7 @@ describe("sources workflow transient flags", () => {
     };
     const withOverview = sourcesWorkflowReducer(initialSourcesWorkflowState, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: unpinnedOverview,
     });
@@ -895,6 +915,7 @@ describe("sources workflow transient flags", () => {
     };
     const afterPin = sourcesWorkflowReducer(withDetail, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: pinnedOverview,
     });
@@ -910,6 +931,7 @@ describe("sources workflow transient flags", () => {
     const withDetail = sourcesWorkflowReducer(
       sourcesWorkflowReducer(initialSourcesWorkflowState, {
         type: "overviewArrived",
+        context: "test",
         request: 0,
         overview: overview("Before"),
       }),
@@ -925,6 +947,7 @@ describe("sources workflow transient flags", () => {
     // An agent or another window edits the note: pins.json changes, the record does not.
     const edited = sourcesWorkflowReducer(withDetail, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: overview("After"),
     });
@@ -936,6 +959,7 @@ describe("sources workflow transient flags", () => {
     const withDetail = sourcesWorkflowReducer(
       sourcesWorkflowReducer(initialSourcesWorkflowState, {
         type: "overviewArrived",
+        context: "test",
         request: 0,
         overview: overviewWith([{ sourceId: "s1", revision: 1 }]),
       }),
@@ -949,6 +973,7 @@ describe("sources workflow transient flags", () => {
     // A PDF download or an agent's edit moves the row on while the person edits.
     const moved = sourcesWorkflowReducer(withDetail, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: overviewWith([{ sourceId: "s1", revision: 2 }]),
     });
@@ -967,6 +992,7 @@ describe("sources workflow transient flags", () => {
     // A source that left the list is not held.
     const gone = sourcesWorkflowReducer(moved, {
       type: "overviewArrived",
+      context: "test",
       request: 0,
       overview: overviewWith([]),
     });

@@ -523,9 +523,30 @@ it("opens a project inside this one as itself and edits only this project's subl
 
 it("opens a saved copy only a project inside this one has in that project", async () => {
   setup();
-  mocks.detail.mockImplementation(() => new Promise(() => {}));
   const sample = await mocks.read(null, null, "library");
-  mocks.read.mockImplementation(async (_environment, root) => ({
+  mocks.detail.mockImplementation(async (_environment, { sourceId }) => ({
+    ...sample.records[0],
+    fromSnapshot: true,
+    pinned: true,
+    formatVersion: 1,
+    projectId: "p",
+    sourceId,
+    issuedRaw: null,
+    abstract: "Only the saved copy says this.",
+    publisher: null,
+    volume: null,
+    issue: null,
+    pages: null,
+    language: null,
+    tags: [],
+    fieldProvenance: [],
+    note: null,
+    projectNote: null,
+    personalNote: null,
+  }));
+  // The other project's list comes late, after the panel already shows it as chosen.
+  const late = Promise.withResolvers<void>();
+  const overview = (root: string) => ({
     ...sample,
     libraries: [
       { id: ".", name: ".", parent: ".", root: "/lab", sourceIds: [] },
@@ -544,7 +565,11 @@ it("opens a saved copy only a project inside this one has in that project", asyn
       fromSnapshot: true,
       pinned: root === "/lab/thesis",
     })),
-  }));
+  });
+  mocks.read.mockImplementation(async (_environment, root) => {
+    if (root === "/lab/thesis") await late.promise;
+    return overview(root);
+  });
   await using screen = await render(
     <div style={{ width: 580, height: 500, display: "flex", flexDirection: "column" }}>
       <ScientSourcesPanel
@@ -558,7 +583,11 @@ it("opens a saved copy only a project inside this one has in that project", asyn
     { router: false },
   );
   await userEvent.click(screen.getByText("Existing study"));
-  await vi.waitFor(() => expect(mocks.detail).toHaveBeenCalled());
+  await vi.waitFor(() =>
+    expect(mocks.read.mock.calls.some(([, root]) => root === "/lab/thesis")).toBe(true),
+  );
+  late.resolve();
+  await expect.element(screen.getByText("Only the saved copy says this.")).toBeVisible();
   for (const [, input] of mocks.detail.mock.calls)
     expect(input).toMatchObject({ root: "/lab/thesis", sourceId: "paper" });
 });

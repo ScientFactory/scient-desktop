@@ -203,7 +203,7 @@ export function useScientSources(input: {
           }
           if (next.scopes)
             acceptedScopeRef.current = { context: contextKey, scope: next.scopes.listed };
-          dispatch({ type: "overviewArrived", request, overview: next });
+          dispatch({ type: "overviewArrived", request, overview: next, context: contextKey });
         }
         return next;
       },
@@ -1190,6 +1190,8 @@ export function useScientSources(input: {
     /** Runs the action behind `error` again; null when it cannot be repeated from here. */
     retryError: state.errorRetry,
     overview: state.overview,
+    /** False while the list shown is still the one of the project just left. */
+    overviewIsCurrent: state.overviewContext === contextKey,
     sourceDetails: state.sourceDetails,
     outdatedDetails: state.outdatedDetails,
     zoteroStatus: state.zoteroStatus,

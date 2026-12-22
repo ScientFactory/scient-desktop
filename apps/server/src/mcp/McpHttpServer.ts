@@ -1315,7 +1315,13 @@ export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
                       return errorResult({ message: call.refused });
                     if (outside !== undefined && call !== undefined) {
                       return yield* callAsOutsideClient(
-                        { scope: current, grants: call.grants, projects: outside, payload },
+                        {
+                          scope: current,
+                          grants: call.grants,
+                          projects: outside,
+                          payload,
+                          writes: operation.requiredCapabilities.includes("sources:write"),
+                        },
                         registration.handle,
                       ).pipe(
                         Effect.map(liftScientToolImages),

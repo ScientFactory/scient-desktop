@@ -135,17 +135,23 @@ export const callAsOutsideClient = Effect.fn("ScientSourcesOutside.call")(functi
     readonly grants: ReadonlySet<OperationCapability>;
     readonly projects: ProjectService["Service"];
     readonly payload: unknown;
+    /** Whether this tool changes anything: a read records nothing, whatever the client may do. */
+    readonly writes: boolean;
   },
   handle: (payload: unknown) => Effect.Effect<A, E, R>,
 ) {
   const { [PROJECT_INPUT]: requested, ...rest } = Predicate.isObject(input.payload)
     ? input.payload
     : {};
-  const readOnly = !input.grants.has("sources:write");
   const project =
     requested === undefined
       ? null
-      : yield* resolveNamedProject(input.scope.environmentId, input.projects, requested, readOnly);
+      : yield* resolveNamedProject(
+          input.scope.environmentId,
+          input.projects,
+          requested,
+          !input.writes,
+        );
   return yield* handle(Predicate.isObject(input.payload) ? rest : input.payload).pipe(
     Effect.provideService(ScientSourcesOutsideCall, {
       capabilities: input.grants,

@@ -38,6 +38,7 @@ import {
   sendSourcesToZotero,
 } from "../../../scient/sources/ZoteroSync.ts";
 import type { ScientSourcesStore } from "../../../scient/sources/SourcesBackend.ts";
+import { ScientSourcesOutsideCall } from "./outside.ts";
 import {
   projectPinsByLibraryId,
   refreshProjectAfterLibraryChange,
@@ -255,18 +256,19 @@ export const importZoteroForInvocation = Effect.fn("ScientSourcesToolkit.zoteroI
     const { runId, itemKeys } = input;
     // The run's record decides where its papers go; a call that names another place is refused
     // before anything is brought, rather than answered as if they had gone there.
-    if (
-      runId !== undefined &&
-      store.kind === "library" &&
-      (input.projectId !== undefined || input.libraryId !== undefined)
-    ) {
+    const outside = yield* ScientSourcesOutsideCall;
+    const named = input.projectId !== undefined || input.libraryId !== undefined;
+    if (runId !== undefined && store.kind === "library" && (named || outside)) {
       const [begun] = yield* zoteroAttempt(() => readSourceImportParts(root, runId));
       const here = yield* zoteroAttempt(() => libraryImportPinInstance(store.library, store.root));
-      if (begun && begun.pinInstanceId !== here) {
+      // An outside client names a project on every call, so for papers going to My Library alone
+      // that name asks for nothing.
+      const asked = named || begun?.pinInstanceId !== undefined;
+      if (begun && asked && begun.pinInstanceId !== here) {
         return yield* new ScientSourcesToolError({
           code: "operation-failed",
           message: begun.pinInstanceId
-            ? "This import adds to another project or sublibrary. Pass that one, or only the runId."
+            ? "This import adds to another project or sublibrary. Pass the one it began in."
             : "This import adds to My Library only. Pass only the runId, then pin the papers.",
         });
       }

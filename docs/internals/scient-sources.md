@@ -1078,8 +1078,14 @@ environment authority for people and agents.
   Library (`resolveReadableStore`): its own list is empty, with a `warning` and
   `libraryTotal`, and nothing is set up or written. A caller without
   `sources:write` stores no PDF text in any project (`storesFullText`).
+- A project that keeps its own store reads My Library beside it
+  (`libraryBeside`): `scope: "library"` and `recentChanges` answer from the
+  Library, `libraryTotal` counts it, and an unscoped search, quote check, get or
+  text read tries the project's store first. Changes stay in the project's store.
 - A Zotero run's record decides where it files. A continuation that names
-  another project or sublibrary is refused before anything is brought.
+  another project or sublibrary is refused before anything is brought. An
+  outside client names a project on every call, so its name counts too, except
+  for a run that adds to My Library alone.
 - `scient_sources_list` lists this project's pins under their project keys
   (`fromSnapshot` marks a pin this library lacks); `scope: "library"` lists the
   whole library with `pinned` per record. The project's list also counts what
