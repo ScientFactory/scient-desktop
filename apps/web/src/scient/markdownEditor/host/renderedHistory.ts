@@ -57,7 +57,7 @@ export function renderedEditHistoryOptions(
 
 export type RenderedHistoryDirection = "undo" | "redo";
 
-export interface RenderedViewHistoryBindings {
+interface RenderedViewHistoryBindings {
   readonly controller: () => ScientMarkdownEditorView | null;
   readonly persistence: () => MarkdownPersistenceLease;
   /** The paired switch gives this view input. */
@@ -72,7 +72,7 @@ export interface RenderedViewHistoryBindings {
   readonly handOff: (direction: RenderedHistoryDirection, basedOnVersion: number) => void;
 }
 
-export interface RenderedViewHistory extends ScientMarkdownExternalHistory {
+interface RenderedViewHistory extends ScientMarkdownExternalHistory {
   /**
    * Whether an outside change waits for the writer's steps: true while a step waits for its parse
    * or presses are queued. The document is asked again once they end.

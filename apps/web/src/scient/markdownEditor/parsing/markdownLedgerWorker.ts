@@ -61,7 +61,7 @@ function cancelled(): MarkdownLedgerCancelledError {
 }
 
 /** The same parse as the worker's, in slices on this thread. */
-export async function parseMarkdownLedgerInSlices(
+async function parseMarkdownLedgerInSlices(
   source: string,
   signal?: AbortSignal,
 ): Promise<MarkdownSourceLedger> {

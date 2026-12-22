@@ -158,7 +158,7 @@ function previousCodePointStart(value: string, end: number): number {
 }
 
 /** One edit of a narrow patch, in the patched block's source (offsets from its start). */
-export interface TextPatchEdit {
+interface TextPatchEdit {
   readonly start: number;
   readonly end: number;
   /** The source text it replaced. */
@@ -166,7 +166,7 @@ export interface TextPatchEdit {
 }
 
 /** A block's source patched narrowly to read as a node, and the edits not proven before. */
-export interface PatchedTextBlock {
+interface PatchedTextBlock {
   readonly source: string;
   readonly edits: ReadonlyArray<TextPatchEdit>;
 }

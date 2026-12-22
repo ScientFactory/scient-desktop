@@ -5,7 +5,7 @@ import type { EditorView } from "prosemirror-view";
  * near the visible part of the document. Its text and editing never depend on it: the node keeps
  * a light, accessible stand-in until `materialize` runs and after `release`.
  */
-export interface LazyViewportTarget {
+interface LazyViewportTarget {
   /** Builds the presentation. Runs at most once until the next `release`. */
   materialize(): void;
   /** Drops the presentation again. Returns false to keep it (selected, focused, being edited). */
@@ -54,7 +54,7 @@ const QUICK_FRAME_MS = 18;
  */
 const EAGER_LIMIT = 32;
 
-export interface LazyViewportObserveOptions {
+interface LazyViewportObserveOptions {
   /** Build during `observe` if the eager budget allows; otherwise wait for the viewport. */
   readonly eager?: boolean;
 }

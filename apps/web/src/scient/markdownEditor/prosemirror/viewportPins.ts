@@ -8,7 +8,7 @@ import { Decoration, DecorationSet } from "prosemirror-view";
  * fully rendered and painted, so its caret, composition, popups and nested fields never sit in
  * skipped or clipped content.
  */
-export const SCIENT_MARKDOWN_PINNED_BLOCK_CLASS = "is-scient-pinned";
+const SCIENT_MARKDOWN_PINNED_BLOCK_CLASS = "is-scient-pinned";
 
 /**
  * Class of an editor whose document is long enough for skipped rendering to pay. Shorter ones

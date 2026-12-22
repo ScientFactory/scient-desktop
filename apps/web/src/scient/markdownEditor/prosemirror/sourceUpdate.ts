@@ -32,7 +32,7 @@ export interface ScientMarkdownSourceState {
   readonly environment: MarkdownParseEnvironment;
 }
 
-export interface ScientSourceRange {
+interface ScientSourceRange {
   readonly from: number;
   readonly to: number;
 }
@@ -78,7 +78,7 @@ export function sameBlockMeaning(a: MarkdownSourceBlock, b: MarkdownSourceBlock)
  * A block is unchanged when it has the same meaning at the same offset from the start, or from
  * the end of the text.
  */
-export function compareMarkdownLedgers(
+function compareMarkdownLedgers(
   before: MarkdownSourceLedger,
   after: MarkdownSourceLedger,
 ): MarkdownLedgerChange {

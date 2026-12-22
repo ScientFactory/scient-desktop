@@ -123,7 +123,7 @@ class PaneBoundary extends Component<
   }
 }
 
-export interface MarkdownPairedViewsProps {
+interface MarkdownPairedViewsProps {
   readonly persistence: MarkdownPersistenceLease;
   /** The view the panel asks for: the stored preference, or Source for a line reveal. */
   readonly requested: MarkdownViewKind;

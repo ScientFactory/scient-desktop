@@ -50,7 +50,7 @@ type FileEditor<Annotation> = Editor<"file", Annotation, undefined>;
  * The editor's virtualizer scrolls a line (1-based) into place, its wrapped rows measured; the
  * writer's own scrolling, clicks and keys cancel it. Returns its cancel; null without one.
  */
-export type SourceLineScroller = (
+type SourceLineScroller = (
   lineNumber: number,
   align: ScrollLogicalPosition,
   onDone: (result: "settled" | "cancelled") => void,
@@ -67,7 +67,7 @@ function historyKey(event: KeyboardEvent): "undo" | "redo" | null {
   return null;
 }
 
-export interface SourceViewBindings<Annotation> {
+interface SourceViewBindings<Annotation> {
   readonly viewBinding: MarkdownViewBinding | undefined;
   readonly persistence: MarkdownPersistenceLease | undefined;
   readonly editor: FileEditor<Annotation> | null;
@@ -249,7 +249,7 @@ function selectionAnchor(
  * still has them (a caret between two of them stays put), else as one edit; either way it ends on
  * the text Pierre shows for it (`pierreForm`). False when Pierre cannot take it now.
  */
-export function prepareSourceEditor<Annotation>(
+function prepareSourceEditor<Annotation>(
   bindings: SourceViewBindings<Annotation>,
   editor: FileEditor<Annotation>,
   persistence: MarkdownPersistenceLease,

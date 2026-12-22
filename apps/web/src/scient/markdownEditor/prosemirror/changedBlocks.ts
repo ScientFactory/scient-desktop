@@ -6,7 +6,7 @@ type Step = Transaction["steps"][number];
 type StepMap = Transaction["mapping"]["maps"][number];
 
 /** A changed span of the final document, between top-level positions. */
-export interface ChangedRange {
+interface ChangedRange {
   readonly from: number;
   readonly to: number;
 }
@@ -108,7 +108,7 @@ export function changedRangesOf(
  * on the boundary between two blocks touches both, so a block whose neighbour was inserted,
  * deleted or retyped is revisited. Null means "everything".
  */
-export function changedTopLevelBlocks(
+function changedTopLevelBlocks(
   doc: ProseMirrorNode,
   ranges: ReadonlyArray<ChangedRange> | null,
 ): ReadonlyArray<ChangedTopLevelBlock> | null {
@@ -154,7 +154,7 @@ export function changedTopLevelBlocksOfAll(
 }
 
 /** The top-level children two documents do not share, by node identity: `[start, end)` in each. */
-export interface TopLevelWindow {
+interface TopLevelWindow {
   readonly start: number;
   readonly endBefore: number;
   readonly endAfter: number;

@@ -13,7 +13,7 @@ import type {
 import type { MarkdownViewPendingUpload } from "./MarkdownPairedViews";
 
 /** A preparation shorter than this is not shown at all, so ordinary switches look unchanged. */
-export const MARKDOWN_SWITCH_PROGRESS_DELAY_MS = 300;
+const MARKDOWN_SWITCH_PROGRESS_DELAY_MS = 300;
 
 /**
  * What a switch between a document's views is waiting on, when the writer would notice: a

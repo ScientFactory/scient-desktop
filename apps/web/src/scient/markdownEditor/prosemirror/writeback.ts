@@ -37,7 +37,7 @@ import {
  * edit can affect is checked again, in place for in-line typing, else against a whole ledger.
  */
 
-export type ParseScientMarkdownBlock = (
+type ParseScientMarkdownBlock = (
   block: MarkdownSourceBlock,
   environment: MarkdownParseEnvironment,
 ) => ProseMirrorNode;

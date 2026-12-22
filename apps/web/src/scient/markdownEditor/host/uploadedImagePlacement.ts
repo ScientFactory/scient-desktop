@@ -51,7 +51,7 @@ function insertionTarget(documentId: string): ScientMarkdownEditorView | null {
   return null;
 }
 
-export function uploadedImageMarkdown(uploaded: ScientMarkdownUploadedImage): string {
+function uploadedImageMarkdown(uploaded: ScientMarkdownUploadedImage): string {
   const { image, paragraph } = scientMarkdownSchema.nodes;
   const node = image?.create({
     src: uploaded.src,

@@ -20,7 +20,7 @@ import {
 import { scientMarkdownTransactionOriginKey } from "./plugins";
 
 /** The part of the session the carets read: the source and its mapping to the document. */
-export interface NestedFieldSourceMap {
+interface NestedFieldSourceMap {
   readonly session: { readonly draftSource: string };
   sourceSelectionForDocumentSelection(
     anchor: number,

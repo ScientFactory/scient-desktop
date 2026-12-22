@@ -73,7 +73,7 @@ export type MarkdownViewSwitchStatus =
   | { readonly kind: "held"; readonly target: MarkdownViewKind; readonly reason: string }
   | { readonly kind: "failed"; readonly target: MarkdownViewKind; readonly error: unknown };
 
-export interface MarkdownViewSwitchState {
+interface MarkdownViewSwitchState {
   readonly active: MarkdownViewKind;
   /** Views that have been asked for; each stays mounted from then on. */
   readonly mounted: ReadonlySet<MarkdownViewKind>;
@@ -87,7 +87,7 @@ export interface MarkdownViewSwitchState {
   readonly status: MarkdownViewSwitchStatus;
 }
 
-export type MarkdownViewRequestResult =
+type MarkdownViewRequestResult =
   | "active"
   | "switched"
   | "preparing"
@@ -124,7 +124,7 @@ export interface MarkdownViewSwitch {
   dispose(): void;
 }
 
-export interface MarkdownViewSwitchOptions {
+interface MarkdownViewSwitchOptions {
   readonly initial: MarkdownViewKind;
   /** Reads the accepted version now, synchronously. */
   readonly readTarget: () => MarkdownViewTarget;

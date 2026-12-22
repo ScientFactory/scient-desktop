@@ -6,7 +6,7 @@
 import { detachedSourceText, diffSourceStrings } from "@scientfactory/scient-document";
 import * as Schema from "effect/Schema";
 
-export const JOURNAL_SOURCES = [
+const JOURNAL_SOURCES = [
   "draft",
   "baseline",
   "publication",
@@ -15,24 +15,24 @@ export const JOURNAL_SOURCES = [
   "renameSource",
   "renameDraft",
 ] as const;
-export type JournalSourceName = (typeof JOURNAL_SOURCES)[number];
+type JournalSourceName = (typeof JOURNAL_SOURCES)[number];
 export type JournalSources = Partial<Record<JournalSourceName, string>>;
 
 /** Replace `from..to` of the earlier text with `text`. Offsets are UTF-16 code units. */
 export type Hunk = readonly [from: number, to: number, text: string];
 
-export interface JournalBlobRef {
+interface JournalBlobRef {
   readonly id: number;
   readonly parts: readonly number[];
   readonly length: number;
   readonly hash: string;
 }
-export interface JournalDeltaRef {
+interface JournalDeltaRef {
   readonly id: number;
   /** Hash of the text the delta produces; pins the record to this head. */
   readonly hash: string;
 }
-export type JournalSourceRef =
+type JournalSourceRef =
   | { readonly same: JournalSourceName }
   | {
       readonly blob: JournalBlobRef;
@@ -118,7 +118,7 @@ export interface JournalPlan {
   readonly state: JournalState;
 }
 
-export interface JournalLimits {
+interface JournalLimits {
   /** Largest blob part, in UTF-16 code units. */
   readonly partChars: number;
   /** Edits kept in the draft journal before it is compacted. */

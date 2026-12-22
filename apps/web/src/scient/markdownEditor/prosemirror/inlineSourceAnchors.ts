@@ -31,7 +31,7 @@ export interface ScientInlineAnchorContext {
  * `caret`: a collapsed cursor. `start` / `end`: the lower / upper end of a selection; hidden
  * syntax at a selection end is left outside it, a partly covered character or atom inside it.
  */
-export type ScientInlineAnchorBias = "caret" | "start" | "end";
+type ScientInlineAnchorBias = "caret" | "start" | "end";
 
 export interface ScientInlineSelection {
   readonly anchor: number;

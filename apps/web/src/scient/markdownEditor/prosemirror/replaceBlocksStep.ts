@@ -13,7 +13,7 @@ export interface ScientBlockRun {
   readonly nodes: Fragment;
 }
 
-export interface ScientBlockAttrs {
+interface ScientBlockAttrs {
   /** Position before the top-level block. */
   readonly pos: number;
   readonly attrs: ProseMirrorNode["attrs"];

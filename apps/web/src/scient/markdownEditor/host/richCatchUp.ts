@@ -14,7 +14,7 @@ const RETRY_DELAY_MS = 100;
 /** While an input method composes, the view is asked again at least this often. */
 const COMPOSITION_RECHECK_MS = 1_000;
 
-export interface RichCatchUpBindings {
+interface RichCatchUpBindings {
   readonly controller: ScientMarkdownEditorView;
   readonly persistence: () => MarkdownPersistenceLease;
   /** The accepted version the view last showed. */

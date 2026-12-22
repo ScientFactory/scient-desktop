@@ -35,7 +35,7 @@ function mapSourceOffset(offset: number, before: string, after: string): number 
  * other work outdated or cancelled it: the switch prepares the newest version or offers Retry,
  * and the other view keeps input. The session keeps an outdated parse, so that is quick.
  */
-export function prepareRichView(
+function prepareRichView(
   controller: ScientMarkdownEditorView,
   persistence: MarkdownPersistenceLease,
   target: MarkdownViewTarget,
@@ -68,7 +68,7 @@ export function prepareRichView(
     .finally(() => signal?.removeEventListener("abort", result.cancel));
 }
 
-export interface RichViewParticipantBindings {
+interface RichViewParticipantBindings {
   readonly controller: ScientMarkdownEditorView;
   readonly persistence: () => MarkdownPersistenceLease;
   /** The accepted version the view last showed. */
