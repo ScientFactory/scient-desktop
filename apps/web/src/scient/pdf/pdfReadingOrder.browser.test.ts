@@ -208,3 +208,56 @@ it.each(["65", "MRI"])("recognizes a first line with no break before %s", (token
   expect(textLayerText(f.layer)).toBe("תחילת שורה " + token + " סוף שורה\nהמשך");
   expect(textLayerText(f.layer, true)).toBe(before);
 });
+
+it.each([0, 5, 40])("preserves consecutive mixed LTR lines with right edges %ipx apart", (gap) => {
+  using f = fixture("MRI");
+  const row = [f.left, f.middle, f.right].map((span) => span.parentElement!);
+  for (const index of [1, 2]) {
+    for (const wrapper of row) {
+      const copy = wrapper.cloneNode(true) as HTMLElement;
+      const run = copy.lastElementChild as HTMLElement;
+      run.style.top = index * 25 + "px";
+      if (wrapper === f.right.parentElement) run.style.width = 100 - index * gap + "px";
+      if (wrapper === f.middle.parentElement) run.textContent = "CT";
+      f.last.parentElement!.before(copy);
+    }
+  }
+  // The final short line is flush left.
+  f.last.style.top = "75px";
+  f.last.style.left = "0";
+  const before = f.layer.innerHTML;
+  repairPdfReadingOrder(f.layer);
+  expect(f.layer.innerHTML).toBe(before);
+});
+
+it.each(["indented first line", "nearly aligned", "justified"])(
+  "keeps ambiguous Latin text in source order (%s)",
+  (layout) => {
+    using f = fixture("MRI");
+    f.layer.querySelector("br")!.remove();
+    if (layout === "indented first line") {
+      f.last.style.left = "-24px";
+      f.last.style.width = "260px";
+    } else if (layout === "nearly aligned") {
+      f.last.style.width = "55px";
+    } else {
+      f.last.style.left = "0";
+      f.last.style.width = "236px";
+    }
+    const before = f.layer.innerHTML;
+    repairPdfReadingOrder(f.layer);
+    expect(f.layer.innerHTML).toBe(before);
+  },
+);
+
+it("recognizes a justified Hebrew sentence ending at the left after a full Hebrew line", () => {
+  using f = fixture("MRI");
+  f.last.style.top = "-25px";
+  f.last.style.left = "0";
+  f.last.style.width = "236px";
+  f.layer.prepend(f.last.parentElement!);
+  f.layer.append(document.createElement("br"));
+  f.left.textContent += ".";
+  repairPdfReadingOrder(f.layer);
+  expect(textLayerText(f.layer)).toContain("תחילת שורה MRI סוף שורה.");
+});

@@ -30,26 +30,55 @@ function bounds(span: HTMLElement, rotation: string | undefined) {
   }
 }
 
-// Between Hebrew runs, digits stay inside the RTL run. A Latin word can
-// instead be the centre of a correctly ordered LTR line. Require a nearby
-// Hebrew line ending at the same right margin. Justified lines share both
-// margins, so also require a sentence ending at the left in that case.
+function following(wrapper: Element) {
+  let next = wrapper.nextElementSibling;
+  while (next?.matches(".markedContent:empty")) next = next.nextElementSibling;
+  return next;
+}
+
+function startsLine(next: Element | null) {
+  return (
+    next?.firstElementChild?.localName === "br" ||
+    next?.localName === "br" ||
+    next?.matches(".endOfContent")
+  );
+}
+
+// A Latin word between Hebrew runs can also be correct in LTR text.
+// Only a complete, single-run Hebrew line can establish a margin. The
+// last run of a mixed line would look like a short right-aligned line.
 function rtlNeighbour(
   wrapper: Element | null,
   rotation: string | undefined,
   line: { left: number; right: number; bottom: number; height: number; endsAtLeft: boolean },
+  side: "previous" | "next",
 ) {
-  const span = wrapper?.lastElementChild;
-  if (!(span instanceof HTMLElement) || span.dir !== "rtl" || !/[א-ת]/.test(span.textContent))
+  if (
+    !wrapper?.matches(".markedContent") ||
+    wrapper.childElementCount !== 2 ||
+    !(wrapper.firstElementChild instanceof HTMLBRElement)
+  )
     return false;
+  const span = wrapper.lastElementChild;
+  if (
+    !(span instanceof HTMLElement) ||
+    span.dir !== "rtl" ||
+    !/[א-ת]/.test(span.textContent) ||
+    span.style.getPropertyValue("--rotate")
+  )
+    return false;
+  const after = following(wrapper);
+  if (after && !startsLine(after)) return false;
   const box = bounds(span, rotation);
-  const distance = Math.abs(box.bottom - line.bottom) / line.height;
-  return (
-    distance >= 0.7 &&
-    distance <= 2.5 &&
-    Math.abs(box.right - line.right) < 0.3 * line.height &&
-    (Math.abs(box.left - line.left) > 0.5 * line.height || line.endsAtLeft)
-  );
+  const distance = ((side === "next" ? 1 : -1) * (box.bottom - line.bottom)) / line.height;
+  if (distance < 0.7 || distance > 2.5 || Math.abs(box.right - line.right) > 0.1 * line.height)
+    return false;
+
+  // A shorter following line must be flush right. A longer one could
+  // follow an LTR first-line indent. For justified text require a period
+  // at the physical left of the candidate as additional RTL evidence.
+  const inset = (box.left - line.left) / line.height;
+  return (side === "next" && inset > 0.5) || (line.endsAtLeft && Math.abs(inset) <= 0.1);
 }
 
 function candidate(middle: HTMLElement, layer: HTMLElement) {
@@ -70,14 +99,8 @@ function candidate(middle: HTMLElement, layer: HTMLElement) {
     space?.textContent !== " "
   )
     return;
-  let next = right.nextElementSibling;
-  while (next?.matches(".markedContent:empty")) next = next.nextElementSibling;
-  if (
-    next?.firstElementChild?.localName !== "br" &&
-    next?.localName !== "br" &&
-    !next?.matches(".endOfContent")
-  )
-    return;
+  const next = following(right);
+  if (!startsLine(next)) return;
   const a = left.lastElementChild;
   const b = middle.lastElementChild;
   const c = right.lastElementChild;
@@ -116,7 +139,11 @@ function candidate(middle: HTMLElement, layer: HTMLElement) {
       height: em,
       endsAtLeft: a.textContent.endsWith("."),
     };
-    if (!rtlNeighbour(previous, rotation, line) && !rtlNeighbour(next, rotation, line)) return;
+    if (
+      !rtlNeighbour(previous, rotation, line, "previous") &&
+      !rtlNeighbour(next, rotation, line, "next")
+    )
+      return;
   }
   return () => {
     // Keep PDF.js's positioned spans, marked-content identities and Find mapping intact.
