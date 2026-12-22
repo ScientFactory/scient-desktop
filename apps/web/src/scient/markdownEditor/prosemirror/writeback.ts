@@ -1,6 +1,7 @@
 import {
   createMarkdownSourceLedger,
   updateMarkdownSourceLedger,
+  type MarkdownLedgerUpdate,
   type MarkdownSourceBlock,
   type MarkdownSourceLedger,
 } from "@scientfactory/scient-markdown";
@@ -16,13 +17,14 @@ import { scientMarkdownParser } from "./schema";
 import {
   hasSameProjectedContent,
   hasSameWritebackContent,
-  minimallyPatchedTextBlock,
   parseWithContext,
+  patchTextBlock,
   scientMarkdownReferenceDefinitions,
   serializeNode,
   sourceCopyIdOf,
   sourceIdOf,
 } from "./writebackBlocks";
+import { isInlineEdit, isInlineTextEdit } from "./writebackInline";
 
 /**
  * Incremental rich → source writeback. A new document differs from the last one written in a
@@ -45,6 +47,17 @@ const SURROGATE_MESSAGE =
   "This edit splits a Unicode character. Your input is kept; undo the change and select the complete character.";
 
 const BYTE_ORDER_MARK = "\uFEFF";
+/** A blank line: no block's lines (a definition's title, a lazy or setext line) run across one. */
+const BLANK_LINE = /(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)/u;
+
+/** A ledger of `source`, or null when the parser cannot read it: the edit is then refused. */
+function readLedger(source: string): MarkdownSourceLedger | null {
+  try {
+    return createMarkdownSourceLedger(source);
+  } catch {
+    return null;
+  }
+}
 
 function isIsland(node: ProseMirrorNode): boolean {
   return node.type.name === "raw_block" || node.type.name === "footnote_definition";
@@ -68,52 +81,6 @@ function hasLoneSurrogate(text: string, from: number, to: number): boolean {
     } else if (isLowSurrogate(code) && !isHighSurrogate(text.charCodeAt(index - 1))) return true;
   }
   return false;
-}
-
-/**
- * Characters that change how a whole line, or lines after it, are read wherever they stand:
- * raw HTML, style tags and direction wrappers; math and the ledger's `$` lookahead; reference
- * and footnote definitions; code spans and escapes, which hide or reveal the rest of the line.
- */
-const LINE_SYNTAX = /[$<[\]`\\]/u;
-/** Characters an in-line edit may not add or remove: the above, cell separators, line breaks. */
-const EDIT_SYNTAX = /[$<[\]`\\|\r\n]/u;
-/**
- * A line of only these characters may be blank, a thematic break, a setext underline, a fence,
- * a table delimiter row, front matter or a bare marker; one other character rules all out.
- */
-const MARKERS_ONLY = /^[\s\-=*_+~`|:#>.)\d]*$/u;
-
-function isLineBreak(code: number): boolean {
-  return code === 0x0a || code === 0x0d;
-}
-
-/**
- * Whether `before` → `after` (at `at` in `source`) is an edit in one line that, the node reading
- * back alone, cannot regroup blocks or change ledger facts: no line break or `EDIT_SYNTAX` added
- * or removed, no `LINE_SYNTAX` on the line but a non-marker character, and no `$` before it.
- */
-function isInlineTextEdit(before: string, after: string, source: string, at: number): boolean {
-  const shortest = Math.min(before.length, after.length);
-  let prefix = 0;
-  while (prefix < shortest && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < shortest - prefix &&
-    before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)
-  )
-    suffix += 1;
-  const removed = before.slice(prefix, before.length - suffix);
-  const inserted = after.slice(prefix, after.length - suffix);
-  if (EDIT_SYNTAX.test(removed) || EDIT_SYNTAX.test(inserted)) return false;
-  let lineStart = at + prefix;
-  while (lineStart > 0 && !isLineBreak(source.charCodeAt(lineStart - 1))) lineStart -= 1;
-  let lineEnd = at + prefix + inserted.length;
-  while (lineEnd < source.length && !isLineBreak(source.charCodeAt(lineEnd))) lineEnd += 1;
-  const line = source.slice(lineStart, lineEnd);
-  if (LINE_SYNTAX.test(line) || MARKERS_ONLY.test(line)) return false;
-  const dollar = source.indexOf("$");
-  return dollar < 0 || dollar >= lineEnd;
 }
 
 function refusal(
@@ -402,29 +369,61 @@ function normalizedReferenceText(text: string): string {
 function changedReferenceLabels(
   before: MarkdownParseEnvironment,
   after: MarkdownParseEnvironment,
-): string[] {
+): Set<string> {
   const a = before.references ?? {};
   const b = after.references ?? {};
   const labels = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...labels].filter(
-    (label) => a[label]?.href !== b[label]?.href || a[label]?.title !== b[label]?.title,
+  return new Set(
+    [...labels].filter(
+      (label) => a[label]?.href !== b[label]?.href || a[label]?.title !== b[label]?.title,
+    ),
   );
 }
 
 /**
- * Whether a block can read a reference with one of `labels`. Labels are normalized like
- * markdown-it (trimmed, whitespace collapsed, case folded); a label used in the source is a
- * substring of the source normalized the same way, so a block without the substring parses
- * the same under either definition.
+ * Text markdown-it may read as another label: a line break drops quote and list prefixes, and
+ * a table cell unescapes `\|`.
  */
-function mayUseReference(source: string, labels: readonly string[]): boolean {
-  if (!source.includes("[")) return false;
-  const normalized = normalizedReferenceText(source);
-  return labels.some((label) => normalized.includes(label));
+const LABEL_READ_OTHERWISE = /[\r\n|]/u;
+
+/**
+ * The labels a block's text can look a reference up by, normalized like markdown-it: the text
+ * of every innermost `[…]` (escaped brackets kept), which holds every link label, collapsed and
+ * shortcut reference included. `null` stands for text it may read as any label.
+ */
+function referenceLabelsOf(source: string): Array<string | null> {
+  const labels: Array<string | null> = [];
+  let open = -1;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source.charCodeAt(index);
+    if (char === 0x5c) index += 1;
+    else if (char === 0x5b) open = index;
+    else if (char === 0x5d && open >= 0) {
+      const text = source.slice(open + 1, index);
+      labels.push(LABEL_READ_OTHERWISE.test(text) ? null : normalizedReferenceText(text));
+      open = -1;
+    }
+  }
+  return labels;
+}
+
+/** Whether a block can read a reference with one of `labels`; otherwise it parses the same. */
+function mayUseReference(source: string, labels: ReadonlySet<string>): boolean {
+  return (
+    labels.size > 0 &&
+    source.includes("[") &&
+    referenceLabelsOf(source).some((label) => label === null || labels.has(label))
+  );
 }
 
 interface WrittenSource {
   readonly original: MarkdownSourceBlock | undefined;
+  readonly source: string;
+}
+
+/** A narrow patch of `original`, proven to read back alone as the node that writes it. */
+interface NarrowSource {
+  readonly original: MarkdownSourceBlock;
   readonly source: string;
 }
 
@@ -444,11 +443,11 @@ export class ScientMarkdownWriteback {
    */
   private readonly published = new WeakMap<ProseMirrorNode, WrittenSource[]>();
   /**
-   * Sources the narrow patch proof showed a node to read back as, alone. Evidence for edits
-   * inside one line (`isInlineTextEdit`); every other check reads the block a fresh parse of
-   * the whole text gives the node.
+   * The narrow patch a node writes, proven to read back alone as the node: evidence for edits
+   * inside one line (`isInlineEdit`), and the base of the node's next edit. Every other check
+   * reads the block a fresh parse of the whole text gives the node.
    */
-  private readonly narrowlyProven = new WeakMap<ProseMirrorNode, string>();
+  private readonly narrow = new WeakMap<ProseMirrorNode, NarrowSource>();
   /** The last snapshot written; the base of the next one. Owns `idCounts`. */
   private latest: WritebackSnapshot | null = null;
   /** How many top-level nodes of `latest` carry each source id. */
@@ -515,11 +514,15 @@ export class ScientMarkdownWriteback {
     );
   }
 
-  /** The source one node writes. Pure in (node, the block it was read from). */
+  /**
+   * The source one node writes. Pure in (node, the block it was read from); a `previous`
+   * version of the node with a proven patch spares proving what they share again.
+   */
   private nodeSource(
     node: ProseMirrorNode,
     original: MarkdownSourceBlock | undefined,
     direct: boolean,
+    previous?: ProseMirrorNode,
   ): string {
     const kept = this.published.get(node)?.find((written) => written.original === original);
     if (kept !== undefined) return kept.source;
@@ -534,31 +537,50 @@ export class ScientMarkdownWriteback {
     ) {
       source = original.source;
     } else {
-      const patched =
-        original && baseline
-          ? minimallyPatchedTextBlock(original, baseline, node, this.projection.parseEnvironment)
-          : null;
-      // The narrow proof reads with the editor's parser alone. A change that touches syntax the
-      // ledger reads its own way (raw HTML, math, definitions, code, escapes, cells) is read back
-      // as a fresh parse would, alone, and otherwise written by the serializer, which escapes it.
-      const narrow =
-        patched !== null &&
-        (isInlineTextEdit(original!.source, patched, patched, 0) ||
-          this.readsBackAlone(node, patched))
-          ? patched
-          : null;
-      source = narrow ?? serializeNode(node, this.ledger.lineEnding);
-      // Proven to read back alone: typing in a large table need not reparse it.
-      if (narrow !== null) this.narrowlyProven.set(node, narrow);
+      const narrow = original && baseline && this.narrowPatch(node, original, baseline, previous);
+      source = narrow ? narrow.source : serializeNode(node, this.ledger.lineEnding);
+      if (narrow) this.narrow.set(node, narrow);
     }
     this.sourceOfNode.set(node, { original, source });
     return source;
   }
 
+  /**
+   * A narrow patch of `original` reading back alone as `node`; what it shares with `previous`'s
+   * proven patch is not proven again. An edit outside `isInlineEdit` (syntax the ledger reads
+   * its own way) is read back as a fresh parse would, alone; else the serializer writes it.
+   */
+  private narrowPatch(
+    node: ProseMirrorNode,
+    original: MarkdownSourceBlock,
+    baseline: ProseMirrorNode,
+    previous: ProseMirrorNode | undefined,
+  ): NarrowSource | null {
+    const proven = previous && this.narrow.get(previous)?.original === original;
+    const patch = patchTextBlock(
+      original,
+      baseline,
+      node,
+      this.projection.parseEnvironment,
+      proven ? previous : undefined,
+    );
+    if (
+      !patch ||
+      !(
+        patch.edits.every((edit) =>
+          isInlineEdit(patch.source, edit.start, edit.end, edit.removed),
+        ) || this.readsBackAlone(node, patch.source)
+      )
+    )
+      return null;
+    return { original, source: patch.source };
+  }
+
   /** Whether `source`, parsed alone as a fresh parse reads it, is one block that is `node`. */
   private readsBackAlone(node: ProseMirrorNode, source: string): boolean {
-    const local = createMarkdownSourceLedger(source);
+    const local = readLedger(source);
     return (
+      local !== null &&
       local.blocks.length === 1 &&
       hasSameWritebackContent(
         node,
@@ -794,7 +816,14 @@ export class ScientMarkdownWriteback {
       base.sources,
       from,
       oldTo,
-      range.map((index) => this.nodeSource(nodes[index]!, originals[index], direct[index]!)),
+      range.map((index) =>
+        this.nodeSource(
+          nodes[index]!,
+          originals[index],
+          direct[index]!,
+          delta === 0 ? base.nodes[index] : undefined,
+        ),
+      ),
     );
     const insertsFrontMatter = this.insertsFrontMatter(nodes, originals);
     const separators = splice(
@@ -841,8 +870,8 @@ export class ScientMarkdownWriteback {
       this.isProvenInlineEdit(base, start, nodes, direct, sources, separators, source, from, to);
     const boundaryProven = base.boundaryProven && (source === base.source || inline);
     // Definitions change how every reference reads. An in-line edit leaves every block, its
-    // own reading included, as it was, so it cannot add or remove one; after any other change
-    // they are read from the whole text again.
+    // own reading included, as it was. After any other change markdown-it may read them anew
+    // anywhere (a moved blank line turns a line into a definition): they are read again.
     const definitionsMayChange = source !== base.source && !inline;
     const anchor = base.anchor && anchorAfterEdit(base.anchor, textFrom, textOldTo, textNewTo);
     return new WritebackSnapshot(
@@ -899,9 +928,12 @@ export class ScientMarkdownWriteback {
       node.type !== before.type ||
       isIsland(node) ||
       direct[index] !== base.direct[index] ||
-      this.narrowlyProven.get(node) !== sources[index]
+      this.narrow.get(node)?.source !== sources[index]
     )
       return false;
+    // Blank lines part it from its neighbours, so no line of theirs can read it as theirs.
+    if (index > 0 && !BLANK_LINE.test(separators[index - 1]!)) return false;
+    if (index < nodes.length - 1 && !BLANK_LINE.test(separators[index]!)) return false;
     for (let other = from; other < to; other += 1) {
       if (separators[other] !== base.separators[other]) return false;
       if (other !== index && sources[other] !== base.sources[other]) return false;
@@ -985,11 +1017,13 @@ export class ScientMarkdownWriteback {
    * A ledger of the snapshot's source, updated from the nearest earlier one when it can be, and
    * the source range whose blocks it read again (null: all of them).
    */
-  private contextLedger(snapshot: WritebackSnapshot): ContextLedger {
-    const context = this.updatedLedger(snapshot) ?? {
-      ledger: createMarkdownSourceLedger(snapshot.source),
-      reread: null,
-    };
+  private contextLedger(snapshot: WritebackSnapshot): ContextLedger | null {
+    let context = this.updatedLedger(snapshot);
+    if (!context) {
+      const ledger = readLedger(snapshot.source);
+      if (!ledger) return null;
+      context = { ledger, reread: null };
+    }
     snapshot.anchor = { ledger: context.ledger, regions: [] };
     return context;
   }
@@ -1005,17 +1039,22 @@ export class ScientMarkdownWriteback {
     const reread: SourceRange[] = [];
     for (const [index, region] of regions.entries()) {
       // Regions before this one are applied: their text is the new one.
-      const update = updateMarkdownSourceLedger(
-        ledger,
-        [
-          {
-            start: region.newStart,
-            end: region.newStart + region.oldEnd - region.oldStart,
-            replacement: source.slice(region.newStart, region.newEnd),
-          },
-        ],
-        source.slice(0, region.newEnd) + earlier.slice(region.oldEnd),
-      );
+      let update: MarkdownLedgerUpdate;
+      try {
+        update = updateMarkdownSourceLedger(
+          ledger,
+          [
+            {
+              start: region.newStart,
+              end: region.newStart + region.oldEnd - region.oldStart,
+              replacement: source.slice(region.newStart, region.newEnd),
+            },
+          ],
+          source.slice(0, region.newEnd) + earlier.slice(region.oldEnd),
+        );
+      } catch {
+        return null;
+      }
       if (update.status !== "incremental") return null;
       ledger = update.ledger;
       const blocks = ledger.blocks;
@@ -1150,7 +1189,9 @@ export class ScientMarkdownWriteback {
     if (snapshot.boundaryProven && snapshot.pending.length === 0) {
       return { status: "accepted", projected };
     }
-    const { ledger, reread } = this.contextLedger(snapshot);
+    const context = this.contextLedger(snapshot);
+    if (!context) return refusal(projected, SPLIT_BLOCK_MESSAGE);
+    const { ledger, reread } = context;
     // Nodes whose blocks the ledger read again may read differently though they did not
     // change (a `$` regroups later blocks): they are checked as if edited.
     const count = snapshot.nodes.length;
@@ -1193,9 +1234,11 @@ export class ScientMarkdownWriteback {
     if (this.alreadyBaseline(projected.source, document)) return { status: "accepted", projected };
     if (/[\uD800-\uDFFF]/u.test(projected.source)) return refusal(projected, SURROGATE_MESSAGE);
     const ranges = projected.blockRanges;
+    const ledger = readLedger(projected.source);
+    if (!ledger) return refusal(projected, SPLIT_BLOCK_MESSAGE);
     const nodes = Array.from({ length: document.childCount }, (_, index) => document.child(index));
     const { reason } = this.check(
-      createMarkdownSourceLedger(projected.source),
+      ledger,
       nodes,
       nodes.map((_, index) => index),
       (index) => projected.source.slice(ranges[index]!.from, ranges[index]!.to),
@@ -1293,7 +1336,7 @@ export class ScientMarkdownWriteback {
       !projection.parseEnvironment.references &&
       !snapshot.islands.some((index) => snapshot.nodes[index]!.type.name === "raw_block");
     const environment = definitionFree ? {} : scientMarkdownReferenceDefinitions(snapshot.source);
-    if (changedReferenceLabels(projection.parseEnvironment, environment).length === 0) {
+    if (changedReferenceLabels(projection.parseEnvironment, environment).size === 0) {
       snapshot.referencesConfirmed = true;
       return null;
     }

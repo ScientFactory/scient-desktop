@@ -1,9 +1,11 @@
 import {
   applyMarkdownSourcePatches,
   type MarkdownSourceBlock,
+  type MarkdownSourceTextSpan,
 } from "@scientfactory/scient-markdown";
-import type { Node as ProseMirrorNode } from "prosemirror-model";
+import { Fragment, type Node as ProseMirrorNode } from "prosemirror-model";
 
+import { scientMarkdownParseContext } from "./parseContext";
 import type { MarkdownParseEnvironment } from "./projection";
 import { scientMarkdownParser, scientMarkdownSchema, scientMarkdownSerializer } from "./schema";
 
@@ -14,10 +16,9 @@ import { scientMarkdownParser, scientMarkdownSchema, scientMarkdownSerializer } 
  * `writeback.ts` decides which blocks need them.
  */
 
+/** Parse `source` reading the document's definitions; speculative text never changes them. */
 export function parseWithContext(source: string, environment: MarkdownParseEnvironment) {
-  // markdown-it collects definitions into its environment while parsing.
-  // Speculative source patches must not mutate the accepted document context.
-  return scientMarkdownParser.parse(source, { references: { ...environment.references } });
+  return scientMarkdownParser.parse(source, scientMarkdownParseContext(environment));
 }
 
 /**
@@ -44,32 +45,70 @@ export function sourceCopyIdOf(node: ProseMirrorNode): string | null {
   return typeof sourceCopyId === "string" && sourceCopyId.length > 0 ? sourceCopyId : null;
 }
 
+/**
+ * Text after which a `$` cannot open inline math (the editor's single-dollar rule): math there
+ * is written `\(…\)`, which reads as the same math.
+ */
+const ENDS_BEFORE_DOLLAR_MATH = /[\p{L}\p{N}$]$/u;
+
+function isDollarMath(node: ProseMirrorNode | null | undefined): node is ProseMirrorNode {
+  return node?.type.name === "inline_math" && node.attrs.delimiter === "$";
+}
+
+/** `node` with each `$` inline math that text it cannot open after precedes written `\(…\)`. */
+function withReadableInlineMath(node: ProseMirrorNode): ProseMirrorNode {
+  if (node.isLeaf) return node;
+  const children: ProseMirrorNode[] = [];
+  let changed = false;
+  node.forEach((child, _offset, index) => {
+    const previous = index > 0 ? node.child(index - 1) : null;
+    const next =
+      isDollarMath(child) && previous?.isText && ENDS_BEFORE_DOLLAR_MATH.test(previous.text!)
+        ? child.type.create({ ...child.attrs, delimiter: "\\(" }, null, child.marks)
+        : withReadableInlineMath(child);
+    changed ||= next !== child;
+    children.push(next);
+  });
+  return changed ? node.copy(Fragment.from(children)) : node;
+}
+
 export function serializeNode(node: ProseMirrorNode, lineEnding: "\n" | "\r\n"): string {
   if (node.type.name === "raw_block") return String(node.attrs.source);
-  const document = scientMarkdownSchema.topNodeType.createAndFill(null, [node]);
+  const document = scientMarkdownSchema.topNodeType.createAndFill(null, [
+    withReadableInlineMath(node),
+  ]);
   if (!document) throw new Error(`Unable to serialize Markdown node '${node.type.name}'.`);
   return scientMarkdownSerializer.serialize(document).replace(/\r\n?|\n/gu, lineEnding);
 }
 
-function comparableAttrs(node: ProseMirrorNode): string {
+/** Attributes but source ids; with `readAlike`, inline math written `\(` as if written `$`. */
+function comparableAttrs(node: ProseMirrorNode, readAlike = false): string {
   const attrs = Object.fromEntries(
     Object.entries(node.attrs).filter(([name]) => name !== "sourceId" && name !== "sourceCopyId"),
   );
+  if (readAlike && node.type.name === "inline_math" && attrs.delimiter === "\\(") {
+    attrs.delimiter = "$";
+  }
   return JSON.stringify(attrs);
 }
 
-export function hasSameProjectedContent(before: ProseMirrorNode, after: ProseMirrorNode): boolean {
+/** `readAlike`: `\(` and `$` inline math are alike, as when proving what written text reads as. */
+export function hasSameProjectedContent(
+  before: ProseMirrorNode,
+  after: ProseMirrorNode,
+  readAlike = false,
+): boolean {
   if (before === after) return true;
   if (
     before.type !== after.type ||
-    comparableAttrs(before) !== comparableAttrs(after) ||
+    comparableAttrs(before, readAlike) !== comparableAttrs(after, readAlike) ||
     before.text !== after.text ||
     before.childCount !== after.childCount ||
     JSON.stringify(before.marks) !== JSON.stringify(after.marks)
   )
     return false;
   for (let index = 0; index < before.childCount; index += 1) {
-    if (!hasSameProjectedContent(before.child(index), after.child(index))) return false;
+    if (!hasSameProjectedContent(before.child(index), after.child(index), readAlike)) return false;
   }
   return true;
 }
@@ -118,127 +157,203 @@ function previousCodePointStart(value: string, end: number): number {
   return end - 1;
 }
 
-/** Validate one table row in its original header/alignment context.
- * Multiline and structural edits retain whole-block validation. */
-function hasSamePatchedTableRow(
-  block: MarkdownSourceBlock,
-  baseline: ProseMirrorNode,
-  next: ProseMirrorNode,
-  patched: string,
-  start: number,
-  end: number,
-  environment: MarkdownParseEnvironment,
-): boolean {
-  if (
-    baseline.type.name !== "table" ||
-    next.type !== baseline.type ||
-    baseline.childCount !== next.childCount ||
-    comparableAttrs(baseline) !== comparableAttrs(next)
-  )
-    return false;
-  const beforeLines = block.source.split(/\r?\n/u);
-  const afterLines = patched.split(/\r?\n/u);
-  if (beforeLines.at(-1) === "") beforeLines.pop();
-  if (afterLines.at(-1) === "") afterLines.pop();
-  if (beforeLines.length !== baseline.childCount + 1 || afterLines.length !== beforeLines.length)
-    return false;
-  const line = block.source.slice(0, start).split("\n").length - 1;
-  if (line === 1 || block.source.slice(start, end).includes("\n")) return false;
-  if (!beforeLines.every((value, index) => index === line || value === afterLines[index]))
-    return false;
-  const row = line === 0 ? 0 : line - 1;
-  for (let index = 0; index < baseline.childCount; index++) {
-    if (index !== row && !hasSameProjectedContent(baseline.child(index), next.child(index)))
-      return false;
-  }
-  const fragment = parseWithContext(
-    (line === 0 ? afterLines.slice(0, 2) : [afterLines[0], afterLines[1], afterLines[line]]).join(
-      "\n",
+/** One edit of a narrow patch, in the patched block's source (offsets from its start). */
+export interface TextPatchEdit {
+  readonly start: number;
+  readonly end: number;
+  /** The source text it replaced. */
+  readonly removed: string;
+}
+
+/** A block's source patched narrowly to read as a node, and the edits not proven before. */
+export interface PatchedTextBlock {
+  readonly source: string;
+  readonly edits: ReadonlyArray<TextPatchEdit>;
+}
+
+/** A text node's change, in the block's text and in the node. */
+interface TextChange {
+  /** The block's child holding it: a table's row. */
+  readonly child: number;
+  readonly nodeStart: number;
+  readonly nodeEnd: number;
+  readonly start: number;
+  readonly beforeEnd: number;
+  readonly localStart: number;
+  readonly localBeforeEnd: number;
+  readonly beforeText: string;
+  readonly replacement: string;
+  /** The TeX of `$` inline math right after the node that its new text no longer lets open. */
+  readonly closedMath: string | null;
+}
+
+/** The changes between corresponding text nodes of two blocks of the same structure. */
+function textChanges(baseline: ProseMirrorNode, next: ProseMirrorNode): TextChange[] | null {
+  if (!sameTextStructure(baseline, next)) return null;
+  const changes: TextChange[] = [];
+  let offset = 0;
+  const visit = (
+    before: ProseMirrorNode,
+    after: ProseMirrorNode,
+    child: number,
+    following: ProseMirrorNode | null,
+  ): void => {
+    if (before.isText) {
+      const text = before.text!;
+      if (before !== after && text !== after.text) {
+        const diff = textDifference(text, after.text!);
+        const closes =
+          diff.beforeEnd === text.length &&
+          isDollarMath(following) &&
+          ENDS_BEFORE_DOLLAR_MATH.test(after.text!);
+        changes.push({
+          child,
+          nodeStart: offset,
+          nodeEnd: offset + text.length,
+          start: offset + diff.start,
+          beforeEnd: offset + diff.beforeEnd,
+          localStart: diff.start,
+          localBeforeEnd: diff.beforeEnd,
+          beforeText: text,
+          replacement: diff.replacement,
+          closedMath: closes ? String(following.attrs.tex) : null,
+        });
+      }
+      offset += text.length;
+    } else if (before === after || before.isLeaf) offset += before.textContent.length;
+    else {
+      const children = (parent: ProseMirrorNode, index: number) =>
+        index + 1 < parent.childCount ? parent.child(index + 1) : null;
+      before.forEach((node, _pos, index) =>
+        visit(node, after.child(index), child, children(after, index)),
+      );
+    }
+  };
+  baseline.forEach((node, _pos, index) =>
+    visit(
+      node,
+      next.child(index),
+      index,
+      index + 1 < next.childCount ? next.child(index + 1) : null,
     ),
-    environment,
   );
-  const table = fragment.firstChild;
-  return (
-    fragment.childCount === 1 &&
-    table?.type === next.type &&
-    table.childCount === (line === 0 ? 1 : 2) &&
-    hasSameProjectedContent(table.child(0), next.child(0)) &&
-    hasSameProjectedContent(table.child(line === 0 ? 0 : 1), next.child(row))
-  );
+  return changes;
 }
 
 /**
- * Preserve list markers, table spacing, emphasis delimiters, and other local
- * syntax when an edit changes only text inside one exact mdast text span.
- * Structural or ambiguous edits deliberately fall back to the block
- * serializer.
+ * The direct span holding a change, within its text node: at the end of one cell the next
+ * cell's span starts at the same offset. Between two spans of the node, the caret is in the
+ * second. `from` is the first span that ends at or after the change.
  */
-export function minimallyPatchedTextBlock(
+function spanOf(spans: ReadonlyArray<MarkdownSourceTextSpan>, from: number, change: TextChange) {
+  let found = -1;
+  for (let index = from; index < spans.length; index += 1) {
+    const span = spans[index]!;
+    if (span.textStart > change.start) break;
+    if (
+      span.direct &&
+      span.textStart >= change.nodeStart &&
+      span.textEnd <= change.nodeEnd &&
+      change.beforeEnd <= span.textEnd &&
+      (found < 0 || (span.textStart === change.start && spans[found]!.textStart !== change.start))
+    )
+      found = index;
+  }
+  return found;
+}
+
+/**
+ * Each of `rows` reads, under the table's header and delimiter rows, as the node's row; each
+ * edit is on its row's line. The rows no edit touches are the node's: the text structure is the
+ * same and their text did not change. No edit holds a line break, so each row keeps its line.
+ */
+function hasSamePatchedTableRows(
+  patched: string,
+  next: ProseMirrorNode,
+  edits: ReadonlyArray<TextPatchEdit & { readonly row: number }>,
+  rows: ReadonlySet<number>,
+  environment: MarkdownParseEnvironment,
+): boolean {
+  if (next.type.name !== "table") return false;
+  const lineStarts = [0];
+  for (let at = patched.indexOf("\n"); at >= 0; at = patched.indexOf("\n", at + 1)) {
+    lineStarts.push(at + 1);
+  }
+  if (lineStarts.at(-1) === patched.length) lineStarts.pop();
+  if (lineStarts.length !== next.childCount + 1) return false;
+  const lineOf = (index: number) => {
+    const start = lineStarts[index]!;
+    const end = patched.indexOf("\n", start);
+    return patched.slice(start, end < 0 ? patched.length : end).replace(/\r$/u, "");
+  };
+  const header = `${lineOf(0)}\n${lineOf(1)}`;
+  let line = 0;
+  for (const edit of edits) {
+    if (/[\r\n]/u.test(edit.removed) || /[\r\n]/u.test(patched.slice(edit.start, edit.end))) {
+      return false;
+    }
+    while (line + 1 < lineStarts.length && lineStarts[line + 1]! <= edit.start) line += 1;
+    if (line !== (edit.row === 0 ? 0 : edit.row + 1)) return false;
+  }
+  for (const row of rows) {
+    const table = parseWithContext(
+      row === 0 ? header : `${header}\n${lineOf(row + 1)}`,
+      environment,
+    );
+    const read = table.firstChild;
+    if (
+      table.childCount !== 1 ||
+      read?.type !== next.type ||
+      read.childCount !== (row === 0 ? 1 : 2) ||
+      !hasSameProjectedContent(read.child(0), next.child(0), true) ||
+      !hasSameProjectedContent(read.child(row === 0 ? 0 : 1), next.child(row), true)
+    )
+      return false;
+  }
+  return true;
+}
+
+/**
+ * The block's source with only the text inside exact mdast spans changed, proven to read as
+ * `next` (a table row by row), or null: the serializer writes it. A function of the block and
+ * `next`; children `next` shares with `proven`, a version already proven, are not proven again.
+ */
+export function patchTextBlock(
   block: MarkdownSourceBlock,
   baseline: ProseMirrorNode,
   next: ProseMirrorNode,
   environment: MarkdownParseEnvironment,
-): string | null {
+  proven?: ProseMirrorNode,
+): PatchedTextBlock | null {
+  const changes = textChanges(baseline, next);
+  if (changes === null || changes.length === 0) return null;
   // Soft breaks become spaces but retain UTF-16 width, preserving narrow source mapping without
   // reflow. Atoms with different display text need the conservative unique-span fallback.
-  const logicalOffsetsAligned = block.logicalText.replace(/\n/gu, " ") === baseline.textContent;
-  if (baseline.textContent === next.textContent) return null;
-  if (!sameTextStructure(baseline, next)) return null;
-  // Concatenated text cannot locate an edit among identical cells/items.
-  // Follow corresponding text nodes before calculating a narrow local diff.
-  let offset = 0;
-  const changes: Array<{
-    readonly beforeText: string;
-    readonly globalBeforeEnd: number;
-    readonly globalStart: number;
-    readonly localBeforeEnd: number;
-    readonly localStart: number;
-    readonly replacement: string;
-  }> = [];
-  const visit = (before: ProseMirrorNode, after: ProseMirrorNode): void => {
-    if (before.isText) {
-      if (before.text !== after.text) {
-        const diff = textDifference(before.text!, after.text!);
-        changes.push({
-          beforeText: before.text!,
-          globalBeforeEnd: offset + diff.beforeEnd,
-          globalStart: offset + diff.start,
-          localBeforeEnd: diff.beforeEnd,
-          localStart: diff.start,
-          replacement: diff.replacement,
-        });
+  const aligned = block.logicalText.replace(/\n/gu, " ") === baseline.textContent;
+  let located = -1;
+  const patches: Array<{ start: number; end: number; replacement: string }> = [];
+  if (aligned) {
+    let from = 0;
+    for (const change of changes) {
+      while (from < block.textSpans.length && block.textSpans[from]!.textEnd < change.start) {
+        from += 1;
       }
-      offset += before.text!.length;
-    } else if (before.isLeaf) offset += before.textContent.length;
-    else before.forEach((child, _pos, index) => visit(child, after.child(index)));
-  };
-  visit(baseline, next);
-  if (changes.length !== 1) return null;
-  const difference = changes[0]!;
-  let sourceStart: number;
-  let sourceEnd: number;
-  if (logicalOffsetsAligned) {
-    const candidates = block.textSpans.filter(
-      (candidate) =>
-        candidate.direct &&
-        difference.globalStart >= candidate.textStart &&
-        difference.globalBeforeEnd <= candidate.textEnd,
-    );
-    // At a boundary between two logical text spans, ProseMirror positions the
-    // caret inside the following text node. Prefer that span so an insertion at
-    // the start of a nested list item is not appended to the preceding item.
-    const span =
-      candidates.find((candidate) => candidate.textStart === difference.globalStart) ??
-      candidates[0];
-    if (!span) return null;
-    sourceStart = span.sourceStart + difference.globalStart - span.textStart;
-    sourceEnd = span.sourceStart + difference.globalBeforeEnd - span.textStart;
+      const index = spanOf(block.textSpans, from, change);
+      if (index <= located) return null;
+      const span = block.textSpans[index]!;
+      located = index;
+      patches.push({
+        start: span.sourceStart - block.start + change.start - span.textStart,
+        end: span.sourceStart - block.start + change.beforeEnd - span.textStart,
+        replacement: change.replacement,
+      });
+    }
   } else {
-    // mdast treats Scient inline atoms as ordinary source text while the rich
-    // tree exposes their display label. Patch beside them only when the entire
-    // changed text node occurs once in an exact source span. Repeated text is
-    // ambiguous and deliberately falls back to block serialization.
-    if (difference.beforeText.length === 0) return null;
+    // mdast treats Scient inline atoms as ordinary source text while the rich tree exposes
+    // their display label. Patch beside them only when the one changed text node occurs once
+    // in an exact source span. Repeated text is ambiguous and falls back to the serializer.
+    const change = changes[0]!;
+    if (changes.length !== 1 || change.beforeText.length === 0) return null;
     const matches: number[] = [];
     for (const span of block.textSpans) {
       if (!span.direct) continue;
@@ -246,50 +361,71 @@ export function minimallyPatchedTextBlock(
         span.sourceStart - block.start,
         span.sourceEnd - block.start,
       );
-      let match = spanSource.indexOf(difference.beforeText);
+      let match = spanSource.indexOf(change.beforeText);
       while (match >= 0) {
-        matches.push(span.sourceStart + match);
-        match = spanSource.indexOf(difference.beforeText, match + 1);
+        matches.push(span.sourceStart - block.start + match);
+        match = spanSource.indexOf(change.beforeText, match + 1);
       }
     }
     if (matches.length !== 1) return null;
-    sourceStart = matches[0]! + difference.localStart;
-    sourceEnd = matches[0]! + difference.localBeforeEnd;
+    patches.push({
+      start: matches[0]! + change.localStart,
+      end: matches[0]! + change.localBeforeEnd,
+      replacement: change.replacement,
+    });
   }
-  const expected = difference.beforeText.slice(difference.localStart, difference.localBeforeEnd);
-  if (block.source.slice(sourceStart - block.start, sourceEnd - block.start) !== expected) {
-    return null;
+  // Children `proven` shares with `next` read as they did: their edits need no new proof.
+  const fresh = (child: number) => !proven || proven.child(child) !== next.child(child);
+  const edits: Array<TextPatchEdit & { readonly row: number }> = [];
+  const rows = new Set<number>();
+  let shift = 0;
+  for (const [index, patch] of patches.entries()) {
+    const change = changes[index]!;
+    const removed = change.beforeText.slice(change.localStart, change.localBeforeEnd);
+    if (block.source.slice(patch.start, patch.end) !== removed) return null;
+    // Math the new text no longer lets open follows the node's text: it is written `\(…\)`.
+    const math = change.closedMath === null ? "" : `$${change.closedMath}$`;
+    if (!block.source.startsWith(math, patch.end)) return null;
+    if (math) {
+      patch.end += math.length;
+      patch.replacement += `\\(${change.closedMath}\\)`;
+    }
+    if (fresh(change.child)) {
+      rows.add(change.child);
+      edits.push({
+        start: patch.start + shift,
+        end: patch.start + shift + patch.replacement.length,
+        removed: removed + math,
+        row: change.child,
+      });
+    }
+    shift += patch.replacement.length - (patch.end - patch.start);
   }
   try {
-    const patched = applyMarkdownSourcePatches(block.source, [
-      {
-        start: sourceStart - block.start,
-        end: sourceEnd - block.start,
-        replacement: difference.replacement,
-      },
-    ]);
-    // A literal keystroke can introduce Markdown syntax. Only reuse a narrow
-    // patch when reopening it means exactly the same thing as the live node.
-    if (
-      hasSamePatchedTableRow(
-        block,
-        baseline,
-        next,
-        patched,
-        sourceStart - block.start,
-        sourceEnd - block.start,
-        environment,
-      )
-    )
-      return patched;
-    const parsed = parseWithContext(patched, environment);
-    return parsed.childCount === 1 && hasSameProjectedContent(parsed.child(0), next)
-      ? patched
-      : null;
+    const source = applyMarkdownSourcePatches(block.source, patches);
+    // A literal keystroke can introduce Markdown syntax. Only reuse a narrow patch when
+    // reopening it means exactly the same thing as the live node.
+    if (!hasSamePatchedTableRows(source, next, edits, rows, environment)) {
+      const parsed = parseWithContext(source, environment);
+      if (parsed.childCount !== 1 || !hasSameProjectedContent(parsed.child(0), next, true)) {
+        return null;
+      }
+    }
+    return { source, edits };
   } catch {
     // Unsafe source boundaries (surrogates/CRLF) use the normal serializer.
     return null;
   }
+}
+
+/** `patchTextBlock`'s source. */
+export function minimallyPatchedTextBlock(
+  block: MarkdownSourceBlock,
+  baseline: ProseMirrorNode,
+  next: ProseMirrorNode,
+  environment: MarkdownParseEnvironment,
+): string | null {
+  return patchTextBlock(block, baseline, next, environment)?.source ?? null;
 }
 
 // Attributes that record where a node came from rather than what it means.
@@ -313,6 +449,8 @@ export function hasSameWritebackContent(before: ProseMirrorNode, after: ProseMir
       ),
     );
     if (node.type.name === "image") attrs.alt = attrs.alt ?? "";
+    // `\(…\)` and `$…$` are the same inline math.
+    if (node.type.name === "inline_math" && attrs.delimiter === "\\(") attrs.delimiter = "$";
     const children = Array.from({ length: node.childCount }, (_, i) =>
       canonical(
         node.child(i),

@@ -81,3 +81,4 @@ export {
   type MarkdownLedgerUpdateOptions,
   type MarkdownSourceLedgerSnapshot,
 } from "./incrementalLedger.ts";
+export { markdownLineInsideDollarLookahead } from "./ledgerWindow.ts";

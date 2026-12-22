@@ -246,6 +246,17 @@ export function insideDollarLookahead(
   return found >= 0 && lookahead.reach[found]! >= line;
 }
 
+/**
+ * `insideDollarLookahead` for one line, reading only the text through that line's end: a
+ * run closing past it reaches the end of that text, which already covers the line.
+ */
+export function markdownLineInsideDollarLookahead(source: string, offset: number): boolean {
+  const line = lineStartOf(source, offset);
+  if (line === 0 || source.lastIndexOf("$", line - 1) < 0) return false;
+  const prefix = source.slice(0, lineEndOf(source, line));
+  return insideDollarLookahead(dollarLookaheadOf(prefix), prefix, line);
+}
+
 /** Block kinds of front matter (the mdast frontmatter extension adds `toml`). */
 export const FRONT_MATTER_KINDS: ReadonlySet<string> = new Set(["yaml", "toml"]);
 

@@ -310,6 +310,69 @@ function randomEdit(state: EditorState, next: () => number): Transaction | null 
   return result;
 }
 
+const TABLE_PREFIXES = [
+  "",
+  "שלום $x+y$\n\n",
+  "\\$ open\n\n",
+  "$$\nx\n$$\n\n",
+  "a $b\nc$ d\n\n",
+  "[l](u) $x$ and $y$\n\n",
+  "a `$` b $\n\nx\n\n",
+];
+const CELLS = [
+  "sample",
+  "בדיקה",
+  "**2.40**",
+  "$y$",
+  "a \\| b",
+  "<b>x</b>",
+  "[r](u)",
+  "`c`",
+  "😀",
+  "$",
+];
+const TABLE_INSERTS = ["x", "x", "x", "ב", " ", "$", "|", "<", "\\", "*", "`", "[", "😀", "1. "];
+
+/** A table with uneven cell padding, inline syntax in cells, and `$` runs before it. */
+function randomTable(next: () => number): string {
+  const pick = <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]!;
+  const eol = next() < 0.2 ? "\r\n" : "\n";
+  const pad = () => " ".repeat(1 + Math.floor(next() * 3));
+  const row = (cells: readonly string[]) =>
+    `|${cells.map((cell) => pad() + cell + pad()).join("|")}|`;
+  const rows = Array.from({ length: 3 + Math.floor(next() * 20) }, (_, i) =>
+    row([`${pick(CELLS)} ${i}`, `${pick(CELLS)} text ${pick(CELLS)}`]),
+  );
+  const after = next() < 0.5 ? `${eol}after $z$ text${eol}` : "";
+  return (
+    pick(TABLE_PREFIXES).replace(/\n/gu, eol) +
+    [row(["A", "B"]), "| --- | :-: |", ...rows].join(eol) +
+    eol +
+    after
+  );
+}
+
+/** Typing and deleting in a table's cells, mostly plain letters, at any offset of a cell. */
+function tableEdit(state: EditorState, next: () => number): Transaction | null {
+  const pick = <T>(items: readonly T[]) => items[Math.floor(next() * items.length)]!;
+  const all = textPositions(state.doc);
+  const inTable = all.filter((pos) => state.doc.resolve(pos).node(1).type.name === "table");
+  const positions = inTable.length > 0 && next() < 0.9 ? inTable : all;
+  const choice = next();
+  let result: Transaction | null = null;
+  const capture = (tr: Transaction) => {
+    result = tr;
+  };
+  if (choice < 0.8 && positions.length)
+    return state.tr.insertText(pick(TABLE_INSERTS), pick(positions));
+  if (choice < 0.92 && positions.length) {
+    const pos = pick(positions);
+    return state.doc.resolve(pos).parentOffset > 0 ? state.tr.delete(pos - 1, pos) : null;
+  }
+  (choice < 0.96 ? undo : redo)(state, capture);
+  return result;
+}
+
 interface Run {
   projection: ScientMarkdownProjection;
   state: EditorState;
@@ -441,6 +504,16 @@ function typed(run: Run, tr: Transaction) {
   return { state, projected, result };
 }
 
+/** A writeback that records the length of every block it reads again. */
+function countingWriteback(projection: ScientMarkdownProjection) {
+  const reads: number[] = [];
+  const writeback = new ScientMarkdownWriteback(projection, (block, environment) => {
+    reads.push(block.source.length);
+    return parseScientMarkdownBlock(block, environment);
+  });
+  return { writeback, reads };
+}
+
 /** The position just inside the first top-level node of `type`. */
 function insideFirst(doc: ProseMirrorNode, type: string): number {
   let inside = -1;
@@ -482,6 +555,126 @@ describe("incremental rich → source writeback", () => {
         }
       }
     }
+  });
+
+  it("agrees on random typing across table rows, cell ends and `$` runs before the table", () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const next = random(seed * 104_729);
+      const run = start(randomTable(next));
+      for (let edit = 0; edit < 50; edit++) {
+        const tr = tableEdit(run.state, next);
+        if (!tr || !tr.docChanged) continue;
+        try {
+          step(run, tr, next);
+        } catch (error) {
+          throw new Error(`table seed ${seed}, edit ${edit}: ${String(error)}`, { cause: error });
+        }
+      }
+    }
+  });
+
+  it("types at cell ends and starts across rows in place, reading no more than a row", () => {
+    const tail = "|  בדיקה stable **2.40** and text |";
+    for (const prefix of ["", "שלום $x+y$\n\n", "$$\nx\n$$\n\n"]) {
+      const cells = Array.from({ length: 300 }, (_, i) => `sample ${i}`);
+      const text = () =>
+        `${prefix}| A | B |\n| --- | --- |\n${cells.map((cell) => `| ${cell} ${tail}`).join("\n")}\n`;
+      const run = start(text());
+      const { writeback, reads } = countingWriteback(run.projection);
+      let state = run.state;
+      for (const [row, at] of [
+        [1, "end"],
+        [1, "end"],
+        [250, "end"],
+        [250, "start"],
+        [7, "middle"],
+      ] as const) {
+        let position = -1;
+        state.doc.descendants((node, offset) => {
+          if (node.isText && node.text === cells[row]) {
+            position = at === "start" ? offset : at === "end" ? offset + node.nodeSize : offset + 3;
+          }
+        });
+        const cell = cells[row]!;
+        const split = at === "start" ? 0 : at === "end" ? cell.length : 3;
+        cells[row] = `${cell.slice(0, split)}x${cell.slice(split)}`;
+        state = state.apply(state.tr.insertText("x", position));
+        reads.length = 0;
+        const snapshot = writeback.project(state.doc);
+        expect(snapshot.source).toBe(text());
+        expect(writeback.prepare(snapshot).status).toBe("accepted");
+        // Neither the table nor the text around it was read again.
+        expect(reads.filter((length) => length > tail.length * 2)).toEqual([]);
+      }
+    }
+  });
+
+  it("checks typing in a table against the whole text while a `$` looks ahead into it", () => {
+    const source = "\\$ open\n\n| A | B |\n| --- | --- |\n| one | two |\n";
+    const run = start(source);
+    const { writeback, reads } = countingWriteback(run.projection);
+    let position = -1;
+    run.state.doc.descendants((node, offset) => {
+      if (node.isText && node.text === "one") position = offset + node.nodeSize;
+    });
+    const state = run.state.apply(run.state.tr.insertText("x", position));
+    const snapshot = writeback.project(state.doc);
+    expect(snapshot.source).toBe(source.replace("one", "onex"));
+    expect(writeback.prepare(snapshot).status).toBe("accepted");
+    // The table was read again from the whole text.
+    expect(reads).toContain("| A | B |\n| --- | --- |\n| onex | two |".length);
+  });
+
+  it("checks typing next to a definition against the whole text: the line may be its title", () => {
+    for (const title of ['"Hello"', "'Hello'", "(Hello)"]) {
+      const run = start(`Use [a] here.\n\n[a]: https://a.org\n${title} more\n`);
+      let state = run.state;
+      let refused = false;
+      for (let deleted = 0; deleted < " more".length && !refused; deleted++) {
+        const paragraph = state.doc.lastChild!;
+        const at = state.doc.content.size - paragraph.nodeSize + 1 + title.length;
+        const next = typed({ ...run, state }, state.tr.delete(at, at + 1));
+        refused = next.result.status === "refused";
+        if (!refused) {
+          expect(reopensAs(next.state.doc, next.projected.source, next.projected.blockRanges)).toBe(
+            true,
+          );
+        }
+        state = next.state;
+      }
+      // Alone on its line, the text would be the definition's title, not a paragraph.
+      expect(refused).toBe(true);
+    }
+  });
+
+  it("writes math as `\\(…\\)` when a letter typed before its `$` would end it", () => {
+    for (const [source, written] of [
+      ["Text $z$ end\n", "Text a\\(z\\) end\n"],
+      ["| x | y |\n|---|---|\n| q | b $z$ |\n", "| x | y |\n|---|---|\n| q | b a\\(z\\) |\n"],
+    ]) {
+      const run = start(source!);
+      let position = -1;
+      run.state.doc.descendants((node, offset) => {
+        if (node.type.name === "inline_math") position = offset;
+      });
+      const { projected, result, state } = typed(run, run.state.tr.insertText("a", position));
+      expect(result.status).toBe("accepted");
+      expect(projected.source).toBe(written);
+      expect(reopensAs(state.doc, projected.source, projected.blockRanges)).toBe(true);
+    }
+  });
+
+  it("refuses an edit the parser cannot read instead of failing", () => {
+    const run = start("[a]: https://a.org\n\nSetext\n===\n");
+    const raw = run.state.doc.child(0);
+    const { result } = typed(
+      run,
+      run.state.tr.setNodeMarkup(0, undefined, {
+        ...raw.attrs,
+        source: `${String(raw.attrs.source)}\nSetext\n===`,
+      }),
+    );
+    expect(result.status).toBe("refused");
   });
 
   it("refuses a `$` that makes a later raw island read as two blocks", () => {
@@ -601,6 +794,42 @@ describe("incremental rich → source writeback", () => {
     const deleted = pasted.apply(pasted.tr.delete(0, heading.nodeSize));
     const second = projectScientMarkdownSource(run.projection, deleted.doc);
     expect(second.source).toBe(legacyProjection(run.projection, deleted.doc).source);
+  });
+
+  it.each([
+    ["> See [x][a\n> b].", "[a b]"],
+    ["> [a\n> b]", "[a b]"],
+    ["- [x][a\n  b]", "[a b]"],
+    ["> > [x][a\n> > b]", "[a b]"],
+    ["[a\nb]", "[a b]"],
+    ["[x][a b]", "[a b]"],
+    ["| h |\n|---|\n| [x][a \\| b] |", "[a | b]"],
+  ])("rebinds %j far from its changed definition as it reopens", (first, label) => {
+    const spacers = "Other paragraph.\n\n".repeat(24);
+    const source = `${first}\n\n${spacers}${label}: https://one.org\n`;
+    const run = start(source);
+    const hrefs = (doc: ProseMirrorNode) => {
+      const found: string[] = [];
+      doc.descendants((node) => {
+        for (const mark of node.marks) if (mark.type.name === "link") found.push(mark.attrs.href);
+      });
+      return found;
+    };
+    expect(hrefs(run.state.doc)).toEqual(["https://one.org"]);
+    const offset = run.state.doc.content.size - run.state.doc.lastChild!.nodeSize;
+    const definition = run.state.doc.lastChild!;
+    step(
+      run,
+      run.state.tr.setNodeMarkup(offset, undefined, {
+        ...definition.attrs,
+        source: String(definition.attrs.source).replace("one.org", "two.org"),
+      }),
+      () => 0,
+    );
+    const published = projectScientMarkdownSource(run.projection, run.accepted.doc).source;
+    expect(published).toBe(source.replace("one.org", "two.org"));
+    expect(hrefs(run.accepted.doc)).toEqual(["https://two.org"]);
+    expect(hrefs(createScientMarkdownProjection(published).document)).toEqual(["https://two.org"]);
   });
 
   it("refreshes references from a changed definition without reading the whole document", () => {
