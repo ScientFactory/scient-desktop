@@ -6,9 +6,9 @@ import { queueRender } from "@pierre/diffs";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { Editor, type EditorFactory } from "@pierre/diffs/edit";
 import { describe, expect, it } from "vite-plus/test";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
-import { render } from "../test/render";
+import { render, stubGlobal } from "../test/render";
 
 type FileEditor = Editor<"file", undefined, undefined>;
 
@@ -80,6 +80,48 @@ async function mount() {
     content,
     rowShown,
     contentFocused,
+    /** A real mouse click on a shown row, right of its text: the browser puts its caret at the row's end. */
+    async clickRowEnd(line: number, options: { shift?: boolean } = {}) {
+      const row = content().querySelector<HTMLElement>(`[data-line="${line + 1}"]`);
+      expect(row, `row ${line} is shown`).not.toBeNull();
+      if (options.shift) await userEvent.keyboard("{Shift>}");
+      await userEvent.click(page.elementLocator(row!), { position: { x: 300, y: 6 } });
+      if (options.shift) await userEvent.keyboard("{/Shift}");
+    },
+    /** A mouse press or release on a shown row, dispatched without the browser moving its selection. */
+    press(type: "pointerdown" | "pointerup", line: number) {
+      const row = content().querySelector<HTMLElement>(`[data-line="${line + 1}"]`)!;
+      row.dispatchEvent(
+        new PointerEvent(type, {
+          pointerType: "mouse",
+          pointerId: 1,
+          button: 0,
+          buttons: type === "pointerdown" ? 1 : 0,
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        }),
+      );
+    },
+    /** Selects in the browser, as the browser does for a press: the end of `line`'s text. */
+    selectRowEnd(line: number) {
+      const row = content().querySelector<HTMLElement>(`[data-line="${line + 1}"]`)!;
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      let text = walker.nextNode();
+      while (text !== null && !text.textContent?.startsWith(`line${line} `))
+        text = walker.nextNode();
+      expect(text, `row ${line} has its text`).not.toBeNull();
+      const end = text!.textContent!.length;
+      document.getSelection()!.setBaseAndExtent(text!, end, text!, end);
+    },
+    /** Scrolls the viewport and waits until `line` is shown and the caret's first row is not. */
+    async scrollTo(fraction: number, line: number) {
+      // Let the caret reveal that follows an edit finish first, as it does before an author scrolls.
+      await pierreRenderPasses();
+      viewport.scrollTop = Math.round((viewport.scrollHeight - viewport.clientHeight) * fraction);
+      await expect.poll(() => rowShown(line)).toBe(true);
+      await pierreRenderPasses();
+    },
     caret: () => editor.getViewState().selections?.at(-1),
     lineText: (line: number) => editor.getText().split("\n")[line],
     [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
@@ -246,5 +288,153 @@ describe("Pierre editor with its caret on an unrendered row", () => {
     await expect.poll(() => view.contentFocused()).toBe(true);
     await userEvent.keyboard("Y");
     expect(view.lineText(0)).toBe("lineY0 text");
+  });
+});
+
+// After scrolling, a click could move the browser's caret while typing still landed
+// at the editor's earlier caret.
+describe("Pierre editor after the author scrolls it", () => {
+  it("types at each place the author clicks after scrolling", async () => {
+    await using view = await mount();
+    await view.clickRowEnd(0);
+    await userEvent.keyboard("A");
+    expect(view.lineText(0)).toBe("line0 textA");
+    await view.scrollTo(1, LINES - 10);
+    expect(view.rowShown(0)).toBe(false);
+    await view.clickRowEnd(LINES - 10);
+    await userEvent.keyboard("B");
+    expect(view.lineText(LINES - 10)).toBe(`line${LINES - 10} textB`);
+    await view.scrollTo(0.5, 1_000);
+    expect(view.rowShown(LINES - 10)).toBe(false);
+    await view.clickRowEnd(1_000);
+    await userEvent.keyboard("C");
+    expect(view.lineText(1_000)).toBe("line1000 textC");
+    expect(view.lineText(0)).toBe("line0 textA");
+    expect(view.lineText(LINES - 10)).toBe(`line${LINES - 10} textB`);
+  });
+
+  it("types where the author clicks after the editor was activated with an offscreen caret", async () => {
+    await using view = await mount();
+    await activateWithOffscreenCaret(view);
+    await view.clickRowEnd(LINES - 5);
+    await userEvent.keyboard("D");
+    expect(view.lineText(LINES - 5)).toBe(`line${LINES - 5} textD`);
+    expect(view.lineText(0)).toBe("line0 text");
+  });
+
+  it("replaces a selection the author makes after scrolling", async () => {
+    await using view = await mount();
+    await view.clickRowEnd(0);
+    await view.scrollTo(1, LINES - 10);
+    await view.clickRowEnd(LINES - 10);
+    await view.clickRowEnd(LINES - 8, { shift: true });
+    await expect
+      .poll(() => view.caret())
+      .toMatchObject({
+        start: { line: LINES - 10, character: `line${LINES - 10} text`.length },
+        end: { line: LINES - 8, character: `line${LINES - 8} text`.length },
+      });
+    await userEvent.keyboard("S");
+    expect(view.lineText(LINES - 10)).toBe(`line${LINES - 10} textS`);
+    expect(view.lineText(LINES - 9)).toBe(`line${LINES - 7} text`);
+    expect(view.lineText(0)).toBe("line0 text");
+  });
+
+  it("keeps the caret when the author clicks where it already is and then scrolls", async () => {
+    await using view = await mount();
+    await view.clickRowEnd(0);
+    await expect.poll(() => view.caret()).toMatchObject({ start: { line: 0, character: 10 } });
+    // The second click leaves the browser's selection as it is, so no selectionchange follows it.
+    await view.clickRowEnd(0);
+    await view.scrollTo(1, LINES - 10);
+    await view.scrollTo(0.5, 1_000);
+    expect(view.caret()).toMatchObject({
+      start: { line: 0, character: 10 },
+      end: { line: 0, character: 10 },
+    });
+    await userEvent.keyboard("F");
+    expect(view.lineText(0)).toBe("line0 textF");
+  });
+
+  it("moves with an arrow key from where the author clicked after scrolling", async () => {
+    await using view = await mount();
+    await view.clickRowEnd(0);
+    await view.scrollTo(1, LINES - 10);
+    await view.clickRowEnd(LINES - 10);
+    await userEvent.keyboard("{ArrowUp}E");
+    expect(view.lineText(LINES - 11)).toBe(`line${LINES - 11} textE`);
+    expect(view.lineText(0)).toBe("line0 text");
+  });
+
+  it("waits for each press's own selection when two presses share a frame", async () => {
+    await using view = await mount();
+    await view.clickRowEnd(0);
+    await view.scrollTo(1, LINES - 10);
+    // The first press ends without its selectionchange; its release queues a cleanup for the next
+    // frame. A second press starts in the same frame, and that cleanup must leave it waiting.
+    view.press("pointerdown", LINES - 12);
+    view.press("pointerup", LINES - 12);
+    view.press("pointerdown", LINES - 10);
+    await pierreRenderPasses(1);
+    view.press("pointerup", LINES - 10);
+    // The second press's selection arrives after its release, as it does for a quick click.
+    view.selectRowEnd(LINES - 10);
+    await expect
+      .poll(() => view.caret())
+      .toMatchObject({
+        start: { line: LINES - 10, character: `line${LINES - 10} text`.length },
+      });
+    await userEvent.keyboard("G");
+    expect(view.lineText(LINES - 10)).toBe(`line${LINES - 10} textG`);
+    expect(view.lineText(0)).toBe("line0 text");
+  });
+
+  it("reads the selection a key makes while a focus request is still pending", async () => {
+    await using view = await mount();
+    await view.clickRowEnd(0);
+    await pierreRenderPasses();
+    // Hold Pierre's frames so the focus request below cannot finish before the key arrives.
+    const held: FrameRequestCallback[] = [];
+    {
+      using _frames = stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+        held.push(callback);
+        return held.length;
+      });
+      view.editor.focus({ preventScroll: true });
+      await userEvent.keyboard("{Shift>}{PageDown}{/Shift}");
+    }
+    // Run the held frames as a frame would, with the frame's time.
+    for (const callback of held.splice(0)) callback(Number(document.timeline.currentTime ?? 0));
+    await expect.poll(() => view.caret()?.end.line ?? 0).toBeGreaterThan(0);
+    expect(view.caret()?.start).toEqual({ line: 0, character: 10 });
+    expect(view.editor.getText()).toBe(SOURCE);
+  });
+
+  it("keeps a keyboard selection when the echo of the editor's own caret write arrives late", async () => {
+    await using view = await mount();
+    await view.clickRowEnd(0);
+    await pierreRenderPasses();
+    const held: FrameRequestCallback[] = [];
+    {
+      using _frames = stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+        held.push(callback);
+        return held.length;
+      });
+      // The editor writes its caret to the browser and waits a frame to finish focusing.
+      view.editor.focus({ preventScroll: true });
+      await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    }
+    for (const callback of held.splice(0)) callback(Number(document.timeline.currentTime ?? 0));
+    await pierreRenderPasses();
+    const extended = { start: { line: 0, character: 10 }, end: { line: 1, character: 10 } };
+    expect(view.caret()).toMatchObject(extended);
+    // Under load the selectionchange for that write can arrive only now; the browser's selection
+    // is still the caret the editor wrote, which the author has since extended.
+    document.dispatchEvent(new Event("selectionchange"));
+    await pierreRenderPasses();
+    expect(view.caret()).toMatchObject(extended);
+    await userEvent.keyboard("H");
+    expect(view.lineText(0)).toBe("line0 textH");
+    expect(view.lineText(1)).toBe("line2 text");
   });
 });

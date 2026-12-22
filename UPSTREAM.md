@@ -2626,6 +2626,9 @@ The browser selection may point elsewhere until that row is mounted. T3
 #39681 protects a drag whose anchor disappears while the window shifts.
 A quick click can finish before the browser reports the new selection.
 In that case the previous caret must never suppress the new click.
+Keep each press separate, let browser navigation take over from a pending
+focus request and ignore a delayed notification of the editor's own caret
+write if the keyboard has already moved the selection.
 Run `pierre-editor-offscreen-caret.browser.test.tsx` and the window-shift
 drag tests in `FilePreviewPanel.browser.test.tsx` together on upgrades.
 On a dependency update run `pierre-editor-external-history.browser.test.ts`
