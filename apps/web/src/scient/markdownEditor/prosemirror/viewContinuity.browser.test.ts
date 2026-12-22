@@ -811,6 +811,48 @@ describe("prepared source updates", () => {
     expect(controller.applyPreparedSourceUpdate(stale)).toBe(false);
     expect(view.state.doc.textContent).toBe("xAlpha.Beta.Gamma.");
   });
+
+  it("changes an edited block's text in place, leaving the document's list of blocks alone", async () => {
+    await using fixture = createFixture();
+    const source = "First *styled* words.\n\n## Heading\n\n- one\n- two\n\n> Quoted.\n\nLast.\n";
+    const controller = createController(fixture, source);
+    const { view } = mountInScroller(fixture, controller);
+    // Adding or removing a top-level element restyles every block of a long document.
+    const blocks: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => blocks.push(...records));
+    observer.observe(view.dom, { childList: true });
+    fixture.stack.defer(() => observer.disconnect());
+    const elements = [...view.dom.children];
+    const edits = [
+      ["words", "changed words"],
+      ["Heading", "Title"],
+      ["two", "second"],
+      ["Quoted", "Said"],
+    ] as const;
+    for (const [from, to] of edits) {
+      const previousSource = controller.session.session.draftSource;
+      const start = previousSource.indexOf(from);
+      const ready = controller.session.prepareSourceUpdate({
+        previousSource,
+        source: previousSource.replace(from, to),
+        patches: [{ start, end: start + from.length, replacement: to }],
+        editVersion: controller.session.session.editVersion + 1,
+      });
+      if (ready.kind !== "ready") throw new Error(ready.kind);
+      await act(() => expect(controller.applyPreparedSourceUpdate(ready)).toBe(true));
+    }
+    blocks.push(...observer.takeRecords());
+    expect(blocks).toEqual([]);
+    expect([...view.dom.children]).toEqual(elements);
+    expect(elements.map((element) => element.textContent)).toEqual([
+      "First styled changed words.",
+      "Title",
+      "onesecond",
+      "Said.",
+      "Last.",
+    ]);
+    expect(elements[0]!.querySelector("em")?.textContent).toBe("styled");
+  });
 });
 
 describe("anchor alignment after the first frame", () => {

@@ -159,7 +159,8 @@ function mountStandalone(
 
 /**
  * A history kept as whole sources, as a host keeps one: each step is shown as an outside update
- * (which rebuilds the changed equation), then the selection goes to the end of the change.
+ * (which rebuilds the equation when its block's own attributes change too), then the selection
+ * goes to the end of the change.
  */
 class SourceHistory implements ScientMarkdownExternalHistory {
   private readonly done: string[] = [];
@@ -172,6 +173,10 @@ class SourceHistory implements ScientMarkdownExternalHistory {
     if (!change.addToHistory) return;
     this.done.push(change.basedOnSource);
     this.undone.length = 0;
+  }
+  /** The last two edits become one step. */
+  joinLast() {
+    this.done.pop();
   }
   undo = () => this.step(this.done, this.undone);
   redo = () => this.step(this.undone, this.done);
@@ -314,24 +319,38 @@ describe("undo and redo in an equation's field", () => {
     expect(t.source()).toBe("ProseZ here $a+bX$ end\n");
   });
 
-  it("stays in the equation a step rebuilt, then leaves it for a step elsewhere", async () => {
+  it.each([
+    ["changed", false],
+    ["rebuilt", true],
+  ])("stays in the equation a step %s, then leaves it for a step elsewhere", async (_, rebuilt) => {
     await using fixture = createFixture();
-    const source = "שלום עולם $a+b$ סוף\n";
+    const prefix = rebuilt ? "# " : "";
+    const source = `${prefix}שלום עולם $a+b$ סוף\n`;
     const history = new SourceHistory();
     const t = mountStandalone(fixture, source, history);
     await caretAfter(t.view, "שלום");
     await userEvent.keyboard("Z");
     await clickEquation(t.view);
     await userEvent.keyboard("X");
-    expect(t.source()).toBe("שלוםZ עולם $a+bX$ סוף\n");
+    expect(t.source()).toBe(`${prefix}שלוםZ עולם $a+bX$ סוף\n`);
+    if (rebuilt) {
+      // The same step also changed the heading's level, so undoing it replaces the block.
+      const { attrs } = t.view.state.doc.child(0);
+      await act(() =>
+        t.view.dispatch(t.view.state.tr.setNodeMarkup(0, undefined, { ...attrs, level: 2 })),
+      );
+      history.joinLast();
+      expect(t.source()).toBe("## שלוםZ עולם $a+bX$ סוף\n");
+      await clickEquation(t.view);
+    }
     const opened = mathField(t.view);
     await userEvent.keyboard(UNDO);
-    expect(t.source()).toBe("שלוםZ עולם $a+b$ סוף\n");
-    // A new field, open and focused, with the caret where X was; the next key goes in it.
-    expect(mathField(t.view)).not.toBe(opened);
+    expect(t.source()).toBe(`${prefix}שלוםZ עולם $a+b$ סוף\n`);
+    // The field is open and focused, with the caret where X was; the next key goes in it.
+    expect(mathField(t.view) === opened).toBe(!rebuilt);
     expect(focusedField(t.view)).toEqual(["a+b", 3, 3]);
     await userEvent.keyboard("Y");
-    expect(t.source()).toBe("שלוםZ עולם $a+bY$ סוף\n");
+    expect(t.source()).toBe(`${prefix}שלוםZ עולם $a+bY$ סוף\n`);
     await userEvent.keyboard(UNDO);
     await userEvent.keyboard(UNDO);
     expect(t.source()).toBe(source);
@@ -340,7 +359,7 @@ describe("undo and redo in an equation's field", () => {
     // Y replaced X in the history, so redo brings Z back and stops there.
     await userEvent.keyboard(REDO);
     await userEvent.keyboard(REDO);
-    expect(t.source()).toBe("שלוםZ עולם $a+bY$ סוף\n");
+    expect(t.source()).toBe(`${prefix}שלוםZ עולם $a+bY$ סוף\n`);
     expect(history.canRedo()).toBe(false);
   });
 });

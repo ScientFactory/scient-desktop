@@ -287,6 +287,65 @@ function sourceIdOf(node: ProseMirrorNode): string | null {
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
+/** Rich nodes between two kept ones, and the next blocks that take their place. */
+interface ReplacedRun {
+  readonly nodeFrom: number;
+  readonly nodeTo: number;
+  readonly blockFrom: number;
+  readonly blockTo: number;
+}
+
+function replacedRuns(plan: ScientSourceUpdatePlan): ReplacedRun[] {
+  const runs: ReplacedRun[] = [];
+  let nodeFrom = 0;
+  let blockFrom = 0;
+  const close = (nodeTo: number, blockTo: number) => {
+    if (nodeTo > nodeFrom || blockTo > blockFrom) {
+      runs.push({ nodeFrom, nodeTo, blockFrom, blockTo });
+    }
+    nodeFrom = nodeTo + 1;
+    blockFrom = blockTo + 1;
+  };
+  plan.kept.forEach((block, node) => {
+    if (block >= 0) close(node, block);
+  });
+  close(plan.kept.length, plan.next.ledger.blocks.length);
+  return runs;
+}
+
+/**
+ * Identities of rich nodes that fresh blocks take over: where as many blocks replace a run of
+ * nodes, each keeps the identity of the node in its place if only its content differs. The view
+ * then changes that block's element instead of inserting a new one, which makes the browser
+ * restyle and lay out every block of a long document.
+ */
+function editedBlockIds(
+  document: ProseMirrorNode,
+  runs: ReadonlyArray<ReplacedRun>,
+  nodes: ReadonlyMap<number, ProseMirrorNode>,
+): ReadonlyMap<number, string> {
+  const ids = new Map<number, string>();
+  for (const { nodeFrom, nodeTo, blockFrom, blockTo } of runs) {
+    if (nodeTo - nodeFrom !== blockTo - blockFrom) continue;
+    for (let offset = 0; offset < nodeTo - nodeFrom; offset += 1) {
+      const before = document.child(nodeFrom + offset);
+      const id = sourceIdOf(before);
+      const after = nodes.get(blockFrom + offset);
+      if (
+        id !== null &&
+        after?.hasMarkup(
+          before.type,
+          { ...before.attrs, sourceId: after.attrs.sourceId },
+          before.marks,
+        )
+      ) {
+        ids.set(blockFrom + offset, id);
+      }
+    }
+  }
+  return ids;
+}
+
 /**
  * Apply a plan to `state`, which must still show the plan's previous source. Returns null when
  * the result would not write back exactly the new source (never expected; the caller then
@@ -305,6 +364,9 @@ export function applyScientSourceUpdate(
   document.forEach((node, offset, index) => {
     positions[index + 1] = offset + node.nodeSize;
   });
+
+  const runs = replacedRuns(plan);
+  const editedIds = editedBlockIds(document, runs, nodes);
 
   // Identities: a kept node keeps its id unless an earlier node already uses it.
   const ids = new Array<string>(nextBlocks.length);
@@ -326,7 +388,7 @@ export function applyScientSourceUpdate(
   for (const index of plan.fresh) {
     let node = nodes.get(index);
     if (!node) return null;
-    let id = nextBlocks[index]!.id;
+    let id = editedIds.get(index) ?? nextBlocks[index]!.id;
     if (used.has(id)) {
       renamedSerial += 1;
       id = `source-r${renamedSerial}-${nextBlocks[index]!.kind}`;
@@ -349,35 +411,14 @@ export function applyScientSourceUpdate(
       tr.replaceWith(0, document.content.size, empty.content);
     }
   } else {
-    // Segments between kept nodes, replaced from the end so earlier positions stay valid.
-    const segments: Array<{
-      readonly from: number;
-      readonly to: number;
-      readonly nodes: ProseMirrorNode[];
-    }> = [];
-    let previousNode = -1;
-    let previousNext = -1;
-    const close = (node: number, next: number) => {
-      const inserted: ProseMirrorNode[] = [];
-      for (let index = previousNext + 1; index < next; index += 1) {
-        inserted.push(freshNodes.get(index)!);
-      }
-      if (node > previousNode + 1 || inserted.length > 0) {
-        segments.push({
-          from: positions[previousNode + 1]!,
-          to: positions[node]!,
-          nodes: inserted,
-        });
-      }
-    };
-    for (let node = 0; node < plan.kept.length; node += 1) {
-      const next = plan.kept[node]!;
-      if (next < 0) continue;
-      close(node, next);
-      previousNode = node;
-      previousNext = next;
-    }
-    close(plan.kept.length, nextBlocks.length);
+    // Replaced from the end so earlier positions stay valid.
+    const segments = runs.map((run) => ({
+      from: positions[run.nodeFrom]!,
+      to: positions[run.nodeTo]!,
+      nodes: Array.from({ length: run.blockTo - run.blockFrom }, (_, offset) =>
+        freshNodes.get(run.blockFrom + offset)!,
+      ),
+    }));
     if (segments.length + renames.length <= STEPWISE_CHANGES) {
       // A few changes: ordinary steps, which plugins read as exact changed ranges.
       for (const rename of renames) tr.setNodeAttribute(rename.position, "sourceId", rename.id);

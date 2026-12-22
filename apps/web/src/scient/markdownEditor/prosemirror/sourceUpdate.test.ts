@@ -120,6 +120,39 @@ describe("rich source updates", () => {
     expect(session.session.draftSource).toContain("Second edited paragraph.");
   });
 
+  it("keeps an edited block's identity only while it is the same kind of block", () => {
+    const source = "First paragraph.\n\n- one\n- two\n\nLast paragraph.\n";
+    const session = new ScientProseMirrorSession({ source, revision: "r0", mode: "write" });
+    const ids = () => children(session.state.doc).map((node) => String(node.attrs.sourceId));
+    const replace = (from: string, to: string) => {
+      const start = session.session.draftSource.indexOf(from);
+      applyReady(
+        session.prepareSourceUpdate(
+          updateOf(session, [{ start, end: start + from.length, replacement: to }]),
+        ),
+      );
+    };
+    const original = ids();
+    // Text in a paragraph and in a list item: the same blocks, edited.
+    replace("First", "Changed");
+    replace("two", "2nd");
+    expect(ids()).toEqual(original);
+    // A paragraph that became a heading, and one that became two, are other blocks.
+    replace("Changed", "# Changed");
+    expect(ids()[0]).not.toBe(original[0]);
+    expect(ids().slice(1)).toEqual(original.slice(1));
+    replace("Last paragraph.", "Last.\n\nParagraph.");
+    expect(ids().slice(2)).not.toContain(original[2]);
+    expect(new Set(ids()).size).toBe(4);
+    // The kept identity names the new text: an edit in Rendered patches that, not the old text.
+    const { state } = session;
+    const at = state.doc.child(0).nodeSize + 3;
+    session.applyTransaction(state.tr.insertText("!", at), "user");
+    expect(session.session.draftSource).toBe(
+      "# Changed paragraph.\n\n- !one\n- 2nd\n\nLast.\n\nParagraph.\n",
+    );
+  });
+
   it("slices a local definition edit that changes links throughout a long document", async () => {
     const source =
       Array.from({ length: 900 }, (_, index) => `Paragraph ${index} links to [a].\n\n`).join("") +
