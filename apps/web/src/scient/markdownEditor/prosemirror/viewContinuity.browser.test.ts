@@ -891,6 +891,31 @@ describe("dense long documents", () => {
     await runFrames(1);
   }
 
+  it("corrects a layout shift after several quiet frames", async () => {
+    await using fixture = createFixture();
+    controlFrames(fixture);
+    const controller = createController(
+      fixture,
+      "## Target\n\n" + "A short paragraph.\n\n".repeat(280),
+    );
+    const { scroller, view } = mountInScroller(fixture, controller);
+    scroller.style.overflowAnchor = "none";
+    const heading = view.dom.querySelector("h2")!;
+    const offset = () => heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    controller.applyViewAnchor(
+      { selection: null, top: { sourceOffset: 0, pixelOffset: 0 } },
+      scroller,
+    );
+    await runFrames(3);
+    // Simulate late layout above the anchor without changing the document.
+    const spacer = document.createElement("div");
+    spacer.style.height = "120px";
+    scroller.prepend(spacer);
+    expect(offset()).toBeGreaterThan(100);
+    await runFrames(2);
+    expect(Math.abs(offset())).toBeLessThanOrEqual(1);
+  });
+
   it("lands a far anchor exactly once the blocks it brings in take their real height", async () => {
     await using fixture = createFixture();
     controlFrames(fixture);

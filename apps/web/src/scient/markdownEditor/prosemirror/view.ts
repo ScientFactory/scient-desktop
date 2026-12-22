@@ -92,6 +92,7 @@ import {
 } from "./plugins";
 import { destroyLazyViewport, setLazyViewportActive } from "../nodes/lazyViewport";
 import { scientMarkdownHistoryIntentKey } from "./historyIntent";
+import { SCIENT_MARKDOWN_LONG_DOCUMENT_CLASS } from "./viewportPins";
 import { ScientNestedFieldCarets } from "./nestedFieldCarets";
 import { documentEdgeSelection } from "./safeSelection";
 import type {
@@ -866,11 +867,9 @@ export class ScientMarkdownEditorView {
     const finish = () => {
       for (const type of inputs) scroller.removeEventListener(type, yield_);
     };
-    // A long document's blocks near the line take their real height a frame after the scroll that
-    // brought them in, so the line is corrected until it stays put for `STABLE_FRAMES` frames
-    // (`MAX_FRAMES` at most). It stops once the view is hidden or closed, another anchor or the
-    // writer takes over, or the document changes.
-    const STABLE_FRAMES = 2;
+    // Skipped blocks may take their real height several quiet frames after the scroll.
+    // Keep checking for the full window in long documents. Elsewhere two stable frames suffice.
+    const longDocument = view.dom.classList.contains(SCIENT_MARKDOWN_LONG_DOCUMENT_CLASS);
     const MAX_FRAMES = 12;
     let stable = 0;
     const align = (remaining: number) => {
@@ -903,7 +902,7 @@ export class ScientMarkdownEditorView {
         scroller.scrollTop += delta;
         stable = 0;
       } else stable += 1;
-      if (stable >= STABLE_FRAMES || remaining === 0) {
+      if (remaining === 0 || (!longDocument && stable >= 2)) {
         finish();
         return;
       }
