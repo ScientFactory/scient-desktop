@@ -3,6 +3,7 @@ import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import JSZip from "jszip";
 import { checkZipDirectory } from "@t3tools/client-runtime/zip/directory";
 import { SaxesParser } from "saxes";
+import { wordPreviewAlignment } from "~/scient/office/wordAlignment"; // SCIENT-FORK
 import { externalUrl } from "./office/links";
 import { columnDigitWidth } from "./office/sheet-sizing";
 
@@ -1375,7 +1376,14 @@ export async function prepareOffice(
         ? "xl/workbook.xml"
         : "ppt/presentation.xml";
   if (!result.archive.file(root)) throw new PreviewError({ code: "office-not-open-xml" });
-  if (result.word) result.archive.file(root, joinWordBatches(result.word.documents));
+  if (result.word) {
+    const document = joinWordBatches(result.word.documents);
+    // SCIENT-FORK:START — resolve Word paragraph alignment in the bounded preview copy.
+    const styles = await result.archive.file("word/styles.xml")?.async("string");
+    const xml = wordPreviewAlignment(document, styles ?? "");
+    // SCIENT-FORK:END
+    result.archive.file(root, xml);
+  }
   return {
     bytes: await result.archive.generateAsync({ type: "arraybuffer", compression: "STORE" }),
     truncated: result.word?.truncated || result.workbook?.truncated || false,

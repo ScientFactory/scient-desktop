@@ -1,8 +1,15 @@
-import { AccountId, type AccountSummary, ProjectId, ScheduledTaskId } from "@t3tools/contracts";
+import {
+  AccountId,
+  type AccountSummary,
+  defaultAccountControls,
+  ProjectId,
+  ScheduledTaskId,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import type { TaskPin } from "./AccountPersistence.ts";
-import { dueRenewals, pinWaitsOf, renewalTurn } from "./renewal.ts";
+import { crashSite, dueRenewals, pinWaitsOf, renewalTurn } from "./renewal.ts";
 
 const now = Date.UTC(2026, 10, 26, 10);
 const daysAgo = (days: number) =>
@@ -29,6 +36,17 @@ const copy = (id: string, profileId: string, fields: Partial<AccountSummary> = {
     details: { kind: "website", sites: ["example.com"], username: "someone", profileId },
     ...fields,
   } as Partial<AccountSummary>);
+
+it("names where a turn broke in code alone, never an address its message quotes", () => {
+  const secret = "https://example.test/article?private=value";
+  const error = new TypeError(`Invalid URL ${secret}\n    at ${secret}\n    at /x/private.ts:1:1`);
+  const site = crashSite(Cause.die(error));
+  expect(site).toMatch(/^TypeError renewal\.test\.ts:\d+:\d+/u);
+  expect(site).not.toContain("private");
+  error.name = secret;
+  expect(crashSite(Cause.die(error))).toMatch(/^Error /u);
+  expect(crashSite(Cause.die(secret))).toBe("unknown");
+});
 
 describe("which sign-in Scient renews next", () => {
   it("only rows not seen for a day, used ones first, then the longest unseen", () => {
@@ -116,6 +134,107 @@ describe("which sign-in Scient renews next", () => {
     const renewedAt = { [seen.accountId]: daysAgo(0.5) };
     expect(dueRenewals([seen], now, renewedAt)).toEqual([]);
     expect(dueRenewals([seen], now + 24 * 60 * 60 * 1000, renewedAt)).toEqual([seen]);
+  });
+
+  it("a look that finds a session ended never puts its renewal off", () => {
+    const hours = (count: number) => daysAgo(count / 24);
+    const login = { password: { source: { type: "scient" as const } } };
+    // Renewed 25 hours ago; a look has just found it signed out, or couldn't tell.
+    const ended = row("ended", { signIn: { state: "signed-out", at: hours(0.1) } });
+    const unclear = row("unclear", { signIn: { state: "unknown", at: hours(0.1) } });
+    const renewedAt = { [ended.accountId]: hours(25), [unclear.accountId]: hours(25) };
+    // regression: that look's own time counted, so each look moved the renewal a day on.
+    expect(dueRenewals([ended, unclear], now, renewedAt)).toEqual([ended, unclear]);
+    // Still a day between tries, and never where the person signed out.
+    expect(dueRenewals([ended], now, { [ended.accountId]: hours(23) })).toEqual([]);
+    const left = row("left", { signIn: { state: "signed-out", at: hours(50), by: "action" } });
+    expect(dueRenewals([left], now, {})).toEqual([]);
+
+    // A university Scient can sign back in to alone goes first, an hour after its last renewal.
+    const campus = row("campus", {
+      details: {
+        kind: "website",
+        sites: ["example.edu"],
+        username: "reader",
+        institution: {
+          name: "Example University",
+          entityId: "https://idp.example.edu/shibboleth",
+          domain: "example.edu",
+        },
+      },
+      secrets: login,
+      controls: { ...defaultAccountControls("website") },
+      signIn: { state: "signed-out", at: hours(0.1) },
+    });
+    const overdue = row("overdue", {
+      signIn: { state: "signed-in", at: daysAgo(9) },
+      lastUsedAt: daysAgo(9),
+    });
+    const turn = (renewed: number, input: Partial<Parameters<typeof renewalTurn>[0]> = {}) =>
+      renewalTurn({
+        accounts: [overdue, campus],
+        now,
+        renewedAt: { [campus.accountId]: hours(renewed) },
+        deferred: new Set<string>(),
+        personActive: false,
+        factors: { [campus.accountId]: "none" },
+        renewAutomatically: true,
+        ...input,
+      }).map(({ account, lookOnly }) => [account.name, lookOnly]);
+    expect(turn(2)).toEqual([
+      ["campus", false],
+      ["overdue", true],
+    ]);
+    expect(turn(0.5)).toEqual([["overdue", true]]);
+    // One that may send a code, or with renewal off, keeps to its daily look.
+    expect(turn(2, { factors: { [campus.accountId]: "code" } })).toEqual([["overdue", true]]);
+    expect(turn(2, { renewAutomatically: false })).toEqual([["overdue", true]]);
+  });
+
+  it("shares turns between what rows are looked at for, whatever keeps coming back", () => {
+    const campus = (id: string) =>
+      row(id, {
+        details: {
+          kind: "website",
+          sites: [`${id}.edu`],
+          username: "reader",
+          institution: { name: id, entityId: `https://idp.${id}.edu/sso`, domain: `${id}.edu` },
+        },
+        controls: { ...defaultAccountControls("website") },
+        signIn: { state: "signed-out", at: daysAgo(0.1) },
+      });
+    const campuses = ["a", "b", "c", "d", "e", "f"].map(campus);
+    const task = row("task", { signIn: { state: "signed-in", at: daysAgo(3) } });
+    const overdue = row("overdue", { signIn: { state: "signed-in", at: daysAgo(9) } });
+    // Deferred, and no look can tell, so it stays deferred.
+    const unclear = row("unclear", { signIn: { state: "unknown", at: daysAgo(2) } });
+    const renewedAt: Record<string, string> = {};
+    let lastLane: Parameters<typeof renewalTurn>[0]["lastLane"];
+    const turns = Array.from({ length: 24 }, (_, index) => {
+      const at = now + index * 10 * 60 * 1000;
+      const [next] = renewalTurn({
+        accounts: [...campuses, task, overdue, unclear],
+        now: at,
+        renewedAt,
+        deferred: new Set([unclear.accountId]),
+        personActive: true,
+        factors: Object.fromEntries(campuses.map(({ accountId }) => [accountId, "none"] as const)),
+        renewAutomatically: true,
+        // Tasks wait on the ended universities too.
+        pinWaits: Object.fromEntries(
+          [...campuses, task].map(({ accountId }) => [accountId, daysAgo(0.01)]),
+        ),
+        lastLane,
+      });
+      lastLane = next!.lane;
+      renewedAt[next!.account.accountId] = DateTime.formatIso(DateTime.makeUnsafe(at));
+      return next!.account.name;
+    });
+    // regression: ended sessions a task waits on, and a row no look settles, took every turn.
+    expect(turns.slice(0, 4)).toEqual(["a", "unclear", "task", "overdue"]);
+    expect(new Set(turns)).toEqual(
+      new Set([...campuses, task, overdue, unclear].map(({ name }) => name)),
+    );
   });
 
   it("with nobody at a window, signs in silently only where no code can come; the rest wait", () => {
@@ -207,7 +326,7 @@ describe("which sign-in Scient renews next", () => {
         factors: {},
         renewAutomatically: true,
       }),
-    ).toEqual([{ account: orbit, lookOnly: true, defers: false }]);
+    ).toEqual([{ account: orbit, lookOnly: true, defers: false, lane: "due" }]);
   });
 
   it("looks first at a row a task waits on to reach its site, then about hourly", () => {
@@ -277,7 +396,7 @@ describe("which sign-in Scient renews next", () => {
       row(`wait-${id}`, { signIn: { state: "signed-in", at: daysAgo(1 / 24) } }),
     );
     const due = row("due", { signIn: { state: "signed-in", at: daysAgo(3) } });
-    const turn = (pinWaitedLast: boolean) =>
+    const turn = (lastLane?: "pinned") =>
       renewalTurn({
         accounts: [...waited, due],
         now,
@@ -292,16 +411,13 @@ describe("which sign-in Scient renews next", () => {
         factors: {},
         renewAutomatically: true,
         pinWaits: Object.fromEntries(waited.map((account) => [account.accountId, daysAgo(0.6)])),
-        pinWaitedLast,
-      }).map(({ account, pinWait }) => [account.name, pinWait === true] as const);
+        lastLane,
+      }).map(({ account, lane }) => [account.name, lane] as const);
     // regression: every waited-on row came before any renewal, so a few waits took every turn.
-    expect(turn(false)).toEqual([
-      ["wait-b", true],
-      ["due", false],
-    ]);
-    expect(turn(true)).toEqual([
-      ["due", false],
-      ["wait-b", true],
-    ]);
+    expect(turn()[0]).toEqual(["wait-b", "pinned"]);
+    expect(turn("pinned")[0]).toEqual(["due", "due"]);
+    // The turn goes to the first the person hasn't signed out of, so the others stay behind it.
+    // regression: a signed-out row was the only one listed, and held up every other task's.
+    expect(turn().map(([name]) => name)).toEqual(["wait-b", "wait-a", "wait-c", "due"]);
   });
 });

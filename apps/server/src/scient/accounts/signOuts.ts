@@ -3,7 +3,7 @@ import {
   type BrowserProfileId,
   type AccountSummary,
 } from "@t3tools/contracts";
-import { siteUnder } from "@t3tools/shared/scientSiteMatch";
+import { inSignOutTarget, siteUnder } from "@t3tools/shared/scientSiteMatch";
 import * as Effect from "effect/Effect";
 import { effectiveProfile } from "./AccountDecisions.ts";
 import type { SignOut } from "./AccountPersistence.ts";
@@ -31,6 +31,13 @@ export function signedOutOfSite(
     (entry) => entry.profileId === profileId && covers(details.sites, entry.site),
   );
 }
+
+const hostOf = (site: string) =>
+  URL.parse(site.includes("://") ? site : `https://${site}`)?.hostname ?? site;
+
+/** Whether any of a row's sites is on any of these, as a Sign out covers them. */
+export const onSignOutSites = (own: ReadonlyArray<string>, sites: ReadonlyArray<string>) =>
+  own.some((site) => sites.some((target) => inSignOutTarget(hostOf(site), hostOf(target))));
 
 export const withSignOut = (
   signedOut: ReadonlyArray<SignOut> | undefined,

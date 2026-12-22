@@ -966,9 +966,7 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
       universityBrowse: (input: UniversityBrowseInput) =>
         run((environmentId) =>
           accounts.snapshot.pipe(
-            Effect.flatMap((snapshot) =>
-              openThroughUniversity(input, environmentId, snapshot.accounts, snapshot.profiles),
-            ),
+            Effect.flatMap((snapshot) => openThroughUniversity(input, environmentId, snapshot)),
             Effect.orElseSucceed(() => ({ routed: false })),
           ),
         ),
@@ -1094,6 +1092,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         signedOut: Effect.succeed([]),
         signOutSequence: Effect.succeed(0),
         signOutsSince: Effect.fn("AccountsService.signOutsSince")(() => Effect.succeed([])),
+        notSignedInSince: Effect.fn("AccountsService.notSignedInSince")(() => Effect.succeed([])),
         unlessSignedOutSince: Effect.fn("AccountsService.unlessSignedOutSince")(
           <E>(_account: unknown, _sequence: number, publish: Effect.Effect<void, E>) =>
             publish.pipe(Effect.as(true)),

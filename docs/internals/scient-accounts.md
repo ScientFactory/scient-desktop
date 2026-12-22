@@ -1623,11 +1623,18 @@ Renewal runs on the server (`renewal.ts`), not in a window, so it works with no 
 ten minutes it takes the one row most overdue (`dueRenewals`): a row whose login is held never
 (`loginHeld`: `signInHeld` on the newest sign-in among the login's copies, the engine's own hold,
 so a stop on one copy holds every copy and a newer success on any copy lifts an older stop); a row
-whose own stop has lifted at once, unless renewal tried it since; any other a day after its own last
-look or renewal (each copy's session is its profile's, so another copy's sign-in doesn't count),
-or, never seen, once used; used rows first. A deferred row and a row a task waits on obey the same
+whose own stop has lifted at once, unless renewal tried it since; any other a day after it was last
+seen working or renewed (each copy's session is its profile's, so another copy's sign-in doesn't
+count), or, never seen, once used; used rows first. A look that finds the session ended, or can't
+tell, never dates the row: it once did, and each look put the renewal off another day. A
+university found signed out that Scient can sign back in to alone (`restoresAlone`) is due an hour
+after its last renewal rather than a day. Four lanes take turns (`LANES`): those universities,
+deferred rows, rows a task waits on, then the rest, each row in its first lane only, so rows that
+keep coming back in one lane starve no other. A deferred row and a row a task waits on obey the same
 hold. Each finished turn is recorded (`renewedAt`, persisted), and
-an unreachable browser is retried next turn, three times at most. It skips every Google site and
+an unreachable browser is retried next turn, three times at most. A defect in a turn counts as
+that and is logged by kind and code file only (`crashSite`); before, it ended the loop, and nothing was renewed again
+until the server restarted. It skips every Google site and
 rows signed out on purpose. It runs Check's look in the row's profile, else Main (`renewAccount`,
 OpenAthens asked for its own answer) and, if signed out, one sign-in as caller `renewal`: automatic,
 so every stop and the moments-ago guard apply, and an unattended sign-in that reaches Google's
@@ -2515,8 +2522,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   password, last second step `none` in `snapshot.signInFactors`, or `totp` with the 2FA key still
   saved, and no block from the one rule (`automaticSignInBlocks`, `unattended`, over
   `snapshot.accounts`) with the row's unexpired hour from `snapshot.signInHours` (`signInHourOf`),
-  but `site-busy`: the person's own tab settles that. The session's state ("Signed out",
-  "Couldn't check") shows beside it; the row in Settings follows the same rule. Both screens look
+  but `site-busy`: the person's own tab settles that. "Signs in when needed" shows beside it,
+  never "Signed out", which read as a connection to mend; the row in Settings follows the same rule
+  and keeps Sign in to its menu. Both screens look
   again when a hold or an hour ends (`holdEnds`, `useNowPast`): a failed attempt end gives way to
   "Ready" once its row's hold and hour have lifted, and stays beside it ("Ready · Sign-in failed"). The quiet check's cache is per membership, route and profile (`glanceKey`).
 - **Attempt ends and sign-out**: the server keeps each row's last person sign-in end in memory
@@ -2547,15 +2555,31 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   a sign-in only looks (`checkAccountNow`), so it never starts a second sign-in inside the first's
   lock, and its own answer decides.
 - **Browsing access**: `accounts.universities.browse` (`universityBrowsing.ts`) runs 2.5 s after a
-  tab settles on an `https` address, only for a university signed in and living in that tab's
-  profile, never for private or local hosts. If the loaded page names a DOI or a journal for
+  tab settles on an `https` address, only for a university enabled in that tab's profile and signed
+  in, or signed out and `restoresAlone` (`articleUniversities`), never for private or local hosts. If the loaded page names a DOI or a journal for
   indexers, it is reloaded once per profile, account and journal host (six hours, kept only after
   the reroute happened; a definite "no way in" is kept an hour) through the university: for
   OpenAthens, the server asks `go.openathens.net/redirector/<domain>` with the article's address
   minus query and fragment, without following redirects, and uses the journal route it answers
   with; otherwise the library link or a known platform's institutional link. The tab is reread just
-  before navigating and left alone if the person moved on. Pages that aren't articles never leave
-  the machine.
+  before navigating and left alone if the person moved on. An ended session is opened again between
+  finding the way in and navigating: `reconnectUniversity`, the renewal look in the connection's own
+  profile, queued with every other look, so articles opened together share one sign-in. The page
+  waits a minute at most for it; the sign-in goes on without the page. A way in read from a row
+  edited meanwhile isn't used. Pages that aren't articles never leave the machine.
+- **Renewal beside the person**: renewal's look holds its login's lock (`exclusive`) for the whole
+  visit (`renewalLook`), so a university's Sign out waits for it and the person's sign-in follows
+  it. It never waits for that lock itself: a login being signed in to is left for another turn, and
+  an article waits for that sign-in outside the look queue and adds none of its own. A row
+  that names another login by the time Scient would sign in gets no sign-in. Sign-outs of a site by
+  itself take no lock: renewal opens nothing where one stands, and a renewal look that one overtakes
+  clears the session its late answer left, on every host the sign-out covers in that profile
+  (`lateSession`), as long as the sign-out
+  still stands. Neither cleanup touches a site someone
+  signed back in to since that site's own latest sign-out (`notSignedInSince`), on whatever row that
+  was kept. `recordCheck` takes the
+  `signOutSequence` a look began at and drops it if a sign-in was acted on, or the site signed out
+  of, since. The sequence, not the clock, orders them; a look inside a sign-in uses the sign-in's.
 - **Papers**: `scient_paper_get` and `scient_papers_queue` go through one queue. Universities are
   tried in `routeUniversities` order, among those the request may use: the group that last
   delivered at this publisher, else the most recently signed in, then at most one other; each

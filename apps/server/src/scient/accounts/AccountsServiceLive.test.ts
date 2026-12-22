@@ -4021,6 +4021,81 @@ describe("AccountsService profiles and evidence", () => {
       }),
   );
 
+  it.effect("tells which sites nobody signed back in to, each by its own latest sign-out", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const began = yield* service.signOutSequence;
+      const left = (...sites: string[]) => service.notSignedInSince(began, "default", sites);
+      const signOut = (site: string) => service.rememberSignOut("default", site);
+      // In the person's own tab: a session row, apart from the university's.
+      const signIn = (site: string) =>
+        service.sessionsSeen({
+          profileId: BrowserProfileId.make("default"),
+          sessions: [{ site, how: "signed-in" }],
+        });
+      yield* signOut("example.edu");
+      expect(yield* left("example.edu")).toEqual(["example.edu"]);
+      yield* signIn("ezproxy.example.edu");
+      expect(yield* left("example.edu", "ezproxy.example.edu")).toEqual([]);
+      // Nothing of another profile's, another site's, or before the attempt.
+      expect(yield* service.notSignedInSince(began, "work", ["example.edu"])).toHaveLength(1);
+      expect(yield* left("other.edu")).toEqual(["other.edu"]);
+      const later = yield* service.signOutSequence;
+      expect(yield* service.notSignedInSince(later, "default", ["example.edu"])).toHaveLength(1);
+      // regression: signing out of the whole site after that didn't count for its one host.
+      yield* signOut("example.edu");
+      expect(yield* left("example.edu", "ezproxy.example.edu")).toEqual([
+        "example.edu",
+        "ezproxy.example.edu",
+      ]);
+      // regression: a later sign-out of one site took a sign-in to another along.
+      yield* signIn("openathens.net");
+      yield* signOut("example.edu");
+      expect(yield* left("example.edu", "openathens.net")).toEqual(["example.edu"]);
+      yield* signIn("ezproxy.example.edu");
+      expect(yield* left("example.edu", "openathens.net")).toEqual([]);
+    }),
+  );
+
+  it.effect("a look says nothing over what the person did while it ran", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const { accountId } = yield* service.save({
+        name: "Campus",
+        details: { kind: "website", sites: ["example.edu"], username: "ada" },
+        secrets: { password: { type: "scient", value: "synthetic" } },
+      });
+      const state = service.snapshot.pipe(
+        Effect.map(({ accounts }) => accounts.find((row) => row.accountId === accountId)?.signIn),
+      );
+      const starts = service.signOutSequence;
+      const early = yield* starts;
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          signInOutcome: "signed-in",
+          outcome: "ok",
+        },
+        undefined,
+        true,
+      );
+      // In the same millisecond: what counts is the order, not the clock.
+      // regression: a look begun before that sign-in turned it into Needs you.
+      yield* service.recordCheck(accountId, { state: "signed-out" }, early);
+      expect((yield* state)?.state).toBe("signed-in");
+      // One begun since says what it saw.
+      yield* TestClock.adjust("1 hour");
+      yield* service.recordCheck(accountId, { state: "signed-out" }, yield* starts);
+      expect((yield* state)?.state).toBe("signed-out");
+      // The person signed out of the site while a look still saw the old session.
+      const during = yield* starts;
+      yield* service.rememberSignOut("default", "example.edu");
+      yield* service.recordCheck(accountId, { state: "signed-in" }, during);
+      expect((yield* state)?.state).toBe("signed-out");
+    }),
+  );
+
   it.effect(
     "checks the chosen university profile again at fill and keeps a different session separate",
     () =>
