@@ -363,7 +363,10 @@ The generic source order is:
 5. missing or unknown.
 
 Codex keeps a bespoke capability-health resolver because its complete package and app-server
-companion requirements differ from a simple version probe. Claude, Antigravity, Droid,
+companion requirements differ from a simple version probe. The check asks whether Codex starts and
+has the account API, never whether it can reach OpenAI: signed in, Codex asks OpenAI before it
+answers, so an account request that fails or stays unanswered on a bad network still passes.
+Claude, Antigravity, Droid,
 Cursor and Muse use the shared resolver while retaining provider-specific package and environment policy.
 
 ACP Registry agents use their recorded installation rather than this generic source order.
@@ -548,6 +551,24 @@ activation.
 Managed runtime mutation is local-desktop-only. Remote and read-only clients may inspect truthful
 server state but cannot mutate the host runtime. Unsupported targets fail closed without a guessed
 binary or command.
+
+### When macOS stops answering name lookups
+
+macOS's lookup service can stop answering `getaddrinfo` while the network and the DNS servers work.
+Every agent, sign-in and download then hangs or fails, though Scient's window stays online because
+Chromium connects it. First seen on macOS 27.2 on 2026-12-22, where restarting `mDNSResponder` did
+not help. [`NameLookupFallback`](../../apps/server/src/scient/nameLookup/NameLookupFallback.ts)
+checks for it at launch and every minute on macOS. When the system gives no answer twice and the
+computer's own DNS servers do, for the rest of the run:
+
+- the server's connections ask the system first and those servers after half a second, or at once
+  when the system fails, so hosts-file, `.local` and VPN names keep working where the system answers;
+- `HTTPS_PROXY` points agents at a loopback proxy that connects the same way, and each provider is
+  rebuilt with it once nothing runs on it. A proxy the user set is left alone.
+
+An offline computer, or a network whose DNS servers do not answer either, changes nothing. Not
+covered: programs that ignore `HTTPS_PROXY`, code that calls `dns.promises.lookup` itself, and a
+managed policy's filtered copy of the environment.
 
 ### Managed target coverage
 

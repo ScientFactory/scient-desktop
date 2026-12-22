@@ -270,3 +270,6 @@ connections may use unrelated API keys, OAuth accounts, or local models.
   or provider availability before signing in again.
 - Runtime diagnostics describe the server and may show paths from another computer when you are
   connected remotely.
+- On a Mac, name lookups (DNS) sometimes get stuck while the network works. Scient notices within
+  seconds of opening and then finds servers itself, so providers keep working; one that is busy
+  restarts when it finishes. If other apps also fail to connect, restart the Mac.

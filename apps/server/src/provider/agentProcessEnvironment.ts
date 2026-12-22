@@ -38,7 +38,10 @@ const noProxyEntries = (value: string | undefined): ReadonlyArray<string> =>
  * lowercase one first), so neither may lose the user's exclusions. On Windows
  * the names are one case-insensitive variable.
  */
-const exemptLoopbackFromProxy = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): void => {
+export const exemptLoopbackFromProxy = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): void => {
   const keys =
     platform === "win32"
       ? Object.keys(env).filter((key) => key.toUpperCase() === "NO_PROXY")
