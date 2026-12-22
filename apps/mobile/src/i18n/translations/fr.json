@@ -2442,9 +2442,9 @@
   "db330a304b3c7a17": "Non connecté",
   "f642a2c310cf519a": "Vidé.",
   "cb3de01825167957": "Impossible de vider le cache.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "Cet appareil met en cache la liste des fils de chaque environnement, les fils ouverts et la configuration du serveur sous ",
+  "9e2624f11f648c4c": "Cet appareil met en cache la liste des fils de chaque environnement, les fils ouverts, leurs images et la configuration du serveur dans le répertoire de cache de l’app pour afficher les fils avant leur chargement. Le vider conserve vos environnements, connexions et paramètres ; le cache se remplit à nouveau à mesure que vous utilisez l’app. Android peut aussi le vider quand l’espace de stockage se fait rare.",
+  "e82d9cb4f8739fb0": [
+    "Cet appareil met en cache la liste des fils de chaque environnement, les fils ouverts, leurs images et la configuration du serveur sous ",
     ["path"],
     " pour afficher les fils avant leur chargement. Le vider conserve vos environnements, connexions et paramètres ; le cache se remplit à nouveau à mesure que vous utilisez l’app. iOS peut aussi le vider quand l’espace de stockage se fait rare."
   ],
@@ -8127,7 +8127,7 @@
   "599789f783e8fee1": "Sans connexion",
   "c81395b5770debd2": "Aucune connexion requise. Chaque agent de ce projet le reçoit.",
   "9eac33b5dfe37339": "Aucune connexion requise. Chaque agent le reçoit.",
-  "df44fd2648fe2216": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
+  "ad480c858a398334": "S’exécute sur cette machine.",
   "785d65e660c7eb18": "HTTP non chiffré vers une autre machine ; Scient n'y enverra pas de connexion.",
   "87f474254f5564fe": "Désactivé dans les paramètres.",
   "d6064ab3de2ceb9b": "Oublier cette tentative d’envoi ?",
@@ -8702,6 +8702,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["« ", ["name"], " » dépasse la limite de ", ["size"], " par pièce jointe."],
+  "39a6b18a64dbf0a1": [
+    "« ",
+    ["name"],
+    " » dépasse la limite de ",
+    ["limit"],
+    " Mo par pièce jointe via Scient Connect. Connectez-vous via le réseau local ou Tailscale pour joindre des fichiers jusqu’à ",
+    ["directLimit"],
+    " Go."
+  ],
+  "41bbc658cf19dbe0": [
+    "« ",
+    ["name"],
+    " » dépasse la limite de ",
+    ["limit"],
+    " Mo par pièce jointe sur cette connexion. Connectez-vous via le réseau local ou Tailscale pour joindre des fichiers jusqu’à ",
+    ["directLimit"],
+    " Go."
+  ],
   "b4761d662bed1fc9": "Impossible de créer un fork depuis la dernière réponse.",
   "df2e400a739a40a2": "Impossible de joindre cet environnement via Scient Connect avec ce compte.",
   "2cab5cc58b8bf952": "Les versions des outils d’appareil n’ont pas été vérifiées.",
@@ -12714,6 +12732,7 @@
   "4d8592f80d61f581": "Aucun fichier trouvé",
   "a8241e5e113bd569": "Sélectionner la ligne",
   "3febc68d653d9a80": "Sélectionner une plage de lignes",
+  "9e0d01a5e08c6f0a": "Cette ligne est trop longue pour les lecteurs d’écran. Désactivez le retour à la ligne pour la lire.",
   "0894d32c42fe7e31": "Texte brut",
   "f6709876b351298a": "Fermer la recherche de fichiers",
   "8b04579c5177e4c7": "Effacer la recherche de fichiers",
@@ -12852,6 +12871,7 @@
   "a648ff3ea5ccb1f3": "Copie impossible",
   "3446540566683f55": "Mentionner un utilisateur",
   "1e69f6a7c7aabdb9": "Recherche d’utilisateurs...",
+  "01bec54f937f8e44": "Recherche d’utilisateurs...",
   "ed3ad83cd5f9a146": "Impossible de rechercher des utilisateurs sur l’hôte",
   "9840fb83cc4b557e": "Aucun utilisateur correspondant",
   "e75032bff0f9f3e0": "Référencer un ticket ou une demande de modification",
@@ -13723,6 +13743,7 @@
   "44b60fcd0e8fdf12": "Cette connexion n’est pas autorisée à modifier les paramètres de l’environnement sélectionné.",
   "a9a28873cfcc18bd": "Ces serveurs s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
   "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "737cf82c622fa96f": "Démarrer à chaque session Claude",
   "ed16b7112186fcee": "Trouvés dans vos agents",
   "8459848bb2b3b3ec": "Vérification de vos serveurs MCP…",
   "01d3bf21b276a7dc": "Impossible de vérifier vos serveurs MCP",

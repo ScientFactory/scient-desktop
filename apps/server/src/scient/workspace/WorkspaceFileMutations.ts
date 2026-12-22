@@ -32,6 +32,7 @@ import {
   WorkspaceBinaryFileError,
   WorkspaceFilePathEscapeError,
   WorkspaceFileSystemOperationError,
+  type WorkspaceFileChangedError,
   type WorkspaceFileSystemError,
   type WorkspaceFileSystem,
 } from "../../workspace/WorkspaceFileSystem.ts";
@@ -184,9 +185,10 @@ export interface WorkspaceFileMutationMethods extends WorkspaceRetainedFileMetho
   readonly inspectWriteTarget: (
     input: WorkspaceInspectWriteTargetInput,
   ) => Effect.Effect<WorkspaceWriteTargetInspection, MutationError>;
+  // A save made with T3's `ifRevisions` is refused when the file no longer holds that text.
   readonly writeFile: (
     input: ProjectWriteFileInput,
-  ) => Effect.Effect<ProjectWriteFileResult, MutationError>;
+  ) => Effect.Effect<ProjectWriteFileResult, MutationError | WorkspaceFileChangedError>;
   readonly renameFile: (
     input: ProjectRenameFileInput,
   ) => Effect.Effect<ProjectRenameFileResult, MutationError>;

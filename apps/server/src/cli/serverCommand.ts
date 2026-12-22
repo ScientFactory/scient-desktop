@@ -43,6 +43,8 @@ const runServerCommand = Effect.fnUntraced(function* (
     readonly rejectRunningServer?: boolean;
   },
 ) {
+  // First: a supervisor can also stop the server while it is still starting.
+  yield* markServerRunning;
   // Before config resolution, which claims a port and creates directories.
   const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
     Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
@@ -59,7 +61,6 @@ const runServerCommand = Effect.fnUntraced(function* (
       // SCIENT-FORK:END
     });
   }
-  yield* markServerRunning;
   const run = Effect.raceFirst(
     DatabaseMaintenance.withReclaimOnExit(
       config,

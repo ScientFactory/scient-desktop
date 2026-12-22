@@ -427,15 +427,17 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             render={
               <span
                 ref={descriptionRef}
-                className="min-w-0 flex-1 truncate text-start text-secondary-label text-xs"
-                // SCIENT-FORK: an English description is cut at its own end right to left.
-                {...ownDirectionProps(props.item.description)}
+                dir={props.item.type === "path" ? "ltr" : "auto"}
+                // SCIENT-FORK: lines up with the interface, whatever the text's own direction.
+                className="min-w-0 flex-1 truncate [:root:not([dir=rtl])_&]:text-left [:root[dir=rtl]_&]:text-right text-secondary-label text-xs"
               />
             }
           >
             {props.item.description}
           </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
+          <TooltipPopup dir={props.item.type === "path" ? "ltr" : undefined}>
+            {props.item.description}
+          </TooltipPopup>
         </Tooltip>
         {skillSourceKind ? (
           <SkillSourceBadge

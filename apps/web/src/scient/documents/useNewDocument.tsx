@@ -515,6 +515,7 @@ export function useNewDocument(input: {
       from.cwd,
       placed.relativePath,
       change.next,
+      undefined,
       placed.revision,
     );
     newDocuments.set(to, {

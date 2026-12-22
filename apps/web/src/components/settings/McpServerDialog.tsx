@@ -275,6 +275,7 @@ function McpServerForm({
                 problem={problem?.field === "command" ? problem : undefined}
               >
                 <Input
+                  dir="ltr"
                   value={draft.command}
                   autoComplete="off"
                   spellCheck={false}
@@ -285,6 +286,7 @@ function McpServerForm({
               </Field>
               <Field label={<T>Arguments, one per line</T>}>
                 <Textarea
+                  dir="ltr"
                   value={draft.args}
                   dir="ltr"
                   rows={3}
@@ -552,6 +554,7 @@ function VariableRow({
           onChange={(event) => onChange({ name: event.target.value })}
         />
         <Input
+          dir="ltr"
           size="sm"
           className="min-w-0 flex-1"
           type={variable.sensitive ? "password" : "text"}

@@ -2,7 +2,8 @@
 // An arrow character does not turn around by itself right to left. Placed between two items of the
 // interface ("head → base", "→ link"), it carries `data-layout-arrow`, which mirrors it with them
 // like the arrow icons (scient-interface-direction.css). Joining values in text ("1.2.0 → 1.3.0"),
-// it is built with `arrowSequence`, or its element reads left to right (`data-own-direction="ltr"`).
+// it is built with `arrowSequence`, or its element reads left to right (`data-own-direction="ltr"`
+// or `dir="ltr"`).
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -80,7 +81,7 @@ it("keeps layout arrows, chevrons and diagonal arrows pointing along the line", 
     if (relative.endsWith(".tsx")) {
       for (const match of source.matchAll(LAYOUT_ARROW)) {
         const tags = enclosingTags(source, match.index + 1);
-        if (/data-layout-arrow|data-own-direction="ltr"/u.test(tags)) continue;
+        if (/data-layout-arrow|data-own-direction="ltr"|\bdir="ltr"/u.test(tags)) continue;
         unmarked.push(`${relative}:${lineOf(match.index + 1)}`);
       }
     }
@@ -89,6 +90,12 @@ it("keeps layout arrows, chevrons and diagonal arrows pointing along the line", 
       const lineEnd = source.indexOf("\n", match.index);
       const line = source.slice(lineStart, lineEnd < 0 ? undefined : lineEnd);
       if (CATALOG_MESSAGE.test(line) || /^\s*(?:\/\/|\*)/u.test(line)) continue;
+      if (
+        relative.endsWith(".tsx") &&
+        /\bdir="ltr"|data-own-direction="ltr"/u.test(enclosingTags(source, match.index))
+      ) {
+        continue;
+      }
       unmarked.push(`${relative}:${lineOf(match.index)}`);
     }
   }

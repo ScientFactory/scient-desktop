@@ -1474,7 +1474,7 @@ function RightPanelTab(
           "min-w-0 flex-1 truncate text-start",
           isPreviewFileSurface(surface) && "italic",
         )}
-        dir={textDirection(title)}
+        dir={sideChatTitle === null && surface.kind !== "device" ? "auto" : textDirection(title)}
       >
         {title}
       </span>

@@ -194,7 +194,7 @@ export function ProjectFilePickerForTarget(
           </span>
         ) : null
       }
-      inputProps={{ placeholder: gt`Search files…` }}
+      inputProps={{ dir: "ltr", placeholder: gt`Search files…` }}
       mode="none"
       items={items.map((item) => item.value)}
       onItemHighlighted={(value) => {

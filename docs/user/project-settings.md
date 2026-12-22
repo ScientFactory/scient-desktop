@@ -80,6 +80,10 @@ optional, and an empty prefix adds nothing. Invalid characters in a static prefi
 are replaced with hyphens. Custom instructions are appended to
 the naming prompt and can specify issue IDs, namespaces, and casing.
 
+With a static prefix, a thread you renamed, or a delegated task with its own title, gets its
+branch name from that title at once, without waiting for a model. A title that only repeats the
+start of the message, or that has letters outside the Latin alphabet, is named the usual way.
+
 These settings apply to automatically named new worktree branches. Select a project
 to override its environment defaults. Worktree directories keep their original names.
 If generation fails, or a custom name is invalid or already taken, the temporary

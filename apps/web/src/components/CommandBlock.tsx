@@ -32,7 +32,7 @@ export function CommandBlock({
         className,
       )}
     >
-      <span className="min-w-0 truncate">
+      <span className="min-w-0 truncate" dir="ltr">
         <span className="me-2 text-muted-foreground">$</span>
         {command}
       </span>

@@ -384,7 +384,7 @@ export const press = async (
   const shortcut = clipboardShortcut(input, browserPlatform === "darwin");
   switch (shortcut) {
     case null:
-      await ServerBrowserPage.press(page, input);
+      await ServerBrowserPage.press(page, input, remaining());
       return undefined;
     case "copy":
     case "cut":

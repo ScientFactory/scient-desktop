@@ -195,7 +195,6 @@ function applyProviderInstanceBranding(
   };
 }
 
-/** Picker order: each driver's default instance first, then its custom instances. */
 export function providerInstanceEntriesFor(
   providers: ReadonlyArray<ServerProvider>,
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides"> &
@@ -282,7 +281,8 @@ function withPickerModels(
 }
 // SCIENT-FORK:END
 
-function sortProviderInstanceEntries(
+/** Picker order: each driver's default instance first, then its custom instances. */
+export function sortProviderInstanceEntries(
   entries: ReadonlyArray<ProviderInstanceEntry>,
 ): ReadonlyArray<ProviderInstanceEntry> {
   const byKind = new Map<ProviderDriverKind, ProviderInstanceEntry[]>();

@@ -8396,6 +8396,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 turn.runAttemptId === accepted?.id &&
                 turn.providerThreadId === starting?.providerThreadId,
             );
+            // Older versions stored delegated results as handoffs too. Turn starts never deliver those.
+            const subagentResultTransferIds = new Set(
+              contextTransfers
+                .filter((transfer) => transfer.type === "subagent_result")
+                .map((transfer) => transfer.id),
+            );
             const needsHistory =
               recent.omittedCompletedRuns &&
               last !== undefined &&
@@ -8424,7 +8430,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     (handoff.targetRunId === runId ||
                       handoff.delivery?.status === "pending" ||
                       (handoff.toProviderThreadId === starting.providerThreadId &&
-                        handoff.delivery === undefined)),
+                        handoff.delivery === undefined &&
+                        (handoff.transferId == null ||
+                          !subagentResultTransferIds.has(handoff.transferId)))),
                 ) ||
                 thread.pullRequests?.some(
                   (link) =>

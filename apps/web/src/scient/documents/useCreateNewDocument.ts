@@ -91,7 +91,14 @@ export function useCreateNewDocument() {
         return;
       }
       const { relativePath } = placed;
-      setProjectFileQueryData(environmentId, cwd, relativePath, contents, placed.revision);
+      setProjectFileQueryData(
+        environmentId,
+        cwd,
+        relativePath,
+        contents,
+        undefined,
+        placed.revision,
+      );
       newDocuments.set(
         { environmentId, cwd, relativePath },
         {
