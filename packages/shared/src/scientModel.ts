@@ -196,7 +196,6 @@ export function resolveAutomaticModel(
   const shown = usable.filter((model) => !model.hiddenByDefault);
   const available = shown.length > 0 ? shown : usable;
   const builtIns = available.filter((model) => !model.isCustom);
-  const reported = available.find((model) => model.isDefault);
   const preferences =
     driver === "codex"
       ? PREFERRED_DEFAULT_CODEX_MODELS
@@ -205,21 +204,29 @@ export function resolveAutomaticModel(
         : [];
   // An older CLI may offer only superseded models; a listed one beats the smallest current tier.
   const listed = models.filter((model) => !model.isCustom && !model.unavailableReason);
-  // Scient Agent chooses within its first account.
+  // Scient Agent chooses within its first account when Scient knows that account's models;
+  // elsewhere the agent's own default says more than catalog order.
   const account = driver === "scient" ? (builtIns[0]?.slug.split("/")[0] ?? "") : undefined;
+  const staysInAccount =
+    account !== undefined &&
+    (account === "cursor" || preferredScientSubscriptionModels(account).length > 0);
+  const reported = available.find(
+    (model) => model.isDefault && (!staysInAccount || model.slug.startsWith(`${account}/`)),
+  );
   const manifestDefault =
     manifestDefaults && Object.hasOwn(manifestDefaults, account ?? driver)
       ? manifestDefaults[account ?? driver]
       : undefined;
   const decided =
     manifestDefaults === undefined
-      ? reported && (account === undefined || reported.slug.startsWith(`${account}/`))
-        ? reported
-        : undefined
-      : builtIns.find((model) =>
-          account === undefined
-            ? codexModelFamily(model.slug) === manifestDefault
-            : model.slug === `${account}/${manifestDefault}`,
+      ? reported
+      : // A cached catalog may still mark a newly chosen default legacy.
+        listed.find(
+          (model) =>
+            !model.hiddenByDefault &&
+            (account === undefined
+              ? codexModelFamily(model.slug) === manifestDefault
+              : model.slug === `${account}/${manifestDefault}`),
         );
   const preferred =
     decided ??
@@ -254,6 +261,51 @@ export function resolveAutomaticModel(
   }
   // Antigravity has no static dispatchable model ID.
   return selected?.slug ?? (models.length === 0 && driver !== "antigravity" ? fallback : undefined);
+}
+
+/**
+ * The automatic choice in one instance's published catalog, over the models the person shows and
+ * in the order the picker lists them. Undefined when the person hid every model.
+ */
+export function resolveInstanceAutomaticModel(input: {
+  readonly driver: ProviderDriverKind;
+  readonly models: ReadonlyArray<ServerProviderModel>;
+  readonly preferences:
+    | {
+        readonly hiddenModels: ReadonlyArray<string>;
+        readonly modelOrder: ReadonlyArray<string>;
+        readonly shownModels?: ReadonlyArray<string> | undefined;
+      }
+    | undefined;
+  readonly favoriteSlugs?: ReadonlyArray<string>;
+  /** Leaves out models the request can't use. */
+  readonly accepts?: (model: ServerProviderModel) => boolean;
+}): string | undefined {
+  const { driver, models, accepts } = input;
+  const { hiddenModels, modelOrder } = resolveProviderModelPreferences(
+    driver,
+    models,
+    input.preferences,
+    input.favoriteSlugs,
+  );
+  const hidden = new Set(hiddenModels);
+  const rank = new Map(modelOrder.map((slug, index) => [slug, index] as const));
+  // The picker lists available built-ins, then custom models, in the saved or account order.
+  const options = [
+    ...models.filter((model) => !model.isCustom && !model.unavailableReason),
+    ...models.filter((model) => model.isCustom),
+  ]
+    .map((model, index) => ({ model, index }))
+    .filter(({ model }) => model.isCustom || !hidden.has(model.slug))
+    .sort(
+      (a, b) =>
+        (rank.get(a.model.slug) ?? Number.POSITIVE_INFINITY) -
+          (rank.get(b.model.slug) ?? Number.POSITIVE_INFINITY) || a.index - b.index,
+    )
+    // Visibility is settled; the picker's options carry no curated flag.
+    .map(({ model: { hiddenByDefault: _settled, ...model } }) => model)
+    .filter((model) => accepts?.(model) ?? true);
+  return options.length > 0 ? resolveAutomaticModel(driver, options) : undefined;
 }
 
 /** Publish the same automatic choice to every client without altering catalog order or IDs. */

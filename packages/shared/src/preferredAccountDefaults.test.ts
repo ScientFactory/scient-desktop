@@ -5,6 +5,7 @@ import {
   getProviderOptionDescriptors,
   getProviderOptionCurrentValue,
   resolveAutomaticModel,
+  resolveInstanceAutomaticModel,
   resolveSelectableModel,
 } from "./model.ts";
 
@@ -121,6 +122,31 @@ describe("preferred account defaults", () => {
       (entry) => entry.slug.startsWith("anthropic/") && !entry.isDefault,
     );
     expect(resolveAutomaticModel(scient, withoutDefault)).toBe("anthropic/claude-opus-5-5");
+    // Only Luna shows in the first account: the choice stays there.
+    const byOrder = resolveInstanceAutomaticModel({
+      driver: scient,
+      models: published,
+      preferences: {
+        hiddenModels: ["openai-codex/gpt-6.3-astra"],
+        modelOrder: ["openai-codex/gpt-6-luna", "openai-codex/gpt-6.3-astra"],
+      },
+    });
+    expect(byOrder).toBe("openai-codex/gpt-6-luna");
+  });
+
+  it("follows the agent's own default when Scient has no list for its first account", () => {
+    const scient = ProviderDriverKind.make("scient");
+    const models = [model("groq/small"), model("openrouter/large", { isDefault: true })];
+    expect(resolveAutomaticModel(scient, models, {})).toBe("openrouter/large");
+    expect(resolveAutomaticModel(scient, applyAutomaticModelDefaults(scient, models))).toBe(
+      "openrouter/large",
+    );
+  });
+
+  it("takes the manifest's default while a cached catalog still marks it legacy", () => {
+    const codex = ProviderDriverKind.make("codex");
+    const cached = [model("gpt-6.3-astra"), model("gpt-6.2-sol", { isLegacy: true })];
+    expect(resolveAutomaticModel(codex, cached, { codex: "gpt-6.2-sol" })).toBe("gpt-6.2-sol");
   });
 
   it("preserves account order when several preferred accounts are present", () => {

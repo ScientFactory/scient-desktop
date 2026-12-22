@@ -71,6 +71,23 @@ describe("readyProviderDefaultModel", () => {
       readyProviderModelSelection(scient, saved, everyModel, ["openai-codex/gpt-6.1-sol"]),
     ).toEqual(saved);
   });
+  it("chooses in the account the person put first", () => {
+    const provider = entry({
+      status: "ready",
+      models: ["anthropic/claude-opus-5-6", "openai-codex/gpt-6.3-astra"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        isDefault: slug.startsWith("anthropic/"),
+        capabilities: null,
+      })),
+    });
+    const scient = { ...provider!, driverKind: ProviderDriverKind.make("scient") };
+    expect(readyProviderDefaultModel(scient)).toBe("anthropic/claude-opus-5-6");
+    expect(readyProviderDefaultModel(scient, [], ["openai-codex/gpt-6.3-astra"])).toBe(
+      "openai-codex/gpt-6.3-astra",
+    );
+  });
   it("prefers the provider's declared non-custom default", () => {
     expect(
       readyProviderDefaultModel(

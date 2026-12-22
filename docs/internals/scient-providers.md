@@ -56,6 +56,11 @@ or agent that lacks the default, a person who hid it, and Scient Agent accounts 
 reordered. A listed model counts even when the manifest calls it legacy, so an older CLI never
 drops to the smallest tier.
 
+`resolveInstanceAutomaticModel` applies that choice to the models a person shows, in their order:
+both mobile apps mark their default with it, and automatic text generation uses it. The thread the
+server makes at startup carries `DEFAULT_MODEL` as a seed; a client replaces it when the installed
+Codex doesn't offer that model.
+
 | Driver                | Automatic model                                                                                                               | Reasoning for new selections                                                                    |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Codex                 | Manifest default (GPT 6.3 Astra), then GPT 6.2 Sol, GPT 6.1 Sol, GPT 6 Astra; otherwise reported default                      | Medium when advertised, otherwise native default                                                |
@@ -1138,7 +1143,7 @@ orchestration's model list. A saved selection hidden only by a default stays sel
 in its picker: global and project defaults, drafts, picks, onboarding, text generation and podcast
 writers (`preserveCuratedSelection`, `curatedSelection`). A curated driver's text-generation
 fallback prefers a model only a default hides over one the person hid, and the server's automatic
-text generation dispatches the model Settings shows (`settingsAutomaticModel` over the catalog the
+text generation dispatches the model Settings shows (`resolveInstanceAutomaticModel` over the catalog the
 registry publishes once it merges discovery's snapshot, with the person's visibility and the
 picker's order) when discovery offers it, and otherwise chooses from the catalog as before, as
 behind Pi's synthetic default row. A

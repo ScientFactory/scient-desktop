@@ -27,7 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Intake from "../orchestration-v2/ThreadMessageIntake.ts";
-import * as Providers from "../provider/ProviderInstanceRegistry.ts";
+import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Settings from "../serverSettings.ts";
 import { atomicWrite } from "./ledger.ts";
@@ -150,9 +150,8 @@ const notesModel = Effect.fn("RecordingNotes.notesModel")(function* (
   const settings = yield* Settings.ServerSettingsService;
   const configured = yield* settings.getSettings;
   const defaults = resolveProjectSettings(configured, project.id, project).settings;
-  const registry = yield* Providers.ProviderInstanceRegistry;
-  const instances = yield* registry.listInstances;
-  const providers = yield* Effect.forEach(instances, (instance) => instance.snapshot.getSnapshot);
+  // The published catalogs, so notes start on the default a new chat shows.
+  const providers = yield* (yield* Providers.ProviderRegistry).getProviders;
   const modelSelection = resolveRecordingNotesModel(
     configured,
     project,

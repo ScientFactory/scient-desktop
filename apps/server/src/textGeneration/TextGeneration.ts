@@ -10,12 +10,11 @@ import {
   isProviderTextGenerationCapable,
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
-import { resolveAutomaticModel } from "@t3tools/shared/model";
+import { resolveAutomaticModel, resolveInstanceAutomaticModel } from "@t3tools/shared/model";
 import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Option from "effect/Option";
 import * as ModelManifest from "../provider/ModelManifest.ts";
-import { settingsAutomaticModel } from "./settingsAutomaticModel.ts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
@@ -116,13 +115,14 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
   // SCIENT-FORK:START — dispatch the model Settings shows when it is one of these; otherwise
   // (Pi's synthetic default row, or nothing shown) choose from the catalog as before.
   const view = yield* picker;
-  const shown = settingsAutomaticModel({
+  const shown = resolveInstanceAutomaticModel({
     driver: instance.driverKind,
     models: view.publish(snapshot).models,
     preferences: view.settings?.providerModelPreferences?.[instanceId],
     favoriteSlugs: (view.settings?.favorites ?? []).flatMap((favorite) =>
       favorite.provider === instanceId ? [favorite.model] : [],
     ),
+    accepts: (model) => model.supportsTextGeneration !== false,
   });
   const automaticModel =
     shown !== undefined && models.some((model) => model.slug === shown)

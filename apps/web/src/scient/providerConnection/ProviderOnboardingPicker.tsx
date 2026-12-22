@@ -31,6 +31,7 @@ import {
 import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { ScientTooltip } from "../presentation/ScientTooltip";
+import { sortModelsForProviderInstance } from "../../modelOrdering";
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 import { cn } from "~/lib/utils";
 import {
@@ -78,6 +79,7 @@ export function providerOnboardingStatusLabel(
 export function readyProviderDefaultModel(
   entry: ProviderInstanceEntry | undefined,
   hiddenModels?: ReadonlyArray<string>,
+  modelOrder: ReadonlyArray<string> = [],
 ): string | null {
   if (!entry || !isProviderInstancePickerReady(entry) || entry.models.length === 0) return null;
   const hidden = hiddenModels ?? resolveHiddenModels(entry.driverKind, entry.models, undefined);
@@ -85,7 +87,9 @@ export function readyProviderDefaultModel(
   return (
     resolveAutomaticModel(
       entry.driverKind,
-      entry.driverKind === "scient" ? sortAgentModelsByAccount(entry.driverKind, models) : models,
+      modelOrder.length > 0
+        ? sortModelsForProviderInstance(models, { modelOrder })
+        : sortAgentModelsByAccount(entry.driverKind, models),
     ) ?? null
   );
 }
@@ -96,6 +100,7 @@ export function readyProviderModelSelection(
   hiddenModels?: ReadonlyArray<string>,
   // The models the person hid; a saved model hidden only by a curated default stays.
   savedHiddenModels?: ReadonlyArray<string>,
+  modelOrder?: ReadonlyArray<string>,
 ): ModelSelection | null {
   const hidden =
     hiddenModels ?? (entry ? resolveHiddenModels(entry.driverKind, entry.models, undefined) : []);
@@ -116,7 +121,7 @@ export function readyProviderModelSelection(
         : null;
     }
   }
-  const defaultModel = readyProviderDefaultModel(entry, hidden);
+  const defaultModel = readyProviderDefaultModel(entry, hidden, modelOrder);
   return defaultModel ? createModelSelection(entry.instanceId, defaultModel) : null;
 }
 
@@ -229,6 +234,7 @@ export function ProviderOnboardingPicker(props: {
         )
       : undefined,
     selectedEntry ? (props.modelPreferences?.[selectedEntry.instanceId]?.hiddenModels ?? []) : [],
+    selectedEntry ? props.modelPreferences?.[selectedEntry.instanceId]?.modelOrder : undefined,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the ready provider selection to the host selection path and closes the picker
   useEffect(() => {

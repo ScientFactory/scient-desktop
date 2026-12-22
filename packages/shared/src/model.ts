@@ -20,6 +20,7 @@ export {
   resolveAutomaticModel,
   resolveProviderModelPreferences,
   sortAgentModelsByAccount,
+  resolveInstanceAutomaticModel,
 } from "./scientModel.ts";
 export {
   type FeaturedModels,
