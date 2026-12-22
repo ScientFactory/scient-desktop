@@ -36,9 +36,7 @@ it("uses the same literal block height in both stylesheet arrival orders", () =>
 });
 
 it("keeps inert markers selectable and releases their label readers on replacement", () => {
-  // These inert nodes only use the tagged template overload of GT.
-  const translate = (text: string) =>
-    (() => text) as unknown as Parameters<typeof createLayoutMarkers>[0];
+  const translate = (text: string) => ({ rule: text, column: text, pageBreak: () => text });
   const markers = createLayoutMarkers(translate("Printed rule"));
   const node = {
     type: { name: "latexRichPreview" },

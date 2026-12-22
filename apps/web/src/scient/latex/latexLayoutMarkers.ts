@@ -1,9 +1,18 @@
 import type { NodeViewRendererProps } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import type { NodeView } from "@tiptap/pm/view";
-import type { useGT } from "gt-react";
+import { useGT } from "gt-react";
 
-type Translate = ReturnType<typeof useGT>;
+export function useLayoutMarkerLabels() {
+  const gt = useGT();
+  return {
+    column: gt`Column transition`,
+    rule: gt`Printed rule`,
+    pageBreak: (command: string) => gt`${{ command }} page break`,
+  };
+}
+
+type MarkerLabels = ReturnType<typeof useLayoutMarkerLabels>;
 
 export function isLayoutMarker(node: Node) {
   return (
@@ -14,13 +23,13 @@ export function isLayoutMarker(node: Node) {
 
 // These leaf nodes have no input, draft, references or toolbar. ProseMirror
 // owns selection and replacement. Only the translated labels are live.
-export function createLayoutMarkers(initial: Translate) {
-  let gt = initial;
+export function createLayoutMarkers(initial: MarkerLabels) {
+  let text = initial;
   const labels = new Set<() => void>();
   return {
-    translate(next: Translate) {
-      if (gt === next) return;
-      gt = next;
+    translate(next: MarkerLabels) {
+      if (text === next) return;
+      text = next;
       for (const refresh of labels) refresh();
     },
     view({ node, view }: NodeViewRendererProps): NodeView | null {
@@ -45,7 +54,7 @@ export function createLayoutMarkers(initial: Translate) {
         case "columnMode":
           marker.className = "scient-latex-column-mode";
           refresh = () => {
-            marker.ariaLabel = gt`Column transition`;
+            marker.ariaLabel = text.column;
           };
           break;
         case "rule":
@@ -54,7 +63,7 @@ export function createLayoutMarkers(initial: Translate) {
           marker.style.height = String(meta?.height ?? "0px");
           marker.style.background = "currentColor";
           refresh = () => {
-            marker.ariaLabel = gt`Printed rule`;
+            marker.ariaLabel = text.rule;
           };
           break;
         case "pagebreak": {
@@ -62,7 +71,7 @@ export function createLayoutMarkers(initial: Translate) {
           const command =
             String(node.attrs.raw ?? "").trim() === "\\clearpage" ? "\\clearpage" : "\\newpage";
           refresh = () => {
-            marker.ariaLabel = gt`${{ command }} page break`;
+            marker.ariaLabel = text.pageBreak(command);
           };
           break;
         }

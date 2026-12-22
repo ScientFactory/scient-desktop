@@ -16,7 +16,7 @@ import { GapCursor } from "@tiptap/pm/gapcursor";
 import { fieldNavigation, latexTableCellVertically } from "./latexFieldNavigation";
 import { LatexResultFileDigests, latexPlacedImageUrl } from "./latexResultFileDigests";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
-import { createLayoutMarkers, isLayoutMarker } from "./latexLayoutMarkers";
+import { createLayoutMarkers, isLayoutMarker, useLayoutMarkerLabels } from "./latexLayoutMarkers";
 import { beginOpeningLines } from "./latexOpeningLines";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import type { PagedTableLayout } from "./latexPagedGeometry";
@@ -8938,9 +8938,10 @@ function LatexVisualEditorReady(
     cwd: props.cwd ?? null,
     relativePath: props.relativePath ?? null,
   };
-  const [markers] = useState(() => createLayoutMarkers(gt));
+  const markerLabels = useLayoutMarkerLabels();
+  const [markers] = useState(() => createLayoutMarkers(markerLabels));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh mounted DOM labels on locale changes
-  useLayoutEffect(() => markers.translate(gt), [markers, gt]);
+  useLayoutEffect(() => markers.translate(markerLabels), [markers, markerLabels]);
   const richPreviewExtension = LatexRichPreview.configure({
     markers,
     draftKey: props.draftKey,
