@@ -53,7 +53,10 @@ export async function detectMirroredMacosWindowButtons(
   window: Electron.BrowserWindow,
 ): Promise<boolean> {
   if (closeButtonX !== LEFT_MARGIN) return false;
-  const reserved: unknown = await window.webContents.executeJavaScript(RESERVED_WIDTH_SCRIPT);
+  // On the frame, not `webContents`: that one keeps a listener for a page that goes unanswered,
+  // as one reloaded or closed in full screen does.
+  const reserved: unknown =
+    await window.webContents.mainFrame.executeJavaScript(RESERVED_WIDTH_SCRIPT);
   if (typeof reserved !== "number" || window.isDestroyed()) return false;
   // Another window may have answered meanwhile; this one still has to move.
   if (closeButtonX !== LEFT_MARGIN) return true;

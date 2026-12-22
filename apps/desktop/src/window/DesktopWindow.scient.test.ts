@@ -294,7 +294,7 @@ describe("macOS window buttons", () => {
         vi.mocked(webContents.getURL).mockReturnValue(main.loadURL.mock.lastCall![0]);
         // The room Electron reserves for mirrored buttons 23 points apart.
         const measured = Promise.resolve(0);
-        Object.assign(webContents, { executeJavaScript: () => measured });
+        Object.assign(webContents, { mainFrame: { executeJavaScript: () => measured } });
         main.emitContents("did-finish-load");
         assert.equal(vi.mocked(setWindowButtonPosition).mock.lastCall?.[0]?.x, 16);
         yield* Effect.promise(() =>

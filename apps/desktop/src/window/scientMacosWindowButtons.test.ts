@@ -48,13 +48,15 @@ function makeWindow(input: {
       isDestroyed: () => false,
       webContents: {
         getZoomFactor: () => state.zoom,
-        executeJavaScript: (script: string) =>
-          NodeVM.runInNewContext(script, {
-            navigator: { windowControlsOverlay: overlay },
-            window: page,
-            setTimeout,
-            clearTimeout,
-          }) as Promise<unknown>,
+        mainFrame: {
+          executeJavaScript: (script: string) =>
+            NodeVM.runInNewContext(script, {
+              navigator: { windowControlsOverlay: overlay },
+              window: page,
+              setTimeout,
+              clearTimeout,
+            }) as Promise<unknown>,
+        },
       },
     } as unknown as Electron.BrowserWindow,
   };
