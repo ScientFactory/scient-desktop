@@ -189,7 +189,11 @@ import {
   ScientSourcesToolkitHandlersLive,
 } from "./toolkits/sources/handlers.ts";
 import { ScientSourcesLibraryToolkit, ScientSourcesToolkit } from "./toolkits/sources/tools.ts";
-import { callAsOutsideClient, outsideCall } from "./toolkits/sources/outside.ts";
+import {
+  callAsOutsideClient,
+  outsideCall,
+  ScientSourcesProjectRegistry,
+} from "./toolkits/sources/outside.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ScientSourcesBackend } from "../scient/sources/SourcesBackend.ts";
 import { ScientReferencesToolkitHandlersLive } from "./toolkits/references/handlers.ts";
@@ -1265,7 +1269,8 @@ const errorResult = (error: { readonly message: string }) =>
 
 /**
  * Intercepts registration, preserving Effect's schemas and result encoding. With `outside`,
- * the project registry, a client with no thread may call the tools `outsideCall` allows.
+ * the project registry, a client with no thread may call the tools `outsideCall` allows, and a
+ * thread may name another project.
  */
 export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
@@ -1310,7 +1315,13 @@ export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
                       return errorResult({ message: call.refused });
                     if (outside !== undefined && call !== undefined) {
                       return yield* callAsOutsideClient(
-                        { scope: current, grants: call.grants, projects: outside, payload },
+                        {
+                          scope: current,
+                          grants: call.grants,
+                          projects: outside,
+                          payload,
+                          writes: operation.requiredCapabilities.includes("sources:write"),
+                        },
                         registration.handle,
                       ).pipe(
                         Effect.map(liftScientToolImages),
@@ -1332,6 +1343,7 @@ export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
                       Effect.map(liftScientToolImages),
                       Effect.provideService(WorkspaceBindingResolver, resolver),
                       Effect.provideService(AgentInvocationContext, invocation),
+                      Effect.provideService(ScientSourcesProjectRegistry, outside ?? null),
                       Effect.catchTags({
                         AgentOperationUnavailable: (error) => Effect.succeed(errorResult(error)),
                         AgentWorkspaceError: (error) => Effect.succeed(errorResult(error)),
@@ -2091,8 +2103,9 @@ const ScientReferencesToolkitRegistrationLive = registerScientToolkit(ScientRefe
 /** Library mode adds the pick between a review's versions to the same two tools. */
 const ScientSystematicReviewsToolkitRegistrationLive = Layer.unwrap(
   Effect.gen(function* () {
+    const projects = yield* ProjectService;
     return (yield* ScientSourcesBackend) === "library"
-      ? registerScientToolkit(ScientSystematicReviewsLibraryToolkit).pipe(
+      ? registerScientToolkit(ScientSystematicReviewsLibraryToolkit, projects).pipe(
           Layer.provide(ScientSystematicReviewsLibraryToolkitHandlersLive),
         )
       : registerScientToolkit(ScientSystematicReviewsToolkit).pipe(

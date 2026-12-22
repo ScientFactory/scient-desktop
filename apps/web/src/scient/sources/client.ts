@@ -82,6 +82,8 @@ export function readScientSources(
   root: string,
   scope?: ScientSourcesScope,
   knownRevision?: string,
+  /** Also the projects inside this one, for a view that shows whose papers are whose. */
+  childProjects?: boolean,
 ) {
   return runtime.runPromise(
     getEnvironmentScientSourcesOverview({
@@ -89,6 +91,7 @@ export function readScientSources(
       root,
       ...(scope ? { scope } : {}),
       ...(knownRevision ? { knownRevision } : {}),
+      ...(childProjects ? { childProjects } : {}),
     }),
   );
 }

@@ -17,6 +17,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools
 import { afterEach, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { McpSchema } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
@@ -97,16 +98,33 @@ it.effect("a library-mode agent tool runs through the real MCP layers with the s
       fixtures.push(base);
       const root = yield* Effect.promise(() => v1Project(base));
       const projectId = ProjectId.make("project-library-layers");
-      const resolver = workspaceResolverForTest(
-        new Map([[root, { projectId, scope: workspaceScopeForTest(`binding:${root}`, root) }]]),
+      const other = NodePath.join(base, "other");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(other);
+        await initializeScientProject({ root: other });
+      });
+      const otherId = ProjectId.make("project-library-layers-other");
+      const fixtureResolver = workspaceResolverForTest(
+        new Map([
+          [root, { projectId, scope: workspaceScopeForTest(`binding:${root}`, root) }],
+          [other, { projectId: otherId, scope: workspaceScopeForTest(`binding:${other}`, other) }],
+        ]),
       );
-      const resolveThread = () =>
-        resolver.resolveWorkspaceRoot(root).pipe(
-          Effect.map((resolved) => ({
-            ...resolved,
-            binding: { ...resolved.binding, environmentId, hostProjectId: projectId },
-          })),
-        );
+      const resolver = {
+        ...fixtureResolver,
+        resolveWorkspaceRoot: (path: string) =>
+          fixtureResolver.resolveWorkspaceRoot(path).pipe(
+            Effect.map((resolved) => ({
+              ...resolved,
+              binding: {
+                ...resolved.binding,
+                environmentId,
+                hostProjectId: path === other ? otherId : projectId,
+              },
+            })),
+          ),
+      };
+      const resolveThread = () => resolver.resolveWorkspaceRoot(root);
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: "provider-session",
@@ -131,7 +149,26 @@ it.effect("a library-mode agent tool runs through the real MCP layers with the s
         McpHttpServer.ScientSourcesToolkitRegistrationLive,
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(Layer.mock(ProjectService)({})),
+        Layer.provide(
+          Layer.mock(ProjectService)({
+            listShells: () => Effect.succeed([]),
+            getById: (id) =>
+              Effect.succeed(
+                id === otherId
+                  ? Option.some({
+                      id,
+                      title: "Other study",
+                      workspaceRoot: other,
+                      defaultModelSelection: null,
+                      scripts: [],
+                      createdAt: "2026-12-22T00:00:00.000Z",
+                      updatedAt: "2026-12-22T00:00:00.000Z",
+                      deletedAt: null,
+                    })
+                  : Option.none(),
+              ),
+          }),
+        ),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
             resolve: (presented) => Effect.succeed(presented === token ? scope : undefined),
@@ -170,7 +207,11 @@ it.effect("a library-mode agent tool runs through the real MCP layers with the s
         ),
       });
       expect(initialize.status).toBe(200);
-      const call = Effect.fn("libraryLayers.call")(function* (id: number, name: string) {
+      const call = Effect.fn("libraryLayers.call")(function* (
+        id: number,
+        name: string,
+        args: object = {},
+      ) {
         const response = yield* httpClient.post("/mcp", {
           headers: {
             ...headers,
@@ -182,7 +223,7 @@ it.effect("a library-mode agent tool runs through the real MCP layers with the s
               jsonrpc: "2.0",
               id,
               method: "tools/call",
-              params: { name, arguments: {} },
+              params: { name, arguments: args },
             }),
             "application/json",
           ),
@@ -227,6 +268,18 @@ it.effect("a library-mode agent tool runs through the real MCP layers with the s
       expect(yield* Effect.promise(() => listScientSourceRecords(library))).toMatchObject([
         { sourceId: beforeList.records[0]!.sourceId, title: "Study through the server layers" },
       ]);
+      // The thread names another project: the registry reaches the tool, and the answer says where.
+      const sourceId = pins[0]!.sourceId;
+      expect(
+        yield* call(5, "scient_sources_organize", {
+          projectId: otherId,
+          change: { action: "pin", sourceId },
+        }),
+      ).toMatchObject({ outcome: "pinned", project: { projectId: otherId, title: "Other study" } });
+      expect(yield* Effect.promise(() => readScientProjectPins(other))).toMatchObject([
+        { sourceId, pinnedBy: "agent" },
+      ]);
+      expect(yield* Effect.promise(() => readScientProjectPins(root))).toEqual(pins);
       expect(
         yield* Effect.promise(() =>
           NodeFSP.stat(NodePath.join(root, ".scient/sources")).then(

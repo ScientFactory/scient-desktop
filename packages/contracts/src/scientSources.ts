@@ -84,6 +84,11 @@ export const ScientSourcesOverviewRequest = Schema.Struct({
   starred: Schema.optionalKey(Schema.Boolean),
   /** The `revision` of the answer the client holds for this request; see `unchanged`. */
   knownRevision: Schema.optionalKey(NonEmptyString),
+  /**
+   * Also list the registered projects inside this one, with their papers. A client asks for them
+   * because one that reads `libraries` as sublibraries alone would try to edit them here.
+   */
+  childProjects: Schema.optionalKey(Schema.Boolean),
 });
 export type ScientSourcesOverviewRequest = typeof ScientSourcesOverviewRequest.Type;
 
@@ -1451,6 +1456,8 @@ export const ScientSourcesOverviewResult = Schema.Struct({
         folder: Schema.optionalKey(NonEmptyString),
         bibliography: Schema.optionalKey(Schema.Boolean),
         sourceIds: Schema.Array(NonEmptyString),
+        /** The project inside this one that the list belongs to; this project cannot edit it. */
+        projectId: Schema.optionalKey(NonEmptyString),
       }),
     ),
   ),
