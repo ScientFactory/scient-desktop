@@ -18,7 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import type { FeaturedModels } from "@t3tools/shared/model"; // SCIENT-FORK
+import type { FeaturedModels, ManifestDefaultModels } from "@t3tools/shared/model"; // SCIENT-FORK
 import { ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
@@ -147,6 +147,15 @@ export const featuredModels = (manifest: ModelManifestData): FeaturedModels => (
   accounts: manifest.agentFeaturedModels ?? BUNDLED_MODEL_MANIFEST.agentFeaturedModels ?? {},
   drivers: manifest.driverFeaturedModels ?? BUNDLED_MODEL_MANIFEST.driverFeaturedModels ?? {},
 });
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START
+/** The default each provider starts new chats on, and Scient Agent's matching subscription too. */
+export const manifestDefaults = (manifest: ModelManifestData): ManifestDefaultModels => {
+  const openai = manifest.providers?.codex?.defaults?.chat;
+  const anthropic = manifest.providers?.claudeAgent?.defaults?.chat;
+  return { codex: openai, "openai-codex": openai, claudeAgent: anthropic, anthropic };
+};
 // SCIENT-FORK:END
 
 function manifestUpdatedAtMs(manifest: ModelManifestData): number {

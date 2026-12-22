@@ -24,6 +24,7 @@ export function publishProviderSnapshot(
           provider.models,
           ModelManifest.featuredModels(manifest),
         ),
+        ModelManifest.manifestDefaults(manifest),
       ),
     },
     manifest.compatibility,

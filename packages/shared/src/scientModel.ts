@@ -14,10 +14,15 @@ import {
 import { codexModelFamily, type SelectableModelOption } from "./model.ts";
 import { isAgentModelDriver, resolveHiddenModels } from "./scientModelVisibility.ts";
 
-// Gemini Helium replaces Gemini 4 Hydrogen; Hydrogen remains the pick while an older agent lacks Helium.
+// Best first; the later ones are for an agent that doesn't offer the first yet.
 const PREFERRED_SUBSCRIPTION_MODELS: Readonly<Record<string, readonly string[]>> = {
-  "openai-codex": ["openai-codex/gpt-6.1-sol"],
-  anthropic: ["anthropic/claude-opus-5-5"],
+  "openai-codex": [
+    "openai-codex/gpt-6.3-astra",
+    "openai-codex/gpt-6.2-sol",
+    "openai-codex/gpt-6.1-sol",
+  ],
+  anthropic: ["anthropic/claude-opus-5-6", "anthropic/claude-opus-5-5"],
+  "google-ai-ultra": ["google-ai-ultra/gemini-helium", "google-ai-ultra/gemini-4-hydrogen"],
   "google-antigravity": [
     "google-antigravity/gemini-helium",
     "google-antigravity/gemini-4-hydrogen",
@@ -37,6 +42,7 @@ const AGENT_ACCOUNT_GROUP_ORDER = new Map([
   ["openai", 1],
   ["openai-codex", 1],
   ["google", 2],
+  ["google-ai-ultra", 2],
   ["google-antigravity", 2],
   ["google-gemini-cli", 2],
   ["google-vertex", 2],
@@ -162,7 +168,16 @@ function defaultReasoningLevel(
   return preferredAccountModel(driver, [model]) === undefined ? undefined : "high";
 }
 
-/** Resolve only implicit selections; explicit and persisted picks never pass through here. */
+/** The model manifest's defaults, by driver kind or agent account, as bare model IDs. */
+export type ManifestDefaultModels = Readonly<Record<string, string | undefined>>;
+
+/**
+ * Resolve only implicit selections; explicit and persisted picks never pass through here.
+ *
+ * The server passes `manifestDefaults` and publishes the result as `isDefault`; a client leaves it
+ * out and trusts that mark. The lists in this file serve what neither covers: an older CLI, a
+ * default the person hid, or Scient Agent accounts in the person's own order.
+ */
 export function resolveAutomaticModel(
   driver: ProviderDriverKind,
   models: ReadonlyArray<
@@ -174,28 +189,48 @@ export function resolveAutomaticModel(
       capabilities?: ModelCapabilities | null | undefined;
     }
   >,
+  manifestDefaults?: ManifestDefaultModels,
 ): string | undefined {
   const usable = models.filter((model) => !model.isLegacy && !model.unavailableReason);
   // A new selection should be one the picker shows by default, when any is usable.
   const shown = usable.filter((model) => !model.hiddenByDefault);
   const available = shown.length > 0 ? shown : usable;
   const builtIns = available.filter((model) => !model.isCustom);
+  const reported = available.find((model) => model.isDefault);
   const preferences =
     driver === "codex"
       ? PREFERRED_DEFAULT_CODEX_MODELS
       : driver === "claudeAgent"
-        ? ["claude-opus-5-5", "claude-fable-5-1"]
+        ? ["claude-opus-5-6", "claude-opus-5-5"]
         : [];
+  // An older CLI may offer only superseded models; a listed one beats the smallest current tier.
+  const listed = models.filter((model) => !model.isCustom && !model.unavailableReason);
+  // Scient Agent chooses within its first account.
+  const account = driver === "scient" ? (builtIns[0]?.slug.split("/")[0] ?? "") : undefined;
+  const manifestDefault =
+    manifestDefaults && Object.hasOwn(manifestDefaults, account ?? driver)
+      ? manifestDefaults[account ?? driver]
+      : undefined;
+  const decided =
+    manifestDefaults === undefined
+      ? reported && (account === undefined || reported.slug.startsWith(`${account}/`))
+        ? reported
+        : undefined
+      : builtIns.find((model) =>
+          account === undefined
+            ? codexModelFamily(model.slug) === manifestDefault
+            : model.slug === `${account}/${manifestDefault}`,
+        );
   const preferred =
+    decided ??
     preferredAccountModel(driver, builtIns) ??
     preferences.flatMap((slug) =>
-      builtIns.filter((model) =>
+      listed.filter((model) =>
         driver === "codex"
           ? codexModelFamily(model.slug) === slug
           : model.slug === slug || model.aliases?.includes(slug),
       ),
     )[0];
-  const reported = available.find((model) => model.isDefault);
   const fallback = DEFAULT_MODEL_BY_PROVIDER[driver];
   const selected =
     preferred ??
@@ -225,10 +260,12 @@ export function resolveAutomaticModel(
 export function applyAutomaticModelDefaults(
   driver: ProviderDriverKind,
   models: ReadonlyArray<ServerProviderModel>,
+  manifestDefaults: ManifestDefaultModels = {},
 ): ReadonlyArray<ServerProviderModel> {
   const selected = resolveAutomaticModel(
     driver,
     driver === "scient" ? sortAgentModelsByAccount(driver, models) : models,
+    manifestDefaults,
   );
   return models.map((model) => {
     // Built-in capability defaults affect new selections, not saved selection options.

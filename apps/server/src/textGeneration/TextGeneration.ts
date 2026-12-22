@@ -127,7 +127,7 @@ const resolveGeneration = Effect.fn("TextGeneration.resolveGeneration")(function
   const automaticModel =
     shown !== undefined && models.some((model) => model.slug === shown)
       ? shown
-      : resolveAutomaticModel(instance.driverKind, models);
+      : resolveAutomaticModel(instance.driverKind, models, {});
   // SCIENT-FORK:END
   const model =
     models.length > 0 &&
