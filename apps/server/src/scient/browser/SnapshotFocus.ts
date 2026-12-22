@@ -174,7 +174,12 @@ class Selection {
 
 const isMatch = (node: Node) => node.matches;
 const isUseful = (node: Node) => node.role === "heading" || CONTROL.test(node.role);
-const MATCH_FIRST = [isMatch, isUseful, () => true];
+/** The lines a test picks, with the headings and controls among them first. */
+const usefulFirst = (test: (node: Node) => boolean) => [
+  (node: Node) => test(node) && isUseful(node),
+  test,
+];
+const MATCH_FIRST = [...usefulFirst(isMatch), isUseful, () => true];
 
 const headingLevel = (node: Node) => Number(/\[level=(\d)\]/.exec(node.line)?.[1] ?? 6);
 
@@ -299,8 +304,7 @@ export const selectSnapshotTree = (tree: string, width: number, height: number) 
     const unit = node.record ?? closest(node, /^link$/) ?? node;
     (closest(unit, SITE_CHROME) ? navigation : content).add(unit);
   }
-  const isSeen = (node: Node) => onScreen.get(node) === true;
-  const seenFirst = [(node: Node) => isSeen(node) && isUseful(node), isSeen];
+  const seenFirst = usefulFirst((node) => onScreen.get(node) === true);
   const publish = (unit: Node, reserve = 0) =>
     unit.record
       ? selection.addRecord(unit, seenFirst, reserve)

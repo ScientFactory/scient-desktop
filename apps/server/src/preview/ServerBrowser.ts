@@ -4499,19 +4499,12 @@ const make = Effect.gen(function* () {
         const clickedAt = performance.now();
         const generation = tab.navigationGeneration;
         // SCIENT-FORK:END
-        // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
-        let downloadLink: boolean | undefined;
-        await recordAction(tab, "click", () =>
-          settleOnAuth(tab, async () => {
-            const clicked = ServerBrowserPage.click(
-              tab.page,
-              clickInput,
-              pointerFor(tab),
-              assertCurrent,
-            );
-            ({ downloadLink } = await clicked);
-          }),
+        // SCIENT-FORK
+        const { downloadLink } = await recordAction(tab, "click", () =>
+          // SCIENT-FORK
+          ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent),
         );
+        // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
         // A dialog the click opened stops the page until it is answered.
         if (tab.dialog) return { dialog: dialogStatus(tab) };
         // A navigation the click started may still turn out to be a download, and a download

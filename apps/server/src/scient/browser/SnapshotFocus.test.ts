@@ -173,4 +173,8 @@ it("keeps the match and controls of a record too large to show whole", () => {
   const { accessibilityTree } = focusSnapshot(tree, "", "needle");
   expect(accessibilityTree).toContain("needle here");
   expect(accessibilityTree).toContain('button "Approve" [ref=e7]');
+  // A matching control comes before the many lines that only mention it.
+  expect(
+    focusSnapshot(`${tree}\n  - button "Filler" [ref=e8]`, "", "filler").accessibilityTree,
+  ).toContain('button "Filler" [ref=e8]');
 });
