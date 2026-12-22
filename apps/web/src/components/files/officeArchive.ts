@@ -3,6 +3,7 @@ import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import JSZip from "jszip";
 import { checkZipDirectory } from "@t3tools/client-runtime/zip/directory";
 import { SaxesParser } from "saxes";
+import { wordPreviewAlignment } from "~/scient/office/wordAlignment"; // SCIENT-FORK
 import { externalUrl } from "./office/links";
 import { columnDigitWidth } from "./office/sheet-sizing";
 
@@ -1410,6 +1411,10 @@ export async function prepareOffice(
     });
     parser.write(xml).close();
     xml = omitXmlRanges(xml, removed);
+    // SCIENT-FORK:START — resolve Word paragraph alignment in the bounded preview copy.
+    const styles = await result.archive.file("word/styles.xml")?.async("string");
+    xml = wordPreviewAlignment(xml, styles ?? "");
+    // SCIENT-FORK:END
     result.archive.file(root, xml);
   }
   return {
