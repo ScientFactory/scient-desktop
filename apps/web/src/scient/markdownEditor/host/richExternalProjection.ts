@@ -1,16 +1,20 @@
 import type { MarkdownExternalUpdate } from "@scientfactory/scient-markdown";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 
+import { MarkdownLedgerRefusedError } from "../parsing/markdownLedgerWorker";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import type { ScientReadySourceUpdate } from "../prosemirror/session";
 import type { ScientMarkdownEditorView } from "../prosemirror/view";
 
 /** An outdated parse asks again after this: its parse is kept, so the next round is quick. */
 const RETRY_DELAY_MS = 100;
-/** A parse something else cancelled, with the editor unchanged, is tried this often at most. */
-const CANCELLED_ATTEMPTS = 3;
-/** While composing, the document is asked again at least this often. */
-const COMPOSITION_RECHECK_MS = 1_000;
+/**
+ * A parse another preparation cancelled is tried again, each time waiting twice as long, up to
+ * this: the change is still shown, and nothing keeps parsing against what cancels it.
+ */
+const MAX_CANCELLED_DELAY_MS = 5_000;
+/** While composing or catching up, the document is asked again at least this often. */
+const RECHECK_MS = 1_000;
 
 /** One outside change, prepared against one editor document. */
 interface PreparedKey {
@@ -24,7 +28,7 @@ interface PreparedKey {
 type Prepared =
   | { readonly kind: "pending"; readonly cancel: () => void }
   | { readonly kind: "ready"; readonly key: PreparedKey; readonly update: ScientReadySourceUpdate }
-  | { readonly kind: "failed"; readonly key: PreparedKey };
+  | { readonly kind: "failed"; readonly key: PreparedKey; readonly reason: string };
 
 function keyOf(controller: ScientMarkdownEditorView, update: MarkdownExternalUpdate): PreparedKey {
   return {
@@ -80,14 +84,15 @@ function resumeLater(slot: EditorSlot, delay: number): void {
 }
 
 /**
- * Shows outside changes in Rendered without a whole parse on the main thread: a long one is parsed
- * in the worker while the document waits, then shown when the document reads the file again.
- * Refused text gets `null`, so the document keeps its usual handling.
+ * Outside changes wait while Rendered catches up or a worker parses the file. Read the
+ * file again before applying the result. On refusal, paired views hand off to Source
+ * through `onRefused`. An unpaired view returns `null` for ordinary conflict handling.
  */
 export function registerRichExternalProjection(
   controller: ScientMarkdownEditorView,
   persistence: MarkdownPersistenceLease,
   onShown: (editVersion: number) => void,
+  onRefused?: (error: MarkdownLedgerRefusedError) => void,
 ): () => void {
   let slot = slots.get(controller);
   if (slot === undefined) {
@@ -119,12 +124,35 @@ export function registerRichExternalProjection(
     resumeLater(shared, 0);
   });
 
+  let refused = false;
+  const refuse = (reason: string) => {
+    if (onRefused === undefined) return null;
+    if (!refused) {
+      refused = true;
+      // After this round: Source takes the document and asks again with its own projection.
+      const error = new MarkdownLedgerRefusedError(reason);
+      queueMicrotask(() => {
+        if (!detached) onRefused(error);
+      });
+    }
+    return "defer" as const;
+  };
+
   const unregister = persistence.registerExternalProjection((update) => {
     if (detached) return null;
     if (controller.isComposing()) {
       waitingForComposition = true;
       // Recheck even if the browser removes a composing field without a final event.
-      resumeLater(shared, COMPOSITION_RECHECK_MS);
+      resumeLater(shared, RECHECK_MS);
+      return "defer";
+    }
+    if (
+      controller.session.session.draftSource !== update.previousSource &&
+      controller.session.pendingWriteback === null
+    ) {
+      // Catching up with the document (a long parse in the worker): it resumes the document once
+      // it shows it. Rechecked in case nothing does.
+      resumeLater(shared, RECHECK_MS);
       return "defer";
     }
     const current = shared.prepared;
@@ -132,13 +160,17 @@ export function registerRichExternalProjection(
     if (current?.kind === "pending") return "defer";
     const key = keyOf(controller, update);
     if (current !== null && sameKey(current.key, key))
-      return current.kind === "ready" ? showReady(update, current.update) : null;
+      return current.kind === "ready" ? showReady(update, current.update) : refuse(current.reason);
     shared.prepared = null;
     const result = controller.session.prepareSourceUpdate(update);
     if (result.kind === "ready") {
       // Kept until shown: every registration is asked in one round and applies this one.
       shared.prepared = { kind: "ready", key, update: result };
       return showReady(update, result);
+    }
+    if (result.kind === "failed") {
+      shared.prepared = { kind: "failed", key, reason: result.reason };
+      return refuse(result.reason);
     }
     if (result.kind !== "pending") return null;
     const pending: Prepared = { kind: "pending", cancel: () => result.cancel() };
@@ -149,7 +181,7 @@ export function registerRichExternalProjection(
         shared.prepared =
           outcome.kind === "ready"
             ? { kind: "ready", key, update: outcome }
-            : { kind: "failed", key };
+            : { kind: "failed", key, reason: outcome.reason };
         resumeLater(shared, 0);
       } else if (outcome.kind === "stale") {
         // The writer edited during the parse; the session kept the parse for the next round.
@@ -157,11 +189,13 @@ export function registerRichExternalProjection(
         shared.cancellations = 0;
         resumeLater(shared, RETRY_DELAY_MS);
       } else {
-        // Cancelled by someone else with nothing edited: try again a few times, then give up.
+        // Cancelled by another preparation: never a refusal, asked again later.
+        shared.prepared = null;
         shared.cancellations += 1;
-        shared.prepared =
-          shared.cancellations < CANCELLED_ATTEMPTS ? null : { kind: "failed", key };
-        resumeLater(shared, RETRY_DELAY_MS * 2 ** (shared.cancellations - 1));
+        resumeLater(
+          shared,
+          Math.min(RETRY_DELAY_MS * 2 ** (shared.cancellations - 1), MAX_CANCELLED_DELAY_MS),
+        );
       }
     });
     return "defer";

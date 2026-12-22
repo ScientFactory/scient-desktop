@@ -4,7 +4,7 @@ import {
 } from "@scientfactory/scient-markdown";
 import { EnvironmentId } from "@t3tools/contracts";
 import { TextSelection } from "prosemirror-state";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   MarkdownLedgerCancelledError,
@@ -175,6 +175,10 @@ function setup(initial: string) {
     },
   };
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("outside changes in the Rendered view", () => {
   it("shows a bounded outside change at once, in place", async () => {
@@ -399,14 +403,20 @@ describe("outside changes in the Rendered view", () => {
     detach();
   });
 
-  it("gives up, after a few tries, a parse something else keeps cancelling", async () => {
+  it("tries a parse other work keeps cancelling again, waiting longer each time, until it shows the change", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     using h = setup(LONG);
-    const detach = registerRichExternalProjection(h.controller, h.lease, () => {});
+    const shown: number[] = [];
+    const detach = registerRichExternalProjection(h.controller, h.lease, (version) =>
+      shown.push(version),
+    );
     h.setDisk(BOTH_ENDS);
     void h.lease.refresh();
+    await settle();
     const ours = () => h.gate.calls.filter((call) => call.source === BOTH_ENDS).length;
-    for (let round = 1; round <= 3; round += 1) {
-      await vi.waitFor(() => expect(ours()).toBe(round));
+    expect(ours()).toBe(1);
+    // More cancellations in a row than the view once took before giving up.
+    for (let round = 1; round <= 4; round += 1) {
       // Another caller's whole parse replaces this view's, with the editor unchanged.
       const other = h.session.prepareSourceUpdate({
         previousSource: LONG,
@@ -418,12 +428,57 @@ describe("outside changes in the Rendered view", () => {
         editVersion: 1,
       } as never);
       expect(other.kind).toBe("pending");
+      await settle();
+      // The document waits for the view: a cancelled parse is never taken as a refusal.
+      expect(h.lease.getSnapshot()).toMatchObject({ draftSource: LONG, pending: true });
+      // Asked again only once its wait, twice the last one, is over: no busy loop.
+      await vi.advanceTimersByTimeAsync(100 * 2 ** (round - 1) - 1);
+      await settle();
+      expect(ours()).toBe(round);
+      await vi.advanceTimersByTimeAsync(1);
+      await settle();
+      expect(ours()).toBe(round + 1);
     }
-    // The document's usual handling takes over: the clean draft takes the file.
+    vi.useRealTimers();
+    h.gate.finish(h.gate.calls.findLastIndex((call) => call.source === BOTH_ENDS));
     await vi.waitFor(() => expect(h.lease.getSnapshot().draftSource).toBe(BOTH_ENDS));
-    expect(ours()).toBe(3);
-    expect(h.lease.getSnapshot().pending).toBe(false);
+    // Shown by the view, as prepared in the worker.
+    expect(h.session.session.draftSource).toBe(BOTH_ENDS);
+    expect(h.applies()).toBe(1);
+    expect(shown).toEqual([1]);
+    expect(ours()).toBe(5);
+    expect(h.lease.getSnapshot()).toMatchObject({ pending: false, conflict: null });
     detach();
+  });
+
+  it("hands a text the parser refuses to Source while the document waits, once", async () => {
+    using h = setup(LONG);
+    const refused: unknown[] = [];
+    const detach = registerRichExternalProjection(
+      h.controller,
+      h.lease,
+      () => {},
+      (error) => refused.push(error),
+    );
+    h.setDisk(WITH_DEFINITION);
+    void h.lease.refresh();
+    await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
+    h.gate.refuse();
+    await vi.waitFor(() => expect(refused).toHaveLength(1));
+    expect(refused[0]).toBeInstanceOf(MarkdownLedgerRefusedError);
+    // Neither taken nor kept as a conflict: the document waits for Source to take over.
+    await settle();
+    expect(h.lease.getSnapshot()).toMatchObject({
+      draftSource: LONG,
+      pending: true,
+      conflict: null,
+    });
+    expect(h.gate.calls).toHaveLength(1);
+    expect(refused).toHaveLength(1);
+    // The view is taken down: the document goes on, here without a rich view.
+    detach();
+    await vi.waitFor(() => expect(h.lease.getSnapshot().draftSource).toBe(WITH_DEFINITION));
+    expect(h.lease.getSnapshot()).toMatchObject({ pending: false, conflict: null });
   });
 
   it("leaves a text the parser refuses to the document's usual handling, without looping", async () => {
