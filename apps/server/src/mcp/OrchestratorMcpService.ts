@@ -3405,34 +3405,49 @@ const make = Effect.gen(function* () {
         ProviderInstanceRegistry.ProviderInstanceRegistry,
       );
       if (input.refresh === true) {
-        yield* providerRegistry.invalidateModelCaches({ cwd, fresh: true });
-        yield* providerRegistry.refresh();
-        if (Option.isSome(providerInstances)) {
-          const refreshedProviders = yield* loadProviders;
-          const instances = yield* providerInstances.value.listInstances;
-          yield* Effect.forEach(
-            instances.filter(
-              (instance) =>
-                instance.refreshModels !== undefined &&
-                refreshedProviders.some(
-                  (provider) =>
-                    provider.instanceId === instance.instanceId &&
-                    provider.enabled &&
-                    provider.installed,
-                ),
-            ),
-            (instance) =>
-              (instance.refreshModels?.() ?? Effect.void).pipe(
-                Effect.ignore({ log: true }),
-                Effect.andThen(
-                  instance.driverKind === "scient"
-                    ? providerRegistry.synchronizeInstanceSnapshot(instance)
-                    : providerRegistry.refreshInstance(instance.instanceId),
-                ),
+        yield* Effect.gen(function* () {
+          const reservations = new Map<
+            import("@t3tools/provider-core/server/driver").ProviderInstance,
+            Effect.Effect<void, import("./../provider/Errors.ts").ProviderDriverError>
+          >();
+          if (Option.isSome(providerInstances)) {
+            for (const instance of yield* providerInstances.value.listInstances) {
+              if (instance.driverKind === "scient")
+                reservations.set(
+                  instance,
+                  yield* providerRegistry.reserveInstanceModelRefresh(instance),
+                );
+            }
+          }
+          yield* providerRegistry.invalidateModelCaches({ cwd, fresh: true });
+          yield* providerRegistry.refresh();
+          if (Option.isSome(providerInstances)) {
+            const refreshedProviders = yield* loadProviders;
+            const instances = yield* providerInstances.value.listInstances;
+            yield* Effect.forEach(
+              instances.filter(
+                (instance) =>
+                  instance.refreshModels !== undefined &&
+                  refreshedProviders.some(
+                    (provider) =>
+                      provider.instanceId === instance.instanceId &&
+                      provider.enabled &&
+                      provider.installed,
+                  ),
               ),
-            { concurrency: "unbounded", discard: true },
-          );
-        }
+              (instance) =>
+                (reservations.get(instance) ?? instance.refreshModels?.() ?? Effect.void).pipe(
+                  Effect.ignore({ log: true }),
+                  Effect.andThen(
+                    instance.driverKind === "scient"
+                      ? providerRegistry.synchronizeInstanceSnapshot(instance)
+                      : providerRegistry.refreshInstance(instance.instanceId),
+                  ),
+                ),
+              { concurrency: "unbounded", discard: true },
+            );
+          }
+        }).pipe(Effect.scoped);
       }
       const cachedProviders = yield* loadProviders;
       // Periodic health checks need a client lease, so a headless or peer-driven host re-probes here.

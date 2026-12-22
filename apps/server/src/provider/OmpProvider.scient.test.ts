@@ -11,7 +11,7 @@ import { ompTarget } from "./omp/OmpTarget.ts";
 const at = "2026-12-22T12:00:00.000Z";
 
 describe("Scient native model freshness", () => {
-  it.effect.each(["fresh", "failed", "legacy", "omp", "transport"] as const)(
+  it.effect.each(["fresh", "failed", "legacy", "omp", "transport", "cold"] as const)(
     "projects %s discovery honestly",
     (scenario) =>
       Effect.gen(function* () {
@@ -34,7 +34,7 @@ describe("Scient native model freshness", () => {
                     success: false,
                     error: "Process closed during auxiliary listing",
                   };
-                if (fresh && scenario === "transport")
+                if (fresh && (scenario === "transport" || scenario === "cold"))
                   return {
                     type: "response",
                     id: command.id,
@@ -51,12 +51,16 @@ describe("Scient native model freshness", () => {
                     command.type === "get_available_commands"
                       ? { commands: [] }
                       : {
-                          models: [
-                            {
-                              provider: "native",
-                              id: fresh && scenario === "fresh" ? "new-model" : "cached-model",
-                            },
-                          ],
+                          models:
+                            scenario === "cold"
+                              ? []
+                              : [
+                                  {
+                                    provider: "native",
+                                    id:
+                                      fresh && scenario === "fresh" ? "new-model" : "cached-model",
+                                  },
+                                ],
                           ...(!fresh && scenario === "transport"
                             ? { freshness: { lastSuccessAt: at, pending: false, error: null } }
                             : {}),
@@ -84,8 +88,14 @@ describe("Scient native model freshness", () => {
             }),
         ).pipe(Effect.provideService(ForceNativeModelRefresh, true));
         expect(result.models[0]?.slug).toBe(
-          `native/${scenario === "fresh" ? "new-model" : "cached-model"}`,
+          scenario === "cold"
+            ? undefined
+            : `native/${scenario === "fresh" ? "new-model" : "cached-model"}`,
         );
+        if (scenario === "cold") {
+          expect(result.modelFreshness?.error).toBe("Could not refresh models.");
+          expect(result.modelFreshness?.lastSuccessAt).toBeNull();
+        }
         const refreshes = commands.filter((command) => command.type === "refresh_models");
         expect(refreshes).toHaveLength(scenario === "legacy" || scenario === "omp" ? 0 : 1);
         if (refreshes[0]) expect(refreshes[0].force).toBe(true);

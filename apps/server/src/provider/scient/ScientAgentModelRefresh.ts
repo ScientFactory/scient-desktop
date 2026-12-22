@@ -51,7 +51,7 @@ export const makeScientAgentModelRefresh = Effect.fn("makeScientAgentModelRefres
                 ? (previous?.modelFreshness?.lastSuccessAt ?? null)
                 : null,
               pending: false,
-              error: "Could not refresh models. Showing the saved list.",
+              error: "Could not refresh models.",
             },
           };
     if (current.modelFreshness) yield* Ref.set(lastKnown, current);

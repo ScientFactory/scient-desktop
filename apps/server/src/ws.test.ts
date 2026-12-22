@@ -1,4 +1,7 @@
-import { makeModelRefreshRequests } from "./provider/ModelRefreshRequests.ts";
+import {
+  makeModelRefreshRequests,
+  makeInstanceModelRefreshReservations,
+} from "./provider/ModelRefreshRequests.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
@@ -5321,13 +5324,13 @@ it.effect(
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
 // SCIENT-FORK:START — actual RPC path uses the registry's cross-client refresh owner.
-it.effect(
-  "coalesces model refresh RPCs before probes and publishes all providers before reporting failures",
-  () =>
+it.effect.each([false, true])(
+  "coalesces model refresh RPCs (workspace banner: %s) and publishes failures",
+  (banner) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("scient");
       const otherId = ProviderInstanceId.make("other");
-      const first = makeTestServerProvider({
+      let first = makeTestServerProvider({
         instanceId,
         driver: ProviderDriverKind.make("scient"),
         models: [{ slug: "native/saved", name: "Saved", isCustom: false, capabilities: null }],
@@ -5337,6 +5340,9 @@ it.effect(
         driver: ProviderDriverKind.make("scient"),
       });
       const runModelRefreshRequest = yield* makeModelRefreshRequests();
+      const reserveInstanceModelRefresh = yield* makeInstanceModelRefreshReservations();
+      const forced = yield* Deferred.make<void>();
+      const bannerStarted = yield* Deferred.make<void>();
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       let probes = 0;
@@ -5351,15 +5357,19 @@ it.effect(
           refreshModels: () =>
             Effect.suspend(() => {
               forces++;
-              return fail
-                ? Effect.fail(
-                    new ProviderDriverError({
-                      driver: first.driver,
-                      instanceId,
-                      detail: "Synthetic failure with cached models",
-                    }),
-                  )
-                : Effect.void;
+              return Deferred.succeed(forced, undefined).pipe(
+                Effect.andThen(
+                  fail
+                    ? Effect.fail(
+                        new ProviderDriverError({
+                          driver: first.driver,
+                          instanceId,
+                          detail: "Could not refresh models.",
+                        }),
+                      )
+                    : Effect.void,
+                ),
+              );
             }),
         }),
         makeTestProviderInstance({
@@ -5376,6 +5386,15 @@ it.effect(
         layerServerConfigRpcServices("model-refresh-test"),
         overrideService(ProviderRegistry.ProviderRegistry, {
           runModelRefreshRequest,
+          reserveInstanceModelRefresh,
+          refreshWorkspaceSnapshot: () =>
+            Effect.sync(() => {
+              probes++;
+            }).pipe(
+              Effect.andThen(Deferred.succeed(bannerStarted, undefined)),
+              Effect.andThen(Deferred.await(forced)),
+              Effect.as([first, other]),
+            ),
           getProviders: Effect.succeed([first, other]),
           invalidateModelCaches: () => Effect.void,
           refresh: () =>
@@ -5429,25 +5448,33 @@ it.effect(
           _tag: "Request",
           id: RpcMessage.RequestId(id),
           tag: WS_METHODS.serverRefreshProviders,
-          payload: { refreshModels: true },
+          payload: {
+            refreshModels: true,
+            ...(banner && client === 1 ? { instanceId, cwd: "/tmp/model-refresh-banner" } : {}),
+          },
           headers: Headers.empty,
         });
       yield* request(0, "one");
       yield* Deferred.await(started);
       yield* request(1, "two");
-      yield* Effect.yieldNow;
-      assert.equal(probes, 1);
+      if (banner) yield* Deferred.await(bannerStarted);
+      else yield* Effect.yieldNow;
+      assert.equal(probes, banner ? 2 : 1);
       yield* Deferred.succeed(release, undefined);
       yield* Queue.take(exits);
       yield* Queue.take(exits);
       assert.equal(forces, 1);
       assert.equal(otherRefreshes, 1);
-      assert.deepEqual(synchronized, [instanceId, otherId]);
+      assert.equal(synchronized.filter((id) => id === instanceId).length, banner ? 2 : 1);
+      assert.equal(synchronized.filter((id) => id === otherId).length, 1);
       fail = true;
+      first = { ...first, models: [] };
       synchronized.length = 0;
       yield* request(0, "three");
       const failed = yield* Queue.take(exits);
       assert.propertyVal(failed, "_tag", "Failure");
+      assert.notInclude(JSON.stringify(failed), "saved list");
+      assert.include(JSON.stringify(failed), "Could not refresh models.");
       assert.equal(otherRefreshes, 2);
       assert.deepEqual(synchronized, [instanceId, otherId]);
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),

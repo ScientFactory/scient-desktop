@@ -212,7 +212,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
                     freshness: {
                       lastSuccessAt: cached.freshness?.lastSuccessAt ?? null,
                       pending: false,
-                      error: "Could not refresh models. Showing the saved list.",
+                      error: "Could not refresh models.",
                     },
                   })),
                 ),

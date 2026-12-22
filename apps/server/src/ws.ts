@@ -2729,6 +2729,22 @@ export const layerServerConfigWsRpc = (options: {
               return { providers: [] };
             }
             const refresh = Effect.gen(function* () {
+              const reservations = new Map<
+                import("@t3tools/provider-core/server/driver").ProviderInstance,
+                Effect.Effect<void, import("./provider/Errors.ts").ProviderDriverError>
+              >();
+              if (input.refreshModels) {
+                for (const instance of yield* providerInstances.listInstances) {
+                  if (
+                    instance.driverKind === "scient" &&
+                    (input.instanceId === undefined || input.instanceId === instance.instanceId)
+                  )
+                    reservations.set(
+                      instance,
+                      yield* providerRegistry.reserveInstanceModelRefresh(instance),
+                    );
+                }
+              }
               if (input.refreshModels) {
                 yield* providerRegistry.invalidateModelCaches({
                   instanceId: input.instanceId,
@@ -2796,7 +2812,9 @@ export const layerServerConfigWsRpc = (options: {
                     )
                   )
                     continue;
-                  const result = yield* instance.refreshModels().pipe(Effect.result);
+                  const result = yield* (
+                    reservations.get(instance) ?? instance.refreshModels()
+                  ).pipe(Effect.result);
                   providers = yield* instance.driverKind === "scient"
                     ? providerRegistry.synchronizeInstanceSnapshot(instance)
                     : providerRegistry.refreshInstance(instance.instanceId);
@@ -2818,6 +2836,7 @@ export const layerServerConfigWsRpc = (options: {
               }
               return providers;
             }).pipe(
+              Effect.scoped,
               Effect.provideService(ProviderRegistry.ProviderRegistry, providerRegistry),
               Effect.provideService(
                 ProjectStore.ProjectStoreV2,

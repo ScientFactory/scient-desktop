@@ -223,6 +223,8 @@ function makeRegistry(
     });
 
     const registry: ProviderRegistry.ProviderRegistry["Service"] = {
+      reserveInstanceModelRefresh: (instance) =>
+        Effect.succeed(instance.refreshModels?.() ?? Effect.void),
       runModelRefreshRequest: (_key, run) => run,
       getProviders: Ref.get(providersRef),
       // SCIENT-FORK: publish a completed model refresh without a probe.

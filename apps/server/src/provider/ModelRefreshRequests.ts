@@ -36,3 +36,70 @@ export const makeModelRefreshRequests = Effect.fn("makeModelRefreshRequests")(fu
       }),
     );
 });
+
+/** Reserve by live instance before a caller waits on its own preliminary probes.
+ * Keep completed work until every overlapping caller has consumed its reservation.
+ */
+export const makeInstanceModelRefreshReservations = Effect.fn(
+  "makeInstanceModelRefreshReservations",
+)(function* () {
+  const scope = yield* Effect.scope;
+  type Instance = import("@t3tools/provider-core/server/driver").ProviderInstance;
+  type DriverError = import("./Errors.ts").ProviderDriverError;
+  type Flight = {
+    users: number;
+    started: boolean;
+    completed: boolean;
+    done: Deferred.Deferred<void, DriverError>;
+  };
+  const flights = new Map<Instance, Flight>();
+  const cleanup = (instance: Instance, flight: Flight) => {
+    if (flight.users === 0 && (!flight.started || flight.completed)) flights.delete(instance);
+  };
+  return (instance: Instance) =>
+    Effect.gen(function* () {
+      const flight = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          let current = flights.get(instance);
+          if (!current) {
+            current = {
+              users: 0,
+              started: false,
+              completed: false,
+              done: Deferred.makeUnsafe<void, DriverError>(),
+            };
+            flights.set(instance, current);
+          }
+          current.users++;
+          return current;
+        }),
+        (current) =>
+          Effect.sync(() => {
+            current.users--;
+            cleanup(instance, current);
+          }),
+      );
+      return Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const start = yield* Effect.sync(() => {
+            if (flight.started) return false;
+            flight.started = true;
+            return true;
+          });
+          if (start)
+            yield* restore(instance.refreshModels?.() ?? Effect.void).pipe(
+              Effect.exit,
+              Effect.flatMap((exit) => Deferred.done(flight.done, exit)),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  flight.completed = true;
+                  cleanup(instance, flight);
+                }),
+              ),
+              Effect.forkIn(scope),
+            );
+          return yield* restore(Deferred.await(flight.done));
+        }),
+      );
+    });
+});

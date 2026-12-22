@@ -1,4 +1,7 @@
-import { makeModelRefreshRequests } from "./ModelRefreshRequests.ts";
+import {
+  makeModelRefreshRequests,
+  makeInstanceModelRefreshReservations,
+} from "./ModelRefreshRequests.ts";
 import {
   defaultInstanceIdForDriver,
   type ProviderSetupError,
@@ -200,6 +203,9 @@ export interface ProviderRegistryShape {
    * minutes. When it changed, recheck latest CLI versions and probe providers.
    */
   readonly refreshModelCatalog: Effect.Effect<void>;
+  readonly reserveInstanceModelRefresh: (
+    instance: ProviderInstance,
+  ) => Effect.Effect<Effect.Effect<void, ProviderDriverError>, never, Scope.Scope>;
   readonly runModelRefreshRequest: (
     key: string,
     run: Effect.Effect<ReadonlyArray<ServerProvider>, ProviderSetupError>,
@@ -829,6 +835,7 @@ export const layer = Layer.effect(
     );
     const serviceScope = yield* Effect.scope;
     const runModelRefreshRequest = yield* makeModelRefreshRequests();
+    const reserveInstanceModelRefresh = yield* makeInstanceModelRefreshReservations();
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -2372,6 +2379,7 @@ export const layer = Layer.effect(
       getProviders: Ref.get(providersRef),
       synchronizeInstanceSnapshot,
       runModelRefreshRequest,
+      reserveInstanceModelRefresh,
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>
@@ -2432,6 +2440,9 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
   ProviderRegistry,
   ProviderRegistry.of({
     getProviders: Effect.succeed([]),
+    reserveInstanceModelRefresh: Effect.fn("ProviderRegistry.reserveInstanceModelRefresh")(
+      (instance) => Effect.succeed(instance.refreshModels?.() ?? Effect.void),
+    ),
     runModelRefreshRequest: Effect.fn("ProviderRegistry.runModelRefreshRequest")(
       (_key, run) => run,
     ),
