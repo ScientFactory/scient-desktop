@@ -109,7 +109,8 @@ export function latexVerbatimArgumentEnd(source: string, opening: number): numbe
 }
 
 const inlineLiterals = ["verb", "lstinline", "mintinline"];
-const environments = /verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?|filecontents\*?/u;
+const environments =
+  /verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?|SaveVerbatim|filecontents\*?/u;
 const literalEnvironment = new RegExp("^(?:" + environments.source + ")$", "u");
 // With no comments, only whitespace can separate an opener from its name.
 // A possible opener (even an escaped one) still goes through the scanner.

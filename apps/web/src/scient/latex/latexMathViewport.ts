@@ -13,6 +13,9 @@ export function installLatexMathViewport(math: MathfieldElement, viewport: HTMLE
       dispose: () => {},
     };
   }
+  const pane = viewport
+    .closest("[data-live-typesetting]")
+    ?.closest<HTMLElement>(".scient-latex-visual-scroll");
   let editing = false;
   let rememberedOffset = 0;
   let restorePending = false;
@@ -43,12 +46,12 @@ export function installLatexMathViewport(math: MathfieldElement, viewport: HTMLE
     }
     if (caretPending && !pointerDown) {
       caretPending = false;
-      if (max > 0 && math.hasFocus() && math.selectionIsCollapsed) {
+      if ((max > 0 || pane) && math.hasFocus() && math.selectionIsCollapsed) {
         const caret = math.shadowRoot?.querySelector(".ML__caret,.ML__text-caret");
         const bounds = viewport.getBoundingClientRect();
         const ink = caret?.getBoundingClientRect();
         const scale = bounds.width / viewport.offsetWidth;
-        if (ink && scale > 0) {
+        if (ink && scale > 0 && max > 0) {
           if (ink.right > bounds.right - 8 * scale)
             viewport.scrollLeft = Math.min(
               max,
@@ -59,6 +62,14 @@ export function installLatexMathViewport(math: MathfieldElement, viewport: HTMLE
               0,
               viewport.scrollLeft + (ink.left - bounds.left) / scale - 8,
             );
+        }
+        // Leaving Fit width can expand the page beyond Split while the
+        // formula itself now fits. Keep the focused caret in the pane too.
+        if (pane && ink && pane.scrollWidth > pane.clientWidth && !max) {
+          const edge = pane.getBoundingClientRect();
+          const end = edge.left + pane.clientWidth;
+          if (ink.left < edge.left + 8) pane.scrollLeft += ink.left - edge.left - 8;
+          else if (ink.right > end - 8) pane.scrollLeft += ink.right - end + 8;
         }
       }
     }
@@ -113,7 +124,10 @@ export function installLatexMathViewport(math: MathfieldElement, viewport: HTMLE
     pointerDown = false;
     revealCaret();
   };
-  const stopResize = observeResize([viewport, math], schedule);
+  const stopResize = observeResize(pane ? [viewport, math, pane] : [viewport, math], () => {
+    if (pane && editing) caretPending = true;
+    schedule();
+  });
   const listeners = new AbortController();
   const { signal } = listeners;
   viewport.addEventListener("scroll", schedule, { signal });

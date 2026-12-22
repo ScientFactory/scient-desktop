@@ -447,6 +447,16 @@ function mathModel(math: MathfieldElement): MathModel | null {
   return model;
 }
 
+/** A queued insertion needs the actual clicked atom on one side of the caret.
+ * An offset at the end of a fraction is not the end of its denominator. */
+export function mathCaretAtHit(math: MathfieldElement, offset: number, atomId: string): boolean {
+  const model = mathModel(math);
+  if (!model || !atomId || !math.selectionIsCollapsed || math.position !== offset || offset < 0)
+    return false;
+  const left = model.at(offset);
+  return !!left && (left.id === atomId || left.rightSibling?.id === atomId);
+}
+
 function isMathFormattingScope(atom: MathAtom): boolean {
   return (
     Boolean(mathFormattingScopeCommand(atom)) ||

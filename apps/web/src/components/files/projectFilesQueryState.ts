@@ -399,6 +399,11 @@ export function useProjectFileQuery(
   relativePath: string | null,
   enabled = true,
   providedResolve?: MessageResolver,
+  // SCIENT-FORK:START — an optional presentation subscription for the file panel.
+  draftView?: (
+    draft: ReturnType<typeof optimisticFileAtom>,
+  ) => Atom.Atom<Atom.Type<ReturnType<typeof optimisticFileAtom>>>,
+  // SCIENT-FORK:END
 ): ProjectFileQueryState {
   const currentMessages = useMessages();
   const resolve = providedResolve ?? currentMessages;
@@ -418,9 +423,10 @@ export function useProjectFileQuery(
   // The host rejected this path (gone, renamed, now a folder); kept contents would autosave it back.
   const readData = readError ? null : AsyncResult.getOrElse(result, () => null);
   const isMissing = readData?.exists === false;
-  const optimisticResult = useAtomValue(
-    optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
-  );
+  // SCIENT-FORK:START — all other readers observe the original draft directly.
+  const draft = optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH);
+  const optimisticResult = useAtomValue(draftView ? draftView(draft) : draft);
+  // SCIENT-FORK:END
   const optimisticFile =
     !enabled || relativePath === null || (readError !== null && optimisticResult?.saved)
       ? null

@@ -17,6 +17,7 @@ import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects"
 import type { EnvironmentId, ProjectReadFileResult } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { isLatexManuscript as isManuscript } from "../../latex/latexManuscript";
 import { randomUUID } from "~/lib/utils";
 import { isScientMarkdownDocumentPath } from "../markdownDocumentPaths";
 
@@ -114,7 +115,7 @@ export interface MarkdownPersistenceLease {
   ) => Promise<DocumentPersistenceCurrentReview | null>;
   readonly reviewUnchangedRefusal: (currentRevision: string | null) => Promise<boolean>;
   readonly resolveWithLocal: (revision: string) => Promise<boolean>;
-  readonly resolveWithDisk: () => Promise<boolean>;
+  readonly resolveWithDisk: (revision?: string) => Promise<boolean>;
   readonly resolveRestoredDraft: (choice: "keep" | "file") => Promise<boolean>;
   readonly restoreRecovery: () => boolean;
   readonly holdForRename: () => (() => void) | null;
@@ -294,6 +295,7 @@ export class MarkdownPersistenceRegistry {
       snapshot.authorizedCurrentReview !== null ||
       snapshot.attention !== null ||
       snapshot.currentMissing ||
+      (snapshot.conflict && isManuscript(entry.target.relativePath)) ||
       this.options.keepsCheckpoint?.(entry.target) !== false
     )
       return snapshot;
@@ -317,6 +319,7 @@ export class MarkdownPersistenceRegistry {
   /** The coordinator's I/O for a file reached through `transport`. */
   private transportIo(
     getEntry: () => RegistryEntry,
+    target: MarkdownPersistenceTarget,
     transport: MarkdownPersistenceTransport,
   ): Pick<
     DocumentPersistenceOptions,
@@ -327,9 +330,13 @@ export class MarkdownPersistenceRegistry {
     | "describeAttention"
     | "describeOutcome"
     | "resolve"
+    | "keepLocalOverConflicts"
     | "persistAuthorizedCurrentReview"
   > {
     return {
+      // Rename replaces this policy and the transport under the same hold.
+      keepLocalOverConflicts:
+        !isManuscript(target.relativePath) && (this.options.keepLocalOverConflicts ?? true),
       persistAuthorizedCurrentReview: async (snapshot) => {
         const entry = getEntry();
         const writer = entry.checkpoint;
@@ -613,11 +620,10 @@ export class MarkdownPersistenceRegistry {
         ? { initialPublication: checkpoint.publicationIntent }
         : {}),
       reconcile,
-      keepLocalOverConflicts: this.options.keepLocalOverConflicts ?? true,
       source: initial.contents,
       revision: initial.revision,
       ...(draftSource === undefined ? {} : { draftSource }),
-      ...this.transportIo(() => entry, transport),
+      ...this.transportIo(() => entry, target, transport),
       prepareExternalUpdate: (update) => {
         if (entry.pendingInput !== null) return "defer";
         const prepared = [...projections.values()].map((prepare) => prepare(update));
@@ -846,7 +852,15 @@ export class MarkdownPersistenceRegistry {
         ),
       resolveWithLocal: (revision) =>
         whenNoInput(() => ownedEntry.coordinator.resolveWithLocal(revision)),
-      resolveWithDisk: () => whenNoInput(() => ownedEntry.coordinator.resolveWithDisk()),
+      resolveWithDisk: (revision) =>
+        whenNoInput(() =>
+          ownedEntry.coordinator.resolveWithDisk(
+            revision ??
+              (isManuscript(ownedEntry.target.relativePath)
+                ? ownedEntry.coordinator.getSnapshot().conflict?.externalRevision
+                : undefined),
+          ),
+        ),
       resolveRestoredDraft: (choice) =>
         whenNoInput(() => ownedEntry.coordinator.resolveRestoredDraft(choice)),
       restoreRecovery: () =>
@@ -1041,7 +1055,7 @@ export class MarkdownPersistenceRegistry {
         if (
           !entry.coordinator.replaceIo(
             release,
-            this.transportIo(() => entry, transport),
+            this.transportIo(() => entry, destination, transport),
           )
         )
           return false;

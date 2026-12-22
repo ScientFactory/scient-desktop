@@ -1,3 +1,5 @@
+import { liveEnabled } from "./scientTeXSchedule";
+import { literalCounterCommands, rawCounterEffect } from "./scientTeXRawCounters";
 import type { JSONContent } from "@tiptap/core";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
@@ -262,18 +264,23 @@ function referenceHeadingTitle(node: DocumentNode): string {
 
 const highlights = new WeakMap<
   EditorView,
-  { element: HTMLElement; timer: ReturnType<typeof setTimeout> }
+  { element: HTMLElement; timer: ReturnType<typeof setTimeout>; flash?: Animation | undefined }
 >();
 
-function clearHighlight(view: EditorView) {
+export function clearLatexReferenceHighlight(view: EditorView) {
   const current = highlights.get(view);
   if (!current) return;
   clearTimeout(current.timer);
+  current.flash?.cancel();
   current.element.removeAttribute("data-reference-highlight");
   highlights.delete(view);
 }
 
-export function navigateToEquation(view: EditorView, target: EquationTarget): void {
+export function navigateToEquation(
+  view: EditorView,
+  target: EquationTarget,
+  caller?: HTMLButtonElement,
+): void {
   const node = view.nodeDOM(target.position);
   const selector =
     target.kind === "listing"
@@ -310,19 +317,43 @@ export function navigateToEquation(view: EditorView, target: EquationTarget): vo
     target.kind === "equation"
       ? equation.querySelector<HTMLElement>(`[data-latex-equation-row="${target.row}"]`)
       : null;
-  scrollToLatexTarget(view, highlighted, row ?? highlighted);
+  const destination = row ?? highlighted;
+  // Only an explicit reference has a caller to return to. Outline and
+  // picker navigation must never capture an unrelated caret as the origin.
+  if (caller && view.dom.contains(caller)) {
+    view.dom.dispatchEvent(
+      new CustomEvent("scient-reference-jump", {
+        detail: { origin: caller, destination, caller },
+      }),
+    );
+  }
+  scrollToLatexTarget(view, highlighted, destination);
 }
 
 function scrollToLatexTarget(view: EditorView, highlighted: HTMLElement, scroll = highlighted) {
-  clearHighlight(view);
-  highlighted.setAttribute("data-reference-highlight", "");
+  clearLatexReferenceHighlight(view);
+  // PM owns a heading's attributes. An out-of-band attribute there makes
+  // its observer replace the heading, invalidating the navigation target.
+  const flash = highlighted.matches("h1,h2,h3,h4,h5,h6")
+    ? highlighted.animate(
+        [{ backgroundColor: "#e9f2ff" }, { backgroundColor: "transparent" }],
+        1400,
+      )
+    : undefined;
+  if (!flash) highlighted.setAttribute("data-reference-highlight", "");
+  // A distant smooth scroll can be interrupted by virtual page measurement.
+  const distant = Math.abs(scroll.getBoundingClientRect().top) > 2 * window.innerHeight;
   scroll.scrollIntoView({
     block: "center",
-    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    behavior:
+      distant || window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
   });
   highlights.set(view, {
     element: highlighted,
-    timer: setTimeout(() => clearHighlight(view), 1400),
+    flash,
+    timer: setTimeout(() => clearLatexReferenceHighlight(view), 1400),
   });
 }
 
@@ -361,6 +392,7 @@ export function navigateToFootnote(view: EditorView, position: number, toNote = 
       ? (marker.querySelector<HTMLElement>(".scient-latex-visual-command") ?? marker)
       : null;
   if (!(target instanceof HTMLElement)) return false;
+  if (toNote) target.focus({ preventScroll: true });
   scrollToLatexTarget(view, target);
   return true;
 }
@@ -543,6 +575,30 @@ function equationReferences(
       headingsReliable =
       footnotesReliable =
         false;
+  const advanceStatement = (declaration: LatexEnvironmentDeclaration | undefined) => {
+    let number: string | null = null;
+    if (declaration?.counter) {
+      const counterScope =
+        declaration.within === "chapter"
+          ? chapterLabel()
+          : declaration.within === "section"
+            ? `${chapterPrefix()}${latexCounterLabel(section, appendix && documentClass === "article" ? "Alph" : "arabic")}`
+            : "";
+      const current = statementCounters.get(declaration.counter);
+      const value = current?.scope === counterScope ? current.value + 1 : 1;
+      statementCounters.set(declaration.counter, { value, scope: counterScope });
+      if (statementsReliable && !(documentClass === "article" && declaration.within === "chapter"))
+        number = `${counterScope ? `${counterScope}.` : ""}${value}`;
+    }
+    return number;
+  };
+  const inspectRaw = liveEnabled();
+  let literalCommands: Set<string> | undefined;
+  const statementNames = new Set(
+    [...declarations.environments]
+      .filter(([, declaration]) => declaration.counter)
+      .map(([name]) => name),
+  );
   const bySourceId = new Map<string, number>();
   doc.forEach((node, position) => {
     if (node.attrs.sourceId != null) bySourceId.set(String(node.attrs.sourceId), position);
@@ -720,14 +776,34 @@ function equationReferences(
         });
     }
     if (node.type.name === "latexRawBlock" && String(node.attrs.raw ?? "").includes("\\")) {
-      // Unknown source may introduce equations or change the counter.
+      // Preserve only independent counters through recognized opaque floats.
+      // Unsupported commands still invalidate all subsequent numbering.
+      const effect = inspectRaw
+        ? rawCounterEffect(
+            latexWithoutComments(String(node.attrs.raw)),
+            statementNames,
+            (literalCommands ??= literalCounterCommands(preamble)),
+          )
+        : null;
+      if (!effect) headingsReliable = statementsReliable = false;
+      if (effect?.statement) {
+        const declaration = declarations.environments.get(effect.statement);
+        const number = advanceStatement(declaration);
+        if (effect.label && declaration) {
+          addLabel(effect.label, {
+            position,
+            row: 0,
+            number,
+            kind: "statement",
+            title: declaration.title,
+          });
+        }
+      }
       reliable = false;
-      statementsReliable = false;
       tablesReliable = false;
       figuresReliable = false;
       algorithmsReliable = false;
       listingsReliable = false;
-      headingsReliable = false;
       footnotesReliable = false;
       return false;
     }
@@ -934,23 +1010,7 @@ function equationReferences(
     if (node.type.name === "latexScientific" && !node.attrs.layout) {
       const environment = String(node.attrs.environment);
       const declaration = declarations.environments.get(environment);
-      let number: string | null = null;
-      if (declaration?.counter) {
-        const counterScope =
-          declaration.within === "chapter"
-            ? chapterLabel()
-            : declaration.within === "section"
-              ? `${chapterPrefix()}${latexCounterLabel(section, appendix && documentClass === "article" ? "Alph" : "arabic")}`
-              : "";
-        const current = statementCounters.get(declaration.counter);
-        const value = current?.scope === counterScope ? current.value + 1 : 1;
-        statementCounters.set(declaration.counter, { value, scope: counterScope });
-        if (
-          statementsReliable &&
-          !(documentClass === "article" && declaration.within === "chapter")
-        )
-          number = `${counterScope ? `${counterScope}.` : ""}${value}`;
-      }
+      const number = advanceStatement(declaration);
       const title = declaration?.title ?? environment[0]!.toUpperCase() + environment.slice(1);
       result.statements.set(position, {
         title,
@@ -1015,7 +1075,9 @@ function equationReferences(
           ? `${chapterPrefix()}${latexCounterLabel(section, appendix && documentClass === "article" ? "Alph" : "arabic")}.`
           : "";
     // `subequations` takes one number and letters its rows: (2a), (2b).
-    const subequations = /^\\begin\{subequations\}/u.exec(String(node.attrs.lockedSource ?? ""));
+    const subequations = /^\\begin\{subequations\}/u.test(
+      String(node.attrs.lockedSource ?? node.attrs.numberingSource ?? ""),
+    );
     let letters = 0;
     if (subequations) {
       counter++;
@@ -1103,6 +1165,8 @@ function referenceInput(node: DocumentNode): string {
         "contentGroup",
         "fullWidthTitle",
         "macroHeading",
+        "macroLayout",
+        "macroField",
         "alignment",
       ].includes(String(node.attrs.layout?.kind)))
   ) {
@@ -1121,7 +1185,9 @@ function referenceInput(node: DocumentNode): string {
       )
         ? node.attrs.numbering
         : (projected?.commands ?? [[]]);
-    const shared = /^\\begin\{subequations\}/u.test(String(node.attrs.lockedSource ?? ""))
+    const shared = /^\\begin\{subequations\}/u.test(
+      String(node.attrs.lockedSource ?? node.attrs.numberingSource ?? ""),
+    )
       ? ["subequations", node.attrs.groupLabel ?? null]
       : null;
     value = JSON.stringify([
@@ -1226,6 +1292,9 @@ export function latexEquationReferences(
     return sourceInput;
   };
   let countedIncomplete = false;
+  let openingCount:
+    | { doc: DocumentNode; references: EquationReferences; source: string }
+    | undefined;
   const count = (doc: DocumentNode) => {
     countedInput = referenceInput(doc);
     countedSource = currentSourceInput();
@@ -1249,6 +1318,7 @@ export function latexEquationReferences(
         // blocks never change while the rest loads.
         const whole = latexWholeDocument(state.schema, plan.document);
         const references = count(whole);
+        openingCount = { doc: whole, references, source: source() };
         if (plan.start === 0) return references;
         let prefix = 0;
         for (let index = 0; index < plan.start; index++) prefix += whole.child(index).nodeSize;
@@ -1256,9 +1326,21 @@ export function latexEquationReferences(
       },
       apply: (transaction, previous, _oldState, state) => {
         if (isLatexVisualLoading(transaction)) {
-          // The document is whole: number it once, keeping an equal presentation.
-          if (transaction.getMeta(LATEX_VISUAL_LOADING) === "done")
+          // The initial count already includes forward references at their final
+          // positions. A prepend can shift the partial maps, so use the original
+          // whole count only after proving both content and external inputs.
+          if (transaction.getMeta(LATEX_VISUAL_LOADING) === "done") {
+            const prepared = openingCount;
+            openingCount = undefined;
+            if (
+              prepared &&
+              prepared.source === source() &&
+              prepared.doc.eq(state.doc) &&
+              dependenciesUnchanged(state.doc)
+            )
+              return prepared.references;
             return settleReferences(count(state.doc), previous);
+          }
           // Appended blocks already have their positions. A prepend shifts
           // every position by its size, including those of blocks not yet
           // loaded before it (negative until then), which mapping would not move.
@@ -1269,6 +1351,7 @@ export function latexEquationReferences(
               )
             : previous;
         }
+        if (transaction.docChanged) openingCount = undefined;
         if (transaction.getMeta(latexEquationReferencesKey)) {
           // While loading, the partial document would lose forward targets;
           // completion renumbers the whole document.
@@ -1326,7 +1409,7 @@ export function latexEquationReferences(
         return settleReferences(count(state.doc), previous);
       },
     },
-    view: (view) => ({ destroy: () => clearHighlight(view) }),
+    view: (view) => ({ destroy: () => clearLatexReferenceHighlight(view) }),
     props: {
       decorations(state) {
         const references = latexEquationReferencesKey.getState(state);

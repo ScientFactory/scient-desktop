@@ -10,7 +10,7 @@ import {
   resetNaturalMeasurement,
   withVisibleBlocks,
 } from "./latexNaturalMeasurement";
-import { planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
+import { openingFlowCache, planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
 import {
   latexVisualLayoutProfile,
   CSS_PIXELS_PER_INCH,
@@ -65,6 +65,7 @@ interface Entry {
 import { latexSpacingShift } from "./latexSpacingShift";
 import {
   latexPagedKey,
+  orderedPageRanges,
   pagedLayoutProgress,
   type PagedLayoutProgress,
   type PageGeometry,
@@ -72,10 +73,17 @@ import {
 } from "./latexPagedGeometry";
 export { latexPagedKey, visualPageAt } from "./latexPagedGeometry";
 
-function readsInPlace(node: DocumentNode) {
+const openFlow = openingFlowCache();
+
+function readsInPlace(node: DocumentNode, element: HTMLElement) {
   return (
     node.type.name === "paragraph" ||
     node.type.name === "latexDisplayMath" ||
+    // A concealed page break has no ink to copy. Keep it in the same
+    // measurement batch as the paragraphs on either side of it.
+    (node.type.name === "latexRichPreview" &&
+      node.attrs.kind === "pagebreak" &&
+      element.closest("[data-latex-staging]") !== null) ||
     (node.type.name === "heading" && Number(node.attrs.level) < 4)
   );
 }
@@ -94,7 +102,7 @@ function measured(
     preceding?.type.name === "heading" &&
     [4, 5].includes(Number(preceding.attrs.level));
   const canMeasureLive =
-    readsInPlace(node) &&
+    readsInPlace(node, element) &&
     !entry.region &&
     (node.type.name !== "paragraph" || element.checkVisibility({ contentVisibilityAuto: true })) &&
     !followsRunIn &&
@@ -255,6 +263,7 @@ function measured(
           "contentFloat",
           "basicBox",
           "minipage",
+          "macroLayout",
           "row",
           "columns",
           "slide",
@@ -299,7 +308,7 @@ function measured(
         }[] = [];
         let text: globalThis.Node | null;
         while ((text = walker.nextNode())) {
-          for (const rawLine of naturalTextLines(text, range)) {
+          for (const rawLine of naturalTextLines(text, range, view)) {
             const line = {
               ...rawLine,
               top: rawLine.top / scale,
@@ -576,6 +585,22 @@ function lineDecoration(from: number, to: number, top: number, left: number) {
   });
 }
 
+// Retain immutable geometry when a local edit leaves every boundary intact.
+// ProseMirror maps are monotone, so ordered endpoints remain ordered.
+function remapGeometry(geometry: readonly PageGeometry[], tr: Transaction) {
+  let copy: PageGeometry[] | undefined;
+  for (let i = 0; i < geometry.length; i++) {
+    const part = geometry[i]!;
+    const from = tr.mapping.map(part.from),
+      to = tr.mapping.map(part.to);
+    if (from === part.from && to === part.to) continue;
+    copy ??= geometry.slice();
+    copy[i] = { ...part, from, to };
+  }
+  if (copy && orderedPageRanges.has(geometry)) orderedPageRanges.add(copy);
+  return copy ?? geometry;
+}
+
 function mapPagedDecorations(previous: DecorationSet, tr: Transaction) {
   const removed = new Set<unknown>();
   const mapped = previous.map(tr.mapping, tr.doc, {
@@ -632,11 +657,7 @@ export const LatexPagedPresentation = Extension.create<{
                 ? {
                     ...previous,
                     decorations: mapPagedDecorations(previous.decorations, tr),
-                    geometry: previous.geometry.map((part) => ({
-                      ...part,
-                      from: tr.mapping.map(part.from),
-                      to: tr.mapping.map(part.to),
-                    })),
+                    geometry: remapGeometry(previous.geometry, tr),
                   }
                 : previous)
             );
@@ -665,6 +686,7 @@ export const LatexPagedPresentation = Extension.create<{
           let previousPlacements = new WeakMap<object, PagedPlan["placements"][number]>();
           let cachedProfile = "";
           let publishedPreamble: string | undefined;
+          let publishedMarks: string | undefined;
           let cache = new WeakMap<DocumentNode, Measurement>();
           const adjusted = new WeakMap<PagedUnit, Map<string, PagedUnit>>();
           const transitions = new WeakMap<HTMLElement, { start: PagedUnit; end: PagedUnit }>();
@@ -966,7 +988,7 @@ export const LatexPagedPresentation = Extension.create<{
                 if (
                   !element ||
                   cache.has(block) ||
-                  !readsInPlace(block) ||
+                  !readsInPlace(block, element) ||
                   element.style.contentVisibility ||
                   element.contains(document.getSelection()?.anchorNode ?? null)
                 )
@@ -1087,7 +1109,9 @@ export const LatexPagedPresentation = Extension.create<{
                 notes.push({ row, band, height, index });
               });
             }
-            const virtualPlan = yield* planPagedFlow(units, dimensions, previousPlan);
+            const virtualPlan = yield* previousPlan
+              ? planPagedFlow(units, dimensions, previousPlan)
+              : openFlow(units, dimensions);
             const landscape = new Set<number>();
             owners.forEach((owner, index) => {
               // A screen page shows a landscape region upright on a page of its own.
@@ -1117,11 +1141,23 @@ export const LatexPagedPresentation = Extension.create<{
             };
             if (generation !== epoch || view.state.doc !== doc) return;
             const presentation = latexPagedKey.getState(view.state);
+            // A same-size title edit can keep every placement but change a running mark.
+            const references = latexEquationReferencesKey.getState(view.state);
+            const marks = JSON.stringify([
+              references?.titlePage,
+              doc.firstChild?.attrs.kind === "title",
+              references?.contents.map(({ title, level, position }) => [title, level, position]),
+              numbering.labels,
+              numbering.numbers,
+              [...numbering.styles],
+              [...landscape],
+            ]);
             if (
               previousPlan &&
               flowChangedFrom === Infinity &&
+              publishedMarks === marks &&
               publishedPreamble === setup.slice(0, latexPreambleEnd(setup)) &&
-              virtualPlan === previousPlan
+              virtualPlan.placements === previousPlan.placements
             ) {
               let partIndex = 0;
               const unchanged = owners.every((owner, index) => {
@@ -1578,6 +1614,13 @@ export const LatexPagedPresentation = Extension.create<{
                   }),
                 );
             }
+            if (
+              geometry.every(
+                (part, i) =>
+                  i === 0 || (geometry[i - 1]!.from <= part.from && geometry[i - 1]!.to <= part.to),
+              )
+            )
+              orderedPageRanges.add(geometry);
             const revision = (latexPagedKey.getState(view.state)?.revision ?? 0) + 1;
             view.dispatch(
               view.state.tr
@@ -1594,6 +1637,7 @@ export const LatexPagedPresentation = Extension.create<{
               previousPlacements.set(unit.key, plan.placements[index]!),
             );
             previousPlan = virtualPlan;
+            publishedMarks = marks;
             publishedPreamble = setup.slice(0, latexPreambleEnd(setup));
             // The generated note rows keep their original return-to-marker handlers.
             const noteGroups = new Map<string, typeof notes>();
@@ -1702,7 +1746,7 @@ export const LatexPagedPresentation = Extension.create<{
               `${plan.sheets!.at(-1)!.top + plan.sheets!.at(-1)!.height}px`,
             );
             const running = latexRunningPageStyle(setup);
-            const references = latexEquationReferencesKey.getState(view.state);
+            // Use the same reference snapshot as the reuse check.
             const headings = (references?.contents ?? []).map((heading) => ({
               ...heading,
               page: geometry.find((part) => part.from >= heading.position)?.page ?? 0,

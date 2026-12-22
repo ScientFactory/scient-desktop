@@ -3002,7 +3002,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         : input.expectedRevision !== undefined
           ? ("revision" as const)
           : ("unguarded" as const),
-      guardMaxBytes: 1024 * 1024,
+      guardMaxBytes: documentTextLimit(input.relativePath),
     };
     const replay = yield* replayTerminal(input, intent);
     if (replay) {
@@ -3146,7 +3146,9 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         kind: "rename",
         condition: input.expectedRevision === undefined ? "unguarded" : "revision",
         expectedRevision: input.expectedRevision ?? null,
-        ...(input.expectedRevision !== undefined ? { guardMaxBytes: 1024 * 1024 } : {}),
+        ...(input.expectedRevision !== undefined
+          ? { guardMaxBytes: documentTextLimit(input.relativePath) }
+          : {}),
       },
       input.destinationRelativePath,
     );
@@ -3183,7 +3185,9 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
         condition: input.expectedRevision === undefined ? "unguarded" : "revision",
         destination: destination.target,
         requestedDestination: destination.requestedPath,
-        ...(input.expectedRevision !== undefined ? { guardMaxBytes: 1024 * 1024 } : {}),
+        ...(input.expectedRevision !== undefined
+          ? { guardMaxBytes: documentTextLimit(input.relativePath) }
+          : {}),
       },
       destination,
     );
@@ -4477,7 +4481,10 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
             if (replayed) return replayed;
             await stillResolves(input, source, id);
             await stillResolves(destinationInput, destination, id);
-            const guard = input.expectedRevision === undefined ? undefined : 1024 * 1024;
+            const guard =
+              input.expectedRevision === undefined
+                ? undefined
+                : documentTextLimit(input.relativePath);
             const snapshot = await beforePublication(() =>
               inspectGuardedFile(source.target, guard, deps.nativePublicationHelper),
             );
@@ -4681,7 +4688,7 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
             : input.expectedRevision !== undefined
               ? "revision"
               : "unguarded",
-          guardMaxBytes: 1024 * 1024,
+          guardMaxBytes: documentTextLimit(input.relativePath),
         });
         return {
           relativePath,
@@ -5015,3 +5022,9 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
       ),
   });
 });
+
+/** Whole-file text reads and revision-checked text publication must agree.
+ * Deletion and binary operations retain their own limits. */
+export function documentTextLimit(path: string): number {
+  return /\.(?:tex|latex|ltx)$/iu.test(path) ? 2 * 1024 * 1024 : 1024 * 1024;
+}

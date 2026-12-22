@@ -1,3 +1,4 @@
+import { latexBibliographyPath } from "./latexManuscript";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -639,6 +640,9 @@ describe("PDF page anchors in a multi-file document", () => {
     // Saved back to the compiled text, the same build places its pages.
     const saved = book();
     expect(placeBuildPageAnchors(pages, saved.assembled, saved.files)?.anchors).toHaveLength(1);
+    // SCIENT-FORK:START — the cached build must recheck every included file
+    expect(placeBuildPageAnchors(pages, unsaved.assembled, unsaved.files)).toBeNull();
+    // SCIENT-FORK:END
   });
 });
 
@@ -1053,6 +1057,19 @@ describe("include resolution as TeX reads it", () => {
     expect(ended.paths).toEqual(["main.tex", "finish.tex"]);
     expect(ended.source).not.toContain("Wrong.");
     expect(ended.spans.map((span) => span.path)).not.toContain("a.tex");
+  });
+
+  it("keeps the root manuscript when an included header opens another document", () => {
+    const root = article("\\input{styles}", "Real manuscript.");
+    const map = files({
+      "main.tex": root,
+      "styles.tex": "\\begin{document}\nExamples.\n\\end{document}",
+    });
+    const { document } = assembleLatexProject("main.tex", map, { absent: absentUnless(map) });
+    expect(document.incomplete).toBe(true);
+    expect(document.paths).toContain("styles.tex");
+    expect(document.source).toContain("Real manuscript.");
+    expect(document.source).not.toContain("Examples.");
   });
 
   it("still opens the includes of an ordinary project", () => {
@@ -2044,4 +2061,81 @@ describe("what follows a command, read however far it reaches", () => {
     expect(assembled.source).toContain("Chapter.");
     expect(assembled.source).not.toContain("After the end.");
   });
+});
+
+it.each(["tex", "LTX", "LaTeX"])(
+  "reads the generated bibliography beside a .%s root",
+  (extension) => {
+    expect(latexBibliographyPath("folder/paper.v2." + extension)).toBe("folder/paper.v2.bbl");
+  },
+);
+
+describe("literal preamble search folders", () => {
+  const decl = String.raw`\makeatletter\def\input@path{{first/}{second/}}\makeatother`;
+  const main =
+    String.raw`\documentclass{article}
+` +
+    decl +
+    String.raw`
+\input{shared}
+\begin{document}
+Read $x$.
+\end{document}`;
+  const header = "\\newcommand{\\held}{x}\n";
+  it("tracks absent folders, restores editing and routes only the root change", () => {
+    const entries = { "book/main.tex": main, "book/second/shared.tex": header };
+    const before = upfront({ "book/main.tex": main }, "book/main.tex");
+    expect(before.document.missingPreambleInput).toBe("shared");
+    expect(before.document.absent).toContain("book/second/shared.tex");
+    const { document, context } = upfront(entries, "book/main.tex");
+    expect(document.missingPreambleInput).toBeUndefined();
+    expect(document.source).toContain(header);
+    expect(document.absent).toContain("book/first/shared.tex");
+    const p = projectLatexVisualDocument(document.source, 0, context.setupSource);
+    expect(p.rawBlocks).toBe(0);
+    const copy = structuredClone(p.content);
+    walk(copy).find((n) => n.text === "Read ")!.text = "Write ";
+    const change = applyLatexVisualDocumentChange(document.source, p, copy)!;
+    const plan = planVisualProjectEdit(document, change.edit, files(entries), "book/main.tex");
+    expect([...plan.edits.keys()]).toEqual(["book/main.tex"]);
+    expect(applyDocumentSourcePatches(main, plan.edits.get("book/main.tex")!.patches)).toBe(
+      main.replace("Read", "Write"),
+    );
+    const closer = upfront({ ...entries, "book/shared.tex": "Closer.\n" }, "book/main.tex");
+    expect(closer.document.source).toContain("Closer.");
+    expect(closer.document.source).not.toContain(header);
+  });
+  it("does not guess an unproved path or bypass a pending or unreadable file", () => {
+    const entries = { "main.tex": main, "second/shared.tex": header };
+    for (const replacement of [
+      "",
+      "\\iffalse" + decl + "\\fi",
+      decl + decl,
+      decl.replace("first/", "../"),
+      decl.replace("first/", "\\folder/"),
+    ]) {
+      expect(
+        upfront({ ...entries, "main.tex": main.replace(decl, replacement) }).document.source,
+      ).not.toContain(header);
+    }
+    expect(upfront(entries, "main.tex", ["first/shared.tex"]).document.source).not.toContain(
+      header,
+    );
+    const pending = assembleLatexProject("main.tex", files(entries));
+    expect(pending.document.missingPreambleInput).toBeUndefined();
+    expect(pending.document.source).not.toContain(header);
+  });
+});
+
+it("keeps a header that hides the document boundary out of the manuscript and watches it for repair", () => {
+  const root =
+    "\\documentclass{article}\n\\input{styles}\n\\begin{document}\nBody text.\n\\end{document}";
+  const project = upfront({ "main.tex": root, "styles.tex": "\\begingroup\\catcode123=12\n{" });
+  expect(project.document.source).toBe(root);
+  expect(project.document.incomplete).toBe(true);
+  expect(project.document.paths).toContain("styles.tex");
+  expect(project.document.spans.every((span) => span.path === "main.tex")).toBe(true);
+  const repaired = upfront({ "main.tex": root, "styles.tex": "\\newcommand{\\course}{Seminar}" });
+  expect(repaired.document.source).toContain("\\newcommand");
+  expect(repaired.document.incomplete).toBe(false);
 });

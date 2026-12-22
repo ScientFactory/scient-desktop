@@ -106,6 +106,10 @@ function clearFit(root: HTMLElement) {
 
 /** Match outer equation rows to MathLive's rendered baselines without changing math. */
 export function positionEquationNumbers(root: HTMLElement, rowCount: number): () => void {
+  // Live paper gives each tag a grid row. A top measured against the whole
+  // display would be applied again relative to that row. Node views can be
+  // detached here, so check the paper again when layout is delivered.
+  if (root.closest("[data-live-typesetting]")) return () => {};
   // Passive single equations expose their ascent/depth in the rendered struts.
   // Use those metrics without reading layout; only the line's width is observed.
   if (rowCount <= 1) {
@@ -120,7 +124,9 @@ export function positionEquationNumbers(root: HTMLElement, rowCount: number): ()
       const extent = shadow?.querySelector<HTMLElement>(".ML__latex > .ML__strut--bottom");
       const height = parseFloat(ascent?.style.height ?? ""),
         total = parseFloat(extent?.style.height ?? "");
-      const below = root.getAttribute("data-equation-fit") === "below";
+      const below =
+        root.getAttribute("data-equation-fit") === "below" ||
+        !!root.closest("[data-live-typesetting]");
       for (const number of root.querySelectorAll<HTMLElement>("[data-latex-equation-row]")) {
         if (!below && Number.isFinite(height) && Number.isFinite(total)) {
           number.style.top = `calc(50% + ${height - total / 2}em)`;
@@ -147,6 +153,10 @@ export function positionEquationNumbers(root: HTMLElement, rowCount: number): ()
       stopFit = observeResize(root, (entries) => {
         const size = entries.at(-1)?.contentRect;
         if (!size || size.width === 0) return;
+        if (root.closest("[data-live-typesetting]")) {
+          place();
+          return;
+        }
         if (tags?.height !== size.height) tags = { value: readTags(root), height: size.height };
         const measure = measureFit(
           root,
@@ -184,16 +194,39 @@ export function positionEquationNumbers(root: HTMLElement, rowCount: number): ()
   };
 }
 
+interface RowLayout {
+  root: HTMLElement;
+  formula: Element | null;
+  measureRows: () => (() => boolean) | undefined;
+}
+
+// Fit changes can move the formula. Apply them together, then read every
+// baseline before writing any tag positions or notifying pagination.
+const pendingRows = new Set<RowLayout>();
+let rowFrame = 0;
+function flushRows() {
+  rowFrame = 0;
+  const batch = [...pendingRows].filter(({ root }) => !root.closest("[data-live-typesetting]"));
+  pendingRows.clear();
+  const fits = batch.map(({ root, formula }) => measureFit(root, formula));
+  const resized = new Set<HTMLElement>();
+  for (const [index, { root }] of batch.entries()) {
+    const fit = fits[index];
+    if (fit && applyFit(root, fit)) resized.add(root);
+  }
+  const placements = batch.map(({ measureRows }) => measureRows());
+  for (const [index, { root }] of batch.entries()) {
+    if (placements[index]?.()) resized.add(root);
+  }
+  for (const root of resized) reportResized(root);
+}
+
 function observeEquationNumbers(root: HTMLElement, rowCount: number): (() => void) | undefined {
   const math = root.querySelector("math-field");
   const preview = root.querySelector(".scient-latex-math-preview");
   const shadow = math?.shadowRoot ?? preview?.shadowRoot ?? preview;
   if (!shadow) return;
-  let frame = 0;
-  const update = () => {
-    frame = 0;
-    const measure = measureFit(root, math ?? preview);
-    let resized = measure ? applyFit(root, measure) : false;
+  const measureRows = () => {
     const fit = root.getAttribute("data-equation-fit");
     const rect = root.getBoundingClientRect();
     const scale = root.offsetHeight > 0 ? rect.height / root.offsetHeight : 0;
@@ -258,20 +291,15 @@ function observeEquationNumbers(root: HTMLElement, rowCount: number): (() => voi
       }
     }
     if (clip) below.clear();
-    if (root.hasAttribute("data-equation-clip") !== clip) {
-      root.toggleAttribute("data-equation-clip", clip);
-      resized = true;
-    }
+    const positions: { number: HTMLElement; top: string; transform: string }[] = [];
     for (const [row, number] of numbers.entries()) {
       if (fit === "below" && rowCount === 1) {
-        number.style.removeProperty("top");
-        number.style.removeProperty("transform");
+        positions.push({ number, top: "", transform: "" });
         continue;
       }
       if (below.has(row)) {
         const top = `${(Math.max(...rowInk[row]!.map((box) => box.bottom)) - rect.top) / scale}px`;
-        if (number.style.top !== top) number.style.top = top;
-        if (number.style.transform !== "none") number.style.transform = "none";
+        positions.push({ number, top, transform: "none" });
         continue;
       }
       const strut =
@@ -282,25 +310,30 @@ function observeEquationNumbers(root: HTMLElement, rowCount: number): (() => voi
             : null;
       if (strut) {
         const top = `${(strut.getBoundingClientRect().bottom - rect.top) / scale}px`;
-        if (number.style.top !== top) number.style.top = top;
-        if (number.style.transform !== "translateY(-0.8em)")
-          number.style.transform = "translateY(-.8em)";
+        positions.push({ number, top, transform: "translateY(-0.8em)" });
       } else {
         const top = `${((row + 0.5) * 100) / rowCount}%`;
-        if (number.style.top !== top) number.style.top = top;
-        if (number.style.transform !== "translateY(-50%)")
-          number.style.transform = "translateY(-50%)";
+        positions.push({ number, top, transform: "translateY(-50%)" });
       }
     }
     const lastBelow = below.has(rowCount - 1);
-    if (root.hasAttribute("data-equation-last-below") !== lastBelow) {
+    return () => {
+      const resized =
+        root.hasAttribute("data-equation-clip") !== clip ||
+        root.hasAttribute("data-equation-last-below") !== lastBelow;
+      root.toggleAttribute("data-equation-clip", clip);
       root.toggleAttribute("data-equation-last-below", lastBelow);
-      resized = true;
-    }
-    if (resized) reportResized(root);
+      for (const { number, top, transform } of positions) {
+        if (number.style.top !== top) number.style.top = top;
+        if (number.style.transform !== transform) number.style.transform = transform;
+      }
+      return resized;
+    };
   };
+  const layout = { root, formula: math ?? preview, measureRows };
   const schedule = () => {
-    if (!frame) frame = requestAnimationFrame(update);
+    pendingRows.add(layout);
+    if (!rowFrame) rowFrame = requestAnimationFrame(flushRows);
   };
   const stopResize = observeResize(math ? [root, math] : root, schedule);
   const mutation = new MutationObserver(schedule);
@@ -309,6 +342,10 @@ function observeEquationNumbers(root: HTMLElement, rowCount: number): (() => voi
   return () => {
     stopResize();
     mutation.disconnect();
-    cancelAnimationFrame(frame);
+    pendingRows.delete(layout);
+    if (!pendingRows.size && rowFrame) {
+      cancelAnimationFrame(rowFrame);
+      rowFrame = 0;
+    }
   };
 }

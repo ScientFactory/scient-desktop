@@ -2,6 +2,8 @@ import type { MathfieldElement, Style } from "mathlive";
 import { latexSourceArgument, latexSourceCommands } from "./latexSourceSyntax";
 import { mathColorInput, mathColorSource } from "./mathColorSyntax";
 import { mathOperatorRenderingInput, mathOperatorRenderingSource } from "./mathOperatorRendering";
+import { optionalMathInput } from "./mathOptionalMacros";
+import { quantityInput } from "./mathQuantities";
 
 export type MathTextFormat = "bold" | "italic" | "monospace";
 
@@ -63,6 +65,19 @@ const formattingStyles: Readonly<Record<string, Style>> = {
 };
 const scopeMarker = "scient-format=";
 export const mathLanguageStyles = `
+  /* Vertical list alignment boxes extend far above the ink. A zero-height
+     box in the next formula can otherwise win a fractional CSS-pixel hit. */
+  /* Check the editor mode once at the host, not at each glyph. */
+  :host-context([data-live-typesetting]) {
+    --scient-alignment-hit: none;
+    --scient-ink-hit: auto;
+  }
+  .ML__vlist > span, .ML__vlist > span > .ML__pstrut {
+    pointer-events: var(--scient-alignment-hit, revert-layer);
+  }
+  .ML__vlist > span > :not(.ML__pstrut) {
+    pointer-events: var(--scient-ink-hit, revert-layer);
+  }
   [data-scient-format^="text"] {
     display: inline-block; unicode-bidi: isolate;
     direction: var(--scient-latex-text-direction, ltr);
@@ -390,6 +405,7 @@ export function mathTextFormattingInput(
   source: string,
   customCommands?: Readonly<Record<string, unknown>>,
 ): string {
+  source = optionalMathInput(quantityInput(source, customCommands), customCommands);
   source = mathOperatorRenderingInput(source, customCommands);
   source = mathColorInput(source, customCommands);
   source = emptyFormattingInput(source, customCommands);

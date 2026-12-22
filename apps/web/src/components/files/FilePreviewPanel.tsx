@@ -21,6 +21,8 @@ import {
 import {
   ScientMathSourceToolbar,
   minimalSourceEdit,
+  editProjectedSource,
+  sourceProjectionMatches,
   moveEditorToSource,
   scientEditorGutterUtility,
   useScientFileLineRange,
@@ -67,6 +69,8 @@ import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
+import { preloadLatexVisual } from "~/scient/fileSurfaces/latexSurfaceImports";
+import { intendsLatexVisual } from "~/scient/latex/latexPreviewMode";
 import { LatexDocumentPreparation } from "~/scient/latex/latexOpeningPresentation";
 import { Button } from "~/components/ui/button";
 import {
@@ -125,6 +129,7 @@ import {
 import * as Schema from "effect/Schema";
 import {
   lazy,
+  memo,
   Suspense,
   useEffect,
   useEffectEvent,
@@ -207,7 +212,7 @@ import { useComputeFilePresentationStore } from "~/scient/compute/computeFilePre
 import { FileRenameButton } from "./FileRenameButton";
 import { useNewDocument } from "~/scient/documents/useNewDocument";
 import { normalizeMarkdownCreatePath } from "~/scient/markdownEditor/ui/ScientMarkdownCreateButton";
-import type { LatexRenameContext } from "~/scient/latex/ScientLatexSurface";
+import type { LatexFileProtection, LatexRenameContext } from "~/scient/latex/ScientLatexSurface";
 import {
   isScientMarkdownDocumentPath,
   shouldUseScientMarkdownEditor,
@@ -1193,6 +1198,8 @@ export function EditableFileEditor({
   wordWrap,
   onPostRender,
   onContentsChange,
+  onSessionEdit,
+  nativeHistoryGeneration = 0,
   onProjectionApplied,
   externalPersistence,
   onExternalVersionApplied,
@@ -1219,6 +1226,15 @@ export function EditableFileEditor({
   | "saveResolution"
 > & {
   onContentsChange: (source: string) => void;
+  /** The mounted document owns history across projections of this source. */
+  nativeHistoryGeneration?: number;
+  onSessionEdit?:
+    | ((
+        lease: MarkdownPersistenceLease,
+        previous: ReturnType<MarkdownPersistenceLease["getSnapshot"]>,
+        source: string,
+      ) => void)
+    | undefined;
   onProjectionApplied?: (source: string) => void;
   externalPersistence?: MarkdownPersistenceLease;
   onExternalVersionApplied?: (version: number) => void;
@@ -1299,7 +1315,9 @@ export function EditableFileEditor({
     undefined
   > | null>(null);
   // SCIENT-FORK:START — an open editor takes a new version as an edit, which keeps your place.
-  const outsideChange = contents !== (editedContents ?? externalFile.contents);
+  // An edit in a mixed-EOL document is already visible. Replacing the
+  // highlighted file here detaches a focused editor after the first key.
+  const outsideChange = !sourceProjectionMatches(contents, editedContents ?? externalFile.contents);
   const updatesInPlace = editor !== null && externalPersistence === undefined;
   // The version last taken from outside, in place or not; undoing back to it restores its line
   // endings.
@@ -1369,11 +1387,16 @@ export function EditableFileEditor({
         snapshot &&
         !snapshot.editingBlocked &&
         persistence.getPendingInput() === null &&
-        restored.contents !== snapshot.draftSource
+        !sourceProjectionMatches(snapshot.draftSource, restored.contents)
       ) {
         const previous = restored.contents;
         const current = snapshot.draftSource;
-        const edit = minimalSourceEdit(previous, current);
+        const normalized = current.replaceAll("\r\n", "\n");
+        const visible =
+          normalized !== current && sourceProjectionMatches(current, normalized)
+            ? normalized.replaceAll("\n", previous.includes("\r\n") ? "\r\n" : "\n")
+            : current;
+        const edit = minimalSourceEdit(previous, visible);
         const prepared = attachedEditor.prepareExternalEdits(previous, [edit]);
         const latest = persistence.getSnapshot();
         if (
@@ -1384,7 +1407,10 @@ export function EditableFileEditor({
           latest.draftSource === current &&
           !latest.editingBlocked &&
           persistence.getPendingInput() === null &&
-          previous.slice(0, edit.start) + edit.text + previous.slice(edit.end) === current
+          sourceProjectionMatches(
+            current,
+            previous.slice(0, edit.start) + edit.text + previous.slice(edit.end),
+          )
         ) {
           applyingExternal.current = true;
           applyExternalProjection(
@@ -1405,10 +1431,15 @@ export function EditableFileEditor({
         projectionReady.current =
           externalBindings.current.externalPersistence === persistence &&
           editorRef.current === attachedEditor &&
-          projected?.contents === current.draftSource;
+          !!projected &&
+          sourceProjectionMatches(current.draftSource, projected.contents);
+        if (projectionReady.current && projected) {
+          lastEditorSource.current = { file: externalFile, contents: projected.contents };
+          projectionAppliedRef.current?.(current.draftSource);
+        }
         setRestorationBlocked(!projectionReady.current);
       }
-      if (projected) projectionAppliedRef.current?.(projected.contents);
+      if (!persistence && projected) projectionAppliedRef.current?.(projected.contents);
       queueMicrotask(() => externalBindings.current.externalPersistence?.resumeExternalUpdates());
     },
     // SCIENT-FORK:END
@@ -1459,8 +1490,26 @@ export function EditableFileEditor({
     setEditedContents(nextContents);
     // SCIENT-FORK:START — Pierre also reports incoming prop replacements as edit changes.
     lastEditorSource.current = { file: externalFile, contents: nextContents };
-    if (!applyingExternal.current && nextContents !== previousSource)
-      onContentsChange(nextContents);
+    if (!applyingExternal.current && nextContents !== previousSource) {
+      const draft = externalBindings.current.externalPersistence?.getSnapshot().draftSource;
+      // An external projection can emit its change event after the lease has
+      // already advanced. Its echo is not a stale local keystroke.
+      if (draft !== undefined && sourceProjectionMatches(draft, nextContents)) return;
+      const next =
+        draft === undefined
+          ? nextContents
+          : editProjectedSource(draft, previousSource, nextContents);
+      if (next === null) {
+        projectionReady.current = false;
+        setRestorationBlocked(true);
+        return;
+      }
+      const lease = externalBindings.current.externalPersistence;
+      const previous = onSessionEdit && lease?.getSnapshot();
+      onContentsChange(next);
+      if (previous && lease && lease.getSnapshot().draftSource === next)
+        onSessionEdit?.(lease, previous, next);
+    }
     // SCIENT-FORK:END
     if (nextLineAnnotations) {
       const remapped = remapFileCommentAnnotations(nextLineAnnotations);
@@ -1747,7 +1796,7 @@ export function EditableFileEditor({
     <EditProvider createEditor={createFileEditor}>
       <div
         ref={attachSurface}
-        className="relative flex min-h-0 flex-1"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         onCompositionEnd={onCompositionEnd}
         onKeyDownCapture={onKeyDownCapture}
       >
@@ -1800,7 +1849,8 @@ export function EditableFileEditor({
         {restorationBlocked ? (
           <div role="alert" className="p-2 text-xs text-muted-foreground">
             <T>
-              Source editing is paused to protect changes made in Rich. Return to Rich to continue.
+              Source editing is paused to protect newer changes. Review the current document before
+              continuing.
             </T>
           </div>
         ) : null}
@@ -1821,7 +1871,14 @@ export function EditableFileEditor({
           <File<FileCommentAnnotationGroup>
             file={externalFile}
             edit={editable && !editingBlocked && !restorationBlocked}
-            editStateKey={editStateKey}
+            key={nativeHistoryGeneration}
+            {...(onSessionEdit
+              ? {}
+              : {
+                  editStateKey: nativeHistoryGeneration
+                    ? editStateKey + ":native:" + nativeHistoryGeneration
+                    : editStateKey,
+                })}
             editorOptions={editorOptions}
             onEditChange={handleEditChange}
             options={{
@@ -2030,6 +2087,53 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
   );
 }
 
+// SCIENT-FORK:START — Draft updates belong to the preview. The toolbar controls
+// subscribe to their own stores, and the tree measures its row on ref attachment.
+const PreviewTabHistoryButtons = memo(TabHistoryButtons);
+const PreviewOverleafFileChip = memo(OverleafFileChip);
+
+const PreviewFileExplorer = memo(function PreviewFileExplorer({
+  resizable,
+  ...browser
+}: ComponentProps<typeof FileBrowserPanel> & { resizable: boolean }) {
+  const focusEditorOnTreeRowClickOrEnter = (event: {
+    nativeEvent: Event;
+    altKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+  }) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const row = event.nativeEvent
+      .composedPath()
+      .find(
+        (node): node is Element =>
+          node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
+      );
+    const path = row?.getAttribute("data-item-path");
+    if (!path || path.endsWith("/")) return;
+    requestWorkspaceFocus(
+      { area: "panel", selector: "[data-file-content-focus]" },
+      row?.ownerDocument,
+    );
+  };
+
+  return (
+    <FileExplorerPane resizable={resizable}>
+      <div
+        className="contents"
+        onClick={focusEditorOnTreeRowClickOrEnter}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
+        }}
+      >
+        <FileBrowserPanel key={`${browser.environmentId}:${browser.cwd}`} {...browser} />
+      </div>
+    </FileExplorerPane>
+  );
+});
+// SCIENT-FORK:END
+
 function FilePreviewPanelContent({
   // SCIENT-FORK:START
   scientSurfaceId,
@@ -2183,6 +2287,26 @@ function FilePreviewPanelContent({
     workspaceMutationId,
     watchChanges: attachment === undefined && !quietMarkdownPaths.has(relativePath ?? ""),
   });
+  // Warm code only for an intended workspace Visual open. The normal
+  // file result still owns read-only, missing and truncated-file routing.
+  const pendingLatexPath =
+    relativePath &&
+    !isHostFile &&
+    canReadFiles &&
+    canWriteFiles &&
+    !fileAccess.isPending &&
+    queriedFile.isPending &&
+    queriedFile.data === null &&
+    !queriedFile.error &&
+    isLatexPreviewFile(relativePath)
+      ? relativePath
+      : null;
+  const requestedLatexMode = latexPresentationRequest?.mode;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Preload the Visual module for the requested file mode.
+  useEffect(() => {
+    if (pendingLatexPath && intendsLatexVisual(requestedLatexMode, revealLine))
+      preloadLatexVisual(pendingLatexPath);
+  }, [pendingLatexPath, requestedLatexMode, revealLine]);
   // SCIENT-FORK:START — require explicit admission from the host, including on older servers.
   const externalEditor =
     isHostFile &&
@@ -2458,7 +2582,11 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     file.data?.truncated === true &&
     // SCIENT-FORK: some sources keep their bounded view.
-    !keepsBoundedSourceView(previewPath, citationRevealActive);
+    !keepsBoundedSourceView(
+      previewPath,
+      citationRevealActive,
+      relativePath !== null && !isHostFile && !file.data.outsideWorkspace && markdownLease === null,
+    );
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
@@ -2556,27 +2684,20 @@ function FilePreviewPanelContent({
     !(tableDelimiter && renderTable) &&
     computeShowsEditor;
   // SCIENT-FORK:END
-  const focusEditorOnTreeRowClickOrEnter = (event: {
-    nativeEvent: Event;
-    altKey: boolean;
-    ctrlKey: boolean;
-    metaKey: boolean;
-    shiftKey: boolean;
-  }) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const row = event.nativeEvent
-      .composedPath()
-      .find(
-        (node): node is Element =>
-          node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
-      );
-    const path = row?.getAttribute("data-item-path");
-    if (!path || path.endsWith("/")) return;
-    requestWorkspaceFocus(
-      { area: "panel", selector: "[data-file-content-focus]" },
-      row?.ownerDocument,
-    );
+  const preferMarkdown = useStableCallback(() => setRenderMarkdownPreferred(true));
+  const openFilePreview = (path: string) => {
+    // Keep the departure tied to the file from which the preview was requested.
+    const open = () => {
+      preferMarkdown();
+      onOpenFile(path);
+    };
+    if (relativePath === null) open();
+    else runAfterPendingSave([relativePath], open);
   };
+  const refreshSelectedFile = useStableCallback(() => {
+    if (!isDocument && !isPdf && !isMedia) file.refresh();
+    setFileRefreshRevision((value) => value + 1);
+  });
   const handleRenderedChange = (pressed: boolean) => {
     // The local flag resets on remount; settle the stored reveal so the choice sticks.
     if (pressed && requestedPath !== null && attachment === undefined) {
@@ -2676,6 +2797,7 @@ function FilePreviewPanelContent({
   // editor holds is renamed only at the revision it last read; a file the app
   // cannot read whole (media, PDF, other binary, or truncated) has no such
   // revision and is renamed as it is.
+  const [latexProtection, setLatexProtection] = useState<LatexFileProtection | null>(null);
   const [latexRename, setLatexRename] = useState<LatexRenameContext | null>(null);
   const canRenameFile =
     relativePath !== null &&
@@ -3002,7 +3124,7 @@ function FilePreviewPanelContent({
           data-surface-subheader
         >
           {/* SCIENT-FORK:START — -me-1 gives back the room the crumbs' ps-1 takes, so the path stays put */}
-          <TabHistoryButtons
+          <PreviewTabHistoryButtons
             className="-me-1"
             threadRef={threadRef}
             surfaceId={scientSurfaceId}
@@ -3212,6 +3334,11 @@ function FilePreviewPanelContent({
           ) : null}
           {!isHostFile && !isFolder && relativePath && attachment === undefined ? (
             <ScientFileVersionHistory
+              texLease={
+                isLatexPreviewFile(relativePath) && !latexProtection && canWriteFiles
+                  ? (markdownLease ?? undefined)
+                  : undefined
+              }
               key={documentSurfaceKey}
               environmentId={environmentId}
               cwd={cwd}
@@ -3249,7 +3376,7 @@ function FilePreviewPanelContent({
           ) : null}
           {/* SCIENT-FORK:START — the Overleaf chip of a file in a linked folder, beside "Saved" */}
           {relativePath && !isHostFile && !isFolder ? (
-            <OverleafFileChip
+            <PreviewOverleafFileChip
               environmentId={environmentId}
               cwd={cwd}
               relativePath={relativePath}
@@ -3270,6 +3397,16 @@ function FilePreviewPanelContent({
           {relativePath && isLatexPreviewFile(relativePath) ? (
             <ScientFileFreshnessStatus
               {...freshnessNoticeProps}
+              draftStatus={
+                latexProtection?.key === `${environmentId}\0${cwd}\0${relativePath}`
+                  ? latexProtection
+                  : showsLargeText
+                    ? {
+                        label: gt`Read-only`,
+                        detail: gt`Large LaTeX file. Read-only source. Editing and compilation are unavailable.`,
+                      }
+                    : null
+              }
               pending={effectiveSourcePending}
               retrying={markdownSnapshot?.retrying ?? false}
               sessionAttention={
@@ -3673,9 +3810,12 @@ function FilePreviewPanelContent({
             ) : !isHostFile && isLatexPreviewFile(relativePath) ? (
               <ScientSurfaceSuspense fallback={<LatexDocumentPreparation />}>
                 <ScientLatexSurface
-                  key={`${documentSurfaceKey}:${resolvedTheme}`}
+                  // Theme is a presentation prop. Remounting here destroys the
+                  // live caret, in-document navigation and pagination in flight.
+                  key={documentSurfaceKey}
                   onDownloadActions={setLatexDownloads}
                   onRenameContext={setLatexRename}
+                  onFileProtection={setLatexProtection}
                   startBar={newDocument.startBar}
                   templateActions={newDocument.templateActions}
                   environmentId={environmentId}
@@ -3874,65 +4014,38 @@ function FilePreviewPanelContent({
         {showExplorer && shelfParked ? (
           <FileExplorerPane resizable>{null}</FileExplorerPane>
         ) : /* SCIENT-FORK:END */ showExplorer ? (
-          <FileExplorerPane resizable={Boolean(previewPath)}>
-            <div
-              className="contents"
-              onClick={focusEditorOnTreeRowClickOrEnter}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
-              }}
-            >
-              <FileBrowserPanel
-                key={`${environmentId}:${hostFolderPath ?? cwd}`}
-                environmentId={environmentId}
-                cwd={hostFolderPath ?? cwd}
-                projectName={hostFolderPath ?? projectName}
-                hostFolder={hostFolderPath !== null}
-                selectedPath={
-                  hostFolderPath === null
-                    ? relativePath
-                    : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
+          <PreviewFileExplorer
+            resizable={Boolean(previewPath)}
+            environmentId={environmentId}
+            cwd={hostFolderPath ?? cwd}
+            projectName={hostFolderPath ?? projectName}
+            hostFolder={hostFolderPath !== null}
+            selectedPath={
+              hostFolderPath === null
+                ? relativePath
+                : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
+            }
+            selectedPathRevealId={revealRequestId}
+            onOpenFile={onOpenFile}
+            onOpenFileSource={onOpenFileSource}
+            onOpenFilePreview={openFilePreview}
+            answersPanelFind={!previewPath}
+            workspaceMutationId={workspaceMutationId}
+            // SCIENT-FORK:START — the Files tab's Back and Forward sit in its toolbar
+            {...(previewPath === null
+              ? {
+                  scientToolbarLeading: (
+                    <TabHistoryButtons
+                      threadRef={threadRef}
+                      surfaceId={scientSurfaceId}
+                      keybindings={keybindings}
+                    />
+                  ),
                 }
-                selectedPathRevealId={revealRequestId}
-                onOpenFile={onOpenFile}
-                onOpenFileSource={onOpenFileSource}
-                onOpenFilePreview={(path) => {
-                  // SCIENT-FORK:START — the open document's pending save lands before the
-                  // Markdown view changes.
-                  const open = () => {
-                    setRenderMarkdownPreferred(true);
-                    onOpenFile(path);
-                  };
-                  if (relativePath === null) open();
-                  else runAfterPendingSave([relativePath], open);
-                  // SCIENT-FORK:END
-                }}
-                answersPanelFind={!previewPath}
-                workspaceMutationId={workspaceMutationId}
-                // SCIENT-FORK:START — the Files tab's Back and Forward sit in its toolbar
-                {...(previewPath === null
-                  ? {
-                      scientToolbarLeading: (
-                        <TabHistoryButtons
-                          threadRef={threadRef}
-                          surfaceId={scientSurfaceId}
-                          keybindings={keybindings}
-                        />
-                      ),
-                    }
-                  : {})}
-                // SCIENT-FORK:END
-                {...(previewPath
-                  ? {
-                      onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
-                        setFileRefreshRevision((value) => value + 1);
-                      },
-                    }
-                  : {})}
-              />
-            </div>
-          </FileExplorerPane>
+              : {})}
+            // SCIENT-FORK:END
+            {...(previewPath ? { onRefreshSelectedFile: refreshSelectedFile } : {})}
+          />
         ) : null}
       </div>
     </div>

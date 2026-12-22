@@ -28,6 +28,7 @@
     "packages/contracts/src/latexPdfBuild.ts",
     "packages/contracts/src/scient/environmentHttpGroups.ts",
     "apps/server/src/scient/ScientServerLayers.ts",
+    "apps/web/src/scient/fileSurfaces/latexSurfaceImports.ts",
     "apps/web/src/scient/fileSurfaces/scientLazyFileSurfaces.tsx",
     "apps/web/latexSelection.vitest.config.ts",
     "apps/web/latexPaging.vitest.config.ts",
@@ -127,6 +128,11 @@
       "path": "apps/web/src/components/files/filePreviewMode.ts",
       "anchor": "isLatexPreviewFile",
       "purpose": "Recognize LaTeX sources in the inherited file preview mode selection."
+    },
+    {
+      "path": "apps/web/src/components/files/LargeFilePreview.tsx",
+      "anchor": "!isLatexPreviewFile(props.name)",
+      "purpose": "Skip full-document syntax highlighting in the large LaTeX reader while keeping the shared text preview."
     },
     {
       "path": "apps/web/src/components/files/FilePreviewPanel.tsx",

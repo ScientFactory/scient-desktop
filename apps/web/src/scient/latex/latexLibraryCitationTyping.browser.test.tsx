@@ -105,6 +105,19 @@ function setup(sources: Parameters<typeof overview>[0]) {
 }
 
 describe("typing a LaTeX citation", () => {
+  it("shares the opening read across fields and reads again after a Library update", async () => {
+    setup([lovelace]);
+    await using _screen = await render(
+      <>
+        <Field />
+        <Field />
+      </>,
+    );
+    await vi.waitFor(() => expect(mocks.readScientSources).toHaveBeenCalledTimes(1));
+    publishLibraryVersion("/project", "two-open-fields");
+    await vi.waitFor(() => expect(mocks.readScientSources).toHaveBeenCalledTimes(2));
+  });
+
   it("offers the entries of the document's own .bib files first, and no note once it loads the Library's", async () => {
     setup([lovelace]);
     const linked = "\\bibliography{refs,../references}\n";

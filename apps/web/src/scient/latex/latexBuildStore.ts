@@ -129,6 +129,7 @@ interface WatchLoop {
    * spinner on a build that is still queued.
    */
   sequence: number;
+  probe: number;
 }
 
 const loops = new Map<string, WatchLoop>();
@@ -282,16 +283,30 @@ async function pollToolchain(
   target: LatexBuildTarget,
   refresh = false,
 ): Promise<void> {
+  const loop = loops.get(key);
+  if (!loop || loop.stopped) return;
+  const probe = ++loop.probe;
   try {
     const report = await readLatexToolchain(target.environmentId, { refresh });
-    const managedInstall = report.managedInstall ?? null;
-    updateEntry(key, (current) => ({
-      ...current,
-      toolchain: report,
-      toolchainReport: report,
-      canInstallManaged: report.canInstallManaged,
-      managedInstall: managedInstall ?? current.managedInstall,
-    }));
+    if (loop.stopped || loop.probe !== probe) return;
+    updateEntry(key, (current) => {
+      const managedInstall = report.managedInstall ?? current.managedInstall;
+      // This small, decoded report also contains compiler choices and install
+      // progress, which are absent from the build snapshot.
+      if (
+        toolchainsEqual(current.toolchain, report) &&
+        JSON.stringify(current.toolchainReport) === JSON.stringify(report) &&
+        JSON.stringify(current.managedInstall) === JSON.stringify(managedInstall)
+      )
+        return current;
+      return {
+        ...current,
+        toolchain: report,
+        toolchainReport: report,
+        canInstallManaged: report.canInstallManaged,
+        managedInstall,
+      };
+    });
   } catch {
     // Build snapshots carry the toolchain too; a failed probe is not a build failure.
   }
@@ -316,6 +331,7 @@ export function startWatchingLatexBuild(target: LatexBuildTarget): () => void {
     polling: false,
     stopped: false,
     sequence: 0,
+    probe: 0,
   };
   loops.set(key, loop);
   // One probe per opened document: the empty state has to know whether this

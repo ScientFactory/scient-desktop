@@ -1,13 +1,57 @@
 import { latexPackageInventory } from "./latexPackages";
+import { installQuantityMacros } from "./mathQuantities";
 import { latexCommands, maskLatexSource } from "./latexSourceSyntax";
 import { MATH_SYMBOLS } from "./mathSymbols";
 import { mathLiveFontDeclarations } from "./mathLiveFontDeclarations";
+import {
+  optionalMathDefinition,
+  optionalPrefix,
+  type OptionalMathForm,
+} from "./mathOptionalMacros";
 
 export interface DocumentMathMacro {
+  nativeSymbol?: boolean;
+  quantity?: boolean;
+  unit?: boolean;
+  optional?: OptionalMathForm;
   def: string;
   args: number;
   expand: false;
   captureSelection: true;
+}
+
+// Lower only a closed, argument-free glyph. MathLive supplies discrete TeX
+// sizes, so use the nearest size while retaining the author's exact macro.
+function nativeSymbol(body: string): string | null {
+  const text = body.trim();
+  const outer = group(text, 0);
+  const value = outer?.end === text.length ? outer.body.trim() : text;
+  if (/^\\mathchar\s*'26\s*\\mkern\s*-12mu\s*d$/u.test(value)) return "\\mathord{\u0111}";
+  const match =
+    /^\\raisebox\{([+-]?(?:\d(?:\.\d{1,4})?|\.\d{1,4})(?:em|ex|pt))\}\{\\scalebox\{(\d(?:\.\d{1,4})?|\.\d{1,4})\}\{\$(\\(?:cdot|circ|bullet|ast|star|diamond|times|oplus|otimes))\$\}\}$/u.exec(
+      value,
+    );
+  if (!match) return null;
+  const scale = Number(match[2]);
+  if (scale < 0.5 || scale > 2.49) return null;
+  const sizes = [0.5, 0.7, 0.8, 0.9, 1, 1.2, 1.44, 1.73, 2.07, 2.49];
+  const names = [
+    "tiny",
+    "scriptsize",
+    "footnotesize",
+    "small",
+    "normalsize",
+    "large",
+    "Large",
+    "LARGE",
+    "huge",
+    "Huge",
+  ];
+  const index = sizes.reduce(
+    (best, size, i) => (Math.abs(size - scale) < Math.abs(sizes[best]! - scale) ? i : best),
+    0,
+  );
+  return "\\raise{" + match[1] + "}{\\" + names[index] + match[3] + "}";
 }
 
 function skipSpace(source: string, at: number): number {
@@ -67,6 +111,22 @@ export function latexDocumentMathSetup(source: string) {
   );
   const unsupported = new Set<string>();
   const declared = new Set<string>();
+  // REVTeX 4.2 author guide, table III. Other classes (notably beamer)
+  // give \alt a different meaning. Local definitions take precedence.
+  const classHead = packages.preamble.slice(packages.documentClass ?? packages.preamble.length);
+  if (
+    packages.loaded.has("revsymb") ||
+    /^\\documentclass\s*(?:\[[^\]]*\]\s*)?\{revtex4-2\}/u.test(classHead)
+  ) {
+    for (const [name, def] of [
+      ["agt", "\\gtrsim"],
+      ["alt", "\\lesssim"],
+    ] as const) {
+      candidates.set(name, { def, args: 0, expand: false, captureSelection: true });
+      predefined.add(name);
+    }
+  }
+  const relaxed = new Set<string>();
   let depth = 0;
   let conditional = 0;
   const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
@@ -123,9 +183,30 @@ export function latexDocumentMathSetup(source: string) {
     const named = macroName(preamble, at);
     if (!named) continue;
     const { name } = named;
+    const wasRelaxed = relaxed.delete(name);
+    if (command === "let") {
+      // A literal \let copies the current meaning, even if the target is
+      // redefined later. Never resolve a forward reference or run a primitive.
+      const start = skipSpace(preamble, named.end);
+      const rhs = preamble[start] === "=" ? skipSpace(preamble, start + 1) : start;
+      const token = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(preamble.slice(rhs));
+      const target = !starred && preamble[at] === "\\" && !conditional ? token?.[1] : undefined;
+      const known = target && candidates.get(target);
+      declared.add(name);
+      candidates.delete(name);
+      if (known) {
+        candidates.set(name, { ...known });
+        unsupported.delete(name);
+      } else {
+        unsupported.add(name);
+        // \relax permits a later \newcommand but isn't a drawable symbol itself.
+        if (target === "relax" && !declared.has("relax")) relaxed.add(name);
+      }
+      tokens.lastIndex = token ? rhs + token[0].length : named.end;
+      continue;
+    }
     if (
       [
-        "let",
         "NewDocumentCommand",
         "RenewDocumentCommand",
         "ProvideDocumentCommand",
@@ -141,6 +222,7 @@ export function latexDocumentMathSetup(source: string) {
       continue;
     }
     let args = 0;
+    let fallback: string | undefined;
     let supported = conditional === 0 && !["edef", "xdef"].includes(command);
     at = skipSpace(preamble, named.end);
     if (["def", "gdef", "edef", "xdef"].includes(command)) {
@@ -163,9 +245,7 @@ export function latexDocumentMathSetup(source: string) {
       }
       args = Number(count[1]);
       at = skipSpace(preamble, at + count[0].length);
-      // Optional arguments need TeX's argument rules, which this adapter does not infer.
       if (preamble[at] === "[") {
-        supported = false;
         const end = optionalArgumentEnd(preamble, at);
         if (end === null) {
           unsupported.add(name);
@@ -173,6 +253,7 @@ export function latexDocumentMathSetup(source: string) {
           candidates.delete(name);
           continue;
         }
+        fallback = preamble.slice(at + 1, end - 1);
         at = skipSpace(preamble, end);
       }
     }
@@ -184,17 +265,34 @@ export function latexDocumentMathSetup(source: string) {
       continue;
     }
     tokens.lastIndex = body.end;
-    if (command === "providecommand" && (declared.has(name) || predefined.has(name))) {
+    if (
+      command === "providecommand" &&
+      !wasRelaxed &&
+      (declared.has(name) || predefined.has(name))
+    ) {
       declared.add(name);
       continue;
     }
-    if (declared.has(name) && !["renewcommand", "def", "gdef", "edef", "xdef"].includes(command))
+    if (
+      !wasRelaxed &&
+      declared.has(name) &&
+      !["renewcommand", "def", "gdef", "edef", "xdef"].includes(command)
+    )
       supported = false;
     declared.add(name);
+    const optional =
+      fallback === undefined ? null : optionalMathDefinition(body.body, fallback, args);
+    if (fallback !== undefined) {
+      supported &&= !!optional && !source.includes("\\" + optionalPrefix);
+      args = 1;
+    }
+    const symbol = args === 0 && command !== "DeclareMathOperator" ? nativeSymbol(body.body) : null;
     const definition =
-      command === "DeclareMathOperator"
+      symbol ??
+      optional?.def ??
+      (command === "DeclareMathOperator"
         ? `\\operatorname${starred ? "*" : ""}{${body.body}}`
-        : body.body;
+        : body.body);
     const parameters = definition.replace(/\\(?:[A-Za-z]+|[^\r\n])/gu, "");
     supported &&=
       definition.length <= 4096 &&
@@ -208,6 +306,8 @@ export function latexDocumentMathSetup(source: string) {
     unsupported.delete(name);
     if (supported)
       candidates.set(name, {
+        ...(symbol && { nativeSymbol: true }),
+        ...(optional && { optional: optional.optional }),
         def: mathLiveFontDeclarations(definition),
         args,
         expand: false,
@@ -237,6 +337,8 @@ export function latexDocumentMathSetup(source: string) {
     if (cost(name, new Set()) > 16384) unsupported.add(name);
     else macros[name] = macro;
   }
+  if (packages.loaded.has("siunitx") && !/\\(?:sisetup|DeclareSIUnit)\b/u.test(preamble))
+    installQuantityMacros(macros, declared);
   return { macros, unsupported: [...unsupported], declarations: [...declared], packages };
 }
 
@@ -331,6 +433,9 @@ export interface LatexBodyStatement {
   readonly replacement?: string;
   /** Whether `\newcommand` makes it, which fails for a name already defined. */
   readonly created?: boolean;
+  readonly dimension?: boolean;
+  /** Expansion of a literal counter number, kept opaque at its uses. */
+  readonly counterSnapshot?: string;
 }
 
 /** A defined name, `\name` or `{\name}`; `@` is a letter inside `\makeatletter`. */
@@ -362,6 +467,26 @@ function bodyStatement(
       )
     : null;
   if (page) return { statement: { name: null, definition: null }, end: at + page[0].length };
+  // A package can allocate a private dimension and immediately initialize it.
+  // Keep both statements together. An expression or another target could run
+  // arbitrary commands, so accept only a literal length for the new register.
+  if (letters && rest.startsWith("\\newdimen")) {
+    const length =
+      /^\\newdimen\s*\\([A-Za-z@]+)\s*\\setlength\s*\{\s*\\\1\s*\}\s*\{\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*(?:pt|bp|in|cm|mm|pc|sp)\s*\}/u.exec(
+        rest,
+      );
+    if (!length) return null;
+    return {
+      statement: { name: length[1]!, definition: null, created: true, dimension: true },
+      end: at + length[0].length,
+    };
+  }
+  const snapshot = /^\\edef\s*\\([A-Za-z]+)\s*\{\s*\\arabic\s*\{([A-Za-z]+)\}\s*\}/u.exec(rest);
+  if (snapshot)
+    return {
+      statement: { name: snapshot[1]!, definition: null, counterSnapshot: snapshot[2]! },
+      end: at + snapshot[0].length,
+    };
   const head =
     /^(?:\\(?:long|protected)\s*)*\\(newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|def|gdef|let|setcounter|addtocounter|stepcounter|refstepcounter)(?![A-Za-z@])\s*/u.exec(
       rest,

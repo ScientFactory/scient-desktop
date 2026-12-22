@@ -11,6 +11,7 @@ import {
   latexKeptThrough,
   type LatexKeptRuns,
 } from "./latexEditRanges";
+import { unpadMathProse } from "./latexMathNumbering";
 
 interface MathToken {
   /** Comparison key: whitespace is not a token except inside text arguments. */
@@ -173,6 +174,26 @@ function alignTokensFromEnd(before: readonly MathToken[], after: readonly MathTo
   });
 }
 
+// MathLive changes both argument delimiters when a compact fraction grows
+// (\tfrac12 → \tfrac{1}{23}) or shrinks. Matching the surviving digits would
+// turn one balanced edit into several unbalanced brace insertions.
+function fractionArguments(tokens: readonly MathToken[], start: number) {
+  if (/^\d$/u.test(tokens[start]?.key ?? "") && /^\d$/u.test(tokens[start + 1]?.key ?? ""))
+    return { compact: true, end: start + 2 };
+  let end = start;
+  for (let arg = 0; arg < 2; arg++) {
+    if (tokens[end]?.key !== "{") return null;
+    let depth = 0;
+    do {
+      const key = tokens[end++]?.key;
+      if (!key) return null;
+      if (key === "{") depth++;
+      if (key === "}") depth--;
+    } while (depth);
+  }
+  return { compact: false, end };
+}
+
 /**
  * Apply the field's edit (`baseline` → `next`, in its spelling) to `authored`, changing only the
  * authored bytes of each edited run. `kept`, the tokens the inputs left alone, places each edit;
@@ -183,13 +204,142 @@ export function narrowMathFieldEdit(
   baseline: string,
   next: string,
   kept: LatexKeptRuns | null = null,
+  allowCompactFraction = false,
 ): string | null {
   if (baseline === next) return authored;
+  if (authored.includes("\\text{") && baseline.includes("&") && baseline.includes("\\\\")) {
+    const grid = unpadMathProse(authored, baseline, next);
+    if (grid) {
+      baseline = grid.baseline;
+      next = grid.next;
+      kept = null;
+    }
+  }
+  // In an alignment MathLive can compact every braced digit pair, including
+  // those in untouched cells. Require the entire expanded grid to agree with
+  // the original before comparing edits in those coordinates.
+  if (
+    authored.includes("&") &&
+    !authored.includes("%") &&
+    (/\\[dt]?frac\d\d/u.test(baseline) || /\\[dt]?frac\d\d/u.test(next))
+  ) {
+    // Consume row separators first so the second slash of a row break
+    // followed by literal letters can never become a fraction command.
+    const expand = (value: string) =>
+      value.replace(/\\\\|(\\[dt]?frac)(\d)(\d)/gu, (match, cmd, n, d) =>
+        cmd ? cmd + "{" + n + "}{" + d + "}" : match,
+      );
+    const explicit = expand(baseline);
+    if (
+      JSON.stringify(latexMathTokenKeys(explicit)) === JSON.stringify(latexMathTokenKeys(authored))
+    ) {
+      baseline = explicit;
+      next = expand(next);
+      kept = null;
+    }
+  }
+  // MathLive may expand a compact inner fraction on the first digit
+  // and compact it again on deletion. Only rebase a whole numeric fraction
+  // with the same brace structure and the exact pre-edit spelling.
+  if (!kept && authored.startsWith("\\frac{") && authored.includes("\\frac", 1)) {
+    const expand = (s: string) => s.replace(/\\frac(\d)(\d)/gu, "\\frac{$1}{$2}");
+    const previous = expand(baseline);
+    const updated = expand(next);
+    if (previous !== baseline || updated !== next) {
+      const argument = String.raw`(?:\d+|\\frac\{\d+\}\{\d+\})`;
+      const numeric = new RegExp(String.raw`^\\frac\{${argument}\}\{${argument}\}$`, "u");
+      if (numeric.test(authored) && numeric.test(updated)) {
+        if (
+          previous !== authored ||
+          authored.replace(/\d+/gu, "#") !== updated.replace(/\d+/gu, "#")
+        )
+          return null;
+        baseline = previous;
+        next = updated;
+      }
+    }
+  }
+  // MathLive abbreviates a lone fraction with two single digits as \frac12.
+  // Both directions are unambiguous when the entire physical source is the
+  // exact expanded form. Never apply this shortcut to surrounding TeX or
+  // an authored compact spelling. Keep the original token checks below.
+  if (!allowCompactFraction && /^\\frac\{\d+\}\{\d+\}$/u.test(authored)) {
+    const expand = (value: string) => value.replace(/^\\frac(\d)(\d)$/u, "\\frac{$1}{$2}");
+    const expanded = expand(next);
+    if (
+      expand(baseline) === authored &&
+      /^\\frac\{\d+\}\{\d+\}$/u.test(expanded) &&
+      (baseline !== authored || next !== expanded)
+    ) {
+      baseline = authored;
+      next = expanded;
+      kept = null;
+    }
+  }
+  // MathLive can serialize a nested fraction as \frac32 until one argument grows.
+  // Use explicit braces only if the complete token stream then matches the author.
+  if (allowCompactFraction && !kept && !baseline.includes("%") && !baseline.includes("\\\\")) {
+    const explicit = baseline.replace(/\\frac([0-9])([0-9])/gu, "\\frac{$1}{$2}");
+    if (
+      explicit !== baseline &&
+      JSON.stringify(latexMathTokenKeys(explicit)) === JSON.stringify(latexMathTokenKeys(authored))
+    ) {
+      baseline = explicit;
+    }
+  }
+  // Replacing a selection can also compact the *new* spelling. Normalize
+  // only a complete pair of literal digit arguments with an exact old token
+  // match. Runs from the compact spelling don't index the expanded braces.
+  if (allowCompactFraction && /^\\frac\d\d$/u.test(next) && !authored.includes("%")) {
+    const previous = baseline.replace(/^\\frac(\d)(\d)$/u, "\\frac{$1}{$2}");
+    if (
+      /^\\frac\{\d+\}\{\d+\}$/u.test(previous) &&
+      JSON.stringify(latexMathTokenKeys(previous)) === JSON.stringify(latexMathTokenKeys(authored))
+    ) {
+      baseline = previous;
+      next = next.replace(/^\\frac(\d)(\d)$/u, "\\frac{$1}{$2}");
+      kept = null;
+    }
+  }
   const original = mathTokens(authored);
   const before = mathTokens(baseline).tokens;
   const after = mathTokens(next).tokens;
   const toAuthored = alignTokens(before, original.tokens);
   if (!toAuthored) return null;
+  let reverse: number[] | null | undefined;
+  const groupFractions = (matches: number[]) => {
+    for (let i = 0; i < matches.length; i++) {
+      const j = matches[i]!;
+      if (j < 0 || !/^\\[dt]?frac$/u.test(before[i]!.key)) continue;
+      if ((before[i + 1]?.key === "{") === (after[j + 1]?.key === "{")) continue;
+      const old = fractionArguments(before, i + 1);
+      const current = fractionArguments(after, j + 1);
+      if (!old || !current || old.compact === current.compact) continue;
+      // Only widen the edit when both boundaries agree and the exact old
+      // fraction is still present at an unambiguous location in the source.
+      if ((matches[old.end] ?? after.length) !== current.end) return null;
+      if (reverse === undefined) reverse = alignTokensFromEnd(before, original.tokens);
+      const start = toAuthored[i]!;
+      if (start < 0 || reverse?.[i] !== start) return null;
+      // Include the right anchor. An omitted source token just beyond
+      // the denominator must never be absorbed into this replacement.
+      for (let k = i + 1; k <= old.end; k++) {
+        const expected = start + k - i;
+        if (
+          (toAuthored[k] ?? original.tokens.length) !== expected ||
+          (reverse[k] ?? original.tokens.length) !== expected
+        )
+          return null;
+      }
+      const from = original.tokens[start]!.from;
+      const to = original.tokens[start + old.end - i - 1]!.to;
+      if (authored.slice(from, to) !== baseline.slice(before[i]!.from, before[old.end - 1]!.to))
+        return null;
+      matches.fill(-1, i + 1, old.end);
+      i = old.end - 1;
+    }
+    return matches;
+  };
   const pairs =
     kept &&
     latexKeptPairs(
@@ -202,7 +352,8 @@ export function narrowMathFieldEdit(
   const [first = null, ...others] = (
     placed ? [placed] : [alignTokens(before, after), alignTokensFromEnd(before, after)]
   ).map((matched) => {
-    const runs = matched && changedRuns(matched, after.length);
+    const grouped = matched && groupFractions(matched);
+    const runs = grouped && changedRuns(grouped, after.length);
     return runs ? mappedRuns(authored, original, toAuthored, before, after, next, runs) : null;
   });
   return others.every((other) => other === first) ? first : null;

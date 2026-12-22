@@ -17,12 +17,23 @@ export function createVisualProjectionCache(maxEntries = 4, maxBytes = 8 * 1024 
       entries.push(entry);
       return entry.projection;
     },
-    put(source: string, setup: string, projection: LatexVisualDocument) {
+    put(source: string, setup: string, projection: LatexVisualDocument, projectionBytes?: number) {
       if (projection.source !== source) return;
+      // The projection worker already counted this immutable snapshot. Keep
+      // serialization off the opening path when its measurement is available.
+      let measured = projectionBytes;
+      if (measured === undefined) {
+        try {
+          measured = 2 * JSON.stringify(projection).length;
+        } catch {
+          return;
+        }
+      }
+      if (!Number.isFinite(measured) || measured < 0) return;
+      const size = 2 * (source.length + setup.length) + measured;
+      if (size > maxBytes) return;
       const index = entries.findIndex((entry) => entry.source === source && entry.setup === setup);
       if (index >= 0) bytes -= entries.splice(index, 1)[0]!.bytes;
-      const size = 2 * (source.length + setup.length + JSON.stringify(projection).length);
-      if (size > maxBytes) return;
       entries.push({ source, setup, projection, bytes: size });
       bytes += size;
       while (entries.length > maxEntries || bytes > maxBytes) bytes -= entries.shift()!.bytes;
@@ -30,4 +41,5 @@ export function createVisualProjectionCache(maxEntries = 4, maxBytes = 8 * 1024 
   };
 }
 
-export const visualProjectionCache = createVisualProjectionCache();
+// One 300-page projection (including the source and setup) weighs ~27 MiB.
+export const visualProjectionCache = createVisualProjectionCache(4, 32 * 1024 * 1024);

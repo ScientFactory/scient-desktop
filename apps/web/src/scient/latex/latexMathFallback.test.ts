@@ -68,14 +68,14 @@ Next paragraph.`);
   \label{eq:energy}
 \end{equation}`;
 
-  it("renders a numbered display with comments locked and saves it unchanged", () => {
+  it("edits a numbered display without moving its trailing comment or label", () => {
     const source = document(`Before.\n\n${commented}\n\nAfter.`);
     const projection = openWhole(source);
     expect(projection.content.content![1]!.attrs).toMatchObject({
       tex: "E = mc^2",
       environment: "equation",
       numbering: [[r`\label{eq:energy}`]],
-      lockedSource: commented,
+      numberingSource: commented,
     });
     expect(edited(source, () => {})).toBe(source);
     expect(
@@ -87,7 +87,7 @@ Next paragraph.`);
       edited(source, (content) => {
         content.content![1]!.attrs!.tex = "E = m";
       }),
-    ).toBeNull();
+    ).toBe(source.replace("E = mc^2", "E = m"));
   });
 
   it("keeps a statement with $$ displays and unknown commands rendered", () => {

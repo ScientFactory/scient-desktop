@@ -25,6 +25,7 @@ import {
 } from "~/components/files/projectFilesQueryState";
 import { projectEnvironment } from "~/state/projects";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
+import { panelDraft } from "./panelDraft";
 
 const isPublicationAttention = Schema.is(ProjectFilePublicationAttention);
 
@@ -137,6 +138,8 @@ export function useWorkspaceFileRefresh(input: {
     input.relativePath,
     // The project root has no file to read; an empty path fails the read's input validation.
     input.loadAsText && input.relativePath !== null,
+    undefined,
+    import.meta.env.DEV ? panelDraft : undefined,
   );
   const fileChanges = useWorkspaceFileChanges(
     input.environmentId,

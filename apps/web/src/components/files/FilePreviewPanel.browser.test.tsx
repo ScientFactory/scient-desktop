@@ -756,6 +756,60 @@ describe("source file scroll", () => {
   );
 });
 
+// SCIENT-FORK:START — no bounded file or separately fetched text may reach the TeX writer.
+it("reads LaTeX beyond the bounded prefix without mounting a writer", async () => {
+  using _settings = setup();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const relativePath = "large.tex";
+  const contents = "A".repeat(99) + "\n";
+  const body = contents.repeat(11999) + "FINAL-שורה\\end{document}\n";
+  state.file = {
+    relativePath,
+    contents: body.slice(0, 1_048_576),
+    byteLength: new TextEncoder().encode(body).length,
+    truncated: true,
+  };
+  state.assetUrl = {
+    _tag: "Success",
+    url: "/assets/large.tex",
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  };
+  const realFetch = globalThis.fetch;
+  using _fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation((input, init) =>
+      new URL(input instanceof Request ? input.url : String(input), location.href).pathname ===
+      "/assets/large.tex"
+        ? Promise.resolve(new Response(body))
+        : realFetch(input, init),
+    );
+  await using screen = await render(
+    <div style={{ height: 400, width: 600, display: "flex", flexDirection: "column" }}>
+      {filePreview(relativePath, null, { line: 12000, requestId: 1 })}
+    </div>,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: /Large LaTeX file/ }))
+    .toHaveTextContent("Read-only");
+  expect(screen.container.querySelector('[aria-label="File status: Saved"]')).toBeNull();
+  const root = () => screen.container.querySelector("diffs-container")?.shadowRoot;
+  await vi.waitFor(
+    () =>
+      expect(root()?.querySelector('[data-line="12000"]')?.textContent).toContain(
+        "FINAL-שורה\\end{document}",
+      ),
+    { timeout: 10000 },
+  );
+  expect(root()?.querySelector('[contenteditable="true"]')).toBeNull();
+  expect(screen.container.querySelector(".tiptap, .cm-editor, math-field")).toBeNull();
+  expect(state.optimistic).toBeNull();
+  expect(state.writeFile).not.toHaveBeenCalled();
+});
+// SCIENT-FORK:END
+
 describe("rendered Markdown task saves", () => {
   it("renders the whole file of a truncated read, read-only", async () => {
     using _settings = setup();

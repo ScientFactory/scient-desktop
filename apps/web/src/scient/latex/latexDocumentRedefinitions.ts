@@ -171,7 +171,7 @@ const OPENS: Readonly<Record<string, string>> = {
 };
 // Text in a group that can carry a meaning past its close.
 const ESCAPE =
-  /\\(?:aftergroup|global|[gx]def)(?![A-Za-z@])|\\expandafter\s*(?:\\(?:endgroup|egroup|end)(?![A-Za-z@])|\})/u;
+  /\\(?:aftergroup|global|globaldefs|[gx]def)(?![A-Za-z@])|\\expandafter\s*(?:\\(?:endgroup|egroup|end)(?![A-Za-z@])|\})/u;
 
 /** Every group in masked source as [open, close]; close is -1 where the delimiters do not pair. */
 function groupSpans(masked: string): (readonly [number, number])[] {
@@ -306,7 +306,7 @@ const readings = new Map<string, Reading>();
 
 /** Every definition-like site in the preamble and the body, with where it stands. */
 function readDocument(preamble: string, body: string): Reading {
-  const key = `${preamble}\u0000${body}`;
+  const key = `${preamble.length}:${preamble}${body}`;
   const cached = readings.get(key);
   if (cached) return cached;
   const segments = [
@@ -468,6 +468,10 @@ type Value =
   | null;
 
 export interface LatexDocumentNames {
+  /** Only the heading reader may rely on this argument-forwarding proof. */
+  forwardsHeading(name: string, short?: boolean): boolean;
+  /** A caption formatter that still opens the standard figure float. */
+  forwardsFigure(): boolean;
   /** The body text whose offsets `meaning` reads. */
   readonly body: string;
   /** Every name the text may define, mapped to whether each definition stands as a statement. */
@@ -484,6 +488,12 @@ export interface LatexDocumentNames {
    * stands in the body, or unknown.
    */
   meaning(name: string, at: number | null, text?: string): LatexNameMeaning;
+  /** Exact-place evidence only. Never changes the writer's unknown-local rule. */
+  scopedMeaning(name: string, at: number): LatexNameMeaning;
+  readonly hasLocalSites: boolean;
+  /** Discovery only. Sites are local to this reading and do not grant write access. */
+  readonly sites: readonly Site[];
+  siteAt(name: string, at: number): Site | undefined;
 }
 
 const namesCache = new Map<string, LatexDocumentNames>();
@@ -515,7 +525,7 @@ export function latexDefinitionSpans(text: string): (readonly [number, number])[
  * definition of the name stands as a statement, otherwise unknown everywhere.
  */
 export function latexDocumentNames(preamble: string, body: string): LatexDocumentNames {
-  const key = `${preamble}\u0000${body}`;
+  const key = `${preamble.length}:${preamble}${body}`;
   const cached = namesCache.get(key);
   if (cached) return cached;
   const { segments, sites } = readDocument(preamble, body);
@@ -523,10 +533,15 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
   const patterns: RegExp[] = [];
   const standing = new Map<string, Site[]>();
   const local = new Map<string, Site[]>();
+  const append = (map: Map<string, Site[]>, name: string, site: Site) => {
+    const list = map.get(name);
+    if (list) list.push(site);
+    else map.set(name, [site]);
+  };
   for (const site of sites) {
     if (site.target === null) continue;
     if (!lasting(site)) {
-      for (const name of definedNames(site)) local.set(name, [...(local.get(name) ?? []), site]);
+      for (const name of definedNames(site)) append(local, name, site);
       continue;
     }
     const statement = site.where === "standing";
@@ -539,7 +554,7 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
     }
     for (const name of definedNames(site)) {
       names.set(name, (names.get(name) ?? true) && statement);
-      standing.set(name, [...(standing.get(name) ?? []), site]);
+      append(standing, name, site);
     }
   }
   if (patterns.length) {
@@ -556,14 +571,35 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
   }
   const before = (site: Site, segment: number, at: number) =>
     site.segment < segment || (site.segment === segment && site.at < at);
-  const value = (name: string, segment: number, at: number): Value => {
+  // Sites are emitted in segment and source order. A saved alias must
+  // resolve its original at the alias site, never at the later use.
+  const decoded = new Map<Site, { name: string; result: Value }>();
+  function value(name: string, segment: number, at: number): Value {
     if (!names.has(name)) return { builtin: name };
     if (!names.get(name)) return null;
-    const last = standing
-      .get(name)
-      ?.filter((site) => before(site, segment, at))
-      .at(-1);
-    if (!last) return { builtin: name };
+    const site = preceding(name, segment, at);
+    return site ? resolve(site, name) : { builtin: name };
+  }
+  function preceding(name: string, segment: number, at: number) {
+    const list = standing.get(name);
+    if (!list) return undefined;
+    let lo = 0,
+      hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (before(list[mid]!, segment, at)) lo = mid + 1;
+      else hi = mid;
+    }
+    return list[lo - 1];
+  }
+  function resolve(site: Site, name: string): Value {
+    const cached = decoded.get(site);
+    if (cached?.name === name) return cached.result;
+    const result = decode(site, name);
+    decoded.set(site, { name, result });
+    return result;
+  }
+  function decode(last: Site, name: string): Value {
     const masked = segments[last.segment];
     if (last.copies !== undefined) return value(last.copies, last.segment, last.at);
     const created = CREATING.test(last.form);
@@ -593,18 +629,211 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
     const saved = call ? value(call[1]!, last.segment, last.at) : null;
     if (saved && "builtin" in saved && saved.builtin === name) return saved;
     return { definition, created };
-  };
+  }
   const meaning = (found: Value): LatexNameMeaning =>
     found === null
       ? { kind: "unknown" }
       : "builtin" in found
         ? { kind: "builtin" }
         : { kind: "defined", definition: found.definition, created: found.created };
+  const effects = new Map<string, boolean>();
+  // Both branches can preserve the original heading command even if the
+  // enabled branch adds a page break. Require an adjacent snapshot and a
+  // zero-argument forwarding definition at *every* site. Do not promote
+  // these names to builtins for other readers or assume which branch ran.
+  const forwarding = new Map<string, boolean>();
+  const stable = (name: string) =>
+    !local.has(name) && !patterns.some((pattern) => pattern.test(name));
+  const layoutOnly = (name: string, site: Site) => {
+    if (!stable(name)) return false;
+    const definitions = standing.get(name);
+    if (!definitions) return /^(?:clearpage|cleardoublepage|newpage)$/u.test(name);
+    const page = definitions[0]!;
+    if (
+      definitions.length !== 1 ||
+      page.segment !== 0 ||
+      page.at >= site.at ||
+      page.form !== "newcommand" ||
+      !page.stored
+    )
+      return false;
+    const text = segments[0].slice(page.at, page.end);
+    const reset =
+      /^\\newcommand\s*\{\\[A-Za-z@]+\}\s*\{\s*\\end\{([A-Za-z]+)\}\s*\\begin\{\1\}\s*\}$/u.exec(
+        text,
+      );
+    if (!reset) return false;
+    const env = standing.get(reset[1]!);
+    return (
+      stable(reset[1]!) &&
+      env?.length === 1 &&
+      env[0]!.segment === 0 &&
+      env[0]!.at < page.at &&
+      env[0]!.form === "newenvironment" &&
+      /^\\newenvironment\s*\{[A-Za-z]+\}\s*\{/u.test(segments[0].slice(env[0]!.at))
+    );
+  };
+  // Some classes dispatch both star forms to helpers that add vertical
+  // space and forward one braced title to the same saved heading.
+  const helperText = (name: string) => {
+    const helpers = standing.get(name);
+    const site = helpers?.[0];
+    return stable(name) &&
+      helpers?.length === 1 &&
+      site?.segment === 0 &&
+      site.where === "standing" &&
+      site.form === "newcommand" &&
+      !site.global
+      ? segments[0].slice(site.at, site.end)
+      : "";
+  };
+  const forwards = (name: string, short: boolean) => {
+    if (!/^(?:section|subsection|subsubsection)$/u.test(name) || !stable(name)) return false;
+    const definitions = standing.get(name);
+    if (!definitions?.length) return false;
+    return definitions.every((site) => {
+      if (site.segment !== 0 || site.form !== "renewcommand" || site.global) return false;
+      const text = segments[0].slice(site.at, site.end);
+      const template = /^\\renewcommand\s*(?:\{\\[A-Za-z]+\}|\\[A-Za-z]+)\s*\{([\s\S]*)\}$/u
+        .exec(text)?.[1]
+        ?.trim();
+      if (!template) return false;
+      const start =
+        /^\\@startsection\s*\{([a-z]+)\}\s*\{(\d)\}\s*\{\\z@\}\s*\{([^{}]+)\}\s*\{([^{}]+)\}\s*\{((?:\s*\\(?:raggedright|normalfont|[lL]arge|LARGE|bfseries|itshape|sffamily))+\s*)\}$/u.exec(
+          template,
+        );
+      if (start) {
+        const glue =
+          /^-?(?:\d+(?:\.\d+)?|\.\d+)ex(?:\s*\\@plus\s*-?[\d.]+ex)?(?:\s*\\@minus\s*-?[\d.]+ex)?$/u;
+        return (
+          start[1] === name &&
+          Number(start[2]) === ["section", "subsection", "subsubsection"].indexOf(name) + 1 &&
+          glue.test(start[3]!) &&
+          glue.test(start[4]!) &&
+          [...template.matchAll(/\\([A-Za-z@]+)/gu)].every(
+            (m) => stable(m[1]!) && !names.has(m[1]!),
+          )
+        );
+      }
+      const dispatch = /^\\@ifstar\s*\{\\([A-Za-z@]+)\}\s*\{\\([A-Za-z@]+)\}$/u.exec(template);
+      if (dispatch) {
+        if (
+          short ||
+          site.where !== "standing" ||
+          names.has("@ifstar") ||
+          !stable("@ifstar") ||
+          names.has("vspace") ||
+          !stable("vspace")
+        )
+          return false;
+        return [dispatch[1]!, dispatch[2]!].every((helper, i) => {
+          const branch =
+            /^\\newcommand\s*\\[A-Za-z@]+\[1\]\{\\([A-Za-z@]+)\\([A-Za-z@]+)(\*?)\{#1\}\}$/u.exec(
+              helperText(helper),
+            );
+          if (
+            !branch ||
+            branch[3] !== (i === 0 ? "*" : "") ||
+            !/^\\newcommand\s*\\[A-Za-z@]+\{\\vspace\{(?:\d+(?:\.\d+)?|\.\d+)(?:em|ex|pt)\}\}$/u.test(
+              helperText(branch[1]!),
+            )
+          )
+            return false;
+          const alias = branch[2]!;
+          const saved = standing.get(alias);
+          const copy = saved?.[0];
+          return (
+            stable(alias) &&
+            saved?.length === 1 &&
+            copy?.segment === 0 &&
+            copy.form === "let" &&
+            copy.copies === name &&
+            copy.where === "standing" &&
+            copy.end <= site.at &&
+            !segments[0].slice(copy.end, site.at).trim()
+          );
+        });
+      }
+      const starred = /^\\@ifstar\s*\{\\([A-Za-z@]+)\*\}\s*\{(.*)\}$/u.exec(template);
+      const call = /^\\([A-Za-z@]+)\s*\\([A-Za-z@]+)$/u.exec(starred?.[2] ?? template);
+      if (!call || !layoutOnly(call[1]!, site)) return false;
+      const alias = call[2]!;
+      if (starred && (starred[1] !== alias || names.has("@ifstar") || !stable("@ifstar")))
+        return false;
+      const copies = standing.get(alias);
+      const copy = copies?.[0];
+      return (
+        stable(alias) &&
+        copies?.length === 1 &&
+        copy?.segment === 0 &&
+        copy.form === "let" &&
+        copy.copies === name &&
+        copy.where === site.where &&
+        copy.end <= site.at &&
+        !segments[0].slice(copy.end, site.at).trim()
+      );
+    });
+  };
+  const contained = (name: string, at: number) =>
+    local.get(name)?.findLast((s) => s.segment === 1 && s.at <= at && at < s.close!);
   const result: LatexDocumentNames = {
+    forwardsFigure() {
+      const sites = standing.get("figure");
+      const site = sites?.[0];
+      if (
+        !stable("figure") ||
+        sites?.length !== 1 ||
+        site?.segment !== 0 ||
+        site.where !== "standing" ||
+        site.form !== "renewcommand" ||
+        site.global ||
+        !stable("@makecaption") ||
+        ["@float", "endfigure", "let", "vspace", "par"].some(
+          (name) => !stable(name) || names.has(name),
+        )
+      )
+        return false;
+      const alias =
+        /^\\renewcommand\s*\{\\figure\}\s*\{\s*\\let\s*\\@makecaption\s*\\([A-Za-z@]+)\s*\\@float\{figure\}\s*\}$/u.exec(
+          segments[0].slice(site.at, site.end),
+        )?.[1];
+      if (!alias || (standing.get(alias)?.[0]?.at ?? Infinity) >= site.at) return false;
+      return /^\\newcommand\s*\{\\[A-Za-z@]+\}\s*\[2\]\s*\{\s*(?:\\vspace\{\d+pt\})?\s*\{\s*#1[.:\s-]+#2(?:\\par)?\s*\}\s*\}$/u.test(
+        helperText(alias),
+      );
+    },
+    forwardsHeading(name, short = false) {
+      const key = short ? name + "[]" : name;
+      if (!forwarding.has(key)) forwarding.set(key, forwards(name, short));
+      return forwarding.get(key)!;
+    },
+    sites,
+    hasLocalSites: local.size > 0,
+    siteAt(name, at) {
+      return contained(name, at) ?? preceding(name, 1, at);
+    },
+    scopedMeaning(name, at) {
+      if (!Number.isSafeInteger(at) || at < 0 || at > this.body.length || names.get(name) === false)
+        return { kind: "unknown" };
+      const site = contained(name, at);
+      if (!site) {
+        const found = this.meaning(name, at);
+        return found.kind === "defined" && !found.definition ? { kind: "unknown" } : found;
+      }
+      // Only direct, literal assignments in proven closed groups. A copy
+      // could depend on another local binding, which value() cannot see.
+      if (site.end > at || site.form !== "def") return { kind: "unknown" };
+      const found = resolve(site, name);
+      return found && "definition" in found && found.definition
+        ? meaning(found)
+        : { kind: "unknown" };
+    },
     body,
     names,
     count: (name) => standing.get(name)?.length ?? 0,
     changesState(name) {
+      const cached = effects.get(name);
+      if (cached !== undefined) return cached;
       const seen = new Set<string>();
       const changes = (current: string): boolean => {
         if (seen.has(current)) return false;
@@ -627,7 +856,9 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
           );
         });
       };
-      return changes(name);
+      const effect = changes(name);
+      if (standing.has(name) || local.has(name)) effects.set(name, effect);
+      return effect;
     },
     meaning(name, at, text) {
       // A contained definition holds from its place to its group's close. Read at no known
@@ -667,7 +898,7 @@ export function latexDocumentNames(preamble: string, body: string): LatexDocumen
 
 // Changes to how TeX reads characters and paragraphs, which Visual never follows.
 const SYNTAX_CHANGE =
-  /\\(?:catcode|obeylines|obeyspaces|obeycr|obeytabs|endlinechar|everypar|active)(?![A-Za-z@])|\\(?:[egx]?def|let)\s*~/gu;
+  /\\(?:catcode|globaldefs|obeylines|obeyspaces|obeycr|obeytabs|endlinechar|everypar|active)(?![A-Za-z@])|\\(?:[egx]?def|let)\s*~/gu;
 // An input still in the text is one the project did not resolve.
 const UNREAD_INPUT =
   /\\(?:(?:sub)?(?:input|include|import)(?:from)?|subfile(?:include)?|InputIfFileExists|@@?input|@iinput)(?![A-Za-z@])/gu;
@@ -798,6 +1029,7 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
       segment,
       effects.map((effect) => tests?.get(effect.at) ?? effect.at),
     );
+    let groups: ReturnType<typeof groupSpans> | undefined;
     for (const effect of effects) {
       const holder = holderOf(segment, effect.at);
       if (holder) carry(holder);
@@ -807,8 +1039,13 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
         packageInput(reading, effect.at)
       )
         continue;
-      // A syntax change in place inside a group ends with it.
-      else if (!(effect.local && places.get(effect.at) === "local"))
+      // Group depth alone says nothing about a global assignment or an
+      // unclosed group. Use the same containment proof as local definitions.
+      else if (
+        !effect.local ||
+        places.get(effect.at) !== "local" ||
+        containedUntil(masked, (groups ??= groupSpans(masked)), effect.at) === null
+      )
         stops.push({ segment, at: effect.at });
     }
   });
@@ -823,14 +1060,31 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
   );
   for (let name = queue.shift(); name !== undefined; name = queue.shift()) {
     const defining = sites.filter((site) => definedNames(site).includes(name!));
-    // The kernel or a package may call an existing name. A \providecommand leaves that
-    // meaning alone. Like a new command, its stored input matters only if the name is used.
-    if (defining.some((site) => site.form !== "providecommand" && !CREATING.test(site.form)))
-      anytime.add(name);
+    // An existing name might be called by a package. A private helper
+    // referenced exclusively by a new environment's own definition carries
+    // the effect to that environment. Copies, lookups and hooks still stop.
+    const helper = /^([A-Za-z]+)@[A-Za-z]+$/u.exec(name)?.[1];
+    const privateDefinition =
+      helper &&
+      defining.length === 1 &&
+      defining[0]?.form === "def" &&
+      defining[0].where === "standing" &&
+      defining[0].segment === 0 &&
+      segments[0].lastIndexOf("\\makeatletter", defining[0].at) >
+        segments[0].lastIndexOf("\\makeatother", defining[0].at) &&
+      !sites.some((site) => site.copies === name);
+    let owned = false;
+    let other = false;
+    const existing = defining.some(
+      (site) => site.form !== "providecommand" && !CREATING.test(site.form),
+    );
     for (const site of sites) if (site.copies === name) carry(site);
-    const environment = name.startsWith("end") ? name.slice(3) : name;
+    const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    const environment = literal.startsWith("end") ? literal.slice(3) : literal;
+    const createdEnvironment =
+      defining.length === 1 && defining[0]!.environment && CREATING.test(defining[0]!.form);
     const mention = new RegExp(
-      String.raw`\\${name}(?![A-Za-z@])|\\(?:begin|end)\s*\{${environment}\}`,
+      String.raw`\\${literal}(?![A-Za-z@])|\\(?:begin|end)\s*\{${environment}\}`,
       "gu",
     );
     segments.forEach((masked, index) => {
@@ -839,13 +1093,37 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
         (at) => !inHead(segment, at),
       );
       const places = segment === 0 ? null : placesOf(reading, segment, offsets);
+      let invoked = false;
       for (const at of offsets) {
         const holder = holderOf(segment, at);
+        if (
+          privateDefinition &&
+          holder?.form === "newenvironment" &&
+          holder.where === "standing" &&
+          holder.segment === 0 &&
+          definedNames(holder)[0]?.replace(/\*$/u, "") === helper
+        )
+          owned = true;
+        else other = true;
         if (holder) carry(holder);
-        // A call standing in the body runs there; anywhere else it may run at any time.
-        else if (!places || places.get(at) === "stored") anytime.add(name!);
+        // Stop at the first complete invocation. Its own end is inside
+        // the unproved environment and cannot move that stop earlier.
+        else if (
+          places &&
+          createdEnvironment &&
+          masked.startsWith("\\begin", at) &&
+          places.get(at) !== "stored"
+        ) {
+          if (!invoked) stops.push({ segment, at });
+          invoked = true;
+        } else if (
+          !places ||
+          (places.get(at) === "stored" && !(invoked && /^\\end\s*\{/u.test(masked.slice(at))))
+        )
+          anytime.add(name!);
       }
     });
+    if (existing && (!owned || other)) anytime.add(name);
     if (
       lookups.some(
         (target) =>

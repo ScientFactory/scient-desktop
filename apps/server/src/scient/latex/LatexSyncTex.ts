@@ -561,7 +561,13 @@ export const make = Effect.gen(function* () {
     const canonicalWorkspace = yield* fileSystem
       .realPath(input.workspaceRoot)
       .pipe(Effect.orElseSucceed(() => path.resolve(input.workspaceRoot)));
+    // Ordered nearby lines within one file are normal for SyncTeX. A second
+    // physical owner, however, makes it unsafe to switch the active document.
+    let match: Extract<ScientLatexInverseSyncResult, { _tag: "found" }> | undefined;
+    const seen = new Set<string>();
     for (const location of locations) {
+      if (seen.has(location.input)) continue;
+      seen.add(location.input);
       const absoluteInput = path.isAbsolute(location.input)
         ? path.resolve(location.input)
         : path.resolve(navigation.metadata.compileDirectory, location.input);
@@ -583,15 +589,23 @@ export const make = Effect.gen(function* () {
           "source-stale",
           "The matching source has no proven compiled revision. Rebuild the document.",
         );
-      const current = yield* loadNavigation(input);
-      if (current._tag === "unavailable") return current;
-      return {
+      if (match && match.relativePath !== relativePath) {
+        return unavailable(
+          "position-unmapped",
+          "This PDF position maps to several source files. Select a more specific passage.",
+        );
+      }
+      match ??= {
         _tag: "found",
         relativePath,
         sourceRevision,
         line: location.line,
         column: location.column,
-      } satisfies ScientLatexInverseSyncResult;
+      };
+    }
+    if (match) {
+      const current = yield* loadNavigation(input);
+      return current._tag === "unavailable" ? current : match;
     }
     // Every location lay outside the workspace (the list is not empty: see above).
     return unavailable("invalid-source", "The matching source is outside the workspace.");

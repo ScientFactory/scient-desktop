@@ -64,6 +64,10 @@ function band(notes: FootnoteBand["notes"]) {
       const position = latexBlockFootnotes(view.state, end - block.nodeSize, end)[index];
       if (position === undefined) return;
       view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, position)));
+      const marker = view.nodeDOM(position);
+      if (marker instanceof HTMLElement) {
+        marker.querySelector("button")?.focus({ preventScroll: true });
+      }
       navigateToFootnote(view, position, false);
     };
     for (const [index, note] of notes.entries()) {
@@ -88,7 +92,8 @@ function band(notes: FootnoteBand["notes"]) {
       row.addEventListener("keydown", (event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
-        returnTo(index);
+        event.stopPropagation();
+        if (!event.repeat) returnTo(index);
       });
       element.append(row);
     }

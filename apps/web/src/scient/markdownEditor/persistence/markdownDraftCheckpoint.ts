@@ -1,3 +1,4 @@
+import { isLatexManuscript } from "../../latex/latexManuscript";
 import { msg } from "gt-react";
 
 import { createIndexedDbConnection } from "~/scient/storage/indexedDbConnection";
@@ -180,6 +181,47 @@ export interface MarkdownDraftCheckpointStore {
 
 const MAX_CHECKPOINT_BYTES = 4 * 1024 * 1024;
 const MAX_CHECKPOINTS = 32;
+
+// projectFileOperationKey encodes [environment, workspace, relative path].
+// A manuscript journal must admit both the previous and pending source,
+// including the copies retained for an in-flight publication or rename.
+function fitsCheckpoint(key: string, next: MarkdownDraftCheckpoint) {
+  const lengths = [
+    next.baselineSource.length,
+    next.draftSource.length,
+    next.publicationSource?.length ?? 0,
+    next.publicationIntent?.source.length ?? 0,
+    next.renameIntent?.baselineSource.length ?? 0,
+    next.renameIntent?.source.length ?? 0,
+    next.renameIntent?.draftSource.length ?? 0,
+  ];
+  if (lengths.reduce((sum, length) => sum + 2 * length, 0) <= MAX_CHECKPOINT_BYTES) return true;
+  try {
+    const target: unknown = JSON.parse(key);
+    // Both durable receipts must fit, even if the other extension has
+    // a smaller ordinary journal. Scope this to the exact two paths.
+    const move = next.renameIntent;
+    const manuscriptMove =
+      move &&
+      Array.isArray(target) &&
+      [move.from, move.destination].some((file) => isLatexManuscript(file.relativePath)) &&
+      [move.from, move.destination].some(
+        (file) =>
+          file.environmentId === target[0] &&
+          file.cwd === target[1] &&
+          file.relativePath === target[2],
+      );
+    return (
+      Array.isArray(target) &&
+      target.length === 3 &&
+      typeof target[2] === "string" &&
+      (isLatexManuscript(target[2]) || !!manuscriptMove) &&
+      lengths.every((length) => 2 * length <= MAX_CHECKPOINT_BYTES)
+    );
+  } catch {
+    return false;
+  }
+}
 export const documentRecoveryDatabase = createIndexedDbConnection({
   name: "scient-markdown-drafts",
   version: 2,
@@ -325,18 +367,7 @@ export const indexedDbMarkdownDrafts: MarkdownDraftCheckpointStore = {
     return decode(await readStoredCheckpoint(key));
   },
   async replace(key, expectedToken, next) {
-    if (
-      next &&
-      2 *
-        (next.baselineSource.length +
-          next.draftSource.length +
-          (next.publicationSource?.length ?? 0) +
-          (next.publicationIntent?.source.length ?? 0) +
-          (next.renameIntent?.baselineSource.length ?? 0) +
-          (next.renameIntent?.source.length ?? 0) +
-          (next.renameIntent?.draftSource.length ?? 0)) >
-        MAX_CHECKPOINT_BYTES
-    ) {
+    if (next && !fitsCheckpoint(key, next)) {
       throw new Error("Markdown recovery checkpoint exceeds its storage budget.");
     }
     return replaceStoredCheckpoint(key, expectedToken, next, decode);
@@ -470,6 +501,14 @@ export class MarkdownDraftCheckpointWriter {
       clearTimeout(this.timer);
       this.timer = undefined;
       this.latest = undefined;
+      return;
+    }
+    // Queue removal behind any active write as soon as the source is clean.
+    // A fresh renderer can reopen it before the next typing deadline.
+    if (!keep && !this.strictReviewWriting) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+      void this.drain();
       return;
     }
     // Leading deadline, not an endlessly postponed debounce during typing.

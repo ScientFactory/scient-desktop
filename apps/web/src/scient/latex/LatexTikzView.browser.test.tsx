@@ -28,7 +28,23 @@ vi.mock("~/lib/runtime", () => ({
 vi.mock("~/state/session", () => ({ readPreparedConnection: () => ({}) }));
 vi.mock("../pdf/pdfRuntime", () => ({ startPdfDocumentLoad: captured.pdfLoads }));
 
-import { LatexTikzArtwork } from "./LatexTikzView";
+import { LatexTikzArtwork as Artwork } from "./LatexTikzView";
+import { useState, type ComponentProps } from "react";
+import { LocalArtworkContext } from "./LatexLocalSourcePanel";
+
+function LatexTikzArtwork(props: ComponentProps<typeof Artwork>) {
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const target = root?.querySelector(".scient-latex-tikz");
+  const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
+  return (
+    <LocalArtworkContext value={target && outlet ? { target, outlet } : null}>
+      <div ref={setRoot}>
+        <Artwork {...props} />
+      </div>
+      <div ref={setOutlet} />
+    </LocalArtworkContext>
+  );
+}
 
 async function runPreview(panel: HTMLElement) {
   await expect

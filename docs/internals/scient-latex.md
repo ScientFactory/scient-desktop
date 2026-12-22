@@ -4,6 +4,16 @@ The [source-derived writing canvas](scient-latex-visual.md) describes Visual mod
 source ownership, approximate-preview boundary, supported subset, and remaining
 qualification boundaries.
 
+Workspace text reads, revision-checked updates and guarded renames use a
+2 MiB source limit for `.tex`, `.ltx` and `.latex` (case insensitive). Other text
+files default to 1 MiB. A short read or a change in size, modification time or
+change time during a read leaves the result truncated. Even a truncated read
+can carry a revision. Check `truncated` before using the contents or revision
+for editing. The recovery journal budgets each manuscript snapshot separately
+so that the baseline, current draft and pending publication can coexist.
+A failed checkpoint still blocks publication. The separate saved-content comparison can still read
+up to 8 MiB. That comparison does not grant permission to overwrite a file.
+
 Status: Scient-owned server and desktop feature. A build runs entirely on the
 local server against the shared PDF foundation; the only network requests this
 lane ever makes belong to the distribution Scient installs — the optional
@@ -44,7 +54,8 @@ inherited T3 code:
 | `apps/server/src/ws.ts`                                   | `subscribeDocumentBindingChanges`          | Carry the shared document store's binding-change hints over the existing RPC transport.                                                                                                                      |
 | `apps/web/src/components/ChatView.tsx`                    | `openFile(..., line)`                      | Open diagnostics and inverse-SyncTeX results at their reported source line through the inherited right-panel store.                                                                                          |
 | `apps/web/src/components/files/filePreviewMode.ts`        | `isLatexPreviewFile`                       | Recognize LaTeX sources in the inherited file preview mode selection.                                                                                                                                        |
-| `apps/web/src/components/files/FilePreviewPanel.tsx`      | `export function EditableFileSurface`      | Mount the additive LaTeX build surface in the inherited file viewer, and export the panel's editable file surface so the LaTeX split view reuses it instead of forking the editor and its save coordination. |
+| `apps/web/src/components/files/LargeFilePreview.tsx`      | `!isLatexPreviewFile(props.name)`          | Skip full-document syntax highlighting in the large LaTeX reader while keeping the shared text preview.                                                                                                      |
+| `apps/web/src/components/files/FilePreviewPanel.tsx`      | `export function EditableFileEditor`       | Mount the additive LaTeX build surface in the inherited file viewer, and export the panel's editable file surface so the LaTeX split view reuses it instead of forking the editor and its save coordination. |
 | `packages/client-runtime/src/rpc/client.ts`               | `subscribeDocumentBindingChanges`          | Classify the binding-change method as a subscription in the inherited transport client.                                                                                                                      |
 | `packages/contracts/src/desktopBootstrap.ts`              | `syncTexNavigatorPath`                     | Carry the helper path over the existing desktop bootstrap boundary.                                                                                                                                          |
 | `packages/contracts/src/environmentHttp.ts`               | `scientLatex`                              | Register the LaTeX endpoint group in the shared environment HTTP API.                                                                                                                                        |

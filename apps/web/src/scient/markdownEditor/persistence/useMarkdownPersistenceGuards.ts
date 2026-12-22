@@ -1,5 +1,8 @@
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useSyncExternalStore } from "react";
+import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
+import { documentViewSubscription } from "./documentViewNotifications";
 
 import { filesWithNoticeWithoutChoice } from "../../fileSurfaces/fileNoticeWithoutChoice";
 import type { PendingSurfaceDepartureOptions } from "../../fileSurfaces/usePendingSurfaceDeparture";
@@ -8,7 +11,6 @@ import {
   type MarkdownPersistenceRegistryState,
   type MarkdownPersistenceTarget,
 } from "./markdownPersistenceRegistry";
-import { useMarkdownPersistenceRegistrySnapshot } from "./useMarkdownPersistenceLease";
 
 interface WorkspaceIdentity {
   readonly environmentId: EnvironmentId | undefined;
@@ -47,6 +49,7 @@ function surfaceId(file: MarkdownPersistenceTarget, scope: GuardScope): string {
 export function createMarkdownPersistenceGuards(input: {
   readonly files: readonly MarkdownPersistenceRegistryState[];
   readonly registry: GuardRegistry;
+  readonly subscribeToPending?: (listener: () => void) => () => void;
   readonly scope: GuardScope;
   readonly genericPendingIds: ReadonlySet<string>;
   readonly attentionWorkspace?: WorkspaceIdentity;
@@ -67,6 +70,7 @@ export function createMarkdownPersistenceGuards(input: {
   };
   const snapshot = select(input.files);
   const departureOptions: PendingSurfaceDepartureOptions = {
+    ...(input.subscribeToPending ? { subscribeToPending: input.subscribeToPending } : {}),
     quietSurfaceIds: snapshot.quietSurfaceIds,
     attentionSurfaceIds: snapshot.attentionSurfaceIds,
     // Guards read synchronous truth, including edits made before the next React commit.
@@ -112,17 +116,82 @@ export function createMarkdownPersistenceGuards(input: {
   return { ...snapshot, departureOptions };
 }
 
+// Keep panel subscription identity stable for the lifetime of its registry.
+export function createGuardSource(
+  registry: GuardRegistry & Pick<typeof markdownPersistenceRegistry, "subscribe">,
+) {
+  return { registry, subscribeToPanel: documentViewSubscription(registry.subscribe) };
+}
+
+const defaultSource = createGuardSource(markdownPersistenceRegistry);
+const noSubscription = () => () => {};
+
+export function useSelectedFilePending(
+  workspace: WorkspaceIdentity,
+  id: string | null,
+  source = defaultSource,
+) {
+  const { registry, subscribeToPanel } = source;
+  return useSyncExternalStore(
+    id === null ? noSubscription : subscribeToPanel,
+    () =>
+      id !== null &&
+      registry
+        .getSnapshot()
+        .some(
+          (file) =>
+            file.pending && isWorkspaceFile(file, workspace) && `file:${file.relativePath}` === id,
+        ),
+    () => false,
+  );
+}
+
+// Chat displays attention and needs to know which files save quietly. Its
+// rendered pending set contains generic files only. The live getters above
+// always include document drafts, even before a render or during a flush.
+function useGuardFiles(observePending: boolean, source: typeof defaultSource) {
+  const { registry, subscribeToPanel } = source;
+  const membership = useSyncExternalStoreWithSelector(
+    registry.subscribe,
+    registry.getSnapshot,
+    registry.getSnapshot,
+    (files) => files.map((file) => ({ ...file, pending: false })),
+    (a, b) =>
+      a.length === b.length &&
+      a.every((file, index) => {
+        const other = b[index]!;
+        return (
+          isWorkspaceFile(file, other) &&
+          file.relativePath === other.relativePath &&
+          file.attention === other.attention
+        );
+      }),
+  );
+  // Only panel presentation waits for local Ink paint. Membership, attention
+  // and queued departures observe the unwrapped registry.
+  const panel = useSyncExternalStore(
+    observePending ? subscribeToPanel : noSubscription,
+    () => (observePending ? registry.getSnapshot() : null),
+    () => (observePending ? registry.getSnapshot() : null),
+  );
+  return panel ?? membership;
+}
+
 export function useMarkdownPersistenceGuards(
   input: WorkspaceIdentity & {
     readonly idKind: "path" | "surface";
+    readonly observePending?: boolean;
     readonly genericPendingIds: ReadonlySet<string>;
     readonly onAttention?: (surfaceId: string) => void;
   },
+  source = defaultSource,
 ) {
-  const files = useMarkdownPersistenceRegistrySnapshot();
+  const { registry } = source;
+  const files = useGuardFiles(input.observePending !== false, source);
   return createMarkdownPersistenceGuards({
     files,
-    registry: markdownPersistenceRegistry,
+    subscribeToPending: registry.subscribe,
+    registry,
     scope: { kind: input.idKind, environmentId: input.environmentId, cwd: input.cwd },
     genericPendingIds: input.genericPendingIds,
     ...(input.onAttention === undefined ? {} : { onAttention: input.onAttention }),
@@ -134,11 +203,14 @@ export function useMarkdownPersistenceNavigationGuards(
     readonly genericPendingByWorkspace: ReadonlyMap<string, ReadonlySet<string>>;
     readonly onAttention?: (surfaceId: string) => void;
   },
+  source = defaultSource,
 ) {
-  const files = useMarkdownPersistenceRegistrySnapshot();
+  const { registry } = source;
+  const files = useGuardFiles(false, source);
   return createMarkdownPersistenceGuards({
     files,
-    registry: markdownPersistenceRegistry,
+    subscribeToPending: registry.subscribe,
+    registry,
     scope: { kind: "global" },
     genericPendingIds: new Set(
       [...input.genericPendingByWorkspace].flatMap(([workspaceKey, ids]) =>

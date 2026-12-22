@@ -1,9 +1,14 @@
+import { latexBibliographyPath } from "./latexManuscript";
 import { useAtomValue } from "@effect/atom-react";
+import { sameScientTeXContext } from "./scientTeXContext";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { DocumentSourceEditOutcome } from "@scientfactory/scient-document";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { warmVisualProcessing } from "./visualProcessing";
+import { warmMathReadingPreview } from "./mathReadingPreview";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { isLatexPreviewFile } from "~/components/files/filePreviewMode";
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 import { documentFailureReason } from "~/scient/markdownEditor/persistence/documentFailureReason";
@@ -17,6 +22,7 @@ import {
 } from "./LatexVisualEditor";
 import type { LatexBuildPageAnchors } from "./latexPageMarkers";
 import { LatexDocumentPreparation } from "./latexOpeningPresentation";
+import { projectSelectionRange } from "./latexProjectRanges";
 import {
   placeBuildPageAnchors,
   planVisualProjectEdit,
@@ -61,11 +67,16 @@ interface FileState {
   live: () => VisualProjectFile | null;
   /** Whether the file has unsaved work right now, read from its session, not from a render. */
   unsaved: () => boolean;
-  applyEdit: (edit: PhysicalLatexSourceEdit) => DocumentSourceEditOutcome;
+  /** The selected file can belong to an external session. Compare the lease
+   * itself, since a render can recreate the handler for an unchanged file. */
+  editLease: MarkdownPersistenceLease | null;
   flush: () => Promise<boolean>;
   persistence?: MarkdownPersistenceLease | undefined;
 }
 interface Props extends Omit<LatexVisualEditorProps, "pageAnchors"> {
+  renderLinkedReader?:
+    | ((snapshot: LatexEditorSourceSnapshot, files: number) => React.ReactNode)
+    | undefined;
   sourceNavigation?: LatexSourceNavigation | null | undefined;
   /** Where the pages of the last build begin, by file and line. */
   buildPageAnchors?: LatexBuildPageAnchors | null;
@@ -113,6 +124,15 @@ function projectRevision(paths: readonly string[], files: ReadonlyMap<string, Vi
 const notLive = () => null;
 const nothingUnsaved = () => false;
 const refuseEdit = (): DocumentSourceEditOutcome => ({ accepted: false, reason: "unavailable" });
+function applyOwnedEdit(
+  lease: MarkdownPersistenceLease | null,
+  edit: PhysicalLatexSourceEdit,
+): DocumentSourceEditOutcome {
+  if (!lease || lease.documentId !== edit.documentId) return refuseEdit();
+  const current = lease.getSnapshot();
+  if (current.editingBlocked || current.conflict !== null) return refuseEdit();
+  return lease.applyEdit(edit);
+}
 const nothingToFlush = () => Promise.resolve(true);
 
 /**
@@ -379,19 +399,6 @@ function ProjectFileSession(props: {
                 owner: { documentId: sourceLease.documentId, editVersion: current.editVersion },
               };
         };
-  const applyEdit =
-    sourceLease === null
-      ? refuseEdit
-      : (edit: PhysicalLatexSourceEdit): DocumentSourceEditOutcome => {
-          const current = sourceLease.getSnapshot();
-          if (
-            current.editingBlocked ||
-            current.conflict !== null ||
-            sourceLease.documentId !== edit.documentId
-          )
-            return refuseEdit();
-          return sourceLease.applyEdit(edit);
-        };
   const unsaved = lease === null ? nothingUnsaved : () => lease.getSnapshot().pending;
   const flush = lease?.flushNow ?? nothingToFlush;
   const contents = file?.contents,
@@ -417,7 +424,7 @@ function ProjectFileSession(props: {
       absent,
       live,
       unsaved,
-      applyEdit,
+      editLease: sourceLease,
       flush,
       persistence: lease ?? undefined,
     });
@@ -432,7 +439,7 @@ function ProjectFileSession(props: {
     absent,
     live,
     unsaved,
-    applyEdit,
+    sourceLease,
     flush,
     lease,
     update,
@@ -446,6 +453,7 @@ function ProjectFileSession(props: {
 
 /** One editor for the compiled root, with revision-checked sessions for its source files. */
 export function LatexProjectVisualEditor(props: Props) {
+  const gt = useGT();
   const analytics = useRef<ReturnType<typeof createVisualEditAnalytics> | null>(null);
   const environmentId = props.environmentId;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the visual-edit analytics observer resource until unmount
@@ -459,16 +467,19 @@ export function LatexProjectVisualEditor(props: Props) {
       observer.dispose();
     };
   }, [environmentId]);
-  const [states, setStates] = useState(new Map<string, FileState>());
-  const registerSaveProject = props.registerSaveProject;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the save-project callback with the parent registry until unmount
+  // Start module loading while the root and local declarations resolve.
+  // No manuscript bytes or editing authority pass to either worker here.
+  const warmProjection = props.stableOpening && !props.fileTruncated && props.source.length >= 4096;
+  // Even short files can open directly into a fraction. Start the converter
+  // while the assembled source and its checked owners are being resolved.
+  const warmEquations =
+    props.stableOpening && !props.fileTruncated && /\$|\\[[(]/u.test(props.source);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start local worker resources for the opening document
   useEffect(() => {
-    registerSaveProject?.(async () => {
-      const results = await Promise.all([...states.values()].map((file) => file.flush()));
-      return results.every(Boolean);
-    });
-    return () => registerSaveProject?.(null);
-  }, [registerSaveProject, states]);
+    if (warmProjection) warmVisualProcessing();
+    if (warmEquations) warmMathReadingPreview();
+  }, [warmProjection, warmEquations]);
+  const [states, setStates] = useState(new Map<string, FileState>());
   const [pendingPaths, setPendingPaths] = useState(new Set<string>());
   // Files an insertion is about to include. Read first, so the edit that adds
   // the include assembles with their text instead of as a missing file.
@@ -487,13 +498,16 @@ export function LatexProjectVisualEditor(props: Props) {
         current?.data?.owner?.editVersion === file.data?.owner?.editVersion &&
         current?.error === file.error &&
         current?.absent === file.absent &&
-        current?.applyEdit === file.applyEdit
+        current?.editLease === file.editLease &&
+        current.persistence === file.persistence
       )
         return previous;
       return new Map(previous).set(path, file);
     });
   };
-  const detach = (path: string) =>
+  // Children unregister in effect cleanup. Keep those registrations alive
+  // across parent renders even without React Compiler memoization.
+  const detach = useStableCallback((path: string) =>
     setStates((previous) => {
       const current = previous.get(path);
       if (!current) return previous;
@@ -501,30 +515,33 @@ export function LatexProjectVisualEditor(props: Props) {
         ...current,
         live: notLive,
         unsaved: nothingUnsaved,
-        applyEdit: refuseEdit,
+        editLease: null,
         flush: nothingToFlush,
         persistence: undefined,
       });
-    });
-  const pending = (path: string, value: boolean) =>
+    }),
+  );
+  const pending = useStableCallback((path: string, value: boolean) =>
     setPendingPaths((previous) => {
       if (previous.has(path) === value) return previous;
       const next = new Set(previous);
       if (value) next.add(path);
       else next.delete(path);
       return next;
-    });
+    }),
+  );
   // Files whose session has reported its saver's state since it mounted. Data
   // kept from an earlier session of a file does not count.
   const [reportedPaths, setReportedPaths] = useState(new Set<string>());
-  const reported = (path: string, value: boolean) =>
+  const reported = useStableCallback((path: string, value: boolean) =>
     setReportedPaths((previous) => {
       if (previous.has(path) === value) return previous;
       const next = new Set(previous);
       if (value) next.add(path);
       else next.delete(path);
       return next;
-    });
+    }),
+  );
   const failure = (path: string, message: string | null) =>
     setSaveErrors((previous) => {
       if ((previous.get(path) ?? null) === message) return previous;
@@ -575,33 +592,12 @@ export function LatexProjectVisualEditor(props: Props) {
   const declarationPaths =
     context === null ? [] : [...context.paths, ...context.missing, ...context.absent];
   const declarationsPending = context !== null && context.missing.length > 0;
-  const visualNavigation =
-    document && props.sourceNavigation
-      ? projectVisualNavigation(document, files, props.sourceNavigation)
-      : null;
-  const warnedNavigation = useRef<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts an imperative warning toast when a source-navigation request cannot be located
-  useEffect(() => {
-    const request = props.sourceNavigation;
-    if (!document || !request || visualNavigation || warnedNavigation.current === request.requestId)
-      return;
-    if (document.missing.length > 0 || !files.has(request.path)) return;
-    warnedNavigation.current = request.requestId;
-    toastManager.add({
-      type: "warning",
-      title: m(msg("Could not locate this source in Visual")),
-      description:
-        files.get(request.path)?.contents !== request.source
-          ? m(msg("The draft has changed. Double-click the source again."))
-          : m(msg("This source line has no displayed content in Visual.")),
-    });
-  }, [document, files, props.sourceNavigation, visualNavigation]);
   // A document compiled outside this environment still has its last printed
   // bibliography. Read that generated file as presentation, never as a session.
   const bibliography = useProjectFileQuery(
     props.environmentId,
     props.cwd,
-    (root ?? props.relativePath).replace(/\.tex$/iu, ".bbl"),
+    latexBibliographyPath(root ?? props.relativePath),
     root !== null &&
       props.compiledBibliography == null &&
       /\\bibliography\b/u.test(document?.source ?? props.source),
@@ -612,6 +608,40 @@ export function LatexProjectVisualEditor(props: Props) {
       ? null
       : (bibliography.authoritativeData?.contents ?? null));
   const paths = document?.paths ?? [];
+  const primary = root === props.relativePath ? files.get(root) : undefined;
+  // Never infer file history from equal rendered text or a linked appearance.
+  const occurrences = new Map<string, Set<number>>();
+  for (const span of document?.spans ?? []) {
+    if (span.path === null) continue;
+    const seen = occurrences.get(span.path) ?? new Set<number>();
+    seen.add(span.occurrence);
+    occurrences.set(span.path, seen);
+  }
+  const repeatedPath = paths.some((path) => (occurrences.get(path)?.size ?? 0) > 1);
+  const historyFiles =
+    props.sourceSession && document && !repeatedPath
+      ? paths.flatMap((path) => {
+          const file = files.get(path);
+          if (!file?.owner || file.truncated || occurrences.get(path)?.size !== 1) return [];
+          return [{ path, ...file.owner, contents: file.contents }];
+        })
+      : [];
+  const sourceOwner =
+    props.sourceSession &&
+    primary?.owner &&
+    !primary.truncated &&
+    document &&
+    paths.length === historyFiles.length &&
+    !document.incomplete &&
+    !document.errors.length &&
+    !document.missing.length &&
+    !document.absent.length &&
+    !context?.paths.length &&
+    !declarationsPending &&
+    primary.contents === props.source &&
+    historyFiles.some((file) => file.path === root)
+      ? { ...primary.owner, path: props.relativePath, files: historyFiles }
+      : undefined;
   const readError =
     paths
       .map((path) => states.get(path))
@@ -668,11 +698,34 @@ export function LatexProjectVisualEditor(props: Props) {
     selectedSnapshot: LatexEditorSourceSnapshot;
     editorSnapshot: LatexEditorSourceSnapshot;
   } | null>(null);
+  const registerSaveProject = props.registerSaveProject;
+  // Read the accepted snapshot at save time. A file kept for context or a
+  // removed include must never be saved by this document's shortcut.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Register the save command with the enclosing file panel.
+  useLayoutEffect(() => {
+    if (!registerSaveProject) return;
+    registerSaveProject(async () => {
+      const current = snapshot.current;
+      if (!current?.document) return true;
+      const results = await Promise.all(
+        [...current.states]
+          .filter(
+            ([path, file]) =>
+              path !== props.relativePath && current.owners.has(path) && file.unsaved(),
+          )
+          .map(([, file]) => file.flush()),
+      );
+      return results.every(Boolean);
+    });
+    return () => registerSaveProject(null);
+  }, [registerSaveProject, props.relativePath]);
   // Kept while the projection is unchanged; an accepted edit records its own.
   const keepsSnapshot = keepsEditorSnapshot(editorProjection, root, document, files, props.source);
   // A changed declaration file changes the projection without changing the document.
   const keepsSetup =
-    setupSource === null || editorProjection?.editorSnapshot.setupSource === setupSource;
+    setupSource === null ||
+    (editorProjection !== null &&
+      sameScientTeXContext(editorProjection, { document, context, files }));
   const editorSnapshot =
     keepsSnapshot && keepsSetup
       ? editorProjection.editorSnapshot
@@ -732,7 +785,15 @@ export function LatexProjectVisualEditor(props: Props) {
     props.relativePath,
     props.sourceSnapshot,
     editorSnapshot,
+    snapshot,
   ]);
+  // Only an accepted edit can identify the exact source that its checkpoint
+  // supersedes. A re-render or a new file at the same path cannot do that.
+  const previousSource = useRef<{
+    id: LatexEditorSourceSnapshot["id"];
+    source: string;
+    baseRevision: string;
+  } | null>(null);
   const projectRecovery: ProjectRecovery = {
     checkpoint: ({ id, source }) => {
       // A new include can change the file list before the React echo.
@@ -742,8 +803,16 @@ export function LatexProjectVisualEditor(props: Props) {
       if (!current?.document || current.editorSnapshot.id !== id)
         return checkpointVisualDraft(draftKey, source, fileRevision);
       const revision = projectRevision(current.document.paths, current.files);
-      if (current.document.paths.length < 2)
-        return checkpointVisualDraft(draftKey, source, revision);
+      if (current.document.paths.length < 2) {
+        const previous = previousSource.current;
+        return checkpointVisualDraft(
+          draftKey,
+          source,
+          revision,
+          undefined,
+          previous?.id === id ? previous : null,
+        );
+      }
       const changed: ProjectDraft["files"][number][] = [];
       for (const path of current.document.paths) {
         const file = current.files.get(path);
@@ -808,42 +877,52 @@ export function LatexProjectVisualEditor(props: Props) {
       return recovered.source;
     },
   };
+  const visualNavigation =
+    document && props.sourceNavigation
+      ? projectVisualNavigation({ document, files, editorSnapshot }, props.sourceNavigation)
+      : null;
+  const warnedNavigation = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts an imperative warning toast when a source-navigation request cannot be located
+  useEffect(() => {
+    const request = props.sourceNavigation;
+    if (!document || !request || visualNavigation || warnedNavigation.current === request.requestId)
+      return;
+    if (document.missing.length > 0 || !files.has(request.path)) return;
+    warnedNavigation.current = request.requestId;
+    toastManager.add({
+      type: "warning",
+      title: m(msg("Could not locate this source in Visual")),
+      description:
+        files.get(request.path)?.contents !== request.source
+          ? m(msg("The draft has changed. Double-click the source again."))
+          : m(msg("This source line has no unique match in Visual.")),
+    });
+  }, [document, files, props.sourceNavigation, visualNavigation, warnedNavigation]);
   const resolveSourceOwner: ResolveLatexSourceOwner = (source, from, to) => {
     const current = snapshot.current;
-    if (!root || !current || current.document?.source !== source || from >= to) return null;
-    const spans = current.document.spans.filter((span) => span.to > from && span.from < to);
-    const first = spans[0],
-      last = spans.at(-1);
-    // One occurrence of one file, without a break: two copies of an included file share a path.
-    if (
-      !first?.path ||
-      !last ||
-      spans.some(
-        (span, index) =>
-          span.path !== first.path ||
-          span.occurrence !== first.occurrence ||
-          (index > 0 &&
-            (span.from !== spans[index - 1]!.to ||
-              span.sourceFrom !==
-                spans[index - 1]!.sourceFrom + spans[index - 1]!.to - spans[index - 1]!.from)),
-      )
-    )
-      return null;
-    const file = current.files.get(first.path);
-    if (!file) return null;
+    if (!root || current?.root !== root || current.document?.source !== source) return null;
+    const project = {
+      document: current.document,
+      files: current.files,
+      editorSnapshot: current.editorSnapshot,
+    };
+    const mapped = projectSelectionRange(project, editorSnapshot.id, { from, to });
+    if (!mapped) return null;
+    const { path } = mapped.physical;
+    const file = current.files.get(path)!;
     const lease =
-      first.path === props.relativePath
-        ? props.documentPersistence?.find((item) => item.target.relativePath === first.path)
-        : current.states.get(first.path)?.persistence;
+      path === props.relativePath
+        ? props.documentPersistence?.find((item) => item.target.relativePath === path)
+        : current.states.get(path)?.persistence;
     const state = lease?.getSnapshot();
     if (state && state.draftSource !== file.contents) return null;
     return {
-      path: first.path,
+      path,
       rootRelativePath: root,
       source: file.contents,
       baselineSource: state?.baselineSource ?? file.contents,
-      from: first.sourceFrom + from - first.from,
-      to: last.sourceFrom + to - last.from,
+      from: mapped.physical.from,
+      to: mapped.physical.to,
     };
   };
   const onEdit: LatexVisualEditorProps["onEdit"] = (request) => {
@@ -862,7 +941,10 @@ export function LatexProjectVisualEditor(props: Props) {
       current.root !== root ||
       current.document.errors.length ||
       current.document.missing.length ||
-      request.snapshot.id !== current.editorSnapshot.id
+      request.snapshot.id !== current.editorSnapshot.id ||
+      request.snapshot.source !== current.editorSnapshot.source ||
+      request.snapshot.setupSource !== current.editorSnapshot.setupSource ||
+      request.snapshot.rootSource !== current.editorSnapshot.rootSource
     )
       return refuse(m(msg("The source context changed while this edit was being prepared.")));
     for (const path of current.document.paths) {
@@ -878,7 +960,13 @@ export function LatexProjectVisualEditor(props: Props) {
       )
         return refuse(m(msg("The source changed while this edit was being prepared.")));
     }
-    const plan = planVisualProjectEdit(current.document, request.edit, current.files, root);
+    const plan = planVisualProjectEdit(
+      current.document,
+      request.edit,
+      current.files,
+      root,
+      request.expectedTarget,
+    );
     if (plan.error) return refuse(plan.error);
     if (!plan.edits.size) {
       setEditError(null);
@@ -904,7 +992,7 @@ export function LatexProjectVisualEditor(props: Props) {
         if (!outcome.accepted) return refuse(outcome.reason);
         selectedSnapshot = outcome.snapshot;
       } else {
-        const outcome = state.applyEdit(edit);
+        const outcome = applyOwnedEdit(state.editLease, edit);
         if (!outcome.accepted)
           return refuse(m(msg`The source edit was refused (${{ reason: outcome.reason }}).`));
       }
@@ -943,6 +1031,14 @@ export function LatexProjectVisualEditor(props: Props) {
       nextFiles.get(root)?.contents,
       nextContext.setupSource,
     );
+    previousSource.current =
+      current.document.paths.length === 1 && nextDocument.paths.length === 1
+        ? {
+            id: nextSnapshot.id,
+            source: current.document.source,
+            baseRevision: projectRevision(current.document.paths, current.files),
+          }
+        : null;
     snapshot.current = {
       root,
       document: nextDocument,
@@ -1025,6 +1121,20 @@ export function LatexProjectVisualEditor(props: Props) {
       const state = states.get(path);
       return path === props.relativePath || state?.data || (state?.error && !state.absent);
     });
+  const nativeProject =
+    ready &&
+    !props.rootResolutionPending &&
+    !sourceOwner &&
+    (root !== props.relativePath ||
+      !!context?.paths.length ||
+      repeatedPath ||
+      document.incomplete ||
+      document.absent.length > 0 ||
+      paths.some((path) => files.get(path)?.truncated));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release shared undo only after project discovery confirms incompatible ownership
+  useLayoutEffect(() => {
+    if (nativeProject) props.sourceSession?.resumeNative();
+  }, [nativeProject, props.sourceSession]);
   const preparationError =
     (root === null && !props.rootResolutionPending ? props.rootResolutionMessage : null) ??
     readError ??
@@ -1099,11 +1209,19 @@ export function LatexProjectVisualEditor(props: Props) {
           }
           compiledBibliography={compiledBibliography}
           projectIncomplete={document.incomplete}
+          missingPreambleInput={document.missingPreambleInput}
           key={props.editorInstanceKey ?? files.get(root!)?.owner?.documentId ?? root}
           source={document.source}
+          readLiveProject={() => {
+            const p = snapshot.current;
+            return p?.document
+              ? { document: p.document, files: p.files, editorSnapshot: p.editorSnapshot }
+              : null;
+          }}
           sourceSnapshot={editorSnapshot}
           canEditRoot={!error && !!files.get(root!)?.owner}
           singleFileDocument={paths.length === 1}
+          sourceOwner={sourceOwner}
           relativePath={root!}
           draftKey={draftKey}
           fileRevision={fileRevision}
@@ -1204,7 +1322,11 @@ export function LatexProjectVisualEditor(props: Props) {
           ) : null}
         </div>
       ) : (
-        <LatexDocumentPreparation />
+        <LatexDocumentPreparation
+          detail={gt`Reading project files…`}
+          onRetry={props.onRetryRootResolution}
+          onSource={props.onOpenSource}
+        />
       )}
     </>
   );

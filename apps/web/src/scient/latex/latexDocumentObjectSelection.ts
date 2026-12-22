@@ -1,7 +1,9 @@
 import { Plugin, NodeSelection, type Selection } from "@tiptap/pm/state";
+import { pagedPositionAtPoint } from "./latexPagedGeometry";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import {
   captureLatexObjectDrag,
+  LatexWholeObjectSelection,
   isLatexSelectionObject,
   latexObjectOwnsPointerSelection,
   latexDocumentSelectionAtPointer,
@@ -131,35 +133,37 @@ export function latexDocumentObjectSelection() {
       const finish = (event: PointerEvent) => {
         if (drag?.managed && event.type === "pointerup") {
           suppressClick = true;
-          const selection = drag.origin
-            ? latexObjectSelectionAtPointer(
-                view,
-                drag.origin.position,
-                event,
-                drag.origin.element.getBoundingClientRect(),
-              )
-            : latexDocumentSelectionAtPointer(
-                view,
-                Math.min(drag.anchor, view.state.doc.content.size),
-                event,
-              );
-          if (selection) {
-            apply(selection);
-            finishing = { selection, doc: view.state.doc, generation, nested: false };
-          }
+          // The capture handler already resolved the release coordinates. Focusing
+          // that selection can scroll the page, so a second hit test is stale.
+          const pending = readLatexObjectDragSelection(view);
+          if (pending) finishing = { ...pending, generation, nested: false };
         }
         stop();
       };
       const start = (event: PointerEvent) => {
-        if (!view.editable || event.button !== 0 || event.pointerType === "touch") return;
+        if (event.button !== 0) return;
         stop();
         generation++;
         pointerId = event.pointerId;
         finishing = null;
         suppressClick = false;
-        if (!(event.target instanceof Element) || event.target.closest("button,select")) return;
+        if (!view.editable || event.pointerType === "touch" || !(event.target instanceof Element))
+          return;
         const origin = latexSelectionObjectAtElement(view, event.target);
-        if (origin && latexObjectOwnsPointerSelection(origin.node)) return;
+        if (event.ctrlKey || event.metaKey) return;
+        if (origin && event.altKey && !event.shiftKey && NodeSelection.isSelectable(origin.node)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          suppressClick = true;
+          apply(new LatexWholeObjectSelection(view.state.doc.resolve(origin.position)), false);
+          return;
+        }
+        if (event.altKey) return;
+        // Shift from prose includes even passive math and nested controls. Inside a
+        // field, let its own range or table-cell selection keep the anchor.
+        const extendFromProse = event.shiftKey && view.hasFocus();
+        if (!extendFromProse && event.target.closest("button,select")) return;
+        if (origin && !extendFromProse && latexObjectOwnsPointerSelection(origin.node)) return;
         // A gesture on the object already selected moves it: its native drag goes on.
         const { selection } = view.state;
         if (
@@ -170,10 +174,10 @@ export function latexDocumentObjectSelection() {
         )
           return;
         if (!origin && event.target.closest('input,textarea,[contenteditable="false"]')) return;
-        const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
-        if (!hit) return;
+        const hit = origin?.position ?? pagedPositionAtPoint(view, event.clientX, event.clientY);
+        if (hit === null) return;
         drag = {
-          anchor: event.shiftKey ? view.state.selection.anchor : hit.pos,
+          anchor: event.shiftKey ? view.state.selection.anchor : hit,
           locked: event.shiftKey || Boolean(origin),
           managed: false,
           origin: event.shiftKey ? null : origin,
@@ -184,10 +188,11 @@ export function latexDocumentObjectSelection() {
             drag.managed = true;
             suppressClick = true;
             event.preventDefault();
+            event.stopImmediatePropagation();
             apply(selection);
           }
         }
-        release = captureLatexObjectDrag(event.pointerId, move, finish);
+        release = captureLatexObjectDrag(event, move, finish);
       };
       const click = (event: MouseEvent) => {
         if (!suppressClick) return;
@@ -196,7 +201,9 @@ export function latexDocumentObjectSelection() {
         event.stopImmediatePropagation();
       };
       const dragStart = (event: DragEvent) => {
-        if (drag?.origin) event.preventDefault();
+        // Chromium can start a native move on the range we just painted under
+        // the pointer. Only a selection that existed before this drag may move.
+        if (drag?.origin || drag?.managed) event.preventDefault();
       };
       const nativeMove = (event: MouseEvent) => {
         if (readLatexObjectDragSelection(view) && event.buttons & 1) {

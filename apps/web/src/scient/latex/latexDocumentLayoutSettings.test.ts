@@ -116,3 +116,15 @@ it("keeps font options and refuses an incompatible engine or invalid combined ch
     updateLatexDocumentSettingsSource(source, { columns: 2, paragraphIndent: "\\custom" }),
   ).toBeNull();
 });
+
+it("reuses an exact layout prefix without trusting a partial or commented opener", () => {
+  const measured = latexVisualLayoutProfile(source);
+  expect(latexVisualLayoutProfile(source.replace("Existing", "Revised"))).toBe(measured);
+  expect(latexVisualLayoutProfile(source.replace("11pt", "12pt")).baseFontPt).toBe(12);
+  const later = String.raw`\geometry{top=1in}
+\begin{document}`;
+  for (const falseStart of ["% \\begin{document}", "\\begin{documentary}\\end{documentary}"]) {
+    const modified = source.replace("\\begin{document}", falseStart + "\n" + later);
+    expect(latexVisualLayoutProfile(modified).marginTopIn).toBeCloseTo(1);
+  }
+});

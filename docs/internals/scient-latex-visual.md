@@ -73,6 +73,12 @@ the sibling count stayed the same.
 Physical Undo and Redo reuse up to two full projections within a continuous
 history for one owner. An exact source and setup match is required. The owner
 still checks the inverse edit before the editor uses a cached projection.
+Source uses its native Undo and Redo until a Visual history owner registers for
+that session. Chapters, repeated includes and roots with extra declaration
+files can stay on native history. Once shared history has been claimed,
+temporary loss of the handler blocks replay to prevent stale native undo.
+If a resolved project gains a repeated include or a local declaration file,
+Source starts a fresh native history. Its new key survives mode switches.
 
 Source outside accepted patch ranges remains unchanged. Within a changed range,
 the adapter can normalize spelling and whitespace; comments are retained but can
@@ -592,17 +598,17 @@ Reader page, zoom and search controls belong in the header. Common object action
 are inline. Other tools use the stable portal destination in a named nonmodal
 inspector. The hidden inspector is inert; Escape returns to its trigger.
 
-| Active content                    | Current tools                                                                                                                                                                                                                                |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Heading / Part                    | Heading label; heading numbering in Text. Part has its own numbering and label controls.                                                                                                                                                     |
-| Title                             | No separate title footer. Document > Title & authors focuses title, author or date on paper.                                                                                                                                                 |
-| Equation                          | Edit LaTeX, display numbering/label where supported, and Rows & columns at an array caret. Placement and Symbols remain in Math.                                                                                                             |
-| Table                             | Rows & columns (including Delete table), Cells (merge/split), Appearance, Caption and a label for a captioned table, subject to source constraints.                                                                                          |
-| Figure                            | Replace, Appearance, Caption and a label for a captioned figure. Appearance contains width/alignment, supported caption position, placement and Delete figure. Caption text is edited on paper.                                              |
-| Statement / proof                 | Available statement type, title and label; proof title.                                                                                                                                                                                      |
-| References, links and footnotes   | Supported target/key/body/argument editing; bibliography records open the References panel.                                                                                                                                                  |
-| Box, layout, listing or algorithm | Their supported source-owned appearance/body/row actions; recognition alone does not enable arbitrary structural changes.                                                                                                                    |
-| Exact-source block                | Source navigation, Apply LaTeX, Cancel and Delete in the block; no duplicate contextual footer. Escape from the text closes an open draft; Backspace/Delete on the selected block removes it. Its clipboard HTML is `<pre>` with the source. |
+| Active content                    | Current tools                                                                                                                                                                                   |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Heading / Part                    | Heading label; heading numbering in Text. Part has its own numbering and label controls.                                                                                                        |
+| Title                             | No separate title footer. Document > Title & authors focuses title, author or date on paper.                                                                                                    |
+| Equation                          | Edit LaTeX, display numbering/label where supported, and Rows & columns at an array caret. Placement and Symbols remain in Math.                                                                |
+| Table                             | Rows & columns (including Delete table), Cells (merge/split), Appearance, Caption and a label for a captioned table, subject to source constraints.                                             |
+| Figure                            | Replace, Appearance, Caption and a label for a captioned figure. Appearance contains width/alignment, supported caption position, placement and Delete figure. Caption text is edited on paper. |
+| Statement / proof                 | Available statement type, title and label; proof title.                                                                                                                                         |
+| References, links and footnotes   | Supported target/key/body/argument editing; bibliography records open the References panel.                                                                                                     |
+| Box, layout, listing or algorithm | Their supported source-owned appearance/body/row actions; recognition alone does not enable arbitrary structural changes.                                                                       |
+| Exact-source block                | Select the block and open the contextual source panel. Editable blocks offer Apply and Cancel. Protected blocks offer a read-only view.                                                         |
 
 The nearest active object wins, including nested math over its containing table or
 statement. Activation is scoped to the Visual workspace. A plain object click
@@ -890,14 +896,19 @@ Pasting a reference carries its key, not its target source or bibliography recor
 and remains subject to the destination's admission.
 Pasted text holding a command or formula is read with the destination's preamble
 (`latexClipboardContent`). One plain paragraph is inserted into the text at the
-caret; several blocks are inserted as blocks. A locked piece in pasted LaTeX is
+caret. Mixed display pastes use an open slice at plain paragraph edges
+and closed display boundaries. A pasted display stays in reading mode so its
+live input field cannot displace the next line. A locked piece in pasted LaTeX is
 inserted as its exact bytes when they read back as pasted; a definition, a box, a
 layout switch or a block Visual keeps as source is refused with the shared Source
 notice rather than pasted as escaped text; plain text without a backslash pastes as
 text. The paste check and reference numbering share one label inventory
 (`latexLabelInventory`: `\label`, `\label[type]`, listing `label=`, a key with a
-comment before its brace); a repeated key is refused on paste and numbers no
-reference, and an unfollowed `\input`/`\include` makes references show their keys.
+comment before its brace); latexEquationPasteSource assigns a fresh key to a colliding
+numbered display in the pasted fragment and updates references inside that
+fragment. It reserves unresolved reference keys and leaves a replaced target
+alone. The final duplicate-key guard still applies. A repeated key numbers
+no reference, and an unfollowed `\input`/`\include` makes references show their keys.
 Table cells and rich captions (`LatexInlineField`) refuse a pasted table through
 `latexFieldPasteHoldsTable`; `data-pm-slice` HTML holding a `<table>` is read as a
 table, not as a Visual copy. `latexLinkAddress` is the one address check for
@@ -1171,10 +1182,13 @@ models instead. Literal rgb/RGB/gray forms, recognized declarations and supporte
 mixtures are bounded; unknown expressions and document overrides remain intact.
 Clipboard, save and Edit LaTeX use portable syntax.
 
-Edit LaTeX edits the live formula body, including unpublished input. It does not
-own placement or numbering wrappers. Refused publication retains that full draft
-and the admission reason rather than showing the old accepted formula. A package
-request that crosses physical files is refused and reports the needed declaration.
+Direct math input and the contextual source panel have separate commit paths.
+The panel checks the original range and owner on Apply and returns an empty
+selection after the edit. A refused edit retains the draft. Pending equation
+input only captures a paste on the document host while the same equation
+is selected. After a move to prose the document handles the paste.
+The clipboard unit suite and the labelled matrix cases in
+`latexCorpus.scient.browser.test.tsx` exercise these boundaries.
 
 ### Tables and longtables
 

@@ -1,3 +1,4 @@
+import { isLatexManuscript as isLatexPreviewFile } from "~/scient/latex/latexManuscript";
 import type { AssetResource, ProjectReadFileError, ScopedThreadRef } from "@t3tools/contracts";
 // SCIENT-FORK:START — compute source keeps its scientific surface.
 import { computeSourceLanguageForPath } from "~/scient/compute/computeSourceLanguage";
@@ -17,14 +18,17 @@ export function resolveFilePreviewPath(path: string | null, cwd: string): string
 export const isMarkdownPreviewFile = (path: string): boolean =>
   /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
 
-export const isLatexPreviewFile = (path: string): boolean => /\.(?:tex|latex|ltx)$/i.test(path);
+export { isLatexPreviewFile };
 
-// SCIENT-FORK:START — compute, LaTeX, BibTeX and citation reveals keep their bounded source view
-// instead of streaming a large file in full.
-export const keepsBoundedSourceView = (path: string, citationRevealActive: boolean): boolean =>
+// SCIENT-FORK:START — streaming is a reader only, never a source for a document session.
+export const keepsBoundedSourceView = (
+  path: string,
+  citationRevealActive: boolean,
+  allowLatexReader = false,
+): boolean =>
   citationRevealActive ||
   computeSourceLanguageForPath(path) !== null ||
-  isLatexPreviewFile(path) ||
+  (isLatexPreviewFile(path) && !allowLatexReader) ||
   /\.bib$/i.test(path);
 // SCIENT-FORK:END
 

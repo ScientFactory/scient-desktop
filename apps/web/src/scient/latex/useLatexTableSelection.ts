@@ -63,6 +63,7 @@ export function useLatexTableSelection(props: {
   normalizeSelection?: (selection: LatexTableSelection) => LatexTableSelection;
   resolveCell?: (cell: LatexTableCell) => LatexTableCell;
   onClear: (selection: LatexTableSelection) => void;
+  onPaste: (selection: LatexTableSelection, data: DataTransfer) => void;
   onDelete: () => void;
   onClipboard: (selection: LatexTableSelection) => string | null;
 }) {
@@ -347,7 +348,7 @@ export function useLatexTableSelection(props: {
       }
       storeRef.current(null);
       drag = { anchor: cell, active: false, outside: false };
-      releaseDrag = captureLatexObjectDrag(event.pointerId, pointerMove, finishDrag);
+      releaseDrag = captureLatexObjectDrag(event, pointerMove, finishDrag);
     };
     const outside = (event: PointerEvent) => {
       if (
@@ -468,6 +469,26 @@ export function useLatexTableSelection(props: {
     root.addEventListener("pointerdown", pointerDown, capture);
     root.addEventListener("focusin", focused, { signal: listeners.signal });
     root.addEventListener("keydown", keydown, capture);
+    root.addEventListener(
+      "paste",
+      (event) => {
+        const range = selected.current;
+        if (
+          !range ||
+          range.whole ||
+          event.target !== root ||
+          document.activeElement !== root ||
+          !event.clipboardData ||
+          event.defaultPrevented
+        )
+          return;
+        // A rectangle owns paste, never let the outer editor replace the table.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        current.current.onPaste(range, event.clipboardData);
+      },
+      capture,
+    );
     root.addEventListener("copy", clipboard, capture);
     root.addEventListener("cut", clipboard, capture);
     document.addEventListener("pointerdown", outside, capture);

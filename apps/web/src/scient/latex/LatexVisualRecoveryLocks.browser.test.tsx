@@ -16,6 +16,7 @@ import { Schema } from "@tiptap/pm/model";
 import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { createVisualTypingJournal } from "./visualTypingJournal";
 import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
+import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { checkpointVisualDraft, clearVisualDraft, flushVisualDraft } from "./visualDrafts";
@@ -65,6 +66,51 @@ function Harness({ opens = SOURCE }: { opens?: string }) {
     />
   );
 }
+
+// SCIENT-FORK:START
+it("requires a new comparison before choosing after an outside revision", async () => {
+  await using stack = new AsyncDisposableStack();
+  const container = document.body.appendChild(document.createElement("div"));
+  // Like the editor footer, the recovery panel opens upwards from this slot.
+  container.style.cssText = "position:fixed;inset:auto 0 0";
+  stack.defer(() => container.remove());
+  const apply = vi.fn(() => true);
+  const discard = vi.fn();
+  const render = (current: string) => (
+    <LatexVisualRecoveryBar
+      recovery={{
+        origin: "source",
+        source: "draft",
+        text: "draft",
+        parked: true,
+        identity: "draft-a",
+        baseRevision: "r0",
+      }}
+      currentSource={current}
+      applicable
+      disabled={false}
+      onApply={apply}
+      onDiscard={discard}
+    />
+  );
+  const screen = stack.use(await _fixtureRender(render("first"), { container, router: false }));
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Compare").click();
+  await screen.rerender(render("second"));
+  await expect.element(button("Use recovered")).toBeDisabled();
+  expect(
+    [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .filter((b) => b.textContent === "Discard")
+      .every((b) => b.disabled),
+  ).toBe(true);
+  expect(apply).not.toHaveBeenCalled();
+  expect(discard).not.toHaveBeenCalled();
+  await button("Hide").click();
+  await button("Compare").click();
+  await button("Use recovered").click();
+  expect(apply).toHaveBeenCalledExactlyOnceWith("second");
+});
+// SCIENT-FORK:END
 
 it("never lets recovered work write over a locked piece or a definition", async () => {
   await using stack = new AsyncDisposableStack();

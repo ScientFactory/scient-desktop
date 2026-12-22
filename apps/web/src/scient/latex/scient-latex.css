@@ -434,6 +434,18 @@
   outline: 2px solid color-mix(in srgb, var(--primary) 65%, transparent);
   outline-offset: 3px;
 }
+/* With overlay scrollbars the stable gutter can consume the last few
+   pixels of an overflowing sheet. Allow a little extra horizontal travel
+   without changing the measured paper, fit width or vertical layout. */
+.scient-latex-visual-scroll::after {
+  content: "";
+  display: block;
+  height: 0;
+  width: calc(
+    var(--scient-zoomed-page, 0px) + clamp(0px, var(--scient-zoomed-page, 0px) - 100%, 16px)
+  );
+  pointer-events: none;
+}
 .scient-latex-page-zoom-frame {
   position: relative;
   flex: none;
@@ -470,6 +482,10 @@
   background: transparent;
   border: 0;
   box-shadow: none;
+}
+/* The unmeasured tail keeps the natural paper background. */
+.scient-latex-visual-paper[data-paged-prefix] {
+  background: white;
 }
 .scient-latex-page-sheets {
   position: absolute;
@@ -518,17 +534,18 @@
   > .react-renderer:has([data-layout="sourceColumns"]) {
   content-visibility: visible;
 }
-/* Float skips belong to the outer block so adjacent floats share one skip. */
-.scient-latex-visual-paper[data-paged]
+/* Float skips belong to the outer block so adjacent floats share one skip.
+   Keep these margins in force when computing the first live origins, before publication. */
+.scient-latex-visual-paper:is([data-paged], [data-live-typesetting])
   .react-renderer:has(> .scient-latex-rich-preview[data-kind="table"] figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper:is([data-paged], [data-live-typesetting])
   .react-renderer:has(> .scient-latex-content-layout[data-layout="contentFloat"]) {
   margin-block: calc(12 * 96px / 72.27);
 }
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper:is([data-paged], [data-live-typesetting])
   .react-renderer
   > .scient-latex-rich-preview[data-kind="table"]:has(figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper:is([data-paged], [data-live-typesetting])
   .react-renderer
   > .scient-latex-content-layout[data-layout="contentFloat"] {
   margin-block: 0;
@@ -695,6 +712,57 @@
   display: flow-root;
   min-width: 0;
   max-width: 100%;
+}
+.scient-latex-content-layout[data-macro-role] {
+  text-align: left;
+  --scient-latex-text-align: left;
+  --scient-latex-par-indent: 0;
+  --scient-latex-par-gap: 0;
+}
+.scient-latex-content-layout[data-macro-role="panel"] {
+  margin-block: 0.8em;
+  padding: 0.65em 0.9em;
+  border: 1px solid currentColor;
+  border-radius: 0.35em;
+  overflow-wrap: anywhere;
+}
+.scient-latex-content-layout[data-macro-role="callout"] {
+  padding: 0.85em;
+  background: var(--scient-macro-background);
+}
+.scient-latex-content-layout:is([data-macro-role="entry"], [data-macro-role="grid"])
+  > .scient-latex-content-layout-body
+  > div,
+.scient-macro-header {
+  display: grid;
+  grid-template-columns: var(--scient-macro-tracks);
+  overflow-wrap: anywhere;
+}
+.scient-macro-header {
+  background: var(--scient-macro-background);
+  color: white;
+  font-weight: 700;
+  user-select: none;
+}
+.scient-macro-header > span,
+[data-macro-role="grid"] .scient-latex-content-layout[data-layout="macroField"] {
+  padding: 0.36em 0.5em;
+}
+[data-macro-role="grid"] [data-latex-page-layout="macroField"] {
+  min-width: 0;
+}
+[data-macro-role="grid"] .scient-latex-content-layout[data-layout="macroField"] {
+  height: 100%;
+}
+[data-macro-role="entry"] > .scient-latex-content-layout-body > div > :first-child {
+  grid-row: span 2;
+}
+[data-macro-role="entry"] > .scient-latex-content-layout-body > div > :nth-child(3) {
+  margin-inline-start: 0.5em;
+}
+[data-macro-role="entry"] > .scient-latex-content-layout-body > div > :last-child {
+  grid-column: 2 / -1;
+  color: var(--scient-latex-url-color, #17605d);
 }
 .scient-latex-content-layout[data-layout="macroHeading"][data-rule] {
   border-bottom: var(--scient-latex-heading-rule-height, calc(0.45 * 96px / 72.27)) solid
@@ -909,16 +977,17 @@
 .scient-latex-visual-document > .react-renderer {
   display: flow-root;
 }
+/* Structured prose always paints its own selection overlay. Keep its native
+   highlight transparent even while active. Ancestor state on the paper would
+   invalidate every formula's styles on each handoff to an equation. */
 .scient-latex-visual-document ::selection {
   background: transparent;
   color: inherit;
 }
-.scient-latex-visual-document[data-scient-active-slot] ::selection,
 .scient-latex-visual-document [data-scient-active-slot]::selection,
 .scient-latex-visual-document [data-scient-active-slot] ::selection {
   background: var(--scient-latex-selection-background);
 }
-.scient-latex-visual-document[data-scient-selection-overlay] ::selection,
 .scient-latex-visual-document [data-scient-selection-overlay]::selection,
 .scient-latex-visual-document [data-scient-selection-overlay] ::selection {
   background: transparent;
@@ -940,6 +1009,15 @@ tr[data-latex-longtable-band] {
   text-align-last: auto;
   hyphens: auto;
   hyphenate-limit-chars: 6 3 3;
+}
+/* KaTeX_Main has cmr10 advances. The mean lowercase advance in TeX's
+   cmr12 is 0.47828em instead of 0.48857em. Approximate the optical
+   size for prose only, without scaling glyphs or math. */
+[data-cm-twelve] .scient-latex-visual-document > p {
+  letter-spacing: -0.01029em;
+}
+[data-cm-twelve] .scient-latex-visual-document > p > * {
+  letter-spacing: normal;
 }
 .scient-latex-visual-paper[data-indent-after-heading="false"]
   .scient-latex-visual-document
@@ -1546,6 +1624,39 @@ tr[data-latex-longtable-band] {
   padding-inline: 3em;
 }
 
+/* The natural width of the widest tag owns the end of the line. When
+   that would leave less than a short formula, let the band move intact
+   below the scrollport. This also runs in inert measurement copies. */
+[data-live-typesetting] .scient-latex-visual-display-math[data-equation-numbered] {
+  display: flex;
+  flex-wrap: wrap;
+  padding-inline: min(3em, 10%) 0;
+  gap: 1em;
+}
+[data-live-typesetting] [data-equation-numbered] > .scient-latex-mathfield {
+  flex: 1 1 8em;
+  min-width: 0;
+}
+[data-live-typesetting] [data-equation-numbered] > .scient-latex-equation-numbers {
+  position: relative;
+  inset: auto;
+  display: grid;
+  grid-auto-rows: 1fr;
+  flex: none;
+  min-width: min(2em, 100%);
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+[data-live-typesetting] [data-equation-numbered] > .scient-latex-equation-numbers > span {
+  position: relative;
+  place-self: start end;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: end;
+  top: 50%;
+}
+
 /* Blocks off screen skip style, layout and paint, and keep the height they
    last rendered at; until each has rendered once, it reserves a few lines
    (latexReadingAnchor.ts renders them all once while idle). Containment moves
@@ -1794,6 +1905,19 @@ tr[data-latex-longtable-band] {
 .scient-latex-mathfield[data-math-viewport-active]::-webkit-scrollbar {
   display: none;
   height: 0;
+}
+/* Reserve the tag lane even before MathLive admission. The same native
+   scrollport and gutter apply to inert measurement copies and active ink. */
+[data-live-typesetting] .scient-latex-visual-display-math > .scient-latex-mathfield {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-inline: contain;
+}
+[data-live-typesetting]
+  .scient-latex-visual-display-math
+  > .scient-latex-mathfield::-webkit-scrollbar {
+  display: block;
+  height: 7px;
 }
 /* MathLive mounts this panel under body and injects its default styles after
    ours; the body prefix outranks them. Only Scient formulas use MathLive. */
@@ -2062,6 +2186,16 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   line-height: 0;
   vertical-align: super;
 }
+.scient-latex-visual-command[data-prose-command] > button sup[data-note-marker] {
+  display: inline-block;
+  min-inline-size: 0.85em;
+  font-size: max(0.78em, 12px);
+  font-weight: 600;
+  text-align: center;
+  line-height: 1;
+  vertical-align: baseline;
+  top: -0.42em;
+}
 .scient-latex-visual-command[data-prose-command] > button:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
@@ -2101,6 +2235,22 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-citation button:is(:hover, :focus-visible) {
   text-decoration: underline;
+}
+/* Labels are source anchors, not part of the printed sentence. Keep the
+   key on the accessible, keyboard-reachable control and in its tooltip. */
+[data-live-typesetting] .scient-latex-visual-command[data-prose-label] > button {
+  padding-inline: 0.2em;
+  vertical-align: baseline;
+}
+[data-live-typesetting] .scient-latex-visual-command[data-prose-label] > button::before {
+  content: "#";
+}
+[data-live-typesetting] .scient-latex-visual-command[data-prose-label] > button > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 .scient-latex-visual-command[data-statement-label] {
   position: relative;
@@ -2210,10 +2360,98 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-bottom: 5px;
 }
 .scient-latex-visual-raw pre {
+  /* Raw blocks are atomic in page flow. Keep the entire source scrollable and
+     the edit action reachable even for a multi-page longtable or drawing. */
+  max-block-size: 9.6em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  tab-size: 2;
   margin: 0;
   white-space: pre-wrap;
   text-align: left;
   font: 12px/1.6 var(--font-mono, monospace);
+}
+
+.scient-latex-visual-raw[data-reading-layout] {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin-block: 0.8em;
+}
+/* Literal blocks keep the source font and 9.6em scroll limit above. Equal
+   specificity across lazy stylesheets made pagination depend on load order. */
+.scient-latex-visual-raw[data-reading-layout]:not([data-reading-layout="literal"]) pre {
+  font: inherit;
+  white-space: normal;
+  max-block-size: 18em;
+  text-indent: 0;
+}
+.scient-latex-visual-raw[data-reading-layout] pre:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.scient-latex-visual-raw[data-reading-layout="heading"] pre {
+  font-size: 1.25em;
+  font-weight: bold;
+}
+.scient-latex-visual-raw:is([data-reading-layout="quote"], [data-reading-layout="abstract"]) pre {
+  margin-inline: 6%;
+}
+.scient-latex-visual-raw:is([data-reading-layout="center"], [data-reading-layout="figure"]) pre {
+  text-align: center;
+}
+.scient-latex-grid-float {
+  display: block;
+  max-width: 100%;
+  max-block-size: 24em;
+  overflow: auto;
+  margin: 0.8em auto;
+  text-align: center;
+  text-indent: 0;
+}
+.scient-latex-grid-float [role="table"] {
+  display: table;
+  margin: 0 auto 0.5em;
+  border-collapse: collapse;
+  font-size: 0.84em;
+}
+.scient-latex-grid-float [role="row"] {
+  display: table-row;
+}
+.scient-latex-grid-float [role="cell"] {
+  display: table-cell;
+  padding: 0.25em;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.scient-latex-grid-float code {
+  font-size: 0.8em;
+}
+.scient-latex-sketch-panels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5em;
+  margin-bottom: 0.5em;
+}
+.scient-latex-sketch-panels > span {
+  max-width: 100%;
+}
+.scient-latex-visual-raw [data-reading-style="strong"] {
+  font-weight: bold;
+}
+.scient-latex-visual-raw [data-reading-style="emphasis"] {
+  font-style: italic;
+}
+.scient-latex-visual-raw :is([data-reading-style="code"], [data-reading-style="source"]) {
+  font: 0.85em/1.5 var(--font-mono, monospace);
+  white-space: pre-wrap;
+}
+.scient-latex-visual-raw [data-reading-style="source"] {
+  background: color-mix(in srgb, currentColor 7%, transparent);
 }
 
 .scient-latex-content-layout[data-layout="titlepage"] {
@@ -3283,7 +3521,23 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   vertical-align: baseline;
   outline: none;
 }
+.scient-latex-block-switch[data-nonprinting] {
+  height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.scient-latex-tikz > pre {
+  max-width: 100%;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8em;
+}
 .scient-latex-tikz {
+  min-width: 0;
+  max-width: 100%;
   position: relative;
   flex: none;
   text-align: left;
@@ -3617,12 +3871,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   --scient-latex-statement-sep: var(--scient-latex-proof-sep, 0.6em);
 }
 /* amsthm's adjacent trivlists combine their skips with addvspace. Keep the
-   preceding paragraph gap, but contribute only the larger environment skip. */
+   preceding paragraph gap, but contribute only the larger environment skip.
+   A presentation gap, like a page marker, is not a new source paragraph. */
 .node-latexScientific:has(> .scient-latex-scientific-structure:not([data-quote-wrapper]))
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]),
 .node-latexScientific:has(> .scient-latex-scientific-structure:not([data-quote-wrapper]))
-  + .scient-latex-page-marker
+  + :is(.scient-latex-page-marker, .scient-latex-pagination-gap)
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]) {
   --scient-latex-previous-statement-sep: var(--scient-latex-theorem-sep, 0.8em);
@@ -3639,7 +3894,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .node-latexScientific:has(
     > .scient-latex-scientific-structure[data-theorem-style="remark"]:not([data-quote-wrapper])
   )
-  + .scient-latex-page-marker
+  + :is(.scient-latex-page-marker, .scient-latex-pagination-gap)
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]) {
   --scient-latex-previous-statement-sep: calc(var(--scient-latex-theorem-sep, 0.8em) / 2);
@@ -3648,7 +3903,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]),
 .node-latexScientific:has(> .scient-latex-scientific-structure[data-proof])
-  + .scient-latex-page-marker
+  + :is(.scient-latex-page-marker, .scient-latex-pagination-gap)
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]) {
   --scient-latex-previous-statement-sep: var(--scient-latex-proof-sep, 0.6em);
@@ -4720,6 +4975,9 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-toolbar[data-more-when-full][data-fit=""] .scient-pdf-action-more {
   display: none;
 }
+.scient-latex-selection-host {
+  display: contents;
+}
 .scient-latex-selection-overlay {
   position: absolute;
   top: 0;
@@ -4946,4 +5204,29 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-title-preview > .scient-latex-keywords textarea {
   text-align: start;
+}
+
+/* A local size group ends before the centered paragraph's line break.
+   Keep its outer leading. */
+[data-live-typesetting]
+  .scient-latex-alignment-block[data-alignment="center"]
+  p
+  > strong:only-child
+  > span[data-latex-text-style="large"]:only-child {
+  line-height: var(--scient-latex-baseline-normalsize);
+}
+[data-live-typesetting]
+  .scient-latex-alignment-block[data-alignment="center"]
+  p:has(> strong:only-child > span[data-latex-text-style="large"]:only-child) {
+  padding-block-start: 0.15em;
+}
+
+/* The terminal ProseMirror caret line already consumes one line of leading.
+   Keep its native caret stop and the explicit skip, without charging both.
+   As soon as prose follows the break the ordinary full line returns. */
+[data-live-typesetting]
+  .scient-latex-alignment-block[data-alignment="center"]
+  .node-latexInlineCommand:has(+ .ProseMirror-separator + br.ProseMirror-trailingBreak:last-child)
+  > [data-spaced-break] {
+  margin-block-end: -1lh;
 }
