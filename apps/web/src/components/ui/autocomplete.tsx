@@ -42,10 +42,10 @@ function AutocompleteInput({
       <AutocompletePrimitive.Input
         className={cn(
           startAddon &&
-            "data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7.5)-1px)] *:data-[slot=autocomplete-input]:ps-[calc(--spacing(8.5)-1px)] sm:data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7)-1px)] sm:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(8)-1px)]",
+            "ltr:data-[size=sm]:*:data-[slot=autocomplete-input]:pl-[calc(--spacing(7.5)-1px)] rtl:data-[size=sm]:*:data-[slot=autocomplete-input]:pr-[calc(--spacing(7.5)-1px)] ltr:*:data-[slot=autocomplete-input]:pl-[calc(--spacing(8.5)-1px)] rtl:*:data-[slot=autocomplete-input]:pr-[calc(--spacing(8.5)-1px)] ltr:sm:data-[size=sm]:*:data-[slot=autocomplete-input]:pl-[calc(--spacing(7)-1px)] rtl:sm:data-[size=sm]:*:data-[slot=autocomplete-input]:pr-[calc(--spacing(7)-1px)] ltr:sm:*:data-[slot=autocomplete-input]:pl-[calc(--spacing(8)-1px)] rtl:sm:*:data-[slot=autocomplete-input]:pr-[calc(--spacing(8)-1px)]",
           sizeValue === "sm"
-            ? "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pe-6.5"
-            : "has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pe-7",
+            ? "ltr:has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pr-6.5 rtl:has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pl-6.5"
+            : "ltr:has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pr-7 rtl:has-[+[data-slot=autocomplete-trigger],+[data-slot=autocomplete-clear]]:*:data-[slot=autocomplete-input]:pl-7",
           className,
         )}
         data-slot="autocomplete-input"

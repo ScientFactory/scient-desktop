@@ -568,7 +568,11 @@ function ThemeImportBody({
                 <p className="text-sm font-medium">
                   <T>Theme file</T>
                 </p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p
+                  // SCIENT-FORK: a file name reads left to right; the hint is translated.
+                  dir={fileName === null ? undefined : "ltr"}
+                  className="truncate text-xs text-muted-foreground"
+                >
                   {fileName ?? gt`Drop a compatible theme .json file`}
                 </p>
               </div>

@@ -171,7 +171,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
       [Symbol.asyncDispose]: async () => {},
     } as unknown as ClaudeSdk.Query);
     yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
-    return { setMcpServers, mcpServerStatus };
+    return { setMcpServers, mcpServerStatus, query };
   });
 
   /**
@@ -212,10 +212,12 @@ describe("Scient connectors and provider-native MCP servers", () => {
   const open = (
     beginRegistration?: Effect.Effect<McpConnectorRegistrationReporter>,
     lastNativeServerNames: ReadonlyArray<string> = ["github", "linear"],
+    retryMcpInBackground?: (name: string) => boolean,
   ) =>
     Effect.gen(function* () {
       const runner = yield* ClaudeAgentSdkQueryRunner;
       return yield* runner.open({
+        ...(retryMcpInBackground === undefined ? {} : { retryMcpInBackground }),
         threadId,
         providerSessionId: ProviderSessionId.make("session-native-collision"),
         options: {
@@ -270,6 +272,30 @@ describe("Scient connectors and provider-native MCP servers", () => {
         skipped: [["github", "name-collision"]],
       });
     }),
+  );
+
+  it.effect(
+    "never registers a connector at initialization, before the native servers are read",
+    () =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        sdk.mcpServerStatus.mockResolvedValue(collision("github"));
+        const receipt = yield* makeReceipt;
+
+        // Every server timed out before, so each one could start in the background.
+        yield* open(receipt.begin, undefined, () => true);
+
+        const initialize = sdk.query.mock.calls[0]?.[0].options;
+        assert.isUndefined(initialize?.mcpServersDelivery);
+        assert.isUndefined(initialize?.mcpServers);
+        assert.deepEqual(sdk.setMcpServers.mock.calls, [
+          [{ scient: mcpServers.scient, linear: mcpServers.linear }],
+        ]);
+        assert.deepEqual(yield* receipt.current, {
+          delivered: ["linear"],
+          skipped: [["github", "name-collision"]],
+        });
+      }),
   );
 
   it.effect.each([

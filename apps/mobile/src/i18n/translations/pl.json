@@ -2574,11 +2574,11 @@
   "db330a304b3c7a17": "Nie połączono",
   "f642a2c310cf519a": "Cleared.",
   "cb3de01825167957": "Could not clear the cache.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "This device caches each environment's thread list, opened threads and server config under ",
+  "9e2624f11f648c4c": "To urządzenie przechowuje listę wątków każdego środowiska, otwarte wątki, ich obrazy i konfigurację serwera w katalogu pamięci podręcznej aplikacji, aby wątki pojawiały się, zanim się wczytają. Wyczyszczenie pamięci podręcznej nie usuwa Twoich środowisk, logowań ani ustawień; zapełnia się ona ponownie podczas korzystania z aplikacji. Android też może ją wyczyścić, gdy zaczyna brakować miejsca.",
+  "e82d9cb4f8739fb0": [
+    "To urządzenie przechowuje w pamięci podręcznej listę wątków każdego środowiska, otwarte wątki, ich obrazy i konfigurację serwera w ",
     ["path"],
-    " so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low."
+    ", aby wątki pojawiały się, zanim się wczytają. Wyczyszczenie pamięci podręcznej nie usuwa Twoich środowisk, logowań ani ustawień; zapełnia się ona ponownie podczas korzystania z aplikacji. iOS też może ją wyczyścić, gdy zaczyna brakować miejsca."
   ],
   "d08ab04f7b784240": "Cached environments",
   "544ce45e6b104f54": "No environments are cached.",
@@ -8912,7 +8912,7 @@
   "599789f783e8fee1": "Bez logowania",
   "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
-  "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
+  "ad480c858a398334": "Działa na tym komputerze.",
   "785d65e660c7eb18": "Nieszyfrowane HTTP do innego komputera; Scient nie wyśle tam logowania.",
   "87f474254f5564fe": "Wyłączony w ustawieniach.",
   "d6064ab3de2ceb9b": "Zapomnieć tę próbę wysłania?",
@@ -9467,6 +9467,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
+  "39a6b18a64dbf0a1": [
+    "'",
+    ["name"],
+    "' przekracza limit załącznika ",
+    ["limit"],
+    " MB przez Scient Connect. Połącz się przez LAN lub Tailscale, aby załączać pliki do ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "'",
+    ["name"],
+    "' przekracza limit załącznika ",
+    ["limit"],
+    " MB dla tego połączenia. Połącz się przez LAN lub Tailscale, aby załączać pliki do ",
+    ["directLimit"],
+    " GB."
+  ],
   "b4761d662bed1fc9": "Nie można utworzyć forka z ostatniej odpowiedzi.",
   "df2e400a739a40a2": "Nie udało się połączyć z tym środowiskiem przez Scient Connect na tym koncie.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
@@ -13734,6 +13752,7 @@
   "4d8592f80d61f581": "Nie znaleziono plików",
   "a8241e5e113bd569": "Zaznacz wiersz",
   "3febc68d653d9a80": "Zaznacz zakres wierszy",
+  "9e0d01a5e08c6f0a": "Ten wiersz jest zbyt długi dla czytników ekranu. Wyłącz zawijanie wierszy, aby go przeczytać.",
   "0894d32c42fe7e31": "Zwykły tekst",
   "f6709876b351298a": "Zamknij wyszukiwanie plików",
   "8b04579c5177e4c7": "Wyczyść wyszukiwanie plików",
@@ -13874,6 +13893,7 @@
   "a648ff3ea5ccb1f3": "Nie udało się skopiować",
   "3446540566683f55": "Wspomnij użytkownika",
   "1e69f6a7c7aabdb9": "Szukanie użytkowników...",
+  "01bec54f937f8e44": "Szukanie użytkowników...",
   "ed3ad83cd5f9a146": "Nie udało się przeszukać użytkowników na hoście",
   "9840fb83cc4b557e": "Brak pasujących użytkowników",
   "e75032bff0f9f3e0": "Odnieś się do zgłoszenia lub zgłoszenia zmiany",
@@ -14777,6 +14797,7 @@
   "44b60fcd0e8fdf12": "To połączenie nie ma uprawnienia do zmiany ustawień w wybranym środowisku.",
   "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
+  "737cf82c622fa96f": "Uruchamiaj z każdą sesją Claude",
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
   "8459848bb2b3b3ec": "Sprawdzanie serwerów MCP…",
   "01d3bf21b276a7dc": "Nie udało się sprawdzić serwerów MCP",

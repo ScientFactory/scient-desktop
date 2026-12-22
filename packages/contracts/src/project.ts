@@ -649,12 +649,16 @@ export const ProjectFileFailure = Schema.Literals([
   "path_not_file",
   "path_exists",
   "binary_file",
+  // SCIENT-FORK:START — Scient's guarded file mutations.
   "revision_conflict",
   "target_changed",
   "recovery_required",
   "mutation_unavailable",
   "mutation_intent_conflict",
   "read_only_in_files",
+  // SCIENT-FORK:END
+  // Only for a write that names `ifRevisions`.
+  "changed_on_disk",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
@@ -750,10 +754,16 @@ export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
+  // SCIENT-FORK:START — Scient's guarded file mutations.
   expectedRevision: Schema.optional(TrimmedNonEmptyString),
   mutationId: Schema.optional(TrimmedNonEmptyString),
   /** Create a new file atomically and fail if its path already exists. */
   createOnly: Schema.optional(Schema.Literal(true)),
+  // SCIENT-FORK:END
+  // `fileContentRevision` of each text this write may replace. A file with any other text than these
+  // and `contents`, or a deleted one, stays as it is and the write fails with `changed_on_disk`.
+  // Omitted, it replaces what is there.
+  ifRevisions: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 

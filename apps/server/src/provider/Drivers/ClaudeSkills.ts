@@ -130,7 +130,7 @@ function claudeManagedDirectory(
   return "/etc/claude-code";
 }
 
-function claudeManagedSettingsPaths(
+export function claudeManagedSettingsPaths(
   path: Path.Path,
   platform: NodeJS.Platform,
   environment: NodeJS.ProcessEnv,
@@ -143,10 +143,6 @@ function claudeManagedSettingsPaths(
     ...(managedDirectory ? [path.join(managedDirectory, "managed-settings.json")] : []),
   ];
 }
-
-// SCIENT-FORK:START — managed settings outrank every other source of a custom endpoint.
-export const claudeManagedSettingsFiles = claudeManagedSettingsPaths;
-// SCIENT-FORK:END
 
 /** Claude Code settings files, lowest precedence first. */
 function claudeSettingsPaths(

@@ -18,6 +18,7 @@ import type { ReactNode } from "react";
 
 import { getDiffLineStat } from "~/lib/diffRendering";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 import { DiffWorkerPoolProvider } from "../../DiffWorkerPoolProvider";
 import { Alert, AlertDescription, AlertTitle } from "../../ui/alert";
@@ -211,7 +212,11 @@ export function GuideStop({
                             <TooltipPath>{file.path}</TooltipPath>
                           </span>
                           {file.note !== undefined && file.note.trim() !== "" ? (
-                            <span className="ms-auto min-w-0 truncate text-muted-foreground group-data-panel-open:order-last group-data-panel-open:basis-full group-data-panel-open:ps-11 group-data-panel-open:whitespace-normal group-data-panel-open:wrap-anywhere @max-[30rem]/guide:not-group-data-panel-open:hidden">
+                            <span
+                              dir={textDirection(file.note)}
+                              // SCIENT-FORK: margin and indent keep to the interface's sides, not the note's.
+                              className="[:root:not([dir=rtl])_&]:ml-auto [:root[dir=rtl]_&]:mr-auto min-w-0 truncate text-muted-foreground group-data-panel-open:order-last group-data-panel-open:basis-full group-data-panel-open:[:root:not([dir=rtl])_&]:pl-11 group-data-panel-open:[:root[dir=rtl]_&]:pr-11 group-data-panel-open:whitespace-normal group-data-panel-open:wrap-anywhere @max-[30rem]/guide:not-group-data-panel-open:hidden"
+                            >
                               <GuideProse text={file.note} plain />
                             </span>
                           ) : null}

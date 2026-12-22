@@ -240,6 +240,7 @@ export function createMarkdownPersistenceTransport(
           target.cwd,
           target.relativePath,
           snapshot.draftSource,
+          undefined,
           snapshot.baselineRevision,
         );
       }

@@ -60,6 +60,8 @@ const columnsLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.
       other: part`${{ formatted: format.format(count) }} columns`,
     },
   )}`;
+const blobLabel = (count: number, gt: ReturnType<typeof useGT>) =>
+  gt`${plural({ count }, { one: part`[blob: ${{ count }} byte]`, other: part`[blob: ${{ count }} bytes]` })}`;
 const entriesLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.NumberFormat) =>
   gt`${plural(
     { count },
@@ -462,9 +464,9 @@ export default function BinaryViewer(props: {
                       </span>
                       {item.link ? (
                         <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
-                          {/* SCIENT-FORK:START */}
-                          <span data-layout-arrow="">→</span>
-                          {/* SCIENT-FORK:END */} {item.link}
+                          {/* SCIENT-FORK:START — the arrow turns with the interface; the link stays LTR. */}
+                          <span data-layout-arrow="">→</span> <span dir="ltr">{item.link}</span>
+                          {/* SCIENT-FORK:END */}
                         </span>
                       ) : null}
                     </button>
@@ -517,7 +519,7 @@ export default function BinaryViewer(props: {
                       key={column}
                       className="max-w-80 min-w-32 border-e border-b border-border/60 px-3 py-1.5 align-top whitespace-pre-wrap break-words tabular-nums"
                     >
-                      {cell}
+                      {typeof cell === "string" ? cell : blobLabel(cell.blob, gt)}
                     </td>
                   ))}
                 </tr>

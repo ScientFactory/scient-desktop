@@ -8,8 +8,11 @@ import {
 import { BearerConnectionTarget, RelayConnectionTarget } from "@t3tools/client-runtime/connection";
 import { describe, expect, it } from "vite-plus/test";
 
-import { environmentFileAttachmentBytes } from "../../components/chat/composerAttachmentFiles";
+import { environmentFileUploadLimit } from "../../components/chat/composerAttachmentFiles";
 import { scientChunkedUploadCapability } from "./chunkedUploadCapability";
+
+const environmentFileAttachmentBytes = (...input: Parameters<typeof environmentFileUploadLimit>) =>
+  environmentFileUploadLimit(...input).maxFileAttachmentBytes;
 
 const environmentId = EnvironmentId.make("environment-1");
 

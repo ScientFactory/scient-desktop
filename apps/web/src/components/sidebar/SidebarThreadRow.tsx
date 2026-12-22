@@ -1626,7 +1626,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
         />
       }
       side="top"
-      label={checkoutThread.branch}
+      label={<bdi dir="ltr">{checkoutThread.branch}</bdi>}
     >
       <GitBranchIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
     </SharedTooltipTrigger>
@@ -2036,7 +2036,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
                 ) : null}
               </span>
             )}
-            {outline ? projectFavicon : null}
+            {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
             {title}
             {outline ? (

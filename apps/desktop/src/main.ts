@@ -90,6 +90,7 @@ import * as DesktopShellEnvironment from "./shell/DesktopShellEnvironment.ts";
 import * as DesktopSshEnvironment from "./ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "./ssh/DesktopSshPasswordPrompts.ts";
 import * as DesktopState from "./app/DesktopState.ts";
+import * as DesktopLowPowerMode from "./telemetry/DesktopLowPowerMode.ts";
 import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
@@ -239,7 +240,12 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
 
 const layerDesktopWindow = DesktopWindow.layer.pipe(
   // SCIENT-FORK: the same journal layer as the updater's, so both share one journal.
-  Layer.provideMerge(DesktopTelemetryPublisher.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
+  Layer.provideMerge(
+    DesktopTelemetryPublisher.layer.pipe(
+      Layer.provide(DesktopUpdateFacts.layer),
+      Layer.provide(DesktopLowPowerMode.layer),
+    ),
+  ),
   // SCIENT-FORK:START — startup timing, install timing and background running join that journal,
   // so they follow the same analytics gate.
   Layer.provideMerge(DesktopStartupTiming.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
