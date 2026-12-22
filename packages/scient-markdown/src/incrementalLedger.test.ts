@@ -325,16 +325,51 @@ describe("updateMarkdownSourceLedger", () => {
     }
   });
 
-  it("reports a global change instead of throwing when the ledger refuses the text", () => {
+  // The parser once refused this text; it was the only text found that did.
+  it("reads a setext heading under link definitions after any one-character edit", () => {
+    const texts = [
+      "[a]:k\nt\n-",
+      "Intro.\n\n[a]: https://a.org\nSetext\n===\n\nTail.\n",
+      '[a]:k\n[b]: /b "t"\n  t\n-\n',
+      "> [a]:k\n> t\n> ===\n\n- [b]:k\n  u\n  -\n",
+      "[a]:k\n\tt\r\n---\r\n",
+    ];
+    for (const text of texts) {
+      const ledger = createMarkdownSourceLedger(text);
+      expect(comparable(ledger)).toEqual(comparable(onePass(text)));
+      for (let offset = 0; offset <= text.length; offset += 1) {
+        for (const [end, replacement] of [
+          [offset, "\n"],
+          [offset, "-"],
+          [Math.min(offset + 1, text.length), ""],
+        ] as const) {
+          const splitsCrlf = (at: number) => text[at - 1] === "\r" && text[at] === "\n";
+          if (splitsCrlf(offset) || splitsCrlf(end)) continue;
+          const patches = [{ start: offset, end, replacement }];
+          const next = applyMarkdownSourcePatches(text, patches);
+          const fresh = onePass(next);
+          const result = updateMarkdownSourceLedger(ledger, patches, next);
+          if (result.status === "incremental") {
+            expect(comparable(result.ledger), JSON.stringify(next)).toEqual(comparable(fresh));
+          }
+        }
+      }
+    }
     const before = "[a]:k\n\nt\n-";
     const after = "[a]:k\nt\n-";
-    expect(() => createMarkdownSourceLedger(after)).toThrow();
     const result = updateMarkdownSourceLedger(
       createMarkdownSourceLedger(before),
       [{ start: 5, end: 6, replacement: "" }],
       after,
     );
-    expect(result.status).toBe("global");
+    expect(result.status).toBe("incremental");
+    if (result.status === "incremental") {
+      expect(comparable(result.ledger)).toEqual(comparable(onePass(after)));
+      expect(result.ledger.blocks.map((block) => [block.kind, block.start])).toEqual([
+        ["definition", 0],
+        ["heading", 6],
+      ]);
+    }
   });
 
   it("refuses patches that do not produce the next source", () => {
@@ -621,9 +656,14 @@ describe("chunked full parse", () => {
     ["dollar pair in a link destination", "\n[f]($y$)\n\n\n*\n\n[\n"],
     ["display math fences", "$$\nx\n$$\n\n- a\n\n$$\ny\n$$\n\n> q\n\n$$\n\n- b\n"],
     ["interior byte order mark", "One\n\n\uFEFF# Two\n\nThree\n"],
-    // A piece ending inside "-|-\n-k" made the piece's own ledger throw; the whole text parses.
-    ["piece that throws", "[a]:k\n-|-\n-k"],
-    ["piece that throws after text", "Text.\n\n[a]:k\n-|-\n-k\n\nMore.\n"],
+    // A piece ending inside "-|-\n-k" reads as a setext heading under the definition.
+    ["piece ending in a setext heading", "[a]:k\n-|-\n-k"],
+    ["piece ending in a setext heading after text", "Text.\n\n[a]:k\n-|-\n-k\n\nMore.\n"],
+    ["setext heading under a definition", "[a]:k\nt\n-"],
+    [
+      "setext heading under definitions in containers",
+      "> [a]:k\n> t\n> ===\n\n- [b]:k\n  u\n  -\n",
+    ],
   ])("equals one parse: %s", (_name, source) => {
     const expected = withIds(onePass(source));
     for (const length of [1, 5, 11, 13, 40]) {
@@ -631,23 +671,16 @@ describe("chunked full parse", () => {
     }
   });
 
-  it("treats a piece that fails to parse as unproven at the default length", () => {
+  it("ends a piece inside a setext heading under a definition at the default length", () => {
     // 16,385 characters: the first 16 KiB piece ends just before the final "k".
     const source = "a".repeat(16371) + "\n\n[a]:k\n-|-\n-k";
     expect(source.length).toBe(16385);
     expect(withIds(createMarkdownSourceLedger(source))).toEqual(withIds(onePass(source)));
   });
-
-  it("still refuses a whole text the parser refuses, at any piece length", () => {
-    const source = "[a]:k\nt\n-";
-    expect(() => onePass(source)).toThrow();
-    expect(() => createMarkdownSourceLedger(source)).toThrow();
-    for (const length of [1, 3, 7]) expect(() => chunked(source, length)).toThrow();
-  });
 });
 
-describe("window parse failures", () => {
-  it("never lets a window that fails to parse refuse or change an edit", () => {
+describe("windows ending in a setext heading under a definition", () => {
+  it("never lets such a window refuse or change an edit", () => {
     // Every one-character insertion into texts holding the reduced case agrees with a fresh
     // parse, or defers to one; none throws.
     for (const reduced of ["[a]:k\n-|-\n-k", "Intro.\n\n[a]:k\n-|-\n-k\n\nTail.\n"]) {

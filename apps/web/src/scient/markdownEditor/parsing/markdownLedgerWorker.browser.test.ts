@@ -91,12 +91,14 @@ describe("Markdown ledger worker", () => {
     });
   });
 
-  it("reports a refused text and keeps serving later parses", async () => {
+  it("reads a setext heading under a link definition in the worker", async () => {
     using parser = owned(createMarkdownLedgerParser());
-    await expect(parser.parse("[a]:k\nt\n-")).rejects.toBeInstanceOf(MarkdownLedgerRefusedError);
+    const ledger = await parser.parse("[a]:k\nt\n-");
     expect(parser.usesWorker).toBe(true);
-    const ledger = await parser.parse("Fine &amp; well\n");
-    expect(ledger.blocks[0]?.logicalText).toBe("Fine & well");
+    expect(ledger.blocks.map((block) => [block.kind, block.start])).toEqual([
+      ["definition", 0],
+      ["heading", 6],
+    ]);
   });
 
   it("drops a cancelled request", async () => {
@@ -157,6 +159,12 @@ class ControlledWorker extends EventTarget {
     this.dispatchEvent(new MessageEvent("message", { data: reply }));
   }
 
+  /** Refuses a posted request the way the real worker does when the parser throws. */
+  refuse(request: MarkdownLedgerWorkerRequest, message: string): void {
+    const reply: MarkdownLedgerWorkerReply = { id: request.id, refused: message };
+    this.dispatchEvent(new MessageEvent("message", { data: reply }));
+  }
+
   crash(): void {
     this.dispatchEvent(new Event("error", { cancelable: true }));
   }
@@ -191,6 +199,19 @@ async function settled<T>(promise: Promise<T>): Promise<"resolved" | "rejected" 
 }
 
 describe("Markdown ledger worker requests", () => {
+  it("reports a refused text and keeps serving later parses", async () => {
+    using controlledParser = controlled();
+    const { parser, workers } = controlledParser;
+    const refused = parser.parse("Refused.\n");
+    workers[0]!.refuse(workers[0]!.posted[0]!, "Invalid Markdown source range.");
+    await expect(refused).rejects.toBeInstanceOf(MarkdownLedgerRefusedError);
+    await expect(refused).rejects.toThrow("Invalid Markdown source range.");
+    const later = parser.parse("Fine &amp; well\n");
+    expect(workers).toHaveLength(1);
+    workers[0]!.answer();
+    expect((await later).blocks[0]?.logicalText).toBe("Fine & well");
+  });
+
   it("rejects a cancelled parse at once and does not make the next one wait for it", async () => {
     using controlledParser = controlled();
     const { parser, workers } = controlledParser;

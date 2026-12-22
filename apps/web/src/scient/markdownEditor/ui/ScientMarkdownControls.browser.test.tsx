@@ -165,13 +165,18 @@ async function applyAgentEdit(
     ? { source, patches: [{ start: 0, end: local.length, replacement: source }] }
     : reconcileMarkdown(local, local, source);
   expect(merged).not.toBeNull();
-  const apply = controller.prepareExternalUpdate({
+  const update = {
     ...merged!,
     previousSource: local,
     editVersion: controller.session.session.editVersion + 1,
-  });
-  expect(typeof apply).toBe("function");
-  await act(() => (apply as () => void)());
+  };
+  const prepared = controller.session.prepareSourceUpdate(update);
+  const outcome = prepared.kind === "pending" ? await prepared.ready : prepared;
+  expect(outcome.kind).toBe("ready");
+  if (outcome.kind !== "ready") return;
+  await act(() =>
+    expect(controller.applyPreparedSourceUpdate(outcome, { patches: update.patches })).toBe(true),
+  );
 }
 
 const popupOf = (selector: string) =>

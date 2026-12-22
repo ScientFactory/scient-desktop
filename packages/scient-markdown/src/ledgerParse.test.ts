@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Nodes } from "mdast";
 
-import { parseMarkdownRoot } from "./ledgerParse.ts";
+import { parseMarkdownRoot, rawBlocksFromRoot } from "./ledgerParse.ts";
 
 type Shape = ReadonlyArray<string | Shape>;
 
@@ -228,5 +228,95 @@ describe("long tables", () => {
         });
       expect(many(4000)).toBeLessThan(many(2000) * 2.5);
     }
+  });
+});
+
+describe("setext headings under link definitions", () => {
+  function spans(nodes: ReadonlyArray<Nodes>): unknown[] {
+    return nodes.map((node) => [
+      node.type,
+      node.position?.start.offset,
+      node.position?.end.offset,
+      ...("children" in node && node.type !== "heading" && node.type !== "paragraph"
+        ? [spans(node.children)]
+        : []),
+    ]);
+  }
+
+  it("starts the heading on the line after the definitions", () => {
+    expect(spans(parseMarkdownRoot("[a]:k\nt\n-", true).children)).toEqual([
+      ["definition", 0, 5],
+      ["heading", 6, 9],
+    ]);
+    expect(
+      spans(parseMarkdownRoot("[a]: https://a.org\n[b]:k\n  Set\n===\n", true).children),
+    ).toEqual([
+      ["definition", 0, 18],
+      ["definition", 19, 24],
+      ["heading", 27, 34],
+    ]);
+    expect(spans(parseMarkdownRoot("[a]:k\n\tt\n-", true).children)).toEqual([
+      ["definition", 0, 5],
+      ["heading", 7, 10],
+    ]);
+  });
+
+  it("starts it there inside quotes and list items too", () => {
+    expect(
+      spans(parseMarkdownRoot("> [a]:k\n> t\n> ===\n\n- [b]:k\n  u\n  -\n", true).children),
+    ).toEqual([
+      [
+        "blockquote",
+        0,
+        17,
+        [
+          ["definition", 2, 7],
+          ["heading", 10, 17],
+        ],
+      ],
+      [
+        "list",
+        19,
+        34,
+        [
+          [
+            "listItem",
+            19,
+            34,
+            [
+              ["definition", 21, 26],
+              ["heading", 29, 34],
+            ],
+          ],
+        ],
+      ],
+    ]);
+  });
+
+  it("leaves a lazy line and a heading without definitions as they were", () => {
+    expect(spans(parseMarkdownRoot("> [a]:k\nt\n===", true).children)).toEqual([
+      [
+        "blockquote",
+        0,
+        13,
+        [
+          ["definition", 2, 7],
+          ["paragraph", 8, 13],
+        ],
+      ],
+    ]);
+    expect(spans(parseMarkdownRoot("t\n-\n\n[a]:k\n", true).children)).toEqual([
+      ["heading", 0, 3],
+      ["definition", 5, 10],
+    ]);
+  });
+
+  it("still refuses top-level blocks that overlap", () => {
+    const root = parseMarkdownRoot("[a]:k\nt\n-", true);
+    const heading = root.children[1]!;
+    heading.position!.start = { ...root.children[0]!.position!.start };
+    expect(() => rawBlocksFromRoot(root, "[a]:k\nt\n-", 0, 0, 9, (index) => String(index))).toThrow(
+      "Invalid Markdown source range for top-level definition block.",
+    );
   });
 });

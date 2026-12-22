@@ -539,9 +539,12 @@ describe("inline source anchors", () => {
     expect(inlineSourceOffsetForDocumentPosition(context, next)).toBe(source.indexOf("block"));
   });
 
-  it("stays safe when a draft block cannot be parsed on its own", () => {
+  it("stays safe when a draft block does not parse as one block on its own", () => {
     const fragment = "[a]:k\nt\n-";
-    expect(() => createMarkdownSourceLedger(fragment)).toThrow();
+    expect(createMarkdownSourceLedger(fragment).blocks.map((block) => block.kind)).toEqual([
+      "definition",
+      "heading",
+    ]);
     const rich = contextOf("t\n");
     const source = `${fragment}\n`;
     const context = {

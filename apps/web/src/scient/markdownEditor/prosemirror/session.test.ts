@@ -301,6 +301,44 @@ describe("ScientProseMirrorSession", () => {
     );
   });
 
+  it("keeps its earlier state when applying an edit throws", () => {
+    const source = "Result \\(x\n+y\\).\n\nFollowing paragraph.\n";
+    const published: string[] = [];
+    let failNextRefusal = true;
+    const onWritebackRefusal = vi.fn((pending: unknown) => {
+      if (pending !== null && failNextRefusal) {
+        failNextRefusal = false;
+        throw new Error("listener failed");
+      }
+    });
+    const session = new ScientProseMirrorSession({
+      source,
+      revision: "r0",
+      onWritebackRefusal,
+      onUserSourceChange: (next) => published.push(next),
+    });
+    const accepted = session.state;
+    const heading = scientMarkdownSchema.nodes.heading!;
+    // This edit is refused; recording the refusal throws part-way through the transaction.
+    expect(() =>
+      session.applyTransaction(
+        session.state.tr.setBlockType(0, session.state.doc.firstChild!.nodeSize, heading, {
+          level: 2,
+        }),
+        "user",
+      ),
+    ).toThrow("listener failed");
+    expect(session.state).toBe(accepted);
+    expect(session.pendingWriteback).toBeNull();
+    expect(onWritebackRefusal).toHaveBeenLastCalledWith(null);
+    expect(session.session.draftSource).toBe(source);
+    expect(published).toEqual([]);
+    // The next edit is built from, and applies to, the state the session kept.
+    const position = session.state.doc.child(0).nodeSize + 1;
+    session.applyTransaction(session.state.tr.insertText("New ", position), "user");
+    expect(published).toEqual(["Result \\(x\n+y\\).\n\nNew Following paragraph.\n"]);
+  });
+
   it("takes back held refused edits and shows the accepted text again", () => {
     const source = "Result \\(x\n+y\\).\n\nFollowing paragraph.\n";
     const onWritebackRefusal = vi.fn();

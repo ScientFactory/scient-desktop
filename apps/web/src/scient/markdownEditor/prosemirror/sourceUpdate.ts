@@ -55,7 +55,7 @@ export interface ScientSourceUpdateResult {
 }
 
 /** Fields of a block that decide its rich node (`parseScientMarkdownBlock` reads only these). */
-function sameBlockMeaning(a: MarkdownSourceBlock, b: MarkdownSourceBlock): boolean {
+export function sameBlockMeaning(a: MarkdownSourceBlock, b: MarkdownSourceBlock): boolean {
   if (
     a.source !== b.source ||
     a.kind !== b.kind ||
@@ -238,23 +238,6 @@ export function planScientSourceUpdate(input: {
   const fresh: number[] = [];
   for (let index = 0; index < shown.length; index += 1) if (!shown[index]) fresh.push(index);
   return { previous, next: { ledger: nextLedger, environment }, kept, fresh };
-}
-
-/** Build the fresh nodes of a plan; `shouldYield` lets a caller spread long builds over frames. */
-export async function buildScientSourceUpdateNodes(
-  plan: ScientSourceUpdatePlan,
-  shouldYield?: () => Promise<void> | null,
-): Promise<ReadonlyMap<number, ProseMirrorNode>> {
-  const nodes = new Map<number, ProseMirrorNode>();
-  for (const index of plan.fresh) {
-    nodes.set(
-      index,
-      parseScientMarkdownBlock(plan.next.ledger.blocks[index]!, plan.next.environment),
-    );
-    const pause = shouldYield?.();
-    if (pause) await pause;
-  }
-  return nodes;
 }
 
 export function buildScientSourceUpdateNodesNow(

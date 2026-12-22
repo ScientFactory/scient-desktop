@@ -30,7 +30,9 @@ import {
   prepareScientMarkdownSource,
   discardScientMarkdownReferenceRefresh,
   refreshScientMarkdownReferences,
+  sameScientMarkdownReferences,
   withProjectedDocument,
+  type MarkdownParseEnvironment,
   type ScientMarkdownProjection,
 } from "./projection";
 import {
@@ -51,10 +53,11 @@ import { scientMarkdownParser } from "./schema";
 import { scientMarkdownHistoryIntentKey, type ScientMarkdownHistoryIntent } from "./historyIntent";
 import {
   applyScientSourceUpdate,
-  buildScientSourceUpdateNodes,
   buildScientSourceUpdateNodesNow,
   planScientSourceUpdate,
+  sameBlockMeaning,
   type ScientMarkdownSourceState,
+  type ScientSourceUpdatePlan,
   type ScientSourceUpdateResult,
 } from "./sourceUpdate";
 import {
@@ -137,11 +140,18 @@ export type ScientSourceUpdate =
     };
 
 /** Larger whole-document parses go to the worker, so input never waits on them. */
-const SYNC_FULL_PARSE_LENGTH = 16 * 1024;
+export const SYNC_FULL_PARSE_LENGTH = 16 * 1024;
 const BUILD_SLICE_MS = 8;
 
 const REFUSED_SOURCE_REASON =
   "Rendered view cannot show this text. It stays editable in Source; correct it there.";
+
+/** How much block text an update builds anew: its cost on the main thread. */
+function freshSourceLength(plan: ScientSourceUpdatePlan): number {
+  let length = 0;
+  for (const index of plan.fresh) length += plan.next.ledger.blocks[index]!.source.length;
+  return length;
+}
 
 function sliceYielder(): () => Promise<void> | null {
   let sliceStart = performance.now();
@@ -409,6 +419,12 @@ export class ScientProseMirrorSession {
   private pendingUpdate: { readonly cancel: () => void } | null = null;
   /** The last whole parse in the worker. Still that text's ledger after the editor moves on. */
   private parsedTarget: ScientMarkdownSourceState["ledger"] | null = null;
+  /** At most one partially built target, even when new edits keep interrupting a long build. */
+  private parsedNodes: {
+    readonly ledger: ScientMarkdownSourceState["ledger"];
+    readonly environment: MarkdownParseEnvironment;
+    readonly nodes: Map<number, ProseMirrorNode>;
+  } | null = null;
 
   constructor(private readonly options: ScientProseMirrorSessionOptions) {
     this.projection =
@@ -712,10 +728,7 @@ export class ScientProseMirrorSession {
    * whole parse is kept for the next prepare. Check `apply()` before handing input to Rendered,
    * and keep Source editable when the parser refuses the text.
    */
-  prepareSourceUpdate(
-    update: MarkdownExternalUpdate,
-    options: { readonly sync?: boolean } = {},
-  ): ScientSourceUpdate {
+  prepareSourceUpdate(update: MarkdownExternalUpdate): ScientSourceUpdate {
     if (this.pending || this.documentSession.draftSource !== update.previousSource) {
       return { kind: "stale" };
     }
@@ -740,6 +753,7 @@ export class ScientProseMirrorSession {
         if (!applied) return false;
         this.adopt(applied);
         this.parsedTarget = null;
+        this.parsedNodes = null;
         this.documentSession = {
           ...this.documentSession,
           draftSource: update.source,
@@ -772,6 +786,12 @@ export class ScientProseMirrorSession {
             change: incremental.change,
             definitionsTouched: caught.touched,
           });
+          // A small edit to a definition can still change links throughout the document.
+          if (freshSourceLength(plan) > SYNC_FULL_PARSE_LENGTH) {
+            return this.prepareLater(targetVersion, failed, (signal) =>
+              this.builtInSlices(before, plan, signal, ready),
+            );
+          }
           const result = applyScientSourceUpdate(
             before,
             plan,
@@ -791,8 +811,9 @@ export class ScientProseMirrorSession {
         ? { ledger: this.projection.ledger, environment: this.projection.parseEnvironment }
         : null);
     if (parsed && shown) {
+      let plan: ScientSourceUpdatePlan;
       try {
-        const plan = planScientSourceUpdate({
+        plan = planScientSourceUpdate({
           document: before.doc,
           ranges: this.projectedBlockRanges,
           previous: shown,
@@ -800,6 +821,17 @@ export class ScientProseMirrorSession {
           patches: update.patches,
           definitionsTouched: true,
         });
+      } catch (error) {
+        return failed(error);
+      }
+      // A long build goes in slices. Each round keeps the nodes it built, so a writer who keeps
+      // typing only makes the next round build what is still missing.
+      if (freshSourceLength(plan) > SYNC_FULL_PARSE_LENGTH) {
+        return this.prepareLater(targetVersion, failed, (signal) =>
+          this.builtInSlices(before, plan, signal, ready),
+        );
+      }
+      try {
         const result = applyScientSourceUpdate(before, plan, buildScientSourceUpdateNodesNow(plan));
         return ready(result ?? this.freshResultFromLedger(parsed));
       } catch (error) {
@@ -807,9 +839,8 @@ export class ScientProseMirrorSession {
       }
     }
     if (
-      options.sync ||
-      (update.source.length <= SYNC_FULL_PARSE_LENGTH &&
-        (caught !== null || update.previousSource.length <= SYNC_FULL_PARSE_LENGTH))
+      update.source.length <= SYNC_FULL_PARSE_LENGTH &&
+      (caught !== null || update.previousSource.length <= SYNC_FULL_PARSE_LENGTH)
     ) {
       try {
         return ready(this.updateNow(update.previousSource, update.source, update.patches));
@@ -819,40 +850,48 @@ export class ScientProseMirrorSession {
     }
 
     // A whole parse of a long text: off the main thread, then build the new blocks in slices.
-    // It replaces an earlier one; a prepare ready now leaves that alone (its apply outdates it).
+    const parser = this.options.ledgerParser ?? sharedMarkdownLedgerParser();
+    return this.prepareLater(targetVersion, failed, async (signal) => {
+      const previousLedger =
+        shown?.ledger ?? (await parser.parse(update.previousSource, signal).catch(() => null));
+      const nextLedger = parsed ?? (await parser.parse(update.source, signal));
+      if (signal.aborted) return { kind: "cancelled" };
+      this.parsedTarget = nextLedger;
+      this.parsedNodes = null;
+      if (this.editorState.doc !== before.doc) return { kind: "stale" };
+      if (!previousLedger) {
+        return ready(this.freshResultFromLedger(nextLedger));
+      }
+      const plan = planScientSourceUpdate({
+        document: before.doc,
+        ranges: this.projectedBlockRanges,
+        previous: {
+          ledger: previousLedger,
+          environment: caught?.state.environment ?? this.projection.parseEnvironment,
+        },
+        nextLedger,
+        patches: update.patches,
+        definitionsTouched: true,
+      });
+      return this.builtInSlices(before, plan, signal, ready);
+    });
+  }
+
+  /**
+   * A prepare that finishes later. It replaces an earlier one; a prepare ready now leaves that
+   * alone (its apply outdates it).
+   */
+  private prepareLater(
+    targetVersion: number,
+    failed: (error: unknown) => ScientFailedSourceUpdate,
+    run: (signal: AbortSignal) => Promise<ScientSourceUpdateOutcome>,
+  ): ScientSourceUpdate {
     this.cancelPendingUpdate();
     const controller = new AbortController();
     const cancel = () => controller.abort();
-    const parser = this.options.ledgerParser ?? sharedMarkdownLedgerParser();
     const outcome = (async (): Promise<ScientSourceUpdateOutcome> => {
       try {
-        const previousLedger =
-          shown?.ledger ??
-          (await parser.parse(update.previousSource, controller.signal).catch(() => null));
-        const nextLedger = parsed ?? (await parser.parse(update.source, controller.signal));
-        if (controller.signal.aborted) return { kind: "cancelled" };
-        this.parsedTarget = nextLedger;
-        if (this.editorState.doc !== before.doc) return { kind: "stale" };
-        if (!previousLedger) {
-          return ready(this.freshResultFromLedger(nextLedger));
-        }
-        const plan = planScientSourceUpdate({
-          document: before.doc,
-          ranges: this.projectedBlockRanges,
-          previous: {
-            ledger: previousLedger,
-            environment: caught?.state.environment ?? this.projection.parseEnvironment,
-          },
-          nextLedger,
-          patches: update.patches,
-          definitionsTouched: true,
-        });
-        const nodes = await buildScientSourceUpdateNodes(plan, sliceYielder());
-        if (controller.signal.aborted) return { kind: "cancelled" };
-        if (this.editorState.doc !== before.doc) return { kind: "stale" };
-        const result = applyScientSourceUpdate(before, plan, nodes);
-        if (result === null) return ready(this.freshResultFromLedger(nextLedger));
-        return ready(result, (state) => applyScientSourceUpdate(state, plan, nodes));
+        return await run(controller.signal);
       } catch (error) {
         if (error instanceof MarkdownLedgerCancelledError || controller.signal.aborted) {
           return { kind: "cancelled" };
@@ -864,6 +903,50 @@ export class ScientProseMirrorSession {
     })();
     this.pendingUpdate = { cancel };
     return { kind: "pending", targetVersion, ready: outcome, cancel };
+  }
+
+  /**
+   * Builds a planned update's new blocks in short slices, keeping each node for the parsed
+   * target. A cancel or a document edit stops it at the next slice.
+   */
+  private async builtInSlices(
+    before: EditorState,
+    plan: ScientSourceUpdatePlan,
+    signal: AbortSignal,
+    ready: (
+      result: ScientSourceUpdateResult,
+      rebuild?: (state: EditorState) => ScientSourceUpdateResult | null,
+    ) => ScientReadySourceUpdate,
+  ): Promise<ScientSourceUpdateOutcome> {
+    const { environment, ledger } = plan.next;
+    const kept = this.parsedNodes;
+    const nodes = new Map<number, ProseMirrorNode>();
+    if (kept && sameScientMarkdownReferences(kept.environment, environment)) {
+      for (const index of plan.fresh) {
+        const node = kept.nodes.get(index);
+        if (node && sameBlockMeaning(kept.ledger.blocks[index]!, ledger.blocks[index]!)) {
+          nodes.set(index, node);
+        }
+      }
+    }
+    this.parsedNodes = { ledger, environment, nodes };
+    const pause = sliceYielder();
+    for (const index of plan.fresh) {
+      // Rechecking the cached prefix must never consume every slice before any new work.
+      if (nodes.has(index)) continue;
+      nodes.set(index, parseScientMarkdownBlock(ledger.blocks[index]!, environment));
+      const waiting = pause();
+      if (waiting) {
+        await waiting;
+        if (signal.aborted) return { kind: "cancelled" };
+        if (this.editorState.doc !== before.doc) return { kind: "stale" };
+      }
+    }
+    if (signal.aborted) return { kind: "cancelled" };
+    if (this.editorState.doc !== before.doc) return { kind: "stale" };
+    const result = applyScientSourceUpdate(before, plan, nodes);
+    if (result === null) return ready(this.freshResultFromLedger(plan.next.ledger));
+    return ready(result, (state) => applyScientSourceUpdate(state, plan, nodes));
   }
 
   private freshResultFromLedger(
@@ -906,18 +989,6 @@ export class ScientProseMirrorSession {
     // Persistence changes the CAS baseline, not the projection's source
     // identities. Keep the ledger paired with the document it actually parsed;
     // this also preserves undo history and newer in-flight edits.
-  }
-
-  /**
-   * Persistence owns document truth; metadata-only acknowledgements preserve the editor state.
-   * Synchronous form of `prepareSourceUpdate`: null when the rich document cannot show the text.
-   */
-  prepareExternalUpdate(update: MarkdownExternalUpdate): (() => void) | null {
-    const prepared = this.prepareSourceUpdate(update, { sync: true });
-    if (prepared.kind !== "ready") return null;
-    return () => {
-      if (!prepared.apply()) throw new Error("External rich update became stale");
-    };
   }
 
   synchronizePersistence(snapshot: MarkdownDocumentSession): boolean {
@@ -992,7 +1063,40 @@ export class ScientProseMirrorSession {
     return this.reproject(previousSource, input.source, true);
   }
 
+  /**
+   * Applies an editor transaction and writes accepted user edits back to the source. If anything
+   * throws, the session is restored to where it was before the call and the error rethrown, so the
+   * view, which keeps its own state on a throw, and the session still describe one document.
+   */
   applyTransaction(transaction: Transaction, origin: ScientMarkdownTransactionOrigin): EditorState {
+    const editorState = this.editorState;
+    const projection = this.projection;
+    const projectedBlockRanges = this.projectedBlockRanges;
+    const documentSession = this.documentSession;
+    const pending = this.pending;
+    try {
+      return this.applyTransactionToSession(transaction, origin);
+    } catch (error) {
+      this.editorState = editorState;
+      this.projection = projection;
+      this.projectedBlockRanges = projectedBlockRanges;
+      this.documentSession = documentSession;
+      if (this.pending !== pending) {
+        this.pending = pending;
+        try {
+          this.options.onWritebackRefusal?.(pending);
+        } catch (notifyError) {
+          console.error("Scient Markdown onWritebackRefusal error:", notifyError);
+        }
+      }
+      throw error;
+    }
+  }
+
+  private applyTransactionToSession(
+    transaction: Transaction,
+    origin: ScientMarkdownTransactionOrigin,
+  ): EditorState {
     if (origin === "user") transaction = rebindRenamedFootnotes(transaction, this.editorState.doc);
     transaction.setMeta(scientMarkdownTransactionOriginKey, origin);
     const acceptedState = this.editorState;

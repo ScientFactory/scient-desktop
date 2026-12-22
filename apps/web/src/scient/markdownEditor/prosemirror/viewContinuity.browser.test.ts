@@ -1,3 +1,4 @@
+import type { MarkdownExternalUpdate } from "@scientfactory/scient-markdown";
 import { mSource } from "gt-react";
 import { undo } from "prosemirror-history";
 import { EditorState, NodeSelection, TextSelection } from "prosemirror-state";
@@ -710,9 +711,10 @@ describe("composition in nested fields", () => {
     );
   }
 
-  it("defers outside updates while a nested field composes", async () => {
+  // The outside-change registration defers while `isComposing()` (richExternalProjection.test.ts).
+  it("composes in a nested field until it settles, then shows an outside update", async () => {
     await using fixture = createFixture();
-    const { controller, field } = await composingInEquation(fixture);
+    const { controller, view, field } = await composingInEquation(fixture);
     expect(controller.isComposing()).toBe(true);
     const previousSource = controller.session.session.draftSource;
     const update = {
@@ -722,15 +724,23 @@ describe("composition in nested fields", () => {
         { start: previousSource.length, end: previousSource.length, replacement: "More.\n" },
       ],
       editVersion: controller.session.session.editVersion + 1,
-    } as unknown as Parameters<ScientMarkdownEditorView["prepareExternalUpdate"]>[0];
-    expect(controller.prepareExternalUpdate(update)).toBe("defer");
+    } as unknown as MarkdownExternalUpdate;
 
     const settled = vi.fn();
     controller.onCompositionSettled(settled);
     field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
     await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
     expect(controller.isComposing()).toBe(false);
-    expect(typeof controller.prepareExternalUpdate(update)).toBe("function");
+    const prepared = controller.session.prepareSourceUpdate(update);
+    expect(prepared.kind).toBe("ready");
+    if (prepared.kind !== "ready") return;
+    await act(() =>
+      expect(controller.applyPreparedSourceUpdate(prepared, { patches: update.patches })).toBe(
+        true,
+      ),
+    );
+    expect(controller.session.session.draftSource).toBe(update.source);
+    expect(view.state).toBe(controller.session.state);
   });
 
   it("ends a nested field's composition when an outside update removes the field", async () => {
@@ -781,9 +791,9 @@ describe("prepared source updates", () => {
           },
         ],
         editVersion: controller.session.session.editVersion + 1,
-      } as unknown as Parameters<ScientMarkdownEditorView["prepareExternalUpdate"]>[0];
+      } as unknown as MarkdownExternalUpdate;
     };
-    const ready = controller.session.prepareSourceUpdate(updateTo("Gamma."), { sync: true });
+    const ready = controller.session.prepareSourceUpdate(updateTo("Gamma."));
     expect(ready.kind).toBe("ready");
     if (ready.kind !== "ready") return;
     await act(() => expect(controller.applyPreparedSourceUpdate(ready)).toBe(true));
@@ -791,7 +801,7 @@ describe("prepared source updates", () => {
     expect(view.state).toBe(controller.session.state);
     expect(listener).toHaveBeenCalled();
 
-    const stale = controller.session.prepareSourceUpdate(updateTo("Delta."), { sync: true });
+    const stale = controller.session.prepareSourceUpdate(updateTo("Delta."));
     await act(() => view.dispatch(view.state.tr.insertText("x", 1)));
     expect(stale.kind).toBe("ready");
     if (stale.kind !== "ready") return;

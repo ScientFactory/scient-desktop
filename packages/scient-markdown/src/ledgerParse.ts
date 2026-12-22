@@ -1,4 +1,4 @@
-import type { RootContent } from "mdast";
+import type { Nodes, Parent, RootContent } from "mdast";
 import { detachedSourceText } from "@scientfactory/scient-document";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
@@ -252,7 +252,40 @@ const MICROMARK_BODY_OPTIONS = {
 
 /** @internal Parse Markdown text into top-level mdast nodes. */
 export function parseMarkdownRoot(text: string, atFileStart: boolean) {
-  return fromMarkdown(text, atFileStart ? MICROMARK_OPTIONS : MICROMARK_BODY_OPTIONS);
+  const root = fromMarkdown(text, atFileStart ? MICROMARK_OPTIONS : MICROMARK_BODY_OPTIONS);
+  startHeadingsAfterDefinitions(root);
+  return root;
+}
+
+/**
+ * Link definitions and a setext heading can share one paragraph's lines. mdast starts the
+ * heading where the definitions start, so the two overlap; its text starts on the line after
+ * them, and so does the heading.
+ */
+function startHeadingsAfterDefinitions(parent: Parent): void {
+  let previous: Nodes | undefined;
+  for (const node of parent.children as Nodes[]) {
+    const first = node.type === "heading" ? node.children[0]?.position?.start : undefined;
+    if (
+      first &&
+      node.position &&
+      previous?.type === "definition" &&
+      previous.position &&
+      node.position.start.offset! <= previous.position.start.offset! &&
+      first.offset! >= previous.position.end.offset!
+    ) {
+      node.position.start = { ...first };
+    }
+    if (
+      node.type === "blockquote" ||
+      node.type === "list" ||
+      node.type === "listItem" ||
+      node.type === "footnoteDefinition"
+    ) {
+      startHeadingsAfterDefinitions(node);
+    }
+    previous = node;
+  }
 }
 
 export interface MarkdownRawBlock {

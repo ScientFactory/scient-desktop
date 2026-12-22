@@ -56,6 +56,7 @@ import type { ScientMarkdownWikiLinkCandidate } from "./wikiLinkPicker";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { markdownQuote } from "../annotations/quoteFormat";
 import type { LibraryCitationCandidate } from "../sources/libraryCitations";
+import { registerRichExternalProjection } from "./host/richExternalProjection";
 import type { ScientMarkdownCitationOpenRequest } from "./prosemirror/citationOpenRequest";
 import { useFormattingRowVisible } from "../writing/formattingRowPreference";
 
@@ -310,15 +311,8 @@ function ScientMarkdownWorkspaceSurfaceOwner(props: ScientMarkdownWorkspaceSurfa
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers an external-projection handler on the persistence lease until unmount
   useLayoutEffect(
     () =>
-      props.persistence.registerExternalProjection((update) => {
-        if (composingRef.current) return "defer";
-        const apply = controller.prepareExternalUpdate(update);
-        if (apply === "defer") return "defer";
-        if (!apply) return null;
-        return () => {
-          apply();
-          appliedVersionRef.current = update.editVersion;
-        };
+      registerRichExternalProjection(controller, props.persistence, (version) => {
+        appliedVersionRef.current = version;
       }),
     [controller, props.persistence],
   );

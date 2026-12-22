@@ -1005,7 +1005,8 @@ export class ScientMarkdownEditorView {
     return this.editorView;
   }
 
-  setMode(mode: MarkdownDocumentMode): void {
+  /** `focus: false` keeps focus where it is when the document becomes editable again. */
+  setMode(mode: MarkdownDocumentMode, options: { readonly focus?: boolean } = {}): void {
     if (this.mode === mode) return;
     this.cancelPendingLinkOpen();
     const wasEditable = modeIsEditable(this.mode);
@@ -1016,7 +1017,7 @@ export class ScientMarkdownEditorView {
     this.refreshExternalPresentation("mode");
     this.refreshFootnoteNodeViews();
     this.publishSnapshot();
-    if (!wasEditable && modeIsEditable(mode)) this.editorView?.focus();
+    if (!wasEditable && modeIsEditable(mode) && options.focus !== false) this.editorView?.focus();
   }
 
   /** The document was renamed in place; only its accessible name changes. */
@@ -1146,22 +1147,6 @@ export class ScientMarkdownEditorView {
     this.refreshFootnoteNodeViews();
     this.syncViewProps();
     this.publishSnapshot(false);
-  }
-
-  /**
-   * Prepares showing an outside change of the source. "defer" while an input method composes
-   * anywhere in the editor, including a nested field: wait for `onCompositionSettled`.
-   */
-  prepareExternalUpdate(update: MarkdownExternalUpdate): (() => void) | "defer" | null {
-    if (this.isComposing()) return "defer";
-    const apply = this.session.prepareExternalUpdate(update);
-    if (!apply) return null;
-    return () => {
-      this.showOutsideChange(update.patches, () => {
-        apply();
-        return true;
-      });
-    };
   }
 
   /**

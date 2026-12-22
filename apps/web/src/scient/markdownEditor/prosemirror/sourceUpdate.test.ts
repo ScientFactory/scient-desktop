@@ -9,7 +9,7 @@ import { undo } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { EditorState, Plugin, TextSelection } from "prosemirror-state";
 import { ReplaceStep, type Step } from "prosemirror-transform";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   MarkdownLedgerCancelledError,
@@ -118,6 +118,33 @@ describe("rich source updates", () => {
     expect(after[2]).not.toBe(before[2]);
     expect(after[3]).toBe(before[3]);
     expect(session.session.draftSource).toContain("Second edited paragraph.");
+  });
+
+  it("slices a local definition edit that changes links throughout a long document", async () => {
+    const source =
+      Array.from({ length: 900 }, (_, index) => `Paragraph ${index} links to [a].\n\n`).join("") +
+      "[a]: https://one.example\n";
+    const session = new ScientProseMirrorSession({ source, revision: "r0" });
+    const start = source.indexOf("one.example");
+    const linkChange = (replacement: string) =>
+      updateOf(session, [{ start, end: start + 3, replacement }]);
+    const obsolete = session.prepareSourceUpdate(linkChange("two"));
+    expect(obsolete.kind).toBe("pending");
+    if (obsolete.kind !== "pending") return;
+    // A newer destination supersedes a build which already read some of the same blocks.
+    obsolete.cancel();
+    await obsolete.ready;
+    const update = linkChange("three");
+    const prepared = session.prepareSourceUpdate(update);
+    expect(prepared.kind).toBe("pending");
+    if (prepared.kind !== "pending") return;
+    expect(session.session.draftSource).toBe(source);
+    const outcome = await prepared.ready;
+    if (outcome.kind !== "ready") throw new Error(`expected ready, got ${outcome.kind}`);
+    expect(outcome.apply()).toBe(true);
+    expect(meaning(session.state.doc)).toEqual(
+      meaning(createScientMarkdownProjection(update.source).document),
+    );
   });
 
   it("keeps the unchanged blocks between separate edits and a selection inside them", () => {
@@ -230,18 +257,27 @@ describe("rich source updates", () => {
     }
   });
 
-  it("refuses text the parser cannot read without throwing, and stays usable", () => {
-    const session = new ScientProseMirrorSession({ source: "[a]:k\nt\n", revision: "r0" });
-    const update = updateOf(session, [{ start: 8, end: 8, replacement: "-" }]);
-    expect(() => createMarkdownSourceLedger(update.source)).toThrow();
-    const prepared = session.prepareSourceUpdate(update);
-    expect(prepared.kind).toBe("failed");
-    expect(session.prepareExternalUpdate(update)).toBeNull();
-    expect(session.session.draftSource).toBe("[a]:k\nt\n");
-    applyReady(
-      session.prepareSourceUpdate(updateOf(session, [{ start: 8, end: 8, replacement: "u\n" }])),
+  it("refuses text the parser refuses without throwing, and stays usable", async () => {
+    // No Markdown text is known to make the parser refuse: this parser refuses an open fence.
+    const { parser, release } = heldParser((source) => source.startsWith("```"));
+    release();
+    const session = new ScientProseMirrorSession({
+      source: longSource,
+      revision: "r0",
+      ledgerParser: parser,
+    });
+    const before = session.state;
+    const prepared = session.prepareSourceUpdate(
+      updateOf(session, [{ start: 0, end: 0, replacement: "```\n" }]),
     );
-    expect(session.session.draftSource).toBe("[a]:k\nt\nu\n");
+    if (prepared.kind !== "pending") throw new Error("expected pending");
+    expect((await prepared.ready).kind).toBe("failed");
+    expect(session.state).toBe(before);
+    expect(session.session.draftSource).toBe(longSource);
+    applyReady(
+      session.prepareSourceUpdate(updateOf(session, [{ start: 0, end: 0, replacement: "u\n\n" }])),
+    );
+    expect(session.session.draftSource).toBe(`u\n\n${longSource}`);
   });
 
   it("prepares a whole parse of a long text off the main thread", async () => {
@@ -361,6 +397,141 @@ describe("rich source updates", () => {
     );
   });
 
+  describe("a retry after a whole parse that changes the whole document", () => {
+    function outdatedWholeParse(
+      source = longSource,
+      replaced = source.replaceAll("Paragraph", "Section"),
+    ) {
+      let parses = 0;
+      const held = heldParser();
+      const parser: MarkdownLedgerParser = {
+        ...held.parser,
+        parse: (source, signal) => {
+          parses += 1;
+          return held.parser.parse(source, signal);
+        },
+      };
+      const session = new ScientProseMirrorSession({
+        source,
+        revision: "r0",
+        ledgerParser: parser,
+      });
+      const whole = () =>
+        updateOf(session, [
+          { start: 0, end: session.session.draftSource.length, replacement: replaced },
+        ]);
+      /** The writer types a word in Rendered. */
+      const type = (word: string) => {
+        session.applyTransaction(session.state.tr.insertText(word, 1), "user");
+        expect(session.session.draftSource.startsWith(word)).toBe(true);
+      };
+      return { session, held, whole, type, parses: () => parses };
+    }
+
+    it("builds the new blocks in slices, with no new parse", async () => {
+      const { session, held, whole, type, parses } = outdatedWholeParse();
+      const first = session.prepareSourceUpdate(whole());
+      if (first.kind !== "pending") throw new Error("expected pending");
+      type("A");
+      held.release();
+      expect((await first.ready).kind).toBe("stale");
+      const parsed = parses();
+      const before = session.state;
+
+      const retry = session.prepareSourceUpdate(whole());
+      if (retry.kind !== "pending") throw new Error("expected pending");
+      expect(session.state).toBe(before);
+      const outcome = await retry.ready;
+      if (outcome.kind !== "ready") throw new Error(`expected ready, got ${outcome.kind}`);
+      expect(outcome.apply()).toBe(true);
+      expect(parses()).toBe(parsed);
+      expect(meaning(session.state.doc)).toEqual(
+        meaning(createScientMarkdownProjection(session.session.draftSource).document),
+      );
+      expect(session.session.draftSource).toBe(longSource.replaceAll("Paragraph", "Section"));
+    });
+
+    /** Too many blocks to build in one slice anywhere, none of them built before. */
+    const heavy = (word: string) =>
+      Array.from(
+        { length: 2000 },
+        (_, index) =>
+          `${word} ${index} with *some* **marked** words, \`code\` and [a link](u${index}).\n`,
+      ).join("\n");
+
+    /** A whole parse of `replaced` the writer outdated, kept for the next prepare. */
+    async function outdatedHeavyParse(replaced: string) {
+      const outdated = outdatedWholeParse(heavy("Line"), replaced);
+      const first = outdated.session.prepareSourceUpdate(outdated.whole());
+      if (first.kind !== "pending") throw new Error("expected pending");
+      outdated.type("A");
+      outdated.held.release();
+      expect((await first.ready).kind).toBe("stale");
+      return outdated;
+    }
+
+    it("drops a sliced build a newer prepare replaces", async () => {
+      const replaced = heavy("Dropped-build line");
+      const { session, whole } = await outdatedHeavyParse(replaced);
+      // The slices wait on timers this test runs.
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      try {
+        const superseded = session.prepareSourceUpdate(whole());
+        if (superseded.kind !== "pending") throw new Error("expected pending");
+        expect(vi.getTimerCount()).toBe(1);
+        const newer = session.prepareSourceUpdate(whole());
+        if (newer.kind !== "pending") throw new Error("expected pending");
+        await vi.runAllTimersAsync();
+        expect((await superseded.ready).kind).toBe("cancelled");
+        const outcome = await newer.ready;
+        if (outcome.kind !== "ready") throw new Error(`expected ready, got ${outcome.kind}`);
+        expect(outcome.apply()).toBe(true);
+        expect(session.session.draftSource).toBe(replaced);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("shows the change to a writer who types during every round", async () => {
+      const replaced = heavy("Typed-round line");
+      const { session, whole, type, parses } = await outdatedHeavyParse(replaced);
+      const parsed = parses();
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      try {
+        // Each round builds one slice before the writer's next key makes it stale, and keeps
+        // what it built: the rounds get through the blocks.
+        let shown: MarkdownExternalUpdate | null = null;
+        let interrupted = 0;
+        for (let round = 0; round < 2000 && shown === null; round += 1) {
+          const update = whole();
+          const prepared = session.prepareSourceUpdate(update);
+          if (prepared.kind !== "pending")
+            throw new Error(`expected pending, got ${prepared.kind}`);
+          if (vi.getTimerCount() === 0) {
+            const outcome = await prepared.ready;
+            if (outcome.kind !== "ready") throw new Error(`expected ready, got ${outcome.kind}`);
+            expect(outcome.apply()).toBe(true);
+            shown = update;
+          } else {
+            type("B");
+            await vi.runAllTimersAsync();
+            expect((await prepared.ready).kind).toBe("stale");
+            interrupted += 1;
+          }
+        }
+        if (shown === null) throw new Error("the change was never shown");
+        expect(interrupted).toBeGreaterThan(0);
+        expect(parses()).toBe(parsed);
+        expect(session.session.draftSource).toBe(replaced);
+        expect(meaning(session.state.doc)).toEqual(
+          meaning(createScientMarkdownProjection(replaced).document),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("cancels on request and reports a refused whole parse as failed", async () => {
     const cancelled = heldParser();
     const session = new ScientProseMirrorSession({
@@ -424,9 +595,11 @@ describe("rich source updates", () => {
   });
 
   it("refuses to prepare unreadable text and honours abort", async () => {
-    await expect(prepareScientMarkdownProjection("[a]:k\nt\n-")).rejects.toBeInstanceOf(
-      MarkdownLedgerRefusedError,
-    );
+    const refusing = heldParser(() => true);
+    refusing.release();
+    await expect(
+      prepareScientMarkdownProjection(longSource, { ledgerParser: refusing.parser }),
+    ).rejects.toBeInstanceOf(MarkdownLedgerRefusedError);
     const controller = new AbortController();
     const { parser } = heldParser();
     const preparing = prepareScientMarkdownProjection(longSource, {
