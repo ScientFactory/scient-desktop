@@ -3,7 +3,7 @@
 Status: Draft
 Owner: Yaacov
 Created: 2026-08-23
-Last updated: 2026-11-10
+Last updated: 2026-12-22
 Purpose: Markdown editing authority, implemented behavior, limitations, and qualification.
 Doc type: Current implementation
 
@@ -12,8 +12,9 @@ as accepted. That recorded acceptance is retained; Draft identifies this updated
 current-implementation reconciliation, not a withdrawal of the contract.
 
 This document owns the Markdown editor's architecture, implemented source model,
-and qualification boundaries. The current-behavior sections were reconciled on
-2026-11-10 against `8006e7bbdab5d2a724a628a2f3c4d3c6d81821ea`. Historical foundation
+and qualification boundaries. The paired views, history, rendering and recovery
+sections describe the Markdown continuity change. The previous full review
+was on 2026-11-10 against `8006e7bbdab5d2a724a628a2f3c4d3c6d81821ea`. Historical foundation
 research and required outcomes are identified separately. Requirements below are
 obligations, not blanket claims that every interaction or platform has passed.
 The [document architecture](./scient-documents.md)
@@ -61,11 +62,11 @@ fidelity is an acceptance target. The 2026-10-23 issue audit's real-parser model
 duplicated adjacent numbered or bullet lists becoming one list after reparse.
 The image-completion transaction can also replace a neighboring selectable raw
 or math atom at an insertion gap. These are historical model-level reproductions, not fresh runs at this baseline; complete
-mounted command/upload/save flows remain unqualified. Focused math, citation, and
-footnote fields retain native text during an outside update and can then submit
-that older text against the current node. That mechanism is source-confirmed;
-the mounted external-edit interleaving remains unverified. The evidence table
-below separates these boundaries.
+mounted command/upload/save flows remain unqualified. A focused equation now
+shows outside changes and maps its caret. The mounted math tests cover an
+outside edit during composition and the next keystroke after an update.
+Citation and footnote fields can still retain older native text. The mounted
+external-edit interleaving in those fields remains unverified.
 
 ## Outcome
 
@@ -80,8 +81,9 @@ demonstrating that plain text can round-trip through a rich-text component.
 ## Keyboard integration
 
 Keyboard settings and context dispatch follow
-[the shared keyboard contract](./scient-keyboard.md). ProseMirror retains the
-document transaction/history authority, including edits from math input tools.
+[the shared keyboard contract](./scient-keyboard.md). ProseMirror handles rendered
+transactions, including edits from math input tools. The document session owns
+undo and redo for accepted edits across Rendered and Source.
 
 ## Product principles
 
@@ -125,6 +127,23 @@ over it, since the revealed line only exists in source. There is no split pane a
 Markdown source editor; exact-syntax work happens in the inherited source view or an inline source
 island. Presentation controls never create a document transaction, and switching the eye or
 formatting controls preserves scroll and selection where the surfaces allow.
+
+### Switching while editing
+
+A writable file has one accepted source and edit version. The panel asks
+the switch to show a view. The current view owns input until the other one
+can represent that version. If the writer edits during preparation, the
+switch checks the new version before transferring focus. A cancelled switch
+leaves the original view in charge. An unfinished composition or refused
+rich edit stays in the view that owns it. No disk round trip is required.
+
+Selections travel through UTF-16 offsets in the original source. A line
+reveal takes precedence over a stored scroll position. For a code fence,
+equation or standalone image caption, verify the field text against its
+source before transferring the caret. A CRLF pair in the file occupies one
+position in a textarea. If the exact mapping is ambiguous, keep a position
+at the node or the start of the code field. Never search the document for
+a matching phrase to choose between identical paragraphs.
 
 ### Minimal interaction model
 
@@ -360,9 +379,9 @@ completions; document removal never deletes an asset or shared definition.
   menu can review it and make a separate copy. Old retained-inode records and
   history copies have different mutability/compatibility boundaries; the
   [saving owner](./scient-file-saving.md) governs publication.
-- File/presentation departure uses renderer guards. Ordinary native app quit
-  does not establish the same editor flush. Undo belongs to its active surface,
-  not to file history or a universal Source/rich stack.
+- Leaving the file uses renderer guards. Ordinary native app quit
+  does not establish the same editor flush. The open file owns one undo history
+  for accepted Markdown edits. Server file history keeps earlier saved versions.
 
 ## Architecture decision
 
@@ -434,9 +453,24 @@ Markdown ranges. A user transaction serializes only the changed block or applies
 patch; every untouched range is reused from the source ledger. Unsupported constructs remain raw
 source nodes instead of being dropped or normalized.
 
-The ordinary eye switch in the inherited file panel chooses between the rich editor and source
-view. It is a presentation change, not a document transaction. A pending save must settle before
-that switch, a tab departure, or route navigation can unmount the editor.
+The eye switch and a source-line reveal in the same document transfer input
+between two views of the current draft. They do not flush the publisher. Tab
+departure and route navigation still use the pending-save guards.
+
+Only the active view can originate edits. Before transferring focus, finish
+composition, check for retained input and bring the destination to the current
+draft version. An obsolete parse, a replaced document or a cancelled switch
+cannot activate a stale view. Keep the origin usable during preparation.
+Transfer selection and reading position using offsets in the exact source.
+An unmappable position in formatting syntax can land at the nearest editable
+position in Rendered.
+
+If a view fails after taking focus, its peer must catch up to the latest
+accepted version before taking input. Cancelling another switch or replacing
+the editor during recovery must resume that work. If the peer cannot catch up,
+rebuild it from the document. If a requested Source editor fails to attach
+within 20 seconds, discard that mount and offer Retry. The deadline only
+covers a missing Source editor. Parsing and composition have no such limit.
 
 ### Selected foundation
 
@@ -520,16 +554,17 @@ revision; the server keeps replaced bytes in history and the notice offers
 ordinary document-save UI. A restored earlier-session draft is held for
 **Keep my draft / Use the file**; typing counts as keeping it.
 
-The merge is bounded to 256,000 UTF-16 units and 2,000 blocks, with bounded
-diff work and consecutive reconciliation attempts. A live conflict outside
-those limits takes the local-version/history path instead of merging the
-outside text; it does not restore the old conflict question.
+Large drafts require a bounded proof of independent edits. Ambiguous changes
+or an exhausted work budget use the same live conflict policy. Extending the
+size of documents eligible for a merge must not allow unbounded diff work on
+the renderer.
 
 External rich projection uses non-history transactions and retains unaffected
-NodeViews/selection where mapping is safe. Pierre's supported external-edit path
-can map incoming edits through history; unsupported projection/history paths
-have narrower continuity. Rich refusal and active composition remain independent
-input holds: a save retry cannot turn unrepresentable input into accepted source.
+NodeViews and selections where mapping is safe. The coordinator maps local
+undo steps through outside changes and drops steps it cannot safely reapply.
+Paired Source opts out of Pierre's own undo stack. A retained rich edit or an
+unfinished composition keeps input in the originating view. Retrying a save
+cannot turn unrepresentable input into accepted source.
 The renderer owns file/panel/route guards. Native quit currently does not flush
 all editors through these guards; `DesktopLifecycle.ts` and the separate
 `EditorFlush` integration define that boundary.
@@ -540,18 +575,23 @@ intents through the shared writer, while LaTeX has additional recovery owners.
 The registry still requires `flushPublication` before `transport.write`.
 `MarkdownDraftCheckpointWriter.flushPublication` is strict: quota, record/size
 limits, failed compare-and-swap or unavailable/retired ownership can refuse
-transport admission. The current budget is 32 records and 4 MiB of UTF-16
-source across the copies in one record. Retrying does not bypass that admission.
-Ordinary background checkpoint errors can be diagnostic while an exact
-publication checkpoint remains a condition for writing. Thus “typing remains
-available” does not mean “a save can always reach disk.”
+transport admission. The local journal shares identical source material and
+stores changes against a recoverable base. Compaction must preserve the text
+of each in-flight publication and the latest accepted draft in the same atomic
+update. The journal reads earlier full checkpoints and converts them on the
+owner's next successful write. The head and its records share one IndexedDB
+transaction. Numeric record IDs keep them separate from the string IDs used
+by input checkpoints. A build that predates the journal refuses to read or
+overwrite a journal head. Resolve the draft in a journal-aware build before
+downgrading. Clearing local storage can discard the only copy of those edits.
 
-Admission errors are terminal-classified for immediate notice display; the
-coordinator still schedules retries. At roughly four full source copies, the
-4 MiB budget corresponds to about 524,288 UTF-16 units per copy, from source
-arithmetic rather than a new reproduced size qualification. The exact bound
-depends on the stored sources and rename material. A lost checkpoint CAS sets
-the writer's `disabled` flag; its later publication attempts refuse. The
+The store allows 32 checkpoints. Each journal reserves space as it grows.
+The per-checkpoint budget ranges from 4 MiB to 400 MiB and the combined journal
+budget is 1 GiB. Browser quota can be lower. A successful transaction uses
+the browser's default durability policy.
+
+Admission failures show immediately and the coordinator schedules retries.
+A lost checkpoint CAS sets the writer's `disabled` flag; its later publication attempts refuse. The
 writer-reset/reopening journey has not been qualified by this documentation
 update, so neither retrying nor closing another window is promised to repair it.
 
@@ -660,14 +700,18 @@ packages/scient-document/
   session.ts       Baseline, draft, revision, and explicit save intent (format-neutral)
   persistenceCoordinator.ts  Serial publication, ordered verification, retry and recovery,
                    with reconciliation injected by the document format
+  documentHistory.ts, sourceChange.ts  Undo groups and exact text changes between versions
   testing/         Randomized persistence scenarios that any document format can run
 
 packages/scient-markdown/
-  sourceLedger.ts  Reuses untouched source ranges and applies bounded patches
+  sourceLedger.ts, ledgerParse.ts  Map Markdown syntax to exact source ranges
+  ledgerWindow.ts, incrementalLedger.ts  Verify boundaries and reparse changed regions
   reconciliation.ts  Markdown block-level three-way merge for the coordinator
   session.ts, persistenceCoordinator.ts  Markdown names and wiring for the shared session
 
 apps/web/src/scient/markdownEditor/
+  host/          Switch views, transfer input, route history and apply outside changes
+  parsing/       Schedule and cancel background parses
   prosemirror/   Schema, source projection, commands, plugins, session, controller
   nodes/         Owned math, code, image, reference, raw, task, and wiki NodeViews
   persistence/   Renderer registry, leases, ordered transport, watcher/cache adapters
@@ -727,18 +771,30 @@ candidate. The seams above remain maintenance boundaries and must be rechecked a
 
 ### Document session
 
-`ScientDocumentSession` owns one immutable baseline and a stream of explicit state transitions:
+The document session orders accepted source changes. Each edit addresses a
+specific draft version and carries exact UTF-16 source ranges. Source uses the
+original line endings to map editor offsets. Rendered translates a ProseMirror
+transaction through the source ledger. Both edit the same draft.
 
 ```text
-disk source + revision -> source ledger -> ProseMirror projection
-                                      |             |
-                                      |             +-> explicit user transaction
-                                      |                         |
-                                      +-> untouched ranges <----+ bounded patch/changed-block serialization
-                                                                |
-                                                                v
-                                                     save intent -> serial revision-checked publication
+Source ranges ─────┐
+                   ├─> versioned draft ──> recovery journal ──> revision-checked write
+Rendered edits ────┘         │
+                             └─> changes since the other view's version
 ```
+
+Undo applies the inverse of the last local edit group as a new draft version.
+A switch closes the current group. Receipts can advance the saved revision
+without erasing later edits. Outside changes must never make an old inverse
+patch apply to unrelated text.
+
+Rendered asks the document for the next undo or redo step without moving
+history. It prepares a projection of the result and checks the draft version
+again before applying both changes in the same task. If the parser refuses
+that text, Source takes the step after activation, subject to the same
+version check. If a worker is needed, the current text stays editable.
+Subsequent history commands queue while the worker runs. An accepted edit
+cancels pending commands so it always applies to the text on screen.
 
 The mounted rich surface owns its editor controller and projects the leased persistence snapshot. Save
 acknowledgements update metadata without replacing ProseMirror state, selection, or undo history.
@@ -858,29 +914,69 @@ tests are necessary but do not replace proportional review in the real web/deskt
 
 ## Incremental work and embedded history
 
-The projection baseline and source ledger remain paired across saves. Baseline indexes and
-serialized block output are weakly owned by immutable ProseMirror nodes; editing one block does
-not reserialize other previously edited blocks. Reference context is refreshed only when the
-ordered source of bracket-bearing blocks or raw source changes. This includes raw source, lists and quotes,
-and deliberately over-invalidates ambiguous syntax. It retains the full document parser whenever
-context could have changed.
+Each rich block has a source range in the ledger. A save updates the disk revision
+and leaves this correspondence intact. A local source edit can reparse up to
+8,192 UTF-16 code units, including any definitions it needs. If the surrounding
+syntax could change beyond that window, prepare a full parse. A worker handles
+large parses. If unavailable, the fallback yields between proven boundaries.
+A single large paragraph or table still has to
+parse as a unit. A time slice is a scheduling target, never a syntax boundary.
+
+Match unchanged blocks by mapping their exact ranges through the edits and
+checking their meaning at the new positions. Repeated text alone cannot identify
+the block to keep. For many disjoint replacements, a single ProseMirror step
+rebuilds the top-level list once and maps positions through each changed range.
+Keep these external changes out of local undo history.
+
+During a clean disk refresh, derive changes directly from the verified file.
+For a dirty document, reconcile the draft with disk before preparing the view.
+If preparation needs a worker, defer adoption and read again when the worker
+finishes. Check the old and new text, draft version and editor state before
+applying the result. Typing, a mode change or a newer read can supersede it.
+Retry cancelled work with backoff. A parser refusal hands the document to
+Source. If the document has already accepted new text, for example after
+restoring a draft, keep Rendered read-only while it prepares that text.
+The footer explains the pause until the view shows the accepted version.
+This differs from an ordinary switch, where the origin keeps taking input.
+
+For rich edits, reuse unchanged nodes' source and check the changed blocks,
+their separators and any affected reference definitions. Writeback runs
+synchronously. When the change cannot be validated locally, it can require
+a full ledger of the proposed source. Keep input that cannot be represented
+faithfully in the rich editor until corrected or undone.
 
 A one-row table text patch is validated by parsing that row in its original header/alignment
 context and comparing the complete resulting row, with every other row unchanged. Multiline,
 structural or ambiguous changes retain the whole-block validation/serializer fallback. Source
 fidelity is still checked before accepting a patch; there is no unchecked Markdown fast path.
 
-Embedded CodeMirror editors forward precise change ranges and route undo/redo to ProseMirror's
-single document history. Standalone nested editors still have their own history. Incoming changes
+Embedded CodeMirror editors forward precise change ranges and route undo/redo through the
+containing document. Standalone nested editors still have their own history. Incoming changes
 use a bounded text replacement so unaffected selection and the persistent surface survive.
-Native caption and math source fields keep their existing editing behavior.
+A native caption field keeps local text undo. Equation fields route undo and
+redo through the owning editor so a change to TeX and a change to prose
+can be undone in order.
 
-Selection-only transactions do not refresh document-wide footnote/image contexts. Retained
-persistence entries do not scan/sort the clean eviction pool on every keystroke. Math validation
-and presentation share the bounded HTML cache; edits coalesce for 100 ms, and obsolete or
-destroyed work is rejected before calling KaTeX. Existing chart near-viewport activation and
-latest-request scheduling remain in place. This pass does not introduce full editor virtualization
-or promise that every offscreen math node is unmounted.
+The footer caches total word counts by immutable block. Count each text block
+as a whole so a formatting change within a word cannot split the word.
+A selection still counts the selected text directly.
+
+Selection-only transactions skip document-wide footnote and image refreshes.
+Transactions that edit text update direction, list and outline decorations
+from the changed blocks. Long documents allow the browser to skip offscreen
+paragraphs, headings and top-level lists. A list keeps its own formatting
+context when visible so margins stay inside it as the writer moves in and out.
+Leave quotes uncontained. Keep the full text in the DOM for selection,
+composition, find and assistive technology.
+
+The widget outlet renders into node-owned containers through React portals.
+Widgets inherit localization from the application. Creating a widget must
+never set the page's language or direction. Math, diagram and image views
+defer expensive work outside the viewport and keep selected or focused
+controls mounted. The editor preserves the source for each released view.
+Math validation and presentation share a bounded HTML cache. Overflow checks
+read geometry in a batch before changing styles, so mounting many formulas
+does not force a layout per equation.
 
 ## Performance budgets
 
@@ -906,13 +1002,14 @@ SCIENT_MARKDOWN_PERF_STRICT=1 pnpm exec vp test bench --run --project 'browser*'
 ```
 
 The maintained [`test:performance`](../../apps/web/package.json) script also includes the
-LaTeX performance fixtures. CI invokes that script separately on web shard 1 with strict
-Markdown budgets. The ordinary correctness suite does not execute these `.bench.ts` fixtures.
+LaTeX performance fixtures. The final web shard runs it with strict Markdown budgets.
+The browser test project passes the runner's strict flag to Chromium at transform time. The ordinary correctness suite does not execute these `.bench.ts` fixtures.
 The 100 KiB fixture mounts a real Chromium editor but times synchronous construction, mounting,
 mode changes and dispatch; it is not an input-to-paint measurement. The 500 KiB, table and
 reference fixtures measure session/projection work without a mounted document. The code-dense
-fixture measures mounting 64 persistent code surfaces. Wider non-strict ceilings are available
-for investigation; neither configuration establishes the first-viewport or native-input targets
+fixture measures mounting 64 persistent code surfaces. The dense 100 and 500 KiB
+fixtures measure transaction and decoration work in isolation, with an 8 ms p95 target.
+Wider non-strict ceilings are available for investigation; neither configuration establishes the first-viewport or native-input targets
 above without the corresponding runtime evidence.
 
 ## Change acceptance
@@ -947,7 +1044,7 @@ change. Remaining scenarios must not be inferred from test filenames or a previo
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Exact reuse, changed-block validation, raw fallback | [`projection.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/projection.ts), [`projection.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/projection.test.ts), [`roundTrip.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/roundTrip.test.ts)                                                                                                   | The October issue audit reproduced neighboring duplicate lists merging with the actual parser; that run is historical; ordinary block checks are not a whole-document equivalence proof |
 | Refusal, correction, undo and remount               | [`session.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/session.ts), [`ScientMarkdownWorkspaceSurface.browser.test.tsx`](../../apps/web/src/scient/markdownEditor/ScientMarkdownWorkspaceSurface.browser.test.tsx)                                                                                                                                                          | Pending rich input is memory-only; copy recovery data before restart                                                                                                                    |
-| External source and history                         | [`externalProjection.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/externalProjection.test.ts), [`MarkdownSourceSurface.browser.test.tsx`](../../apps/web/src/scient/markdownEditor/persistence/MarkdownSourceSurface.browser.test.tsx)                                                                                                                                | Incremental updates can preserve history; full replacements and switching editor surfaces have different history lifetimes                                                              |
+| External source and history                         | [`externalProjection.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/externalProjection.test.ts), [`MarkdownSourceSurface.browser.test.tsx`](../../apps/web/src/scient/markdownEditor/persistence/MarkdownSourceSurface.browser.test.tsx)                                                                                                                                | Paired views share history. An outside edit can invalidate individual undo steps.                                                                                                       |
 | Nested math/reference input                         | [`mathNodeView.tsx`](../../apps/web/src/scient/markdownEditor/nodes/mathNodeView.tsx), [`mathNodeView.browser.test.ts`](../../apps/web/src/scient/markdownEditor/nodes/mathNodeView.browser.test.ts), [`referenceNodeView.browser.test.ts`](../../apps/web/src/scient/markdownEditor/nodes/referenceNodeView.browser.test.ts)                                                           | Focused fields keep native text during node refresh and later replace current node attributes; the outside-update/continued-typing flow remains unqualified                             |
 | Upload and structural insertion                     | [`view.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/view.ts), [`images.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/images.test.ts), [`commands.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/commands.test.ts)                                                                                                                         | The October model probes replaced YAML/math/raw atoms through the insertion transaction; the mounted successful-upload path remains unqualified                                         |
 | IME, nested keys and direction                      | [`view.keyboard.browser.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/view.keyboard.browser.test.ts), [`directionPresentation.browser.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/directionPresentation.browser.test.ts), [`tableNavigation.browser.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/tableNavigation.browser.test.ts) | Synthetic DOM composition and selection tests do not establish native IME, screen-reader or every mixed-script caret path                                                               |

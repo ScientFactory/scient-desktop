@@ -2584,8 +2584,8 @@ The rich Markdown editor is isolated under `packages/scient-markdown`,
 `apps/web/src/scient/markdownEditor`, `apps/web/src/scient/presentation`, and
 `apps/server/src/scient/markdown`, with `packages/contracts/src/scientMarkdown.ts`
 and `packages/client-runtime/src/state/scientMarkdownHttp.ts` as the owned files
-outside those roots. The inherited-host seams are limited to one lazy editor
-mount and eye switch in `FilePreviewPanel.tsx`, the Files bar's New menu and a
+outside those roots. The inherited-host seams are limited to the paired view mount, eye switch
+and Source editor bindings in `FilePreviewPanel.tsx`, the Files bar's New menu and a
 folder's New document in `FileBrowserPanel.tsx` (see "Side panel and Files bar"),
 a generic current-file control slot in
 `FileBreadcrumbNavigator.tsx`, the pending-departure calls in `ChatView.tsx`,
@@ -2602,16 +2602,27 @@ heading sizes and the collapsed-table truncation (#393). Each is inside a
 behavior, and Markdown transport must remain outside inherited T3 components. See
 [Scient rich Markdown editor](docs/internals/scient-rich-markdown-editor.md).
 
-The alias in `apps/web/vite.config.ts` gives the page and Markdown worker
+The browser test project in `apps/web/vite.config.ts` forwards the strict
+Markdown benchmark flag to Chromium. Without it, the CI command silently uses
+the local timing limits. The alias in the same file gives the page and Markdown worker
 the same DOM-free `decode-named-character-reference` implementation.
 The browser export touches `document` at module initialization. Keep the
 worker test for named entities and verify the production worker when
 updating Vite or the Markdown parser.
 
+The existing micromark patches also keep large inline and table edits scalable.
+Merge adjacent data tokens in a single pass. Index table edits by position
+so adding a cell does not rescan the earlier edits. Track the current row and
+index its literal ranges so math inside code or a link destination stays literal.
+Check `ledgerParse.test.ts` against the installed dependencies on updates.
+
 The `@pierre/diffs` patch adds an opt-in `externalHistory` editor option.
 Paired Markdown Source uses the document's undo history and a separate
 retained session key. Preserve exact-text, version and composition checks
 when applying outside edits. Other editors still use Pierre's native history.
+Pierre also retains the logical caret when a virtualized row is offscreen.
+The browser selection may point elsewhere until that row is mounted.
+Check the offscreen caret tests for focus, typing and navigation on upgrades.
 On a dependency update run `pierre-editor-external-history.browser.test.ts`
 against the installed package, including keyed session reuse in both modes.
 
