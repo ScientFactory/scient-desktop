@@ -12,6 +12,7 @@ import {
 } from "./markdownCitation";
 import { revealMarkdownCitation } from "./markdownCitationReveal";
 import type { ScientMarkdownEditorView } from "./prosemirror/view";
+import { useSelectionOverlayHost } from "./ui/selectionOverlayHost";
 
 function isNestedCodeSelectionTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(".cm-editor") !== null;
@@ -38,6 +39,7 @@ export function MarkdownCitationActions({
   // A language switch does not reveal the citation again.
   const readMessages = useStableCallback(() => m);
   const viewport = useSyncExternalStore(controller.subscribe, readViewport, () => null);
+  const host = useSelectionOverlayHost(onCite !== undefined);
   const { environmentId, threadId, cwd, path } = source;
   const capture = () =>
     captureMarkdownCitation(
@@ -50,9 +52,10 @@ export function MarkdownCitationActions({
     if (!viewport || !reveal || revealId === undefined) return;
     return revealMarkdownCitation(controller, reveal, readMessages());
   }, [controller, viewport, reveal, revealId, readMessages]);
-  if (!onCite) return null;
+  if (!onCite || !host) return null;
   return (
     <SelectionCitationToolbar
+      container={host}
       viewport={viewport}
       capture={capture}
       allowPreventedSelectionStart={isNestedCodeSelectionTarget}

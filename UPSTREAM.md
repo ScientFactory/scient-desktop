@@ -2799,6 +2799,11 @@ this is accepted to keep one shared rule. A keyboard selection keeps T3's left e
 LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
 the PDF reader through `PdfQuoteLayer`.
 
+Rendered Markdown gives each selection bar a persistent container under the window's
+popup root. Keep the optional `container` on `SelectionCitationToolbar` when syncing T3.
+Removing a bar directly from the body on the first keystroke forced Chromium to
+recalculate styles across long documents. Other callers keep their usual portal.
+
 ## Finding words across PDF lines
 
 Scient keeps PDF.js Find for native and OCR text. The legacy viewer patch calls
