@@ -10,6 +10,8 @@ import {
   textLayerText,
   textRangeDomRanges,
 } from "../pdf/anchors/pdfTextLayer";
+import { hasReorderedText } from "../pdf/pdfReadingOrder";
+import { pdfTextHash } from "../pdf/anchors/pdfTextTarget";
 import type { ScientPdfRuntime } from "../pdf/pdfRuntime";
 import { annotationRangeOnPage } from "./annotationPlacement";
 import { pdfRegionPageBox } from "./pdfRegionGeometry";
@@ -93,11 +95,19 @@ export function paintPdfAnnotations(
       painted.delete(page);
       return;
     }
+    const source = hasReorderedText(layer) ? textLayerText(layer, true) : null;
+    const sourceHash = source && pdfTextHash(source);
     const onPage = new Map<string, Range[]>();
     for (const annotation of annotations) {
-      const range = annotationRangeOnPage(annotation, page, text);
+      const sourceOrder =
+        !!source &&
+        !isScientRegionAnchor(annotation.anchor) &&
+        annotation.anchor.selector.pages.some(
+          (entry) => entry.page === page && entry.pageTextHash === sourceHash,
+        );
+      const range = annotationRangeOnPage(annotation, page, sourceOrder ? source : text);
       if (!range) continue;
-      const dom = textRangeDomRanges(layer, range.start, range.end);
+      const dom = textRangeDomRanges(layer, range.start, range.end, sourceOrder);
       if (dom.length > 0) onPage.set(annotation.annotationId, dom);
     }
     painted.set(page, onPage);

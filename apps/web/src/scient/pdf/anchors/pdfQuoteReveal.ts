@@ -6,6 +6,7 @@ import {
   type PdfTextRange,
 } from "@scientfactory/document-artifacts";
 
+import { hasReorderedText } from "../pdfReadingOrder";
 import type { ScientPdfRuntime } from "../pdfRuntime";
 import {
   pdfPageGeometry,
@@ -95,14 +96,22 @@ async function currentPage(
   runtime: ScientPdfRuntime,
   page: number,
   signal: AbortSignal,
-): Promise<PdfCurrentPage | undefined> {
+  expectedHash?: string,
+): Promise<(PdfCurrentPage & { sourceOrder?: boolean }) | undefined> {
   if (page > runtime.document.numPages) return undefined;
   const layer = await textLayerFor(runtime, page, signal);
   const view = pdfPageView(runtime, page);
   const geometry = view ? pdfPageGeometry(view, page) : null;
   const text = layer ? textLayerText(layer) : null;
   if (!geometry || text === null) return undefined;
-  return { ...geometry, text, textHash: pdfTextHash(text) };
+  const textHash = pdfTextHash(text);
+  if (layer && hasReorderedText(layer) && expectedHash !== textHash) {
+    // Server captures, older readers and documentText() use the original order.
+    const source = textLayerText(layer, true);
+    if (source !== null)
+      return { ...geometry, text: source, textHash: pdfTextHash(source), sourceOrder: true };
+  }
+  return { ...geometry, text, textHash };
 }
 
 /** Every page's text, two pages at a time, until the deadline; never longer. */
@@ -152,8 +161,9 @@ function renderedRange(
   return { page: range.page, start: at, end: at + part.length };
 }
 
+type HighlightRange = PdfTextRange & { readonly sourceOrder?: boolean };
 export interface PdfQuoteHighlight {
-  readonly ranges: ReadonlyArray<PdfTextRange>;
+  readonly ranges: ReadonlyArray<HighlightRange>;
 }
 
 /**
@@ -168,10 +178,10 @@ export async function locatePdfQuote(
 ): Promise<{ outcome: PdfRevealOutcome; highlight: PdfQuoteHighlight | null }> {
   const stored = target.selector.pages;
   const first = stored[0]!.page;
-  const live = new Map<number, PdfCurrentPage>();
+  const live = new Map<number, PdfCurrentPage & { sourceOrder?: boolean }>();
   for (const page of stored) {
     throwIfAborted(signal);
-    const current = await currentPage(runtime, page.page, signal);
+    const current = await currentPage(runtime, page.page, signal, page.pageTextHash);
     if (current) live.set(page.page, current);
   }
   const verification = verifyPdfTarget(target, {
@@ -181,7 +191,14 @@ export async function locatePdfQuote(
   if (verification.selectorValid) {
     return {
       outcome: { _tag: "Exact" },
-      highlight: { ranges: stored.map(({ page, start, end }) => ({ page, start, end })) },
+      highlight: {
+        ranges: stored.map(({ page, start, end }) => ({
+          page,
+          start,
+          end,
+          ...(live.get(page)?.sourceOrder ? { sourceOrder: true } : {}),
+        })),
+      },
     };
   }
 
@@ -192,7 +209,7 @@ export async function locatePdfQuote(
   if (relocation._tag !== "Found") {
     return { outcome: { _tag: relocation._tag, page: fallbackPage }, highlight: null };
   }
-  const ranges: PdfTextRange[] = [];
+  const ranges: HighlightRange[] = [];
   for (const range of relocation.ranges) {
     const extracted = document.pages.find((page) => page.page === range.page)?.text ?? "";
     throwIfAborted(signal);
@@ -201,7 +218,7 @@ export async function locatePdfQuote(
     if (!mapped) {
       return { outcome: { _tag: "NotFound", page: range.page }, highlight: null };
     }
-    ranges.push(mapped);
+    ranges.push(rendered?.sourceOrder ? { ...mapped, sourceOrder: true } : mapped);
   }
   return { outcome: { _tag: "Relocated" }, highlight: { ranges } };
 }
@@ -225,7 +242,7 @@ export function paintPdfQuote(
   const paint = () => {
     const ranges = highlight.ranges.flatMap((range) => {
       const layer = renderedTextLayer(pdfPageView(runtime, range.page));
-      return layer ? textRangeDomRanges(layer, range.start, range.end) : [];
+      return layer ? textRangeDomRanges(layer, range.start, range.end, range.sourceOrder) : [];
     });
     registry.set(name, new Highlight(...ranges));
     return ranges;

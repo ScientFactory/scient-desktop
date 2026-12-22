@@ -2985,7 +2985,10 @@ When aligning, check:
 
 T3's `apps/web/src/components/files/officeArchive.ts` bounds a Word file before its engine opens it.
 Its limits are the ones Scient measured against the `@betteroffice/docx` engine, which runs in its
-own worker; they reached T3 as pingdotgg/t3code#32040 and the file is T3's, unchanged. Scient's
+own worker. They reached T3 as pingdotgg/t3code#32040. Scient resolves RTL body paragraph
+alignment in the bounded preview copy before BetterOffice opens it. Recheck `wordAlignment.test.ts`
+against the renderer when upgrading BetterOffice and remove the conversion once the engine
+handles Word's direction-relative alignment itself. Scient's
 `WordDocument.tsx` adds one thing: once layout passes 1,000 pages it shows the first 1,000 with the
 "Preview limited" notice instead of replacing them with an error.
 

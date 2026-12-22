@@ -20,6 +20,7 @@ import {
 
 import { observeResize } from "~/lib/observeResize";
 
+import { repairPdfReadingOrder } from "./pdfReadingOrder";
 import { ScientPdfFindController } from "./pdfFindController";
 import { createPdfResizeSettlement } from "./pdfResizeSettlement";
 
@@ -171,6 +172,20 @@ export function createPdfRuntime(input: {
     supportsPinchToZoom: true,
   };
   const viewer = new PDFViewer(viewerOptions);
+
+  eventBus.on(
+    "textlayerrendered",
+    ({
+      source,
+      error,
+    }: {
+      source: { textLayer?: { div: HTMLElement } | null };
+      error?: unknown;
+    }) => {
+      if (!error && source?.textLayer?.div) repairPdfReadingOrder(source.textLayer.div);
+    },
+    { signal: viewerLifetime.signal },
+  );
 
   linkService.setViewer(viewer);
   linkService.setDocument(input.document);
