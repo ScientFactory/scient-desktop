@@ -53,6 +53,7 @@ function historyLease(
     subscribe: coordinator.subscribe,
     change: (source, version, options) => coordinator.change(source, version, options),
     applyEdit: (edit) => coordinator.applyEdit(edit),
+    resumeExternalUpdates: () => coordinator.resumeExternalUpdates(),
     ...coordinatorHistoryLeaseMembers(coordinator),
   };
   // A fixture: the members a paired Rendered view never calls are left out.
@@ -466,6 +467,70 @@ describe("Rendered undo and redo through the document's history", () => {
     expect(parser.waiting).toBe(0);
     expect(fixture.errors).toEqual([]);
   });
+
+  it("holds outside changes while a step waits and presses are queued, asking again once after", async () => {
+    await using fixture = createFixture();
+    const parser = heldParser();
+    const original = longDocument("Before");
+    const replaced = longDocument("After", "Section");
+    const t = mount(fixture, original, {
+      ledgerParser: parser.parser,
+      sourceSteps: [{ start: 0, end: original.length, replacement: replaced }],
+    });
+    const resume = vi.spyOn(t.coordinator, "resumeExternalUpdates");
+    await t.caretAt(10);
+    expect(t.history.holdsOutsideChange()).toBe(false);
+
+    await undoKey();
+    await redoKey();
+    expect(parser.waiting).toBe(1);
+    // As the outside-change projection asks: it waits for the writer's steps.
+    expect(t.history.holdsOutsideChange()).toBe(true);
+    expect(resume).not.toHaveBeenCalled();
+    const drafts = [t.lease.getSnapshot().draftSource];
+    const stopRecording = t.lease.subscribe(() => {
+      const draft = t.lease.getSnapshot().draftSource;
+      if (drafts.at(-1) !== draft) drafts.push(draft);
+    });
+    // Each parse the steps wait for finishes; the outside change is held until the last.
+    await expect
+      .poll(() => {
+        parser.release();
+        return t.history.holdsOutsideChange();
+      })
+      .toBe(false);
+    stopRecording();
+    // The undo, then the queued redo: neither lost.
+    expect(drafts).toEqual([replaced, original, replaced]);
+    expect(t.shown()).toBe(replaced);
+    await expect.poll(() => resume.mock.calls.length).toBe(1);
+    expect(fixture.errors).toEqual([]);
+  });
+
+  it.each(["typed", "disposed"] as const)(
+    "asks for a held outside change again when a waiting step is given up (%s)",
+    async (ending) => {
+      await using fixture = createFixture();
+      const parser = heldParser();
+      const original = longDocument("Before");
+      const replaced = longDocument("After", "Section");
+      const t = mount(fixture, original, {
+        ledgerParser: parser.parser,
+        sourceSteps: [{ start: 0, end: original.length, replacement: replaced }],
+      });
+      const resume = vi.spyOn(t.coordinator, "resumeExternalUpdates");
+      await t.caretAt("# After".length);
+      await undoKey();
+      expect(parser.waiting).toBe(1);
+      expect(t.history.holdsOutsideChange()).toBe(true);
+      if (ending === "typed") await userEvent.keyboard("Z");
+      else t.history.dispose();
+      expect(parser.aborted).toBe(1);
+      expect(t.history.holdsOutsideChange()).toBe(false);
+      await expect.poll(() => resume.mock.calls.length).toBe(1);
+      expect(fixture.errors).toEqual([]);
+    },
+  );
 
   it("takes nothing after it is disposed while a step waits", async () => {
     await using fixture = createFixture();

@@ -251,6 +251,32 @@ describe("outside changes in the Rendered view", () => {
     second();
   });
 
+  it("starts no parse while the writer's undo or redo waits, and shows the change after", async () => {
+    using h = setup(LONG);
+    let historyHolds = true;
+    const detach = registerRichExternalProjection(
+      h.controller,
+      h.lease,
+      () => {},
+      undefined,
+      () => historyHolds,
+    );
+    h.setDisk(WITH_DEFINITION);
+    const refreshed = h.lease.refresh();
+    await settle();
+    // Nothing that would cancel the step's parse: the document waits, as for a composition.
+    expect(h.gate.calls).toHaveLength(0);
+    expect(h.lease.getSnapshot()).toMatchObject({ draftSource: LONG, pending: true });
+    // The steps end: the history asks the document again.
+    historyHolds = false;
+    h.lease.resumeExternalUpdates();
+    await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
+    h.gate.finish();
+    await vi.waitFor(() => expect(h.session.session.draftSource).toBe(WITH_DEFINITION));
+    await expect(refreshed).resolves.toBe(true);
+    detach();
+  });
+
   it("waits for a composition to settle, then shows the change", async () => {
     using h = setup("One.\n\nTwo.\n");
     const detach = registerRichExternalProjection(h.controller, h.lease, () => {});

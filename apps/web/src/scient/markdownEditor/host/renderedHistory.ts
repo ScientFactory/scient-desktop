@@ -73,6 +73,11 @@ export interface RenderedViewHistoryBindings {
 }
 
 export interface RenderedViewHistory extends ScientMarkdownExternalHistory {
+  /**
+   * Whether an outside change waits for the writer's steps: true while a step waits for its parse
+   * or presses are queued. The document is asked again once they end.
+   */
+  readonly holdsOutsideChange: () => boolean;
   /** Gives up waiting and queued steps; the document is left as it is. */
   dispose(): void;
 }
@@ -89,7 +94,8 @@ const MAX_REPLANS = 1;
 /**
  * Rendered's undo and redo in the document's one history (shared with Source). A step is planned,
  * prepared in Rendered and taken only once Rendered shows it; refused text goes to Source
- * (`handOff`). An edit made while steps wait or are queued gives them up.
+ * (`handOff`). An edit made while steps wait or are queued gives them up; an outside change
+ * waits for them (`holdsOutsideChange`).
  */
 export function renderedViewHistory(bindings: RenderedViewHistoryBindings): RenderedViewHistory {
   /** Presses not yet planned, in order. */
@@ -98,6 +104,8 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
   let waiting: { readonly cancel: () => void } | null = null;
   let drain: ReturnType<typeof setTimeout> | null = null;
   let stopListening: (() => void) | null = null;
+  /** An outside change was held for the steps: the document is asked again once they end. */
+  let outsideChangeHeld = false;
 
   /** Gives up everything waiting or queued; what was taken stays. */
   const stop = () => {
@@ -109,6 +117,12 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
     drain = null;
     stopListening?.();
     stopListening = null;
+    if (outsideChangeHeld) {
+      outsideChangeHeld = false;
+      // After this turn: a key's edit can end the steps while the document notifies its change.
+      const persistence = bindings.persistence();
+      queueMicrotask(() => persistence.resumeExternalUpdates());
+    }
   };
   const busy = () => waiting !== null || drain !== null;
 
@@ -306,6 +320,11 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
       bindings.controller()?.session.pendingWriteback == null &&
       bindings.persistence().getSnapshot().canRedo,
     subscribe: (listener) => bindings.persistence().subscribe(listener),
+    holdsOutsideChange: () => {
+      if (!busy()) return false;
+      outsideChangeHeld = true;
+      return true;
+    },
     dispose: stop,
   };
 }

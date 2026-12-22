@@ -360,7 +360,12 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
       if (ready && survivor.shownVersion() === options.readTarget().editVersion) {
         awaitingInput = null;
         emit({ catchingUp: null });
-        survivor.activate(null, {});
+        try {
+          survivor.activate(null, {});
+        } catch {
+          // It cannot take input either: built anew from the document, with input.
+          rebuild(kind);
+        }
         return;
       }
       if (attempt < MAX_STALE_PREPARATIONS) recover(kind, attempt + 1);
@@ -386,6 +391,37 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
   const resumeRecovery = () => {
     if (disposed || desired !== null || recovering !== null) return;
     if (awaitingInput !== null && awaitingInput === state.active) recover(awaitingInput);
+  };
+
+  /** A view that cannot show the document, or take input: see `mountFailed`. */
+  const viewFailed = (kind: MarkdownViewKind, error: unknown): boolean => {
+    if (disposed) return true;
+    const other: MarkdownViewKind = kind === "rendered" ? "source" : "rendered";
+    if (failedMounts.has(other)) return false;
+    failedMounts.add(kind);
+    if (state.active === kind) stopRecovering();
+    // Whatever it registered before failing no longer shows the document.
+    participants.delete(kind);
+    if (inFlight?.request.target === kind) abortInFlight();
+    const mounted = new Set(state.mounted);
+    mounted.delete(kind);
+    if (desired?.target === kind) {
+      desired = null;
+      stopWaitingForRegistration();
+    }
+    if (state.active === kind) {
+      mounted.add(other);
+      desired = null;
+      abortInFlight();
+      awaitingInput = other;
+      emit({ active: other, mounted, status: { kind: "failed", target: kind, error } });
+      options.onActivated?.(other);
+      recover(other);
+      return true;
+    }
+    emit({ mounted, status: { kind: "failed", target: kind, error } });
+    resumeRecovery();
+    return true;
   };
 
   const run = (): MarkdownViewRequestResult => {
@@ -491,7 +527,15 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
     awaitingInput = null;
     emit({ active: request.target, catchingUp: null, status: { kind: "idle" } });
     options.closeHistoryGroup?.();
-    target.activate(anchor, request.options);
+    try {
+      target.activate(anchor, request.options);
+    } catch (error) {
+      // It cannot take input: unmounted (built anew when asked for again), and the view it came
+      // from takes input back.
+      if (!viewFailed(request.target, error))
+        emit({ status: { kind: "failed", target: request.target, error } });
+      return "failed";
+    }
     options.onActivated?.(request.target);
     return "switched";
   };
@@ -575,35 +619,7 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
         if (!disposed && desired?.target === kind) waitForRegistration(desired);
       };
     },
-    mountFailed: (kind, error) => {
-      if (disposed) return true;
-      const other: MarkdownViewKind = kind === "rendered" ? "source" : "rendered";
-      if (failedMounts.has(other)) return false;
-      failedMounts.add(kind);
-      if (state.active === kind) stopRecovering();
-      // Whatever it registered before failing no longer shows the document.
-      participants.delete(kind);
-      if (inFlight?.request.target === kind) abortInFlight();
-      const mounted = new Set(state.mounted);
-      mounted.delete(kind);
-      if (desired?.target === kind) {
-        desired = null;
-        stopWaitingForRegistration();
-      }
-      if (state.active === kind) {
-        mounted.add(other);
-        desired = null;
-        abortInFlight();
-        awaitingInput = other;
-        emit({ active: other, mounted, status: { kind: "failed", target: kind, error } });
-        options.onActivated?.(other);
-        recover(other);
-        return true;
-      }
-      emit({ mounted, status: { kind: "failed", target: kind, error } });
-      resumeRecovery();
-      return true;
-    },
+    mountFailed: viewFailed,
     focusActive: () => {
       if (!disposed) participants.get(state.active)?.focus?.();
     },

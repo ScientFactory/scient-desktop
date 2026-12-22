@@ -113,6 +113,16 @@ async function renderRendered(
     byteLength: source.length,
     truncated: false,
   })!;
+  // What Rendered's outside-change projection answers, each time the document asks it.
+  const projected: unknown[] = [];
+  const register = lease.registerExternalProjection;
+  vi.spyOn(lease, "registerExternalProjection").mockImplementation((prepare) =>
+    register((update) => {
+      const result = prepare(update);
+      projected.push(result);
+      return result;
+    }),
+  );
   const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
   let handle: MarkdownViewSwitch | null = null;
   const host = document.createElement("div");
@@ -182,6 +192,7 @@ async function renderRendered(
     controller,
     viewSwitch,
     mainThreadParses,
+    projected,
     /** The file on disk changes, as another program would change it. */
     changeOnDisk: (next: string) => {
       disk = { source: next, revision: `${disk.revision}*` };
@@ -407,6 +418,83 @@ describe("an outside change a shown paired Rendered view prepares in the worker"
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(replaced);
     expect(lease.getSnapshot()).toMatchObject({ conflict: null });
     expect(lease.getSnapshot().recoverySource ?? null).toBeNull();
+    expect(screen.mainThreadParses).toEqual([]);
+  });
+});
+
+describe("a shown paired Rendered view the writer undoes in", () => {
+  it("lets an undo waiting for its parse, and a redo queued behind it, go before an outside change", async () => {
+    const parses = heldParses();
+    const before = longDocument("Before");
+    await using screen = await renderRendered("history-first", before, parses);
+    const { lease, controller } = screen;
+    const after = longDocument("After", "Section");
+    // A document-wide step, saved: the file and the document agree on it.
+    expect(
+      lease.applyEdit({
+        basedOnVersion: lease.getSnapshot().editVersion,
+        patches: [{ start: 0, end: before.length, replacement: after }],
+        origin: "source",
+        history: "new",
+      }).accepted,
+    ).toBe(true);
+    await expect.poll(() => heading(controller)).toBe("After");
+    await expect(lease.flushNow()).resolves.toBe(true);
+
+    const drafts = [lease.getSnapshot().draftSource];
+    const stopRecording = lease.subscribe(() => {
+      const draft = lease.getSnapshot().draftSource;
+      if (drafts.at(-1) !== draft) drafts.push(draft);
+    });
+    parses.hold();
+    controller.view!.focus();
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await expect.poll(() => parses.state.waiting.length).toBe(1);
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+    const outside = longDocument("After", "Part");
+    const asked = screen.projected.length;
+    screen.changeOnDisk(outside);
+    await expect.poll(() => screen.projected.length).toBeGreaterThan(asked);
+    // The view waits for the writer's steps: no parse of its own, which would cancel theirs.
+    expect(screen.projected.slice(asked)).toContain("defer");
+    expect(parses.state.waiting).toHaveLength(1);
+    expect(lease.getSnapshot().draftSource).toBe(after);
+
+    parses.release();
+    // The undo, the queued redo, then the outside change on the text they left.
+    await expect.poll(() => lease.getSnapshot().draftSource).toBe(outside);
+    await expect.poll(() => controller.session.session.draftSource).toBe(outside);
+    stopRecording();
+    // Nothing dropped: the undo and the redo were each taken before the outside change.
+    expect(drafts).toEqual([after, before, after, outside]);
+    expect(lease.getSnapshot().canRedo).toBe(false);
+    expect(screen.mainThreadParses).toEqual([]);
+  });
+
+  it("refuses an edit made on older text, never replacing the document with the view's", async () => {
+    const parses = heldParses();
+    const source = "# Title\n\nalpha\n";
+    await using screen = await renderRendered("stale-edit", source, parses);
+    const { lease, controller } = screen;
+    const change = vi.spyOn(lease, "change");
+    const view = controller.view!;
+    // The document takes a Source edit; before Rendered is brought to it, a key lands there.
+    expect(
+      lease.applyEdit({
+        basedOnVersion: lease.getSnapshot().editVersion,
+        patches: [{ start: source.length - 1, end: source.length - 1, replacement: " beta" }],
+        origin: "source",
+        history: "new",
+      }).accepted,
+    ).toBe(true);
+    const end = view.state.doc.child(0).nodeSize - 1;
+    view.dispatch(view.state.tr.insertText("Q", end));
+    expect(change).not.toHaveBeenCalled();
+    const expected = "# Title\n\nalpha beta\n";
+    expect(lease.getSnapshot().draftSource).toBe(expected);
+    // Rendered is brought back to the document.
+    await expect.poll(() => controller.session.session.draftSource).toBe(expected);
+    expect(lease.getSnapshot().draftSource).toBe(expected);
     expect(screen.mainThreadParses).toEqual([]);
   });
 });

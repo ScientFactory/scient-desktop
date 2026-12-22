@@ -892,4 +892,72 @@ describe("createMarkdownViewSwitch", () => {
       }
     });
   });
+
+  describe("a view that throws as it takes input", () => {
+    it("is unmounted, the view it came from takes input back, and a retry builds it anew", async () => {
+      const { viewSwitch, rendered, source, onActivated } = setup();
+      viewSwitch.prewarm("source");
+      source.activate = () => {
+        throw new Error("Source cannot take input.");
+      };
+      expect(viewSwitch.request("source")).toBe("failed");
+      expect(viewSwitch.getState()).toMatchObject({
+        active: "rendered",
+        catchingUp: null,
+        status: { kind: "failed", target: "source" },
+      });
+      expect(viewSwitch.getState().mounted.has("source")).toBe(false);
+      expect(rendered.active).toBe(true);
+      expect(rendered.anchors).toEqual([null]);
+      expect(onActivated).not.toHaveBeenCalledWith("source");
+      expect(viewSwitch.retry()).toBe("preparing");
+      const rebuilt = fakeView("source", null);
+      viewSwitch.register("source", rebuilt);
+      await flush();
+      expect(viewSwitch.getState()).toMatchObject({ active: "source", status: { kind: "idle" } });
+      expect(rebuilt.active).toBe(true);
+      expect(rendered.active).toBe(false);
+    });
+
+    it("does the same after an async preparation, leaving nothing unhandled", async () => {
+      const { document, viewSwitch, rendered, source } = setup();
+      source.mode = "async";
+      document.edit("b");
+      source.activate = () => {
+        throw new Error("Source cannot take input.");
+      };
+      expect(viewSwitch.request("source")).toBe("preparing");
+      source.pending.shift()!.resolve(true);
+      await flush();
+      expect(viewSwitch.getState()).toMatchObject({
+        active: "rendered",
+        catchingUp: null,
+        status: { kind: "failed", target: "source" },
+      });
+      // Caught up to the text the document moved to, then given input back.
+      expect(rendered.shown).toEqual(document.read());
+      expect(rendered.active).toBe(true);
+    });
+
+    it("builds the view it came from anew when it cannot take input back either, once", () => {
+      const { viewSwitch, rendered, source } = setup();
+      const sourceActivate = vi.fn(() => {
+        throw new Error("Source cannot take input.");
+      });
+      const renderedActivate = vi.fn(() => {
+        throw new Error("Rendered cannot take input back.");
+      });
+      source.activate = sourceActivate;
+      rendered.activate = renderedActivate;
+      expect(viewSwitch.request("source")).toBe("failed");
+      expect(viewSwitch.getState()).toMatchObject({
+        active: "rendered",
+        catchingUp: null,
+        generation: { rendered: 1, source: 0 },
+        status: { kind: "failed", target: "source" },
+      });
+      expect(sourceActivate).toHaveBeenCalledTimes(1);
+      expect(renderedActivate).toHaveBeenCalledTimes(1);
+    });
+  });
 });

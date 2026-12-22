@@ -293,6 +293,11 @@ function ScientMarkdownWorkspaceSurfaceOwner(
     props.persistence.getSnapshot,
   );
   const appliedVersionRef = useRef(props.opening.editVersion);
+  /** The accepted version the view shows, and where every path that shows one records it. */
+  const readShownVersion = useStableCallback(() => appliedVersionRef.current);
+  const recordShownVersion = useStableCallback((version: number) => {
+    appliedVersionRef.current = version;
+  });
   // Paired: brings the view to the document after changes it did not make, without a whole parse
   // on the main thread.
   const catchUpRef = useRef<RichCatchUp | null>(null);
@@ -315,9 +320,10 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       // brought back to the accepted source when it becomes active.
       if (!activeViewRef.current || !isViewActive()) return;
       const lease = bindingsRef.current.persistence;
-      const basedOnVersion = appliedVersionRef.current;
+      const basedOnVersion = readShownVersion();
       let accepted: boolean;
-      if (leaseSharesHistory(lease) && lease.getSnapshot().draftSource === change.basedOnSource) {
+      const sharesHistory = leaseSharesHistory(lease);
+      if (sharesHistory && lease.getSnapshot().draftSource === change.basedOnSource) {
         // The exact edit, recorded as Rendered's in the document's one history.
         const patches = narrowRenderedPatches(change.basedOnSource, change.patches);
         accepted = lease.applyEdit({
@@ -326,6 +332,9 @@ function ScientMarkdownWorkspaceSurfaceOwner(
           ...renderedEditHistoryOptions(change, patches),
         }).accepted;
         if (accepted && change.historyIntent?.close === true) lease.closeHistoryGroup();
+      } else if (sharesHistory && bindingsRef.current.viewBinding !== undefined) {
+        // Paired, the view showed older text: refused, never a whole replacement of the document.
+        accepted = false;
       } else {
         accepted = lease.change(source, basedOnVersion, { origin: "rendered" });
       }
@@ -342,7 +351,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
         });
         return;
       }
-      appliedVersionRef.current = snapshot.editVersion;
+      recordShownVersion(snapshot.editVersion);
       controller?.synchronizePersistence(snapshot);
       if (!accepted)
         queueMicrotask(() => {
@@ -377,9 +386,6 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       lease.canEditPendingInput(pendingEditorOwner) &&
       catchUpRef.current?.isBehind() !== true
     );
-  });
-  const recordShownVersion = useStableCallback((version: number) => {
-    appliedVersionRef.current = version;
   });
   // A step Rendered cannot show goes to Source, which takes it if nothing changed meanwhile.
   const handOffHistoryStep = useStableCallback(
@@ -495,7 +501,6 @@ function ScientMarkdownWorkspaceSurfaceOwner(
         ...(sharedHistory ? { history: sharedHistory } : {}),
       }),
   );
-  const readShownVersion = useStableCallback(() => appliedVersionRef.current);
   // Whether the writer was in the view when it started waiting for a parse.
   const [updating, setUpdating] = useState(false);
   const focusedBeforeCatchUpRef = useRef(false);
@@ -552,13 +557,20 @@ function ScientMarkdownWorkspaceSurfaceOwner(
         ? registerRichExternalProjection(
             controller,
             props.persistence,
-            (version) => {
-              appliedVersionRef.current = version;
-            },
+            recordShownVersion,
             catchUp ? handOffToSource : undefined,
+            sharedHistory?.holdsOutsideChange,
           )
         : undefined,
-    [controller, props.persistence, viewActive, catchUp, handOffToSource],
+    [
+      controller,
+      props.persistence,
+      viewActive,
+      catchUp,
+      handOffToSource,
+      recordShownVersion,
+      sharedHistory,
+    ],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a dormant view stops catching up; it is prepared when it is shown again
   useEffect(() => {
@@ -578,10 +590,8 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       richViewParticipant({
         controller,
         persistence: () => bindingsRef.current.persistence,
-        shownVersion: () => appliedVersionRef.current,
-        onShown: (version) => {
-          appliedVersionRef.current = version;
-        },
+        shownVersion: readShownVersion,
+        onShown: recordShownVersion,
         canEdit: editable,
       }),
     );
@@ -589,7 +599,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       unregister();
       unsubscribe();
     };
-  }, [controller, props.viewBinding, editable]);
+  }, [controller, props.viewBinding, editable, readShownVersion, recordShownVersion]);
 
   // A lost upload of this document, even one from a closed view, can go in here.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lists this editor under its document until unmount
@@ -671,7 +681,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
     controller.setMode(editable() ? "write" : "read");
     if (catchUp !== null) return catchUp.synchronize();
     const snapshot = props.persistence.getSnapshot();
-    appliedVersionRef.current = snapshot.editVersion;
+    recordShownVersion(snapshot.editVersion);
     controller.synchronizePersistence(snapshot);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the persistence lease's pending-input snapshot in step with the editor controller
