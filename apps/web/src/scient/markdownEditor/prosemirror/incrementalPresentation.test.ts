@@ -384,6 +384,27 @@ describe("incremental presentation", () => {
     expect(scientMarkdownOutlineState(state).items).toBe(before);
   });
 
+  it("updates nested section directions after earlier text moves them, including on a branch", () => {
+    const base = editedState(
+      ["English introduction ".repeat(20), "# Parent", "## Child", "abc", "# Next", "English"].join(
+        "\n\n",
+      ),
+    );
+    const moved = base.apply(base.tr.insertText("longer ", 2));
+    const builds = scientMarkdownDirectionFullBuilds();
+    const edit = (state: EditorState, text: string) => {
+      const start = state.doc.resolve(0).posAtIndex(3) + 1;
+      return state.apply(state.tr.insertText(text, start, start + state.doc.child(3).content.size));
+    };
+    const rtl = edit(moved, "שלום");
+    const branch = edit(moved, "xyz");
+    const restored = edit(rtl, "abc");
+    expect(scientMarkdownDirectionFullBuilds()).toBe(builds);
+    expectMatchesFreshBuild(rtl, "both enclosing headings follow the Hebrew body");
+    expectMatchesFreshBuild(branch, "an edit branching from the English body");
+    expectMatchesFreshBuild(restored, "both enclosing headings return to English");
+  });
+
   it("does not rebuild every block when a heading is retyped", () => {
     let state = editedState(FIXTURE);
     let heading = -1;

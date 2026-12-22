@@ -1083,6 +1083,10 @@ export class ScientMarkdownEditorView {
     if (this.mode === mode) return;
     this.cancelPendingLinkOpen();
     const wasEditable = modeIsEditable(this.mode);
+    // Changing contenteditable under a focused caret forces Chromium to lay out
+    // the whole document. Release it first, while the old view is still editable.
+    const dom = this.editorView?.dom;
+    if (wasEditable && dom && dom.ownerDocument.activeElement === dom) dom.blur();
     this.mode = mode;
     this.session.setMode(mode);
     this.syncViewProps();

@@ -87,6 +87,30 @@ describe("ScientMarkdownEditorView", () => {
     return { controller, host, onUserSourceChange, view: controller.mount(host) };
   }
 
+  it("keeps the selection across read mode and respects focus owned by another control", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const { controller, view, onUserSourceChange } = mountEditor(_fixture);
+    controller.setMode("write");
+    view.focus();
+    const selection = TextSelection.create(view.state.doc, 2, 5);
+    view.dispatch(view.state.tr.setSelection(selection));
+    controller.setMode("read");
+    expect(view.hasFocus()).toBe(false);
+    controller.setMode("write");
+    expect(view.hasFocus()).toBe(true);
+    expect(view.state.selection.eq(selection)).toBe(true);
+
+    const button = document.createElement("button");
+    document.body.append(_ownDOM(_fixture, button));
+    button.focus();
+    controller.setMode("read");
+    controller.setMode("write", { focus: false });
+    expect(document.activeElement).toBe(button);
+    expect(view.state.selection.eq(selection)).toBe(true);
+    expect(onUserSourceChange).not.toHaveBeenCalled();
+  });
+
   it("creates a link to a filename with spaces that remains a link on reopen", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
