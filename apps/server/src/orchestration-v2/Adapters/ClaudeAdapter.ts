@@ -2177,7 +2177,10 @@ export const makeClaudeQueryRunner = (
                       servers: withheld,
                       reason: withholding.reason,
                     });
-                  /** Connectors this query withheld or could not get registered. */
+                  /**
+                   * Connectors this query withheld or could not get registered, including
+                   * those it does not register at all (a fallback reopen drops them).
+                   */
                   const settle = (failed: ReadonlySet<string>) =>
                     report === undefined || withholding === undefined
                       ? Effect.void
@@ -2191,7 +2194,7 @@ export const makeClaudeQueryRunner = (
                             }> =>
                               withheld.includes(serverName)
                                 ? [{ serverName, reason: withholding.reason }]
-                                : failed.has(serverName)
+                                : failed.has(serverName) || !Object.hasOwn(registered, serverName)
                                   ? [{ serverName, reason: "registration-failed" }]
                                   : [],
                           ),
