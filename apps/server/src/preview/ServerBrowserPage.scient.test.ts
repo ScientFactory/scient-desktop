@@ -211,6 +211,22 @@ describe("server browser pages in Chromium", () => {
       expect(await page.title()).toBe("opened");
     });
 
+    it("clicks in the top dialog, a wrapper without a box, and a download link", async () => {
+      await page.setContent(`<dialog id="top"><button onclick="document.title += 'top,'">OK</button>
+          <a style="display: contents" onclick="document.title += 'wrapped,'"><b>Open</b></a>
+          <a id="save" download href="data:text/csv,a"><b>Save</b></a></dialog>
+        <dialog id="below"><button>Below</button></dialog>`);
+      await page.evaluate(
+        "for (const id of ['below', 'top']) document.getElementById(id).showModal()",
+      );
+      const click = (selector: string) =>
+        ServerBrowserPage.click(page, { selector, targetWaitMs: 1_000 });
+      await click("#top button");
+      await click("#top a >> nth=0");
+      expect(await page.title()).toBe("top,wrapped,");
+      expect(await click("#save b")).toMatchObject({ downloadLink: true });
+    });
+
     it("refuses a click on a link in a closed menu", async () => {
       await page.setContent(`<details><summary>Guides</summary><a href="#x">Export</a></details>`);
       expect(

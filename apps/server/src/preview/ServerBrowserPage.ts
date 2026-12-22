@@ -995,8 +995,7 @@ const capture = async (
       (viewport.height * rendering.cssWidth) / viewport.width,
     );
   if (input.query && focused?.matches === 0) {
-    const query = input.query.replace(/\s+/g, " ").toLowerCase();
-    const sections = await answered(input.page.evaluate(collapsedSections, query));
+    const sections = await answered(input.page.evaluate(collapsedSections, input.query));
     if (sections?.length)
       selected += `\n... found in collapsed ${sections.map((name) => JSON.stringify(mask(name))).join(", ")}; click to expand ...`;
   }
@@ -1078,14 +1077,17 @@ export const snapshotMetadata = (input: SnapshotInput) =>
 // SCIENT-FORK:START — A mistaken target gets an answer, not the whole timeout.
 /** How long a click or typing waits for its target when the agent gives no timeout. */
 export const TARGET_WAIT_MS = 3_000;
-export interface TargetWait {
+interface TargetWait {
   /** How long to wait for a usable target before refusing. Unset, Playwright waits it out. */
   readonly targetWaitMs?: number | undefined;
 }
 const NEARBY_CONTROLS = rawAsset("preview/nearbyControls.raw.js");
 
-/** Refuses an action before any input, naming the controls closest to what its target asked for. */
-const refuseTarget = async (
+/**
+ * Why an action can't be sent, naming the controls closest to what its target asked for. Nothing
+ * for a page still loading, or too busy to answer: it may yet show the target.
+ */
+const targetRefusal = async (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
   reason: string,
@@ -1095,73 +1097,82 @@ const refuseTarget = async (
       page.evaluate(NEARBY_CONTROLS) as Promise<{
         readonly loaded: boolean;
         readonly dialog: boolean;
-        readonly controls: ReadonlyArray<string>;
+        readonly controls: ReadonlyArray<{ readonly role: string; readonly name: string }>;
       }>,
     ),
     answered(page.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>),
   ]);
-  // A page still loading, or too busy to answer, may yet show the target.
-  if (!nearby?.loaded || !dotted) return;
+  if (!nearby?.loaded || !dotted) return undefined;
   const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
   const asked = words(input.locator ?? input.selector ?? "");
-  const closest = nearby.controls
-    .toSorted((a, b) => words(b).intersection(asked).size - words(a).intersection(asked).size)
-    .slice(0, 4)
-    .join(", ");
   const pattern = dottedPattern(dotted);
-  const place = nearby.dialog ? "The open dialog has" : "The page has";
+  const closest = nearby.controls
+    // Masked before the cut, so a value crossing it cannot leak its prefix.
+    .map(({ role, name }) => ({ role, name: pattern ? name.replace(pattern, MASKED_VALUE) : name }))
+    .map((control) => ({
+      label: `${control.role} "${control.name.slice(0, 60)}"`,
+      shared: words(`${control.role} ${control.name}`).intersection(asked).size,
+    }))
+    .toSorted((a, b) => b.shared - a.shared)
+    .slice(0, 4)
+    .map((control) => control.label)
+    .join(", ");
   const found = closest
-    ? ` ${place}: ${pattern ? closest.replace(pattern, MASKED_VALUE) : closest}.`
+    ? ` ${nearby.dialog ? "The open dialog" : "The page"} has: ${closest}.`
     : "";
-  throw new ServerBrowserOperationError({
+  return new ServerBrowserOperationError({
     tag: "PreviewAutomationExecutionError",
     message: `${reason}, so no input was sent.${found} Find the target with preview_snapshot and query, or pass timeoutMs to wait longer.`,
   });
 };
 
-const requireTarget = async (
-  page: Page,
-  locator: Locator,
-  input: Parameters<typeof refuseTarget>[1],
-  timeout: number,
-) => {
-  try {
-    await locator.waitFor({ state: "attached", timeout });
-  } catch (cause) {
-    if (!isTimeout(cause)) throw cause;
-    await refuseTarget(page, input, "No element matches the target");
-  }
-};
-
-/**
- * What a click's target is, once nothing keeps a person from it or `waitMs` has passed.
- * Serialized into the page, so it must not reference module scope.
- */
-const inspectClickTarget = async (node: unknown, waitMs: number) => {
+/** Whether an open modal dialog still keeps a person from the target after `waitMs`. Serialized. */
+const coveredByDialog = async (node: unknown, waitMs: number) => {
   interface Element {
     readonly isConnected: boolean;
-    readonly ownerDocument: { querySelectorAll(selector: string): Iterable<Element> };
-    checkVisibility(options: { readonly visibilityProperty: boolean }): boolean;
+    readonly ownerDocument: { querySelector(selector: string): Element | null };
     closest(selector: string): Element | null;
-    contains(other: Element): boolean;
     getRootNode(): unknown;
   }
   const target = node as Element;
-  const obstacle = () => {
-    if (!target.isConnected) return null;
-    if (!target.checkVisibility({ visibilityProperty: true })) return "hidden" as const;
-    const dialog = [...target.ownerDocument.querySelectorAll("dialog:modal")].at(-1);
-    const inPage = target.getRootNode() === target.ownerDocument;
-    return dialog && inPage && !dialog.contains(target) ? ("dialog" as const) : null;
-  };
+  const covered = () =>
+    target.isConnected &&
+    target.getRootNode() === target.ownerDocument &&
+    target.ownerDocument.querySelector("dialog:modal") !== null &&
+    target.closest("dialog:modal") === null;
   const until = performance.now() + waitMs;
-  while (obstacle() !== null && performance.now() < until)
+  while (covered() && performance.now() < until)
     await new Promise((resolve) => setTimeout(resolve, 50));
-  return {
-    obstacle: obstacle(),
-    downloadLink: target.closest("a[download], area[download]") !== null,
-  };
+  return covered();
 };
+
+/** Waits for a target a person could use, and refuses the action if a loaded page has none. */
+const requireTarget = async (
+  page: Page,
+  locator: Locator,
+  input: Parameters<typeof targetRefusal>[1],
+  // Editors take typing in a field too small to see, so typing needs it only attached.
+  state: "visible" | "attached",
+  waitMs: number,
+) => {
+  const until = Date.now() + waitMs;
+  let reason: string | undefined;
+  try {
+    await locator.waitFor({ state, timeout: waitMs });
+    if (await answered(locator.evaluate(coveredByDialog, until - Date.now()), waitMs + 250))
+      reason = "An open dialog covers the target";
+  } catch (cause) {
+    if (!isTimeout(cause)) throw cause;
+    reason = (await answered(locator.count()))
+      ? "The target is hidden, perhaps in a closed menu or section"
+      : "No element matches the target";
+  }
+  const refusal = reason && (await targetRefusal(page, input, reason));
+  if (refusal) throw refusal;
+};
+
+const isDownloadLink = (node: unknown) =>
+  (node as { closest(selector: string): unknown }).closest("a[download], area[download]") !== null;
 // SCIENT-FORK:END
 
 /** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
@@ -1242,26 +1253,13 @@ const clickTarget = async (
   // SCIENT-FORK:END
 ) => {
   // SCIENT-FORK:START
-  let downloadLink = false;
-  if (locator !== null && input.targetWaitMs !== undefined) {
-    const until = Date.now() + Math.min(input.targetWaitMs, timeout());
-    await requireTarget(page, locator, input, Math.max(1, until - Date.now()));
-    const target = await pageAnswer(
-      locator.evaluate(inspectClickTarget, until - Date.now(), { timeout: timeout() }),
-      timeout(),
-    );
-    downloadLink = target.downloadLink;
-    if (target.obstacle)
-      await refuseTarget(
-        page,
-        input,
-        target.obstacle === "hidden"
-          ? "The target is hidden, perhaps in a closed menu or section"
-          : "An open dialog covers the target",
-      );
-  }
+  const forAgent = locator !== null && input.targetWaitMs !== undefined;
+  if (forAgent)
+    await requireTarget(page, locator, input, "visible", Math.min(input.targetWaitMs, timeout()));
   // SCIENT-FORK:END
   const point = await targetPoint(page, locator, input, timeout);
+  // SCIENT-FORK
+  const downloadLink = forAgent && (await answered(locator.evaluate(isDownloadLink))) === true;
   await pointer(point, "click");
   // SCIENT-FORK: Stop before dispatch when control changed during the pointer move.
   assertCurrent();
@@ -1571,7 +1569,13 @@ export const type = async (
   const locator = targetLocator(page, input);
   // SCIENT-FORK
   if (locator !== null && input.targetWaitMs !== undefined)
-    await requireTarget(page, locator, input, Math.min(input.targetWaitMs, remaining()));
+    await requireTarget(
+      page,
+      locator,
+      input,
+      "attached",
+      Math.min(input.targetWaitMs, remaining()),
+    );
   const timeout = remaining();
   await using field =
     locator === null

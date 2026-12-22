@@ -593,7 +593,7 @@ export const PreviewAutomationActInput = Schema.Struct({
   // SCIENT-FORK
   observe: Schema.optional(TrimmedNonEmptyString).annotate({
     description:
-      "Also read the page after the action, saving a preview_snapshot: 'page', or text to find as in its query.",
+      "Also read the page after the action, instead of a separate preview_snapshot: 'page', or text to find as in its query. Skipped when the action opens a dialog or saves a file.",
   }),
   locator: Schema.optional(Locator),
   selector: Schema.optional(LegacySelector),

@@ -26,6 +26,10 @@ export const ObservationFields = {
   observationWarning: Schema.optional(Schema.String),
 };
 
+export const monotonicMillis = Clock.clockWith((clock) =>
+  Effect.map(clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n)),
+);
+
 const UNREAD =
   "The input was sent, but the page could not be read. Take a preview_snapshot before acting again.";
 
@@ -41,8 +45,8 @@ export const observeAfterAction = Effect.fn("PreviewToolkit.observeAfterAction")
     ) => Effect.Effect<PreviewAutomationSnapshotMetadata, E, R>,
     { observe, budgetMs }: { readonly observe: string; readonly budgetMs: number },
   ) {
-    const startedAt = yield* Clock.currentTimeMillis;
-    const elapsed = Effect.map(Clock.currentTimeMillis, (now) => now - startedAt);
+    const startedAt = yield* monotonicMillis;
+    const elapsed = Effect.map(monotonicMillis, (now) => now - startedAt);
     const readNow = (query?: string) =>
       Effect.flatMap(elapsed, (spent) =>
         read({ pixelsRequired: false, query }, Math.max(1, budgetMs - spent)),

@@ -15,6 +15,9 @@ it("keeps whole on-screen records, the footer and some navigation of a large pag
     return `  - listitem [box=100,${y},500,25]:\n    - heading "Study ${i}" [box=100,${y},50,25]\n    - button "Open" [ref=e${i}] [box=400,${y},50,25]`;
   });
   const tree = [
+    // On screen by the frame's own measure, but the frame is not.
+    "- iframe [box=0,9000,500,500]:",
+    '  - paragraph [box=0,0,100,20]: "Framed text"',
     "- navigation:",
     ...links,
     "- list:",
@@ -27,6 +30,7 @@ it("keeps whole on-screen records, the footer and some navigation of a large pag
   expect(result).toMatch(/^\.\.\. \d+ tree lines omitted; preview_snapshot with query/);
   expect(result).toContain('heading "Study 250"');
   expect(result).not.toContain('"Study 249"');
+  expect(result).not.toContain("Framed text");
   expect(result).toContain('button "Export" [ref=e999]');
   expect(result).toContain('link "Category 0"');
   // A record is shown whole or not at all, so every heading comes with its button.
@@ -78,7 +82,8 @@ it("brings a heading's section, up to the next heading of its level", () => {
       "- navigation:",
       '  - link "Syntax"',
       "- main:",
-      '  - heading "Syntax" [level=2]',
+      // Quoted whole, as Playwright writes a name holding ": ".
+      `  - 'heading "Syntax: headers" [level=2]'`,
       '  - code: "Retry-After: <http-date>"',
       '  - heading "Directives" [level=3]',
       "  - paragraph: A date or a delay.",

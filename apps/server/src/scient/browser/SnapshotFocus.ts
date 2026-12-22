@@ -59,7 +59,8 @@ const parse = (tree: string, needle?: string) => {
     const indent = line.length - line.trimStart().length;
     while (open.length > 0 && open.at(-1)!.indent >= indent) open.pop()!.node.end = index;
     const parent = open.at(-1)?.node;
-    const role = /^\s*- (\w+)/.exec(line)?.[1] ?? "";
+    // Playwright quotes a whole line whose name holds YAML syntax, such as "Step 1: Install".
+    const role = /^\s*- '?(\w+)/.exec(line)?.[1] ?? "";
     // Blanked rather than removed, so the match keeps its place in the line.
     const match =
       needle === undefined
@@ -213,7 +214,7 @@ const matchingText = (text: string, needle: string) => {
  * heading's section, and a matching table's rows.
  */
 export const focusSnapshot = (tree: string, text: string, query: string) => {
-  const needle = query.toLowerCase();
+  const needle = query.replace(/\s+/g, " ").toLowerCase();
   const nodes = parse(tree, needle);
   const found = nodes.filter((node) => node.matches);
   const selection = new Selection(nodes, FOCUSED_TREE_BUDGET);
@@ -262,7 +263,8 @@ export const selectSnapshotTree = (tree: string, width: number, height: number) 
   for (const node of nodes) {
     const box = /\[box=(-?\d+),(-?\d+),(\d+),(\d+)\]/.exec(node.line)?.slice(1).map(Number);
     let seen = node.parent && onScreen.get(node.parent);
-    if (box) {
+    // A box inside a frame is measured from the frame, whose own box says whether it shows.
+    if (box && !closest(node.parent, /^iframe$/)) {
       const [x, y, w, h] = box as [number, number, number, number];
       seen = w > 0 && h > 0 && x < width && y < height && x + w > 0 && y + h > 0;
     }
@@ -303,8 +305,9 @@ export const collapsedSections = (query: string) => {
     };
   };
   const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+  const needle = plain(query).toLowerCase();
   const holds = (element: Element | null) =>
-    element !== null && plain(element.textContent).toLowerCase().includes(query);
+    element !== null && plain(element.textContent).toLowerCase().includes(needle);
   const names: Array<string> = [];
   for (const toggle of document.querySelectorAll(
     'details:not([open]) > summary, [aria-expanded="false"][aria-controls]',

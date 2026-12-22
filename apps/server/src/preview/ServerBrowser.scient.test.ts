@@ -3430,7 +3430,10 @@ it.effect("a click on a download link waits for its file, which no navigation an
       Object.assign(page, {
         locator: () => ({
           waitFor: async () => {},
-          evaluate: async () => ({ obstacle: null, downloadLink: true }),
+          evaluate: async (inspect: (node: unknown, arg: unknown) => unknown, arg: unknown) => {
+            const link = { closest: (css: string) => (css.includes("a[download]") ? {} : null) };
+            return inspect({ ...link, isConnected: false }, arg);
+          },
           scrollIntoViewIfNeeded: async () => {},
           boundingBox: async () => null,
           click: async () => {

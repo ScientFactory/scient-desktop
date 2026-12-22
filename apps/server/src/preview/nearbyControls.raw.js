@@ -3,8 +3,10 @@
   const fields =
     'input:not([type="hidden"]), textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]';
   const controls = `${fields}, a[href], button, summary, [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"]`;
-  const dialog = [...document.querySelectorAll("dialog:modal")].at(-1);
-  const found = new Set();
+  // Opening a dialog focuses it, so of several the focused one is on top.
+  const dialog =
+    document.activeElement?.closest("dialog:modal") ?? document.querySelector("dialog:modal");
+  const found = new Map();
   for (const element of (dialog ?? document).querySelectorAll(controls)) {
     if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
     if (element.matches(":disabled") || element.closest("[inert], [aria-hidden='true']")) continue;
@@ -19,11 +21,12 @@
       element.getAttribute("role") ??
       { A: "link", INPUT: "field", TEXTAREA: "field" }[element.tagName] ??
       element.localName;
-    found.add(`${role} "${name.replace(/\s+/g, " ").trim().slice(0, 60)}"`);
+    const plain = name.replace(/\s+/g, " ").trim();
+    found.set(`${role} ${plain}`, { role, name: plain });
   }
   return {
     loaded: document.readyState === "complete",
-    dialog: dialog !== undefined,
-    controls: [...found].slice(0, 200),
+    dialog: dialog !== null,
+    controls: [...found.values()].slice(0, 200),
   };
 })();

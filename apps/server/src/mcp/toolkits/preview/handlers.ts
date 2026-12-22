@@ -23,7 +23,7 @@ import type {
   PreviewAutomationExecutionError,
 } from "@t3tools/contracts";
 import { TARGET_WAIT_MS } from "../../../preview/ServerBrowserPage.ts";
-import { observeAfterAction } from "./observation.ts";
+import { monotonicMillis, observeAfterAction } from "./observation.ts";
 import * as Clock from "effect/Clock";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
@@ -103,9 +103,6 @@ const OPERATIONS_WITH_INPUT_TIMEOUT: ReadonlySet<PreviewAutomationOperation> = n
   "waitFor",
 ]);
 
-const monotonicMillis = Clock.clockWith((clock) =>
-  Effect.map(clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n)),
-);
 // SCIENT-FORK:END
 
 const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
