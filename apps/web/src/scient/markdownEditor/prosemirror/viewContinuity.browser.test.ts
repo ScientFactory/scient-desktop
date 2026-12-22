@@ -1434,9 +1434,43 @@ describe("external history routing", () => {
         };
       }),
       notify: () => listener?.(),
-    } satisfies ScientMarkdownExternalHistory & { notify(): void };
+      listening: () => listener !== null,
+    } satisfies ScientMarkdownExternalHistory & { notify(): void; listening(): boolean };
     return history;
   }
+
+  // React can build a controller and discard it without mounting it (StrictMode runs a state
+  // initializer twice). Only a mounted controller listens, so a discarded one keeps no document.
+  it("listens to the shared history only while mounted, once, and stops on destroy", async () => {
+    await using fixture = createFixture();
+    const history = externalHistory();
+    const discarded = createController(fixture, "Alpha.\n", { history });
+    expect(discarded.getSnapshot().canUndo).toBe(true);
+    expect(history.subscribe).not.toHaveBeenCalled();
+
+    const controller = createController(fixture, "Alpha.\n", { history });
+    history.canUndo.mockReturnValue(false);
+    const { view } = mountInScroller(fixture, controller);
+    expect(history.subscribe).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot().canUndo).toBe(false);
+    expect(controller.mount(view.dom.parentElement!)).toBe(view);
+    expect(history.subscribe).toHaveBeenCalledOnce();
+
+    const published = vi.fn();
+    controller.subscribe(published);
+    history.canRedo.mockReturnValue(true);
+    history.notify();
+    expect(published).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot().canRedo).toBe(true);
+
+    controller.destroy();
+    expect(history.listening()).toBe(false);
+    mountInScroller(fixture, controller);
+    expect(history.subscribe).toHaveBeenCalledTimes(2);
+    expect(history.listening()).toBe(true);
+    controller.destroy();
+    expect(history.listening()).toBe(false);
+  });
 
   it("routes keyboard and browser undo to the external history, with no ProseMirror history", async () => {
     await using fixture = createFixture();

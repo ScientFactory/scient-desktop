@@ -611,6 +611,10 @@ export class ScientMarkdownEditorView {
   private compositionCheck: number | null = null;
   /** The caret between Source and an equation's, code block's or caption's own field. */
   private readonly nestedCarets: ScientNestedFieldCarets;
+  /**
+   * The shared history's listener, held only while mounted: React can build a controller and
+   * discard it unmounted (StrictMode, an abandoned render), and a listener would keep its document.
+   */
   private releaseHistory: (() => void) | null = null;
   private footnotePresentationCache: {
     readonly doc: ProseMirrorNode;
@@ -622,7 +626,6 @@ export class ScientMarkdownEditorView {
     this.session = new ScientProseMirrorSession(options);
     this.nestedCarets = new ScientNestedFieldCarets(this.session);
     this.snapshot = this.createSnapshot();
-    this.releaseHistory = options.history?.subscribe(() => this.publishSnapshot(false)) ?? null;
   }
 
   /**
@@ -1023,6 +1026,9 @@ export class ScientMarkdownEditorView {
   mount(element: HTMLElement): EditorView {
     if (this.editorView !== null) return this.editorView;
     this.editorView = new EditorView(element, this.directProps());
+    // The snapshot published below picks up any history change made since construction.
+    this.releaseHistory ??=
+      this.options.history?.subscribe(() => this.publishSnapshot(false)) ?? null;
     // Observer reports arrive asynchronously, so a dormant mount is marked before any of them.
     if (!this.active) setLazyViewportActive(this.editorView, false);
     this.keyboardStatus = document.createElement("span");
