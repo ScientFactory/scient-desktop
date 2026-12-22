@@ -98,10 +98,9 @@ it.each(["pending", "failed"] as const)("retains last success while %s", async (
     "editor",
   );
   expect(screen.container.textContent).toContain("Last refreshed:");
+  expect(screen.container.querySelector("p p")).toBeNull();
   expect(screen.container.textContent).toContain(
-    state === "pending"
-      ? "Refreshing models…"
-      : "Could not refresh models. The saved list is still available.",
+    state === "pending" ? "Refreshing models…" : "Could not refresh models.",
   );
 });
 
@@ -122,3 +121,17 @@ it.each([false, true])(
     expect(screen.container.textContent).not.toContain("Could not refresh models.");
   },
 );
+
+it("only promises a saved list when models are retained", async () => {
+  await using screen = await renderCard(
+    provider({
+      driver: ProviderDriverKind.make("scient"),
+      instanceId: ProviderInstanceId.make("scient"),
+      models: [{ slug: "native/saved", name: "Saved", isCustom: false, capabilities: null }],
+      modelFreshness: { lastSuccessAt: null, pending: false, error: "Synthetic failure" },
+    }),
+    "editor",
+  );
+  expect(screen.container.textContent).toContain("The saved list is still available.");
+  expect(screen.container.querySelector("p p")).toBeNull();
+});

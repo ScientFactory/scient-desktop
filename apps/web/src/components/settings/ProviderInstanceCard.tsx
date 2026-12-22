@@ -1598,11 +1598,15 @@ export function ProviderInstanceCard({
                   <span>{gt`Last refreshed: ${new Date(liveProvider.modelFreshness.lastSuccessAt).toLocaleString()}`}</span>
                 ) : null}
                 {liveProvider.modelFreshness.pending ? (
-                  <p>{gt`Refreshing models…`}</p>
+                  <span className="block">{gt`Refreshing models…`}</span>
                 ) : liveProvider.modelFreshness.supported === false ? (
-                  <p>{gt`Model freshness is unavailable. Update Scient Agent to enable it.`}</p>
+                  <span className="block">{gt`Model freshness is unavailable. Update Scient Agent to enable it.`}</span>
                 ) : liveProvider.modelFreshness.error ? (
-                  <p>{gt`Could not refresh models. The saved list is still available.`}</p>
+                  <span className="block">
+                    {liveProvider.models.length > 0
+                      ? gt`Could not refresh models. The saved list is still available.`
+                      : gt`Could not refresh models.`}
+                  </span>
                 ) : null}
               </>
             }

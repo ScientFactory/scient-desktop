@@ -21334,6 +21334,7 @@
   "2ae162803828606a": "Status",
   "bed032f8b91ee9f0": "Lista modeli",
   "7f647d1a0f1aa390": "Nie udało się odświeżyć modeli. Zapisana lista jest nadal dostępna.",
+  "4f263d30391c5f64": "Nie udało się odświeżyć modeli.",
   "0941d4836d90e509": "Odświeżanie modeli…",
   "7e89661361b42a94": ["Ostatnio odświeżono: ", ["_gt_1"]],
   "17ebc340ebb978f5": "Aktualność modeli jest nieznana. Zaktualizuj Scient Agent, aby włączyć tę funkcję.",

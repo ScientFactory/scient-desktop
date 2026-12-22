@@ -9,6 +9,7 @@ import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider
 export const makeProviderRegistryMock = (
   providers: ReadonlyArray<ServerProvider> = [],
 ): ProviderRegistry.ProviderRegistry["Service"] => ({
+  runModelRefreshRequest: (_key, run) => run,
   getProviders: Effect.succeed(providers),
   synchronizeInstanceSnapshot: () => Effect.succeed(providers),
   refresh: () => Effect.succeed(providers),

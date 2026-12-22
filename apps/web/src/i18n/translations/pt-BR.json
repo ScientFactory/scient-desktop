@@ -19821,6 +19821,7 @@
   "2ae162803828606a": "Status",
   "bed032f8b91ee9f0": "Lista de modelos",
   "7f647d1a0f1aa390": "Não foi possível atualizar os modelos. A lista salva continua disponível.",
+  "4f263d30391c5f64": "Não foi possível atualizar os modelos.",
   "0941d4836d90e509": "Atualizando modelos…",
   "7e89661361b42a94": ["Última atualização: ", ["_gt_1"]],
   "17ebc340ebb978f5": "A atualização dos modelos é desconhecida. Atualize o Scient Agent para ativar esse recurso.",

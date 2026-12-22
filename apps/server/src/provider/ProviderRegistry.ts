@@ -1,5 +1,7 @@
+import { makeModelRefreshRequests } from "./ModelRefreshRequests.ts";
 import {
   defaultInstanceIdForDriver,
+  type ProviderSetupError,
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
@@ -198,6 +200,10 @@ export interface ProviderRegistryShape {
    * minutes. When it changed, recheck latest CLI versions and probe providers.
    */
   readonly refreshModelCatalog: Effect.Effect<void>;
+  readonly runModelRefreshRequest: (
+    key: string,
+    run: Effect.Effect<ReadonlyArray<ServerProvider>, ProviderSetupError>,
+  ) => Effect.Effect<ReadonlyArray<ServerProvider>, ProviderSetupError>;
 
   /** Publish an already-refreshed current instance through the canonical registry merge. */
   readonly synchronizeInstanceSnapshot: (
@@ -822,6 +828,7 @@ export const layer = Layer.effect(
       Effect.orElseSucceed(() => false),
     );
     const serviceScope = yield* Effect.scope;
+    const runModelRefreshRequest = yield* makeModelRefreshRequests();
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -2364,6 +2371,7 @@ export const layer = Layer.effect(
     return {
       getProviders: Ref.get(providersRef),
       synchronizeInstanceSnapshot,
+      runModelRefreshRequest,
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>
@@ -2424,6 +2432,9 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
   ProviderRegistry,
   ProviderRegistry.of({
     getProviders: Effect.succeed([]),
+    runModelRefreshRequest: Effect.fn("ProviderRegistry.runModelRefreshRequest")(
+      (_key, run) => run,
+    ),
     synchronizeInstanceSnapshot: Effect.fn("ProviderRegistry.synchronizeInstanceSnapshot")(() =>
       Effect.succeed([]),
     ),
