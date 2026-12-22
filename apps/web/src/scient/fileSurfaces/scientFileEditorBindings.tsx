@@ -28,6 +28,7 @@ import { useLatexCitationSuggestions } from "~/scient/latex/useLatexCitationSugg
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import {
   normalizedEditsFromSourcePatches,
+  sourceStringChange,
   SourceText,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
@@ -284,36 +285,8 @@ export function prepareShownSourceEdits<Annotation>(
 
 /** The smallest edit from one source to another, so a caret elsewhere stays where it is. */
 export function minimalSourceEdit(previous: string, current: string) {
-  const splitsBoundary = (source: string, offset: number) => {
-    if (offset === 0 || offset === source.length) return false;
-    const before = source.charCodeAt(offset - 1);
-    const after = source.charCodeAt(offset);
-    return (
-      (before === 13 && after === 10) ||
-      (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff)
-    );
-  };
-  let start = 0;
-  while (start < previous.length && start < current.length && previous[start] === current[start])
-    start += 1;
-  while (splitsBoundary(previous, start) || splitsBoundary(current, start)) start -= 1;
-  let suffix = 0;
-  while (
-    suffix < previous.length - start &&
-    suffix < current.length - start &&
-    previous[previous.length - suffix - 1] === current[current.length - suffix - 1]
-  )
-    suffix += 1;
-  while (
-    splitsBoundary(previous, previous.length - suffix) ||
-    splitsBoundary(current, current.length - suffix)
-  )
-    suffix -= 1;
-  return {
-    start,
-    end: previous.length - suffix,
-    text: current.slice(start, current.length - suffix),
-  };
+  const { start, end, afterEnd } = sourceStringChange(previous, current);
+  return { start, end, text: current.slice(start, afterEnd) };
 }
 
 /**

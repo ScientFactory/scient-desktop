@@ -1,4 +1,4 @@
-import { minimalSourceEdit } from "~/scient/fileSurfaces/scientFileEditorBindings";
+import { sourcePatchesReach, sourceStringChange } from "@scientfactory/scient-document";
 
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import { leaseSharesHistory } from "./sharedHistoryLease";
@@ -12,10 +12,10 @@ export interface ViewCatchUpPatch {
 }
 
 /**
- * The changes that bring a view from what it shows (accepted at `shownVersion`) to `target`: the
- * document's own exact patches when its change log still reaches that version and they match
- * the shown text, else one edit between the two texts. Either way, a caret outside what changed
- * stays where it is; the log also keeps one between two separate changes.
+ * The changes from what a view shows (accepted at `shownVersion`, though it may have drifted) to
+ * `target`: the log's exact patches when they take the shown text to exactly `target.source`,
+ * else one smallest edit. A caret outside what changed stays put; the log also keeps one
+ * between two separate changes.
  */
 export function viewCatchUpPatches(
   persistence: MarkdownPersistenceLease,
@@ -30,11 +30,9 @@ export function viewCatchUpPatches(
   if (
     span !== null &&
     span.toVersion === target.editVersion &&
-    span.patches.every(
-      (patch) => patch.end <= shown.length && shown.slice(patch.start, patch.end) === patch.removed,
-    )
+    sourcePatchesReach(shown, span.patches, target.source)
   )
     return span.patches.map(({ start, end, replacement }) => ({ start, end, replacement }));
-  const edit = minimalSourceEdit(shown, target.source);
-  return [{ start: edit.start, end: edit.end, replacement: edit.text }];
+  const { start, end, afterEnd } = sourceStringChange(shown, target.source);
+  return [{ start, end, replacement: target.source.slice(start, afterEnd) }];
 }

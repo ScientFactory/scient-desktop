@@ -70,7 +70,7 @@ export interface ScientMarkdownProjectedSource {
   }>;
   /**
    * Where `source` can differ from the source written back before it (`change.basedOn`), or
-   * null when it was built whole. A hint for `minimalSourcePatch`, never a patch itself.
+   * null when it was built whole. A hint for the writeback adopting it, never a patch itself.
    */
   readonly change?: ScientMarkdownSourceChange | null;
 }

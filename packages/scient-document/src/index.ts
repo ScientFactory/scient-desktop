@@ -53,10 +53,13 @@ export {
   mapDocumentSelection,
   mapSourceOffset,
   rebaseSourcePatches,
+  sourcePatchesReach,
+  sourceStringChange,
   type DocumentSelection,
   type DocumentSourceChange,
   type DocumentSourceChangeSpan,
   type ExactSourcePatch,
+  type SourceStringChange,
 } from "./sourceChange.ts";
 export { SourceText, type SourceLineEnding } from "./sourceText.ts";
 export {

@@ -534,42 +534,88 @@ function commonSuffix(left: string, right: string, limit: number): number {
 }
 
 /**
- * The single smallest patch turning `before` into `after`, by common prefix
- * and suffix. Cost is native string comparison, not a per-character loop.
+ * Where two texts differ, as one range: `[start, end)` of `before` became `[start, afterEnd)` of
+ * `after`. Smallest such range whose edges split no surrogate pair or CRLF on either side; equal
+ * texts give an empty range at their end. Offsets only, so callers slice what they keep.
  */
-export function diffSourceStrings(before: string, after: string): ExactSourcePatch[] {
-  if (before === after) return [];
-  const prefix = commonPrefix(before, after);
-  const suffix = commonSuffix(before, after, Math.min(before.length, after.length) - prefix);
-  const patch: ExactSourcePatch = {
-    start: prefix,
-    end: before.length - suffix,
-    removed: before.slice(prefix, before.length - suffix),
-    replacement: after.slice(prefix, after.length - suffix),
-  };
-  return [detachedPatch(widenToSafe(patch, before, after))];
+export interface SourceStringChange {
+  readonly start: number;
+  readonly end: number;
+  readonly afterEnd: number;
 }
 
-/** Move a patch's edges outward until neither splits a surrogate pair or CRLF. */
-function widenToSafe(patch: ExactSourcePatch, before: string, after: string): ExactSourcePatch {
-  let { start, end } = patch;
-  let afterEnd = start + patch.replacement.length;
-  const delta = after.length - before.length;
-  const unsafe = (text: string, offset: number) =>
-    offset > 0 && offset < text.length && !safeBetween(text[offset - 1], text[offset]);
-  while (start > 0 && (unsafe(before, start) || unsafe(after, start))) start -= 1;
-  afterEnd = end + delta;
-  while (end < before.length && (unsafe(before, end) || unsafe(after, afterEnd))) {
+function splitsPair(text: string, offset: number): boolean {
+  return offset > 0 && offset < text.length && !safeBetween(text[offset - 1], text[offset]);
+}
+
+/** The changed range between two texts; cost is native string comparison, not a char loop. */
+export function sourceStringChange(before: string, after: string): SourceStringChange {
+  let start = commonPrefix(before, after);
+  while (start > 0 && (splitsPair(before, start) || splitsPair(after, start))) start -= 1;
+  const suffix = commonSuffix(before, after, Math.min(before.length, after.length) - start);
+  let end = before.length - suffix;
+  let afterEnd = after.length - suffix;
+  while (end < before.length && (splitsPair(before, end) || splitsPair(after, afterEnd))) {
     end += 1;
     afterEnd += 1;
   }
-  if (start === patch.start && end === patch.end) return patch;
-  return {
-    start,
-    end,
-    removed: before.slice(start, end),
-    replacement: after.slice(start, end + delta),
-  };
+  return { start, end, afterEnd };
+}
+
+/**
+ * The single smallest patch turning `before` into `after`, by common prefix and suffix. Its
+ * text is detached: callers keep it in records that outlive both texts.
+ */
+export function diffSourceStrings(before: string, after: string): ExactSourcePatch[] {
+  if (before === after) return [];
+  const { start, end, afterEnd } = sourceStringChange(before, after);
+  return [
+    detachedPatch({
+      start,
+      end,
+      removed: before.slice(start, end),
+      replacement: after.slice(start, afterEnd),
+    }),
+  ];
+}
+
+function sameSpan(
+  left: string,
+  leftStart: number,
+  right: string,
+  rightStart: number,
+  length: number,
+) {
+  return (
+    length === 0 ||
+    left.slice(leftStart, leftStart + length) === right.slice(rightStart, rightStart + length)
+  );
+}
+
+/**
+ * Whether `patches`, ordered against `before`, take it to exactly `after`: each removes what
+ * `before` holds there, and every untouched span and replacement lands where `after` has it.
+ * Compares spans in place; the patched text is never built.
+ */
+export function sourcePatchesReach(
+  before: string,
+  patches: ReadonlyArray<ExactSourcePatch>,
+  after: string,
+): boolean {
+  if (before.length + sourcePatchDelta(patches) !== after.length) return false;
+  let cursor = 0;
+  let at = 0;
+  for (const patch of patches) {
+    if (patch.start < cursor || patch.end < patch.start || patch.end > before.length) return false;
+    if (patch.removed.length !== patch.end - patch.start) return false;
+    if (!sameSpan(before, cursor, after, at, patch.start - cursor)) return false;
+    at += patch.start - cursor;
+    if (!before.startsWith(patch.removed, patch.start)) return false;
+    if (!after.startsWith(patch.replacement, at)) return false;
+    at += patch.replacement.length;
+    cursor = patch.end;
+  }
+  return sameSpan(before, cursor, after, at, before.length - cursor);
 }
 
 /** Lines with their terminators (CRLF, CR or LF), so joining them gives the text back. */

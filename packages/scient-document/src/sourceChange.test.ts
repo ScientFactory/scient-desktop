@@ -11,6 +11,8 @@ import {
   mapDocumentSelection,
   mapSourceOffset,
   rebaseSourcePatches,
+  sourcePatchesReach,
+  sourceStringChange,
   type ExactSourcePatch,
 } from "./sourceChange.ts";
 import { DocumentSourcePatchError, type DocumentSourcePatch } from "./sourcePatch.ts";
@@ -352,5 +354,98 @@ describe("source diffs", () => {
       for (let index = 1; index < patches.length; index += 1)
         expect(patches[index]!.start, `seed ${seed}`).toBeGreaterThan(patches[index - 1]!.end);
     }
+  });
+});
+
+/** Whether an offset splits a CRLF or a surrogate pair. */
+function splitsPairAt(value: string, offset: number): boolean {
+  return !safeEverywhere(value, [{ start: offset, end: offset, removed: "", replacement: "" }]);
+}
+
+describe("source string changes", () => {
+  it("is the smallest exact range whose edges split nothing, on either side", () => {
+    for (let seed = 1; seed <= 3_000; seed += 1) {
+      const rng = random(seed);
+      const before = text(rng, rng.int(8));
+      const after = rng.next() < 0.2 ? before : text(rng, rng.int(8));
+      const { start, end, afterEnd } = sourceStringChange(before, after);
+      const label = `seed ${seed}: ${JSON.stringify([before, after])}`;
+      expect(before.slice(0, start) + after.slice(start, afterEnd) + before.slice(end), label).toBe(
+        after,
+      );
+      for (const [value, offset] of [
+        [before, start],
+        [after, start],
+        [before, end],
+        [after, afterEnd],
+      ] as const) {
+        expect(splitsPairAt(value, offset), label).toBe(false);
+      }
+      // Every exact, safe range: none is smaller.
+      let smallest = Number.POSITIVE_INFINITY;
+      for (let from = 0; from <= Math.min(before.length, after.length); from += 1) {
+        if (before.slice(0, from) !== after.slice(0, from)) break;
+        for (let tail = 0; tail <= Math.min(before.length, after.length) - from; tail += 1) {
+          if (before.slice(before.length - tail) !== after.slice(after.length - tail)) break;
+          const to = before.length - tail;
+          const toAfter = after.length - tail;
+          if ([from, to].some((offset) => splitsPairAt(before, offset))) continue;
+          if ([from, toAfter].some((offset) => splitsPairAt(after, offset))) continue;
+          smallest = Math.min(smallest, to - from + (toAfter - from));
+        }
+      }
+      expect(end - start + (afterEnd - start), label).toBe(smallest);
+    }
+  });
+
+  it("gives equal texts an empty range at their end", () => {
+    expect(sourceStringChange("a\r\nb", "a\r\nb")).toEqual({ start: 4, end: 4, afterEnd: 4 });
+    expect(sourceStringChange("", "")).toEqual({ start: 0, end: 0, afterEnd: 0 });
+  });
+
+  it("keeps a typed CR before a CRLF small instead of rewriting the line ending", () => {
+    // Older per-view helpers differed here; all views now take the same smallest range.
+    expect(sourceStringChange("a\r\n", "a\r\r\n")).toEqual({ start: 1, end: 1, afterEnd: 2 });
+    expect(diffSourceStrings("a\r\n", "a\r\r\n")).toEqual([
+      { start: 1, end: 1, removed: "", replacement: "\r" },
+    ]);
+  });
+});
+
+describe("whether patches reach a text", () => {
+  it("accepts exactly the patches that produce the text", () => {
+    for (let seed = 1; seed <= 1_000; seed += 1) {
+      const rng = random(seed);
+      const before = text(rng, rng.int(40));
+      const patches = exactSourcePatches(before, randomPatches(before, rng));
+      const after = applyExactSourcePatches(before, patches);
+      expect(sourcePatchesReach(before, patches, after), `seed ${seed}`).toBe(true);
+      if (after.length === 0) continue;
+      // The same length but one unit different anywhere: before, between or after the patches.
+      const at = rng.int(after.length);
+      const drifted = `${after.slice(0, at)}${after[at] === "x" ? "y" : "x"}${after.slice(at + 1)}`;
+      expect(sourcePatchesReach(before, patches, drifted), `seed ${seed} at ${at}`).toBe(false);
+    }
+  });
+
+  it("refuses patches that do not describe the text they start from", () => {
+    const before = "one two three";
+    const patch = { start: 4, end: 7, removed: "two", replacement: "2" };
+    expect(sourcePatchesReach(before, [patch], "one 2 three")).toBe(true);
+    expect(sourcePatchesReach(before, [{ ...patch, removed: "tw" }], "one 2 three")).toBe(false);
+    expect(sourcePatchesReach("one TWO three", [patch], "one 2 three")).toBe(false);
+    expect(
+      sourcePatchesReach(
+        before,
+        [
+          { start: 8, end: 13, removed: "three", replacement: "3" },
+          { start: 4, end: 7, removed: "two", replacement: "2" },
+        ],
+        "one 2 3",
+      ),
+    ).toBe(false);
+    expect(sourcePatchesReach(before, [{ ...patch, end: 99 }], "one 2 three")).toBe(false);
+    expect(sourcePatchesReach(before, [], before)).toBe(true);
+    expect(sourcePatchesReach(before, [], "one two thref")).toBe(false);
   });
 });

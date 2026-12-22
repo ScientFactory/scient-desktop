@@ -1,3 +1,4 @@
+import { sourceStringChange } from "@scientfactory/scient-document";
 import {
   applyUserMarkdownSource,
   beginMarkdownSave,
@@ -200,48 +201,10 @@ export async function prepareScientMarkdownProjection(
   return { ledger, baselineDocument: document, document, parseEnvironment: environment };
 }
 
-function isSurrogatePairAt(text: string, index: number): boolean {
-  const high = text.charCodeAt(index - 1);
-  const low = text.charCodeAt(index);
-  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;
-}
-
 /** One patch turning `before` into `after`, never splitting a surrogate pair or a CRLF. */
-export function minimalSourcePatch(
-  before: string,
-  after: string,
-  hint?: { readonly from: number; readonly beforeEnd: number; readonly afterEnd: number },
-): MarkdownSourcePatch {
-  let start = hint?.from ?? 0;
-  const limit = Math.min(before.length, after.length);
-  while (start < limit && before.charCodeAt(start) === after.charCodeAt(start)) start += 1;
-  let beforeEnd = before.length;
-  let afterEnd = after.length;
-  if (hint) {
-    beforeEnd = Math.min(beforeEnd, hint.beforeEnd);
-    afterEnd = Math.min(afterEnd, hint.afterEnd);
-  }
-  while (
-    beforeEnd > start &&
-    afterEnd > start &&
-    before.charCodeAt(beforeEnd - 1) === after.charCodeAt(afterEnd - 1)
-  ) {
-    beforeEnd -= 1;
-    afterEnd -= 1;
-  }
-  const unsafe = (text: string, index: number) =>
-    index > 0 &&
-    index < text.length &&
-    (isSurrogatePairAt(text, index) || (text[index - 1] === "\r" && text[index] === "\n"));
-  while (start > 0 && (unsafe(before, start) || unsafe(after, start))) start -= 1;
-  while (
-    (beforeEnd < before.length || afterEnd < after.length) &&
-    (unsafe(before, beforeEnd) || unsafe(after, afterEnd))
-  ) {
-    beforeEnd += 1;
-    afterEnd += 1;
-  }
-  return { start, end: beforeEnd, replacement: after.slice(start, afterEnd) };
+export function minimalSourcePatch(before: string, after: string): MarkdownSourcePatch {
+  const { start, end, afterEnd } = sourceStringChange(before, after);
+  return { start, end, replacement: after.slice(start, afterEnd) };
 }
 
 export interface ScientMarkdownPendingWriteback {

@@ -1,4 +1,4 @@
-import { minimalSourceEdit } from "~/scient/fileSurfaces/scientFileEditorBindings";
+import { sourceStringChange } from "@scientfactory/scient-document";
 
 import { MarkdownLedgerRefusedError } from "../parsing/markdownLedgerWorker";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
@@ -23,10 +23,10 @@ function scroller(element: HTMLElement): HTMLElement | null {
 /** `offset` in `before`, moved past one edit that made `after`. */
 function mapSourceOffset(offset: number, before: string, after: string): number {
   if (before === after) return offset;
-  const edit = minimalSourceEdit(before, after);
-  if (offset <= edit.start) return offset;
-  if (offset >= edit.end) return offset + edit.text.length - (edit.end - edit.start);
-  return edit.start + edit.text.length;
+  const change = sourceStringChange(before, after);
+  if (offset <= change.start) return offset;
+  if (offset >= change.end) return offset + change.afterEnd - change.end;
+  return change.afterEnd;
 }
 
 /**
