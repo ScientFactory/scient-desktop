@@ -239,7 +239,9 @@ function withPickerModels(
         continue;
       }
       seen.add(model.slug);
-      pickerModels.push(model);
+      // Visibility is settled here, so a model the person shows no longer counts as hidden.
+      const { hiddenByDefault: _settled, ...shown } = model;
+      pickerModels.push(shown);
     }
     if (entry.driverKind !== "antigravity") {
       const config = settings.providerInstances?.[entry.instanceId]?.config;
@@ -356,7 +358,7 @@ export function resolveSelectableProviderInstance(
 
 // SCIENT-FORK:START — an automatic choice goes to a provider that can answer, Scient first.
 /** A model the picker offers, or the default its driver starts with. */
-function resolveVisibleAutomaticModel(entry: ProviderInstanceEntry): string | undefined {
+export function resolveVisibleAutomaticModel(entry: ProviderInstanceEntry): string | undefined {
   const models = entry.pickerModels ?? entry.models;
   // A driver's own default only stands in for a list it does not report.
   if (models.length === 0 && entry.models.length > 0) return undefined;

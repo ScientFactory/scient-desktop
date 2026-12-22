@@ -9,13 +9,7 @@ import type {
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import {
-  createModelSelection,
-  resolveAutomaticModel,
-  resolveHiddenModels,
-  resolveSelectableModel,
-  sortAgentModelsByAccount,
-} from "@t3tools/shared/model";
+import { createModelSelection, resolveSelectableModel } from "@t3tools/shared/model";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { BlocksIcon, ChevronRightIcon, SearchIcon, SettingsIcon } from "lucide-react";
@@ -31,7 +25,11 @@ import {
 import { Button } from "../../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { ScientTooltip } from "../presentation/ScientTooltip";
-import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  isProviderInstancePickerReady,
+  resolveVisibleAutomaticModel,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 import { cn } from "~/lib/utils";
 import {
   AssistedProviderSetupHost,
@@ -74,32 +72,18 @@ export function providerOnboardingStatusLabel(
   }
 }
 
-/** Resolve the first model a newly connected provider can safely hand to T3's composer. */
-export function readyProviderDefaultModel(
-  entry: ProviderInstanceEntry | undefined,
-  hiddenModels?: ReadonlyArray<string>,
-): string | null {
+/** The picker's automatic model for a newly connected provider that can take a chat. */
+export function readyProviderDefaultModel(entry: ProviderInstanceEntry | undefined): string | null {
   if (!entry || !isProviderInstancePickerReady(entry) || entry.models.length === 0) return null;
-  const hidden = hiddenModels ?? resolveHiddenModels(entry.driverKind, entry.models, undefined);
-  const models = entry.models.filter((model) => model.isCustom || !hidden.includes(model.slug));
-  return (
-    resolveAutomaticModel(
-      entry.driverKind,
-      entry.driverKind === "scient" ? sortAgentModelsByAccount(entry.driverKind, models) : models,
-    ) ?? null
-  );
+  return resolveVisibleAutomaticModel(entry) ?? null;
 }
 
 export function readyProviderModelSelection(
   entry: ProviderInstanceEntry | undefined,
   saved?: ModelSelection | null,
-  hiddenModels?: ReadonlyArray<string>,
   // The models the person hid; a saved model hidden only by a curated default stays.
-  savedHiddenModels?: ReadonlyArray<string>,
+  savedHidden: ReadonlyArray<string> = [],
 ): ModelSelection | null {
-  const hidden =
-    hiddenModels ?? (entry ? resolveHiddenModels(entry.driverKind, entry.models, undefined) : []);
-  const savedHidden = savedHiddenModels ?? hidden;
   // A valid saved choice needs no automatic one: the person may have hidden every other model.
   if (!entry || !isProviderInstancePickerReady(entry) || entry.models.length === 0) return null;
   if (saved?.instanceId === entry.instanceId && entry.driverKind !== "antigravity") {
@@ -116,7 +100,7 @@ export function readyProviderModelSelection(
         : null;
     }
   }
-  const defaultModel = readyProviderDefaultModel(entry, hidden);
+  const defaultModel = readyProviderDefaultModel(entry);
   return defaultModel ? createModelSelection(entry.instanceId, defaultModel) : null;
 }
 
@@ -136,7 +120,6 @@ export function ProviderOnboardingPicker(props: {
   ) => void;
   readonly preferredSelections?: Partial<Record<ProviderInstanceId, ModelSelection>>;
   readonly modelPreferences?: UnifiedSettings["providerModelPreferences"];
-  readonly favorites?: UnifiedSettings["favorites"];
   readonly fallbackSelection?: ModelSelection | null | undefined;
   readonly onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   readonly autoSelectReadyProvider?: boolean;
@@ -218,16 +201,6 @@ export function ProviderOnboardingPicker(props: {
     selectedEntry,
     (selectedEntry ? props.preferredSelections?.[selectedEntry.instanceId] : undefined) ??
       props.fallbackSelection,
-    selectedEntry
-      ? resolveHiddenModels(
-          selectedEntry.driverKind,
-          selectedEntry.models,
-          props.modelPreferences?.[selectedEntry.instanceId],
-          (props.favorites ?? []).flatMap((favorite) =>
-            favorite.provider === selectedEntry.instanceId ? [favorite.model] : [],
-          ),
-        )
-      : undefined,
     selectedEntry ? (props.modelPreferences?.[selectedEntry.instanceId]?.hiddenModels ?? []) : [],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the ready provider selection to the host selection path and closes the picker

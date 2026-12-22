@@ -11,7 +11,12 @@ import {
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { getProviderOptionDescriptors, resolveHiddenModels } from "@t3tools/shared/model";
+import {
+  getProviderOptionDescriptors,
+  preferReadyDefaults,
+  resolveHiddenModels,
+  resolveInstanceAutomaticModel,
+} from "@t3tools/shared/model";
 
 export type ModelOption = {
   readonly key: string;
@@ -138,16 +143,20 @@ function computeModelOptions(
       displayName: provider.displayName,
     });
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
+    // SCIENT-FORK:START — the default among the models the person shows, in their order.
+    const favoriteSlugs = (config?.settings?.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === provider.instanceId ? [favorite.model] : [],
+    );
+    const automaticModel = resolveInstanceAutomaticModel({
+      driver: provider.driver,
+      models: provider.models,
+      preferences,
+      favoriteSlugs,
+    });
+    // SCIENT-FORK:END
     // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on or starred.
     const hidden = new Set(
-      resolveHiddenModels(
-        provider.driver,
-        provider.models,
-        preferences,
-        (config?.settings?.favorites ?? []).flatMap((favorite) =>
-          favorite.provider === provider.instanceId ? [favorite.model] : [],
-        ),
-      ),
+      resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
     );
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const selectedSlug =
@@ -174,7 +183,7 @@ function computeModelOptions(
         providerLabel,
         providerIconUrl: provider.iconUrl ?? null,
         driver: provider.driver,
-        isDefault: model.isDefault === true,
+        isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
         supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
@@ -183,7 +192,7 @@ function computeModelOptions(
       });
     }
   }
-  return [...options.values()];
+  return preferReadyDefaults([...options.values()], config?.providers ?? []); // SCIENT-FORK
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {

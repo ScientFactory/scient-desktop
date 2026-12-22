@@ -8,16 +8,22 @@ import {
   PREFERRED_DEFAULT_CODEX_MODELS,
   type ModelCapabilities,
   type ProviderDriverKind,
+  type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 
 import { codexModelFamily, type SelectableModelOption } from "./model.ts";
 import { isAgentModelDriver, resolveHiddenModels } from "./scientModelVisibility.ts";
 
-// Gemini Helium replaces Gemini 4 Hydrogen; Hydrogen remains the pick while an older agent lacks Helium.
+// Best first; the later ones are for an agent that doesn't offer the first yet.
 const PREFERRED_SUBSCRIPTION_MODELS: Readonly<Record<string, readonly string[]>> = {
-  "openai-codex": ["openai-codex/gpt-6.1-sol"],
-  anthropic: ["anthropic/claude-opus-5-5"],
+  "openai-codex": [
+    "openai-codex/gpt-6.3-astra",
+    "openai-codex/gpt-6.2-sol",
+    "openai-codex/gpt-6.1-sol",
+  ],
+  anthropic: ["anthropic/claude-opus-5-6", "anthropic/claude-opus-5-5"],
+  "google-ai-ultra": ["google-ai-ultra/gemini-helium", "google-ai-ultra/gemini-4-hydrogen"],
   "google-antigravity": [
     "google-antigravity/gemini-helium",
     "google-antigravity/gemini-4-hydrogen",
@@ -37,6 +43,7 @@ const AGENT_ACCOUNT_GROUP_ORDER = new Map([
   ["openai", 1],
   ["openai-codex", 1],
   ["google", 2],
+  ["google-ai-ultra", 2],
   ["google-antigravity", 2],
   ["google-gemini-cli", 2],
   ["google-vertex", 2],
@@ -162,7 +169,16 @@ function defaultReasoningLevel(
   return preferredAccountModel(driver, [model]) === undefined ? undefined : "high";
 }
 
-/** Resolve only implicit selections; explicit and persisted picks never pass through here. */
+/** The model manifest's defaults, by driver kind or agent account, as bare model IDs. */
+export type ManifestDefaultModels = Readonly<Record<string, string | undefined>>;
+
+/**
+ * Resolve only implicit selections; explicit and persisted picks never pass through here.
+ *
+ * The server passes `manifestDefaults` and publishes the result as `isDefault`; a client leaves it
+ * out and trusts that mark. The lists in this file serve what neither covers: an older CLI, a
+ * default the person hid, or Scient Agent accounts in the person's own order.
+ */
 export function resolveAutomaticModel(
   driver: ProviderDriverKind,
   models: ReadonlyArray<
@@ -174,6 +190,7 @@ export function resolveAutomaticModel(
       capabilities?: ModelCapabilities | null | undefined;
     }
   >,
+  manifestDefaults?: ManifestDefaultModels,
 ): string | undefined {
   const usable = models.filter((model) => !model.isLegacy && !model.unavailableReason);
   // A new selection should be one the picker shows by default, when any is usable.
@@ -184,18 +201,44 @@ export function resolveAutomaticModel(
     driver === "codex"
       ? PREFERRED_DEFAULT_CODEX_MODELS
       : driver === "claudeAgent"
-        ? ["claude-opus-5-5", "claude-fable-5-1"]
+        ? ["claude-opus-5-6", "claude-opus-5-5"]
         : [];
+  // An older CLI may offer only superseded models; a listed one beats the smallest current tier.
+  const listed = models.filter((model) => !model.isCustom && !model.unavailableReason);
+  // Scient Agent chooses within its first account when Scient knows that account's models;
+  // elsewhere the agent's own default says more than catalog order.
+  const account = driver === "scient" ? (builtIns[0]?.slug.split("/")[0] ?? "") : undefined;
+  const staysInAccount =
+    account !== undefined &&
+    (account === "cursor" || preferredScientSubscriptionModels(account).length > 0);
+  const isReported = (model: (typeof models)[number]) =>
+    model.isDefault === true && (!staysInAccount || model.slug.startsWith(`${account}/`));
+  const reported = available.find(isReported);
+  const manifestDefault =
+    manifestDefaults && Object.hasOwn(manifestDefaults, account ?? driver)
+      ? manifestDefaults[account ?? driver]
+      : undefined;
+  const decided =
+    // A cached catalog may still mark a newly chosen default legacy, on the server and in clients.
+    manifestDefaults === undefined
+      ? (listed.find((model) => !model.hiddenByDefault && isReported(model)) ?? reported)
+      : listed.find(
+          (model) =>
+            !model.hiddenByDefault &&
+            (account === undefined
+              ? codexModelFamily(model.slug) === manifestDefault
+              : model.slug === `${account}/${manifestDefault}`),
+        );
   const preferred =
+    decided ??
     preferredAccountModel(driver, builtIns) ??
     preferences.flatMap((slug) =>
-      builtIns.filter((model) =>
+      listed.filter((model) =>
         driver === "codex"
           ? codexModelFamily(model.slug) === slug
           : model.slug === slug || model.aliases?.includes(slug),
       ),
     )[0];
-  const reported = available.find((model) => model.isDefault);
   const fallback = DEFAULT_MODEL_BY_PROVIDER[driver];
   const selected =
     preferred ??
@@ -221,14 +264,97 @@ export function resolveAutomaticModel(
   return selected?.slug ?? (models.length === 0 && driver !== "antigravity" ? fallback : undefined);
 }
 
+/**
+ * The automatic choice in one instance's published catalog, over the models the person shows and
+ * in the order the picker lists them. Undefined when the person hid every model.
+ */
+export function resolveInstanceAutomaticModel(input: {
+  readonly driver: ProviderDriverKind;
+  readonly models: ReadonlyArray<ServerProviderModel>;
+  readonly preferences:
+    | {
+        readonly hiddenModels: ReadonlyArray<string>;
+        readonly modelOrder: ReadonlyArray<string>;
+        readonly shownModels?: ReadonlyArray<string> | undefined;
+      }
+    | undefined;
+  readonly favoriteSlugs?: ReadonlyArray<string>;
+  /** Leaves out models the request can't use. */
+  readonly accepts?: (model: ServerProviderModel) => boolean;
+}): string | undefined {
+  const { driver, models, accepts } = input;
+  const { hiddenModels, modelOrder } = resolveProviderModelPreferences(
+    driver,
+    models,
+    input.preferences,
+    input.favoriteSlugs,
+  );
+  const hidden = new Set(hiddenModels);
+  const rank = new Map(modelOrder.map((slug, index) => [slug, index] as const));
+  // The picker lists available built-ins, then custom models, in the saved or account order.
+  const options = [
+    ...models.filter((model) => !model.isCustom && !model.unavailableReason),
+    ...models.filter((model) => model.isCustom),
+  ]
+    .map((model, index) => ({ model, index }))
+    .filter(({ model }) => model.isCustom || !hidden.has(model.slug))
+    .sort(
+      (a, b) =>
+        (rank.get(a.model.slug) ?? Number.POSITIVE_INFINITY) -
+          (rank.get(b.model.slug) ?? Number.POSITIVE_INFINITY) || a.index - b.index,
+    )
+    // Visibility is settled; the picker's options carry no curated flag.
+    .map(({ model: { hiddenByDefault: _settled, ...model } }) => model)
+    .filter((model) => accepts?.(model) ?? true);
+  return options.length > 0 ? resolveAutomaticModel(driver, options) : undefined;
+}
+
+/** Whether a provider can take a new chat; the web picker's `isProviderInstancePickerReady`. */
+function isProviderPickerReady(provider: ServerProvider): boolean {
+  const { auth, enabled, installed, models, modelsRetained, status, subProviders } = provider;
+  if (!enabled || provider.availability === "unavailable") return false;
+  if (status === "ready") return true;
+  if (subProviders !== undefined) {
+    const usable = new Set(
+      subProviders.flatMap((entry) => (entry.unavailableReason === undefined ? [entry.name] : [])),
+    );
+    return (
+      status === "warning" &&
+      models.some((model) => model.subProvider !== undefined && usable.has(model.subProvider))
+    );
+  }
+  return (
+    modelsRetained === true ||
+    (status === "warning" && installed && auth.status === "authenticated" && models.length > 0)
+  );
+}
+
+/** Leaves the default mark to providers that can take a new chat, when any can. */
+export function preferReadyDefaults<
+  T extends { readonly providerKey: string; readonly isDefault: boolean },
+>(options: ReadonlyArray<T>, providers: ReadonlyArray<ServerProvider>): ReadonlyArray<T> {
+  const ready = new Set<string>(
+    providers.filter(isProviderPickerReady).map((provider) => provider.instanceId),
+  );
+  return options.some((option) => option.isDefault && ready.has(option.providerKey))
+    ? options.map((option) =>
+        option.isDefault && !ready.has(option.providerKey)
+          ? { ...option, isDefault: false }
+          : option,
+      )
+    : options;
+}
+
 /** Publish the same automatic choice to every client without altering catalog order or IDs. */
 export function applyAutomaticModelDefaults(
   driver: ProviderDriverKind,
   models: ReadonlyArray<ServerProviderModel>,
+  manifestDefaults: ManifestDefaultModels = {},
 ): ReadonlyArray<ServerProviderModel> {
   const selected = resolveAutomaticModel(
     driver,
     driver === "scient" ? sortAgentModelsByAccount(driver, models) : models,
+    manifestDefaults,
   );
   return models.map((model) => {
     // Built-in capability defaults affect new selections, not saved selection options.

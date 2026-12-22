@@ -1,7 +1,7 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { providerInstanceEntriesFor } from "../../providerInstances";
 import { readyProviderDefaultModel, readyProviderModelSelection } from "./ProviderOnboardingPicker";
 
 const INSTANCE_ID = ProviderInstanceId.make("claudeAgent");
@@ -10,66 +10,98 @@ function entry(input: {
   readonly status: ServerProvider["status"];
   readonly models: ServerProvider["models"];
   readonly auth?: ServerProvider["auth"];
+  readonly driver?: string;
+  readonly preferences?: {
+    readonly hiddenModels?: ReadonlyArray<string>;
+    readonly modelOrder?: ReadonlyArray<string>;
+    readonly shownModels?: ReadonlyArray<string>;
+  };
 }) {
-  return deriveProviderInstanceEntries([
+  return providerInstanceEntriesFor(
+    [
+      {
+        instanceId: INSTANCE_ID,
+        driver: ProviderDriverKind.make(input.driver ?? "claudeAgent"),
+        enabled: true,
+        installed: true,
+        version: "2.1.170",
+        status: input.status,
+        auth: input.auth ?? { status: "authenticated", required: true },
+        checkedAt: "2026-08-09T00:00:00.000Z",
+        models: input.models,
+        slashCommands: [],
+        skills: [],
+      },
+    ],
     {
-      instanceId: INSTANCE_ID,
-      driver: ProviderDriverKind.make("claudeAgent"),
-      enabled: true,
-      installed: true,
-      version: "2.1.170",
-      status: input.status,
-      auth: input.auth ?? { status: "authenticated", required: true },
-      checkedAt: "2026-08-09T00:00:00.000Z",
-      models: input.models,
-      slashCommands: [],
-      skills: [],
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      providerModelPreferences: {
+        [INSTANCE_ID]: { hiddenModels: [], modelOrder: [], ...input.preferences },
+      },
     },
-  ])[0];
+    null,
+  )[0]!;
 }
 
 describe("readyProviderDefaultModel", () => {
-  it("uses Scient's preferred model without selecting a hidden model or replacing a saved choice", () => {
-    const provider = entry({
+  const agent = (
+    slugs: ReadonlyArray<string>,
+    preferences: NonNullable<Parameters<typeof entry>[0]["preferences"]> = {},
+    extra: Record<string, Partial<ServerProvider["models"][number]>> = {},
+  ) =>
+    entry({
+      driver: "scient",
       status: "ready",
-      models: [
-        { slug: "openai-codex/gpt-6-astra", name: "Astra", isCustom: false, capabilities: null },
-        { slug: "openai-codex/gpt-6.1-sol", name: "Sol", isCustom: false, capabilities: null },
-      ],
+      preferences,
+      models: slugs.map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+        ...extra[slug],
+      })),
     });
-    const scient = { ...provider!, driverKind: ProviderDriverKind.make("scient") };
-    expect(readyProviderModelSelection(scient)?.model).toBe("openai-codex/gpt-6.1-sol");
-    expect(readyProviderModelSelection(scient, null, ["openai-codex/gpt-6.1-sol"])?.model).toBe(
-      "openai-codex/gpt-6-astra",
+  const [astra, sol] = ["openai-codex/gpt-6-astra", "openai-codex/gpt-6.1-sol"] as const;
+
+  it("uses Scient's preferred model without selecting a hidden model or replacing a saved choice", () => {
+    expect(readyProviderModelSelection(agent([astra, sol]))?.model).toBe(sol);
+    expect(readyProviderModelSelection(agent([astra, sol], { hiddenModels: [sol] }))?.model).toBe(
+      astra,
     );
     const saved = {
-      instanceId: scient.instanceId,
-      model: "openai-codex/gpt-6-astra",
+      instanceId: INSTANCE_ID,
+      model: astra,
       options: [{ id: "thinkingLevel", value: "low" }],
     };
-    expect(readyProviderModelSelection(scient, saved)).toEqual(saved);
+    expect(readyProviderModelSelection(agent([astra, sol]), saved)).toEqual(saved);
   });
   it("keeps a saved model hidden only by a curated default, not one the person hid", () => {
-    const provider = entry({
-      status: "ready",
-      models: [
-        { slug: "openai-codex/gpt-6.2-astra", name: "Astra", isCustom: false, capabilities: null },
-        { slug: "openai-codex/gpt-6.1-sol", name: "Sol", isCustom: false, capabilities: null },
-      ],
-    });
-    const scient = { ...provider!, driverKind: ProviderDriverKind.make("scient") };
-    const saved = { instanceId: scient.instanceId, model: "openai-codex/gpt-6.2-astra" };
-    const curatedHidden = ["openai-codex/gpt-6.2-astra"];
-    expect(readyProviderModelSelection(scient, saved, curatedHidden, [])).toEqual(saved);
+    const saved = { instanceId: INSTANCE_ID, model: astra };
+    const curated = agent([astra, sol], {}, { [astra]: { hiddenByDefault: true } });
+    expect(readyProviderModelSelection(curated, saved)).toEqual(saved);
     expect(
-      readyProviderModelSelection(scient, saved, curatedHidden, ["openai-codex/gpt-6.2-astra"])
+      readyProviderModelSelection(agent([astra, sol], { hiddenModels: [astra] }), saved, [astra])
         ?.model,
-    ).toBe("openai-codex/gpt-6.1-sol");
+    ).toBe(sol);
     // The person hid every other model: no automatic choice remains, the saved one still holds.
-    const everyModel = ["openai-codex/gpt-6.2-astra", "openai-codex/gpt-6.1-sol"];
     expect(
-      readyProviderModelSelection(scient, saved, everyModel, ["openai-codex/gpt-6.1-sol"]),
+      readyProviderModelSelection(agent([astra, sol], { hiddenModels: [sol] }), saved, [sol]),
     ).toEqual(saved);
+    const noneShown = agent([astra, sol], { hiddenModels: [astra, sol] });
+    expect(readyProviderModelSelection(noneShown)).toBeNull();
+  });
+  it("chooses in the account the person put first, among the models they show", () => {
+    const [opus, latest] = ["anthropic/claude-opus-5-6", "openai-codex/gpt-6.3-astra"] as const;
+    const extra = { [opus]: { isDefault: true }, [astra]: { hiddenByDefault: true } };
+    expect(readyProviderDefaultModel(agent([opus, latest], {}, extra))).toBe(opus);
+    const order = [latest, astra, opus];
+    expect(readyProviderDefaultModel(agent([opus, latest], { modelOrder: order }, extra))).toBe(
+      latest,
+    );
+    // They hid the newest and turned on one that is hidden by default.
+    const older = { modelOrder: order, hiddenModels: [latest], shownModels: [astra] };
+    expect(readyProviderDefaultModel(agent([opus, latest, astra], older, extra))).toBe(astra);
   });
   it("prefers the provider's declared non-custom default", () => {
     expect(

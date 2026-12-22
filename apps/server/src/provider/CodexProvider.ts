@@ -31,13 +31,13 @@ import type {
   ServerProviderModel,
   ServerProviderSkill,
 } from "@t3tools/contracts";
-import { ProviderDriverKind, RuntimeMode, ServerSettingsError } from "@t3tools/contracts";
-
 import {
-  applyAutomaticModelDefaults,
-  codexModelFamily,
-  createModelCapabilities,
-} from "@t3tools/shared/model";
+  PREFERRED_DEFAULT_CODEX_MODELS,
+  RuntimeMode,
+  ServerSettingsError,
+} from "@t3tools/contracts";
+
+import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   codexAppServerArgs,
@@ -392,7 +392,22 @@ function parseCodexModelListResponse(
 export function applyPreferredCodexDefaultModel(
   models: ReadonlyArray<ServerProviderModel>,
 ): ReadonlyArray<ServerProviderModel> {
-  return applyAutomaticModelDefaults(ProviderDriverKind.make("codex"), models);
+  const preferredSlug = PREFERRED_DEFAULT_CODEX_MODELS.flatMap((slug) =>
+    models.filter((model) => !model.isCustom && codexModelFamily(model.slug) === slug),
+  )[0]?.slug;
+  if (!preferredSlug) {
+    return models;
+  }
+  return models.map((model) => {
+    if (model.slug === preferredSlug) {
+      return model.isDefault ? model : { ...model, isDefault: true };
+    }
+    if (!model.isDefault) {
+      return model;
+    }
+    const { isDefault: _isDefault, ...rest } = model;
+    return rest;
+  });
 }
 
 function mapCodexOptionDescriptors(

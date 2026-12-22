@@ -3656,9 +3656,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onOpenChange={setIsProviderOnboardingOpen}
         preferredSelections={composerDraft.modelSelectionByProvider}
         modelPreferences={settings.providerModelPreferences}
-        // SCIENT-FORK:START — a starred model is never hidden by a curated default.
-        favorites={settings.favorites}
-        // SCIENT-FORK:END
         fallbackSelection={fallbackModelSelection}
         {...(reconnectProviderEntry ? { reconnectEntry: reconnectProviderEntry } : {})}
         {...(providerRuntimeUpdate.reconnectAccount

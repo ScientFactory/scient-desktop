@@ -197,10 +197,10 @@ models; the Antigravity account of Pi and Oh My Pi keeps its earlier hidden list
 
 | Subscription    | Shown by default                                                   | Preferred implicit default |
 | --------------- | ------------------------------------------------------------------ | -------------------------- |
-| ChatGPT (Codex) | GPT-6.3 Astra, GPT-6.1 Sol, GPT-6.2 Sol, GPT-6 Luna, GPT-6.1 Terra | GPT-6.1 Sol                |
-| Claude          | Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5                         | Opus 5.5                   |
+| ChatGPT (Codex) | GPT-6.3 Astra, GPT-6.1 Sol, GPT-6.2 Sol, GPT-6 Luna, GPT-6.1 Terra | GPT-6.3 Astra              |
+| Claude          | Fable 5.2, Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5, Haiku 5.5   | Opus 5.6                   |
 | Antigravity     | Claude Opus 5.5, Gemini Helium, Gemini 4 Neon                      | Gemini Helium              |
-| Google AI Ultra | Gemini Helium, Gemini 4 Neon                                       | The plan's default         |
+| Google AI Ultra | Gemini Helium, Gemini 4 Neon                                       | Gemini Helium              |
 | Grok            | Grok 4.7                                                           | The plan's default         |
 | Muse Code       | Ember 1.0, Ember 1.1, Wonder 1.0, Wonder Full 1.0                  | Wonder Full 1.0            |
 
