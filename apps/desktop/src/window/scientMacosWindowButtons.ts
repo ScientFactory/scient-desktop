@@ -24,11 +24,28 @@ export function mirroredCloseButtonX(x: number, reservedWidth: number): number |
   return spacing >= BUTTON_WIDTH && spacing <= 32 ? LEFT_MARGIN + 2 * spacing : undefined;
 }
 
-const RESERVED_WIDTH_SCRIPT = `(() => {
+// Answers in points. The page's own two widths give its zoom at the instant it is measured; the zoom
+// this process knows can already be the next one. Docked developer tools only make the answer larger.
+const RESERVED_WIDTH_SCRIPT = `(async () => {
   const overlay = navigator.windowControlsOverlay;
-  if (!overlay?.visible) return null;
+  if (!overlay) return null;
+  // Full screen hides the buttons. Measure when they are back and have stopped moving.
+  while (!overlay.visible) {
+    await new Promise((settled) => {
+      let timer;
+      const moved = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          overlay.removeEventListener("geometrychange", moved);
+          settled();
+        }, 500);
+      };
+      overlay.addEventListener("geometrychange", moved);
+    });
+  }
   const free = overlay.getTitlebarAreaRect();
-  return free.x > 0 ? free.x : window.innerWidth - free.width;
+  const reserved = free.x > 0 ? free.x : window.innerWidth - free.width;
+  return (reserved * window.outerWidth) / window.innerWidth;
 })()`;
 
 /** Measures a loaded window; true when the buttons turned out mirrored and must be placed again. */
@@ -37,12 +54,10 @@ export async function detectMirroredMacosWindowButtons(
 ): Promise<boolean> {
   if (closeButtonX !== LEFT_MARGIN) return false;
   const reserved: unknown = await window.webContents.executeJavaScript(RESERVED_WIDTH_SCRIPT);
-  // Null in full screen, where macOS hides the buttons.
   if (typeof reserved !== "number" || window.isDestroyed()) return false;
-  const mirroredX = mirroredCloseButtonX(
-    LEFT_MARGIN,
-    Math.round(reserved * window.webContents.getZoomFactor()),
-  );
+  // Another window may have answered meanwhile; this one still has to move.
+  if (closeButtonX !== LEFT_MARGIN) return true;
+  const mirroredX = mirroredCloseButtonX(LEFT_MARGIN, Math.round(reserved));
   if (mirroredX === undefined) return false;
   closeButtonX = mirroredX;
   return true;
