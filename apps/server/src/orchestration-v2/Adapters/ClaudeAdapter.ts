@@ -2149,8 +2149,9 @@ export const makeClaudeQueryRunner = (
           ? Object.entries(mcpServers ?? {}).filter(
               ([name]) =>
                 name !== CLAUDE_T3_MCP_SERVER &&
-                // SCIENT-FORK: see yieldingNames.
+                // SCIENT-FORK:START see yieldingNames.
                 !yieldingNames.has(name) &&
+                // SCIENT-FORK:END
                 input.retryMcpInBackground?.(name),
             )
           : [];

@@ -1163,7 +1163,7 @@ export const make = Effect.gen(function* () {
     }
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
     // T3's `ifRevisions` check runs here, before Scient's write, under the same per-file lock.
-    const saved = yield* writeLocks.withLock(
+    const save = writeLocks.withLock(
       realTargetPath,
       Effect.gen(function* () {
         if (input.ifRevisions !== undefined) {
@@ -1193,6 +1193,17 @@ export const make = Effect.gen(function* () {
         }
         return yield* mutations.writeFile({ ...input, ...target, contents });
       }),
+    );
+    // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
+    // write starts, its interrupt still stops the save.
+    const saved = yield* Effect.uninterruptibleMask((restore) =>
+      Effect.forkDetach(save).pipe(
+        Effect.flatMap((fiber) =>
+          restore(Fiber.join(fiber)).pipe(
+            Effect.onInterrupt(() => Effect.forkDetach(Fiber.interrupt(fiber))),
+          ),
+        ),
+      ),
     );
     return external ? { ...saved, relativePath: input.relativePath } : saved;
   });

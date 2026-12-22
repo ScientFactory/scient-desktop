@@ -573,7 +573,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
 
     // quarantine: #1576 SCIENT-FORK: Scient's saves publish through WorkspaceFileMutations (a
-    // temporary file, then rename), not `fs.promises.writeFile`, so this stub never sees the write.
+    // temporary file, then rename) and wait for the workspace's publication order, so this stub
+    // never sees the write and another file's save waits too. The detached save is taken.
     it.effect.skip(
       "lets a client leave while the disk hangs, and keeps the next save waiting",
       () =>
