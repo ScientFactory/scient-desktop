@@ -8,6 +8,7 @@ import { type Node as ProseMirrorNode } from "prosemirror-model";
 
 import { findScientBackslashMathSpans } from "~/scient/math/scientMathText";
 import { makeFaithfulMarkdownParse } from "./faithfulParse";
+import { scientMarkdownEnvironmentId, scientMarkdownParseContext } from "./parseContext";
 import { scientMarkdownParser, scientMarkdownSchema, withMarkdownSourceId } from "./schema";
 import { scientMarkdownReferenceDefinitions } from "./writebackBlocks";
 import {
@@ -194,7 +195,7 @@ function parseBlockUncached(
     return rawBlock(block);
   }
   if (block.styleTags === "unreadable") return rawBlock(block);
-  const context = { references: { ...environment.references }, styleTags: [] as string[] };
+  const context = { ...scientMarkdownParseContext(environment), styleTags: [] as string[] };
   const parsed = parseFaithfully(block.source, context);
   if (!parsed || parsed.childCount !== 1) return rawBlock(block);
   // The editor's reader pairs style tags itself, and its math and code rules differ from the
@@ -212,41 +213,51 @@ function parseBlockUncached(
 
 /**
  * Parsed blocks by everything their parse reads: kind, source, the ledger's facts about nested
- * syntax and style tags, and, for blocks that can hold a reference, the document's reference
- * definitions. Nodes are immutable, so a hit is shared; only its source id is set per use.
- * Keys are detached copies, so the cache never keeps an old document alive.
+ * syntax and style tags, and, for blocks that can hold a reference, which definitions resolve
+ * it (an environment id). Nodes are immutable, so a hit is shared; only its source id is set
+ * per use. Keys are detached copies, so the cache never keeps an old document alive.
  */
 const BLOCK_CACHE_ENTRIES = 4096;
-const BLOCK_CACHE_CHARACTERS = 4 * 1024 * 1024;
+/** Weight budget in code units: about 6 MB of heap when full of ordinary prose. */
+const BLOCK_CACHE_WEIGHT = 4 * 1024 * 1024;
 const BLOCK_CACHE_MAX_SOURCE = 64 * 1024;
-const blockCache = new Map<string, ProseMirrorNode>();
-let blockCacheCharacters = 0;
-const environmentKeys = new WeakMap<MarkdownParseEnvironment, string>();
-
-function environmentKey(environment: MarkdownParseEnvironment): string {
-  let key = environmentKeys.get(environment);
-  if (key === undefined) {
-    const references = environment.references ?? {};
-    key = JSON.stringify(
-      Object.keys(references)
-        .sort()
-        .map((label) => [label, references[label]!.href, references[label]!.title]),
-    );
-    environmentKeys.set(environment, key);
-  }
-  return key;
-}
+/** Weight of one node or mark object, in code units. */
+const CACHED_OBJECT_WEIGHT = 48;
+const blockCache = new Map<string, { readonly node: ProseMirrorNode; readonly weight: number }>();
+let blockCacheWeight = 0;
 
 function blockCacheKey(block: MarkdownSourceBlock, environment: MarkdownParseEnvironment): string {
+  // Every field but the last is free of the separator, so no two keys read alike.
   return [
+    // Only text with a bracket can use a reference definition.
+    block.source.includes("[") ? scientMarkdownEnvironmentId(environment) : "",
     block.kind,
     block.directionWrappedKind ?? "",
     block.nestedBlockKinds.join(","),
-    block.styleTags === "unreadable" ? "\u0000unreadable" : block.styleTags.join("\u0001"),
-    // Only text with a bracket can use a reference definition.
-    block.source.includes("[") ? environmentKey(environment) : "",
+    // JSON escapes control characters, the separator among them.
+    JSON.stringify(block.styleTags),
     block.source,
   ].join("\u0002");
+}
+
+/** What a cached entry keeps alive: its key, the node's text and attributes, and its objects. */
+function cachedWeight(key: string, node: ProseMirrorNode): number {
+  let weight = key.length;
+  const countAttributes = (attrs: ProseMirrorNode["attrs"]) => {
+    for (const value of Object.values(attrs)) {
+      if (typeof value === "string") weight += value.length;
+    }
+  };
+  const count = (descendant: ProseMirrorNode) => {
+    weight += CACHED_OBJECT_WEIGHT * (1 + descendant.marks.length);
+    if (descendant.isText) weight += descendant.text!.length;
+    countAttributes(descendant.attrs);
+    // A short reference can retain a large link destination or title from a different block.
+    for (const mark of descendant.marks) countAttributes(mark.attrs);
+  };
+  count(node);
+  node.descendants(count);
+  return weight;
 }
 
 function parseBlock(
@@ -260,18 +271,18 @@ function parseBlock(
     // Most recently used last.
     blockCache.delete(key);
     blockCache.set(key, cached);
-    return cached.attrs.sourceId === block.id ? cached : withMarkdownSourceId(cached, block.id);
+    const node = cached.node;
+    return node.attrs.sourceId === block.id ? node : withMarkdownSourceId(node, block.id);
   }
   const node = parseBlockUncached(block, environment);
   const owned = detachedSourceText(key);
-  blockCache.set(owned, node);
-  blockCacheCharacters += owned.length;
-  for (const [oldest] of blockCache) {
-    if (blockCache.size <= BLOCK_CACHE_ENTRIES && blockCacheCharacters <= BLOCK_CACHE_CHARACTERS) {
-      break;
-    }
+  const weight = cachedWeight(owned, node);
+  blockCache.set(owned, { node, weight });
+  blockCacheWeight += weight;
+  for (const [oldest, entry] of blockCache) {
+    if (blockCache.size <= BLOCK_CACHE_ENTRIES && blockCacheWeight <= BLOCK_CACHE_WEIGHT) break;
     blockCache.delete(oldest);
-    blockCacheCharacters -= oldest.length;
+    blockCacheWeight -= entry.weight;
   }
   return node;
 }
