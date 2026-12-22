@@ -1672,13 +1672,13 @@ export const type = async (
   try {
     if (input.clear && locator !== null) {
       // SCIENT-FORK:START — fill("") deletes in whatever holds the focus, which behind a dialog is
-      // another field. Do its steps, checking the focus before the delete.
+      // another field, so check first that the target can take it.
       await element.waitForElementState("editable", { timeout: remaining() });
       assertCurrent();
       await element.selectText({ timeout: remaining() });
       await requireFocus();
-      await page.keyboard.press("Delete");
       // SCIENT-FORK:END
+      await element.fill("", { timeout: remaining() });
     } else if (input.clear) {
       await requireFocus();
       await page.keyboard.press("ControlOrMeta+A");

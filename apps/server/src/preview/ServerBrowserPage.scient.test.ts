@@ -229,6 +229,23 @@ describe("server browser pages in Chromium", () => {
       expect(await page.locator("#front").inputValue()).toBe("Bo");
     });
 
+    it("types over no button or checkbox, whose keys would press it", async () => {
+      await page.setContent(`<form onsubmit="document.title = 'submitted'; return false">
+        <input type="submit"><input type="checkbox"></form>`);
+      for (const type of ["submit", "checkbox"])
+        expect(
+          await refusal(
+            ServerBrowserPage.type(page, {
+              selector: `[type=${type}]`,
+              text: "two words",
+              clear: true,
+            }),
+          ),
+        ).toContain("cannot be filled");
+      expect(await page.title()).toBe("");
+      expect(await page.locator("[type=checkbox]").isChecked()).toBe(false);
+    });
+
     it("clicks in the top dialog, a wrapper without a box, and a download link", async () => {
       await page.setContent(`<dialog id="top"><button onclick="document.title += 'top,'">OK</button>
           <a style="display: contents" onclick="document.title += 'wrapped,'"><b>Open</b></a>

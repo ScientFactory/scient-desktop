@@ -3454,23 +3454,38 @@ it.effect("a click on a download link waits for its file, which no navigation an
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("a click that opens a dialog returns it, so nothing reads the blocked page", () =>
+it.effect("a click returns the dialog it opens, or the sign-in prompt holding it", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
-      const page = contexts[0]!.page;
-      const dialog = {
-        type: () => "confirm",
-        message: () => "Delete it?",
-        defaultValue: () => "",
-        accept: async () => {},
-        dismiss: async () => {},
-      };
-      const click = async () => void page.emit("dialog", dialog);
+      const { page, sessions } = contexts[0]!;
+      const click = vi.fn(async () => {});
       Object.assign(page, { mouse: { move: async () => {}, click } });
-      expect(
-        yield* broker.invoke({ scope, tabId, operation: "click", input: { x: 5, y: 5 } }),
-      ).toEqual({ dialog: { type: "confirm", message: "Delete it?", defaultValue: "" } });
+      const clicked = broker.invoke({ scope, tabId, operation: "click", input: { x: 5, y: 5 } });
+
+      const answered = async () => {};
+      click.mockImplementationOnce(async () => {
+        page.emit("dialog", {
+          type: () => "confirm",
+          message: () => "Delete it?",
+          defaultValue: () => "",
+          accept: answered,
+          dismiss: answered,
+        });
+      });
+      expect(yield* clicked).toEqual({
+        dialog: { type: "confirm", message: "Delete it?", defaultValue: "" },
+      });
+      yield* broker.invoke({ scope, tabId, operation: "dialog", input: { accept: true } });
+
+      const held = Promise.withResolvers<void>();
+      yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()));
+      click.mockImplementationOnce(() => {
+        const authChallenge = { source: "Server", origin: "https://example.test", realm: "" };
+        sessions[0]!.emit("Fetch.authRequired", { requestId: "auth-1", authChallenge });
+        return held.promise;
+      });
+      expect(yield* clicked).toMatchObject({ dialog: { type: "auth" } });
     }),
   ).pipe(Effect.provide(layer)),
 );

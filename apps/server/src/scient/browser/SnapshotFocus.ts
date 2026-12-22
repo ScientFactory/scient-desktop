@@ -103,11 +103,13 @@ const parse = (tree: string, needle?: string) => {
 class Selection {
   private readonly picked = new Set<Node>();
   private readonly nodes: ReadonlyArray<Node>;
+  private readonly budget: number;
   private left: number;
   private hasRecord = false;
 
   constructor(nodes: ReadonlyArray<Node>, budget: number) {
     this.nodes = nodes;
+    this.budget = budget;
     this.left = budget;
   }
 
@@ -131,20 +133,19 @@ class Selection {
   }
 
   /**
-   * Adds a whole record, or skips it. The first may be larger than the budget, such as an
-   * article holding the page; then its `wanted` lines, headings and controls come first.
+   * Adds a whole record, or skips it. The first, or one no budget could hold, such as an article
+   * holding the page, is added in part: the lines each of `parts` picks, in turn.
    */
-  addRecord(record: Node, wanted: (node: Node) => boolean, reserve = 0) {
+  addRecord(record: Node, parts: ReadonlyArray<(node: Node) => boolean>, reserve = 0) {
     const whole = this.add(record, { end: record.end, reserve });
-    if (whole || this.hasRecord) {
-      this.hasRecord = true;
-      return whole;
-    }
+    const first = !this.hasRecord;
     this.hasRecord = true;
+    if (whole) return true;
     const inside = this.nodes.slice(record.index, record.end);
-    const useful = (node: Node) => node.role === "heading" || CONTROL.test(node.role);
-    for (const first of [(node: Node) => wanted(node) && useful(node), wanted, useful, () => true])
-      for (const node of inside) if (first(node)) this.add(node, { reserve });
+    if (!first && inside.reduce((sum, { line }) => sum + lineBytes(line), 0) <= this.budget)
+      return false;
+    for (const part of parts)
+      for (const node of inside) if (part(node)) this.add(node, { reserve });
     return this.picked.has(record);
   }
 
@@ -172,6 +173,8 @@ class Selection {
 }
 
 const isMatch = (node: Node) => node.matches;
+const isUseful = (node: Node) => node.role === "heading" || CONTROL.test(node.role);
+const MATCH_FIRST = [isMatch, isUseful, () => true];
 
 const headingLevel = (node: Node) => Number(/\[level=(\d)\]/.exec(node.line)?.[1] ?? 6);
 
@@ -186,7 +189,9 @@ const addSection = (selection: Selection, nodes: ReadonlyArray<Node>, heading: N
 
 /** Adds a table's header rows, then the rows that match, then the first others. */
 const addTable = (selection: Selection, nodes: ReadonlyArray<Node>, table: Node) => {
-  const rows = nodes.filter((node) => node.role === "row" && closest(node.parent, TABLE) === table);
+  const rows = nodes
+    .slice(table.index, table.end)
+    .filter((node) => node.role === "row" && closest(node.parent, TABLE) === table);
   const inside = (row: Node) => nodes.slice(row.index, row.end);
   const isHeader = (row: Node) => inside(row).some((node) => node.role === "columnheader");
   const headers = rows.filter(isHeader);
@@ -194,7 +199,7 @@ const addTable = (selection: Selection, nodes: ReadonlyArray<Node>, table: Node)
   const found = data.filter((row) => inside(row).some(isMatch));
   const chosen = [...new Set([...found, ...data])].slice(0, MAX_TABLE_ROWS);
   selection.add(table);
-  const added = [...headers, ...chosen].every((row) => selection.addRecord(row, isMatch));
+  const added = [...headers, ...chosen].every((row) => selection.addRecord(row, MATCH_FIRST));
   return added && chosen.length === data.length;
 };
 
@@ -248,7 +253,7 @@ export const focusSnapshot = (tree: string, text: string, query: string) => {
     else if (!added.has(whole)) {
       added.add(whole);
       if (table) complete = addTable(selection, nodes, table) && complete;
-      else selection.addRecord(whole, isMatch);
+      else selection.addRecord(whole, MATCH_FIRST);
     }
     if (heading && !closest(heading, SITE_CHROME))
       complete = addSection(selection, nodes, heading) && complete;
@@ -294,9 +299,11 @@ export const selectSnapshotTree = (tree: string, width: number, height: number) 
     const unit = node.record ?? closest(node, /^link$/) ?? node;
     (closest(unit, SITE_CHROME) ? navigation : content).add(unit);
   }
+  const isSeen = (node: Node) => onScreen.get(node) === true;
+  const seenFirst = [(node: Node) => isSeen(node) && isUseful(node), isSeen];
   const publish = (unit: Node, reserve = 0) =>
     unit.record
-      ? selection.addRecord(unit, (node) => onScreen.get(node) === true, reserve)
+      ? selection.addRecord(unit, seenFirst, reserve)
       : selection.add(unit, { reserve, ...(unit.role === "link" ? { end: unit.end } : {}) });
   // Content first, holding back enough to keep some navigation reachable.
   const reserve = navigation.size > 0 ? 500 : 0;

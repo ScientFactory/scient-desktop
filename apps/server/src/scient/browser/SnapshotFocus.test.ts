@@ -113,11 +113,17 @@ it("shows what is on screen of an article larger than the budget", () => {
     return `  - paragraph [box=0,${y},500,20]: Text ${i}\n  - button "Reply ${i}" [ref=e${i}] [box=0,${y + 30},50,20]`;
   });
   const result = selectSnapshotTree(
-    `- article [box=0,-19900,800,40000]:\n${sections.join("\n")}`,
+    [
+      '- listitem [box=0,0,80,10]: "Before"',
+      "- article [box=0,-19900,800,40000]:",
+      ...sections,
+      '- button "After" [ref=e999] [box=0,790,50,10]',
+    ].join("\n"),
     800,
     800,
   );
-  for (const i of [199, 206]) expect(result).toContain(`button "Reply ${i}"`);
+  for (const name of ["Reply 199", "Reply 206", "After"])
+    expect(result).toContain(`button "${name}"`);
 });
 
 it("brings a heading's section, up to the next heading of its level", () => {

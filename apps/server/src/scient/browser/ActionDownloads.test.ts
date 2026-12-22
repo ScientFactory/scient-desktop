@@ -169,14 +169,17 @@ it("claims only a file the action itself started, not the person's or an older n
 
 it("claims no file when two could be the action's, even with the first already saved", async () => {
   const downloads = new ActionDownloads(() => time);
+  // Nothing else is expected of a click at a point, yet the first file may not be its own.
+  let expected = true;
   const answer = downloads.after(
     { since: time, navigation: 0 },
     Number.POSITIVE_INFINITY,
-    () => true,
+    () => expected,
   );
   for (const fileName of ["background.csv", "report.csv"]) {
     const url = `https://example.test/${fileName}`;
     downloads.begin({ url, fileName }, "", linkSave).saved(saved(url, fileName));
+    expected = false;
     await advance(100);
   }
   expect(await answer).toBeUndefined();
