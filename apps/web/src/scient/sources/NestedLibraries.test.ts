@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { branches, libraryTarget, projectTree } from "./NestedLibraries";
+import { branches, libraryTarget, pathPrefixIn, projectTree } from "./NestedLibraries";
 
 const node = (id: string, parent: string, root: string, projectId?: string) => ({
   id,
@@ -52,4 +52,23 @@ it("lists projects under the ones that hold them and never by a shared name pref
     [1, "/home/lab/thesis"],
     [2, "/home/lab/thesis/appendix"],
   ]);
+});
+
+it("keeps what is inside a folder registered twice", () => {
+  const tree = projectTree(
+    ["/lab", "/lab/", "/lab/child"].map((workspaceRoot) => ({ workspaceRoot })),
+  );
+  expect(tree.map(({ project, depth }) => [depth, project.workspaceRoot])).toEqual([
+    [0, "/lab"],
+    [1, "/lab/child"],
+    [0, "/lab/"],
+  ]);
+});
+
+it("opens a project's file from the workspace that holds it, and from no other", () => {
+  expect(pathPrefixIn("/lab", "/lab")).toBe("");
+  expect(pathPrefixIn("/lab/", "/lab/life/thesis")).toBe("life/thesis/");
+  expect(pathPrefixIn("C:\\Lab", "c:\\lab\\Life\\thesis")).toBe("Life/thesis/");
+  expect(pathPrefixIn("/lab", "/lab-two")).toBeNull();
+  expect(pathPrefixIn("/lab/thesis", "/lab")).toBeNull();
 });

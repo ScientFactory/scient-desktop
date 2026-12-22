@@ -112,6 +112,8 @@ import {
 } from "./LibraryRestoreRuns.ts";
 import { readLibraryMoveStatus } from "./LibraryMove.ts";
 import { childProjects } from "./LibraryTree.ts";
+import { WorkspaceBindingResolver } from "../projectScope/WorkspaceBindingResolver.ts";
+import { nestedLocation } from "@scientfactory/scient-sources/project-files";
 import { setLibraryReadingState } from "./LibraryProjectSources.ts";
 import {
   listCitationKeys,
@@ -204,11 +206,22 @@ export const scientSourcesHttpApiLayer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const observeImport = yield* makeSourceImportAnalytics("user");
     const projectStore = yield* ProjectStoreV2;
-    const childProjectsOf = (root: string) =>
-      projectStore.listShells().pipe(
-        Effect.flatMap((registered) => sourcesOperation(() => childProjects(root, registered))),
-        Effect.catch((cause) => failEnvironmentInternal("scient_sources_operation_failed", cause)),
-      );
+    const bindings = yield* WorkspaceBindingResolver;
+    const childProjectsOf = Effect.fnUntraced(
+      function* (root: string) {
+        const registered = yield* projectStore.listShells();
+        const folder = nestedLocation(root)?.owner ?? root;
+        // A worktree is not registered itself; the host's binding says whose it is.
+        const projectId = registered.some((project) => project.workspaceRoot === folder)
+          ? undefined
+          : yield* bindings.resolveWorkspaceRoot(folder, { readOnly: true }).pipe(
+              Effect.map(({ binding }) => binding.hostProjectId),
+              Effect.orElseSucceed(() => undefined),
+            );
+        return yield* sourcesOperation(() => childProjects(root, registered, projectId));
+      },
+      Effect.catch((cause) => failEnvironmentInternal("scient_sources_operation_failed", cause)),
+    );
     startManagedBibliographySync();
     const zotero = {
       ...(yield* ZoteroTransports),

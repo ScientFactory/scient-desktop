@@ -185,7 +185,8 @@ and left out until they move to My Library.
 
 ### What agents can reach
 
-From any project, an agent can read all of **My Library**: it sees how many
+From any project, or a folder that is not set up as one, an agent can read all
+of **My Library**: it sees how many
 papers this project has and how many the whole Library has, and searches every
 PDF. It can also read and change another project’s Library when it names that
 project, with the same access it has here. For example, ask it to add three

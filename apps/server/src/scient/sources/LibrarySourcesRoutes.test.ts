@@ -2655,14 +2655,26 @@ it.effect("a project's list holds the papers of the projects inside it, wherever
         ["old", null],
         ["thesis", null],
       ]);
-      // A checkout elsewhere of the same project has the same projects inside it.
+      // A worktree has its own project's children, though a copied folder has the same identity.
+      const copied = await project(f.base, "copy");
+      await NodeFSP.copyFile(
+        NodePath.join(f.root, ".scient/project.json"),
+        NodePath.join(copied, ".scient/project.json"),
+      );
+      const copiedChild = await project(copied, "other-child");
       const worktree = NodePath.join(f.base, "worktree");
       await NodeFSP.mkdir(NodePath.join(worktree, ".scient"), { recursive: true });
       await NodeFSP.copyFile(
         NodePath.join(f.root, ".scient/project.json"),
         NodePath.join(worktree, ".scient/project.json"),
       );
-      expect(await childProjects(worktree, registered)).toEqual(children);
+      const withCopy = [
+        { id: "copy", title: "Copy", workspaceRoot: copied },
+        { id: "copy-child", title: "Copy child", workspaceRoot: copiedChild },
+        ...registered,
+      ];
+      expect(await childProjects(worktree, withCopy, "lab")).toEqual(children);
+      expect(await childProjects(worktree, withCopy)).toEqual([]);
 
       const paper = await libraryRecord(f, "inside", { title: "Read for the thesis" });
       await organizeLibrarySources(inThesis, {

@@ -43,6 +43,8 @@ import {
   refreshProjectAfterLibraryChange,
   resolveLibrarySourceId,
 } from "../../../scient/sources/LibraryProjectSources.ts";
+import { readSourceImportParts } from "@scientfactory/scient-sources/store";
+import { libraryImportPinInstance } from "../../../scient/sources/LibraryImportPins.ts";
 import { resolveScientSourcesProject, resolveScientSourcesStore } from "./handlers.ts";
 import { ScientSourcesToolError } from "./tools.ts";
 
@@ -251,6 +253,24 @@ export const importZoteroForInvocation = Effect.fn("ScientSourcesToolkit.zoteroI
     }
     const { store, root, zotero } = yield* agentZotero("write", input);
     const { runId, itemKeys } = input;
+    // The run's record decides where its papers go; a call that names another place is refused
+    // before anything is brought, rather than answered as if they had gone there.
+    if (
+      runId !== undefined &&
+      store.kind === "library" &&
+      (input.projectId !== undefined || input.libraryId !== undefined)
+    ) {
+      const [begun] = yield* zoteroAttempt(() => readSourceImportParts(root, runId));
+      const here = yield* zoteroAttempt(() => libraryImportPinInstance(store.library, store.root));
+      if (begun && begun.pinInstanceId !== here) {
+        return yield* new ScientSourcesToolError({
+          code: "operation-failed",
+          message: begun.pinInstanceId
+            ? "This import adds to another project or sublibrary. Pass that one, or only the runId."
+            : "This import adds to My Library only. Pass only the runId, then pin the papers.",
+        });
+      }
+    }
     // A run's own record says which Zotero library it reads and how.
     const connection =
       runId === undefined ? yield* readyConnection(zotero, input.connection) : undefined;

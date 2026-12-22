@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { readScientProjectIdentity } from "@scientfactory/project-init";
+import { SCIENT_IDENTITY_FILE } from "@scientfactory/project-init";
 import type { ScientSourceActor, ScientSourceRecord } from "@scientfactory/scient-sources";
 import {
   nestedLocation,
@@ -41,61 +41,57 @@ const contains = (root: string, path: string) => {
   );
 };
 
-const identityOf = (root: string) =>
-  readScientProjectIdentity(root).then(
-    ({ projectId }) => projectId,
-    () => null,
-  );
+/** Whether Scient has set the folder up as a project. A read of one that is not finds no list. */
+export const isScientProjectFolder = (root: string) =>
+  nestedLocation(root)
+    ? Promise.resolve(true)
+    : NodeFSP.lstat(NodePath.join(root, SCIENT_IDENTITY_FILE)).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
+      );
 
 /**
- * The registered projects inside this one, worked out from their folders each time: nothing is
- * saved, so moving or removing a project never leaves a stale link. In a worktree, a project has
- * the children of its registered folder: those are the lists their own threads use. A folder
- * Scient has not set up as a project holds no Library, so it is left out.
+ * The registered projects inside this one, from their folders now. `projectId` is the host's for
+ * a worktree, which has its registered folder's: a copied folder has the same Scient identity.
  */
 export async function childProjects(
   root: string,
   registered: ReadonlyArray<RegisteredProject>,
+  projectId?: string,
 ): Promise<ReadonlyArray<ChildProject>> {
   const owner = await NodeFSP.realpath(nestedLocation(root)?.owner ?? root);
   const projects = (
     await Promise.all(
-      registered
-        .filter((project) => project.archivedAt == null)
-        .map((project) =>
-          NodeFSP.realpath(project.workspaceRoot).then(
-            (path) => [{ projectId: project.id, title: project.title, root: path }],
-            () => [],
-          ),
+      registered.map((project) =>
+        NodeFSP.realpath(project.workspaceRoot).then(
+          (path) => [{ ...project, root: path }],
+          () => [],
         ),
+      ),
     )
   ).flat();
-  let base = owner;
-  if (!projects.some((project) => project.root === owner)) {
-    const identity = await identityOf(owner);
-    if (identity !== null) {
-      for (const project of projects) {
-        if ((await identityOf(project.root)) !== identity) continue;
-        base = project.root;
-        break;
-      }
-    }
-  }
-  const inside: (typeof projects)[number][] = [];
-  for (const project of projects)
-    if (
-      project.root !== owner &&
-      contains(base, project.root) &&
-      (await identityOf(project.root)) !== null
+  const base = projects.some((project) => project.root === owner)
+    ? owner
+    : (projects.find((project) => project.id === projectId)?.root ?? owner);
+  const inside = (
+    await Promise.all(
+      projects
+        .filter(
+          (project) =>
+            project.archivedAt == null && project.root !== owner && contains(base, project.root),
+        )
+        .map(async (project) => ((await isScientProjectFolder(project.root)) ? [project] : [])),
     )
-      inside.push(project);
+  ).flat();
   return inside
     .map((project) => ({
-      ...project,
+      projectId: project.id,
+      title: project.title,
+      root: project.root,
       parent:
         inside
           .filter((other) => contains(other.root, project.root))
-          .toSorted((left, right) => right.root.length - left.root.length)[0]?.projectId ?? null,
+          .toSorted((left, right) => right.root.length - left.root.length)[0]?.id ?? null,
     }))
     .toSorted((left, right) => left.title.localeCompare(right.title));
 }
@@ -196,43 +192,47 @@ export async function readLibraryTreeWorks(
   readonly lists: ReadonlyArray<{ readonly node: LibraryTreeNode; readonly works: PinnedWorks }>;
   readonly issues: LibraryTree["issues"];
 }> {
-  const issues = [...tree.issues];
-  const lists: { node: LibraryTreeNode; works: PinnedWorks }[] = [];
-  for (const node of tree.nodes) {
-    const inBranch = tree.branch.has(node.id);
-    if (options.branchOnly && !inBranch) continue;
-    if (node.id === tree.here && options.direct) {
-      lists.push({ node, works: options.direct });
-      continue;
-    }
-    const report = (message: string) => {
-      if (inBranch) issues.push({ path: node.name, message });
-      return [];
-    };
-    const read = async () => {
-      if (
-        node.projectId !== undefined &&
-        node.id === childProjectNodeId(node.projectId) &&
-        (await projectKeepsOwnStore(node.root, store.exists ? store.library : null))
-      )
-        return report(
-          `${node.name} still keeps its papers in its own folder. They are not shown here.`,
-        );
-      return distinctPinnedWorks(
+  const read = async (node: LibraryTreeNode) => {
+    if (node.id === tree.here && options.direct) return { works: options.direct };
+    if (
+      node.projectId !== undefined &&
+      node.id === childProjectNodeId(node.projectId) &&
+      (await projectKeepsOwnStore(node.root, store.exists ? store.library : null))
+    )
+      return {
+        works: [],
+        problem: `${node.name} still keeps its papers in its own folder. They are not shown here.`,
+      };
+    return {
+      works: distinctPinnedWorks(
         await listProjectPinnedWorks(
           { ...store, root: node.root, access: "read" },
           actor,
           options.recordsById,
         ),
-      );
+      ),
     };
-    lists.push({
+  };
+  const nodes = tree.nodes.filter((node) => !options.branchOnly || tree.branch.has(node.id));
+  // A home folder can hold every other project, so their lists are read together.
+  const lists = await Promise.all(
+    nodes.map(async (node) => ({
       node,
-      works: await read().catch((error: unknown) => {
+      ...(await read(node).catch((error: unknown) => {
         if (node.id === tree.here) throw error;
-        return report(`Could not read ${node.name}. Its papers are excluded.`);
-      }),
-    });
-  }
-  return { lists, issues };
+        return { works: [], problem: `Could not read ${node.name}. Its papers are excluded.` };
+      })),
+    })),
+  );
+  return {
+    lists,
+    issues: [
+      ...tree.issues,
+      ...lists.flatMap(({ node, ...list }) =>
+        "problem" in list && list.problem !== undefined && tree.branch.has(node.id)
+          ? [{ path: node.name, message: list.problem }]
+          : [],
+      ),
+    ],
+  };
 }

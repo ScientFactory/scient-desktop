@@ -7,7 +7,11 @@ import type {
 import { T, Var, useGT, useMessages } from "gt-react";
 import { ChevronDown, ChevronRight, Folder, Pin, Plus, Pencil } from "lucide-react";
 import { projectEnvironment } from "../../state/projects";
-import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
+import {
+  isSameOrInsideProjectPath,
+  isWindowsAbsolutePath,
+  normalizeProjectPathForDispatch,
+} from "@t3tools/shared/path";
 import { newProjectId } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useProjects } from "~/state/entities";
@@ -68,19 +72,40 @@ export function libraryTarget(
   return { owner: project.root, title: project.name, root: node.root };
 }
 
-/** Projects under the ones whose folders hold them, each group in the order given. */
+/**
+ * Where a file of `project` is from `workspace`, as a prefix ending in `/`: empty for the same
+ * folder, null when the project is not inside it and its files cannot be opened there.
+ */
+export function pathPrefixIn(workspace: string, project: string): string | null {
+  if (!isSameOrInsideProjectPath(workspace, project)) return null;
+  const inside = normalizeProjectPathForDispatch(project)
+    .slice(normalizeProjectPathForDispatch(workspace).length)
+    .split(isWindowsAbsolutePath(project) ? /[\\/]/u : "/")
+    .filter(Boolean);
+  return inside.map((part) => part + "/").join("");
+}
+
+/** Projects under the nearest one whose folder holds them, each group in the order given. */
 export function projectTree<P extends { readonly workspaceRoot: string }>(projects: readonly P[]) {
   const holds = (outer: P, inner: P) =>
     isSameOrInsideProjectPath(outer.workspaceRoot, inner.workspaceRoot) &&
     !isSameOrInsideProjectPath(inner.workspaceRoot, outer.workspaceRoot);
-  const depthOf = (project: P) => projects.filter((other) => holds(other, project)).length;
+  const inside = new Map<P | null, P[]>();
+  for (const project of projects) {
+    let nearest: P | null = null;
+    // Of two entries for one folder, the first holds what is inside it.
+    for (const other of projects)
+      if (holds(other, project) && (!nearest || holds(nearest, other))) nearest = other;
+    inside.set(nearest, [...(inside.get(nearest) ?? []), project]);
+  }
   const result: { project: P; depth: number }[] = [];
-  const visit = (project: P, depth: number) => {
-    result.push({ project, depth });
-    for (const inner of projects)
-      if (holds(project, inner) && depthOf(inner) === depth + 1) visit(inner, depth + 1);
+  const visit = (parent: P | null, depth: number) => {
+    for (const project of inside.get(parent) ?? []) {
+      result.push({ project, depth });
+      visit(project, depth + 1);
+    }
   };
-  for (const project of projects) if (depthOf(project) === 0) visit(project, 0);
+  visit(null, 0);
   return result;
 }
 

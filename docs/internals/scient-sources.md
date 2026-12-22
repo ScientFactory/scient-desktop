@@ -1052,7 +1052,7 @@ environment authority for people and agents.
   rows carry no checkout's keys, notes or `pinned`. A Read only client writes
   no file, also when its project still has its own store: PDF text is read
   without being stored and no indexing pass starts (`storesFullText`), and
-  the style catalogue stays in memory (`writesDerivedFiles`).
+  the style catalogue stays in memory.
 - A thread's call may name another registered project with `projectId` on the
   tools that take one. `resolveNamedProject` verifies it as it does an outside
   client's, from `ScientSourcesProjectRegistry`, which `registerScientToolkit`
@@ -1071,8 +1071,15 @@ environment authority for people and agents.
   because two copies of a project hold sublibraries with the same IDs. The
   overview lists them only for a request with `childProjects`: an older client
   would take them for sublibraries it can edit. A worktree has the children of
-  its registered folder, matched by Scient project ID. A child on its own store
-  is reported and left out.
+  its registered folder, found by the host's project ID; a copied folder shares
+  the Scient identity, so that cannot decide. A child on its own store is
+  reported and left out, and a folder not set up as a project is not listed.
+- A read in a folder Scient has not set up as a project answers from the whole
+  Library (`resolveReadableStore`): its own list is empty, with a `warning` and
+  `libraryTotal`, and nothing is set up or written. A caller without
+  `sources:write` stores no PDF text in any project (`storesFullText`).
+- A Zotero run's record decides where it files. A continuation that names
+  another project or sublibrary is refused before anything is brought.
 - `scient_sources_list` lists this project's pins under their project keys
   (`fromSnapshot` marks a pin this library lacks); `scope: "library"` lists the
   whole library with `pinned` per record. The project's list also counts what

@@ -520,3 +520,45 @@ it("opens a project inside this one as itself and edits only this project's subl
     root: "/methods",
   });
 });
+
+it("opens a saved copy only a project inside this one has in that project", async () => {
+  setup();
+  mocks.detail.mockImplementation(() => new Promise(() => {}));
+  const sample = await mocks.read(null, null, "library");
+  mocks.read.mockImplementation(async (_environment, root) => ({
+    ...sample,
+    libraries: [
+      { id: ".", name: ".", parent: ".", root: "/lab", sourceIds: [] },
+      {
+        id: "project:p",
+        name: "Thesis",
+        parent: ".",
+        root: "/lab/thesis",
+        projectId: "p",
+        sourceIds: ["paper"],
+      },
+    ],
+    scopes: { listed: "project", project: 1, library: 0 },
+    records: sample.records.map((r: ScientSourcesOverviewResult["records"][number]) => ({
+      ...r,
+      fromSnapshot: true,
+      pinned: root === "/lab/thesis",
+    })),
+  }));
+  await using screen = await render(
+    <div style={{ width: 580, height: 500, display: "flex", flexDirection: "column" }}>
+      <ScientSourcesPanel
+        environmentId={"environment-1" as EnvironmentId}
+        threadId={"thread-1" as ThreadId}
+        projectTitle="Lab"
+        root="/lab"
+        onOpenPdf={() => {}}
+      />
+    </div>,
+    { router: false },
+  );
+  await userEvent.click(screen.getByText("Existing study"));
+  await vi.waitFor(() => expect(mocks.detail).toHaveBeenCalled());
+  for (const [, input] of mocks.detail.mock.calls)
+    expect(input).toMatchObject({ root: "/lab/thesis", sourceId: "paper" });
+});

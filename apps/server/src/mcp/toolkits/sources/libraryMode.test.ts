@@ -17,7 +17,12 @@ import {
   refreshScientProjectPinSnapshots,
   setScientProjectPinNote,
 } from "@scientfactory/scient-sources/project-pins";
-import { importScientSource, listScientSourceRecords } from "@scientfactory/scient-sources/store";
+import { readScientSourcesOrganization } from "@scientfactory/scient-sources/collections";
+import {
+  createSourceImportOperation,
+  importScientSource,
+  listScientSourceRecords,
+} from "@scientfactory/scient-sources/store";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -56,9 +61,13 @@ import {
   listScientSourcesForInvocation,
   organizeLibrarySourcesForInvocation,
   sayingProject,
+  updateScientSourceForInvocation,
   syncScientBibliographyForInvocation,
 } from "./handlers.ts";
 import { ScientSourcesProjectRegistry } from "./outside.ts";
+import { importZoteroForInvocation } from "./zoteroHandlers.ts";
+import { textPdf } from "../../../scient/annotations/annotationTestUtils.ts";
+import { libraryImportPinInstance } from "../../../scient/sources/LibraryImportPins.ts";
 
 // Public abstract services answer as for an unknown DOI (HTTP 404); any other request is an escape.
 const metadataRequests = vi.hoisted(() => ({ abstracts: [] as string[], escaped: [] as string[] }));
@@ -369,6 +378,191 @@ describe("Sources tools on the library backend", () => {
         fixture,
         options,
       );
+      expect(yield* Effect.promise(() => readScientProjectPins(other))).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "a named project that keeps its own store takes the change, and My Library does not",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* Effect.promise(setup);
+        const other = NodePath.join(fixture.base, "own-store");
+        const own = yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(other);
+          await initializeScientProject({ root: other });
+          // The same work in both places, so an edit sent to the wrong one would succeed there.
+          await libraryRecord(fixture, "twin", { title: "Before" });
+          return importScientSource({
+            root: other,
+            operationId: NodeCrypto.randomUUID(),
+            candidate: candidate("twin", { title: "Before" }),
+          });
+        });
+        const options = { others: { other: { title: "Own store", root: other } } };
+        const projectId = "other";
+        // Moved into the Library and back, as a person can choose: its folder is the truth again.
+        yield* run(
+          organizeLibrarySourcesForInvocation({
+            projectId,
+            change: { action: "dismiss-move-summary" },
+          }),
+          fixture,
+          options,
+        );
+        yield* run(
+          organizeLibrarySourcesForInvocation({ projectId, change: { action: "move-back" } }),
+          fixture,
+          options,
+        );
+        const shared = yield* Effect.promise(() => listScientSourceRecords(fixture.library));
+        const [record] = yield* Effect.promise(() => listScientSourceRecords(other));
+        expect(record?.sourceId).toBe(own.record!.sourceId);
+
+        expect(
+          yield* run(
+            organizeLibrarySourcesForInvocation({
+              projectId,
+              change: { action: "create-collection", name: "Here" },
+            }),
+            fixture,
+            options,
+          ),
+        ).toMatchObject({ outcome: "created" });
+        const { title: _title, ...rest } = record!;
+        yield* run(
+          updateScientSourceForInvocation({
+            projectId,
+            sourceId: record!.sourceId,
+            expectedRevision: record!.revision,
+            metadata: { ...rest, title: "After" } as never,
+          }),
+          fixture,
+          options,
+        );
+        expect(
+          (yield* Effect.promise(() => readScientSourcesOrganization(other))).collections.map(
+            ({ name }) => name,
+          ),
+        ).toEqual(["Here"]);
+        expect((yield* Effect.promise(() => listScientSourceRecords(other)))[0]?.title).toBe(
+          "After",
+        );
+        expect(
+          (yield* Effect.promise(() => readScientSourcesOrganization(fixture.library))).collections,
+        ).toEqual([]);
+        expect(yield* Effect.promise(() => listScientSourceRecords(fixture.library))).toEqual(
+          shared,
+        );
+      }),
+  );
+
+  it.effect("a thread that may only read leaves no PDF text in a project it names", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const other = NodePath.join(fixture.base, "own-pdf");
+      const sourceId = yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(other);
+        await initializeScientProject({ root: other });
+        const pdfPath = NodePath.join(fixture.base, "read.pdf");
+        await NodeFSP.writeFile(pdfPath, textPdf([["Sepsis outcomes in adults"]]));
+        const imported = await importScientSource({
+          root: other,
+          operationId: NodeCrypto.randomUUID(),
+          candidate: candidate("read", { pdfAvailable: true, pdfFileName: "read.pdf" }),
+          pdfPath,
+        });
+        return imported.record!.sourceId;
+      });
+      const before = yield* Effect.promise(() => folderBytes(other));
+      const checked = yield* run(
+        checkScientSourceQuotesForInvocation({
+          projectId: "other",
+          quotes: [{ quote: "Sepsis outcomes in adults", sourceId }],
+        }),
+        fixture,
+        { others: { other: { title: "Own PDF", root: other } }, write: false },
+      );
+      expect(checked.results).toMatchObject([{ outcome: "exact" }]);
+      expect(yield* Effect.promise(() => folderBytes(other))).toEqual(before);
+    }),
+  );
+
+  it.effect("an empty libraryId is refused, never taken for the project's own list", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const record = yield* Effect.promise(() => libraryRecord(fixture, "empty-id"));
+      expect(
+        yield* run(
+          organizeLibrarySourcesForInvocation({
+            libraryId: "",
+            change: { action: "pin", sourceId: record.sourceId },
+          }),
+          fixture,
+        ).pipe(Effect.flip),
+      ).toMatchObject({ code: "not-found" });
+      expect(yield* Effect.promise(() => readScientProjectPins(fixture.root))).toEqual([]);
+    }),
+  );
+
+  it.effect("a folder never set up as a project still reads My Library, and stays as it was", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const root = NodePath.join(fixture.base, "plain");
+      const record = yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(root);
+        return libraryRecord(fixture, "plain", { title: "Sepsis outcomes", note: "Private note" });
+      });
+      const plain = { ...fixture, root };
+      const read = { write: false };
+      expect(yield* run(listScientSourcesForInvocation({}), plain, read)).toMatchObject({
+        records: [],
+        total: 0,
+        libraryTotal: 1,
+        warning: expect.stringContaining("not set up"),
+      });
+      expect(
+        (yield* run(listScientSourcesForInvocation({ scope: "library" }), plain, read)).records,
+      ).toMatchObject([{ sourceId: record.sourceId }]);
+      expect(
+        yield* run(
+          getScientSourceForInvocation({ sourceId: record.sourceId, uses: true }),
+          plain,
+          read,
+        ),
+      ).toMatchObject({ title: "Sepsis outcomes", note: null });
+      expect(
+        (yield* run(searchScientSourcesForInvocation({ query: "sepsis" }), plain, read)).hits,
+      ).toEqual([]);
+      expect(yield* Effect.promise(() => folderBytes(root))).toEqual([]);
+    }),
+  );
+
+  it.effect("a Zotero import goes on only for the project it began in", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const other = NodePath.join(fixture.base, "zotero-other");
+      const runId = "agent_zotero_large";
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(other);
+        await initializeScientProject({ root: other });
+        await ensureScientLibrary(fixture.libraryRoot);
+        await createSourceImportOperation({
+          root: fixture.library,
+          operationId: runId,
+          adapter: "zotero",
+          itemKeys: ["ABCD2345"],
+          pinInstanceId: await libraryImportPinInstance(fixture.library, fixture.root),
+          run: { runId, part: 1, remaining: 1, scope: { kind: "library" } },
+        });
+      });
+      const options = { others: { other: { title: "Other", root: other } } };
+      const goOn = (projectId: string) =>
+        run(importZoteroForInvocation({ runId, projectId }), fixture, options).pipe(
+          Effect.match({ onFailure: ({ message }) => message, onSuccess: () => "went on" }),
+        );
+      expect(yield* goOn("other")).toContain("adds to another project");
+      expect(yield* goOn("project-sources-library")).not.toContain("adds to another project");
       expect(yield* Effect.promise(() => readScientProjectPins(other))).toEqual([]);
     }),
   );
