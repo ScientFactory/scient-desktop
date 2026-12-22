@@ -54,6 +54,7 @@ import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import ACCOUNT_ICONS from "./accountIcons.json";
 import { activeProfiles } from "./activeProfiles";
 import { type KeyUseSources, referencedKeyUses } from "./keyUses";
+import { READY_DETAIL, UNIVERSITY_STATUS_LABELS } from "./universityView";
 import type { MessageResolver } from "~/i18n/messages";
 
 /** A site's saved accounts that sign in with this profile (no profile means the new-tab one). */
@@ -1229,18 +1230,18 @@ export function accountStatusLabel(
     return signIn?.state === "failed" ? resolve(msg("Key refused")) : null;
   const university = account.details && universityDetails(account.details);
   if (!signIn) return university ? resolve(msg("Not signed in yet")) : null;
-  // Its session ended or is unknown, or a failure's hold has lifted, which Scient mends by itself:
-  // that is only a detail.
+  // Its session ended or is unknown, or a failure's hold has lifted, which Scient mends by itself.
+  // "Signed out" there would read as something for the person to fix; a failure is worth knowing.
   if (
     ready &&
     university &&
     (signIn.state === "signed-out" || signIn.state === "unknown" || signIn.state === "failed")
   ) {
-    const session =
-      signIn.state === "signed-out"
-        ? resolve(msg("Signed out"))
-        : accountStatusLabel(account, relativeTime, resolve, interrupted);
-    return `${resolve(msg({ context: "university sign-in status: Scient can sign in by itself" })`Ready`)} · ${session}`;
+    const detail =
+      signIn.state === "failed"
+        ? accountStatusLabel(account, relativeTime, resolve, interrupted)
+        : resolve(READY_DETAIL);
+    return `${resolve(UNIVERSITY_STATUS_LABELS.ready)} · ${detail}`;
   }
   switch (signIn.state) {
     case "signed-in": {

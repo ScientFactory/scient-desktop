@@ -807,7 +807,7 @@ describe("account status", () => {
     expect(label({ handoffs: [], needsYou: [] })).toBe("Interrupted");
   });
 
-  it("calls a university Scient can sign in again by itself Ready, its session a detail", () => {
+  it("calls a university Scient can sign in again by itself Ready, never signed out", () => {
     const university = {
       details: {
         kind: "website",
@@ -820,10 +820,13 @@ describe("account status", () => {
     ).toBe("Signed in");
     const ended = { ...university, signIn: { state: "signed-out" as const, at } };
     expect(accountStatusLabel(ended, relative, mSource)).toBe("Sign in needed");
-    expect(accountStatusLabel(ended, relative, mSource, false, true)).toBe("Ready · Signed out");
+    // regression: "Ready · Signed out" read as a connection the person had to mend.
+    expect(accountStatusLabel(ended, relative, mSource, false, true)).toBe(
+      "Ready · Signs in when needed",
+    );
     const unknown = { ...university, signIn: { state: "unknown" as const, at } };
     expect(accountStatusLabel(unknown, relative, mSource, false, true)).toBe(
-      "Ready · Couldn't check",
+      "Ready · Signs in when needed",
     );
     // A failure holds it a while; once Scient can sign in again, the failure is the detail.
     const failed = { ...university, signIn: { state: "failed" as const, at } };

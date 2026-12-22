@@ -1,9 +1,9 @@
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   type PreviewAutomationStatus,
-  type BrowserProfileRecord,
   type AccountId,
   type AccountFilledTab,
+  type AccountsSnapshot,
   type AccountSummary,
   type EnvironmentId,
   type UniversityBrowseInput,
@@ -17,14 +17,15 @@ import {
 } from "@t3tools/shared/scientPaperLinks";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
-import { userRunInvocation } from "./checkAccounts.ts";
+import { reconnectUniversity, userRunInvocation } from "./checkAccounts.ts";
 import { signedOutHere } from "./signOuts.ts";
 import { AccountsService } from "./AccountsService.ts";
-import { browsingUniversities } from "@t3tools/shared/scientUniversityGroups";
+import { articleUniversities } from "@t3tools/shared/scientAccountSignIn";
 import { isUniversityPage } from "./signInTabs.ts";
 import { routeSteps, routeUniversities, type RouteStep } from "../papers/paperRoutes.ts";
 import { workedAt } from "../papers/paperAttempt.ts";
@@ -36,6 +37,8 @@ const NO_ROUTE_MEMORY_MS = 60 * 60 * 1000;
 
 /** A reroute counts as access only once the journal's own page came back to the tab: until then. */
 const CONFIRM_MS = 2 * 60 * 1000;
+/** Someone has read an article this long as it is: it isn't reloaded under them any more. */
+const RECONNECT_WAIT = "60 seconds";
 
 /**
  * Per profile and journal: when it was brought in, or found to have no way in through a university.
@@ -165,16 +168,14 @@ const stepAnswer = Effect.fn("University.stepAnswer")(function* (
 });
 
 /**
- * A journal article the person opened is reloaded once through their university, so the journal
- * knows them as the university's reader without any button. Only a university the person is
- * signed in to and has enabled in this profile, and only journal articles on the public web; OpenAthens
- * is told the article's DOI link or its plain address, nothing else the person browses.
+ * Reloads a journal article once through a university enabled in this profile, signing back in
+ * first, in the background, where its session ended and Scient can alone. Only articles on the
+ * public web; OpenAthens learns the article's plain address, nothing else the person browses.
  */
 export const openThroughUniversity = Effect.fn("University.browse")(function* (
   input: UniversityBrowseInput,
   environmentId: EnvironmentId,
-  accounts: ReadonlyArray<AccountSummary>,
-  profiles: ReadonlyArray<BrowserProfileRecord> = [],
+  snapshot: AccountsSnapshot,
 ) {
   if (!URL.canParse(input.url)) return { routed: false };
   const page = new URL(input.url);
@@ -185,7 +186,8 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
   )
     return { routed: false };
   const worked = workedAt(publisherOf(input.url));
-  const allowed = browsingUniversities(accounts, profiles, input.profileId);
+  const now = yield* Clock.currentTimeMillis;
+  const allowed = articleUniversities(snapshot, input.profileId, now);
   if (!allowed.length) return { routed: false };
   const candidates = routeUniversities(
     allowed.filter((account) => !isUniversityPage(universityDetails(account.details)!, input.url)),
@@ -199,7 +201,6 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
     const last = remembered.get(key);
     return last !== undefined && at - last.at < last.forMs;
   };
-  const now = yield* Clock.currentTimeMillis;
   if (known(routedKey, now)) return { routed: false };
   // A reroute waits for its own tab to come back with the article; no other call confirms it.
   const pendingKey = `${routedKey}|${input.tabId}`;
@@ -281,16 +282,38 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
       worked,
     ).filter((step) => step.account !== undefined);
     for (const step of steps) {
-      const university = step.account!;
-      if (yield* signedOutHere(university, input.profileId)) continue;
+      const listed = step.account!;
+      if (yield* signedOutHere(listed, input.profileId)) continue;
       const answer = yield* stepAnswer(step, article);
-      const at = yield* Clock.currentTimeMillis;
       const lastOfRow = !steps.some(
-        (other) => steps.indexOf(other) > steps.indexOf(step) && other.account === university,
+        (other) => steps.indexOf(other) > steps.indexOf(step) && other.account === listed,
       );
       if (answer.kind === "none" && lastOfRow)
-        remembered.set(noneKey(university), { at, forMs: NO_ROUTE_MEMORY_MS });
+        remembered.set(noneKey(listed), {
+          at: yield* Clock.currentTimeMillis,
+          forMs: NO_ROUTE_MEMORY_MS,
+        });
       if (answer.kind !== "route") continue;
+      // Its session ended. The sign-in goes on if this page stops waiting: the next one needs it.
+      const university =
+        listed.signIn?.state === "signed-in"
+          ? listed
+          : yield* reconnectUniversity(listed.accountId, environmentId).pipe(
+              Effect.forkDetach,
+              Effect.flatMap(Fiber.join),
+              Effect.timeoutOption(RECONNECT_WAIT),
+              Effect.map(Option.getOrUndefined),
+            );
+      if (!university) return { routed: false };
+      // The way in was read from the row as listed. Edited meanwhile, the next article reads it anew.
+      if (
+        university !== listed &&
+        !routeSteps({ landingUrl: article.url, articleUrl: article.url }, [university]).some(
+          (now) => now.route === step.route && now.url === step.url,
+        )
+      )
+        return { routed: false };
+      const at = yield* Clock.currentTimeMillis;
       // Only the page the person is still on is reloaded; a newer one is theirs.
       const still = yield* invoke<unknown>("evaluate", { expression: whereScript }).pipe(
         Effect.orElseSucceed(() => null),
@@ -302,8 +325,11 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
       if (yield* signedOutHere(university, input.profileId)) return { routed: false };
       const current = yield* (yield* AccountsService).snapshot;
       if (
-        !browsingUniversities(current.accounts, current.profiles ?? [], input.profileId).some(
-          (row) => row.accountId === university.accountId && row.updatedAt === university.updatedAt,
+        !articleUniversities(current, input.profileId, at).some(
+          (row) =>
+            row.accountId === university.accountId &&
+            row.updatedAt === university.updatedAt &&
+            row.signIn?.state === "signed-in",
         )
       )
         return { routed: false };

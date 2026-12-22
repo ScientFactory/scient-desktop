@@ -8,6 +8,7 @@ import {
   browsingUniversities,
   glanceKey,
   signOutHosts,
+  signOutHostsIn,
   universityGroups,
 } from "./scientUniversityGroups.ts";
 
@@ -135,6 +136,23 @@ describe("university browsing profiles", () => {
     ).toEqual([]);
     expect(browsingUniversities([member], [], "default")).toEqual([member]);
     expect(browsingUniversities([connected()], [work], "work")).toEqual([]);
+  });
+  it("keeps an OpenAthens session another membership uses in that profile, wherever its row is", () => {
+    const own = connected();
+    const link = "https://go.openathens.net/redirector/tau.ac.il?url={url}";
+    const shared = (universityProfiles: unknown) =>
+      row("acc_tau", {
+        sites: ["tau.ac.il"],
+        username: "else@tau.ac.il",
+        proxyUrl: link,
+        profileId: "work",
+        universityProfiles,
+      });
+    // regression: only rows stored in the profile counted, so the shared one's session was cleared.
+    expect(signOutHostsIn([own], [own, shared("all")], [], "default")).not.toContain(
+      "openathens.net",
+    );
+    expect(signOutHostsIn([own], [own, shared([])], [], "default")).toContain("openathens.net");
   });
   it("respects local membership, ambiguous accounts, sign-out and session limits", () => {
     const member = connected({ universityProfiles: "all" });
