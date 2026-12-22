@@ -3426,7 +3426,7 @@ const make = Effect.gen(function* () {
                 Effect.ignore({ log: true }),
                 Effect.andThen(
                   instance.driverKind === "scient"
-                    ? Effect.void
+                    ? providerRegistry.synchronizeInstanceSnapshot(instance)
                     : providerRegistry.refreshInstance(instance.instanceId),
                 ),
               ),

@@ -11,7 +11,7 @@ import { ompTarget } from "./omp/OmpTarget.ts";
 const at = "2026-12-22T12:00:00.000Z";
 
 describe("Scient native model freshness", () => {
-  it.effect.each(["fresh", "failed", "legacy", "omp"] as const)(
+  it.effect.each(["fresh", "failed", "legacy", "omp", "transport"] as const)(
     "projects %s discovery honestly",
     (scenario) =>
       Effect.gen(function* () {
@@ -26,6 +26,22 @@ describe("Scient native model freshness", () => {
               const wire = yield* makeOmpScriptedWire((command) => {
                 commands.push(command);
                 const fresh = command.type === "refresh_models";
+                if (command.type === "get_available_commands" && scenario === "transport")
+                  return {
+                    type: "response",
+                    id: command.id,
+                    command: command.type,
+                    success: false,
+                    error: "Process closed during auxiliary listing",
+                  };
+                if (fresh && scenario === "transport")
+                  return {
+                    type: "response",
+                    id: command.id,
+                    command: command.type,
+                    success: false,
+                    error: "Synthetic transport failure",
+                  };
                 return {
                   type: "response",
                   id: command.id,
@@ -41,6 +57,9 @@ describe("Scient native model freshness", () => {
                               id: fresh && scenario === "fresh" ? "new-model" : "cached-model",
                             },
                           ],
+                          ...(!fresh && scenario === "transport"
+                            ? { freshness: { lastSuccessAt: at, pending: false, error: null } }
+                            : {}),
                           ...(fresh
                             ? {
                                 freshness: {
@@ -71,11 +90,23 @@ describe("Scient native model freshness", () => {
         expect(refreshes).toHaveLength(scenario === "legacy" || scenario === "omp" ? 0 : 1);
         if (refreshes[0]) expect(refreshes[0].force).toBe(true);
         if (scenario === "fresh")
-          expect(result.modelFreshness).toEqual({ lastSuccessAt: at, pending: false, error: null });
+          expect(result.modelFreshness).toEqual({
+            supported: true,
+            lastSuccessAt: at,
+            pending: false,
+            error: null,
+          });
         if (scenario === "failed")
           expect(result.modelFreshness?.error).toBe("Remote discovery failed");
         if (scenario === "legacy") expect(result.modelFreshness?.lastSuccessAt).toBeNull();
         if (scenario === "omp") expect(result.modelFreshness).toBeUndefined();
+        if (scenario === "transport") {
+          expect(
+            commands.filter((command) => command.type === "get_available_models"),
+          ).toHaveLength(1);
+          expect(result.modelFreshness?.lastSuccessAt).toBe(at);
+          expect(result.modelFreshness?.error).toContain("Could not refresh");
+        }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

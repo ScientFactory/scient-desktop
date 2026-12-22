@@ -199,6 +199,11 @@ export interface ProviderRegistryShape {
    */
   readonly refreshModelCatalog: Effect.Effect<void>;
 
+  /** Publish an already-refreshed current instance through the canonical registry merge. */
+  readonly synchronizeInstanceSnapshot: (
+    instance: ProviderInstance,
+  ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+
   /**
    * Refresh usage limits without login-shell PATH, maintenance, or full health probes.
    * `fresh` marks a user's refresh; see `ManagedServerProvider.refreshUsage`.
@@ -1004,6 +1009,7 @@ export const layer = Layer.effect(
         readonly publish?: boolean;
         readonly persist?: boolean;
         readonly replace?: boolean;
+        readonly reportedBy?: ProviderInstance;
       },
     ) {
       const manifest = yield* manifestService.current;
@@ -1014,6 +1020,8 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         },
       );
+      if (options?.reportedBy && !(yield* isCurrentInstance(options.reportedBy)))
+        return yield* Ref.get(providersRef);
       const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
@@ -1083,6 +1091,7 @@ export const layer = Layer.effect(
       provider: ServerProvider,
       options?: {
         readonly publish?: boolean;
+        readonly reportedBy?: ProviderInstance;
       },
     ) {
       // Latest-version status cannot resolve a failed recommended-version install.
@@ -1235,6 +1244,17 @@ export const layer = Layer.effect(
       instanceRegistry
         .getInstance(instance.instanceId)
         .pipe(Effect.map((current) => current === instance));
+
+    const synchronizeInstanceSnapshot = Effect.fn("synchronizeInstanceSnapshot")(function* (
+      instance: ProviderInstance,
+    ) {
+      if (!(yield* isCurrentInstance(instance))) return yield* Ref.get(providersRef);
+      const source = buildSnapshotSource(instance);
+      const snapshot = yield* source.getSnapshot;
+      if (!(yield* isCurrentInstance(instance))) return yield* Ref.get(providersRef);
+      const correlated = yield* correlateSnapshotWithSource(source, snapshot);
+      return yield* syncProvider(correlated, { reportedBy: instance });
+    });
 
     const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
       const providerSource = buildSnapshotSource(instance);
@@ -2343,6 +2363,7 @@ export const layer = Layer.effect(
 
     return {
       getProviders: Ref.get(providersRef),
+      synchronizeInstanceSnapshot,
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>
@@ -2403,6 +2424,9 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
   ProviderRegistry,
   ProviderRegistry.of({
     getProviders: Effect.succeed([]),
+    synchronizeInstanceSnapshot: Effect.fn("ProviderRegistry.synchronizeInstanceSnapshot")(() =>
+      Effect.succeed([]),
+    ),
     preloadAdapter: Effect.fn("ProviderRegistry.preloadAdapter")(() => Effect.void),
     refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
     refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),

@@ -168,6 +168,8 @@ function makeHarness(options?: {
 
     const registry: ProviderRegistryShape = {
       getProviders: SubscriptionRef.get(providersRef),
+      // SCIENT-FORK: publish a completed model refresh without a probe.
+      synchronizeInstanceSnapshot: () => SubscriptionRef.get(providersRef),
       refresh: () => SubscriptionRef.get(providersRef),
       prepareUpdate: () => Effect.void,
       preloadAdapter: () => Effect.void,

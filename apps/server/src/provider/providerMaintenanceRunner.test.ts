@@ -224,6 +224,8 @@ function makeRegistry(
 
     const registry: ProviderRegistry.ProviderRegistry["Service"] = {
       getProviders: Ref.get(providersRef),
+      // SCIENT-FORK: publish a completed model refresh without a probe.
+      synchronizeInstanceSnapshot: () => Ref.get(providersRef),
       refresh: () => Ref.get(providersRef),
       refreshInstance: () => Ref.get(providersRef),
       // SCIENT-FORK:START — Scient's registry service surface.

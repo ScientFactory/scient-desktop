@@ -372,6 +372,7 @@ export type McpStartupFailure = typeof McpStartupFailure.Type;
 export const ServerProvider = Schema.Struct({
   modelFreshness: Schema.optionalKey(
     Schema.Struct({
+      supported: Schema.optionalKey(Schema.Boolean),
       lastSuccessAt: Schema.NullOr(IsoDateTime),
       pending: Schema.Boolean,
       error: Schema.NullOr(Schema.String),

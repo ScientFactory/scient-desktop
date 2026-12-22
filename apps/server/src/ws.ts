@@ -2803,16 +2803,9 @@ export const layerServerConfigWsRpc = (options: {
                       }),
                   ),
                 );
-                providers =
-                  instance.driverKind === "scient"
-                    ? providers
-                    : yield* providerRegistry.refreshInstance(instance.instanceId);
-                if (instance.driverKind === "scient") {
-                  const refreshed = yield* instance.snapshot.getSnapshot;
-                  providers = providers.map((provider) =>
-                    provider.instanceId === instance.instanceId ? refreshed : provider,
-                  );
-                }
+                providers = yield* instance.driverKind === "scient"
+                  ? providerRegistry.synchronizeInstanceSnapshot(instance)
+                  : providerRegistry.refreshInstance(instance.instanceId);
               }
             }
             const { instanceId, cwd } = input;

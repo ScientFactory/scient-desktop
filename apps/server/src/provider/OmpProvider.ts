@@ -193,18 +193,21 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
         ...(cwd === undefined ? {} : { cwd }),
       });
       const force = yield* ForceNativeModelRefresh;
+      let preflight: OmpRpcAvailableModels | undefined;
+      const readModels = client.getModels().pipe(
+        Effect.tap((models) =>
+          Effect.sync(() => {
+            preflight = models;
+          }),
+        ),
+      );
       const modelList = (
         target.driverKind === "scient" && client.modelDiscoveryRefresh
-          ? client.getModels().pipe(
-              Effect.andThen(client.command({ type: "refresh_models", force })),
-              Effect.flatMap((response) => decodeAvailableModels(response.data)),
-              Effect.mapError(
-                (cause) =>
-                  new OmpRpcProtocolError({ detail: "Scient Agent model refresh failed.", cause }),
-              ),
-              Effect.catch(() =>
-                client.getModels().pipe(
-                  Effect.map((cached) => ({
+          ? readModels.pipe(
+              Effect.flatMap((cached) =>
+                client.command({ type: "refresh_models", force }).pipe(
+                  Effect.flatMap((response) => decodeAvailableModels(response.data)),
+                  Effect.orElseSucceed(() => ({
                     ...cached,
                     freshness: {
                       lastSuccessAt: cached.freshness?.lastSuccessAt ?? null,
@@ -215,7 +218,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
                 ),
               ),
             )
-          : client.getModels()
+          : readModels
       ).pipe(
         Effect.tapError((error) =>
           Effect.logWarning(`${target.name} provider model discovery failed.`, {
@@ -226,13 +229,26 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
         ),
       );
       const accountList = readAccounts ? readAccounts(client) : Effect.undefined;
-      return yield* Effect.all([modelList, client.getCommands(), accountList], {
+      // A failed auxiliary command listing must not discard a model list already read
+      // from this same Scient Agent process (including a retained preflight on exit).
+      const commands =
+        target.driverKind === "scient" && client.modelDiscoveryRefresh
+          ? client
+              .getCommands()
+              .pipe(
+                Effect.catch((error) =>
+                  preflight === undefined ? Effect.fail(error) : Effect.succeed({ commands: [] }),
+                ),
+              )
+          : client.getCommands();
+      return yield* Effect.all([modelList, commands, accountList], {
         concurrency: "unbounded",
       }).pipe(
         Effect.map(([models, commands, accounts]) => ({
           version: client.version,
           models: models.models,
           freshness: models.freshness,
+          supportsRefresh: client.modelDiscoveryRefresh === true,
           commands: commands.commands,
           accounts,
           modelConnections: client.assessModelConnections?.(models.models),
@@ -249,6 +265,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
                     version: client.version,
                     models: [],
                     freshness: undefined,
+                    supportsRefresh: client.modelDiscoveryRefresh === true,
                     commands: [],
                     accounts: undefined,
                     modelConnections: undefined,
@@ -326,11 +343,15 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     ...provider,
     ...(target.driverKind === "scient"
       ? {
-          modelFreshness: discovery.value.freshness ?? {
-            lastSuccessAt: null,
-            pending: false,
-            error:
-              "This Agent version cannot refresh native models. Update Scient Agent to enable it.",
+          modelFreshness: {
+            ...(discovery.value.freshness ?? {
+              lastSuccessAt: null,
+              pending: false,
+              error: discovery.value.supportsRefresh
+                ? "Scient Agent did not report model freshness."
+                : null,
+            }),
+            supported: discovery.value.supportsRefresh,
           },
         }
       : {}),

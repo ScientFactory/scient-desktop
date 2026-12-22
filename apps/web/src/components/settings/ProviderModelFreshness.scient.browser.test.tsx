@@ -104,3 +104,21 @@ it.each(["pending", "failed"] as const)("retains last success while %s", async (
       : "Could not refresh models. The saved list is still available.",
   );
 });
+
+it.each([false, true])(
+  "distinguishes model refresh capability %s from an empty timestamp",
+  async (supported) => {
+    await using screen = await renderCard(
+      provider({
+        driver: ProviderDriverKind.make("scient"),
+        instanceId: ProviderInstanceId.make("scient"),
+        modelFreshness: { supported, lastSuccessAt: null, pending: false, error: null },
+      }),
+      "editor",
+    );
+    expect(screen.container.textContent?.includes("Update Scient Agent to enable it.")).toBe(
+      !supported,
+    );
+    expect(screen.container.textContent).not.toContain("Could not refresh models.");
+  },
+);

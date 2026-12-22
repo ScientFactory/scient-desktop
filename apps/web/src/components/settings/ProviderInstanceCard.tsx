@@ -1599,7 +1599,7 @@ export function ProviderInstanceCard({
                 ) : null}
                 {liveProvider.modelFreshness.pending ? (
                   <p>{gt`Refreshing models…`}</p>
-                ) : liveProvider.modelFreshness.error?.startsWith("This Agent version") ? (
+                ) : liveProvider.modelFreshness.supported === false ? (
                   <p>{gt`Model freshness is unavailable. Update Scient Agent to enable it.`}</p>
                 ) : liveProvider.modelFreshness.error ? (
                   <p>{gt`Could not refresh models. The saved list is still available.`}</p>

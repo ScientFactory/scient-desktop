@@ -241,4 +241,22 @@ describe("ProviderModelFreshness", () => {
       assert.deepStrictEqual(refreshed, ["antigravity"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+  // SCIENT-FORK:START — private harness verifies account-specific operations don't consume attempts.
+  it.effect("defers account-specific sign-in without consuming the retry interval", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      yield* TestClock.setTime(START);
+      const accountOperation = { status: "awaiting_auth" };
+      const worker = yield* harness({
+        providers: [provider("antigravity", true, { operation: null, accountOperation })],
+        stateDir,
+      });
+      yield* worker.refreshStale;
+      assert.deepStrictEqual(worker.refreshed, []);
+      accountOperation.status = "connected";
+      yield* worker.refreshStale;
+      assert.deepStrictEqual(worker.refreshed, ["antigravity"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+  // SCIENT-FORK:END
 });

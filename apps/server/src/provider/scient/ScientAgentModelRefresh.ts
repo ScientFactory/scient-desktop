@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -16,71 +17,137 @@ export const makeScientAgentModelRefresh = Effect.fn("makeScientAgentModelRefres
   snapshot: ManagedServerProvider,
   instanceId: ProviderInstanceId,
 ) {
+  const scope = yield* Effect.scope;
   const gate = yield* Semaphore.make(1);
-  const refreshingModels = yield* Ref.make(false);
-  const modelChanges = yield* Effect.acquireRelease(
-    PubSub.unbounded<ServerProvider>(),
-    PubSub.shutdown,
-  );
-  const withPending = (provider: ServerProvider, pending: boolean): ServerProvider =>
-    pending
+  const flights = yield* Ref.make(new Map<boolean, Deferred.Deferred<void, ProviderDriverError>>());
+  const modelChanges = yield* Effect.acquireRelease(PubSub.unbounded<void>(), PubSub.shutdown);
+  const lastKnown = yield* Ref.make<ServerProvider | undefined>(undefined);
+  const decorate = Effect.fn("ScientAgentModelRefresh.decorate")(function* (
+    provider: ServerProvider,
+  ) {
+    const previous = yield* Ref.get(lastKnown);
+    // A failure has no account list. Retain this instance's last successful observation only;
+    // authoritative changed account lists or executable versions reset that observation.
+    const accountKey = (entry: ServerProvider) =>
+      JSON.stringify(
+        entry.connection?.accounts
+          ?.filter((account) => account.connected)
+          .map((account) => ({ id: account.id, email: account.email, emails: account.emails }))
+          .toSorted((left, right) => left.id.localeCompare(right.id)),
+      );
+    const sameIdentity =
+      previous !== undefined &&
+      (previous.version === provider.version ||
+        (provider.status === "error" && provider.version === null)) &&
+      (provider.connection?.accounts === undefined ||
+        accountKey(previous) === accountKey(provider));
+    const current =
+      provider.modelFreshness || provider.status !== "error"
+        ? provider
+        : {
+            ...provider,
+            modelFreshness: {
+              lastSuccessAt: sameIdentity
+                ? (previous?.modelFreshness?.lastSuccessAt ?? null)
+                : null,
+              pending: false,
+              error: "Could not refresh models. Showing the saved list.",
+            },
+          };
+    if (current.modelFreshness) yield* Ref.set(lastKnown, current);
+    const pending = (yield* Ref.get(flights)).size > 0;
+    return pending
       ? {
-          ...provider,
+          ...current,
           modelFreshness: {
-            lastSuccessAt: provider.modelFreshness?.lastSuccessAt ?? null,
-            error: provider.modelFreshness?.error ?? null,
+            lastSuccessAt: current.modelFreshness?.lastSuccessAt ?? null,
+            error: current.modelFreshness?.error ?? null,
+            ...current.modelFreshness,
             pending: true,
           },
         }
-      : provider;
-  const publishPending = (pending: boolean) =>
-    Ref.set(refreshingModels, pending).pipe(
-      Effect.andThen(snapshot.getSnapshot),
-      Effect.flatMap((provider) => PubSub.publish(modelChanges, withPending(provider, pending))),
-      Effect.asVoid,
+      : current;
+  });
+  const publish = snapshot.getSnapshot.pipe(
+    Effect.flatMap(decorate),
+    Effect.andThen(PubSub.publish(modelChanges, undefined)),
+    Effect.asVoid,
+  );
+  const refreshModels = (options?: {
+    readonly force?: boolean;
+  }): Effect.Effect<void, ProviderDriverError> =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const force = options?.force !== false;
+        const claim = yield* Ref.modify(
+          flights,
+          (
+            current,
+          ): readonly [
+            {
+              readonly owner: boolean;
+              readonly done: Deferred.Deferred<void, ProviderDriverError>;
+              readonly first: boolean;
+            },
+            Map<boolean, Deferred.Deferred<void, ProviderDriverError>>,
+          ] => {
+            const existing = current.get(force) ?? (!force ? current.get(true) : undefined);
+            if (existing) return [{ owner: false, done: existing, first: false }, current] as const;
+            const done = Deferred.makeUnsafe<void, ProviderDriverError>();
+            return [
+              { owner: true, done, first: current.size === 0 },
+              new Map(current).set(force, done),
+            ] as const;
+          },
+        );
+        if (claim.owner) {
+          if (claim.first) yield* publish;
+          yield* restore(
+            gate.withPermits(1)(
+              snapshot.refresh.pipe(
+                Effect.provideService(ForceNativeModelRefresh, force),
+                Effect.flatMap(decorate),
+                Effect.flatMap((result) =>
+                  result.modelFreshness?.supported !== false && result.modelFreshness?.error
+                    ? Effect.fail(
+                        new ProviderDriverError({
+                          driver: ProviderDriverKind.make("scient"),
+                          instanceId,
+                          detail: result.modelFreshness.error,
+                        }),
+                      )
+                    : Effect.void,
+                ),
+              ),
+            ),
+          ).pipe(
+            Effect.exit,
+            Effect.flatMap((exit) =>
+              Effect.gen(function* () {
+                const empty = yield* Ref.modify(flights, (current) => {
+                  const next = new Map(current);
+                  next.delete(force);
+                  return [next.size === 0, next] as const;
+                });
+                if (empty) yield* publish;
+                yield* Deferred.done(claim.done, exit);
+              }),
+            ),
+            Effect.forkIn(scope),
+          );
+        }
+        return yield* restore(Deferred.await(claim.done));
+      }),
     );
-  const refreshNativeModels = (force: boolean) =>
-    gate.withPermits(1)(
-      publishPending(true).pipe(
-        Effect.andThen(
-          snapshot.refresh.pipe(Effect.provideService(ForceNativeModelRefresh, force)),
-        ),
-        Effect.flatMap((result) =>
-          result.modelFreshness?.error || !result.modelFreshness?.lastSuccessAt
-            ? Effect.fail(
-                new ProviderDriverError({
-                  driver: ProviderDriverKind.make("scient"),
-                  instanceId,
-                  detail:
-                    result.modelFreshness?.error ??
-                    "Model freshness is unavailable. Update Scient Agent to enable it.",
-                }),
-              )
-            : Effect.void,
-        ),
-        Effect.ensuring(publishPending(false)),
-      ),
-    );
-  // Share overlapping picker checks and clicks within this instance; never share accounts.
-  const forceModels = yield* Effect.cachedWithTTL(refreshNativeModels(true), "1 second");
-  const staleModels = yield* Effect.cachedWithTTL(refreshNativeModels(false), "1 second");
-  const modelSnapshot = {
-    ...snapshot,
-    getSnapshot: Effect.all([snapshot.getSnapshot, Ref.get(refreshingModels)]).pipe(
-      Effect.map(([provider, pending]) => withPending(provider, pending)),
-    ),
-    streamChanges: Stream.merge(
-      snapshot.streamChanges.pipe(
-        Stream.mapEffect((provider) =>
-          Ref.get(refreshingModels).pipe(Effect.map((pending) => withPending(provider, pending))),
-        ),
-      ),
-      Stream.fromPubSub(modelChanges),
-    ),
-  };
   return {
-    snapshot: modelSnapshot,
-    refreshModels: (options?: { readonly force?: boolean }) =>
-      options?.force === false ? staleModels : forceModels,
+    snapshot: {
+      ...snapshot,
+      getSnapshot: snapshot.getSnapshot.pipe(Effect.flatMap(decorate)),
+      streamChanges: Stream.merge(
+        snapshot.streamChanges.pipe(Stream.map(() => undefined)),
+        Stream.fromPubSub(modelChanges),
+      ).pipe(Stream.mapEffect(() => snapshot.getSnapshot.pipe(Effect.flatMap(decorate)))),
+    },
+    refreshModels,
   };
 });
