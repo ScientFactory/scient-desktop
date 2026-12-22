@@ -76,6 +76,27 @@ it("finds one record by its text, never by a ref or position", () => {
   expect(focusSnapshot(cards, "", "e332").matches).toBe(0);
 });
 
+it("brings the value beside a matching label", () => {
+  const terms = Array.from(
+    { length: 9 },
+    (_, i) => `  - term: Field ${i}\n  - definition: Value ${i}`,
+  );
+  const tree = [
+    "- main:",
+    "  - paragraph:",
+    '    - strong: "Born:"',
+    "    - text: December 24, 1973",
+    "  - paragraph: Unrelated.",
+    "- generic:",
+    ...terms,
+  ].join("\n");
+  const born = focusSnapshot(tree, "", "born").accessibilityTree;
+  expect(born).toContain("December 24, 1973");
+  const field = focusSnapshot(tree, "", "field 4").accessibilityTree;
+  expect(field).toContain("Value 4");
+  expect(field).not.toContain("Value 5");
+});
+
 it("brings a heading's section, up to the next heading of its level", () => {
   const { accessibilityTree } = focusSnapshot(
     [

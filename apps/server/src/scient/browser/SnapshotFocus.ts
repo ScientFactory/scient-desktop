@@ -8,6 +8,8 @@ const TREE_BUDGET = 7_000;
 const FOCUSED_TREE_BUDGET = 5_000;
 const FOCUSED_TEXT_BUDGET = 2_000;
 const MAX_TABLE_ROWS = 18;
+/** The most lines a group may have to come with a match inside it. */
+const MAX_GROUP_LINES = 8;
 
 const RECORD = /^(?:row|article|listitem)$/;
 const TABLE = /^(?:table|grid|treegrid)$/;
@@ -195,6 +197,15 @@ const addTable = (selection: Selection, nodes: ReadonlyArray<Node>, table: Node)
   return added && chosen.length === data.length;
 };
 
+/** Adds a match with what is beside it: a label alone says nothing without its value. */
+const addMatch = (selection: Selection, nodes: ReadonlyArray<Node>, node: Node) => {
+  let group = node;
+  while (group.parent && group.parent.end - group.parent.index <= MAX_GROUP_LINES)
+    group = group.parent;
+  const next = nodes[group.end];
+  selection.add(group, { end: next?.role === "definition" ? next.end : group.end });
+};
+
 const matchingText = (text: string, needle: string) => {
   const kept: Array<string> = [];
   let left = FOCUSED_TEXT_BUDGET;
@@ -229,7 +240,7 @@ export const focusSnapshot = (tree: string, text: string, query: string) => {
     if (selection.has(node) && !heading) continue;
     if (table) complete = addTable(selection, nodes, table) && complete;
     else if (node.record) selection.addRecord(node.record);
-    else selection.add(node, { end: node.end });
+    else addMatch(selection, nodes, node);
     if (heading && !closest(heading, SITE_CHROME))
       complete = addSection(selection, nodes, heading) && complete;
   }
