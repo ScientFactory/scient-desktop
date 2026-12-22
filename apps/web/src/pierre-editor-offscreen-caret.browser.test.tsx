@@ -163,6 +163,24 @@ async function mount() {
       content().dispatchEvent(event);
       expect(event.defaultPrevented, `the editor leaves ${init.key} to the browser`).toBe(false);
     },
+    /** A key the editor handles itself, dispatched without the browser acting on it. */
+    editorKey(init: KeyboardEventInit) {
+      const event = new KeyboardEvent("keydown", {
+        ...init,
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      content().dispatchEvent(event);
+      expect(event.defaultPrevented, `the editor takes ${init.key}`).toBe(true);
+    },
+    /** The click a tap ends with, after the browser has put its caret where the tap was. */
+    tapClick(line: number, pointer: Pointer) {
+      const row = content().querySelector<HTMLElement>(`[data-line="${line + 1}"]`)!;
+      row.dispatchEvent(
+        new PointerEvent("click", { ...pointer, bubbles: true, composed: true, cancelable: true }),
+      );
+    },
     /** The beforeinput of a typed character, before any selectionchange queued so far is read. */
     typeNow(data: string) {
       content().dispatchEvent(
@@ -690,5 +708,103 @@ describe("Pierre editor typing right after the browser moved its selection", () 
     view.typeNow("M");
     expect(view.lineText(0)).toBe("lineM0 text");
     expect(view.lineText(2)).toBe("lineM2 text");
+  });
+
+  it("moves with the editor's arrow keys from where a mouse press put the browser's caret", async () => {
+    await using view = await mount();
+    await placeCaret(view, [CARET]);
+    view.press("pointerdown", 5);
+    view.selectRowEnd(5);
+    view.press("pointerup", 5);
+    view.editorKey({ key: "ArrowLeft" });
+    view.typeNow("K");
+    expect(view.lineText(5)).toBe("line5 texKt");
+    expect(view.lineText(0)).toBe("line0 text");
+  });
+
+  it("extends with Shift+Left the selection Option+Shift+Right made", async () => {
+    await using view = await mount();
+    await placeCaret(view, [{ line: 3, character: 6 }]);
+    view.nativeKey({ key: "ArrowRight", altKey: true, shiftKey: true });
+    view.selectInRow(3, 6, 10);
+    view.editorKey({ key: "ArrowLeft", shiftKey: true });
+    expect(view.caret()).toMatchObject({
+      start: { line: 3, character: 6 },
+      end: { line: 3, character: 9 },
+    });
+    view.typeNow("Z");
+    expect(view.lineText(3)).toBe("line3 Zt");
+  });
+
+  it("indents with Tab where a mouse press put the browser's caret", async () => {
+    await using view = await mount();
+    await placeCaret(view, [CARET]);
+    view.press("pointerdown", 5);
+    view.selectRowEnd(5);
+    view.press("pointerup", 5);
+    view.editorKey({ key: "Tab" });
+    expect(view.lineText(0)).toBe("line0 text");
+    expect(view.lineText(5)).not.toBe("line5 text");
+    expect(view.caret()?.start.line).toBe(5);
+  });
+
+  it("commits a composition where a mouse press put the browser's caret", async () => {
+    await using view = await mount();
+    await placeCaret(view, [CARET]);
+    view.press("pointerdown", 5);
+    view.selectRowEnd(5);
+    view.press("pointerup", 5);
+    const compose = (type: "compositionstart" | "compositionend", data: string) =>
+      view
+        .content()
+        .dispatchEvent(new CompositionEvent(type, { data, bubbles: true, composed: true }));
+    compose("compositionstart", "");
+    compose("compositionend", "漢");
+    expect(view.lineText(5)).toBe("line5 text漢");
+    expect(view.lineText(0)).toBe("line0 text");
+  });
+
+  it("moves every caret with the editor's arrow keys when the browser moves its single selection", async () => {
+    await using view = await mount();
+    await placeCaret(view, [CARET, { line: 2, character: 4 }]);
+    view.nativeKey({ key: "ArrowRight", altKey: true });
+    view.selectInRow(2, 10, 10);
+    view.editorKey({ key: "ArrowRight" });
+    expect(view.editor.getViewState().selections).toMatchObject([
+      { start: { line: 0, character: 5 }, end: { line: 0, character: 5 } },
+      { start: { line: 2, character: 5 }, end: { line: 2, character: 5 } },
+    ]);
+  });
+});
+
+// A tap places the browser's caret with the compatibility mousedown that comes with its click,
+// which can be after the editor has protected its offscreen caret again following the release.
+// The click on the tapped row, with the browser's caret in that row, is the tap's own evidence.
+describe("Pierre editor after a tap that the click confirms", () => {
+  it("types where a late tap put the browser's caret", async () => {
+    await using view = await mount();
+    await activateWithOffscreenCaret(view);
+    view.press("pointerdown", LINES - 5, TOUCH);
+    view.press("pointerup", LINES - 5, TOUCH);
+    // The release's render passes go by without a selection: the offscreen caret is protected.
+    await pierreRenderPasses();
+    view.selectRowEnd(LINES - 5);
+    view.tapClick(LINES - 5, TOUCH);
+    view.typeNow("Q");
+    expect(view.lineText(LINES - 5)).toBe(`line${LINES - 5} textQ`);
+    expect(view.lineText(0)).toBe("line0 text");
+  });
+
+  it("keeps the offscreen caret when the browser's caret is not in the tapped row", async () => {
+    await using view = await mount();
+    await activateWithOffscreenCaret(view);
+    view.press("pointerdown", LINES - 5, TOUCH);
+    view.press("pointerup", LINES - 5, TOUCH);
+    await pierreRenderPasses();
+    view.selectRowEnd(LINES - 8);
+    view.tapClick(LINES - 5, TOUCH);
+    view.typeNow("Q");
+    expect(view.lineText(0)).toBe("lineQ0 text");
+    expect(view.lineText(LINES - 8)).toBe(`line${LINES - 8} text`);
   });
 });

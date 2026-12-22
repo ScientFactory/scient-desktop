@@ -2629,9 +2629,11 @@ In that case the previous caret must never suppress the new click.
 Keep each press separate, let browser navigation take over from a pending
 focus request and ignore a delayed notification of the editor's own caret
 write if the keyboard has already moved the selection. A native selection can
-change before its notification arrives. Read it before typing, cutting or
-pasting after a mouse press or a browser navigation key. A cancelled touch
-or a pen lifted without selecting must leave the offscreen caret protected.
+change before its notification arrives. After a plain or Shift click or a
+browser navigation key, read it before handling an editor command, starting
+a composition, typing, cutting or pasting. For a late touch or pen click,
+accept the browser selection only inside the tapped editor row. A cancelled
+touch or a pen lifted without selecting must leave the offscreen caret protected.
 Run `pierre-editor-offscreen-caret.browser.test.tsx` and the window-shift
 drag tests in `FilePreviewPanel.browser.test.tsx` together on upgrades.
 On a dependency update run `pierre-editor-external-history.browser.test.ts`
