@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
+import { makeScientAgentModelRefresh } from "../scient/ScientAgentModelRefresh.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -472,6 +473,10 @@ export const ScientAgentDriver: ScientProviderDriver<
         ),
       ),
     );
+    const { snapshot: modelSnapshot, refreshModels } = yield* makeScientAgentModelRefresh(
+      snapshot,
+      instanceId,
+    );
     const native = yield* makeScientAgentPluginInventory(
       runPluginCommand,
       (cwd) =>
@@ -591,8 +596,9 @@ export const ScientAgentDriver: ScientProviderDriver<
       displayName,
       accentColor,
       enabled,
-      snapshot,
+      snapshot: modelSnapshot,
       snapshotForCwd: checkProvider,
+      refreshModels,
       orchestrationAdapter,
       textGeneration,
       connectionActions,

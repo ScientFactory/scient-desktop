@@ -1,4 +1,6 @@
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import { OmpRpcAvailableModels } from "effect-omp-rpc/schema";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -75,6 +77,13 @@ const isCommandError = Schema.is(OmpRpcCommandError);
 const isFrameTooLarge = Schema.is(OmpRpcFrameTooLargeError);
 const isProcessExited = Schema.is(OmpRpcProcessExitedError);
 const isExecutableBusy = Schema.is(OmpExecutableBusyError);
+
+export const ForceNativeModelRefresh = Context.Reference<boolean>(
+  "scient/ForceNativeModelRefresh",
+  { defaultValue: () => false },
+);
+
+const decodeAvailableModels = Schema.decodeUnknownEffect(OmpRpcAvailableModels);
 
 const checkedAt = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -183,7 +192,31 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
         extraArgs: OMP_ISOLATED_ARGS,
         ...(cwd === undefined ? {} : { cwd }),
       });
-      const modelList = client.getModels().pipe(
+      const force = yield* ForceNativeModelRefresh;
+      const modelList = (
+        target.driverKind === "scient" && client.modelDiscoveryRefresh
+          ? client.getModels().pipe(
+              Effect.andThen(client.command({ type: "refresh_models", force })),
+              Effect.flatMap((response) => decodeAvailableModels(response.data)),
+              Effect.mapError(
+                (cause) =>
+                  new OmpRpcProtocolError({ detail: "Scient Agent model refresh failed.", cause }),
+              ),
+              Effect.catch(() =>
+                client.getModels().pipe(
+                  Effect.map((cached) => ({
+                    ...cached,
+                    freshness: {
+                      lastSuccessAt: cached.freshness?.lastSuccessAt ?? null,
+                      pending: false,
+                      error: "Could not refresh models. Showing the saved list.",
+                    },
+                  })),
+                ),
+              ),
+            )
+          : client.getModels()
+      ).pipe(
         Effect.tapError((error) =>
           Effect.logWarning(`${target.name} provider model discovery failed.`, {
             errorType: error._tag,
@@ -199,6 +232,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
         Effect.map(([models, commands, accounts]) => ({
           version: client.version,
           models: models.models,
+          freshness: models.freshness,
           commands: commands.commands,
           accounts,
           modelConnections: client.assessModelConnections?.(models.models),
@@ -214,6 +248,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
                 ? Effect.succeed({
                     version: client.version,
                     models: [],
+                    freshness: undefined,
                     commands: [],
                     accounts: undefined,
                     modelConnections: undefined,
@@ -287,5 +322,18 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
         : { message: `${target.name} has no models yet. ${target.noModelsHint}` }),
     },
   });
-  return discovery.value.accounts ? { ...provider, accounts: discovery.value.accounts } : provider;
+  return {
+    ...provider,
+    ...(target.driverKind === "scient"
+      ? {
+          modelFreshness: discovery.value.freshness ?? {
+            lastSuccessAt: null,
+            pending: false,
+            error:
+              "This Agent version cannot refresh native models. Update Scient Agent to enable it.",
+          },
+        }
+      : {}),
+    ...(discovery.value.accounts ? { accounts: discovery.value.accounts } : {}),
+  };
 });

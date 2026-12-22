@@ -4,6 +4,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 
 /** What a target's identity probe learned from an executable. */
 export interface OmpExecutableIdentity {
+  readonly modelDiscoveryRefresh?: boolean;
   /** The product's own version, shown to the user. */
   readonly version: string;
   /**

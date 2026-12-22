@@ -114,8 +114,9 @@ export const makeWorker = Effect.fn("ProviderModelFreshness.makeWorker")(functio
         !instance.enabled ||
         provider?.enabled !== true ||
         !provider.installed ||
-        provider.auth.status !== "authenticated" ||
-        now - (attempts[instance.instanceId] ?? 0) < MODEL_LIST_MAX_AGE_MS ||
+        (provider.driver !== "scient" && provider.auth.status !== "authenticated") ||
+        now - (attempts[instance.instanceId] ?? 0) <
+          (provider.driver === "scient" ? 5 * 60 * 1000 : MODEL_LIST_MAX_AGE_MS) ||
         running(provider.connection?.operation) ||
         // A runtime change shows on the instance that started it; siblings share the runtime.
         providers.some(
@@ -140,8 +141,12 @@ export const makeWorker = Effect.fn("ProviderModelFreshness.makeWorker")(functio
       const next = yield* claimNext;
       if (Option.isNone(next)) return;
       const { instance, refresh } = next.value;
-      yield* refresh().pipe(
-        Effect.andThen(registry.refreshInstance(instance.instanceId)),
+      yield* refresh({ force: false }).pipe(
+        Effect.andThen(
+          instance.driverKind === "scient"
+            ? Effect.void
+            : registry.refreshInstance(instance.instanceId),
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("Background model refresh failed", {
             instanceId: instance.instanceId,

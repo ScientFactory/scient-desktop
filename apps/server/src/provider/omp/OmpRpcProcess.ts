@@ -157,6 +157,7 @@ export interface OmpRpcProcess extends OmpRpcClient {
   readonly version: string;
   /** The Oh My Pi release the executable runs; compatibility checks follow it. */
   readonly runtimeVersion: string;
+  readonly modelDiscoveryRefresh?: boolean | undefined;
   readonly shutdown: Effect.Effect<OmpProcessExit, OmpRpcError>;
   /**
    * This process's redaction, for every string a caller derives from its
@@ -504,7 +505,7 @@ export const makeOmpRpcProcess = Effect.fn("makeOmpRpcProcess")(function* (
         Option.match(stat.ino, { onNone: () => "", onSome: (value) => String(value) }),
       ].join(":"),
   });
-  const { version, runtimeVersion } = yield* gate
+  const { version, runtimeVersion, modelDiscoveryRefresh } = yield* gate
     .verifiedVersion(
       versionCacheKey(target, executableIdentity, env, binaryMetadata),
       Effect.gen(function* () {
@@ -748,5 +749,5 @@ export const makeOmpRpcProcess = Effect.fn("makeOmpRpcProcess")(function* (
         }
       : {},
   );
-  return { ...client, version, runtimeVersion, shutdown, redaction };
+  return { ...client, version, runtimeVersion, modelDiscoveryRefresh, shutdown, redaction };
 });

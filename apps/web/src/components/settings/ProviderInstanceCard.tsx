@@ -1589,6 +1589,25 @@ export function ProviderInstanceCard({
       >
         {/* SCIENT-FORK:START — keep status and URL authentication above the models-first tabs. */}
         <SettingsRow title={gt`Status`} status={statusContent} />
+        {liveProvider?.modelFreshness ? (
+          <SettingsRow
+            title={gt`Model list`}
+            description={
+              <>
+                {liveProvider.modelFreshness.lastSuccessAt ? (
+                  <span>{gt`Last refreshed: ${new Date(liveProvider.modelFreshness.lastSuccessAt).toLocaleString()}`}</span>
+                ) : null}
+                {liveProvider.modelFreshness.pending ? (
+                  <p>{gt`Refreshing models…`}</p>
+                ) : liveProvider.modelFreshness.error?.startsWith("This Agent version") ? (
+                  <p>{gt`Model freshness is unavailable. Update Scient Agent to enable it.`}</p>
+                ) : liveProvider.modelFreshness.error ? (
+                  <p>{gt`Could not refresh models. The saved list is still available.`}</p>
+                ) : null}
+              </>
+            }
+          />
+        ) : null}
         {/* SCIENT-FORK:END */}
       </SettingsSection>
       {/* Scient keeps the models-first view; configuration uses upstream settings rows. */}

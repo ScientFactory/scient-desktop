@@ -370,6 +370,13 @@ export const McpStartupFailure = Schema.Struct({
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 
 export const ServerProvider = Schema.Struct({
+  modelFreshness: Schema.optionalKey(
+    Schema.Struct({
+      lastSuccessAt: Schema.NullOr(IsoDateTime),
+      pending: Schema.Boolean,
+      error: Schema.NullOr(Schema.String),
+    }),
+  ),
   modelConnections: Schema.optionalKey(Schema.Array(ModelConnectionReadiness)),
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
   // Only instanceId is stable enough for provider routing.

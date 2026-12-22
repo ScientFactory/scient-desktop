@@ -3424,7 +3424,11 @@ const make = Effect.gen(function* () {
             (instance) =>
               (instance.refreshModels?.() ?? Effect.void).pipe(
                 Effect.ignore({ log: true }),
-                Effect.andThen(providerRegistry.refreshInstance(instance.instanceId)),
+                Effect.andThen(
+                  instance.driverKind === "scient"
+                    ? Effect.void
+                    : providerRegistry.refreshInstance(instance.instanceId),
+                ),
               ),
             { concurrency: "unbounded", discard: true },
           );
