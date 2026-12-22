@@ -164,3 +164,19 @@ it("claims only a file the action itself started, not the person's or an older n
   // regression: the action took the first file to start after it, whoever started it.
   expect(await answer).toMatchObject({ state: "saved", fileName: "report.csv" });
 });
+
+it("claims no file when two could be the action's", async () => {
+  const downloads = new ActionDownloads(() => time);
+  const answer = downloads.after(
+    { since: time, navigation: 0 },
+    Number.POSITIVE_INFINITY,
+    () => true,
+  );
+  const names = ["report.csv", "background.csv"];
+  const started = names.map((fileName) =>
+    downloads.begin({ url: `https://example.test/${fileName}`, fileName }, "", linkSave),
+  );
+  await advance(0);
+  started.forEach((file, i) => file.saved(saved(`https://example.test/${names[i]}`, names[i]!)));
+  expect(await answer).toBeUndefined();
+});

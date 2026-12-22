@@ -590,6 +590,11 @@ export const PreviewAutomationActInput = Schema.Struct({
     // SCIENT-FORK:END
   ]),
   ...PreviewAutomationTabTargetFields,
+  // SCIENT-FORK
+  observe: Schema.optional(TrimmedNonEmptyString).annotate({
+    description:
+      "Also read the page after the action, saving a preview_snapshot: 'page', or text to find as in its query.",
+  }),
   locator: Schema.optional(Locator),
   selector: Schema.optional(LegacySelector),
   x: Schema.optional(Schema.Finite),
@@ -730,6 +735,11 @@ export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
 
 // pixelsRequired is false when the caller discards the screenshot; hosts that ignore it still return a PNG.
 export const PreviewAutomationSnapshotInput = Schema.Struct({
+  // SCIENT-FORK
+  query: Schema.optional(TrimmedNonEmptyString).annotate({
+    description:
+      "Return only what matches this text or role, from anywhere on the page: whole rows and cards with their refs, a heading's section, a table's rows. Case-insensitive.",
+  }),
   fullScreenshot: Schema.optional(Schema.Boolean),
   pixelsRequired: Schema.optional(Schema.Boolean),
 });

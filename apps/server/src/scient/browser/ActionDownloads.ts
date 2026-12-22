@@ -109,32 +109,34 @@ export class ActionDownloads {
   }
 
   /**
-   * The first download the action started: begun after it with no use by the person between, and
+   * The download the action started: begun after it with no use by the person between, and
    * from a navigation the action started if it ended one. Waits up to DOWNLOAD_START_WAIT_MS while
    * `mayStart` holds, then DOWNLOAD_SAVE_WAIT_MS for the file; never past `deadline`.
+   * Nothing when several fit, as a page can save files of its own; preview_status lists them all.
    */
   async after(
     action: DownloadAction,
     deadline: number,
     mayStart: () => boolean,
   ): Promise<PreviewAutomationDownload | undefined> {
-    const first = () =>
-      this.started.find(
+    const candidates = () =>
+      this.started.filter(
         (download) =>
           download.at >= action.since &&
           download.personAt < action.since &&
           (download.navigation === null || download.navigation > action.navigation),
       );
     await this.until(
-      () => first() !== undefined || !mayStart(),
+      () => candidates().length > 0 || !mayStart(),
       Math.min(this.now() + DOWNLOAD_START_WAIT_MS, deadline),
     );
-    const download = first();
+    const [download] = candidates();
     if (download === undefined) return undefined;
     await this.until(
       () => download.outcome !== undefined,
       Math.min(download.at + DOWNLOAD_SAVE_WAIT_MS, deadline),
     );
+    if (candidates().length > 1) return undefined;
     const { fileName, url, mimeType, outcome } = download;
     const type = mimeType === undefined ? {} : { mimeType };
     if (outcome === undefined)

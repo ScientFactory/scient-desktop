@@ -1,6 +1,7 @@
 // SCIENT-FORK:START — Scient Accounts: declare profile authorization dependencies and safe denials.
 import { AccountsError } from "@t3tools/contracts";
 import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/previewProfileAccess.ts";
+import { ObservationFields } from "./observation.ts";
 // SCIENT-FORK:END
 import {
   BrowserNavigationTarget,
@@ -25,6 +26,8 @@ import {
   PreviewAutomationSetColorSchemeInput,
   PreviewAutomationSetColorSchemeResult,
   PreviewAutomationSnapshot,
+  // SCIENT-FORK
+  PreviewAutomationSnapshotInput,
   PreviewAutomationSnapshotMetadata,
   PreviewAutomationStatus,
   PreviewAutomationTabTargetInput,
@@ -79,10 +82,16 @@ const PreviewActionResult = Schema.Struct({
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: wheel scrolling and each tab's own clipboard. Results with
 // required fields come before the all-optional one, which would match and drop their fields.
+const actResultFields = { ...presentationFields, ...ObservationFields };
 const PreviewActResults = [
-  Schema.Struct({ ...PreviewAutomationCopyResult.fields, ...presentationFields }),
-  Schema.Struct({ ...PreviewAutomationPasteResult.fields, ...presentationFields }),
-  Schema.Struct({ ...PreviewActionResult.fields, ...PreviewAutomationScrollResult.fields }),
+  Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...actResultFields }),
+  Schema.Struct({ ...PreviewAutomationCopyResult.fields, ...actResultFields }),
+  Schema.Struct({ ...PreviewAutomationPasteResult.fields, ...actResultFields }),
+  Schema.Struct({
+    ...PreviewActionResult.fields,
+    ...PreviewAutomationScrollResult.fields,
+    ...ObservationFields,
+  }),
 ] as const;
 // SCIENT-FORK:END
 
@@ -196,9 +205,11 @@ export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
     // SCIENT-FORK: agents act in any of the thread's tabs.
     description:
-      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
+      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. A large page is cut to what is on screen; `query` finds rows, sections or controls anywhere on it, and `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
+      // SCIENT-FORK
+      query: PreviewAutomationSnapshotInput.fields.query,
       includeImage: Schema.optional(
         Schema.Boolean.annotate({
           description: "Default false. True only to see the page.",
@@ -220,12 +231,11 @@ const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
       // SCIENT-FORK: A Chrome input can pause for a dialog.
-      "Act on the chosen tab. Answer a returned `dialog` with `preview_dialog`. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: wheel over a locator, `x`/`y` or the center; positive `deltaY` scrolls down, `deltaX` right. copy/cut return the focused selection's `formats` by MIME type; paste sends `formats` ({mime: text}) or the tab's last copy to the focus. These and Cmd/Ctrl+C/X/V use the tab's own clipboard, never the user's.",
+      "Act on the chosen tab. Pass `observe` to also get the page the action leaves, with fresh refs. A `download` in the result is the file a click saved. Answer a returned `dialog` with `preview_dialog`. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000, but a click or typing says within 3 seconds when a loaded page lacks the target; set it to wait longer. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: wheel over a locator, `x`/`y` or the center; positive `deltaY` scrolls down, `deltaX` right. copy/cut return the focused selection's `formats` by MIME type; paste sends `formats` ({mime: text}) or the tab's last copy to the focus. These and Cmd/Ctrl+C/X/V use the tab's own clipboard, never the user's.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
       // SCIENT-FORK
       InterruptedAction,
-      Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),
       // SCIENT-FORK
       ...PreviewActResults,
     ]),

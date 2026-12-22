@@ -1,0 +1,121 @@
+import { expect, it } from "vite-plus/test";
+
+import { focusSnapshot, selectSnapshotTree } from "./SnapshotFocus.ts";
+
+const filler = (count: number) =>
+  Array.from({ length: count }, (_, i) => `- text "filler ${i} padding padding"`).join("\n");
+
+it("keeps whole on-screen records, the footer and some navigation of a large page", () => {
+  const links = Array.from(
+    { length: 60 },
+    (_, i) => `  - link "Category ${i}" [ref=e${2000 + i}] [box=0,${i * 10},80,10]`,
+  );
+  const items = Array.from({ length: 500 }, (_, i) => {
+    const y = (i - 250) * 30;
+    return `  - listitem [box=100,${y},500,25]:\n    - heading "Study ${i}" [box=100,${y},50,25]\n    - button "Open" [ref=e${i}] [box=400,${y},50,25]`;
+  });
+  const tree = [
+    "- navigation:",
+    ...links,
+    "- list:",
+    ...items,
+    '- button "Export" [ref=e999] [box=0,770,100,30]',
+  ].join("\n");
+  const result = selectSnapshotTree(tree, 800, 800);
+
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(7_000);
+  expect(result).toMatch(/^\.\.\. \d+ tree lines omitted; preview_snapshot with query/);
+  expect(result).toContain('heading "Study 250"');
+  expect(result).not.toContain('"Study 249"');
+  expect(result).toContain('button "Export" [ref=e999]');
+  expect(result).toContain('link "Category 0"');
+  // A record is shown whole or not at all, so every heading comes with its button.
+  expect(result.match(/heading "Study/g)).toHaveLength(result.match(/button "Open"/g)!.length);
+});
+
+it("keeps a dialog's controls and the focus ahead of its options, prose and the page", () => {
+  const options = Array.from({ length: 300 }, (_, i) => `      - option "Site ${i} padding"`);
+  const tree = [
+    filler(500),
+    '- dialog "Edit":',
+    '  - combobox "Site" [active] [ref=e1]:',
+    "    - listbox:",
+    ...options,
+    `  - paragraph: ${"terms ".repeat(2_000)}`,
+    "  - generic:",
+    '    - button "Save" [ref=e2]',
+  ].join("\n");
+  for (const result of [
+    selectSnapshotTree(tree, 800, 800),
+    focusSnapshot(tree, "", "filler").accessibilityTree,
+  ]) {
+    expect(result).toContain('combobox "Site" [active] [ref=e1]');
+    expect(result).toContain('button "Save" [ref=e2]');
+  }
+});
+
+it("leaves a page that fits unchanged", () => {
+  const tree = '- heading "Hello"\n- button "Save" [ref=e1] [box=0,9000,10,10]';
+  expect(selectSnapshotTree(tree, 800, 800)).toBe(tree);
+});
+
+it("finds one record by its text, never by a ref or position", () => {
+  const cards = Array.from(
+    { length: 500 },
+    (_, i) =>
+      `- generic [ref=e${i}] [box=0,${i},9,9]:\n  - heading "Book ${i}."\n  - paragraph: £${i}.10\n  - button "Add"`,
+  ).join("\n");
+  const { accessibilityTree, visibleText } = focusSnapshot(cards, "Book 332.\n£332.10", "£332.");
+  expect(accessibilityTree).toContain('heading "Book 332."');
+  expect(accessibilityTree.match(/button "Add"/g)).toHaveLength(1);
+  expect(visibleText).toBe("£332.10");
+  expect(focusSnapshot(cards, "", "e332").matches).toBe(0);
+});
+
+it("brings a heading's section, up to the next heading of its level", () => {
+  const { accessibilityTree } = focusSnapshot(
+    [
+      "- navigation:",
+      '  - link "Syntax"',
+      "- main:",
+      '  - heading "Syntax" [level=2]',
+      '  - code: "Retry-After: <http-date>"',
+      '  - heading "Directives" [level=3]',
+      "  - paragraph: A date or a delay.",
+      "  - region:",
+      "    - paragraph: Seconds only.",
+      '    - heading "Examples" [level=2]',
+      "    - paragraph: Unrelated.",
+    ].join("\n"),
+    "",
+    "syntax",
+  );
+  for (const text of ["Retry-After: <http-date>", "A date or a delay.", "Seconds only."])
+    expect(accessibilityTree).toContain(text);
+  expect(accessibilityTree).not.toContain("Unrelated.");
+});
+
+it("brings a matching column's rows, and says when more follow", () => {
+  const rows = Array.from({ length: 40 }, (_, i) => `    - row:\n      - cell "Sample ${i}"`);
+  const { accessibilityTree } = focusSnapshot(
+    [
+      "- table:",
+      "  - rowgroup:",
+      '    - row:\n      - columnheader "Specimen"',
+      "  - rowgroup:",
+      ...rows,
+    ].join("\n"),
+    "",
+    "specimen",
+  );
+  expect(accessibilityTree).toContain('cell "Sample 0"');
+  expect(accessibilityTree).not.toContain('cell "Sample 39"');
+  expect(accessibilityTree).toContain("... more follows;");
+});
+
+it("keeps the match and controls of a record too large to show whole", () => {
+  const tree = `- article:\n${filler(400).replace(/^/gm, "  ")}\n  - paragraph: needle here\n  - button "Approve" [ref=e7]`;
+  const { accessibilityTree } = focusSnapshot(tree, "", "needle");
+  expect(accessibilityTree).toContain("needle here");
+  expect(accessibilityTree).toContain('button "Approve" [ref=e7]');
+});

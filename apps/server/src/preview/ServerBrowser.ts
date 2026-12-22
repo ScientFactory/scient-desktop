@@ -4473,6 +4473,8 @@ const make = Effect.gen(function* () {
         const rendering = {
           ...tab,
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
+          // SCIENT-FORK
+          query: snapshotInput?.query,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
         const snapshot = await withScreencastsPaused(tab, () =>
@@ -4497,18 +4499,21 @@ const make = Effect.gen(function* () {
         const clickedAt = performance.now();
         const generation = tab.navigationGeneration;
         // SCIENT-FORK:END
-        await recordAction(tab, "click", () =>
+        // SCIENT-FORK
+        const { downloadLink } = await recordAction(tab, "click", () =>
           // SCIENT-FORK
           ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent),
         );
         // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
-        // A navigation the click started may still turn out to be a download.
+        // A navigation the click started may still turn out to be a download, and a download
+        // link's file starts without one.
         const download = await tab.actionDownloads.after(
           { since: clickedAt, navigation: generation },
           deadlineMs - DOWNLOAD_ANSWER_MARGIN_MS,
           () =>
-            tab.navigationGeneration > generation &&
-            tab.settledGeneration < tab.navigationGeneration,
+            downloadLink === true ||
+            (tab.navigationGeneration > generation &&
+              tab.settledGeneration < tab.navigationGeneration),
         );
         return download === undefined ? undefined : { download };
         // SCIENT-FORK:END

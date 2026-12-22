@@ -3422,6 +3422,35 @@ it.effect("a click whose navigation becomes a download waits for the file and re
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a click on a download link waits for its file, which no navigation announces", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      Object.assign(page, {
+        locator: () => ({
+          waitFor: async () => {},
+          evaluate: async () => ({ obstacle: null, downloadLink: true }),
+          scrollIntoViewIfNeeded: async () => {},
+          boundingBox: async () => null,
+          click: async () => {
+            setImmediate(() =>
+              page.emit("download", fakeDownload("https://example.test/b.csv", "b.csv", "a,b\n")),
+            );
+          },
+        }),
+      });
+      const clicked = yield* broker.invoke<{ download?: unknown }>({
+        scope,
+        tabId,
+        operation: "click",
+        input: { selector: "a", targetWaitMs: 3_000 },
+      });
+      expect(clicked?.download).toMatchObject({ state: "saved", fileName: "b.csv", sizeBytes: 4 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live(
   "does not press Enter or paste at a Docs selection the person moved, even after a short pause",
   () =>

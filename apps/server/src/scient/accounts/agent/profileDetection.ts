@@ -31,14 +31,20 @@ export const profileDetectionScript = String.raw`(() => {
   const googleAccount = document.querySelector('a[href*="accounts.google.com/SignOutOptions"][aria-label]')?.getAttribute("aria-label")?.match(/[^\s()<>@]+@[^\s()<>@]+\.[^\s()<>@]+/)?.[0];
   const identity = (document.querySelector('meta[name="user-login"],meta[name="ol-usersEmail"]')?.getAttribute("content") ?? googleAccount)?.trim().slice(0, 256);
   const status = performance.getEntriesByType("navigation")[0]?.responseStatus;
+  // A page that refuses access is short, or says so in a dialog. A long one that mentions a
+  // refusal, such as a reference listing "403 Forbidden", is one the person can read.
+  const text = document.body?.innerText ?? "";
+  const notice = text.length <= 2000 ? text : Array.from(
+    document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"]')
+  ).filter(visible).map((dialog) => dialog.innerText).join("\n");
   return {
     ...(identity ? { identity } : {}),
     ...(Number.isInteger(status) && status > 0 ? { status } : {}),
-    limited: new RegExp(${JSON.stringify(SITE_LIMITED_TEXT)}, "i").test(document.body?.innerText ?? ""),
+    limited: new RegExp(${JSON.stringify(SITE_LIMITED_TEXT)}, "i").test(text),
     signInLink, signOutLink,
     finalUrl: location.href,
     title: document.title,
     passwordField: passwords.length === 1 && passwords[0].autocomplete !== "new-password",
-    deniedText: /you need access|request access|access denied|permission denied|not authorized|403\s+forbidden/i.test(document.body?.innerText ?? ""),
+    deniedText: /you need access|request access|access denied|permission denied|not authorized|403\s+forbidden/i.test(notice),
   };
 })()`;

@@ -33,6 +33,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
 import { rawAsset } from "../rawAsset.ts";
+// SCIENT-FORK
+import {
+  collapsedSections,
+  focusSnapshot,
+  selectSnapshotTree,
+} from "../scient/browser/SnapshotFocus.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
@@ -86,6 +92,14 @@ export const toOperationError = (
     });
     // SCIENT-FORK:END
   }
+  // SCIENT-FORK:START — Playwright checks this before any input. Say how to recover.
+  const ambiguous = /strict mode violation: .* resolved to (\d+) elements/.exec(message);
+  if (ambiguous)
+    return new ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message: `The target matches ${ambiguous[1]} elements, so nothing was done. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.`,
+    });
+  // SCIENT-FORK:END
   if (/while parsing selector|Unknown engine|Unexpected token/i.test(message)) {
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationInvalidSelectorError",
@@ -746,6 +760,8 @@ type SnapshotInput = {
   readonly cdp: CDPSession;
   /** Headless pages render at the scale the server set; a desktop page at its display's. */
   readonly renderScale: number | "display";
+  // SCIENT-FORK
+  readonly query?: string | undefined;
   readonly fullScreenshot?: boolean | undefined;
   readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
   readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
@@ -962,12 +978,31 @@ const capture = async (
   const taken = await picture;
   const image = taken !== undefined && "data" in taken ? taken : undefined;
   // SCIENT-FORK:END
-  if (state.generation !== generation) throw pageChanged();
   const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
   // masking, which could hide the `data:` scheme behind a password value's dots.
   const redacted = withoutTreeDataPayloads(tree);
-  const accessibilityTree = (dotted ? maskTree(redacted, dotted) : redacted)
+  // SCIENT-FORK:START — Choose what to show from the whole masked page, before any cut.
+  const masked = dotted ? maskTree(redacted, dotted) : redacted;
+  const focused = input.query
+    ? focusSnapshot(masked, mask(page.visibleText), input.query)
+    : undefined;
+  let selected =
+    focused?.accessibilityTree ??
+    selectSnapshotTree(
+      masked,
+      rendering.cssWidth,
+      (viewport.height * rendering.cssWidth) / viewport.width,
+    );
+  if (input.query && focused?.matches === 0) {
+    const query = input.query.replace(/\s+/g, " ").toLowerCase();
+    const sections = await answered(input.page.evaluate(collapsedSections, query));
+    if (sections?.length)
+      selected += `\n... found in collapsed ${sections.map((name) => JSON.stringify(mask(name))).join(", ")}; click to expand ...`;
+  }
+  if (state.generation !== generation) throw pageChanged();
+  // SCIENT-FORK:END
+  const accessibilityTree = selected
     .slice(0, MAX_VISIBLE_TEXT_LENGTH)
     .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
       const ref = `t3-${generation}-${nativeRef}`;
@@ -978,7 +1013,8 @@ const capture = async (
     ...page,
     url: withoutDataPayload(page.url),
     // Mask text before truncating so a value crossing the cut cannot leak its prefix.
-    visibleText: mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
+    // SCIENT-FORK: A query's text is its matching lines.
+    visibleText: focused?.visibleText ?? mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
     accessibilityTree,
     consoleEntries: [...input.consoleEntries],
     networkEntries: [...input.networkEntries],
@@ -1039,14 +1075,105 @@ export const snapshot = (input: SnapshotInput) =>
 export const snapshotMetadata = (input: SnapshotInput) =>
   runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
 
+// SCIENT-FORK:START — A mistaken target gets an answer, not the whole timeout.
+/** How long a click or typing waits for its target when the agent gives no timeout. */
+export const TARGET_WAIT_MS = 3_000;
+export interface TargetWait {
+  /** How long to wait for a usable target before refusing. Unset, Playwright waits it out. */
+  readonly targetWaitMs?: number | undefined;
+}
+const NEARBY_CONTROLS = rawAsset("preview/nearbyControls.raw.js");
+
+/** Refuses an action before any input, naming the controls closest to what its target asked for. */
+const refuseTarget = async (
+  page: Page,
+  input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
+  reason: string,
+) => {
+  const [nearby, dotted] = await Promise.all([
+    answered(
+      page.evaluate(NEARBY_CONTROLS) as Promise<{
+        readonly loaded: boolean;
+        readonly dialog: boolean;
+        readonly controls: ReadonlyArray<string>;
+      }>,
+    ),
+    answered(page.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>),
+  ]);
+  // A page still loading, or too busy to answer, may yet show the target.
+  if (!nearby?.loaded || !dotted) return;
+  const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const asked = words(input.locator ?? input.selector ?? "");
+  const closest = nearby.controls
+    .toSorted((a, b) => words(b).intersection(asked).size - words(a).intersection(asked).size)
+    .slice(0, 4)
+    .join(", ");
+  const pattern = dottedPattern(dotted);
+  const place = nearby.dialog ? "The open dialog has" : "The page has";
+  const found = closest
+    ? ` ${place}: ${pattern ? closest.replace(pattern, MASKED_VALUE) : closest}.`
+    : "";
+  throw new ServerBrowserOperationError({
+    tag: "PreviewAutomationExecutionError",
+    message: `${reason}, so no input was sent.${found} Find the target with preview_snapshot and query, or pass timeoutMs to wait longer.`,
+  });
+};
+
+const requireTarget = async (
+  page: Page,
+  locator: Locator,
+  input: Parameters<typeof refuseTarget>[1],
+  timeout: number,
+) => {
+  try {
+    await locator.waitFor({ state: "attached", timeout });
+  } catch (cause) {
+    if (!isTimeout(cause)) throw cause;
+    await refuseTarget(page, input, "No element matches the target");
+  }
+};
+
+/**
+ * What a click's target is, once nothing keeps a person from it or `waitMs` has passed.
+ * Serialized into the page, so it must not reference module scope.
+ */
+const inspectClickTarget = async (node: unknown, waitMs: number) => {
+  interface Element {
+    readonly isConnected: boolean;
+    readonly ownerDocument: { querySelectorAll(selector: string): Iterable<Element> };
+    checkVisibility(options: { readonly visibilityProperty: boolean }): boolean;
+    closest(selector: string): Element | null;
+    contains(other: Element): boolean;
+    getRootNode(): unknown;
+  }
+  const target = node as Element;
+  const obstacle = () => {
+    if (!target.isConnected) return null;
+    if (!target.checkVisibility({ visibilityProperty: true })) return "hidden" as const;
+    const dialog = [...target.ownerDocument.querySelectorAll("dialog:modal")].at(-1);
+    const inPage = target.getRootNode() === target.ownerDocument;
+    return dialog && inPage && !dialog.contains(target) ? ("dialog" as const) : null;
+  };
+  const until = performance.now() + waitMs;
+  while (obstacle() !== null && performance.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  return {
+    obstacle: obstacle(),
+    downloadLink: target.closest("a[download], area[download]") !== null,
+  };
+};
+// SCIENT-FORK:END
+
 /** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
 export const click = async (
   page: Page,
-  input: PreviewAutomationClickInput,
+  // SCIENT-FORK
+  input: PreviewAutomationClickInput & TargetWait,
   pointer: PointerReporter = noPointer,
   // SCIENT-FORK: Check ownership after locating the target and drawing the pointer.
   assertCurrent: () => void = constVoid,
-): Promise<{ readonly x: number; readonly y: number }> => {
+  // SCIENT-FORK: With a target wait, whether the click was on a link that saves a file.
+): Promise<{ readonly x: number; readonly y: number; readonly downloadLink?: boolean }> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -1106,13 +1233,34 @@ const namedTargetTimeout = async (
 const clickTarget = async (
   page: Page,
   locator: Locator | null,
-  input: PreviewAutomationClickInput,
+  // SCIENT-FORK
+  input: PreviewAutomationClickInput & TargetWait,
   timeout: () => number,
   pointer: PointerReporter,
   // SCIENT-FORK:START
   assertCurrent: () => void,
   // SCIENT-FORK:END
 ) => {
+  // SCIENT-FORK:START
+  let downloadLink = false;
+  if (locator !== null && input.targetWaitMs !== undefined) {
+    const until = Date.now() + Math.min(input.targetWaitMs, timeout());
+    await requireTarget(page, locator, input, Math.max(1, until - Date.now()));
+    const target = await pageAnswer(
+      locator.evaluate(inspectClickTarget, until - Date.now(), { timeout: timeout() }),
+      timeout(),
+    );
+    downloadLink = target.downloadLink;
+    if (target.obstacle)
+      await refuseTarget(
+        page,
+        input,
+        target.obstacle === "hidden"
+          ? "The target is hidden, perhaps in a closed menu or section"
+          : "An open dialog covers the target",
+      );
+  }
+  // SCIENT-FORK:END
   const point = await targetPoint(page, locator, input, timeout);
   await pointer(point, "click");
   // SCIENT-FORK: Stop before dispatch when control changed during the pointer move.
@@ -1132,7 +1280,8 @@ const clickTarget = async (
   } finally {
     page.off("dialog", onDialog);
   }
-  return point;
+  // SCIENT-FORK
+  return downloadLink ? { ...point, downloadLink } : point;
 };
 
 type FocusCandidate = EventTarget & {
@@ -1411,7 +1560,7 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
 // SCIENT-FORK:START — Recheck after every asynchronous step that precedes another edit.
 export const type = async (
   page: Page,
-  input: PreviewAutomationTypeInput,
+  input: PreviewAutomationTypeInput & TargetWait,
   assertCurrent: () => void = constVoid,
 ) => {
   // SCIENT-FORK:END
@@ -1420,6 +1569,9 @@ export const type = async (
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
+  // SCIENT-FORK
+  if (locator !== null && input.targetWaitMs !== undefined)
+    await requireTarget(page, locator, input, Math.min(input.targetWaitMs, remaining()));
   const timeout = remaining();
   await using field =
     locator === null

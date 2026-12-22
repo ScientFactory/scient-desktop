@@ -22,6 +22,8 @@ import type {
   PreviewAutomationControlInterruptedError,
   PreviewAutomationExecutionError,
 } from "@t3tools/contracts";
+import { TARGET_WAIT_MS } from "../../../preview/ServerBrowserPage.ts";
+import { observeAfterAction } from "./observation.ts";
 import * as Clock from "effect/Clock";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
@@ -591,7 +593,8 @@ const handlers = {
       },
     );
   }),
-  preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
+  // SCIENT-FORK
+  preview_act: McpToolAccess.actsAsCaller(({ action, observe, ...input }) =>
     // The flat schema offers modifiers to every action; decoding would silently drop them.
     (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
       ? Effect.fail(
@@ -607,16 +610,43 @@ const handlers = {
           ),
         )
     ).pipe(
+      // SCIENT-FORK:START
       Effect.flatMap((decoded) =>
-        // SCIENT-FORK
-        resumeAfterGesture(
-          invokeTargeted<object>(
-            action,
-            decoded,
-            "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
-          ),
-        ),
+        Effect.gen(function* () {
+          const startedAt = yield* monotonicMillis;
+          const timeoutMs = "timeoutMs" in decoded ? decoded.timeoutMs : undefined;
+          const result = yield* resumeAfterGesture(
+            invokeTargeted<Pick<PreviewAutomationStatus, "dialog" | "download">>(
+              action,
+              action === "click" || action === "type"
+                ? { ...decoded, targetWaitMs: timeoutMs ?? TARGET_WAIT_MS }
+                : decoded,
+              timeoutMs,
+            ),
+          );
+          // These already say what the action led to, and an open dialog blocks a read.
+          if (!observe || "interrupted" in result || result.dialog || result.download)
+            return result;
+          const spent = (yield* monotonicMillis) - startedAt;
+          const observed = yield* observeAfterAction(
+            (fields, budgetMs) =>
+              invoke<PreviewAutomationSnapshotMetadata>(
+                "snapshot",
+                fields,
+                budgetMs,
+                input.tabId,
+              ).pipe(Effect.map((read) => read.result)),
+            {
+              observe,
+              budgetMs:
+                (timeoutMs ?? PreviewAutomationBroker.PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS) -
+                spent,
+            },
+          );
+          return { ...result, ...observed };
+        }),
       ),
+      // SCIENT-FORK:END
     ),
   ),
   // SCIENT-FORK:START — The agent's limit is the browser's, and a large result comes as a file.

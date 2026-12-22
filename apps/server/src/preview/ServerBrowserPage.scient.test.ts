@@ -167,6 +167,102 @@ describe("server browser pages in Chromium", () => {
     expect(await page.title()).toBe("target");
   });
 
+  describe("an agent's target it can't use", () => {
+    const refusal = (act: Promise<unknown>) =>
+      act.then(
+        () => "sent",
+        (error: ServerBrowserPage.ServerBrowserOperationError) => error.message,
+      );
+
+    it("refuses a missing target and names the closest controls, not what fields hold", async () => {
+      await page.setContent(`<nav>${"<a href=x>Start</a><a href=y>Install</a>".repeat(5)}</nav>
+        <button>Export table</button><button disabled>Export all</button>
+        <input aria-label="Export name" value="draft-7"><input type="password" value="hunter22">
+        <button>Copy hunter22</button>`);
+      const targetWaitMs = 100;
+      const click = await refusal(
+        ServerBrowserPage.click(page, { selector: "#export-copy", targetWaitMs }),
+      );
+      expect(click).toMatch(
+        /^No element matches the target, so no input was sent\. The page has: button "Export table"/,
+      );
+      expect(click).toContain('field "Export name"');
+      expect(click).not.toMatch(/Export all|draft-7|hunter22/);
+      expect(
+        await refusal(
+          ServerBrowserPage.type(page, { selector: "#name", text: "Ada", targetWaitMs }),
+        ),
+      ).toMatch(/^No element matches the target/);
+    });
+
+    it("refuses a click behind an open dialog, and sends it if the dialog closes in time", async () => {
+      await page.setContent(`<button id="history" onclick="document.title = 'opened'">History</button>
+        <dialog><button>Save review</button></dialog>`);
+      await page.evaluate("document.querySelector('dialog').showModal()");
+      const click = (targetWaitMs: number) =>
+        refusal(ServerBrowserPage.click(page, { selector: "#history", targetWaitMs }));
+      expect(await click(100)).toMatch(
+        /^An open dialog covers the target.*The open dialog has: button "Save review"/,
+      );
+      expect(await page.title()).toBe("");
+
+      await page.evaluate("setTimeout(() => document.querySelector('dialog').close(), 200)");
+      expect(await click(5_000)).toBe("sent");
+      expect(await page.title()).toBe("opened");
+    });
+
+    it("refuses a click on a link in a closed menu", async () => {
+      await page.setContent(`<details><summary>Guides</summary><a href="#x">Export</a></details>`);
+      expect(
+        await refusal(ServerBrowserPage.click(page, { selector: "a", targetWaitMs: 100 })),
+      ).toMatch(/^The target is hidden/);
+    });
+
+    it("keeps waiting while the page loads", async () => {
+      await page.route("https://slow.test/**", async (route) => {
+        if (route.request().resourceType() === "document")
+          return route.fulfill({
+            contentType: "text/html",
+            body: `<script>addEventListener("load", () => {
+              document.body.innerHTML = '<button onclick="document.title = 1">Go</button>';
+            })</script><img src="/late.png">`,
+          });
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- Real Chromium must still be loading when the wait ends.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        return route.fulfill({ status: 404 });
+      });
+      await page.goto("https://slow.test/", { waitUntil: "commit" });
+      expect(
+        await refusal(ServerBrowserPage.click(page, { selector: "button", targetWaitMs: 100 })),
+      ).toBe("sent");
+      expect(await page.title()).toBe("1");
+    });
+  });
+
+  it("finds a query's record anywhere on a page, with a ref that acts on it alone", async () => {
+    await page.setContent(`<table>${Array.from(
+      { length: 300 },
+      (_, i) =>
+        `<tr><td>R-${i}</td><td><button onclick="document.title = 'R-${i}'">Inspect</button></td></tr>`,
+    ).join("")}</table>
+      <details><summary>Guides</summary><a href="#x">Export a conversation</a></details>`);
+    const read = (query: string) =>
+      ServerBrowserPage.snapshotMetadata({ page, cdp, renderScale: 2, query, ...timeline });
+
+    const { accessibilityTree, visibleText } = await read("r-208");
+    const refs = String(accessibilityTree).match(/button "Inspect" \[ref=(\S+?)\]/g);
+    expect(refs).toHaveLength(1);
+    expect(visibleText).toContain("R-208");
+    const ref = /ref=(\S+?)\]/.exec(refs![0]!)![1];
+    await ServerBrowserPage.click(page, { locator: `aria-ref=${ref}` });
+    expect(await page.title()).toBe("R-208");
+
+    // What a closed section holds is not in the tree; the reply says where it is.
+    expect((await read("Export a conversation")).accessibilityTree).toContain(
+      'found in collapsed "Guides"',
+    );
+  });
+
   it("names the steps Playwright took when a click times out", async () => {
     await page.setContent("<button disabled>Save</button>");
     const failure = await ServerBrowserPage.click(page, {

@@ -635,10 +635,12 @@ it.effect("checks each preview_act action against that action's own input", () =
         key: "Enter",
       });
       expect(click.isError).toBe(false);
-      expect(inputs[0]).toEqual({ locator: "text=Send" });
+      // SCIENT-FORK: Clicks and typing carry how long to wait for their target.
+      expect(inputs[0]).toEqual({ locator: "text=Send", targetWaitMs: 3_000 });
 
       yield* callTool("preview_act", { action: "type", selector: "#name", text: "Ada" });
-      expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada" });
+      // SCIENT-FORK
+      expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada", targetWaitMs: 3_000 });
     }),
   ).pipe(Effect.provide(layerTest)),
 );
