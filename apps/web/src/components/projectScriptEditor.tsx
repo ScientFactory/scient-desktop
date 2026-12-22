@@ -549,7 +549,6 @@ function ProjectScriptEditorForm({
                 dir="ltr"
                 id="script-command"
                 data-script-command-input
-                dir="ltr"
                 // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
                 placeholder="bun test"
                 value={command}

@@ -42,7 +42,10 @@ vi.mock(import("~/state/projects"), async (original) => {
     projectEnvironment: {
       ...actual.projectEnvironment,
       readFile: Atom.family(() =>
-        Atom.make(() => Result.success({ contents: disk.text, truncated: false })),
+        Atom.make(() =>
+          // SCIENT-FORK: Scient's file reads carry a revision, which a draft records.
+          Result.success({ contents: disk.text, truncated: false, revision: "revision-1" }),
+        ),
       ) as never,
     },
   };

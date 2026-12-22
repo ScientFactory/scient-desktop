@@ -32,9 +32,13 @@ catalogs merged key by key with no key changed on both sides.
 
 - **Claude adapter.** T3's gateway process roots, retire step, stalled-server sweep, background
   retry and `refreshGatewayTools` are taken. Scient keeps its pid-reuse check, the connector
-  withholding that yields to the user's own servers, receipts, and thread MCP status. Scient's
-  skip for injected servers now runs after T3's stall tracking, so T3's 5-second retry still
-  covers them. Scient's own "refresh records nothing after exit" rule was dropped: T3's
+  withholding that yields to the user's own servers, receipts, and thread MCP status. The
+  startup check uses T3's condition as written; Scient's skip for injected servers runs after
+  T3's stall tracking, so T3's retry covers every configured command. A connector that may
+  yield to a native server of the same name never goes into T3's background retry, which
+  delivers at initialization, before the native servers are read. Scient's alias
+  `claudeManagedSettingsFiles` was removed: T3 now exports `claudeManagedSettingsPaths`.
+  Scient's own "refresh records nothing after exit" rule was dropped: T3's
   `record(rows, !exited)` with the pid-reuse check does the same. The idle-replace wait for an
   old CLI's exit was removed in favour of T3's #62600.
 - **MCP gateway.** Decision A holds: the gateway stays forced off and T3's new Labs switch,
@@ -44,7 +48,8 @@ catalogs merged key by key with no key changed on both sides.
   Scient keeps its rule that direct sends do not release held queues.
 - **File saves.** Scient's revision-checked saves (atomic write, version history, recovery) stay.
   T3's `ifRevisions` check is honoured on top, under T3's per-file lock, before Scient's write,
-  and refuses with `changed_on_disk`. Scient's editors keep `expectedRevision`.
+  and refuses with `changed_on_disk`. Scient's editors keep `expectedRevision`, and no Scient
+  client sends `ifRevisions`, so the check serves T3-protocol clients with T3's own guarantee.
   `setProjectFileQueryData` takes T3's `shown` fifth and Scient's revision sixth, so T3's tests
   run as written; Scient's callers moved. T3's `fileSaveSessions` is not used by Scient's file
   preview.
@@ -62,10 +67,22 @@ catalogs merged key by key with no key changed on both sides.
   Nine new Hebrew strings were translated.
 - **Tests.** T3's "lets a client leave while the disk hangs" is quarantined under #1576: it stubs
   `fs.promises.writeFile`, which Scient's saves never call. T3's new Claude runner test lists
-  Scient's session capabilities and connectors. No Scient-edited test was dropped by the merge.
+  Scient's session capabilities and connectors. T3's new tests that meet Scient's rules were
+  adapted, each marked: branch names under `scient/`, a `status` read before checkpoint `add`,
+  a declared URL for the Linux process-table scan, a revision on mocked reads, a read-only
+  provider snapshot in the sign-in test, and `pagePainting` in the browser-context mock. No
+  Scient-edited test was dropped by the merge.
 
 ## Verification
 
 - macOS arm64, Node 26.14.0, pnpm 12.26.0: frozen install, catalog generation, `i18n:check`,
   formatting, lint of every touched file, `brand:check` and `alignment:seams:check` passed.
-  Typecheck and full suites run on hosted CI.
+  Web and server `effect-tsgo tsrs`, knip and the touched test files passed locally; full
+  suites run on hosted CI.
+- The first CI run found merge gaps git resolved silently: a lost `configuredHostedAppUrl`
+  import, two doubled `dir="ltr"` attributes and the knip alias. They are fixed above.
+- Independent review: GPT-6.3 Astra (high). Its findings were fixed, except the
+  `ifRevisions` publication window, which matches T3's and has no Scient caller.
+- Live check on a fresh dev app: Claude's model list leads with Opus and Sonnet 5.6, Labs
+  shows no MCP gateway switch, Settings and the Files panel read correctly in Hebrew, and an
+  edit, an outside change and a racing save behave as before (evidence in PR #1577).

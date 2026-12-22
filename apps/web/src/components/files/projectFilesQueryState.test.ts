@@ -56,7 +56,15 @@ describe("project files queries", () => {
     } satisfies ProjectReadFileResult;
     const older = '{"nodeVersion":"220"}';
     const latest = '{"nodeVersion":"22"}';
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", older, initial.contents);
+    // SCIENT-FORK: a draft records the revision it was edited from.
+    setProjectFileQueryData(
+      environmentId,
+      "/repo",
+      "convex.json",
+      older,
+      initial.contents,
+      initial.revision,
+    );
     setProjectFileQueryData(environmentId, "/repo", "convex.json", latest, older);
     // Nothing is saved yet, so a save still replaces the text that was read.
     expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.replaces).toEqual([

@@ -587,8 +587,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           get orchestrationAdapter(): never {
             throw new Error("Sign-in must not open native sessions");
           },
-          get snapshot(): never {
-            throw new Error("Sign-in must not probe snapshots");
+          // Sign-in reads the provider's sign-in state, as T3's does, and never refreshes it.
+          snapshot: {
+            resolveMaintenance: () => Effect.die("Sign-in must not probe snapshots"),
+            getSnapshot: Effect.succeed({
+              instanceId: providerSetupInstanceId,
+              driver: providerSetupDriver,
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "unauthenticated" },
+              checkedAt: "2026-04-11T00:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            } satisfies ServerProvider),
+            refresh: Effect.die("Sign-in must not probe snapshots"),
+            streamChanges: Stream.empty,
+            applyUsageLimits: () => Effect.die("Sign-in must not probe snapshots"),
           },
           get textGeneration(): never {
             throw new Error("Sign-in must not generate text");

@@ -808,7 +808,7 @@ allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
 `cdaa4e3e17b140302b4ce2b8220ddcecb27c945e` is recorded in
-[the 2026-12-22 cdaa4e3e17b receipt](docs/internals/t3-upstream-sync-20261222-cdaa4e3e17b.md), Scient PR #PRNUM.
+[the 2026-12-22 cdaa4e3e17b receipt](docs/internals/t3-upstream-sync-20261222-cdaa4e3e17b.md), Scient PR #1577.
 Literal merge `c4054d5e8bd78394c90df31a24dcc5cefa562c91` retains the 154 official commits after
 `e5bd73d9ffe` from owned base `11c8c32dc650804bfe94b2f8e72f5ea3b0158953`.
 No server migration arrived in this range.

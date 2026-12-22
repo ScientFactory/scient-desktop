@@ -288,7 +288,6 @@ function McpServerForm({
                 <Textarea
                   dir="ltr"
                   value={draft.args}
-                  dir="ltr"
                   rows={3}
                   spellCheck={false}
                   onChange={(event) => update({ args: event.target.value })}

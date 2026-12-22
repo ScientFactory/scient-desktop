@@ -91,6 +91,7 @@ async function renderIntake(target: ComposerThreadTarget, overrides: Partial<Har
         attachmentTargetKey: targetKey,
         attachmentDraftTarget: target,
         fileStagingLimit: 100 * MiB,
+        indirectUploadRoute: null,
         promptRef: { current: "" },
         composerImagesRef: { current: [] },
         composerFilesRef: { current: [] },

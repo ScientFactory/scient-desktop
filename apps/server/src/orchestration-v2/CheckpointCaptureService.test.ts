@@ -1050,13 +1050,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         yield* thread.git(root, "update-index", "--index-version", "4");
         const compare = ["rev-parse", "log", "config", "diff-tree", "diff"];
         const compared = yield* capture(5, Effect.void);
-        assert.deepEqual(compared.commands.slice(0, 6), [...compare, "add"]);
+        // SCIENT-FORK: Scient reads the changed files to enforce the size limit before adding.
+        assert.deepEqual(compared.commands.slice(0, 7), [...compare, "status", "add"]);
         // When Git fails to compare it, the listing decides and the checkpoint is still saved. Here
         // a change is staged and the configured order file is not on this branch.
         yield* thread.git(root, "config", "diff.orderFile", "only-on-another-branch");
         yield* thread.git(root, "rm", "--cached", "README.md");
         const failed = yield* capture(6, Effect.void);
-        assert.deepEqual(failed.commands.slice(0, 7), [...compare, "ls-files", "add"]);
+        assert.deepEqual(failed.commands.slice(0, 8), [...compare, "ls-files", "status", "add"]);
         assert.include(failed.commands, "update-ref");
       }),
     ),

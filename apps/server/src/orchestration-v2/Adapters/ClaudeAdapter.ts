@@ -267,7 +267,7 @@ import {
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 // SCIENT-FORK:START — managed settings outrank every other source of a custom endpoint.
-import { claudeManagedSettingsFiles } from "../../provider/Drivers/ClaudeSkills.ts";
+import { claudeManagedSettingsPaths } from "../../provider/Drivers/ClaudeSkills.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — a failed turn names the custom endpoint it went to.
 import {
@@ -2137,13 +2137,21 @@ export const makeClaudeQueryRunner = (
             )
           : undefined;
       const mcpServers = stdio?.servers ?? originalServers;
+      // SCIENT-FORK:START Scient Extensions: a connector that may yield to a native server of the
+      // same name registers only after the native servers are read, never at initialization.
+      const yieldingNames = new Set(input.yieldToNativeServers?.serverNames ?? []);
+      // SCIENT-FORK:END
       // --sdk-url forces even initialize delivery onto argv, including credentials.
       const background =
         input.retryMcpInBackground &&
         !Object.hasOwn(options.extraArgs ?? {}, "sdk-url") &&
         !options.executableArgs?.some((arg) => arg.startsWith("--sdk-url"))
           ? Object.entries(mcpServers ?? {}).filter(
-              ([name]) => name !== CLAUDE_T3_MCP_SERVER && input.retryMcpInBackground?.(name),
+              ([name]) =>
+                name !== CLAUDE_T3_MCP_SERVER &&
+                // SCIENT-FORK: see yieldingNames.
+                !yieldingNames.has(name) &&
+                input.retryMcpInBackground?.(name),
             )
           : [];
       // Stop the routes now. The CLI can still read its settings until it exits.
@@ -7320,7 +7328,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     "ClaudeAdapter.resolveClaudeApiEndpointAtLaunch",
   )(function* (cwd: string | null, launchArgSettings: ClaudeSdkSettings | undefined) {
     // Managed policy wins over --settings, which wins over local, project and user settings.
-    const managedFiles = claudeManagedSettingsFiles(path, hostPlatform, adapterOptions.environment);
+    const managedFiles = claudeManagedSettingsPaths(path, hostPlatform, adapterOptions.environment);
     for (const settingsFile of managedFiles.toReversed()) {
       const raw = yield* fileSystem
         .readFileString(settingsFile)
@@ -17496,8 +17504,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                             server.status === "needs-auth" ||
                             // A server T3 relays fails when T3 must sign it in again.
                             server.status === "failed") &&
-                          !server.name.startsWith("claude.ai ") &&
-                          !context.injectedMcpServerNames.has(server.name),
+                          // claude.ai connectors the user never connected need a sign-in too.
+                          !server.name.startsWith("claude.ai "),
                       );
                       if (initServers.length > 0) {
                         yield* publishClaudeNativeMcpStatus(context, initServers);

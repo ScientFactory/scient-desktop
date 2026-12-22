@@ -75,6 +75,25 @@ vi.mock("../../lib/imageCompression", { spy: true });
 vi.mock("../../lib/attachmentUploadQueue", { spy: true });
 vi.mock("../../scient/room/roomComposer", { spy: true });
 vi.mock("../ChatView.logic", { spy: true });
+// Every server here is still saved, so a failed send returns its draft; a removed one does not.
+vi.mock("../../state/presentation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/presentation")>();
+  const { Atom } = await import("effect/reactivity");
+  const presentations = actual.environmentPresentations.presentationsAtom;
+  const saved = { entry: { target: {} } };
+  class SavedEnvironments extends Map<unknown, unknown> {
+    override get(environmentId: unknown) {
+      return super.get(environmentId) ?? saved;
+    }
+  }
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationsAtom: Atom.make((get) => new SavedEnvironments(get(presentations))) as never,
+    },
+  };
+});
 
 /** Holds the send at its submission identity, its first yield before dispatch. */
 function heldSubmissionIdentity() {
@@ -371,6 +390,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
         questionAttachmentTarget: null,
         attachmentTargetKey: composerTargetKey(target),
         fileStagingLimit: 100 * 1024 * 1024,
+        indirectUploadRoute: null,
         promptRef: input.promptRef,
         composerImagesRef,
         composerFilesRef,

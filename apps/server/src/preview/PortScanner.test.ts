@@ -507,7 +507,8 @@ effectIt.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       ).pipe(Layer.provide(NodeServices.layer));
       return Effect.gen(function* () {
         const scanner = yield* ownedScanner([process.pid]);
-        const servers = yield* scanner.scan();
+        // SCIENT-FORK: Scient lists only declared URLs, so the scan names this listener.
+        const servers = yield* scanner.scan([`http://127.0.0.1:${port}/`]);
         return {
           owner: servers
             .filter((server) => server.port === port)

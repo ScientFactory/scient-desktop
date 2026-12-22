@@ -16,6 +16,7 @@ import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 // SCIENT-FORK:START — thread links go through Scient's own origin, never T3's hosted app.
 import { scientThreadCopyMarkdown } from "@t3tools/shared/scientThreadLinks";
 // SCIENT-FORK:END
+import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useThreadRefs } from "../../state/entities";
 import { readPreparedConnection } from "../../state/session";
 import { useEnvironmentConnected, useEnvironmentSaved } from "../../state/environments";

@@ -94,6 +94,7 @@ vi.mock("../scient/accounts/profileCookieJar.ts", async (importOriginal) => ({
 vi.mock("./ServerBrowserContexts.ts", () => ({
   presentAsChrome: async () => {},
   grantPreviewPermissions: async () => {},
+  pagePainting: async () => undefined,
   ServerBrowserContexts: class {
     private readonly onClose: ((context: BrowserContext) => void) | undefined;
     constructor(options: { onContextClose?: (context: BrowserContext) => void }) {
