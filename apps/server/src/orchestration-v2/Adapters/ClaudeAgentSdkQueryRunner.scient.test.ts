@@ -167,6 +167,8 @@ describe("Scient connectors and provider-native MCP servers", () => {
       initializationResult: async () => ({}),
       setMcpServers,
       mcpServerStatus,
+      // A query whose registration times out is disposed before the runner reopens.
+      [Symbol.asyncDispose]: async () => {},
     } as unknown as ClaudeSdk.Query);
     yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
     return { setMcpServers, mcpServerStatus };
@@ -360,6 +362,34 @@ describe("Scient connectors and provider-native MCP servers", () => {
       // Registration that rejects outright delivered nothing.
       sdk.setMcpServers.mockRejectedValueOnce(new Error("mcp_set_servers failed"));
       yield* open(receipt.begin);
+      assert.deepEqual(yield* receipt.current, {
+        delivered: [],
+        skipped: [
+          ["github", "registration-failed"],
+          ["linear", "registration-failed"],
+        ],
+      });
+    }),
+  );
+
+  it.effect("reports connectors a fallback query dropped after two registration timeouts", () =>
+    Effect.gen(function* () {
+      const sdk = yield* stubSdk();
+      const receipt = yield* makeReceipt;
+      const first = gate<Registration>();
+      const second = gate<Registration>();
+      sdk.setMcpServers.mockImplementationOnce(first.wait).mockImplementationOnce(second.wait);
+
+      const opening = yield* open(receipt.begin).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* first.reached;
+      yield* TestClock.adjust("90 seconds");
+      yield* second.reached;
+      yield* TestClock.adjust("90 seconds");
+      const session = yield* Fiber.join(opening);
+
+      // The last reopen registers only Scient's own server.
+      assert.deepEqual(sdk.setMcpServers.mock.calls.at(-1), [{ scient: mcpServers.scient }]);
+      assert.deepEqual(session.unavailableMcpServers, ["github", "linear"]);
       assert.deepEqual(yield* receipt.current, {
         delivered: [],
         skipped: [
