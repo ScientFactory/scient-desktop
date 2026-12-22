@@ -1114,10 +1114,9 @@ describe("ClaudeAdapter provider-native inventory (NativeInventory)", () => {
           });
           yield* startWithGithub(threadId, runtime, providerThread);
           // If this query can't list its servers, github stays withheld.
-          assert.deepStrictEqual(
-            harness.openInputs[1]?.yieldToNativeServers?.lastNativeServerNames,
-            ["github"],
-          );
+          assert.deepStrictEqual(harness.openInputs[1]?.connectors?.lastNativeServerNames, [
+            "github",
+          ]);
         }),
       ).pipe(Effect.provide(adapterServices)),
   );

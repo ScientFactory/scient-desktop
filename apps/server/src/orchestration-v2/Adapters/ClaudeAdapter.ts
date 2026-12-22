@@ -19,6 +19,10 @@ import { CLAUDE_READ_ONLY_SCIENT_MCP_TOOLS } from "../../mcp/ScientToolCatalog.t
 import { CLAUDE_SCIENT_TOOL_PROJECTION } from "../../provider/ScientToolProjection.ts";
 // SCIENT-FORK:START Scient Extensions native inventory
 import {
+  beginClaudeConnectorRegistration,
+  claudeConnectors,
+} from "../../scient/extensions/ClaudeConnectorRegistration.ts";
+import {
   claudeNativeInventoryFromInit,
   claudeNativeMcpServers,
 } from "../../provider/ProviderNativeInventory.ts";
@@ -189,9 +193,6 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2WebSearchResult,
   type ProviderApprovalDecision,
-  // SCIENT-FORK:START Scient Extensions connectors
-  type ExtensionDeliverySkipReason,
-  // SCIENT-FORK:END
   type ProviderApprovalFullAccessOverride,
   ProviderMcpSignInError,
   type ProviderApprovalOption,
@@ -2139,7 +2140,7 @@ export const makeClaudeQueryRunner = (
       const mcpServers = stdio?.servers ?? originalServers;
       // SCIENT-FORK:START Scient Extensions: a connector that may yield to a native server of the
       // same name registers only after the native servers are read, never at initialization.
-      const yieldingNames = new Set(input.yieldToNativeServers?.serverNames ?? []);
+      const yieldingNames = new Set(input.connectors?.yielding);
       // SCIENT-FORK:END
       // --sdk-url forces even initialize delivery onto argv, including credentials.
       const background =
@@ -2224,16 +2225,12 @@ export const makeClaudeQueryRunner = (
             restore(
               Effect.gen(function* () {
                 if (mcpServers !== undefined) {
-                  // SCIENT-FORK:START Scient Extensions: before anything dynamic is set,
-                  // every server the CLI reports is the workspace's own configuration.
-                  // Unknown ownership fails closed: no connector name is registered.
-                  const yielding = input.yieldToNativeServers;
-                  const yieldNames = yielding?.serverNames ?? [];
-                  // Taken at query start, so the query that started last owns the receipt.
-                  const report =
-                    yielding === undefined || yieldNames.length === 0
-                      ? undefined
-                      : yield* yielding.beginRegistration;
+                  // SCIENT-FORK:START Scient Extensions connectors
+                  const connectors = yield* beginClaudeConnectorRegistration({
+                    connectors: input.connectors,
+                    threadId: input.threadId,
+                    mcpServers,
+                  });
                   // SCIENT-FORK:END
                   const timedOut = (phase: ClaudeMcpRegistrationTimeoutError["phase"]) => () =>
                     Effect.logWarning("orchestration-v2.claude-mcp-registration-timeout", {
@@ -2256,105 +2253,31 @@ export const makeClaudeQueryRunner = (
                       duration: CLAUDE_BOOT_TIMEOUT,
                       orElse: timedOut("initialize"),
                     }),
-                    // SCIENT-FORK:START Scient Extensions: a CLI that never booted registered no connector.
-                    Effect.onError(() =>
-                      report === undefined
-                        ? Effect.void
-                        : report({
-                            withheld: yieldNames.map((serverName) => ({
-                              serverName,
-                              reason: "registration-failed" as const,
-                            })),
-                          }),
-                    ),
-                    // SCIENT-FORK:END
+                    Effect.onError(() => connectors.abandoned), // SCIENT-FORK
                   );
                   const onStartupPhase = input.onStartupPhase ?? (() => Effect.void);
                   yield* onStartupPhase("mcp");
-                  // SCIENT-FORK:START Scient Extensions: native servers are read once the CLI has booted.
-                  const withholding =
-                    report === undefined
-                      ? undefined
-                      : yield* Effect.tryPromise({
-                          try: () => queryRuntime.mcpServerStatus(),
-                          catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
-                        }).pipe(
-                          Effect.map((statuses) => {
-                            const native = new Set(
-                              claudeNativeMcpServers(statuses, new Set()).map(
-                                (server) => server.name,
-                              ),
-                            );
-                            return {
-                              serverNames: yieldNames.filter((name) => native.has(name)),
-                              reason: "name-collision" as const,
-                            };
-                          }),
-                          Effect.timeoutOrElse({
-                            duration: CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT,
-                            orElse: () => Effect.fail("timeout"),
-                          }),
-                          Effect.catch(() => {
-                            const lastNative = new Set(yielding?.lastNativeServerNames);
-                            const unsafe = yieldNames.filter((name) => lastNative.has(name));
-                            return Effect.logWarning(
-                              "orchestration-v2.claude-native-mcp-status-unavailable",
-                              { threadId: input.threadId, withheld: unsafe },
-                            ).pipe(
-                              Effect.as({
-                                serverNames: unsafe,
-                                reason: "native-servers-unknown" as const,
-                              }),
-                            );
-                          }),
-                        );
-                  const withheld = withholding?.serverNames ?? [];
-                  const registered =
-                    withheld.length === 0
-                      ? mcpServers
-                      : Object.fromEntries(
-                          Object.entries(mcpServers).filter(([name]) => !withheld.includes(name)),
-                        );
+                  // SCIENT-FORK:START Scient Extensions: connectors give way to the user's own servers.
+                  const registered = yield* connectors.choose(
+                    Effect.tryPromise({
+                      try: () => queryRuntime.mcpServerStatus(),
+                      catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
+                    }).pipe(
+                      Effect.map((statuses) =>
+                        claudeNativeMcpServers(statuses, new Set()).map((server) => server.name),
+                      ),
+                      Effect.timeout(CLAUDE_NATIVE_MCP_DISCOVERY_TIMEOUT),
+                    ),
+                  );
                   registeredMcpServerNames = new Set(Object.keys(registered));
-                  if (withholding !== undefined && withheld.length > 0)
-                    yield* Effect.logInfo("orchestration-v2.claude-connectors-withheld", {
-                      threadId: input.threadId,
-                      servers: withheld,
-                      reason: withholding.reason,
-                    });
-                  /**
-                   * Connectors this query withheld or could not get registered, including
-                   * those it does not register at all (a fallback reopen drops them).
-                   */
-                  const settle = (failed: ReadonlySet<string>) =>
-                    report === undefined || withholding === undefined
-                      ? Effect.void
-                      : report({
-                          withheld: yieldNames.flatMap(
-                            (
-                              serverName,
-                            ): ReadonlyArray<{
-                              readonly serverName: string;
-                              readonly reason: ExtensionDeliverySkipReason;
-                            }> =>
-                              withheld.includes(serverName)
-                                ? [{ serverName, reason: withholding.reason }]
-                                : failed.has(serverName) || !Object.hasOwn(registered, serverName)
-                                  ? [{ serverName, reason: "registration-failed" }]
-                                  : [],
-                          ),
-                        });
+                  const foreground = { ...registered };
                   // SCIENT-FORK:END
-                  const foreground = { ...mcpServers };
                   if (initialized?.mcp_servers_applied) {
                     for (const [name] of background) delete foreground[name];
                   } else if (background.length) {
                     // A wrapper or downgrade can replace the CLI without changing its path.
                     input.forgetMcpTimeouts?.();
                   }
-                  // SCIENT-FORK:START Scient Extensions: withheld connectors are not registered.
-                  for (const name of withheld) delete foreground[name];
-                  // SCIENT-FORK:END
                   // Errors and mcp_status can echo headers; log only server names.
                   const failed = yield* Effect.tryPromise({
                     try: () => queryRuntime.setMcpServers(foreground),
@@ -2366,9 +2289,7 @@ export const makeClaudeQueryRunner = (
                       duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
                       orElse: timedOut("setMcpServers"),
                     }),
-                    // SCIENT-FORK:START Scient Extensions: an unsettled registration delivered nothing.
-                    Effect.onError(() => settle(new Set(yieldNames))),
-                    // SCIENT-FORK:END
+                    Effect.onError(() => connectors.abandoned), // SCIENT-FORK
                     // A timed-out registration reopens the CLI, which boots before it registers again.
                     Effect.ensuring(Effect.suspend(() => onStartupPhase(undefined))),
                   );
@@ -2384,9 +2305,7 @@ export const makeClaudeQueryRunner = (
                       servers: failed,
                     });
                   }
-                  // SCIENT-FORK:START Scient Extensions: report only what registration settled.
-                  yield* settle(new Set(failed));
-                  // SCIENT-FORK:END
+                  yield* connectors.settled(failed); // SCIENT-FORK
                 }
                 yield* logProtocolEvent({
                   direction: "outgoing",
@@ -17262,26 +17181,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                           stalledMcpServers.has(startupKey(queryOptions, program, name)),
                       }),
                     ...(turnInput.resume ? { resume: true } : {}),
-                    // SCIENT-FORK:START Scient Extensions: connectors yield to native servers;
-                    // the credential's own callback amends the runtime that issued it.
-                    ...(mcpSession === undefined || mcpSession.connectors.length === 0
-                      ? {}
-                      : {
-                          yieldToNativeServers: {
-                            serverNames: mcpSession.connectors
-                              .filter(
-                                (connector) =>
-                                  mcpSession.pluginKeyServerNames?.[connector.serverName] ===
-                                  undefined,
-                              )
-                              .map((connector) => connector.serverName),
-                            lastNativeServerNames:
-                              lastNativeMcpServerNames.get(resolvedTurnCwd ?? "") ?? [],
-                            beginRegistration:
-                              mcpSession.beginConnectorRegistration ??
-                              Effect.succeed(() => Effect.void),
-                          },
-                        }),
+                    // SCIENT-FORK:START Scient Extensions connectors
+                    connectors: claudeConnectors(
+                      mcpSession,
+                      lastNativeMcpServerNames.get(resolvedTurnCwd ?? "") ?? [],
+                    ),
                     // SCIENT-FORK:END
                     onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
                   })
