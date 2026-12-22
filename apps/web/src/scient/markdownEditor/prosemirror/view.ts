@@ -20,6 +20,7 @@ import { EditorView, type DirectEditorProps } from "prosemirror-view";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
+import { observeResize } from "~/lib/observeResize";
 import { isMacPlatform } from "~/lib/utils";
 
 import type { ScientRichFenceContextMenuHandler } from "~/scient/presentation/RichFenceSourceActions";
@@ -90,11 +91,11 @@ import {
   scientMarkdownExternalHistory,
   type ScientMarkdownExternalHistory,
 } from "./plugins";
-import { destroyLazyViewport, setLazyViewportActive } from "../nodes/lazyViewport";
+import { destroyLazyViewport, scrollRootOf, setLazyViewportActive } from "../nodes/lazyViewport";
 import { scientMarkdownHistoryIntentKey } from "./historyIntent";
 import { SCIENT_MARKDOWN_LONG_DOCUMENT_CLASS } from "./viewportPins";
 import { ScientNestedFieldCarets } from "./nestedFieldCarets";
-import { documentEdgeSelection } from "./safeSelection";
+import { documentEdgeSelection, documentEdgeText, edgeExtensionAnchor } from "./safeSelection";
 import type {
   ScientMarkdownLinkCopyRequest,
   ScientMarkdownLinkContextMenuAction,
@@ -598,6 +599,7 @@ export class ScientMarkdownEditorView {
   private inputCloseCheck: number | null = null;
   /** Bumped to stop a running anchor alignment (a newer anchor, hiding, closing). */
   private anchorAlignment = 0;
+  private stopCaretFollow: (() => void) | null = null;
   private snapshotStale = false;
   /**
    * The nested field (equation, code, table cell) an input method is composing in. Composing
@@ -639,6 +641,7 @@ export class ScientMarkdownEditorView {
       this.keyboardSequence.cancel();
       this.popupTargetFollowed = false;
       this.anchorAlignment += 1;
+      this.stopCaretFollow?.();
       this.nestedCarets.forgetHandoff();
       const composing = this.isComposing();
       // Blurring ends a composition; ProseMirror commits its text a little later.
@@ -843,6 +846,7 @@ export class ScientMarkdownEditorView {
         );
       }
     }
+    this.stopCaretFollow?.();
     const alignment = ++this.anchorAlignment;
     const keepCaret = anchor.caretVisible === true;
     if ((!anchor.top && !keepCaret) || !this.active) return;
@@ -1907,6 +1911,7 @@ export class ScientMarkdownEditorView {
     if (this.compositionCheck !== null) cancelAnimationFrame(this.compositionCheck);
     this.compositionCheck = null;
     this.cancelInputClose();
+    this.stopCaretFollow?.();
     this.anchorAlignment += 1;
     this.compositionListeners.clear();
     this.releaseHistory?.();
@@ -2970,7 +2975,7 @@ export class ScientMarkdownEditorView {
    * Cmd+Up/Down on macOS, Ctrl+Home/End elsewhere (with Shift, extending the selection). The
    * browser's own move cannot reach text it skipped rendering (a long document's last blocks) and
    * leaves its selection for ProseMirror to read only later, so typing at once lands elsewhere.
-   * The move goes to the first or last writable text instead (`documentEdgeSelection`).
+   * The move goes to `documentEdgeSelection` instead; Shift extends to the edge text only.
    */
   private moveToDocumentBoundary(event: KeyboardEvent): boolean {
     const view = this.editorView;
@@ -2986,16 +2991,70 @@ export class ScientMarkdownEditorView {
       : event.ctrlKey && !event.metaKey && event.key === "Home";
     if (!toEnd && !toStart) return false;
     const { state } = view;
-    const target = documentEdgeSelection(state.doc, toEnd ? "end" : "start");
-    let selection: Selection = target;
+    const edge = toEnd ? "end" : "start";
+    let selection: Selection;
     if (event.shiftKey) {
-      // With no text to extend to, the selection stays as it is.
-      if (!(target instanceof TextSelection)) return true;
-      selection = TextSelection.between(state.selection.$anchor, target.$head);
-    }
+      // Text to text only, never over an edge atom or into code; else the selection stays.
+      const text = documentEdgeText(state.doc, edge);
+      const $anchor =
+        text && edgeExtensionAnchor(state.doc, state.selection.$anchor, edge, text.head);
+      if (!text || !$anchor) return true;
+      selection = TextSelection.between($anchor, text.$head);
+    } else selection = documentEdgeSelection(state.doc, edge);
     const transaction = selection.eq(state.selection) ? state.tr : state.tr.setSelection(selection);
     view.dispatch(transaction.scrollIntoView());
+    this.keepCaretInView(view);
     return true;
+  }
+
+  /**
+   * Keeps the caret in view for a moment after a move scrolled to it, while the blocks around it
+   * take their real height (a code block measuring its lines, an equation being typeset). The
+   * writer's input anywhere, any other change, hiding or closing the view ends it at once.
+   */
+  private keepCaretInView(view: EditorView): void {
+    this.stopCaretFollow?.();
+    const scroller = scrollRootOf(view.dom);
+    if (!scroller) return;
+    const FOLLOW_MS = 1000;
+    const MARGIN = 5;
+    const follow = ++this.anchorAlignment;
+    const { doc, selection } = view.state;
+    const owner = view.dom.ownerDocument;
+    // Listeners added while the move's own key is dispatched never see that key.
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const stop = () => {
+      this.stopCaretFollow = null;
+      stopObserving();
+      globalThis.clearTimeout(timer);
+      for (const type of inputs) owner.removeEventListener(type, stop, true);
+    };
+    const stopObserving = observeResize(
+      view.dom,
+      () => {
+        if (
+          this.editorView !== view ||
+          !this.active ||
+          this.anchorAlignment !== follow ||
+          view.state.doc !== doc ||
+          !view.state.selection.eq(selection) ||
+          !scroller.isConnected
+        ) {
+          stop();
+          return;
+        }
+        const caret = this.headRect(view);
+        if (!caret) return;
+        const bounds = scroller.getBoundingClientRect();
+        if (caret.bottom > bounds.bottom)
+          scroller.scrollTop += caret.bottom - bounds.bottom + MARGIN;
+        else if (caret.top < bounds.top) scroller.scrollTop -= bounds.top - caret.top + MARGIN;
+      },
+      { box: "border-box" },
+    );
+    this.stopCaretFollow = stop;
+    const timer = globalThis.setTimeout(stop, FOLLOW_MS);
+    for (const type of inputs) owner.addEventListener(type, stop, { capture: true, passive: true });
   }
 
   /**

@@ -505,6 +505,13 @@ validation; an unresolved error keeps it visible after Escape. Mode changes upda
 editor's editability. Plotly and Vega-Lite retain their explicit source action below the chart;
 chart gestures stay renderer-owned. Read-only documents do not receive authoring actions.
 
+In Rendered, Command+Up and Command+Down (Control+Home and Control+End elsewhere)
+move to the document boundaries, skipping leading front matter. Beside an equation,
+code block or diagram at either boundary, the outer editor uses a gap cursor. Typing
+there creates a paragraph and preserves the block. Shift extends the selection between
+writable text positions, so neither endpoint lands inside a nested code editor.
+A focused nested editor keeps its own keyboard behavior.
+
 GFM table cells contain inline content directly. The Scient table-navigation adapter handles
 cell-edge arrows, since the upstream table handler expects a paragraph inside each cell.
 Enter inserts a hard break within the current cell using the existing `<br>` serialization;

@@ -1048,14 +1048,16 @@ describe("moves to the document's edges", () => {
     caret?: (view: EditorView) => Selection,
   ) {
     const controller = createController(fixture, source);
-    const { view } = mountInScroller(fixture, controller);
+    const { scroller, view } = mountInScroller(fixture, controller);
     await act(() => {
       view.focus();
       if (caret) view.dispatch(view.state.tr.setSelection(caret(view)));
     });
-    return { controller, view };
+    return { controller, scroller, view };
   }
 
+  // The true edge: an edge block that is not text keeps its bytes, and typing makes a paragraph
+  // beside it (after front matter at the start). The outer editor keeps focus throughout.
   it.each([
     {
       what: "front matter",
@@ -1067,28 +1069,44 @@ describe("moves to the document's edges", () => {
       what: "an equation",
       source: "$$\nx^2\n$$\n\nParagraph\n",
       edge: "start",
-      typed: "$$\nx^2\n$$\n\nXParagraph\n",
+      typed: "X\n\n$$\nx^2\n$$\n\nParagraph\n",
     },
     {
       what: "an equation",
       source: "Paragraph\n\n$$\nx^2\n$$\n",
       edge: "end",
-      typed: "ParagraphX\n\n$$\nx^2\n$$\n",
+      typed: "Paragraph\n\n$$\nx^2\n$$\n\nX\n",
     },
     {
       what: "a code block",
       source: "```text\nalpha\n```\n\nParagraph\n",
       edge: "start",
-      typed: "```text\nalpha\n```\n\nXParagraph\n",
+      typed: "X\n\n```text\nalpha\n```\n\nParagraph\n",
     },
     {
       what: "a code block",
       source: "Paragraph\n\n```text\nalpha\n```\n",
       edge: "end",
-      typed: "ParagraphX\n\n```text\nalpha\n```\n",
+      typed: "Paragraph\n\n```text\nalpha\n```\n\nX\n",
     },
-    { what: "a rule", source: "---\n\nParagraph\n", edge: "start", typed: "---\n\nXParagraph\n" },
-    { what: "a rule", source: "Paragraph\n\n---\n", edge: "end", typed: "ParagraphX\n\n---\n" },
+    {
+      what: "a diagram",
+      source: "Paragraph\n\n```mermaid\ngraph TD\n  A-->B\n```\n",
+      edge: "end",
+      typed: "Paragraph\n\n```mermaid\ngraph TD\n  A-->B\n```\n\nX\n",
+    },
+    {
+      what: "a rule",
+      source: "---\n\nParagraph\n",
+      edge: "start",
+      typed: "X\n\n---\n\nParagraph\n",
+    },
+    {
+      what: "a rule",
+      source: "Paragraph\n\n---\n",
+      edge: "end",
+      typed: "Paragraph\n\n---\n\nX\n",
+    },
     {
       what: "only front matter",
       source: "---\ntitle: Testing\n---\n",
@@ -1101,18 +1119,169 @@ describe("moves to the document's edges", () => {
       edge: "start",
       typed: "X\n\n$$\nx^2\n$$\n",
     },
-    { what: "only an equation", source: "$$\nx^2\n$$\n", edge: "end", typed: "$$\nx^2\n$$\n\nX\n" },
+    {
+      what: "only an equation",
+      source: "$$\nx^2\n$$\n",
+      edge: "end",
+      typed: "$$\nx^2\n$$\n\nX\n",
+    },
+    {
+      what: "only a code block",
+      source: "```text\nalpha\n```\n",
+      edge: "start",
+      typed: "X\n\n```text\nalpha\n```\n",
+    },
+    {
+      what: "only a code block",
+      source: "```text\nalpha\n```\n",
+      edge: "end",
+      typed: "```text\nalpha\n```\n\nX\n",
+    },
+    {
+      what: "front matter then an equation",
+      source: "---\ntitle: Testing\n---\n\n$$\nx^2\n$$\n\nParagraph\n",
+      edge: "start",
+      typed: "---\ntitle: Testing\n---\n\nX\n\n$$\nx^2\n$$\n\nParagraph\n",
+    },
+    {
+      what: "front matter then a code block",
+      source: "---\ntitle: Testing\n---\n\n```text\nalpha\n```\n",
+      edge: "start",
+      typed: "---\ntitle: Testing\n---\n\nX\n\n```text\nalpha\n```\n",
+    },
+    {
+      what: "a list",
+      source: "- one\n- two\n\nParagraph\n",
+      edge: "start",
+      typed: "- Xone\n- two\n\nParagraph\n",
+    },
+    {
+      what: "a list",
+      source: "Paragraph\n\n- one\n- two\n",
+      edge: "end",
+      typed: "Paragraph\n\n- one\n- twoX\n",
+    },
+    {
+      what: "paragraphs between an equation and a rule",
+      source: "Intro\n\n$$\nx^2\n$$\n\nMiddle\n\n---\n",
+      edge: "end",
+      typed: "Intro\n\n$$\nx^2\n$$\n\nMiddle\n\n---\n\nX\n",
+    },
   ] as const)(
-    "keeps $what whole when moving to the $edge and typing",
+    "keeps $what whole when moving to the $edge and typing there",
     async ({ source, edge, typed }) => {
       await using fixture = createFixture();
       const { controller, view } = await focused(fixture, source);
       await userEvent.keyboard(edgeKeys(edge));
       expect(view.state.selection).not.toBeInstanceOf(NodeSelection);
+      expect(document.activeElement).toBe(view.dom);
       await userEvent.keyboard("X");
       await vi.waitFor(() => expect(controller.session.session.draftSource).toBe(typed));
     },
   );
+
+  /** Forty lines: far taller than the 300px scroller. */
+  const rows = (row: (index: number) => string) =>
+    Array.from({ length: 40 }, (_, index) => row(index)).join("\n");
+  const aligned = rows((index) => `x_{${index}} &= ${index} \\\\`);
+  const equation = `$$\n\\begin{aligned}\n${aligned}\n\\end{aligned}\n$$`;
+  const code = `\`\`\`text\n${rows((index) => `line ${index}`)}\n\`\`\``;
+  /** Whether a lazy block shows its real presentation: typeset maths, a CodeMirror editor. */
+  const materialized = (dom: HTMLElement) =>
+    dom.hasAttribute("data-scient-markdown-math")
+      ? dom.getAttribute("data-scient-markdown-math-validity") === "valid" &&
+        dom.querySelector(".katex") !== null
+      : !dom.hasAttribute("data-scient-markdown-code-stand-in") &&
+        dom.querySelector(".cm-editor") !== null;
+  /** Resolves once the layout after this call has been laid out and its observers have run. */
+  const observedLayout = (element: Element) =>
+    new Promise<void>((resolve) => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(element);
+    });
+  /** The last block's end and the gap cursor after it, inside the scroller. */
+  function expectEndInView(view: EditorView, scroller: HTMLElement) {
+    const last = view.state.doc.content.size - view.state.doc.lastChild!.nodeSize;
+    const bottom = (view.nodeDOM(last) as HTMLElement).getBoundingClientRect().bottom;
+    const gap = view.coordsAtPos(view.state.selection.head);
+    const box = scroller.getBoundingClientRect();
+    expect(view.state.selection).toBeInstanceOf(GapCursor);
+    expect(bottom).toBeGreaterThan(box.top);
+    expect(bottom).toBeLessThanOrEqual(box.bottom + 1);
+    expect(gap.top).toBeGreaterThanOrEqual(box.top - 1);
+    expect(gap.bottom).toBeLessThanOrEqual(box.bottom + 1);
+  }
+  // The block measures its lines or is typeset after the move, and grows: the gap cursor stays
+  // in view through that, and typing then lands after the block.
+  it.each([
+    { what: "a tall equation", tail: equation },
+    { what: "a tall code block", tail: code },
+  ])("types after $what that ends the document, with its end in view", async ({ tail }) => {
+    await using fixture = createFixture();
+    const { controller, scroller, view } = await focused(fixture, `Paragraph\n\n${tail}\n`);
+    await userEvent.keyboard(edgeKeys("end"));
+    expectEndInView(view, scroller);
+    const last = view.state.doc.content.size - view.state.doc.lastChild!.nodeSize;
+    await vi.waitFor(() => expect(materialized(view.nodeDOM(last) as HTMLElement)).toBe(true));
+    await observedLayout(view.dom);
+    await vi.waitFor(() => expectEndInView(view, scroller));
+    await userEvent.keyboard("X");
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource).toBe(`Paragraph\n\n${tail}\n\nX\n`),
+    );
+  });
+
+  // The writer scrolling or clicking takes over at once: a block growing later moves nothing.
+  it.each(["wheel", "pointerdown", "touchstart", "keydown"])(
+    "leaves the scroll to the writer after %s, while a tall equation is typeset",
+    async (input) => {
+      await using fixture = createFixture();
+      const { scroller, view } = await focused(fixture, `Paragraph\n\n${equation}\n`);
+      await userEvent.keyboard(edgeKeys("end"));
+      const gap = view.state.selection;
+      scroller.dispatchEvent(new Event(input, { bubbles: true }));
+      scroller.scrollTop = 0;
+      const last = view.state.doc.content.size - view.state.doc.lastChild!.nodeSize;
+      await vi.waitFor(() => expect(materialized(view.nodeDOM(last) as HTMLElement)).toBe(true));
+      // Force a resize even if typesetting happened before the input.
+      scroller.style.overflowAnchor = "none";
+      view.dom.style.paddingTop = "120px";
+      await observedLayout(view.dom);
+      expect(scroller.scrollTop).toBe(0);
+      expect(view.state.selection.eq(gap)).toBe(true);
+    },
+  );
+
+  it("extends to the last text, not over an equation that ends the document", async () => {
+    await using fixture = createFixture();
+    const source = "Alpha\n\nBeta\n\n$$\nx^2\n$$\n";
+    const { controller, view } = await focused(fixture, source, (view) =>
+      TextSelection.atStart(view.state.doc),
+    );
+    await userEvent.keyboard(edgeKeys("end", true));
+    expect(view.state.selection.toJSON()).toEqual({ type: "text", anchor: 1, head: 12 });
+    await userEvent.keyboard("X");
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource).toBe("X\n\n$$\nx^2\n$$\n"),
+    );
+  });
+
+  it("extends to the first text, not over a code block that starts the document", async () => {
+    await using fixture = createFixture();
+    const source = "```text\nalpha\n```\n\nBeta\n\nGamma\n";
+    const { controller, view } = await focused(fixture, source, (view) =>
+      TextSelection.atEnd(view.state.doc),
+    );
+    await userEvent.keyboard(edgeKeys("start", true));
+    expect(view.state.selection).toBeInstanceOf(TextSelection);
+    await userEvent.keyboard("X");
+    await vi.waitFor(() =>
+      expect(controller.session.session.draftSource).toBe("```text\nalpha\n```\n\nX\n"),
+    );
+  });
 
   it("extends a selection to the first text, keeping front matter", async () => {
     await using fixture = createFixture();
@@ -1142,6 +1311,66 @@ describe("moves to the document's edges", () => {
       expect(controller.session.session.draftSource).toBe("X\n\n$$\nx^2\n$$\n"),
     );
   });
+
+  // From the gap a move leaves beside code, Shift extends through text only: never from the
+  // code's hidden text. Toward the same edge there is no text to reach, so the gap stays.
+  it.each([
+    {
+      what: "a leading code block",
+      source: "```text\nalpha\n```\n\nSome text\n",
+      edge: "start",
+      extend: "end",
+      typed: "```text\nalpha\n```\n\nX\n",
+    },
+    {
+      what: "a trailing code block",
+      source: "Some text\n\n```text\nalpha\n```\n",
+      edge: "end",
+      extend: "start",
+      typed: "X\n\n```text\nalpha\n```\n",
+    },
+    {
+      what: "two leading code blocks",
+      source: "```text\nalpha\n```\n\n```text\nbeta\n```\n\nSome text\n",
+      edge: "start",
+      extend: "end",
+      typed: "```text\nalpha\n```\n\n```text\nbeta\n```\n\nX\n",
+    },
+    {
+      what: "front matter and a code block",
+      source: "---\ntitle: Testing\n---\n\n```text\nalpha\n```\n\nSome text\n",
+      edge: "start",
+      extend: "end",
+      typed: "---\ntitle: Testing\n---\n\n```text\nalpha\n```\n\nX\n",
+    },
+    {
+      what: "a leading code block",
+      source: "```text\nalpha\n```\n\nSome text\n",
+      edge: "start",
+      extend: "start",
+      typed: "X\n\n```text\nalpha\n```\n\nSome text\n",
+    },
+    {
+      what: "a trailing code block",
+      source: "Some text\n\n```text\nalpha\n```\n",
+      edge: "end",
+      extend: "end",
+      typed: "Some text\n\n```text\nalpha\n```\n\nX\n",
+    },
+  ] as const)(
+    "keeps $what whole when extending from its gap toward the $extend",
+    async ({ source, edge, extend, typed }) => {
+      await using fixture = createFixture();
+      const { controller, view } = await focused(fixture, source);
+      await userEvent.keyboard(edgeKeys(edge));
+      expect(view.state.selection).toBeInstanceOf(GapCursor);
+      await userEvent.keyboard(edgeKeys(extend, true));
+      expect(view.state.selection).toBeInstanceOf(edge === extend ? GapCursor : TextSelection);
+      expect(document.activeElement).toBe(view.dom);
+      await userEvent.keyboard("X");
+      await vi.waitFor(() => expect(controller.session.session.draftSource).toBe(typed));
+    },
+  );
 });
 
 describe("refused rich edits", () => {

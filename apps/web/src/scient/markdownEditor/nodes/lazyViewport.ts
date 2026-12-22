@@ -59,7 +59,7 @@ export interface LazyViewportObserveOptions {
   readonly eager?: boolean;
 }
 
-function scrollRootOf(element: HTMLElement): HTMLElement | null {
+export function scrollRootOf(element: HTMLElement): HTMLElement | null {
   for (let node = element.parentElement; node; node = node.parentElement) {
     const overflow = getComputedStyle(node).overflowY;
     if (overflow === "auto" || overflow === "scroll" || overflow === "overlay") return node;
