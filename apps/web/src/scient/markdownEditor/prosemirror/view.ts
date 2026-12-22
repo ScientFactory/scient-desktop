@@ -656,11 +656,6 @@ export class ScientMarkdownEditorView {
     return this.fieldComposing() || this.editorView?.composing === true;
   }
 
-  /** A nested field holds input that is not in the document yet: only mid-composition. */
-  hasPendingFieldInput(): boolean {
-    return this.fieldComposing();
-  }
-
   private fieldComposing(): boolean {
     const field = this.fieldComposition;
     if (field === null || !field.isConnected) return false;
@@ -676,15 +671,6 @@ export class ScientMarkdownEditorView {
     if (this.fieldComposition === null || this.fieldComposing()) return false;
     this.fieldComposition = null;
     return true;
-  }
-
-  /**
-   * Nested fields write each input event to the document at once, so the only input not yet in
-   * it is an unfinished composition, which cannot be committed from outside. False then: the
-   * caller waits for `onCompositionSettled`.
-   */
-  commitPendingFieldInput(): boolean {
-    return !this.isComposing();
   }
 
   /** Runs once composition has ended everywhere in the editor (after its input is accepted). */
@@ -774,9 +760,13 @@ export class ScientMarkdownEditorView {
     });
     if (found) {
       const sourceOffset = this.session.sourceOffsetForDocumentPosition(found.pos);
-      if (sourceOffset !== null) {
-        const coords = view.coordsAtPos(found.pos);
-        top = { sourceOffset, pixelOffset: coords.top - bounds.top };
+      // Measured where `applyViewAnchor` aligns the offset (a list's start, say, rather than the
+      // text the line was found in), so a round trip with no change puts it back exactly.
+      const aligned =
+        sourceOffset === null ? null : this.session.documentPositionForSourceOffset(sourceOffset);
+      if (sourceOffset !== null && aligned !== null) {
+        const position = Math.max(0, Math.min(aligned, view.state.doc.content.size));
+        top = { sourceOffset, pixelOffset: view.coordsAtPos(position).top - bounds.top };
       }
     }
     return { selection, top };

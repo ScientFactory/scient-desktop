@@ -407,6 +407,27 @@ describe("rich view continuity", () => {
     await vi.waitFor(() => expect(viewport.isMaterialized(last)).toBe(false));
   });
 
+  it("puts the first visible line back exactly after a round trip with no change", async () => {
+    await using fixture = createFixture();
+    // The top line of a Hebrew list is found at its end, which maps back to the list's start:
+    // the offset is measured there, where it is aligned, not in the item's text.
+    const source = Array.from({ length: 60 }, (_, index) =>
+      index % 2 === 0 ? `Paragraph ${index}.` : `- פריט ${index}\n- item ${index}`,
+    ).join("\n\n");
+    const controller = createController(fixture, source);
+    const { scroller, view } = mountInScroller(fixture, controller);
+    const list = view.dom.querySelectorAll<HTMLElement>(":scope > ul")[10]!;
+    list.scrollIntoView({ block: "start" });
+    scroller.scrollTop += 2;
+    const scrolled = scroller.scrollTop;
+    const anchor = controller.captureViewAnchor(scroller)!;
+    for (let round = 0; round < 5; round += 1) {
+      controller.applyViewAnchor({ selection: null, top: anchor.top }, scroller);
+      expect(scroller.scrollTop).toBe(scrolled);
+      expect(controller.captureViewAnchor(scroller)).toEqual(anchor);
+    }
+  });
+
   it("skips rendering only paragraphs, headings and lists of long documents", async () => {
     await using fixture = createFixture();
     const shortSource = "# Title\n\n> Quoted paragraph.\n\nPlain paragraph.\n";
@@ -693,7 +714,6 @@ describe("composition in nested fields", () => {
     await using fixture = createFixture();
     const { controller, field } = await composingInEquation(fixture);
     expect(controller.isComposing()).toBe(true);
-    expect(controller.hasPendingFieldInput()).toBe(true);
     const previousSource = controller.session.session.draftSource;
     const update = {
       previousSource,
@@ -721,7 +741,6 @@ describe("composition in nested fields", () => {
     // No compositionend ever reaches the editor: its field is gone.
     await act(() => rewriteFirstParagraph(controller, view));
     expect(controller.isComposing()).toBe(false);
-    expect(controller.hasPendingFieldInput()).toBe(false);
     await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
 
     // A later composition in the editor itself starts and ends as usual.
