@@ -42,7 +42,9 @@ function markdownCaretPosition(
  */
 export function ScientMarkdownFooter({
   controller,
+  updating,
 }: {
+  readonly updating?: boolean;
   readonly controller: ScientMarkdownEditorView;
 }) {
   const gt = useGT();
@@ -60,8 +62,15 @@ export function ScientMarkdownFooter({
   return (
     <DocumentFooter
       label={gt`Document status`}
-      position={markdownCaretPosition(snapshot, state, messages)}
-      words={document ? { total, selected } : null}
+      leading={
+        updating ? (
+          <span role="status" className="truncate">
+            {gt`Editing paused while the document updates…`}
+          </span>
+        ) : null
+      }
+      position={updating ? null : markdownCaretPosition(snapshot, state, messages)}
+      words={!updating && document ? { total, selected } : null}
     >
       {snapshot.editable && snapshot.inTable ? (
         <>
