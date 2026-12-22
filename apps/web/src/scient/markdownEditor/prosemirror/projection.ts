@@ -212,17 +212,21 @@ function parseBlockUncached(
 }
 
 /**
- * Parsed blocks by everything their parse reads: kind, source, the ledger's facts about nested
- * syntax and style tags, and, for blocks that can hold a reference, which definitions resolve
- * it (an environment id). Nodes are immutable, so a hit is shared; only its source id is set
- * per use. Keys are detached copies, so the cache never keeps an old document alive.
+ * Parsed blocks keyed by all their parse reads (kind, source, nested syntax, style tags, and the
+ * definitions a bracket can use). Entries outlive their document, so no string in them may be a
+ * V8 slice of its text: a miss parses from its one copied key, with owned definitions.
  */
 const BLOCK_CACHE_ENTRIES = 4096;
-/** Weight budget in code units: about 6 MB of heap when full of ordinary prose. */
-const BLOCK_CACHE_WEIGHT = 4 * 1024 * 1024;
+/**
+ * Budget in estimated bytes: strings at 2 bytes per code unit (Latin-1 text takes half), and each
+ * node or mark above the roughly 75 bytes measured with its attributes, fragment and arrays.
+ */
+const BLOCK_CACHE_BYTES = 12 * 1024 * 1024;
 const BLOCK_CACHE_MAX_SOURCE = 64 * 1024;
-/** Weight of one node or mark object, in code units. */
-const CACHED_OBJECT_WEIGHT = 48;
+const BYTES_PER_CODE_UNIT = 2;
+const CACHED_OBJECT_BYTES = 96;
+/** A string that may be its own copy rather than a slice of the key, besides its characters. */
+const STRING_HEADER_BYTES = 24;
 const blockCache = new Map<string, { readonly node: ProseMirrorNode; readonly weight: number }>();
 let blockCacheWeight = 0;
 
@@ -240,17 +244,71 @@ function blockCacheKey(block: MarkdownSourceBlock, environment: MarkdownParseEnv
   ].join("\u0002");
 }
 
-/** What a cached entry keeps alive: its key, the node's text and attributes, and its objects. */
+type ReferenceDefinitions = NonNullable<MarkdownParseEnvironment["references"]>;
+type ReferenceDefinition = ReferenceDefinitions[string];
+
+const NO_REFERENCES: MarkdownParseEnvironment = {};
+const ownedDefinitionCopies = new WeakMap<object, ReferenceDefinition>();
+const ownedEnvironments = new WeakMap<ReferenceDefinitions, MarkdownParseEnvironment>();
+
+function isDefinition(value: unknown): value is ReferenceDefinition {
+  if (typeof value !== "object" || value === null) return false;
+  const { href, title } = value as Partial<Record<"href" | "title", unknown>>;
+  return typeof href === "string" && typeof title === "string";
+}
+
+/**
+ * Definitions read exactly as `environment` reads them (any label a lookup finds: inherited,
+ * non-enumerable or `__proto__`), each definition read copied once. Their destinations and
+ * titles are often slices of the whole document text, which a cached link would keep alive.
+ */
+function ownedEnvironment(
+  block: MarkdownSourceBlock,
+  environment: MarkdownParseEnvironment,
+): MarkdownParseEnvironment {
+  const references = environment.references;
+  // Without a bracket no definition is read, the same assumption the key makes.
+  if (!references || !block.source.includes("[")) return NO_REFERENCES;
+  let owned = ownedEnvironments.get(references);
+  if (!owned) {
+    // Parses only look labels up (markdown-it adds a definition it meets to the parse context).
+    // The target holds nothing, so no proxy invariant ties a lookup to the original definition.
+    const lookups = new Proxy(Object.create(null) as ReferenceDefinitions, {
+      get: (_target, label) => {
+        const definition: unknown = Reflect.get(references, label);
+        if (!isDefinition(definition)) return definition;
+        let copy = ownedDefinitionCopies.get(definition);
+        if (!copy) {
+          copy = {
+            href: detachedSourceText(definition.href),
+            title: detachedSourceText(definition.title),
+          };
+          ownedDefinitionCopies.set(definition, copy);
+        }
+        return copy;
+      },
+    });
+    owned = { references: lookups };
+    ownedEnvironments.set(references, owned);
+  }
+  return owned;
+}
+
+/** What a cached entry keeps alive: its key, the node's strings, and its objects, in bytes. */
 function cachedWeight(key: string, node: ProseMirrorNode): number {
-  let weight = key.length;
+  let weight = key.length * BYTES_PER_CODE_UNIT;
+  const countString = (value: string) => {
+    weight += STRING_HEADER_BYTES + value.length * BYTES_PER_CODE_UNIT;
+  };
   const countAttributes = (attrs: ProseMirrorNode["attrs"]) => {
     for (const value of Object.values(attrs)) {
-      if (typeof value === "string") weight += value.length;
+      if (typeof value === "string") countString(value);
     }
   };
   const count = (descendant: ProseMirrorNode) => {
-    weight += CACHED_OBJECT_WEIGHT * (1 + descendant.marks.length);
-    if (descendant.isText) weight += descendant.text!.length;
+    weight += CACHED_OBJECT_BYTES * (1 + descendant.marks.length);
+    // Text is usually a slice of the key; counted again in case the parse made its own copy.
+    if (descendant.isText) countString(descendant.text!);
     countAttributes(descendant.attrs);
     // A short reference can retain a large link destination or title from a different block.
     for (const mark of descendant.marks) countAttributes(mark.attrs);
@@ -274,13 +332,19 @@ function parseBlock(
     const node = cached.node;
     return node.attrs.sourceId === block.id ? node : withMarkdownSourceId(node, block.id);
   }
-  const node = parseBlockUncached(block, environment);
+  // The one copy: the source is the key's last field, so the block reads its text from there.
   const owned = detachedSourceText(key);
+  const ownedBlock: MarkdownSourceBlock = {
+    ...block,
+    id: detachedSourceText(block.id),
+    source: owned.slice(owned.length - block.source.length),
+  };
+  const node = parseBlockUncached(ownedBlock, ownedEnvironment(block, environment));
   const weight = cachedWeight(owned, node);
   blockCache.set(owned, { node, weight });
   blockCacheWeight += weight;
   for (const [oldest, entry] of blockCache) {
-    if (blockCache.size <= BLOCK_CACHE_ENTRIES && blockCacheWeight <= BLOCK_CACHE_WEIGHT) break;
+    if (blockCache.size <= BLOCK_CACHE_ENTRIES && blockCacheWeight <= BLOCK_CACHE_BYTES) break;
     blockCache.delete(oldest);
     blockCacheWeight -= entry.weight;
   }

@@ -2,11 +2,17 @@ import {
   createMarkdownSourceLedger,
   type MarkdownSourceBlock,
 } from "@scientfactory/scient-markdown";
+import * as NodeV8 from "node:v8";
+import * as NodeVM from "node:vm";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { describe, expect, it } from "vite-plus/test";
 
 import { scientMarkdownEnvironmentId, scientMarkdownParseContext } from "./parseContext";
-import { parseScientMarkdownBlock, type MarkdownParseEnvironment } from "./projection";
+import {
+  createScientMarkdownProjection,
+  parseScientMarkdownBlock,
+  type MarkdownParseEnvironment,
+} from "./projection";
 import { scientMarkdownParser } from "./schema";
 
 type Definitions = NonNullable<MarkdownParseEnvironment["references"]>;
@@ -29,6 +35,18 @@ function onlyBlock(source: string): MarkdownSourceBlock {
   const blocks = createMarkdownSourceLedger(source).blocks;
   expect(blocks).toHaveLength(1);
   return blocks[0]!;
+}
+
+/** Destinations and titles of links and images, in document order. */
+function referencesOf(node: ProseMirrorNode): string[] {
+  const found: string[] = [];
+  node.descendants((child) => {
+    if (child.type.name === "image") found.push(`${child.attrs.src} ${child.attrs.title}`);
+    for (const mark of child.marks) {
+      if (mark.type.name === "link") found.push(`${mark.attrs.href} ${mark.attrs.title}`);
+    }
+  });
+  return found;
 }
 
 function inlineHrefs(source: string, environment: MarkdownParseEnvironment): string[] {
@@ -158,7 +176,7 @@ describe("Scient Markdown block cache", () => {
       Object.fromEntries(
         Array.from({ length: 66 }, (_, i) => [
           `R${i}`,
-          { href: `/ref/${i}`, title: `Reference ${i} ${"t".repeat(64 * 1024)}` },
+          { href: `/ref/${i}`, title: `Reference ${i} ${"t".repeat(128 * 1024)}` },
         ]),
       ),
     );
@@ -168,6 +186,71 @@ describe("Scient Markdown block cache", () => {
     expect(parseScientMarkdownBlock(first, environment)).toBe(parsed);
     for (let i = 1; i <= 65; i += 1) parseScientMarkdownBlock(onlyBlock(`[r${i}]\n`), environment);
     expect(parseScientMarkdownBlock(first, environment)).not.toBe(parsed);
+  });
+
+  it("reads every definition a lookup finds, as a parse without the cache does", () => {
+    const definition = { href: "/b", title: "The title" };
+    const hidden = () => Object.defineProperty({}, "B", { value: definition }) as Definitions;
+    const shapes: Definitions[] = [
+      hidden(),
+      Object.create(hidden()) as Definitions,
+      Object.create({ B: definition }) as Definitions,
+      Object.assign(Object.create(null) as Definitions, { B: definition }),
+      JSON.parse(
+        '{"__proto__": {"href": "/proto", "title": ""}, "B": {"href": "/b", "title": "The title"}}',
+      ) as Definitions,
+    ];
+    for (const [index, definitions] of shapes.entries()) {
+      const source = `Shape ${index}: [x][b], ![i][b] and [missing].\n`;
+      const environment = environmentOf(definitions);
+      const expected = scientMarkdownParser
+        .parse(source, scientMarkdownParseContext(environment))
+        .content.content.flatMap((block) => referencesOf(block));
+      expect(expected).toEqual(["/b The title", "/b The title"]);
+      expect(referencesOf(parseScientMarkdownBlock(onlyBlock(source), environment))).toEqual(
+        expected,
+      );
+    }
+  });
+
+  it("keeps no closed document's text alive through its cached blocks or definitions", async () => {
+    NodeV8.setFlagsFromString("--expose-gc");
+    const gc = NodeVM.runInNewContext("gc") as () => void;
+    // Weak references made during a job keep their targets until it ends: a message event
+    // arrives in a later job.
+    const nextJob = () =>
+      new Promise<void>((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          channel.port1.close();
+          resolve();
+        };
+        channel.port2.postMessage(null);
+      });
+    const heapUsed = async () => {
+      for (let round = 0; round < 3; round += 1) {
+        await nextJob();
+        gc();
+      }
+      return process.memoryUsage().heapUsed;
+    };
+    // About 1.1 MB of two-byte text: short blocks the cache keeps (one links through a titled
+    // definition, read from a normalized copy of the whole text), and code too long to cache.
+    const document = (index: number) => {
+      const line = `שלום עולם ${index} `.repeat(80) + "\r\n";
+      const code = "```text\r\n" + line.repeat(Math.ceil((70 * 1024) / line.length)) + "```";
+      return [
+        `Paragraph ${index}, long enough to be a slice of the document's text.`,
+        `See [the report][r${index}] for document ${index}.`,
+        `[r${index}]: https://example.test/report/${index} "Report ${index}, with a title"`,
+        ...Array.from({ length: 8 }, () => code),
+      ].join("\r\n\r\n");
+    };
+    createScientMarkdownProjection(document(0));
+    const before = await heapUsed();
+    for (let index = 1; index <= 6; index += 1) createScientMarkdownProjection(document(index));
+    // Kept alive, each closed document would add over 2 MB: its text and the normalized copy.
+    expect((await heapUsed()) - before).toBeLessThan(4 * 1024 * 1024);
   });
 
   it("bounds what it keeps by the nodes it holds, not only by source length", () => {
