@@ -48,11 +48,7 @@ export {
   composeSourcePatches,
   diffSourceLines,
   diffSourceStrings,
-  exactSourcePatches,
-  invertSourcePatches,
-  mapDocumentSelection,
   mapSourceOffset,
-  rebaseSourcePatches,
   sourcePatchesReach,
   sourceStringChange,
   type DocumentSelection,
@@ -68,10 +64,9 @@ export {
   sourcePatchesFromNormalizedEdits,
   type NormalizedSourceEdit,
 } from "./lineEndings.ts";
-export {
-  DocumentHistory,
-  type DocumentHistoryMode,
-  type DocumentHistoryPlan,
-  type DocumentHistoryOptions,
+export type {
+  DocumentHistoryMode,
+  DocumentHistoryPlan,
+  DocumentHistoryOptions,
 } from "./documentHistory.ts";
 export { detachedSourceText } from "./detachedSourceText.ts";

@@ -278,7 +278,7 @@ export interface DefinitionIndex {
 
 const definitionIndexes = new WeakMap<ReadonlyArray<MarkdownRawBlock>, DefinitionIndex>();
 
-export function definitionKey(kind: "link" | "footnote", identifier: string): string {
+function definitionKey(kind: "link" | "footnote", identifier: string): string {
   return `${kind}\u0000${identifier}`;
 }
 
@@ -391,7 +391,7 @@ export interface WindowDeclarations {
   readonly identifiers: ReadonlyArray<string>;
 }
 
-export const NO_DECLARATIONS: WindowDeclarations = { text: "", identifiers: [] };
+const NO_DECLARATIONS: WindowDeclarations = { text: "", identifiers: [] };
 
 export function windowDeclarations(index: DefinitionIndex, body: string): WindowDeclarations {
   if (index.entries.length === 0) return NO_DECLARATIONS;
@@ -512,7 +512,7 @@ function parsedWindowBlocks(
 }
 
 /** Default length of one piece of a chunked full parse. */
-export const LEDGER_CHUNK_LENGTH = 16 * 1024;
+const LEDGER_CHUNK_LENGTH = 16 * 1024;
 
 interface ParsedChunk {
   readonly start: number;
