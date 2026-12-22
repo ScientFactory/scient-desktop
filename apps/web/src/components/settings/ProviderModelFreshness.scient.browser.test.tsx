@@ -56,6 +56,11 @@ async function renderCard(
       onModelOrderChange={() => undefined}
       {...overrides}
     />,
+    {
+      container: Object.assign(document.createElement("div"), {
+        className: "min-h-screen bg-background text-foreground",
+      }),
+    },
   );
 }
 
