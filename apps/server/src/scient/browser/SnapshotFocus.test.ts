@@ -97,6 +97,29 @@ it("brings the value beside a matching label", () => {
   expect(field).not.toContain("Value 5");
 });
 
+it("shows a match whose neighbours are too long to come with it", () => {
+  const long = `    - paragraph: ${"長い文".repeat(300)}\n`.repeat(3);
+  const { accessibilityTree } = focusSnapshot(
+    `- main:\n${filler(20).replace(/^/gm, "  ")}\n  - generic:\n${long}    - button "Approve" [ref=e7]`,
+    "",
+    "approve",
+  );
+  expect(accessibilityTree).toContain('button "Approve" [ref=e7]');
+});
+
+it("shows what is on screen of an article larger than the budget", () => {
+  const sections = Array.from({ length: 400 }, (_, i) => {
+    const y = (i - 199) * 100;
+    return `  - paragraph [box=0,${y},500,20]: Text ${i}\n  - button "Reply ${i}" [ref=e${i}] [box=0,${y + 30},50,20]`;
+  });
+  const result = selectSnapshotTree(
+    `- article [box=0,-19900,800,40000]:\n${sections.join("\n")}`,
+    800,
+    800,
+  );
+  for (const i of [199, 206]) expect(result).toContain(`button "Reply ${i}"`);
+});
+
 it("brings a heading's section, up to the next heading of its level", () => {
   const { accessibilityTree } = focusSnapshot(
     [

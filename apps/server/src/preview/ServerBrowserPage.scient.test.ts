@@ -211,6 +211,24 @@ describe("server browser pages in Chromium", () => {
       expect(await page.title()).toBe("opened");
     });
 
+    it("never edits the field in front of the one it was asked to clear", async () => {
+      await page.setContent(`<div id="host"></div><dialog id="below"><input id="name" value="Ada"></dialog>
+        <dialog id="top"><input id="front" value="keep"></dialog>`);
+      await page.evaluate(`document.getElementById("host").attachShadow({ mode: "open" }).innerHTML =
+          '<input id="nested" value="Ada">';
+        for (const id of ["below", "top"]) document.getElementById(id).showModal()`);
+      const clear = (selector: string) =>
+        refusal(
+          ServerBrowserPage.type(page, { selector, text: "Bo", clear: true, targetWaitMs: 100 }),
+        );
+      expect(await clear("#name")).toMatch(/^The target lost focus\. Sent 0 of 2/);
+      expect(await clear("#nested")).toMatch(/^An open dialog covers the target/);
+      expect(await page.locator("#front").inputValue()).toBe("keep");
+      expect(await page.locator("#name").inputValue()).toBe("Ada");
+      expect(await clear("#front")).toBe("sent");
+      expect(await page.locator("#front").inputValue()).toBe("Bo");
+    });
+
     it("clicks in the top dialog, a wrapper without a box, and a download link", async () => {
       await page.setContent(`<dialog id="top"><button onclick="document.title += 'top,'">OK</button>
           <a style="display: contents" onclick="document.title += 'wrapped,'"><b>Open</b></a>
@@ -261,7 +279,9 @@ describe("server browser pages in Chromium", () => {
       (_, i) =>
         `<tr><td>R-${i}</td><td><button onclick="document.title = 'R-${i}'">Inspect</button></td></tr>`,
     ).join("")}</table>
-      <details><summary>Guides</summary><a href="#x">Export a conversation</a></details>`);
+      <details><summary>Guides</summary><a href="#x">Export a conversation</a></details>
+      <input type="password" value="hunter22hunter22">
+      <details><summary>${"Copy ".repeat(11)}hunter22hunter22</summary><p>Recovery codes</p></details>`);
     const read = (query: string) =>
       ServerBrowserPage.snapshotMetadata({ page, cdp, renderScale: 2, query, ...timeline });
 
@@ -276,6 +296,10 @@ describe("server browser pages in Chromium", () => {
     // What a closed section holds is not in the tree; the reply says where it is.
     expect((await read("Export a conversation")).accessibilityTree).toContain(
       'found in collapsed "Guides"',
+    );
+    // A password value its name repeats is masked before the name is cut.
+    expect((await read("Recovery codes")).accessibilityTree).toMatch(
+      /in collapsed "(?:Copy ){11}•/,
     );
   });
 

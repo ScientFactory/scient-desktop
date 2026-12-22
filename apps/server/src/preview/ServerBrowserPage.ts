@@ -997,7 +997,7 @@ const capture = async (
   if (input.query && focused?.matches === 0) {
     const sections = await answered(input.page.evaluate(collapsedSections, input.query));
     if (sections?.length)
-      selected += `\n... found in collapsed ${sections.map((name) => JSON.stringify(mask(name))).join(", ")}; click to expand ...`;
+      selected += `\n... found in collapsed ${sections.map((name) => JSON.stringify(mask(name).slice(0, 60))).join(", ")}; click to expand ...`;
   }
   if (state.generation !== generation) throw pageChanged();
   // SCIENT-FORK:END
@@ -1131,15 +1131,26 @@ const coveredByDialog = async (node: unknown, waitMs: number) => {
   interface Element {
     readonly isConnected: boolean;
     readonly ownerDocument: { querySelector(selector: string): Element | null };
-    closest(selector: string): Element | null;
-    getRootNode(): unknown;
+    readonly assignedSlot: Element | null;
+    readonly parentElement: Element | null;
+    matches(selector: string): boolean;
+    getRootNode(): { readonly host?: Element };
   }
   const target = node as Element;
+  // Up through shadow roots, as the page is drawn: a component's dialog can hold its slotted child.
+  const inDialog = () => {
+    for (
+      let at: Element | null = target;
+      at;
+      at = at.assignedSlot ?? at.parentElement ?? at.getRootNode().host ?? null
+    )
+      if (at.matches("dialog:modal")) return true;
+    return false;
+  };
   const covered = () =>
     target.isConnected &&
-    target.getRootNode() === target.ownerDocument &&
     target.ownerDocument.querySelector("dialog:modal") !== null &&
-    target.closest("dialog:modal") === null;
+    !inDialog();
   const until = performance.now() + waitMs;
   while (covered() && performance.now() < until)
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1660,9 +1671,14 @@ export const type = async (
   const stop = () => guard.evaluate((g) => g.stop());
   try {
     if (input.clear && locator !== null) {
-      // SCIENT-FORK
+      // SCIENT-FORK:START — fill("") deletes in whatever holds the focus, which behind a dialog is
+      // another field. Do its steps, checking the focus before the delete.
+      await element.waitForElementState("editable", { timeout: remaining() });
       assertCurrent();
-      await element.fill("", { timeout: remaining() });
+      await element.selectText({ timeout: remaining() });
+      await requireFocus();
+      await page.keyboard.press("Delete");
+      // SCIENT-FORK:END
     } else if (input.clear) {
       await requireFocus();
       await page.keyboard.press("ControlOrMeta+A");

@@ -4505,6 +4505,8 @@ const make = Effect.gen(function* () {
           ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent),
         );
         // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
+        // A dialog the click opened stops the page until it is answered.
+        if (tab.dialog) return { dialog: dialogStatus(tab) };
         // A navigation the click started may still turn out to be a download, and a download
         // link's file starts without one.
         const download = await tab.actionDownloads.after(

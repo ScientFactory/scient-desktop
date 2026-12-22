@@ -126,16 +126,17 @@ export class ActionDownloads {
           download.personAt < action.since &&
           (download.navigation === null || download.navigation > action.navigation),
       );
-    await this.until(
-      () => candidates().length > 0 || !mayStart(),
-      Math.min(this.now() + DOWNLOAD_START_WAIT_MS, deadline),
-    );
+    const startBy = Math.min(this.now() + DOWNLOAD_START_WAIT_MS, deadline);
+    await this.until(() => candidates().length > 0 || !mayStart(), startBy);
     const [download] = candidates();
     if (download === undefined) return undefined;
     await this.until(
       () => download.outcome !== undefined,
       Math.min(download.at + DOWNLOAD_SAVE_WAIT_MS, deadline),
     );
+    // A file no navigation ties to the action may be the page's own, with the action's to come.
+    if (download.navigation === null)
+      await this.until(() => candidates().length > 1 || !mayStart(), startBy);
     if (candidates().length > 1) return undefined;
     const { fileName, url, mimeType, outcome } = download;
     const type = mimeType === undefined ? {} : { mimeType };
