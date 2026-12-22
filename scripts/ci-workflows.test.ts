@@ -720,7 +720,19 @@ describe("CI workflow decisions", () => {
 
   it("keeps setup-vp's own dependency store out of the workflows that share CI's 10 GB cache", () => {
     const directory = new URL("../.github/workflows/", import.meta.url);
-    const users: string[] = [];
+    // Releases, and T3's mobile and preview workflows, which Scient's runs skip. Anything else
+    // evicts main's caches with a second whole store: see Dependency caches in ci.md.
+    const allowed = [
+      "mobile-eas-preview.yml",
+      "mobile-eas-production.yml",
+      "mobile-showcase-screenshots.yml",
+      "relay-preview-cleanup.yml",
+      "relay-preview.yml",
+      "release.yml",
+      "scheduled-stable-candidate.yml",
+      "web-preview.yml",
+    ];
+    const unexpected: string[] = [];
     for (const file of NodeFS.readdirSync(directory).filter((name) => name.endsWith(".yml"))) {
       const { jobs } = YAML.parse(NodeFS.readFileSync(new URL(file, directory), "utf8")) as {
         jobs: Record<string, { steps?: Array<{ uses?: string; with?: Record<string, unknown> }> }>;
@@ -732,31 +744,22 @@ describe("CI workflow decisions", () => {
             (step.with?.cache ?? false) !== false,
         ),
       );
-      if (cached) users.push(file);
+      if (cached && !allowed.includes(file)) unexpected.push(file);
     }
-    // Releases, and T3's mobile and preview workflows, which Scient's runs skip. Anything else
-    // evicts main's caches with a second whole store: see Dependency caches in ci.md.
-    expect(users.toSorted()).toEqual([
-      "mobile-eas-preview.yml",
-      "mobile-eas-production.yml",
-      "mobile-showcase-screenshots.yml",
-      "relay-preview-cleanup.yml",
-      "relay-preview.yml",
-      "release.yml",
-      "scheduled-stable-candidate.yml",
-      "web-preview.yml",
-    ]);
+    expect(unexpected).toEqual([]);
   });
 
   it("saves packaging's large caches only from main", () => {
     type Step = { name?: string; if?: string; uses?: string; with?: { path?: string } };
     const LARGE = /scient-speech-probe|msvc\.outputs\.spectre|electron-builder/;
-    const contexts = {
-      pull_request: "refs/pull/1/merge",
-      merge_group: "refs/heads/gh-readonly-queue/main/pr-1-abc",
-      push: "refs/heads/main",
-      schedule: "refs/heads/main",
-    };
+    const contexts = [
+      ["pull_request", "refs/pull/1/merge"],
+      ["merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc"],
+      ["workflow_dispatch", "refs/heads/feature"],
+      ["workflow_dispatch", "refs/heads/main"],
+      ["push", "refs/heads/main"],
+      ["schedule", "refs/heads/main"],
+    ] as const;
     const saves: string[] = [];
     for (const [file, id] of [
       ["windows-packaging.yml", "package_windows"],
@@ -772,23 +775,27 @@ describe("CI workflow decisions", () => {
         const condition = (step.if ?? "true")
           .replace(/^\$\{\{ | \}\}$/g, "")
           .replaceAll(".cache-hit", '["cache-hit"]');
-        const missed = { outputs: { "cache-hit": "false" } };
-        for (const [event_name, ref] of Object.entries(contexts))
-          expect(
-            NodeVM.runInNewContext(condition, {
-              github: { event_name, ref },
-              steps: { speech_cache: missed, spectre_cache: missed, electron_cache: missed },
-            }),
-            `${file}: ${step.name} on ${event_name}`,
-          ).toBe(ref === "refs/heads/main");
-        saves.push(`${file}: ${step.name}`);
+        // The restore action leaves cache-hit unset when it finds nothing.
+        for (const hit of ["", "true"]) {
+          const lookup = { outputs: { "cache-hit": hit } };
+          for (const [event_name, ref] of contexts)
+            expect(
+              NodeVM.runInNewContext(condition, {
+                github: { event_name, ref },
+                steps: { speech_cache: lookup, spectre_cache: lookup, electron_cache: lookup },
+              }),
+              `${file}: ${step.name} on ${event_name} at ${ref}, cache-hit "${hit}"`,
+            ).toBe(ref === "refs/heads/main" && hit !== "true");
+        }
+        saves.push(`${file}: ${LARGE.exec(step.with!.path!)![0]}`);
       }
     }
-    expect(saves).toEqual([
-      "windows-packaging.yml: Save Spectre-mitigated MSVC libraries",
-      "windows-packaging.yml: Save verified speech probe inputs",
-      "windows-packaging.yml: Save Electron downloads",
-      "linux-packaging.yml: Save verified speech probe inputs",
+    // Main still saves each of them, or every run would miss.
+    expect(saves.toSorted()).toEqual([
+      "linux-packaging.yml: scient-speech-probe",
+      "windows-packaging.yml: electron-builder",
+      "windows-packaging.yml: msvc.outputs.spectre",
+      "windows-packaging.yml: scient-speech-probe",
     ]);
   });
 
