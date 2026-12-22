@@ -7,11 +7,13 @@ import {
   type DocumentSourceEdit,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
-import type {
-  LatexVisualEditRequest,
-  LatexSourceEdit,
-  LatexOwnedSourcePatch,
-} from "./latexSourceEditPlan";
+import type { LatexVisualEditRequest, LatexSourceEdit } from "./latexSourceEditPlan";
+import {
+  bindProjectSpan,
+  insertionSpan,
+  publishProjectSpans,
+  repeatedProjectSpans,
+} from "./latexProjectRanges";
 import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVisualDocument";
 import { latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
@@ -812,6 +814,7 @@ export function assembleVisualProject(
   result.missing = [...new Set(result.missing)];
   result.absent = [...absent].filter((path) => !files.has(path));
   result.errors = [...new Set(result.errors)];
+  publishProjectSpans(result.spans);
   return result;
 }
 
@@ -836,24 +839,6 @@ function oneOwner(spans: readonly SourceSpan[]): boolean {
         after.sourceFrom === before.sourceFrom + before.to - before.from)
     );
   });
-}
-
-function insertionSpan(
-  document: VisualProjectDocument,
-  offset: number,
-  affinity: LatexOwnedSourcePatch["insertionAffinity"],
-): SourceSpan | undefined {
-  const interior = document.spans.find(
-    (span) => span.path !== null && span.from < offset && offset < span.to,
-  );
-  if (interior) return interior;
-  if (!affinity) return undefined;
-  const spans = document.spans.filter(
-    (span) =>
-      span.path !== null && (affinity === "before" ? span.to === offset : span.from === offset),
-  );
-  // Empty includes can share an assembled offset. Never guess which occurrence owns it.
-  return spans.length === 1 ? spans[0] : undefined;
 }
 
 // How far an edit is followed through a run of equal characters.
@@ -986,11 +971,11 @@ export function planVisualProjectEdit(
         );
       const file = files.get(span.path);
       if (!file) return refused(`The source for ${span.path} is no longer available.`);
-      const start = span.sourceFrom + patch.start - span.from;
-      const end = start + patch.end - patch.start;
-      const expected = document.source.slice(patch.start, patch.end);
-      if (file.contents.slice(start, end) !== expected)
+      const bound = bindProjectSpan(document, files, span, { from: patch.start, to: patch.end });
+      if (!bound)
         return refused("The source map is no longer current. Reopen the document before editing.");
+      const { from: start, to: end } = bound;
+      const expected = document.source.slice(patch.start, patch.end);
       if (
         target &&
         (span.path !== target.path ||
@@ -1046,7 +1031,7 @@ export function planVisualProjectEdit(
     // A file shown more than once changes in every appearance, also ones the edit did not
     // touch, and each may read it under other definitions: none may change a locked piece.
     for (const [path, patches] of byFile) {
-      const spans = document.spans.filter((span) => span.path === path);
+      const spans = repeatedProjectSpans(document, path);
       const occurrences = [...new Set(spans.map((span) => span.occurrence))];
       if (occurrences.length < 2) continue;
       const assembled: DocumentSourcePatch[] = [];
@@ -1080,6 +1065,13 @@ export function planVisualProjectEdit(
     for (const [path, patches] of byFile) {
       const file = files.get(path)!;
       if (!file.owner) return refused(`Open ${path} to edit it.`);
+      const { documentId } = file.owner;
+      if (
+        document.paths.some(
+          (other) => other !== path && files.get(other)?.owner?.documentId === documentId,
+        )
+      )
+        return refused("Multiple project paths share this document. Edit it in Source.");
       if (file.truncated) return refused(`${path} is not completely loaded for editing.`);
       validateDocumentSourcePatches(file.contents, patches);
       edits.set(path, {

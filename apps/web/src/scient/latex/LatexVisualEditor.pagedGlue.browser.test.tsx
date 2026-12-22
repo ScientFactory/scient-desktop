@@ -587,7 +587,7 @@ it("fits intrinsic tag widths, stacked rows and prose anchors without changing s
   const { editor, container } = visual;
   const root = editor.view.dom;
   const label = root.querySelector<HTMLElement>("[data-prose-label] button")!;
-  expect(label.title).toBe(key);
+  expect(label.getAttribute("aria-description")).toBe(key);
   expect(label.offsetWidth).toBeLessThan(28);
   const displays = [...root.querySelectorAll<HTMLElement>("[data-equation-numbered]")];
   expect(displays).toHaveLength(3);

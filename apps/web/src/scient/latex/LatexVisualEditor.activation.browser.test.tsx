@@ -385,11 +385,7 @@ async function toolButton(name: string) {
 async function reachTool(command: Command) {
   const button = await toolButton(command.path[0]!);
   if (command.path.length > 1) await reachMenuItem(command.path, () => clickButton(button));
-  else {
-    if (command.path[0] === "Edit formula as LaTeX")
-      await expect.poll(() => document.activeElement?.tagName).toBe("MATH-FIELD");
-    button.focus();
-  }
+  else button.focus();
 }
 
 /** First inputs: a key with a letter, a non-BMP character, a composition. */
@@ -455,14 +451,10 @@ async function activate(
   }
   expect(keys.states).toHaveLength(count + edit.length / 2 + 4);
   const left = keys.states.at(-1)!;
-  // The caption returns to its listing and formula source to its formula.
+  // The caption returns to its listing.
   // All other exits return to the editor, even at the document boundary.
   const destination =
-    command.path[0] === "Add code caption"
-      ? "Code listing"
-      : command.path[0] === "Edit formula as LaTeX"
-        ? "Inline equation"
-        : "Visual LaTeX document editor";
+    command.path[0] === "Add code caption" ? "Code listing" : "Visual LaTeX document editor";
   expect(left.split("|")[0], left).toBe(destination);
   expect(left).toContain("Mid");
   if (destination === "Visual LaTeX document editor") {
@@ -542,7 +534,6 @@ const TOOL_INPUTS = new Set([
   "Edit table caption",
   "Add algorithm caption",
   "Add code caption",
-  "Edit formula as LaTeX",
   "Edit text",
 ]);
 
@@ -640,6 +631,22 @@ describe("writing menu commands", async () => {
 /** Selects the object the tools belong to. */
 const selecting = (type?: string) => (editor: Editor) => selectNode(editor, type);
 
+// The inline formula now opens directly in MathLive, without a source toolbar button.
+it("sends the first input on a selected inline formula to its math field", async () => {
+  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+  const source = document_("", "Before $x$ text after.");
+  await using mounted = await mount(source);
+  await selectNode(mounted.editor, "latexInlineMath");
+  await expect.poll(() => document.activeElement?.tagName).toBe("MATH-FIELD");
+  const field = document.activeElement as MathfieldElement;
+  field.position = field.lastOffset;
+  await batch([...typing("q"), ...ESCAPE]);
+  await act(() => {
+    mounted.finish();
+  });
+  await expect.poll(() => mounted.shown.source).toBe(source.replace("$x$", "$xq$"));
+});
+
 const TOOL_FIXTURES = [
   {
     object: "figure",
@@ -672,11 +679,6 @@ const TOOL_FIXTURES = [
       "Before.\n\n\\begin{lstlisting}\nx = 1\n\\end{lstlisting}",
     ),
     prepare: selecting(),
-  },
-  {
-    object: "formula",
-    source: document_("", "Before $x$ text after."),
-    prepare: selecting("latexInlineMath"),
   },
   {
     object: "table without a caption",

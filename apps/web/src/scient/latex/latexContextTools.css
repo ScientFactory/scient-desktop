@@ -208,35 +208,6 @@
   font: 12px/1.5 var(--font-mono);
   resize: none;
 }
-.scient-latex-source-resize-handle {
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  right: 0;
-  width: 16px;
-  height: 16px;
-  cursor: ns-resize;
-  touch-action: none;
-  user-select: none;
-}
-.scient-latex-source-resize-handle::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 9px;
-  height: 9px;
-  color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
-  background: repeating-linear-gradient(45deg, transparent 0 2px, currentColor 2px 3px);
-  clip-path: polygon(0 0, 100% 0, 100% 100%);
-}
-.scient-latex-source-resize-handle:is(:hover, :focus-visible)::after {
-  color: var(--muted-foreground);
-}
-.scient-latex-source-resize-handle:focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
-}
 .scient-latex-context-tools[data-inspector]
   .scient-latex-context-toolbar
   .scient-latex-math-source-popover:focus-within

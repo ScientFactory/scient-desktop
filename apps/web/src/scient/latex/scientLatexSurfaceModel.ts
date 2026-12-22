@@ -22,7 +22,6 @@ export {
   LATEX_SPLIT_PREVIEW_STORAGE_KEY,
   LATEX_SPLIT_RATIO_STORAGE_KEY,
   normalizeLatexPreviewMode,
-  normalizeLatexSplitPreview,
   type ScientLatexPreviewMode,
   type ScientLatexSplitPreview,
 } from "./latexPreviewMode";

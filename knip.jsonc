@@ -204,6 +204,8 @@
         "latexVisualBenchmark.config.ts",
         "src/scient/latex/visualBenchmark/main.tsx",
         "scripts/latex-visual-benchmark.ts",
+        // The benchmark launches this renderer by path in Electron.
+        "scripts/latex-visual-window.cjs",
         "src/scient/diagrams/mermaidRecovery.fixtures.ts",
         "public/scient-voice-worklet.js!",
         // Retained donor update capsule and confirmation dialog: the sidebar shows other machines'

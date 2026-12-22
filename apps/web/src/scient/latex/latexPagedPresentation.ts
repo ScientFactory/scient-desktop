@@ -802,6 +802,7 @@ export const LatexPagedPresentation = Extension.create<{
               bottom: profile.marginBottomIn * 96,
             };
             const entries: Entry[] = [];
+            const resizedContent = new Set<HTMLElement>();
             // A changed natural height moves later DOM siblings even across an
             // unchanged planned page break. Their spacers must be republished.
             let flowChangedFrom = visibilityChangedFrom;
@@ -881,9 +882,11 @@ export const LatexPagedPresentation = Extension.create<{
                   screenPage() === null,
                 );
                 const prior = measuredElements.get(element);
+                if (prior && Math.abs(prior.measurement.height - measurement.height) > 0.5)
+                  resizedContent.add(element);
                 if (
                   !prior ||
-                  Math.abs(prior.measurement.height - measurement.height) > 0.5 ||
+                  resizedContent.has(element) ||
                   prior.measurement.marginTop !== measurement.marginTop ||
                   prior.measurement.marginBottom !== measurement.marginBottom
                 )
@@ -1424,8 +1427,15 @@ export const LatexPagedPresentation = Extension.create<{
                     (parseFloat(
                       entry.element.style.getPropertyValue("--scient-paged-flow-offset"),
                     ) || 0);
-                // Spacing published below moves later blocks once it applies.
-                if (!reusable.has(entry))
+                // After rewrapping, Chromium may still position siblings using
+                // the paragraph's old height. Account for its pending growth
+                // here so it does not get published as a second page gap.
+                if (resizedContent.has(entry.element) && entry.node.type.name === "paragraph") {
+                  const live = entry.element.getBoundingClientRect().height / scale;
+                  const internal = gapsByEntry.get(entry)?.internal ?? 0;
+                  const shift = entry.measurement.height + internal - live;
+                  if (Math.abs(shift) > 0.5) spacingShift += shift;
+                } else if (!reusable.has(entry))
                   spacingShift += latexSpacingShift(
                     view,
                     entry.element,

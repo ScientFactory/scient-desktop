@@ -5226,7 +5226,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
    As soon as prose follows the break the ordinary full line returns. */
 [data-live-typesetting]
   .scient-latex-alignment-block[data-alignment="center"]
-  .node-latexInlineCommand:has(+ .ProseMirror-separator + br.ProseMirror-trailingBreak:last-child)
+  p:has(> .ProseMirror-separator + br.ProseMirror-trailingBreak:last-child)
+  > .node-latexInlineCommand:nth-last-child(3)
   > [data-spaced-break] {
   margin-block-end: -1lh;
 }

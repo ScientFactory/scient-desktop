@@ -15,9 +15,7 @@ export type ScientLatexPreviewMode = (typeof LATEX_PREVIEW_MODES)[number];
 
 export const LATEX_SPLIT_PREVIEWS = ["visual", "pdf"] as const;
 export type ScientLatexSplitPreview = (typeof LATEX_SPLIT_PREVIEWS)[number];
-export function normalizeLatexSplitPreview(
-  value: string | null | undefined,
-): ScientLatexSplitPreview {
+function normalizeLatexSplitPreview(value: string | null | undefined): ScientLatexSplitPreview {
   return value === "visual" ? "visual" : "pdf";
 }
 

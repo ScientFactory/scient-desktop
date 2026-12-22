@@ -14376,8 +14376,9 @@ function LatexVisualEditorReady(
                         <LatexDraftContext value={fieldContext}>
                           <div
                             className={
-                              props.stableOpening ? "scient-latex-opening-stack" : "contents"
+                              props.stableOpening ? "scient-latex-opening-stack" : undefined
                             }
+                            style={props.stableOpening ? undefined : { display: "contents" }}
                           >
                             {opening.preparing && (
                               <LatexDocumentPreparation

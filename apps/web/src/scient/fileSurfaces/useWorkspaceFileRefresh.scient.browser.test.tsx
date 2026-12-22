@@ -62,5 +62,5 @@ it("still reads a selected file as text", async () => {
   await using _screen = await render(<RefreshHost relativePath="notes/פרק 1.md" />, {
     router: false,
   });
-  expect(mocks.useProjectFileQuery.mock.lastCall?.slice(2)).toEqual(["notes/פרק 1.md", true]);
+  expect(mocks.useProjectFileQuery.mock.lastCall?.slice(2, 4)).toEqual(["notes/פרק 1.md", true]);
 });

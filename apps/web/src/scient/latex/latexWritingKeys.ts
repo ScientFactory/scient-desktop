@@ -45,6 +45,9 @@ function syncBeforeMotion(view: EditorView, event: KeyboardEvent) {
     return false;
   const live = view.dom.ownerDocument.getSelection();
   if (!live || live.rangeCount !== 1) return false;
+  // Hidden selections (including a gap between blocks) can leave the native
+  // caret in the previous text node. It must not undo the last arrow key.
+  if (live.isCollapsed && !view.state.selection.visible) return false;
   const anchor = textEndpoint(view, live.anchorNode, live.anchorOffset);
   if (anchor === null) return false;
   const head = live.isCollapsed ? anchor : textEndpoint(view, live.focusNode, live.focusOffset);

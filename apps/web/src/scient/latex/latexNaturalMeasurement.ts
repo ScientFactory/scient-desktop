@@ -309,6 +309,10 @@ export function measureNatural<T>(
           attr.name === "data-paged-passive-root")
       )
         copy.setAttribute(attr.name, attr.value);
+    // A detached statement loses its preceding sibling and the combined
+    // environment skip. Carry over the resolved margin from the live pair.
+    if (node.matches(".scient-latex-scientific-structure") && node.parentElement === original)
+      copy.style.marginBlockStart = getComputedStyle(node).marginBlockStart;
     // Tags, classes and authored inline styles preserve descendant formatting.
     // Only the detached root and atoms need their inherited browser typography captured.
     if (

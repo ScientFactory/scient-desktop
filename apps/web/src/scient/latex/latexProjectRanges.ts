@@ -29,20 +29,26 @@ interface Bucket {
   ordered: boolean;
 }
 interface Usage {
-  repeated: ReadonlySet<string> | undefined;
+  repeated: ReadonlySet<string>;
   reads: number;
   files?: Map<string, Bucket>;
 }
 const usage = new WeakMap<SourceSpan[], Usage>();
 
-export function publishProjectSpans(
-  spans: SourceSpan[],
-  repeated: ReadonlySet<string> | undefined,
-) {
+export function publishProjectSpans(spans: SourceSpan[]) {
   if (spans.length < 64 || !liveEnabled()) return;
   // The assembler appends in source order. Protect those coordinates even before
   // the first binary search. Do not pay to group all files on ordinary edits.
-  for (const span of spans) Object.freeze(span);
+  const first = new Map<string, number>();
+  const repeated = new Set<string>();
+  for (const span of spans) {
+    Object.freeze(span);
+    // Includes split their parent into several spans of the same occurrence.
+    if (span.path === null) continue;
+    const prior = first.get(span.path);
+    if (prior === undefined) first.set(span.path, span.occurrence);
+    else if (prior !== span.occurrence) repeated.add(span.path);
+  }
   Object.freeze(spans);
   usage.set(spans, { reads: 0, repeated });
 }
@@ -79,7 +85,7 @@ export function repeatedProjectSpans(
   path: string,
 ): readonly SourceSpan[] {
   const state = document.spans.length >= 64 ? usage.get(document.spans) : undefined;
-  if (state && !state.repeated?.has(path)) return [];
+  if (state && !state.repeated.has(path)) return [];
   return state?.files?.get(path)?.spans ?? document.spans.filter((s) => s.path === path);
 }
 
