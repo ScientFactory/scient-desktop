@@ -2617,12 +2617,17 @@ index its literal ranges so math inside code or a link destination stays literal
 Check `ledgerParse.test.ts` against the installed dependencies on updates.
 
 The `@pierre/diffs` patch adds an opt-in `externalHistory` editor option.
-Paired Markdown Source uses the document's undo history and a separate
-retained session key. Preserve exact-text, version and composition checks
-when applying outside edits. Other editors still use Pierre's native history.
-Pierre also retains the logical caret when a virtualized row is offscreen.
-The browser selection may point elsewhere until that row is mounted.
-Check the offscreen caret tests for focus, typing and navigation on upgrades.
+Paired Markdown Source uses the document's undo history. Preserve exact-text,
+version and composition checks when applying outside edits. Other editors
+still use Pierre's native history.
+
+Pierre retains the logical caret when a virtualized row is offscreen.
+The browser selection may point elsewhere until that row is mounted. T3
+#39681 protects a drag whose anchor disappears while the window shifts.
+A quick click can finish before the browser reports the new selection.
+In that case the previous caret must never suppress the new click.
+Run `pierre-editor-offscreen-caret.browser.test.tsx` and the window-shift
+drag tests in `FilePreviewPanel.browser.test.tsx` together on upgrades.
 On a dependency update run `pierre-editor-external-history.browser.test.ts`
 against the installed package, including keyed session reuse in both modes.
 

@@ -462,8 +462,11 @@ composition, check for retained input and bring the destination to the current
 draft version. An obsolete parse, a replaced document or a cancelled switch
 cannot activate a stale view. Keep the origin usable during preparation.
 Transfer selection and reading position using offsets in the exact source.
-An unmappable position in formatting syntax can land at the nearest editable
-position in Rendered.
+Keep the first visible line at the same vertical position where possible. If the
+writer could see the caret, adjust the scroll just enough to keep it in view.
+If the writer scrolled away from the caret, preserve the reading position.
+Stop adjusting when the writer clicks, scrolls or types. A position in
+formatting syntax can land at the nearest editable position in Rendered.
 
 If a view fails after taking focus, its peer must catch up to the latest
 accepted version before taking input. Cancelling another switch or replacing
@@ -471,6 +474,12 @@ the editor during recovery must resume that work. If the peer cannot catch up,
 rebuild it from the document. If a requested Source editor fails to attach
 within 20 seconds, discard that mount and offer Retry. The deadline only
 covers a missing Source editor. Parsing and composition have no such limit.
+
+The shared cache of parsed blocks can outlive a document. Its keys and
+values must own their text. A short substring in a node or a link title
+can otherwise keep the entire source alive. The cache holds up to 4,096
+entries and evicts by estimated size as well. Its 12 MiB budget estimates
+the cost of strings and objects. Actual heap use varies with the engine.
 
 ### Selected foundation
 
