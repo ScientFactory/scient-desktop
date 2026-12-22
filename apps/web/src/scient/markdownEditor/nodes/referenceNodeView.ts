@@ -1,3 +1,4 @@
+import { sourceStringChange } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
@@ -15,6 +16,8 @@ import {
   handleInlineAtomEditorKeyDown,
   leaveAtomEditor,
 } from "../prosemirror/safeSelection";
+import { mapFieldSelection } from "../prosemirror/nestedFieldCarets";
+import { selectTextareaRange, textareaSelection } from "./nestedField";
 
 export interface ScientMarkdownFootnoteNodeViewRegistration {
   readonly element: HTMLElement;
@@ -37,10 +40,28 @@ export type ScientMarkdownCitationOpener = (
   at: { readonly x: number; readonly y: number },
 ) => boolean;
 
+/** The text a node's field shows; a citation's one-line field drops line ends. */
 function sourceValue(node: ProseMirrorNode): string {
   return node.type.name === "citation"
-    ? String(node.attrs.source)
+    ? String(node.attrs.source).replace(/[\r\n]+/gu, "")
     : footnoteBody(String(node.attrs.source));
+}
+
+/**
+ * The field's edit of `base` into `typed`, made to `current` instead: the new text and the caret
+ * after the edit. Where both changed the same words, the typed text goes in beside the others.
+ */
+function rebaseFieldEdit(base: string, typed: string, current: string) {
+  const { start, end, afterEnd } = sourceStringChange(base, typed);
+  const other = sourceStringChange(base, current);
+  const insert = typed.slice(start, afterEnd);
+  const mapped = mapFieldSelection(base, current, { anchor: start, head: end });
+  const apart = end <= other.start || start >= other.end;
+  return {
+    value:
+      current.slice(0, mapped.anchor) + insert + current.slice(apart ? mapped.head : mapped.anchor),
+    caret: mapped.anchor + insert.length,
+  };
 }
 
 function footnoteBody(source: string): string {
@@ -62,6 +83,10 @@ class ScientReferenceNodeView implements NodeView {
   private readonly sourceEditor: HTMLInputElement | HTMLTextAreaElement | null;
   private readonly unregisterFootnote: (() => void) | null;
   private node: ProseMirrorNode;
+  /** The node's text the field's text was last taken from or written to. */
+  private fieldBase = "";
+  /** An input method is composing in the field; its text is not the field's to replace. */
+  private composing = false;
   private presentation: () => ScientMarkdownFootnotePresentation = () => new Map();
 
   constructor(
@@ -117,6 +142,7 @@ class ScientReferenceNodeView implements NodeView {
       );
       this.sourceEditor.addEventListener("mousedown", this.handleEditorMouseDown);
       this.sourceEditor.addEventListener("input", this.handleInput);
+      this.sourceEditor.addEventListener("compositionstart", this.handleCompositionStart);
       this.sourceEditor.addEventListener("compositionend", this.handleInput);
       this.sourceEditor.addEventListener("keydown", this.handleKeyDown);
       this.dom.append(this.sourceEditor);
@@ -146,8 +172,7 @@ class ScientReferenceNodeView implements NodeView {
 
   selectNode(): void {
     this.dom.classList.add("is-selected");
-    if (!this.sourceEditor || !this.view.editable) return;
-    this.sourceEditor.value = sourceValue(this.node);
+    if (this.view.editable) this.syncField();
   }
 
   deselectNode(): void {
@@ -167,6 +192,7 @@ class ScientReferenceNodeView implements NodeView {
     this.marker?.removeEventListener("click", this.handleMarkerClick);
     this.sourceEditor?.removeEventListener("mousedown", this.handleEditorMouseDown);
     this.sourceEditor?.removeEventListener("input", this.handleInput);
+    this.sourceEditor?.removeEventListener("compositionstart", this.handleCompositionStart);
     this.sourceEditor?.removeEventListener("compositionend", this.handleInput);
     this.sourceEditor?.removeEventListener("keydown", this.handleKeyDown);
     this.unregisterFootnote?.();
@@ -216,7 +242,12 @@ class ScientReferenceNodeView implements NodeView {
     this.sourceEditor?.focus({ preventScroll: true });
   };
 
+  private readonly handleCompositionStart = () => {
+    this.composing = true;
+  };
+
   private readonly handleInput = (event: Event) => {
+    if (event.type === "compositionend") this.composing = false;
     if (
       !this.sourceEditor ||
       !this.view.editable ||
@@ -226,12 +257,24 @@ class ScientReferenceNodeView implements NodeView {
     }
     const position = this.getPos();
     if (position === undefined) return;
-    const value = this.sourceEditor.value;
-    this.fitCitationField(value);
     const currentNode = this.view.state.doc.nodeAt(position);
-    if (!currentNode || currentNode.type !== this.node.type || value === sourceValue(currentNode)) {
-      return;
+    if (!currentNode || currentNode.type !== this.node.type) return;
+    const current = sourceValue(currentNode);
+    if (this.fieldBase !== current && this.sourceEditor.value !== current) {
+      // The text changed while an input method held the field: only the writer's own edit goes
+      // onto the new text, never the old text around it.
+      const typed = this.sourceEditor.value;
+      if (typed === this.fieldBase) this.replaceFieldText(current);
+      else {
+        const { value, caret } = rebaseFieldEdit(this.fieldBase, typed, current);
+        this.sourceEditor.value = value;
+        this.sourceEditor.setSelectionRange(caret, caret);
+      }
     }
+    const value = this.sourceEditor.value;
+    this.fieldBase = value;
+    this.fitCitationField(value);
+    if (value === current) return;
     const attrs =
       currentNode.type.name === "citation"
         ? { ...currentNode.attrs, source: value }
@@ -275,14 +318,33 @@ class ScientReferenceNodeView implements NodeView {
     }
   }
 
+  /**
+   * The field shows the node's text, also while the writer is in it: the next key would write a
+   * stale text back. One an input method is composing in is left alone until composition ends.
+   */
+  private syncField(): void {
+    const field = this.sourceEditor;
+    if (!field || (this.composing && field === document.activeElement)) return;
+    const next = sourceValue(this.node);
+    this.replaceFieldText(next);
+    this.fieldBase = next;
+    this.fitCitationField(next);
+  }
+
+  /** Replaces the field's text, mapping a focused field's selection through the change. */
+  private replaceFieldText(next: string): void {
+    const field = this.sourceEditor;
+    if (!field || field.value === next) return;
+    const previous = field.value;
+    const selection = field === document.activeElement ? textareaSelection(field) : null;
+    field.value = next;
+    if (selection) selectTextareaRange(field, mapFieldSelection(previous, next, selection));
+  }
+
   private render(): void {
     if (this.node.type.name === "citation") {
-      const source = String(this.node.attrs.source);
-      this.label.textContent = `[${source}]`;
-      if (this.sourceEditor && this.sourceEditor !== document.activeElement) {
-        this.sourceEditor.value = source;
-        this.fitCitationField(source);
-      }
+      this.label.textContent = `[${String(this.node.attrs.source)}]`;
+      this.syncField();
       return;
     }
 
@@ -312,9 +374,7 @@ class ScientReferenceNodeView implements NodeView {
     this.dom.id = scientMarkdownFootnoteDefinitionId(label);
     this.label.textContent = number === null || number === undefined ? "•" : `${number}.`;
     this.renderBacklinks(entry?.referencePositions ?? [], label, number);
-    if (this.sourceEditor && this.sourceEditor !== document.activeElement) {
-      this.sourceEditor.value = sourceValue(this.node);
-    }
+    this.syncField();
   }
 
   private renderBacklinks(

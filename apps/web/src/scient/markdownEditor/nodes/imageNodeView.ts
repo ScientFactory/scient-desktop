@@ -29,6 +29,7 @@ import { leaveAtomEditor } from "../prosemirror/safeSelection";
 import type { ScientMarkdownExternalPresentationRegistrar } from "./externalPresentation";
 import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
 import { registerNestedField, selectTextareaRange, textareaSelection } from "./nestedField";
+import { mapFieldSelection } from "../prosemirror/nestedFieldCarets";
 import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
 import {
   ScientImageDetails,
@@ -274,6 +275,10 @@ class ScientImageNodeView implements NodeView {
   update(node: ProseMirrorNode): boolean {
     if (node.type !== this.node.type) return false;
     if (node === this.node) return true;
+    const typing =
+      !this.applying && document.activeElement === this.caption && this.captionEditable()
+        ? { text: this.caption.value, selection: textareaSelection(this.caption) }
+        : null;
     // An upload owns the image version it started from, including its alt/title.
     this.replacementOperation += 1;
     this.replacing = false;
@@ -289,6 +294,17 @@ class ScientImageNodeView implements NodeView {
     this.node = node;
     if (this.applying && this.captionActive) this.captionTarget = node;
     this.render();
+    // The caption now shows the changed image's title. A writer still in it goes on with that
+    // title: no focus event will come to start the edit.
+    if (typing && this.captionEditable()) {
+      this.captionActive = true;
+      this.captionTarget = node;
+      if (this.caption.value !== typing.text)
+        selectTextareaRange(
+          this.caption,
+          mapFieldSelection(typing.text, this.caption.value, typing.selection),
+        );
+    }
     return true;
   }
 

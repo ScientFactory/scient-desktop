@@ -1,4 +1,5 @@
 import { EditorView as CodeMirrorView } from "@codemirror/view";
+import type { MarkdownExternalUpdate } from "@scientfactory/scient-markdown";
 import { mSource } from "gt-react";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -74,6 +75,26 @@ function mount(fixture: Fixture, source: string) {
       await act(() =>
         controller.applyViewAnchor({ selection: { anchor, head }, top: null }, scroller),
       );
+    },
+    /** Shows an outside change of `from` to `to`, as the host does. */
+    outside: async (from: string, to: string) => {
+      const previousSource = controller.session.session.draftSource;
+      const start = previousSource.indexOf(from);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const update = {
+        previousSource,
+        source: previousSource.replace(from, () => to),
+        patches: [{ start, end: start + from.length, replacement: to }],
+        editVersion: controller.session.session.editVersion + 1,
+      } as unknown as MarkdownExternalUpdate;
+      const prepared = controller.session.prepareSourceUpdate(update);
+      if (prepared.kind !== "ready") throw new Error(prepared.kind);
+      await act(() =>
+        expect(controller.applyPreparedSourceUpdate(prepared, { patches: update.patches })).toBe(
+          true,
+        ),
+      );
+      expect(controller.session.session.draftSource).toBe(update.source);
     },
   };
 }
@@ -339,5 +360,134 @@ describe("equation field in a CRLF document", () => {
     expect(t.source()).toBe("Intro\r\n\r\n$$\r\na \\\\\r\nzb\r\n$$\r\n\r\nEnd\r\n");
     await userEvent.click(t.button);
     expect(t.capture()).toEqual({ anchor: caret + 1, head: caret + 1 });
+  });
+});
+
+/**
+ * An outside change to the block the writer is typing in keeps the block's element, so its field
+ * may stay focused with no focus event to continue from.
+ */
+describe("typing on in a field after an outside change to its block", () => {
+  const CAPTIONED = 'Intro\n\n![A plot](plot.png "Caption here")\n\nAfter\n';
+
+  it.each([
+    ["title after the caret", "here", "there", 'plot](plot.png "CapXYtion there")'],
+    ["title around the caret", "Caption", "Title", 'plot](plot.png "XYTitle here")'],
+    ["title before the caret", '"Ca', '"A ca', 'plot](plot.png "A capXYtion here")'],
+    ["alternative text", "A plot", "The plot", 'The plot](plot.png "CapXYtion here")'],
+    ["source", "plot.png", "other/plot.png", 'plot](other/plot.png "CapXYtion here")'],
+  ])("saves keys typed in an image caption: %s", async (_, from, to, expected) => {
+    await using fixture = createFixture();
+    const t = mount(fixture, CAPTIONED);
+    const field = caption(t.view);
+    await act(() => {
+      field.focus();
+      field.setSelectionRange(3, 3);
+    });
+    await t.outside(from, to);
+    expect(document.activeElement).toBe(caption(t.view));
+    await userEvent.keyboard("XY");
+    expect(t.source()).toContain(expected);
+    const position = positionOf(t.view, "image");
+    expectNodeSelected(t.view, position);
+    expect(caption(t.view).value).toBe(t.view.state.doc.nodeAt(position)!.attrs.title);
+    // Leaving the field writes nothing more.
+    const saved = t.source();
+    await userEvent.click(t.button);
+    expect(t.source()).toBe(saved);
+  });
+
+  it("goes on in the editor when the outside change removed the caption", async () => {
+    await using fixture = createFixture();
+    const t = mount(fixture, CAPTIONED);
+    const field = caption(t.view);
+    await act(() => {
+      field.focus();
+      field.setSelectionRange(3, 3);
+    });
+    await t.outside(' "Caption here"', "");
+    expect(field.hidden).toBe(true);
+    expect(document.activeElement).toBe(t.view.dom);
+    expect(t.source()).toBe("Intro\n\n![A plot](plot.png)\n\nAfter\n");
+  });
+
+  it("saves keys typed in a caption after a change shown without its patches", async () => {
+    await using fixture = createFixture();
+    const t = mount(fixture, CAPTIONED);
+    const field = caption(t.view);
+    await act(() => {
+      field.focus();
+      field.setSelectionRange(3, 3);
+    });
+    const previousSource = t.source();
+    const start = previousSource.indexOf("here");
+    const prepared = t.controller.session.prepareSourceUpdate({
+      previousSource,
+      source: previousSource.replace("here", "there"),
+      patches: [{ start, end: start + 4, replacement: "there" }],
+      editVersion: t.controller.session.session.editVersion + 1,
+    });
+    if (prepared.kind !== "ready") throw new Error(prepared.kind);
+    await act(() => expect(t.controller.applyPreparedSourceUpdate(prepared)).toBe(true));
+    expect(document.activeElement).toBe(field);
+    await userEvent.keyboard("XY");
+    expect(t.source()).toContain('"CapXYtion there"');
+  });
+
+  it("keeps the code selected, with its caret, and saves the next keys", async () => {
+    await using fixture = createFixture();
+    const { source, caret } = marked("Intro\n\n```js\nlet al|pha = 1;\nnext();\n```\n");
+    const t = mount(fixture, source);
+    await t.apply(caret);
+    await act(() => t.controller.focus());
+    await t.outside("let", "const");
+    const position = positionOf(t.view, "code_block");
+    const editor = codeMirror(t.view, position);
+    expect(editor.hasFocus).toBe(true);
+    expect(codeSelection(editor)).toEqual({ anchor: 8, head: 8 });
+    await userEvent.keyboard("QZ");
+    expect(t.source()).toBe("Intro\n\n```js\nconst alQZpha = 1;\nnext();\n```\n");
+    expect(editor.state.doc.toString()).toBe("const alQZpha = 1;\nnext();");
+    expectNodeSelected(t.view, position);
+    expect(t.capture()).toEqual({ anchor: caret + 4, head: caret + 4 });
+  });
+
+  it.each([
+    ["after the caret", "@old", "@older", 2, "See [@oXYlder] here.\n"],
+    ["before the caret", "@old", "see @old", 4, "See [see @oldXY] here.\n"],
+    ["around the caret", "@old", "@new", 2, "See [@XYnew] here.\n"],
+    ["beside the citation", "here", "there", 4, "See [@oldXY] there.\n"],
+  ])("saves keys typed in a citation changed %s", async (_, from, to, caret, expected) => {
+    await using fixture = createFixture();
+    const t = mount(fixture, "See [@old] here.\n");
+    const field = () =>
+      t.view.dom.querySelector<HTMLInputElement>("input.scient-markdown-reference-source")!;
+    const opened = field();
+    await act(() => {
+      opened.focus();
+      opened.setSelectionRange(caret, caret);
+    });
+    await t.outside(from, to);
+    expect(document.activeElement).toBe(field());
+    await userEvent.keyboard("XY");
+    expect(t.source()).toBe(expected);
+    expect(t.source()).toContain(`[${field().value}]`);
+  });
+
+  it("saves keys typed in a footnote's text on top of the change", async () => {
+    await using fixture = createFixture();
+    const t = mount(fixture, "See[^a].\n\n[^a]: Old text\n");
+    const field = t.view.dom.querySelector<HTMLTextAreaElement>(
+      "textarea.scient-markdown-footnote-body",
+    )!;
+    await act(() => {
+      field.focus();
+      field.setSelectionRange(8, 8);
+    });
+    await t.outside("Old", "Newer");
+    expect(document.activeElement).toBe(field);
+    await userEvent.keyboard("XY");
+    expect(t.source()).toBe("See[^a].\n\n[^a]: Newer textXY\n");
+    expect(field.value).toBe("Newer textXY");
   });
 });

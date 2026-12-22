@@ -1,3 +1,4 @@
+import { sourceStringChange } from "@scientfactory/scient-document";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -56,6 +57,17 @@ function mapSourceOffset(offset: number, patches: ReadonlyArray<SourcePatch>): n
     shift += patch.replacement.length - (patch.end - patch.start);
   }
   return offset + shift;
+}
+
+/** A field's selection after its text changed from `before` to `after`, placed as in the source. */
+export function mapFieldSelection(
+  before: string,
+  after: string,
+  { anchor, head }: ScientNestedFieldSelection,
+): ScientNestedFieldSelection {
+  const { start, end, afterEnd } = sourceStringChange(before, after);
+  const patches = [{ start, end, replacement: after.slice(start, afterEnd) }];
+  return { anchor: mapSourceOffset(anchor, patches), head: mapSourceOffset(head, patches) };
 }
 
 /** Where a node's field text is written, and the source selections that map into it. */
@@ -169,15 +181,17 @@ export class ScientNestedFieldCarets {
   }
 
   /**
-   * After an outside change: if it rebuilt or closed the field the writer was typing in, they go
-   * on in the field now holding their caret, mapped through the change, or in the editor there.
+   * After an outside change: if it rebuilt, closed or deselected the field the writer was typing
+   * in, they go on in the field now holding their caret, mapped through the change, or in the
+   * editor there. Focus alone does not tell: a field kept in place stays focused when its block's
+   * new content dropped the selection, or when the change hid it.
    */
   keepWorking(
     view: EditorView,
     before: SourceSelection,
     patches: ReadonlyArray<SourcePatch>,
   ): void {
-    if (nestedFieldContaining(view.root.activeElement, view.dom)) return;
+    if (this.captureFocused(view)) return;
     const source = {
       anchor: mapSourceOffset(before.anchor, patches),
       head: mapSourceOffset(before.head, patches),
