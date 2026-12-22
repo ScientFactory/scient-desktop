@@ -524,7 +524,9 @@ effectIt.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         Effect.promise(
           () =>
             new Promise<{ readonly server: NodeNet.Server; readonly port: number }>((resolve) => {
-              const server = NodeNet.createServer();
+              // SCIENT-FORK: the declared URL is probed; ending each connection ends the probe,
+              // so closing the server does not wait on it.
+              const server = NodeNet.createServer((socket) => socket.destroy());
               server.listen(0, "127.0.0.1", () => {
                 const address = server.address();
                 resolve({ server, port: typeof address === "object" ? address!.port : 0 });

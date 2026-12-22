@@ -67,10 +67,10 @@ function ComboboxInput({
       <ComboboxPrimitive.Input
         className={cn(
           startAddon &&
-            "data-[size=sm]:*:data-[slot=combobox-input]:pl-[calc(--spacing(7.5)-1px)] *:data-[slot=combobox-input]:pl-[calc(--spacing(8.5)-1px)] sm:data-[size=sm]:*:data-[slot=combobox-input]:pl-[calc(--spacing(7)-1px)] sm:*:data-[slot=combobox-input]:pl-[calc(--spacing(8)-1px)]",
+            "ltr:data-[size=sm]:*:data-[slot=combobox-input]:pl-[calc(--spacing(7.5)-1px)] rtl:data-[size=sm]:*:data-[slot=combobox-input]:pr-[calc(--spacing(7.5)-1px)] ltr:*:data-[slot=combobox-input]:pl-[calc(--spacing(8.5)-1px)] rtl:*:data-[slot=combobox-input]:pr-[calc(--spacing(8.5)-1px)] ltr:sm:data-[size=sm]:*:data-[slot=combobox-input]:pl-[calc(--spacing(7)-1px)] rtl:sm:data-[size=sm]:*:data-[slot=combobox-input]:pr-[calc(--spacing(7)-1px)] ltr:sm:*:data-[slot=combobox-input]:pl-[calc(--spacing(8)-1px)] rtl:sm:*:data-[slot=combobox-input]:pr-[calc(--spacing(8)-1px)]",
           sizeValue === "sm"
-            ? "has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pr-6.5"
-            : "has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pr-7",
+            ? "ltr:has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pr-6.5 rtl:has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pl-6.5"
+            : "ltr:has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pr-7 rtl:has-[+[data-slot=combobox-trigger],+[data-slot=combobox-clear]]:*:data-[slot=combobox-input]:pl-7",
           className,
         )}
         data-slot="combobox-input"
@@ -139,8 +139,8 @@ function ComboboxSearchInput({
           aria-label={props.placeholder}
           {...props}
           className={cn(
-            "flex w-full [&_input]:h-6.5 [&_input]:pl-5 [&_input]:font-sans [&_input]:leading-6.5",
-            pending && "[&_input]:pr-5",
+            "flex w-full [&_input]:h-6.5 ltr:[&_input]:pl-5 rtl:[&_input]:pr-5 [&_input]:font-sans [&_input]:leading-6.5",
+            pending && "ltr:[&_input]:pr-5 rtl:[&_input]:pl-5",
           )}
           showTrigger={false}
           size="sm"

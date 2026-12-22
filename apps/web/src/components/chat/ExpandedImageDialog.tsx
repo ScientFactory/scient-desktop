@@ -341,7 +341,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             >
               <span
                 dir="auto"
-                className="mr-auto truncate text-sm font-medium text-white/90"
+                className="[:root:not([dir=rtl])_&]:mr-auto [:root[dir=rtl]_&]:ml-auto truncate text-sm font-medium text-white/90"
                 aria-live="polite"
                 aria-atomic="true"
               >
