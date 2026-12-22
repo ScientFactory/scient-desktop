@@ -61,6 +61,8 @@ catalogs merged key by key with no key changed on both sides.
   description. Scient's interface stylesheet keeps cut-off text and `text-start` lined up with a
   right-to-left interface, and keeps T3's `dir="auto"` shared fields right-aligned there.
   Interface-side margins on elements with their own `dir` use `[:root[dir=rtl]_&]` variants.
+  T3's input paddings, which moved to physical sides once inputs set `dir="auto"`, are kept as
+  `ltr:`/`rtl:` pairs, so they stay on the icon's side in a right-to-left interface.
 - **Browser preview.** T3's Linux painting stop and single action deadline are taken. Scient's
   ownership checks, downloads, pixel clicks, wheel scroll, clipboard press (now passed a
   deadline) and evaluate margin stay.
@@ -73,7 +75,7 @@ catalogs merged key by key with no key changed on both sides.
   pass a hung one, which Scient's workspace publication order does not allow. T3's new Claude runner test lists
   Scient's session capabilities and connectors. T3's new tests that meet Scient's rules were
   adapted, each marked: branch names under `scient/`, a `status` read before checkpoint `add`,
-  a declared URL for the Linux process-table scan, a revision on mocked reads, a read-only
+  a declared URL for the Linux process-table scan (its server ends each probe connection), a revision on mocked reads, a read-only
   provider snapshot in the sign-in test, and `pagePainting` in the browser-context mock. No
   Scient-edited test was dropped by the merge.
 
@@ -90,4 +92,5 @@ catalogs merged key by key with no key changed on both sides.
   gap after repeated registration timeouts that predates this merge and is fixed separately.
 - Live check on a fresh dev app: Claude's model list leads with Opus and Sonnet 5.6, Labs
   shows no MCP gateway switch, Settings and the Files panel read correctly in Hebrew, and an
-  edit, an outside change and a racing save behave as before (evidence in PR #1577).
+  edit, an outside change and a racing save behave as before. After the padding fix, search
+  fields with an icon in Hebrew keep the text clear of the icon (evidence in PR #1577).
