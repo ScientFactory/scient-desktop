@@ -18,8 +18,10 @@ export const macosCloseButtonX = (): number => closeButtonX;
  * close button's left edge to the zoom button's right edge, which is negative when mirrored.
  */
 export function mirroredCloseButtonX(x: number, reservedWidth: number): number | undefined {
-  const closeToZoom = reservedWidth - 2 * x - BUTTON_WIDTH;
-  return closeToZoom < 0 ? LEFT_MARGIN - closeToZoom : undefined;
+  const spacing = (2 * x + BUTTON_WIDTH - reservedWidth) / 2;
+  // macOS has used 20 and 23 points. Anything far off is not a row of buttons: docked developer
+  // tools, for one, make the page narrower than the window it is compared with.
+  return spacing >= BUTTON_WIDTH && spacing <= 32 ? LEFT_MARGIN + 2 * spacing : undefined;
 }
 
 const RESERVED_WIDTH_SCRIPT = `(() => {

@@ -282,6 +282,31 @@ const makeHarness = Effect.fnUntraced(function* (
   return { fakes, session, createdOptions, mainWindow, revealed, layer, appListeners } as const;
 });
 
+describe("macOS window buttons", () => {
+  it.effect("a loaded window whose buttons are mirrored moves them into view", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, undefined, { platform: "darwin" });
+      const [main] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const { setWindowButtonPosition, webContents } = vi.mocked(main.window);
+        vi.mocked(webContents.getURL).mockReturnValue(main.loadURL.mock.lastCall![0]);
+        // The room Electron reserves for mirrored buttons 23 points apart.
+        const measured = Promise.resolve(0);
+        Object.assign(webContents, { executeJavaScript: () => measured });
+        main.emitContents("did-finish-load");
+        assert.equal(vi.mocked(setWindowButtonPosition).mock.lastCall?.[0]?.x, 16);
+        yield* Effect.promise(() =>
+          vi.waitFor(() =>
+            assert.equal(vi.mocked(setWindowButtonPosition).mock.lastCall?.[0]?.x, 62),
+          ),
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+});
+
 describe("candidate startup", () => {
   it.effect.each(["darwin", "win32", "linux"] as const)(
     "leaves focus alone on %s until the window is requested",
