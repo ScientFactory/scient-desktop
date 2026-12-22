@@ -1083,8 +1083,8 @@ environment authority for people and agents.
   Library, and `libraryTotal` counts it. An unscoped search takes hits from both,
   and an unscoped quote check weighs the PDFs of both together, so a quote is
   unique or absent only when it is so in both. A get or text read tries the
-  project's store first, then the Library when that copy lacks the PDF asked
-  for. Changes stay in the project's store.
+  project's store first, then the Library when that copy lacks the PDF or
+  its text. Changes stay in the project's store.
 - A Zotero run's record decides where it files. A continuation that names
   another project or sublibrary is refused before anything is brought. An
   outside client names a project on every call, so its name counts too, except

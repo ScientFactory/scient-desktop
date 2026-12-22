@@ -26,7 +26,6 @@ import {
   type ScientSourcesOrganizeAction,
   scientSourceReadingState,
   type ScientSourceReadingStatus,
-  type ScientSourceRecord,
   type ScientSourceStudyDesign,
   type ScientSourceType,
 } from "@scientfactory/scient-sources";
@@ -219,7 +218,6 @@ import {
 import { ReferenceIdentifierLookup } from "../../../scient/references/ReferenceCheck.ts";
 import {
   checkSourceQuotes,
-  pdfAttachments,
   readSourceText,
   searchSourceFullText,
 } from "../../../scient/sources/SourceFullText.ts";
@@ -630,23 +628,17 @@ const heldHere = (input: {
 }) =>
   input.scope === "project" || (input.includeSublibraries === true && input.scope !== "library");
 
-/**
- * The store that holds this source: the project's own first, then My Library beside it. A project
- * moved back shares its IDs with the Library, so a copy without what is asked for gives way.
- */
+/** The store that holds this source: the project's own first, then My Library beside it. */
 const resolveStoreHolding = Effect.fn("ScientSourcesToolkit.resolveHolding")(function* (
   input: Destination,
   sourceId: string,
-  has: (record: ScientSourceRecord) => boolean = () => true,
 ) {
   const store = yield* resolveReadableStore(input);
   const beside = yield* libraryBeside(store);
-  if (!beside) return store;
-  const own = yield* attempt(() => readScientSourceRecord(store.store, sourceId));
-  if (own && has(own)) return store;
+  if (!beside || (yield* attempt(() => readScientSourceRecord(store.store, sourceId))))
+    return store;
   const held = yield* sourceIdIn(beside, sourceId);
-  const theirs = yield* attempt(() => readScientSourceRecord(beside.store, held));
-  return theirs && (!own || has(theirs)) ? beside : store;
+  return (yield* attempt(() => readScientSourceRecord(beside.store, held))) ? beside : store;
 });
 
 /** An outside call that names no project. */
@@ -2720,32 +2712,46 @@ export const searchScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.
   };
 });
 
+interface TextRead {
+  readonly sourceId: string;
+  readonly attachmentId?: string;
+  readonly fromPage?: number;
+  readonly maxCharacters?: number;
+}
+
+const readTextIn = Effect.fn("ScientSourcesToolkit.readTextIn")(function* (
+  store: ReadableStore,
+  input: TextRead,
+) {
+  if (store.kind !== "project" && !store.exists) return { outcome: "source-not-found" as const };
+  const sourceId = yield* sourceIdIn(store, input.sourceId);
+  const persist = yield* storesFullText(store);
+  return yield* attempt(() =>
+    readSourceText({
+      root: store.store,
+      sourceId,
+      ...(input.attachmentId ? { attachmentId: input.attachmentId } : {}),
+      fromPage: Math.max(1, input.fromPage ?? 1),
+      maxCharacters: Math.min(30_000, Math.max(1_000, input.maxCharacters ?? 12_000)),
+      persist,
+    }),
+  );
+});
+
 export const readScientSourceTextForInvocation = Effect.fn("ScientSourcesToolkit.readText")(
-  function* (input: {
-    readonly sourceId: string;
-    readonly attachmentId?: string;
-    readonly fromPage?: number;
-    readonly maxCharacters?: number;
-  }) {
-    const store = yield* resolveStoreHolding({}, input.sourceId, (record) =>
-      pdfAttachments(record).some(
-        ({ attachmentId }) =>
-          input.attachmentId === undefined || attachmentId === input.attachmentId,
-      ),
-    );
-    if (store.kind !== "project" && !store.exists) return { outcome: "source-not-found" as const };
-    const sourceId = yield* sourceIdIn(store, input.sourceId);
-    const persist = yield* storesFullText(store);
-    return yield* attempt(() =>
-      readSourceText({
-        root: store.store,
-        sourceId,
-        ...(input.attachmentId ? { attachmentId: input.attachmentId } : {}),
-        fromPage: Math.max(1, input.fromPage ?? 1),
-        maxCharacters: Math.min(30_000, Math.max(1_000, input.maxCharacters ?? 12_000)),
-        persist,
-      }),
-    );
+  function* (input: TextRead) {
+    const store = yield* resolveReadableStore();
+    const own = yield* readTextIn(store, input);
+    if (own.outcome === "read" || own.outcome === "choose-pdf") return own;
+    // A project moved back shares its IDs with the Library, whose copy may have the PDF or its text.
+    const beside = yield* libraryBeside(store);
+    if (!beside) return own;
+    const theirs = yield* readTextIn(beside, input);
+    return theirs.outcome === "read" ||
+      theirs.outcome === "choose-pdf" ||
+      own.outcome === "source-not-found"
+      ? theirs
+      : own;
   },
 );
 

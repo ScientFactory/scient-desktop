@@ -25,6 +25,7 @@ import {
   listScientSourceRecords,
   readScientSourceRecord,
 } from "@scientfactory/scient-sources/store";
+import { writeScientSourceFullText } from "@scientfactory/scient-sources/full-text-store";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -70,7 +71,10 @@ import {
 import { ScientSourcesProjectRegistry } from "./outside.ts";
 import { importZoteroForInvocation } from "./zoteroHandlers.ts";
 import { textPdf } from "../../../scient/annotations/annotationTestUtils.ts";
-import { indexSourceFullText } from "../../../scient/sources/SourceFullText.ts";
+import {
+  extractSourcePdfFullText,
+  indexSourceFullText,
+} from "../../../scient/sources/SourceFullText.ts";
 import { libraryImportPinInstance } from "../../../scient/sources/LibraryImportPins.ts";
 
 // Public abstract services answer as for an unknown DOI (HTTP 404); any other request is an escape.
@@ -733,6 +737,61 @@ describe("Sources tools on the library backend", () => {
       expect(both.hits.map((hit) => hit.sourceId)).toEqual([sourceId, sourceId]);
       expect(new Set(both.hits.map((hit) => hit.attachmentId)).size).toBe(2);
     }),
+  );
+
+  // Text is cached by PDF for every store, so each way of reading gets a PDF nothing has read yet.
+  it.effect.each(["quote", "named quote", "text"] as const)(
+    "a failed reading in the project never hides My Library's text: %s",
+    (way) =>
+      Effect.gen(function* () {
+        const fixture = yield* Effect.promise(setup);
+        const quote = `Readable words for one ${way}`;
+        const bytes = textPdf([[quote]]);
+        const sourceId = yield* Effect.promise(async () => {
+          const pdfPath = NodePath.join(fixture.base, "same.pdf");
+          await NodeFSP.writeFile(pdfPath, bytes);
+          const imported = await importScientSource({
+            root: fixture.root,
+            operationId: NodeCrypto.randomUUID(),
+            candidate: candidate("same", { pdfAvailable: true, pdfFileName: "same.pdf" }),
+            pdfPath,
+          });
+          return imported.record!.sourceId;
+        });
+        for (const change of [{ action: "pin", sourceId }, { action: "move-back" }] as const)
+          yield* run(organizeLibrarySourcesForInvocation({ change }), fixture);
+        yield* Effect.promise(async () => {
+          const text = await extractSourcePdfFullText({
+            // pdf.js takes the bytes it is given.
+            data: Uint8Array.from(bytes),
+            sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+            byteLength: bytes.byteLength,
+          });
+          await writeScientSourceFullText(fixture.library, text);
+          await writeScientSourceFullText(fixture.root, {
+            formatVersion: 1,
+            outcome: "failed",
+            sha256: text.sha256,
+            byteLength: text.byteLength,
+            extractor: text.extractor,
+            failedAt: "2026-12-22T00:00:00.000Z",
+            reason: "unreadable",
+          });
+        });
+        if (way === "text")
+          expect(
+            yield* run(readScientSourceTextForInvocation({ sourceId }), fixture),
+          ).toMatchObject({ outcome: "read", pages: [{ text: expect.stringContaining(quote) }] });
+        else
+          expect(
+            yield* run(
+              checkScientSourceQuotesForInvocation({
+                quotes: [{ quote, ...(way === "named quote" && { sourceId }) }],
+              }),
+              fixture,
+            ),
+          ).toMatchObject({ results: [{ outcome: "exact", sourceId }] });
+      }),
   );
 
   it.effect("a Zotero import goes on only for the project it began in", () =>

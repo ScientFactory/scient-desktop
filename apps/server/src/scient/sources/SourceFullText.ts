@@ -218,7 +218,7 @@ interface LibraryMaterial {
   }>;
 }
 
-export function pdfAttachments(record: ScientSourceRecord): ReadonlyArray<ScientSourceAttachment> {
+function pdfAttachments(record: ScientSourceRecord): ReadonlyArray<ScientSourceAttachment> {
   return record.attachments.filter(
     (attachment) =>
       attachment.kind === "pdf" &&
@@ -627,6 +627,10 @@ export async function readSourceText(
   };
 }
 
+const hasReadableText = (
+  text: ScientSourceFullText | null | undefined,
+): text is ScientSourceExtractedFullText => text?.outcome === "extracted" && fullTextHasText(text);
+
 export type SourceQuoteCheck =
   | {
       readonly outcome: "exact" | "normalized";
@@ -701,19 +705,18 @@ export async function checkSourceQuotes(
     const awaiting = new Set<(typeof stores)[number]>();
     for (const [index, store] of stores.entries()) {
       for (const material of libraryMaterials(scoped[index]!).values()) {
-        if (texts.get(material.sha256)) continue;
+        const held = texts.get(material.sha256);
+        if (hasReadableText(held)) continue;
         const text =
           sourceId === undefined
             ? await readStoredText(store.root, material.sha256)
             : await ensureMaterialText(store.root, material, store.persist).catch(() => null);
-        texts.set(material.sha256, text);
+        // One store's failed or empty reading never hides the other's text, or that it is pending.
+        if (held === undefined || !text || hasReadableText(text)) texts.set(material.sha256, text);
         if (!text) awaiting.add(store);
       }
     }
-    const extracted = [...texts.values()].filter(
-      (text): text is ScientSourceExtractedFullText =>
-        text?.outcome === "extracted" && fullTextHasText(text),
-    );
+    const extracted = [...texts.values()].filter(hasReadableText);
     const located = extracted.flatMap((text) => {
       const location = locateFullTextQuote(text.pages, quote);
       return location._tag === "NotFound" ? [] : [{ text, location }];
