@@ -310,8 +310,10 @@ jobs:
       - name: Require the packaged engine to accept its server bytecode
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check "$env:SCIENT_PACKAGING_UNPACKED" Scient.exe
-      - name: Cache verified speech probe inputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # 700 MB: saved below only from main, like the others. A miss downloads the model once.
+      - name: Restore verified speech probe inputs
+        id: speech_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/scient-speech-probe
           key: speech-probe-v1-${{ hashFiles('apps/server/src/speech/catalog.json', 'apps/server/src/speech-packaging-probe.ts') }}
@@ -569,6 +571,12 @@ jobs:
         with:
           path: native-runtimes
           key: ${{ steps.native_cache.outputs.cache-primary-key }}
+      - name: Save verified speech probe inputs
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.speech_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/scient-speech-probe
+          key: ${{ steps.speech_cache.outputs.cache-primary-key }}
       - name: Save the resource monitor
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.resource_monitor_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

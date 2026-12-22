@@ -91,6 +91,11 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   exact store and verification record without downloading them and refreshes only when one is
   missing. The same job looks up the Windows resource monitor by Cargo inputs (including
   `build.rs`) and cross-compiles it on a miss for Windows qualification and release.
+  Other Scient workflows install without a store: setup-vp's own `cache: true` saves a second whole
+  store per lockfile, platform and pull request, evicts main's caches (Windows packaging then
+  reinstalls its MSVC libraries, about three minutes), and restores no faster than a cold install.
+  Only releases and T3's mobile and preview workflows still use it. Packaging's 700 MB speech probe
+  cache is saved only from main for the same reason.
   `Test` and `Test 6` install build-essential only when the image's `cc` cannot build
   and run a pthread program (`.github/scripts/pthread-cc.sh`), then require that it can.
 - **Rust**: `cargo fmt --check` and `cargo test --locked` for the native resource monitor, split

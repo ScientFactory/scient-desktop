@@ -27,7 +27,7 @@ import {
   libraryReviewRecordMatches,
 } from "../../../scient/sources/LibrarySourcesRoutes.ts";
 import type { ScientSourcesLibraryStore } from "../../../scient/sources/SourcesBackend.ts";
-import { resolveScientSourcesStore } from "../sources/handlers.ts";
+import { resolveScientSourcesStore, sayingProject } from "../sources/handlers.ts";
 import { ScientSourcesToolError } from "../sources/tools.ts";
 import {
   ScientSystematicReviewsLibraryToolkit,
@@ -301,5 +301,7 @@ const updateLibrarySystematicReviewForInvocation = Effect.fn(
 export const ScientSystematicReviewsLibraryToolkitHandlersLive =
   ScientSystematicReviewsLibraryToolkit.toLayer({
     scient_sources_systematic_reviews: readSystematicReviewsForInvocation,
-    scient_sources_systematic_review_update: updateLibrarySystematicReviewForInvocation,
+    scient_sources_systematic_review_update: sayingProject(
+      updateLibrarySystematicReviewForInvocation,
+    ),
   });

@@ -39,6 +39,8 @@ export interface SourcesWorkflowState {
   readonly zoteroRequest: number;
   readonly zoteroSettled: number;
   readonly overview: ScientSourcesOverviewResult | null;
+  /** The environment and folder `overview` was read for. */
+  readonly overviewContext: string | null;
   readonly sourceDetails: Readonly<Record<string, ScientSourceDetailResult>>;
   /** Details a newer overview row outdated; an open page shows one until its newer detail comes. */
   readonly outdatedDetails: Readonly<Record<string, ScientSourceDetailResult>>;
@@ -77,6 +79,7 @@ export const initialSourcesWorkflowState: SourcesWorkflowState = {
   zoteroRequest: 0,
   zoteroSettled: 0,
   overview: null,
+  overviewContext: null,
   sourceDetails: {},
   outdatedDetails: {},
   zoteroStatus: null,
@@ -116,6 +119,7 @@ export type SourcesWorkflowAction =
       readonly type: "overviewArrived";
       readonly request: number;
       readonly overview: ScientSourcesOverviewResult;
+      readonly context: string;
     }
   | {
       readonly type: "sourceDetailArrived";
@@ -464,6 +468,7 @@ export function sourcesWorkflowReducer(
       return {
         ...state,
         overview,
+        overviewContext: action.context,
         overviewSettled: action.request,
         overviewError: null,
         ...pruneSourceDetails(state, overview),

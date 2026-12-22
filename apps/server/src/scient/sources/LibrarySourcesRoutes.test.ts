@@ -53,6 +53,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { childProjects } from "./LibraryTree.ts";
 import { ServerConfig } from "../../config.ts";
 import { beginBibliographyFileImport } from "./BibliographyFileAdapter.ts";
 import { libraryBackupStatus } from "./LibraryBackupRuns.ts";
@@ -2594,6 +2595,133 @@ it.effect("imports hand edits from a linked folder into only its own library", (
       expect((await readScientProjectPins(child.root)).map((pin) => pin.citationKey)).toContain(
         "babbage1864passages",
       );
+    });
+  }),
+);
+
+it.effect("a project's list holds the papers of the projects inside it, wherever it is read", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const thesis = yield* Effect.promise(() => project(f.root, "thesis"));
+    const store = yield* storeFor(f, "write");
+    const inThesis = yield* storeFor(f, "write", thesis);
+    yield* Effect.promise(async () => {
+      const appendix = await project(thesis, "appendix");
+      const twin = await project(f.base, "project-twin");
+      const old = await project(f.root, "old");
+      await NodeFSP.mkdir(NodePath.join(f.root, "plain"));
+      await NodeFSP.mkdir(NodePath.join(old, ".scient/sources/records"), { recursive: true });
+      await importScientSource({
+        root: old,
+        operationId: NodeCrypto.randomUUID(),
+        candidate: {
+          sourceKey: "old",
+          type: "article",
+          customType: null,
+          title: "Not in My Library",
+          creators: [],
+          issuedRaw: null,
+          issuedYear: null,
+          identifiers: [],
+          abstract: null,
+          containerTitle: null,
+          publisher: null,
+          volume: null,
+          issue: null,
+          pages: null,
+          language: null,
+          url: null,
+          tags: [],
+          externalReferences: [],
+          fieldProvenance: [],
+          pdfAvailable: false,
+          pdfFileName: null,
+          pdfAttachmentCount: 0,
+        },
+      });
+      const registered = [
+        { id: "lab", title: "Lab", workspaceRoot: f.root },
+        { id: "twin", title: "Twin", workspaceRoot: twin },
+        { id: "thesis", title: "Thesis", workspaceRoot: thesis },
+        { id: "appendix", title: "Appendix", workspaceRoot: appendix },
+        { id: "old", title: "Old", workspaceRoot: old },
+        { id: "plain", title: "Never set up", workspaceRoot: NodePath.join(f.root, "plain") },
+        { id: "gone", title: "Deleted folder", workspaceRoot: NodePath.join(f.root, "gone") },
+        { id: "hidden", title: "Archived", workspaceRoot: thesis, archivedAt: "2026-12-01" },
+      ];
+      const children = await childProjects(f.root, registered);
+      expect(children.map(({ projectId, parent }) => [projectId, parent])).toEqual([
+        ["appendix", "thesis"],
+        ["old", null],
+        ["thesis", null],
+      ]);
+      // A worktree has its own project's children, though a copied folder has the same identity.
+      const copied = await project(f.base, "copy");
+      await NodeFSP.copyFile(
+        NodePath.join(f.root, ".scient/project.json"),
+        NodePath.join(copied, ".scient/project.json"),
+      );
+      const copiedChild = await project(copied, "other-child");
+      const worktree = NodePath.join(f.base, "worktree");
+      await NodeFSP.mkdir(NodePath.join(worktree, ".scient"), { recursive: true });
+      await NodeFSP.copyFile(
+        NodePath.join(f.root, ".scient/project.json"),
+        NodePath.join(worktree, ".scient/project.json"),
+      );
+      const withCopy = [
+        { id: "copy", title: "Copy", workspaceRoot: copied },
+        { id: "copy-child", title: "Copy child", workspaceRoot: copiedChild },
+        ...registered,
+      ];
+      expect(await childProjects(worktree, withCopy, "lab")).toEqual(children);
+      expect(await childProjects(worktree, withCopy)).toEqual([]);
+
+      const paper = await libraryRecord(f, "inside", { title: "Read for the thesis" });
+      await organizeLibrarySources(inThesis, {
+        change: { action: "edit-library", parent: ".", name: "Methods" },
+      });
+      const methods = (
+        await libraryOverview(inThesis, { scope: "project", background: false })
+      ).libraries!.find((node) => node.name === "Methods")!;
+      await organizeLibrarySources(
+        { ...inThesis, root: methods.root },
+        { change: { action: "pin", sourceId: paper.sourceId, note: "Thesis only" } },
+      );
+
+      // A client that does not ask for them sees sublibraries alone, as before.
+      const alone = await libraryOverview(store, { scope: "project", background: false });
+      expect(alone.records).toEqual([]);
+      expect(alone.libraries).toBeUndefined();
+
+      const all = await libraryOverview(store, { scope: "project", background: false, children });
+      expect(all.records).toMatchObject([
+        { sourceId: paper.sourceId, pinned: false, projectNote: null },
+      ]);
+      expect(all.records[0]?.citationKey).toBeUndefined();
+      expect(all.issues).toEqual([
+        { path: "Old", message: expect.stringContaining("keeps its papers in its own folder") },
+      ]);
+      const byName = new Map(all.libraries!.map((node) => [node.name, node]));
+      expect(byName.get("Methods")).toMatchObject({
+        projectId: "thesis",
+        parent: byName.get("Thesis")!.id,
+        root: methods.root,
+        sourceIds: [paper.sourceId],
+      });
+      expect(byName.get("Appendix")).toMatchObject({ parent: byName.get("Thesis")!.id });
+      // Reading a combined list files nothing and writes nothing in either project.
+      expect(await readScientProjectPins(f.root)).toEqual([]);
+      expect(await readScientProjectPins(thesis)).toEqual([]);
+
+      const offline = { ...store, access: "read" as const, exists: false };
+      const exported = await exportLibrarySources(
+        offline,
+        { format: "bibtex", sourceIds: [paper.sourceId], includeNotes: true },
+        "user",
+        children,
+      );
+      expect(exported.sourceCount).toBe(1);
+      expect(JSON.stringify(exported)).not.toContain("Thesis only");
     });
   }),
 );
