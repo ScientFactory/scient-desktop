@@ -253,8 +253,7 @@ function DesktopBrowserAccountControls({
     tabId: previewTabId ?? "",
     profileId,
     url,
-    accounts: data?.accounts ?? [],
-    profiles: data?.profiles ?? [],
+    snapshot: data,
     enabled: canWrite && previewTabId !== undefined,
   });
   const [filledAccount, setFilledAccount] = useState<{ accountId: string; url: string } | null>(

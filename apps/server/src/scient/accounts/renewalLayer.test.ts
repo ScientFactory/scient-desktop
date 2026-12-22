@@ -82,6 +82,8 @@ const world = Effect.fn("renewalWorld")(function* (options: {
   let failingOpens = 0;
   /** Opens the network fails (DNS, TLS, refused): the browser answers, the site is unreachable. */
   let unreachableOpens = 0;
+  /** Opens that break with a defect, as a bug in Scient's own code does. */
+  let brokenOpens = 0;
   let openFailed = yield* Deferred.make<void>();
   const people = { active: false };
   const operations: string[] = [];
@@ -202,18 +204,22 @@ const world = Effect.fn("renewalWorld")(function* (options: {
               }),
             );
           })
-        : request.operation === "open" && failingOpens > 0
+        : request.operation === "open" && failingOpens + brokenOpens > 0
           ? Effect.suspend(() => {
-              failingOpens -= 1;
+              const broken = brokenOpens > 0;
+              if (broken) brokenOpens -= 1;
+              else failingOpens -= 1;
               return Deferred.succeed(openFailed, undefined).pipe(
                 Effect.andThen(
-                  Effect.fail(
-                    new PreviewAutomationNoAvailableHostError({
-                      operation: "open",
-                      environmentId: EnvironmentId.make("env-here"),
-                      threadId: "scient-accounts-renewal" as never,
-                    } as never),
-                  ),
+                  broken
+                    ? Effect.die(new TypeError("Synthetic: Invalid URL"))
+                    : Effect.fail(
+                        new PreviewAutomationNoAvailableHostError({
+                          operation: "open",
+                          environmentId: EnvironmentId.make("env-here"),
+                          threadId: "scient-accounts-renewal" as never,
+                        } as never),
+                      ),
                 ),
               );
             })
@@ -306,6 +312,7 @@ const world = Effect.fn("renewalWorld")(function* (options: {
     yield* Deferred.await(openFailed);
   });
   const failNextOpen = () => void (failingOpens = 1);
+  const breakNextOpen = () => void (brokenOpens = 1);
   const unreachNextOpen = () => void (unreachableOpens = 1);
   /** The person's first use opens the store, which publishes a change. */
   const openStore = Effect.sync(() => void (store.open = true)).pipe(
@@ -316,6 +323,7 @@ const world = Effect.fn("renewalWorld")(function* (options: {
     turn,
     failedTurn,
     failNextOpen,
+    breakNextOpen,
     unreachNextOpen,
     people,
     codes,
@@ -400,6 +408,20 @@ it.effect("keeps a deferred row through a failed turn and a restart, in Main thr
     }).pipe(Effect.scoped);
     // The look with nobody there and the sign-in both used Main, not the browser's default.
     expect(new Set(renewal.opened)).toEqual(new Set(["default"]));
+  }),
+);
+
+it.effect("goes on renewing after a turn breaks", () =>
+  Effect.gen(function* () {
+    const renewal = yield* world({ defaultProfile: "home", codes: { acc_gov00001: "none" } });
+    yield* Effect.gen(function* () {
+      yield* Layer.build(renewal.layer);
+      renewal.breakNextOpen();
+      yield* renewal.failedTurn;
+      // regression: the defect ended the loop, so nothing was renewed again until a restart.
+      yield* renewal.turn;
+      expect(renewal.row().signIn?.state).toBe("signed-in");
+    }).pipe(Effect.scoped);
   }),
 );
 

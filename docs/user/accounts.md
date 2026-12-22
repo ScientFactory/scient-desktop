@@ -275,7 +275,8 @@ with the saved password, or you may need to sign in there once.
 
 You stay signed in across restarts and updates, on this computer and on remote ones. The server
 looks at one sign-in every ten minutes, each about once a day, in its own profile, and signs back in
-with the saved password and 2FA key when it finds you signed out. It runs with no window open,
+with the saved password and 2FA key when it finds you signed out. A university whose session has
+ended is moved ahead when Scient can sign in there by itself. It runs with no window open,
 never makes a burst of visits, never signs back in where you used **Sign out**, and stops at the
 first lockout, rate-limit or CAPTCHA page. A login saved in several profiles is paused in all of
 them when a sign-in in one fails, until that clears. It ticks "Remember me" beside saved sign-ins, so codes
@@ -584,6 +585,13 @@ university login. **Selected profiles** lets you choose additional profiles. **A
 includes future profiles and excludes private browsing. Existing connections keep their sign-in
 profile until you change the setting. A university that allows only one session stays in that profile.
 
+If the university's session has ended when you open an article and its status says **Ready**, Scient
+signs back in first, in the background, then reloads the article through the university. If that takes more
+than a minute, or you've moved on, the page stays as it is and the next article uses the new session.
+If you're already signing in there yourself, Scient waits for that instead. A journal it brought you
+into in the last six hours isn't reloaded again: it usually still knows you.
+A university turned **Off** for agents isn't signed in to this way.
+
 Each profile signs in separately when you open an article. Scient can use an existing session or
 try a saved password when automatic renewal is on. You may still need to finish a university
 challenge. Changing the selection leaves existing sessions and password autofill alone.
@@ -595,10 +603,11 @@ its directory entry are one university with two routes, and a student and a staf
 memberships of it. Each line says where the university stands, from the computer that runs it, on
 every window: **Signing in…** while a sign-in runs, then how it ended (signed in, needs you,
 cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A
-university whose session has ended says **Ready** while Scient can sign you in again by itself the
-moment a paper needs it. This requires **Renew sign-ins automatically**, a saved password or a
+university whose session has ended says **Ready · Signs in when needed** while Scient can sign you
+in again by itself, the moment a paper or an article you open needs it. You don't need to do anything;
+**Sign in now** in the menu signs in at once. This requires **Renew sign-ins automatically**, a saved password or a
 tested HUJI PIN and code, and no pause on sign-in. Any extra step must be one Scient can complete
-with a saved 2FA key. The session state appears beside **Ready**. If you need to help, the menu
+with a saved 2FA key. If the last sign-in failed, **Ready** says so. If you need to help, the menu
 says **Sign in needed**.
 
 When you connect from the Library, Scient shows **Signing in…** while it checks the session. The browser

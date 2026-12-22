@@ -400,6 +400,7 @@ export function fakeAccounts(
     signedOut: Effect.sync(() => [...signOuts]),
     signOutSequence: Effect.sync(() => signOuts.length),
     signOutsSince: (sequence) => Effect.sync(() => signOuts.slice(sequence)),
+    notSignedInSince: (_sequence, _profileId, sites) => Effect.succeed(sites),
     unlessSignedOutSince: (account, sequence, publish) =>
       signedOutOfSite(account, signOuts) || signedOutOfSite(account, signOuts.slice(sequence))
         ? Effect.succeed(false)

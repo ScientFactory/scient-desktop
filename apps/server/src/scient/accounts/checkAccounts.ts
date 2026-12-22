@@ -26,7 +26,12 @@ import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts"
 import { isGoogleSessionRow, signedOutOnPurpose } from "./AccountDecisions.ts";
 import { AccountsService, fail, type AccountSessionScope } from "./AccountsService.ts";
 import { browserFailure, previewInvoker } from "./agent/broker.ts";
-import { hasSavedSignIn, hujiSignInBlock } from "@t3tools/shared/scientAccountSignIn";
+import {
+  attemptKeys,
+  hasSavedSignIn,
+  hujiSignInBlock,
+  restoresAlone,
+} from "@t3tools/shared/scientAccountSignIn";
 import { isIdentityPage, isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import {
   OPEN_ATHENS_CHECK_PAGE,
@@ -41,8 +46,9 @@ import { personRunSession } from "./agent/browserOperations.ts";
 import { classifyProfilePage } from "./agent/profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./agent/profileDetection.ts";
 import { persistentOpen } from "./agent/persistentOpen.ts";
-import { guardedSignIn } from "./agent/guardedSignIn.ts";
+import { clearLateSession, guardedSignIn, lateSession } from "./agent/guardedSignIn.ts";
 import { mayAskCode, personActive } from "./signInCodes.ts";
+import { signedOutHere, signedOutSince } from "./signOuts.ts";
 import { nameAfterInstitution } from "./universityNames.ts";
 import { glanceKey } from "@t3tools/shared/scientUniversityGroups";
 import { signInSignal, withAccountSignal } from "../../telemetry/AccountCredentialAnalytics.ts";
@@ -221,6 +227,10 @@ interface Visit {
   loaded?: boolean;
   renewed?: boolean;
   unverified?: boolean;
+  /** The login this look holds (`renewalLook`). */
+  held?: string;
+  /** `signOutSequence` when what this look belongs to began; else when the look does. */
+  began?: number;
   /**
    * A full check's tabs still closing, which the next look doesn't wait for: a page can take
    * seconds to say it unloaded. The check ends once they have.
@@ -243,6 +253,10 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
   persistentKey?: string,
 ) {
   const accounts = yield* AccountsService;
+  const began = visit.began ?? (yield* accounts.signOutSequence);
+  /** What this look saw, unless someone signed in or out while it ran. */
+  const record = (check: Parameters<typeof accounts.recordCheck>[1]) =>
+    accounts.recordCheck(listed.accountId, check, began);
   // A run can take minutes, and an agent's result since then decides whether to sign in.
   const account =
     (yield* accounts.snapshot).accounts.find((item) => item.accountId === listed.accountId) ??
@@ -269,7 +283,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
   const notReached = Effect.gen(function* () {
     visit.unreachable = true;
     if (!keepsLastSeen(account, "unknown"))
-      yield* accounts.recordCheck(account.accountId, {
+      yield* record({
         state: "unknown",
         unreachable: true,
         detail: "Couldn't reach the site from this computer.",
@@ -284,6 +298,9 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       ? undefined
       : browser.defaultProfileId) ??
     DEFAULT_BROWSER_PROFILE_ID;
+  // The person signed out of the site itself: opening the link could bring that session back.
+  if (after === "renewal" && (yield* signedOutHere(account, profileId)))
+    return "signed-out" as const;
   // Capture the visit before navigation. A lookup begun on a different prompt,
   // account revision or profile must never finish this handoff.
   const attempt = current.attempts?.find(
@@ -359,6 +376,22 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       message: "No browser tab is available.",
     });
   const tabs = new Set<PreviewTabId>([tabId]);
+  // Signed out of while the page was open: a session its late answer left goes with the tab. Only
+  // for renewal, which holds the login, and only while the sign-out stands: a newer one is theirs.
+  const forgetLateSession = Effect.gen(function* () {
+    if (!visit.held || !tabs.has(tabId) || !(yield* signedOutSince(account, began, profileId)))
+      return;
+    const late = lateSession(account, yield* accounts.snapshot, profileId);
+    const clear = Effect.gen(function* () {
+      if (yield* signedOutHere(account, profileId))
+        yield* clearLateSession(late, began, (input) =>
+          invoke("accountClearCookies", input, tabId),
+        );
+    }).pipe(Effect.retry({ times: 2 }));
+    yield* clear;
+    yield* invoke("accountWaitForLoad", { settleMs: 1000 }, tabId).pipe(Effect.ignore);
+    yield* clear;
+  }).pipe(Effect.ignore);
   return yield* Effect.gen(function* () {
     // A page that never loads was never reached: not a sign-out, whatever the session holds.
     const loaded = yield* invoke("accountWaitForLoad", {}, tabId).pipe(
@@ -469,7 +502,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
             mayAskCode((yield* accounts.signInFactors)[account.accountId]))));
     // Check can cover every account. Only Sign in should test new or refused HUJI codes.
     if (state !== "signed-out" || !hasSavedSignIn(account) || quiet || hujiSignInBlock(account)) {
-      yield* accounts.recordCheck(account.accountId, {
+      yield* record({
         state,
         ...(state === "signed-in" && identity ? { username: identity } : {}),
         ...(state === "unknown" && unreachable
@@ -491,14 +524,19 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
     const result = yield* guardedSignIn({
       page: { tabId },
       signIn: account,
-      caller: after === "task" ? { kind: "renewal", task: taskId ?? UNKNOWN_RUN } : { kind: after },
+      caller:
+        after === "task"
+          ? { kind: "renewal", task: taskId ?? UNKNOWN_RUN }
+          : after === "renewal"
+            ? { kind: "renewal", ...(visit.held ? { held: visit.held } : {}) }
+            : { kind: after },
     });
     // A sign-in waiting at a second factor keeps its tab, for the person to finish there.
     if (result.pending && result.tabId) tabs.delete(result.tabId);
     else if (result.tabId) tabs.add(result.tabId);
     // Nothing reached the site, so nothing else says what was seen here.
     else
-      yield* accounts.recordCheck(account.accountId, {
+      yield* record({
         state,
         ...(result.message === undefined ? {} : { detail: result.message }),
       });
@@ -511,12 +549,13 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
           discard: true,
         });
         const { closing } = visit;
+        const end = forgetLateSession.pipe(Effect.andThen(close));
         return closing
-          ? close.pipe(
+          ? end.pipe(
               Effect.forkDetach,
               Effect.map((fiber) => void closing.push(fiber)),
             )
-          : close;
+          : end;
       }),
     ),
   );
@@ -631,6 +670,7 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
         const url = checkAddress(account);
         if (url === undefined) return;
         if (index > 0) yield* Effect.sleep(PAUSE_MS);
+        const began = yield* accounts.signOutSequence;
         yield* checkOne(account, url, "check", false, false, { unreachable: false, closing }).pipe(
           Effect.tap((state) =>
             Effect.sync(() => {
@@ -640,10 +680,14 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
           Effect.catch((error) =>
             keepsLastSeen(account, "unknown")
               ? Effect.void
-              : accounts.recordCheck(account.accountId, {
-                  state: "unknown",
-                  detail: error.message || "The browser could not open this site.",
-                }),
+              : accounts.recordCheck(
+                  account.accountId,
+                  {
+                    state: "unknown",
+                    detail: error.message || "The browser could not open this site.",
+                  },
+                  began,
+                ),
           ),
         );
       }),
@@ -665,12 +709,15 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
 export const checkAccountNow = (
   account: AccountSummary,
   environmentId: EnvironmentId,
+  /** `signOutSequence` when that sign-in began. */
+  began: number,
   persistentKey?: string,
 ) => {
   const url = checkAddress(account);
+  const visit: Visit = { unreachable: false, began };
   return url === undefined
     ? Effect.succeed<AccountSignInState>("unknown")
-    : checkOne(account, url, "look", true, false, undefined, undefined, persistentKey).pipe(
+    : checkOne(account, url, "look", true, false, visit, undefined, persistentKey).pipe(
         Effect.provideService(
           AgentInvocationContext,
           userRunInvocation(CHECK_THREAD, environmentId),
@@ -698,13 +745,37 @@ export const lookBeforeFetch = (
 };
 
 /** Scient's own upkeep: no user press, so it signs in only as an automatic caller may. */
-const RENEWAL_THREAD = ThreadId.make("scient-accounts-renewal");
+export const RENEWAL_THREAD = ThreadId.make("scient-accounts-renewal");
+
+/**
+ * Renewal's look, holding its login throughout: a university's Sign out waits for it, and the
+ * person's own sign-in follows it, so neither lands in the middle. It never waits for the login
+ * itself: one being signed in to is `busy`, until `settled`.
+ */
+const renewalLook = Effect.fn("AccountsCheck.renewalLook")(function* <E, R>(
+  account: AccountSummary,
+  look: (visit: Visit) => Effect.Effect<AccountSignInState | undefined, E, R>,
+) {
+  const accounts = yield* AccountsService;
+  const key = attemptKeys((yield* accounts.snapshot).accounts)(account);
+  return yield* (yield* accounts.signInAttempts).exclusive(
+    key,
+    look({ unreachable: false, held: key }).pipe(
+      Effect.map(
+        (state): { state?: AccountSignInState | undefined; busy?: Effect.Effect<void> } => ({
+          state,
+        }),
+      ),
+    ),
+    (settled) => ({ busy: settled }),
+  );
+});
 
 /**
  * Renews one row as its due quiet visit: the look Check does, and if signed out, one sign-in that
- * respects every stop. What it found, or `undefined` when the browser couldn't be reached and
- * nothing was recorded. Waits behind a Check or glance, which share the browser's one look at a
- * time.
+ * respects every stop. What it found, or `undefined` when the browser couldn't be reached, or the
+ * login was being signed in to, and nothing was recorded. Waits behind a Check or glance, which
+ * share the browser's one look at a time.
  */
 export const renewAccount = (
   account: AccountSummary,
@@ -715,7 +786,10 @@ export const renewAccount = (
   const url = checkAddress(account);
   return url === undefined
     ? Effect.succeed<AccountSignInState | undefined>("unknown")
-    : checkOne(account, url, "renewal", false, lookOnly).pipe(
+    : renewalLook(account, (visit) =>
+        checkOne(account, url, "renewal", false, lookOnly, visit),
+      ).pipe(
+        Effect.map((looked) => looked.state),
         Effect.orElseSucceed((): AccountSignInState | undefined => undefined),
         Effect.provideService(
           AgentInvocationContext,
@@ -724,6 +798,58 @@ export const renewAccount = (
         run.withPermits(1),
       );
 };
+
+/**
+ * Signs back in to a university whose session ended, for an article the person just opened: the
+ * renewal look, now. The row once signed in, else nothing. Articles opened together share one
+ * attempt, and one already under way there, the person's own say, is never followed by another.
+ */
+export const reconnectUniversity = Effect.fn("AccountsCheck.reconnect")(
+  function* (accountId: AccountId, _environmentId: EnvironmentId) {
+    const accounts = yield* AccountsService;
+    const attempts = yield* accounts.signInAttempts;
+    const rowNow = Effect.gen(function* () {
+      const snapshot = yield* accounts.snapshot;
+      return { snapshot, row: snapshot.accounts.find((item) => item.accountId === accountId) };
+    });
+    const signedIn = rowNow.pipe(
+      Effect.map(({ row }) => (row?.signIn?.state === "signed-in" ? row : undefined)),
+    );
+    const { snapshot, row: listed } = yield* rowNow;
+    if (!listed) return undefined;
+    const key = attemptKeys(snapshot.accounts)(listed);
+    const settled = attempts.settled(key);
+    if (settled) return yield* settled.pipe(Effect.andThen(signedIn));
+    const before = attempts.taken(key);
+    const look = Effect.fnUntraced(function* (visit: Visit) {
+      const { snapshot: current, row } = yield* rowNow;
+      const url = row && checkAddress(row);
+      if (
+        !row ||
+        url === undefined ||
+        // Someone tried while this waited its turn.
+        attempts.taken(key) > before + 1 ||
+        // One kept at a second factor waits for the person.
+        current.attempts?.some((item) => item.accountId === accountId) ||
+        !restoresAlone(row, current, yield* Clock.currentTimeMillis)
+      )
+        return undefined;
+      return yield* checkOne(row, url, "renewal", false, false, visit);
+    });
+    const looked = yield* renewalLook(listed, look).pipe(run.withPermits(1));
+    // Waited for outside `run`, so other looks go on.
+    if (looked.busy) yield* looked.busy;
+    return yield* signedIn;
+  },
+  (effect, _accountId, environmentId) =>
+    effect.pipe(
+      Effect.orElseSucceed(() => undefined),
+      Effect.provideService(
+        AgentInvocationContext,
+        userRunInvocation(RENEWAL_THREAD, environmentId),
+      ),
+    ),
+);
 
 export interface RunLook {
   readonly unverified?: boolean;
