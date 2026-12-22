@@ -1,3 +1,4 @@
+import * as scientMarkdown from "@scientfactory/scient-markdown";
 import {
   createMarkdownSourceLedger,
   type MarkdownSourceLedger,
@@ -6,10 +7,11 @@ import { joinBackward, setBlockType, splitBlock } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createScientMarkdownProjection,
+  createScientMarkdownProjectionFromLedger,
   parseScientMarkdownBlock,
   prepareScientMarkdownSource,
   projectScientMarkdownSource,
@@ -17,6 +19,7 @@ import {
   sameScientMarkdownReferences,
   withProjectedDocument,
   type MarkdownParseEnvironment,
+  type ScientMarkdownProjectedSource,
   type ScientMarkdownProjection,
 } from "./projection";
 import { scientMarkdownParser, scientMarkdownSchema } from "./schema";
@@ -24,7 +27,7 @@ import { ScientMarkdownWriteback } from "./writeback";
 import {
   hasSameProjectedContent,
   hasSameWritebackContent,
-  minimallyPatchedTextBlock,
+  patchTextBlock,
   serializeNode,
   sourceCopyIdOf,
   sourceIdOf,
@@ -83,7 +86,8 @@ function legacyProjection(
         : (readingAlone(
             node,
             original && baseline
-              ? minimallyPatchedTextBlock(original, baseline, node, projection.parseEnvironment)
+              ? (patchTextBlock(original, baseline, node, projection.parseEnvironment)?.source ??
+                  null)
               : null,
             projection.parseEnvironment,
           ) ?? serializeNode(node, ledger.lineEnding));
@@ -111,7 +115,6 @@ function legacyProjection(
   return { source: output, blockRanges };
 }
 
-/** markdown-it's reading of a whole document's reference definitions. */
 /** `source` when a fresh parse reads it, alone, as one block that is `node`. */
 function readingAlone(
   node: ProseMirrorNode,
@@ -127,15 +130,34 @@ function readingAlone(
 }
 
 /**
+ * The check of `projected` that knows nothing of earlier edits: every node against a fresh parse
+ * of the whole text. `ledger` is that parse, when the check got as far as reading the text.
+ */
+function checkWholeText(
+  writeback: ScientMarkdownWriteback,
+  document: ProseMirrorNode,
+  projected: ScientMarkdownProjectedSource,
+) {
+  // Watches the real parser, for this check only, to hand its result on.
+  using parses = vi.spyOn(scientMarkdown, "createMarkdownSourceLedger");
+  const result = writeback.prepareUnrelated(document, projected);
+  const last = parses.mock.results.at(-1);
+  return { result, ledger: last?.type === "return" ? last.value : undefined };
+}
+
+/**
  * Whether `source`, opened afresh, shows `document`: the same blocks, each reading as its node
- * (raw source islands only as one block; nodes writing only white space vanish).
+ * (raw source islands only as one block; nodes writing only white space vanish). `parsed`: a
+ * whole-text parse from `checkWholeText`, used instead of a second one when it read `source`.
  */
 function reopensAs(
   document: ProseMirrorNode,
   source: string,
   ranges: ReadonlyArray<{ from: number; to: number }>,
+  parsed?: MarkdownSourceLedger,
 ) {
-  const reopened = createScientMarkdownProjection(source).document;
+  const ledger = parsed?.source === source ? parsed : createMarkdownSourceLedger(source);
+  const reopened = createScientMarkdownProjectionFromLedger(ledger).document;
   const kept: ProseMirrorNode[] = [];
   document.forEach((node, _offset, index) => {
     const range = ranges[index]!;
@@ -150,6 +172,7 @@ function reopensAs(
   );
 }
 
+/** markdown-it's reading of a whole document's reference definitions. */
 function wholeDocumentReferences(source: string): MarkdownParseEnvironment {
   const environment: MarkdownParseEnvironment = {};
   scientMarkdownParser.tokenizer.parse(source, environment);
@@ -489,7 +512,8 @@ function step(run: Run, tr: Transaction, next: () => number) {
     projection = withProjectedDocument(references.projection, doc);
   }
   const prepared = prepareScientMarkdownSource(projection, doc, projected);
-  const full = new ScientMarkdownWriteback(projection, parseScientMarkdownBlock).prepareUnrelated(
+  const { result: full, ledger } = checkWholeText(
+    new ScientMarkdownWriteback(projection, parseScientMarkdownBlock),
     doc,
     projected,
   );
@@ -502,7 +526,7 @@ function step(run: Run, tr: Transaction, next: () => number) {
   });
   if (prepared.status === "accepted") {
     // Accepted text opens again as the document on screen.
-    expect(reopensAs(doc, projected.source, projected.blockRanges)).toBe(true);
+    expect(reopensAs(doc, projected.source, projected.blockRanges, ledger)).toBe(true);
     if (references) {
       const kept = new WeakMap<ProseMirrorNode, KeptSource[]>();
       const ids = new Set<string>();
@@ -578,71 +602,61 @@ function insideFirst(doc: ProseMirrorNode, type: string): number {
   return inside;
 }
 
+/** `[1, count]`. */
+const seedsUpTo = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
+
+/** One test per seed: a random document of its own, then `edits` random edits to it. */
+const RANDOM_RUNS = {
+  "agrees with a whole-document writeback, check and reference read on random edit runs": {
+    seeds: seedsUpTo(60),
+    scale: 7919,
+    edits: 40,
+    createSource: randomDocument,
+    createEdit: randomEdit,
+  },
+  // Duplicated node objects, refreshes, `$` lookahead, separators and raw HTML.
+  "keeps agreeing on runs that once found disagreements": {
+    seeds: [1007, 1063, 1074, 1111, 1442, 1450, 2107],
+    scale: 7919,
+    edits: 80,
+    createSource: randomDocument,
+    createEdit: randomEdit,
+  },
+  "agrees on random typing across table rows, cell ends and `$` runs before the table": {
+    seeds: seedsUpTo(40),
+    scale: 104_729,
+    edits: 50,
+    createSource: randomTable,
+    createEdit: tableEdit,
+  },
+  "agrees on random typing in tables a `$` looks ahead into": {
+    seeds: seedsUpTo(30),
+    scale: 15_485_863,
+    edits: 60,
+    createSource: pendingTable,
+    createEdit: pendingEdit,
+  },
+};
+
 describe("incremental rich → source writeback", () => {
-  it("agrees with a whole-document writeback, check and reference read on random edit runs", () => {
-    for (let seed = 1; seed <= 60; seed++) {
-      const next = random(seed * 7919);
-      const run = start(randomDocument(next));
-      for (let edit = 0; edit < 40; edit++) {
-        const tr = randomEdit(run.state, next);
-        if (!tr || !tr.docChanged) continue;
-        try {
-          step(run, tr, next);
-        } catch (error) {
-          throw new Error(`seed ${seed}, edit ${edit}: ${String(error)}`, { cause: error });
+  describe.each(Object.entries(RANDOM_RUNS))(
+    "%s",
+    (_name, { seeds, scale, edits, createSource, createEdit }) => {
+      it.each(seeds)("seed %i", (seed) => {
+        const next = random(seed * scale);
+        const run = start(createSource(next));
+        for (let edit = 0; edit < edits; edit++) {
+          const tr = createEdit(run.state, next);
+          if (!tr || !tr.docChanged) continue;
+          try {
+            step(run, tr, next);
+          } catch (error) {
+            throw new Error(`seed ${seed}, edit ${edit}: ${String(error)}`, { cause: error });
+          }
         }
-      }
-    }
-  });
-
-  it("keeps agreeing on runs that once found disagreements", () => {
-    // Duplicated node objects, refreshes, `$` lookahead, separators and raw HTML.
-    for (const seed of [1007, 1063, 1074, 1111, 1442, 1450, 2107]) {
-      const next = random(seed * 7919);
-      const run = start(randomDocument(next));
-      for (let edit = 0; edit < 80; edit++) {
-        const tr = randomEdit(run.state, next);
-        if (!tr || !tr.docChanged) continue;
-        try {
-          step(run, tr, next);
-        } catch (error) {
-          throw new Error(`seed ${seed}, edit ${edit}: ${String(error)}`, { cause: error });
-        }
-      }
-    }
-  });
-
-  it("agrees on random typing across table rows, cell ends and `$` runs before the table", () => {
-    for (let seed = 1; seed <= 40; seed++) {
-      const next = random(seed * 104_729);
-      const run = start(randomTable(next));
-      for (let edit = 0; edit < 50; edit++) {
-        const tr = tableEdit(run.state, next);
-        if (!tr || !tr.docChanged) continue;
-        try {
-          step(run, tr, next);
-        } catch (error) {
-          throw new Error(`table seed ${seed}, edit ${edit}: ${String(error)}`, { cause: error });
-        }
-      }
-    }
-  });
-
-  it("agrees on random typing in tables a `$` looks ahead into", () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      const next = random(seed * 15_485_863);
-      const run = start(pendingTable(next));
-      for (let edit = 0; edit < 60; edit++) {
-        const tr = pendingEdit(run.state, next);
-        if (!tr || !tr.docChanged) continue;
-        try {
-          step(run, tr, next);
-        } catch (error) {
-          throw new Error(`pending seed ${seed}, edit ${edit}: ${String(error)}`, { cause: error });
-        }
-      }
-    }
-  });
+      });
+    },
+  );
 
   it("types at cell ends and starts across rows in place, reading no more than a row", () => {
     const tail = "|  בדיקה stable **2.40** and text |";
@@ -719,10 +733,11 @@ describe("incremental rich → source writeback", () => {
           withProjectedDocument(run.projection, state.doc),
           parseScientMarkdownBlock,
         );
-        expect(fresh.prepareUnrelated(state.doc, fresh.project(state.doc).projected).status).toBe(
-          "accepted",
-        );
-        expect(reopensAs(state.doc, snapshot.source, snapshot.projected.blockRanges)).toBe(true);
+        const whole = checkWholeText(fresh, state.doc, fresh.project(state.doc).projected);
+        expect(whole.result.status).toBe("accepted");
+        expect(
+          reopensAs(state.doc, snapshot.source, snapshot.projected.blockRanges, whole.ledger),
+        ).toBe(true);
       }
     }
   });

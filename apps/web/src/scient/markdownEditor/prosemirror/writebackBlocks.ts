@@ -617,16 +617,6 @@ export function patchTextBlock(
   }
 }
 
-/** `patchTextBlock`'s source. */
-export function minimallyPatchedTextBlock(
-  block: MarkdownSourceBlock,
-  baseline: ProseMirrorNode,
-  next: ProseMirrorNode,
-  environment: MarkdownParseEnvironment,
-): string | null {
-  return patchTextBlock(block, baseline, next, environment)?.source ?? null;
-}
-
 // Attributes that record where a node came from rather than what it means.
 const WRITEBACK_METADATA = new Set([
   "sourceId",
