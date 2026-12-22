@@ -254,7 +254,7 @@ describe("paired Markdown Source view", () => {
     const editor = sourceEditor();
     const content = editor.element();
     await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}");
     await userEvent.keyboard(" one");
     await expect.poll(() => lease.getSnapshot().draftSource.startsWith("# Title one\n")).toBe(true);
 
@@ -266,7 +266,7 @@ describe("paired Markdown Source view", () => {
     expect(sourceEditor().element()).toBe(content);
     await expect.poll(shownText).toMatch(/# Heading one/);
     await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}!");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}!");
     await expect
       .poll(() => lease.getSnapshot().draftSource.startsWith("# Heading one!\n"))
       .toBe(true);
@@ -280,7 +280,7 @@ describe("paired Markdown Source view", () => {
     const editor = sourceEditor();
     await userEvent.click(editor);
     // The caret after "be", on the second line.
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{ArrowDown}{Home}");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{ArrowDown}{Home}");
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
 
     // Rendered changes the text before the caret and after it, two separate edits.
@@ -306,7 +306,7 @@ describe("paired Markdown Source view", () => {
     await show(screen.viewSwitch(), "source");
     const editor = sourceEditor();
     await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}");
     await typeInOneBurst(lease, "!!", "alpha!!\r\nbeta\ngamma\r\n");
 
     // Rendered rewrites the very text Source just typed.
@@ -329,7 +329,7 @@ describe("paired Markdown Source view", () => {
     await expect.poll(shownText).toMatch(/ALPHA\?/);
 
     // Typing after the history steps still keeps every line ending as it is.
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}x");
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}x");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("ALPHA?\r\nbeta\ngamma\r\nx");
   });
 
@@ -338,7 +338,7 @@ describe("paired Markdown Source view", () => {
     const { lease } = screen;
     await show(screen.viewSwitch(), "source");
     await userEvent.click(sourceEditor());
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}");
     await typeInOneBurst(lease, "XY", "AlphaXY\n");
     hebrewHistoryKey(false);
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("Alpha\n");
@@ -356,7 +356,7 @@ describe("paired Markdown Source view", () => {
     await show(screen.viewSwitch(), "source");
     const editor = sourceEditor();
     await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}");
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}");
     await typeInOneBurst(lease, "third", "FIRST\nsecond\nthird");
 
     historyInput("historyUndo");
@@ -785,7 +785,7 @@ describe("a dormant Source view", () => {
     await expect.poll(shownText).toBe("alpha b");
     expect(attachments.count).toBe(1);
     await userEvent.click(sourceEditor());
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}!");
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}!");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("alpha b!");
   });
 
@@ -795,7 +795,7 @@ describe("a dormant Source view", () => {
     // Source had input and typed, then Rendered took over and changed the text, undo included.
     await show(screen.viewSwitch(), "source");
     await userEvent.click(sourceEditor());
-    await typeInOneBurst(lease, "{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}1", "alpha1");
+    await typeInOneBurst(lease, "{ControlOrMeta>}{End}{/ControlOrMeta}1", "alpha1");
     await show(screen.viewSwitch(), "rendered");
     renderedEdit(lease, 0, 0, "X");
     renderedEdit(lease, 6, 6, " beta");
@@ -815,7 +815,7 @@ describe("a dormant Source view", () => {
     // No churn: nothing attached again while it was dormant or as it opened.
     expect(attachments.count).toBe(reattached);
     sourceEditor().element().focus();
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}!");
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}!");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("Xalpha1!");
     expect(attachments.count).toBe(reattached);
   });
@@ -896,14 +896,14 @@ describe("a lease from older code (kept across a hot reload)", () => {
       const editor = sourceEditor();
       await userEvent.click(editor);
       // Edits go through `change`, the path older leases have.
-      await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}more");
+      await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}more");
       await expect.poll(() => lease.getSnapshot().draftSource).toBe("plain\nmore");
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
       historyInput("historyUndo");
       await show(screen.viewSwitch(), "rendered");
       await show(screen.viewSwitch(), "source");
       await userEvent.click(editor);
-      await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}!");
+      await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}!");
       await expect.poll(() => lease.getSnapshot().draftSource).toMatch(/!$/);
       expect(errors).toEqual([]);
     } finally {
@@ -934,7 +934,7 @@ describe("unpaired Markdown Source", () => {
     );
     const editor = sourceEditor();
     await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}more");
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}more");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("plain\nmore");
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("plain\n");
@@ -956,7 +956,7 @@ describe("unpaired Markdown Source", () => {
     await show(screen.viewSwitch(), "source");
     const editor = sourceEditor();
     await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}");
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}");
     screen.viewSwitch().request("rendered");
     expect(screen.viewSwitch().getState().status).toMatchObject({ kind: "preparing" });
     // Nothing shows at first: a preparation this short would only flash.

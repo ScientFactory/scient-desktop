@@ -259,7 +259,7 @@ describe("a paired document opened in Rendered", () => {
     expect(notice()).toBeNull();
     const editor = page.getByRole("textbox");
     await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}Z");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}Z");
     await expect
       .poll(() => screen.lease.getSnapshot().draftSource)
       .toBe(`# WaitingZ${source.slice(9)}`);
@@ -286,7 +286,7 @@ describe("a paired document opened in Rendered", () => {
       .poll(() => screen.viewSwitch().getState())
       .toMatchObject({ active: "source", status: { kind: "failed", target: "rendered" } });
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}Y");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}Y");
     await expect
       .poll(() => screen.lease.getSnapshot().draftSource)
       .toBe(`# RefusedY${source.slice(9)}`);

@@ -6,6 +6,7 @@ import { NodeSelection, TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
+import { isMacKeyboard } from "~/scient/keyboard/keys";
 import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 
 import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurface";
@@ -268,7 +269,7 @@ describe("paired Markdown views with the rich editor", () => {
     expect(screen.viewSwitch().getState().mounted.has("rendered")).toBe(false);
     // Source still takes every keystroke, and nothing switches later on its own.
     await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}x");
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}x");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(`${UNRENDERABLE}x`);
     // Failed asks nothing more of the views: Rendered stays unmounted until it is asked for.
     expect(screen.viewSwitch().getState()).toMatchObject({
@@ -291,7 +292,7 @@ describe("paired Markdown views with the rich editor", () => {
     const editor = page.getByRole("textbox");
     await userEvent.click(editor);
     // Typed into the long paragraph's end: only a whole-text parse can show it, and it refuses.
-    await userEvent.keyboard(`{ControlOrMeta>}{ArrowDown}{/ControlOrMeta} ${REFUSED_MARKER}`);
+    await userEvent.keyboard(`{ControlOrMeta>}{End}{/ControlOrMeta} ${REFUSED_MARKER}`);
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(UNRENDERABLE);
     expect(refusing.refused).toBe(0);
     screen.viewSwitch().request("rendered");
@@ -299,7 +300,7 @@ describe("paired Markdown views with the rich editor", () => {
     expect(refusing.refused).toBeGreaterThan(0);
     expect(screen.viewSwitch().getState().active).toBe("source");
     await userEvent.click(editor);
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}!");
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}!");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(`${UNRENDERABLE}!`);
     expect(screen.viewSwitch().getState().active).toBe("source");
     expect(uncaught.errors).toEqual([]);
@@ -338,7 +339,7 @@ describe("paired Markdown views with the rich editor", () => {
     const editor = page.getByRole("textbox");
     await userEvent.click(editor);
     // End of the first line.
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}");
     screen.viewSwitch().request("rendered");
     await expect
       .poll(() => screen.viewSwitch().getState())
@@ -398,7 +399,7 @@ describe("paired Markdown views with the rich editor", () => {
     await using screen = await renderPaired("one-history", source, "source");
     const { lease } = screen;
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}1");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}1");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("alpha beta1\n\ngamma delta\n");
     await show(screen.viewSwitch(), "rendered");
     expect(document.querySelector("[data-markdown-switch-status]")).toBeNull();
@@ -434,7 +435,7 @@ describe("paired Markdown views with the rich editor", () => {
     await using screen = await renderPaired("crlf-hebrew", source, "source");
     const { lease } = screen;
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}!");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}!");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(fromSource);
     await show(screen.viewSwitch(), "rendered");
     const view = screen.rich()!.view!;
@@ -471,7 +472,7 @@ describe("paired Markdown views with the rich editor", () => {
     await using screen = await renderPaired("cold-long", source, "source");
     const { lease } = screen;
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}");
     expect(screen.viewSwitch().request("rendered")).toBe("preparing");
     await userEvent.keyboard("XY");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(`# OpeningXY${source.slice(9)}`);
@@ -590,6 +591,20 @@ describe("paired Markdown views with the rich editor", () => {
     // Undo takes the kept-back edit back; nothing is redone over it.
     await expect.poll(availability).toEqual({ canUndo: true, canRedo: false });
     view.focus();
+    // Some keyboards report lowercase z even with Shift held. A blocked Redo must
+    // not fall through to Undo and discard the pending edit.
+    const redo = new KeyboardEvent("keydown", {
+      key: "z",
+      code: "KeyZ",
+      shiftKey: true,
+      ctrlKey: !isMacKeyboard(),
+      metaKey: isMacKeyboard(),
+      bubbles: true,
+      cancelable: true,
+    });
+    view.dom.dispatchEvent(redo);
+    expect(controller.session.pendingWriteback).not.toBeNull();
+    expect(redo.defaultPrevented).toBe(true);
     await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
     expect(lease.getSnapshot().draftSource).toBe(source);
     expect(controller.session.pendingWriteback).not.toBeNull();
@@ -631,7 +646,7 @@ describe("paired Markdown views with the rich editor", () => {
       await userEvent.click(page.getByRole("textbox"));
       // Where Rendered's undone edit was, after "First".
       await userEvent.keyboard(
-        `{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{Home}${"{ArrowRight}".repeat(5)}${typed}`,
+        `{ControlOrMeta>}{Home}{/ControlOrMeta}${"{ArrowRight}".repeat(5)}${typed}`,
       );
       const expected = `First${typed} paragraph.\n\nSecond paragraph.\n`;
       await expect.poll(() => lease.getSnapshot().draftSource).toBe(expected);
@@ -650,7 +665,7 @@ describe("paired Markdown views with the rich editor", () => {
     await expect.poll(screen.rich).not.toBeNull();
     await show(screen.viewSwitch(), "source");
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}Ux0");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}Ux0");
     await expect.poll(() => lease.getSnapshot().baselineSource).toContain("paragraph.Ux0");
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(original);
@@ -681,7 +696,7 @@ describe("paired Markdown views with the rich editor", () => {
     await expect.poll(screen.rich).not.toBeNull();
     await show(screen.viewSwitch(), "source");
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}b");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}b");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("alphab\n");
     expect(screen.viewSwitch().mountFailed("source", new Error("Source could not be built"))).toBe(
       true,
@@ -714,7 +729,7 @@ describe("paired Markdown views with the rich editor", () => {
     expect(screen.viewSwitch().getState().active).toBe("source");
     // Source shows the bytes Rendered took last and has focus: the next key lands there.
     await expect.poll(() => page.getByRole("textbox").element().textContent).toContain("alphab");
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}c");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}c");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("alphabc\n");
     expect(uncaught.errors).toEqual([]);
   });
@@ -1075,7 +1090,7 @@ describe("paired Markdown views with the rich editor", () => {
     // Source's caret after "Sec".
     await userEvent.click(page.getByRole("textbox"));
     await userEvent.keyboard(
-      "{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{ArrowDown}{ArrowDown}{Home}{ArrowRight}{ArrowRight}{ArrowRight}",
+      "{ControlOrMeta>}{Home}{/ControlOrMeta}{ArrowDown}{ArrowDown}{Home}{ArrowRight}{ArrowRight}{ArrowRight}",
     );
     expect(screen.viewSwitch().request("rendered")).toBe("switched");
     await userEvent.keyboard("XXX");
@@ -1117,7 +1132,7 @@ describe("paired Markdown views with the rich editor", () => {
       }).accepted,
     ).toBe(true);
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowDown}{/ControlOrMeta}{ArrowUp}{End}");
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}{ArrowUp}{End}");
     expect(screen.viewSwitch().request("rendered")).toBe("preparing");
     await expect
       .poll(() => screen.viewSwitch().getState(), { timeout: 10_000 })

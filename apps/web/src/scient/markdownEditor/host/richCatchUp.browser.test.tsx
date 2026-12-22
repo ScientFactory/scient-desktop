@@ -319,7 +319,7 @@ describe("a shown paired Rendered view the document changes under", () => {
     // Nothing was taken or lost: the document has the restored text, shown as source.
     expect(lease.getSnapshot()).toMatchObject({ draftSource: replaced, conflict: null });
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{ArrowUp}{/ControlOrMeta}{End}W");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}W");
     await expect
       .poll(() => lease.getSnapshot().draftSource)
       .toBe(`# ReplacedW${replaced.slice("# Replaced".length)}`);

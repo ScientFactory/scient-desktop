@@ -146,7 +146,7 @@ function buildInputRules(): ReadonlyArray<InputRule> {
   ];
 }
 
-function buildKeyBindings(routeHistory: boolean): Readonly<Record<string, Command>> {
+function buildKeyBindings(): Readonly<Record<string, Command>> {
   const listItem = requiredNodeType("list_item");
   const bindings: Record<string, Command> = {
     ArrowLeft: inlineTableArrow("left"),
@@ -173,11 +173,14 @@ function buildKeyBindings(routeHistory: boolean): Readonly<Record<string, Comman
     for (const key of scientMarkdownKeymapNames(id)) bindings[key] = command;
   };
   for (const [id, command] of SCIENT_MARKDOWN_COMMAND_SHORTCUTS) {
-    bind(id, (state, dispatch) =>
-      routeHistory && (command === "undo" || command === "redo")
-        ? runScientMarkdownHistory(command, state, dispatch)
-        : runScientMarkdownCommand(command, state, dispatch),
-    );
+    bind(id, (state, dispatch) => {
+      if (command !== "undo" && command !== "redo")
+        return runScientMarkdownCommand(command, state, dispatch);
+      // Consume a history shortcut even when no step is available. Otherwise
+      // prosemirror-keymap can retry Shift+z without Shift and undo on Redo.
+      const handled = runScientMarkdownHistory(command, state, dispatch);
+      return handled || dispatch !== undefined;
+    });
   }
   return bindings;
 }
@@ -403,13 +406,13 @@ export function buildScientMarkdownPlugins(
     inputRules({ rules: [...buildInputRules()] }),
     (() => {
       let snapshot = getKeyboardPreferences();
-      let handler = keydownHandler(buildKeyBindings(external !== undefined));
+      let handler = keydownHandler(buildKeyBindings());
       return new Plugin({
         props: {
           handleKeyDown(view, event) {
             if (snapshot !== getKeyboardPreferences()) {
               snapshot = getKeyboardPreferences();
-              handler = keydownHandler(buildKeyBindings(external !== undefined));
+              handler = keydownHandler(buildKeyBindings());
             }
             return handler(view, event);
           },
