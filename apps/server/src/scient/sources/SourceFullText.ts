@@ -38,7 +38,7 @@ import type { ScientSourceAttachment, ScientSourceRecord } from "@scientfactory/
 import * as Predicate from "effect/Predicate";
 
 import { makeCoalescingPass } from "./keyedLanes.ts";
-import { makeSourceFullTextCache } from "./SourceFullTextCache.ts";
+import { makeSourceFullTextCache, sourceFullTextEntry } from "./SourceFullTextCache.ts";
 import {
   canonicalScientSourceLocation,
   scientSourceStoreKey,
@@ -257,8 +257,8 @@ function inLane<A>(run: () => Promise<A>): Promise<A> {
   return next;
 }
 
-// Stored text never changes for a hash, so extracted text and its folded pages
-// are cached by hash across projects.
+// Complete text never changes for a hash, so it and its folded pages are cached by hash across
+// projects. A reading that missed pages is one store's own: another may hold the whole text.
 const textCache = makeSourceFullTextCache();
 
 /**
@@ -271,6 +271,7 @@ const storedSummaries = new Map<
 >();
 
 const cacheText = (text: ScientSourceExtractedFullText) => {
+  if (!text.complete) return sourceFullTextEntry(text);
   const entry = textCache.add(text);
   if (!storedSummaries.has(text.sha256)) {
     storedSummaries.set(text.sha256, {
@@ -285,8 +286,10 @@ const cacheText = (text: ScientSourceExtractedFullText) => {
 // entries count as stored, so a later indexing pass still writes it.
 const unsavedTextCache = makeSourceFullTextCache({ maxCost: 12_000_000, maxEntries: 2 });
 
-const searchDocumentFor = (text: ScientSourceExtractedFullText) =>
-  (unsavedTextCache.get(text.sha256) ?? cacheText(text)).document;
+const searchDocumentFor = (text: ScientSourceExtractedFullText) => {
+  const unsaved = unsavedTextCache.get(text.sha256);
+  return (unsaved?.text === text ? unsaved : cacheText(text)).document;
+};
 
 /** `persist: false` is for a caller that may not write: no text is stored and no indexing pass starts. */
 interface SourceFullTextPersistence {
@@ -631,6 +634,10 @@ const hasReadableText = (
   text: ScientSourceFullText | null | undefined,
 ): text is ScientSourceExtractedFullText => text?.outcome === "extracted" && fullTextHasText(text);
 
+/** Which reading of one PDF says most: whole text, some of it, none yet, or none to be had. */
+const readingRank = (text: ScientSourceFullText | null) =>
+  hasReadableText(text) ? (text.complete ? 3 : 2) : text === null ? 1 : 0;
+
 export type SourceQuoteCheck =
   | {
       readonly outcome: "exact" | "normalized";
@@ -706,13 +713,14 @@ export async function checkSourceQuotes(
     for (const [index, store] of stores.entries()) {
       for (const material of libraryMaterials(scoped[index]!).values()) {
         const held = texts.get(material.sha256);
-        if (hasReadableText(held)) continue;
+        if (held !== undefined && readingRank(held) === 3) continue;
         const text =
           sourceId === undefined
             ? await readStoredText(store.root, material.sha256)
             : await ensureMaterialText(store.root, material, store.persist).catch(() => null);
-        // One store's failed or empty reading never hides the other's text, or that it is pending.
-        if (held === undefined || !text || hasReadableText(text)) texts.set(material.sha256, text);
+        // One store's failed or partial reading never hides the other's, or that it is pending.
+        if (held === undefined || readingRank(text) > readingRank(held))
+          texts.set(material.sha256, text);
         if (!text) awaiting.add(store);
       }
     }

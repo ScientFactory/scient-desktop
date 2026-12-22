@@ -740,58 +740,108 @@ describe("Sources tools on the library backend", () => {
   );
 
   // Text is cached by PDF for every store, so each way of reading gets a PDF nothing has read yet.
-  it.effect.each(["quote", "named quote", "text"] as const)(
-    "a failed reading in the project never hides My Library's text: %s",
-    (way) =>
-      Effect.gen(function* () {
-        const fixture = yield* Effect.promise(setup);
-        const quote = `Readable words for one ${way}`;
-        const bytes = textPdf([[quote]]);
-        const sourceId = yield* Effect.promise(async () => {
-          const pdfPath = NodePath.join(fixture.base, "same.pdf");
-          await NodeFSP.writeFile(pdfPath, bytes);
-          const imported = await importScientSource({
-            root: fixture.root,
-            operationId: NodeCrypto.randomUUID(),
-            candidate: candidate("same", { pdfAvailable: true, pdfFileName: "same.pdf" }),
-            pdfPath,
-          });
-          return imported.record!.sourceId;
+  it.effect.each(
+    (["failed", "empty", "partial"] as const).flatMap((reading) =>
+      (["quote", "named quote", "text", "search"] as const).map((way) => [reading, way] as const),
+    ),
+  )("a %s reading in the project never hides My Library's text: %s", ([reading, way]) =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const quote = `Readable words for one ${reading} ${way}`;
+      const bytes = textPdf([["An opening page"], [quote]]);
+      const sourceId = yield* Effect.promise(async () => {
+        const pdfPath = NodePath.join(fixture.base, "same.pdf");
+        await NodeFSP.writeFile(pdfPath, bytes);
+        const imported = await importScientSource({
+          root: fixture.root,
+          operationId: NodeCrypto.randomUUID(),
+          candidate: candidate("same", { pdfAvailable: true, pdfFileName: "same.pdf" }),
+          pdfPath,
         });
-        for (const change of [{ action: "pin", sourceId }, { action: "move-back" }] as const)
-          yield* run(organizeLibrarySourcesForInvocation({ change }), fixture);
-        yield* Effect.promise(async () => {
-          const text = await extractSourcePdfFullText({
-            // pdf.js takes the bytes it is given.
-            data: Uint8Array.from(bytes),
-            sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
-            byteLength: bytes.byteLength,
-          });
-          await writeScientSourceFullText(fixture.library, text);
-          await writeScientSourceFullText(fixture.root, {
-            formatVersion: 1,
-            outcome: "failed",
-            sha256: text.sha256,
-            byteLength: text.byteLength,
-            extractor: text.extractor,
-            failedAt: "2026-12-22T00:00:00.000Z",
-            reason: "unreadable",
-          });
+        return imported.record!.sourceId;
+      });
+      for (const change of [{ action: "pin", sourceId }, { action: "move-back" }] as const)
+        yield* run(organizeLibrarySourcesForInvocation({ change }), fixture);
+      yield* Effect.promise(async () => {
+        const text = await extractSourcePdfFullText({
+          // pdf.js takes the bytes it is given.
+          data: Uint8Array.from(bytes),
+          sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+          byteLength: bytes.byteLength,
         });
-        if (way === "text")
-          expect(
-            yield* run(readScientSourceTextForInvocation({ sourceId }), fixture),
-          ).toMatchObject({ outcome: "read", pages: [{ text: expect.stringContaining(quote) }] });
-        else
-          expect(
-            yield* run(
-              checkScientSourceQuotesForInvocation({
-                quotes: [{ quote, ...(way === "named quote" && { sourceId }) }],
-              }),
-              fixture,
-            ),
-          ).toMatchObject({ results: [{ outcome: "exact", sourceId }] });
-      }),
+        await writeScientSourceFullText(fixture.library, text);
+        if (text.outcome !== "extracted") throw new Error("Expected the PDF to have text.");
+        await writeScientSourceFullText(
+          fixture.root,
+          reading === "failed"
+            ? {
+                formatVersion: 1,
+                outcome: "failed",
+                sha256: text.sha256,
+                byteLength: text.byteLength,
+                extractor: text.extractor,
+                failedAt: "2026-12-22T00:00:00.000Z",
+                reason: "unreadable",
+              }
+            : {
+                ...text,
+                complete: false,
+                pages: text.pages.map((page) =>
+                  page.page === 2 || reading === "empty" ? { ...page, text: "" } : page,
+                ),
+              },
+        );
+      });
+      if (way === "text")
+        expect(yield* run(readScientSourceTextForInvocation({ sourceId }), fixture)).toMatchObject({
+          outcome: "read",
+          pages: [{ page: 1 }, { page: 2, text: expect.stringContaining(quote) }],
+        });
+      else if (way === "search")
+        expect(
+          yield* run(searchScientSourcesForInvocation({ query: "readable words" }), fixture),
+        ).toMatchObject({ hits: [{ sourceId, page: 2 }] });
+      else
+        expect(
+          yield* run(
+            checkScientSourceQuotesForInvocation({
+              quotes: [{ quote, ...(way === "named quote" && { sourceId }) }],
+            }),
+            fixture,
+          ),
+        ).toMatchObject({ results: [{ outcome: "exact", sourceId }] });
+    }),
+  );
+
+  it.effect("an attachment only My Library has says why it cannot be read", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(setup);
+      const { sourceId } = yield* Effect.promise(async () => {
+        const imported = await importScientSource({
+          root: fixture.root,
+          operationId: NodeCrypto.randomUUID(),
+          candidate: candidate("scan"),
+        });
+        return imported.record!;
+      });
+      for (const change of [{ action: "pin", sourceId }, { action: "move-back" }] as const)
+        yield* run(organizeLibrarySourcesForInvocation({ change }), fixture);
+      const attachmentId = yield* Effect.promise(async () => {
+        const pdfPath = NodePath.join(fixture.base, "scan.pdf");
+        await NodeFSP.writeFile(pdfPath, textPdf([[""]]));
+        const attached = await attachScientSourcePdf({
+          root: fixture.library,
+          sourceId,
+          expectedRevision: (await readScientSourceRecord(fixture.library, sourceId))!.revision,
+          pdfPath,
+          fileName: "scan.pdf",
+        });
+        return attached.record.attachments[0]!.attachmentId;
+      });
+      expect(
+        yield* run(readScientSourceTextForInvocation({ sourceId, attachmentId }), fixture),
+      ).toEqual({ outcome: "no-text", attachmentId });
+    }),
   );
 
   it.effect("a Zotero import goes on only for the project it began in", () =>

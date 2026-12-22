@@ -220,6 +220,7 @@ import {
   checkSourceQuotes,
   readSourceText,
   searchSourceFullText,
+  type SourceTextReadResult,
 } from "../../../scient/sources/SourceFullText.ts";
 import { saveWebPageSource } from "../../../scient/sources/SourceWebPage.ts";
 import { listProjectSourceUses, listSourceUses } from "../../../scient/sources/SourceUses.ts";
@@ -2693,9 +2694,10 @@ export const searchScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.
   if (!beside) return own;
   const theirs = yield* searchStore(beside, input);
   // Scores of two stores do not compare, so their hits take turns.
-  const pdfOf = (hit: (typeof own.hits)[number]) => `${hit.sourceId}\0${hit.attachmentId}`;
-  const seen = new Set(own.hits.map(pdfOf));
-  const added = theirs.hits.filter((hit) => !seen.has(pdfOf(hit)));
+  const pageOf = (hit: (typeof own.hits)[number]) =>
+    `${hit.sourceId}\0${hit.attachmentId}\0${hit.page}`;
+  const seen = new Set(own.hits.map(pageOf));
+  const added = theirs.hits.filter((hit) => !seen.has(pageOf(hit)));
   const hits = Array.from({ length: Math.max(own.hits.length, added.length) }, (_, index) => [
     ...own.hits.slice(index, index + 1),
     ...added.slice(index, index + 1),
@@ -2738,20 +2740,30 @@ const readTextIn = Effect.fn("ScientSourcesToolkit.readTextIn")(function* (
   );
 });
 
+/** Which of two copies' answers says most: whole text, some, why there is none, or no such PDF. */
+const textReadRank = (read: SourceTextReadResult) =>
+  read.outcome === "choose-pdf"
+    ? 4
+    : read.outcome === "read"
+      ? read.complete
+        ? 4
+        : 3
+      : read.outcome === "source-not-found"
+        ? 0
+        : read.outcome === "no-pdf"
+          ? 1
+          : 2;
+
 export const readScientSourceTextForInvocation = Effect.fn("ScientSourcesToolkit.readText")(
   function* (input: TextRead) {
     const store = yield* resolveReadableStore();
     const own = yield* readTextIn(store, input);
-    if (own.outcome === "read" || own.outcome === "choose-pdf") return own;
+    if (textReadRank(own) === 4) return own;
     // A project moved back shares its IDs with the Library, whose copy may have the PDF or its text.
     const beside = yield* libraryBeside(store);
     if (!beside) return own;
     const theirs = yield* readTextIn(beside, input);
-    return theirs.outcome === "read" ||
-      theirs.outcome === "choose-pdf" ||
-      own.outcome === "source-not-found"
-      ? theirs
-      : own;
+    return textReadRank(theirs) > textReadRank(own) ? theirs : own;
   },
 );
 
