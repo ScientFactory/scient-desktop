@@ -565,7 +565,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "theme",
     title: msg("Themes"),
     to: "/settings/appearance",
-    searchTerms: [msg("appearance colors palette custom import")],
+    searchTerms: [msg("Colors & themes"), msg("appearance colors palette custom import")],
     targetId: "appearance",
   },
   {
@@ -805,7 +805,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "open-threads-at-last-user-message",
     title: msg("Open threads at your last message"),
     to: "/settings/chat",
-    searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+    searchTerms: [
+      msg("Opening threads"),
+      msg("scroll position anchor jump bottom end last message reply start reading"),
+    ],
   },
   {
     id: "tool-call-visibility",
@@ -929,6 +932,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/transcription",
     searchTerms: [
       msg("tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"),
+      msg("Speech provider"),
+      msg("Models"),
+      msg({ context: "text-to-speech model setting" })`Model`,
+      msg("Speed"),
+      msg("Skip code blocks"),
+      msg({ context: "noun, a sample of the voice" })`Preview`,
+      msg("Word timing"),
     ],
   },
   {
@@ -1149,6 +1159,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["unread answers count dock taskbar badge notification"],
   },
   // SCIENT-FORK:END
+  // SCIENT-FORK: T3's telemetry levels are not offered.
   {
     id: "language",
     title: msg("Language"),

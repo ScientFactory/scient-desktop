@@ -566,6 +566,15 @@ export const migrationEntries = [
     () => import("./Migrations/182_PullRequestWatchCandidateIndex.ts"),
   ],
   [183, "RemoteResultIndex", () => import("./Migrations/183_RemoteResultIndex.ts")],
+  [184, "DeletedThreadIndex", () => import("./Migrations/184_DeletedThreadIndex.ts")],
+  [185, "RunProviderInstanceIndex", () => import("./Migrations/185_RunProviderInstanceIndex.ts")],
+  [186, "WorkflowStepThreadIndexes", () => import("./Migrations/186_WorkflowStepThreadIndexes.ts")],
+  [
+    187,
+    "ProviderAutoUpdateReleases",
+    () => import("./Migrations/187_ProviderAutoUpdateReleases.ts"),
+  ],
+  [188, "ScheduledTaskCreatedFrom", () => import("./Migrations/188_ScheduledTaskCreatedFrom.ts")],
   // SCIENT-FORK:END
 ] as const;
 

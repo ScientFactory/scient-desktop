@@ -106,6 +106,7 @@ const helperFields = {
   sectionId: "inherited",
   conversationImport: "reset",
   forkLineage: "reset",
+  launchedFrom: "reset",
   workflowRun: "reset",
   group: "reset",
   movedSubagentBranches: "reset",

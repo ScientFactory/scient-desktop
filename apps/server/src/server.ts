@@ -7,7 +7,6 @@ import * as DocumentHostBroker from "./scient/documents/DocumentHostBroker.ts";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
-import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
@@ -238,6 +237,7 @@ import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as PrivateNetworkListener from "./environment/PrivateNetworkListener.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
@@ -382,8 +382,7 @@ export const HTTP_ROUTER_CONFIG = {
 // Skip Effect's default 20 s grace; WebSocket scope finalizers already close connections gracefully.
 const HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS = 0;
 const layerResourceAttribution = ResourceAttribution.layer;
-const layerApplicationObservability = EventLoopMonitor.layer.pipe(
-  Layer.provideMerge(Observability.layer),
+const layerApplicationObservability = Observability.layer.pipe(
   Layer.provideMerge(layerResourceAttribution),
 );
 
@@ -564,7 +563,11 @@ const layerHttpServer = Layer.unwrap(
           Layer.provideMerge(layerListen),
         )
       : layerListen;
-    return layerServe.pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
+    return PrivateNetworkListener.layer(() => httpServer!).pipe(
+      Layer.provideMerge(layerServe),
+      Layer.merge(layerSpawner),
+      Layer.merge(layerFileSystem),
+    );
   }),
 ).pipe(
   Layer.provide(ManagedPolicy.layer),
@@ -1138,15 +1141,23 @@ const layerRuntimeBaseDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(TraceDiagnostics.layer),
   Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
   // Layers memoize by reference, so this is the same policy the settings layer reads.
+  // The event loop monitor reports stalls to analytics, so it is built over it.
+  Layer.provideMerge(EventLoopMonitor.layer),
   // SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer; credential
-  // lifecycles (sign-ins, connectors, keys) share one ledger above it.
+  // lifecycles (sign-ins, connectors, keys) share one ledger above it. T3's HealthTelemetry
+  // reports only at its Full tier, which Scient does not offer, so it is not built.
   Layer.provideMerge(CredentialAnalytics.layer),
   Layer.provideMerge(layerScientAnalytics),
   // SCIENT-FORK:END
   Layer.provideMerge(GeneratedDocumentStore.layer.pipe(Layer.provide(layerServerEnvironment))),
   Layer.provideMerge(layerExternalLauncher),
   Layer.provideMerge(RemoteOpenTargets.layer.pipe(Layer.provide(ProcessRunner.layer))),
-  Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
+  Layer.provideMerge(
+    DirectEndpoints.layer.pipe(
+      Layer.provide(layerServerEnvironment),
+      Layer.provide(layerCloudManagedEndpointRuntime.pipe(Layer.provide(ManagedPolicy.layer))),
+    ),
+  ),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
   // fetch interval goes in context here, before the first build captures it.
@@ -1519,8 +1530,10 @@ const layerMakeServer = Layer.unwrap(
                 CloudLink.shouldRetryCloudLink(error) &&
                 error._tag !== "CloudLinkEndpointUnavailableError",
             });
-            const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig) =>
-              runManagedTunnelRecovery(config).pipe(
+            const recoverManagedTunnel = (
+              request: CloudManagedEndpointRuntime.CloudManagedEndpointRecoveryRequest,
+            ) =>
+              runManagedTunnelRecovery(request.config, request).pipe(
                 Effect.tap((recovered) =>
                   recovered
                     ? Effect.logInfo("Scient Connect managed tunnel recovered")
@@ -1757,7 +1770,10 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
       Layer.provide(layerActivation),
       Layer.provideMerge(
-        RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
+        RelayTracing.layerServerRelayBroker.pipe(
+          Layer.provide(ManagedPolicy.layer),
+          Layer.provide(layerServerSettings),
+        ),
       ),
       Layer.provideMerge(
         Layer.merge(layerHttpServer, ServiceLauncherClient.layerReportTrialMigrations),

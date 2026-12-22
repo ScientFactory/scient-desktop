@@ -15,7 +15,7 @@ yourself. Scient reads the file as soon as it's saved. Agent sessions get the ch
 next start.
 
 In the mobile app, **Settings → Tools** lists the same servers. You can sign in or out, turn a
-server back on, or remove it there. Add or edit servers on web or desktop.
+server back on, and add, edit or remove servers there.
 
 If **Found in your agents** appears in **Settings → Extensions → Installed**, open it to see the servers Claude, Codex, Grok Build, Kiro,
 Antigravity and fx load from their own config files on that environment. **Add** copies one

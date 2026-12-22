@@ -620,7 +620,7 @@ export function IssuesPage() {
       title={gt`Issues unavailable`}
       error={gt`Update this environment's Scient server to browse issues.`}
     />
-  ) : noneAnswered && list.isPending ? (
+  ) : noneAnswered && list.awaitingFirstAnswer ? (
     <PullRequestListGhost ariaLabel={gt`Loading issues`} />
   ) : noneAnswered && list.error ? (
     <PullRequestsUnavailableState

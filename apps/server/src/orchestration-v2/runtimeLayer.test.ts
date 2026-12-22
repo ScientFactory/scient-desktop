@@ -79,6 +79,7 @@ import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -141,6 +142,7 @@ const layerPlatformTest = Layer.mergeAll(
   }),
   // SCIENT-FORK: services Scient's runtime also needs.
   ScientHarnessLayers.layerRuntimeHarness,
+  WorktreeSetupTracker.layer,
 );
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
@@ -2478,14 +2480,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               type: "runtime-request.updated",
               threadId,
               occurredAt: now,
-              payload: { ...request, id: approvalId, kind: "command" },
+              payload: {
+                ...request,
+                id: approvalId,
+                nodeId: NodeId.make(`recovery-approval-node-${trigger}-${scope}`),
+                kind: "command",
+              },
             },
             {
               id: EventId.make(`recovery-missing-text-${trigger}-${scope}`),
               type: "runtime-request.updated",
               threadId,
               occurredAt: now,
-              payload: { ...request, id: missingTextId },
+              payload: {
+                ...request,
+                id: missingTextId,
+                nodeId: NodeId.make(`recovery-missing-text-node-${trigger}-${scope}`),
+              },
             },
             {
               id: EventId.make(`recovery-native-thread-${trigger}-${scope}`),
@@ -12485,6 +12496,13 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         .pipe(Effect.flip);
       assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
       assert.equal(direct.cause, refused.message);
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const release = yield* tracker.holdWorkspace(threadId);
+      const blocked = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
+      assert.match(blocked.message, /Finish or stop/);
+      assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
+      yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
+      yield* release;
       const moved = yield* workspace.moveWorkspace({ threadId, target });
       assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });

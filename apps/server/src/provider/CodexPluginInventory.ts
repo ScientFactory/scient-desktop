@@ -42,7 +42,7 @@ import type {
 } from "./ScientProviderInstanceSeams.ts";
 
 type CodexAppServerClient = CodexClient.CodexAppServerClient["Service"];
-type CodexMcpServerStatus = CodexSchema.V2ListMcpServerStatusResponse__McpServerStatus;
+type CodexMcpServerStatus = CodexSchema.V2McpServerStatus;
 
 /** Inventory enrichment runs off the probe's and the workspace scan's path. */
 const CODEX_INVENTORY_ENRICHMENT_TIMEOUT = Duration.seconds(20);
@@ -59,10 +59,7 @@ const CODEX_MCP_SIGN_IN_TIMEOUT_SECONDS = 300;
 const CODEX_MCP_SIGN_IN_WAIT = Duration.seconds(CODEX_MCP_SIGN_IN_TIMEOUT_SECONDS + 30);
 
 const CODEX_PLUGIN_SOURCE: Readonly<
-  Record<
-    CodexSchema.V2PluginInstalledResponse__PluginSource["type"],
-    ServerProviderPlugin["source"]
-  >
+  Record<CodexSchema.V2PluginSummary["source"]["type"], ServerProviderPlugin["source"]>
 > = {
   local: "local",
   remote: "remote",
@@ -77,10 +74,7 @@ const CODEX_UNINSTALLABLE_PLUGIN_SOURCES: Readonly<Record<string, true>> = {
 };
 
 const CODEX_MCP_RUNTIME_STATUS: Readonly<
-  Record<
-    CodexSchema.V2ListMcpServerStatusResponse__McpServerConnectionStatus,
-    ServerProviderMcpServerStatus
-  >
+  Record<NonNullable<CodexMcpServerStatus["runtimeStatus"]>, ServerProviderMcpServerStatus>
 > = {
   notStarted: "pending",
   starting: "pending",

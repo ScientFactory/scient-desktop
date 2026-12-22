@@ -13,6 +13,7 @@ import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import { makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 
 // Analytics names an account owner only by a hash, and never by a provider's own account file.
 it.effect("startup heartbeat reports thread and project counts and hashed account owners", () =>
@@ -30,6 +31,7 @@ it.effect("startup heartbeat reports thread and project counts and hashed accoun
     yield* ServerRuntimeStartup.recordStartupHeartbeat.pipe(
       Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
       Effect.provideService(AnalyticsService.AnalyticsService, {
+        ...makeTestAnalytics(),
         recordOwners: (recorded, observedBy) =>
           Effect.sync(() => {
             owners.push({ owners: recorded, observedBy });
@@ -37,8 +39,8 @@ it.effect("startup heartbeat reports thread and project counts and hashed accoun
         record: (name, properties) =>
           Effect.sync(() => {
             events.push({ name, properties });
+            return true;
           }),
-        flush: Effect.void,
       }),
       Effect.provide(
         Layer.mergeAll(

@@ -131,7 +131,7 @@ const readBounded = (scheduledTaskId?: string) => {
   return ContextHandoffService.readPortableForkItems(
     {
       getForkHistoryItems: () => Effect.die("A bounded read keeps bodies out of memory."),
-      getHandoffItems: () => Effect.die("A bounded read keeps bodies out of memory."),
+      getBoundedHandoffItems: () => Effect.die("A bounded read keeps bodies out of memory."),
       getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
       getThreadRecords: () =>
         Effect.succeed({ turnItems: [prompt("run:fresh", scheduledTaskId)] }) as never,
@@ -286,7 +286,7 @@ it.effect("portable fork references keep frozen rows and drop removed conversati
     const items = yield* ContextHandoffService.readPortableForkItems(
       {
         getForkHistoryItems: () => Effect.die("A bounded read keeps bodies out of memory."),
-        getHandoffItems: () => Effect.die("A bounded read keeps bodies out of memory."),
+        getBoundedHandoffItems: () => Effect.die("A bounded read keeps bodies out of memory."),
         getThreadRecords: () => Effect.die("A Scient fork names no run-fork ancestor."),
         getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
         getContextHistoryCandidates: (_threadId, runIds) =>
@@ -335,11 +335,11 @@ it.effect("a Scient fork resolves local copies and frozen rows together", () =>
       {
         getForkHistoryItems: (id, local) => {
           assert.equal(id, threadId);
-          assert.deepEqual(local, [frozen, imported]);
-          return Effect.succeed([frozen, imported]);
+          assert.deepEqual<unknown>(local, [frozen, imported]);
+          return Effect.succeed(local ?? []);
         },
         // The thread's own runless rows include the copy its history already lists.
-        getHandoffItems: () => Effect.succeed([frozen, imported]),
+        getBoundedHandoffItems: () => Effect.succeed([frozen, imported]),
         getThreadRecords: () => Effect.die("A Scient fork names no run-fork ancestor."),
         getForkSourceRunIds: () => Effect.die("A Scient fork records no run membership."),
       },

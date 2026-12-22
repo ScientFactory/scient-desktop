@@ -16,6 +16,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  OrchestrationV2ThreadReference,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 // SCIENT-FORK:START — a save names the revision it read, so settings changed since refuse it.
@@ -298,6 +299,8 @@ export const ScheduledTask = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
+  /** The thread whose agent scheduled it, when a person did not. */
+  createdFrom: Schema.optional(OrchestrationV2ThreadReference),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   nextRunAt: Schema.NullOr(IsoDateTime),
@@ -374,6 +377,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
     description: "Reject the save if the task changed after the read that returned this revision.",
   }),
   // SCIENT-FORK:END
+  /** Kept from the save that creates the task; later saves do not change it. */
+  createdFrom: Schema.optional(OrchestrationV2ThreadReference),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

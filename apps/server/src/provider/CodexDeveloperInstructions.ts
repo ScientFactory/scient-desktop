@@ -1,5 +1,5 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
-import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 // SCIENT-FORK:START Scient instruction owners
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
 import { buildScientAwareness } from "./ScientAwareness.ts";
@@ -44,7 +44,7 @@ export function buildCodexAdditionalContext(
   capabilities?: ReadonlySet<McpCapability>,
   nativeSubagents?: boolean,
   homeWidgets?: boolean,
-): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+): Record<string, V2AdditionalContextEntry> {
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     // SCIENT-FORK:START Scient additional context entries

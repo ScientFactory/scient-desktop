@@ -36,8 +36,8 @@ import { makeCodexStoreIcons } from "./CodexStoreIcons.ts";
 import { categoriesForClient } from "./discover/clientCategories.ts";
 
 type Client = CodexClient.CodexAppServerClient["Service"];
-type Plugin = CodexSchema.V2PluginListResponse__PluginSummary;
-type App = CodexSchema.V2AppsListResponse__AppInfo;
+type Plugin = CodexSchema.V2PluginSummary;
+type App = CodexSchema.V2AppInfo;
 // plugin/list returns the whole directory in one response. Retain only what the list,
 // install policy and plugin/read need, never the screenshots, prompts or full summaries.
 function compactPlugin(
@@ -253,7 +253,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   const cache = yield* Ref.make<
     | {
         readonly key: string;
-        readonly details: Map<string, CodexSchema.V2PluginReadResponse__PluginDetail>;
+        readonly details: Map<string, CodexSchema.V2PluginDetail>;
         readonly documents: Map<string, string>;
         readonly at: number;
         readonly catalog: readonly Summary[];
@@ -269,7 +269,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     {
       readonly key: string;
       readonly remotePluginId: Plugin["remotePluginId"];
-      readonly apps: ReadonlyArray<CodexSchema.V2PluginInstallResponse__AppSummary>;
+      readonly apps: ReadonlyArray<CodexSchema.V2AppSummary>;
     }
   >();
   let appsFingerprint = "";
@@ -304,9 +304,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     if (!ids.length) return [];
     const installed = given ?? (yield* client.request("app/installed", { forceRefresh: refresh }));
     const states = new Map(installed.apps.map((app) => [app.id, app]));
-    const apps: Array<
-      App & Pick<CodexSchema.V2AppsReadResponse__ConnectorMetadata, "toolSummaries">
-    > = [];
+    const apps: Array<App & Pick<CodexSchema.V2ConnectorMetadata, "toolSummaries">> = [];
     for (let offset = 0; offset < ids.length; offset += 100) {
       const page = yield* client.request("app/read", {
         appIds: ids.slice(offset, offset + 100),
@@ -325,7 +323,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   });
   const projectApps = Effect.fn("CodexProviderStore.projectApps")(function* (
     client: Client,
-    references: ReadonlyArray<CodexSchema.V2PluginReadResponse__AppSummary>,
+    references: ReadonlyArray<CodexSchema.V2AppSummary>,
     includeTools = false,
   ) {
     const selected = references.slice(0, 200);
@@ -564,7 +562,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   const readDetail = Effect.fn("CodexProviderStore.readDetail")(function* (
     client: Client,
     item: CachedPlugin,
-    generation: Map<string, CodexSchema.V2PluginReadResponse__PluginDetail>,
+    generation: Map<string, CodexSchema.V2PluginDetail>,
   ) {
     const versionKey = encodeKey([
       pluginVersionKey(item),
@@ -797,7 +795,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       documents: current.documents,
     };
   });
-  const skillRoot = (detail: CodexSchema.V2PluginReadResponse__PluginDetail, file: string) => {
+  const skillRoot = (detail: CodexSchema.V2PluginDetail, file: string) => {
     const source = detail.summary?.source;
     const root =
       source && (source.type === "local" || source.type === "git")
@@ -808,7 +806,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     );
   };
   const localKeyRoot = Effect.fn("CodexProviderStore.localKeyRoot")(function* (
-    detail: CodexSchema.V2PluginReadResponse__PluginDetail,
+    detail: CodexSchema.V2PluginDetail,
     item: CachedPlugin,
     installed: boolean,
   ) {

@@ -352,6 +352,7 @@ export const make = Effect.gen(function* () {
       htmlPreviewTheme: true,
       // SCIENT-FORK: agent feedback stays off in Scient; see ScientAgentFeedbackGate.
       agentFeedback: false,
+      cloudMintKeyManifests: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };

@@ -38,6 +38,7 @@ const settings = (
   cloudMintPublicKey: "mint-public",
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: "dev",
+  managedEndpointConnectorTokenKey: Redacted.make("unused"),
   appleSignIn,
   ...overrides,
 });

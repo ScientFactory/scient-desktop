@@ -19,6 +19,7 @@ import * as ScientSkillManagement from "./ScientSkillManagement.ts";
 import * as ScientSkillPolicy from "./ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "./ScientSkillRegistry.ts";
 import * as ScientSkillSession from "./ScientSkillSession.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -76,7 +77,7 @@ const recorder = () => {
   const layer = Layer.succeed(
     AnalyticsService,
     AnalyticsService.of({
-      recordOwners: () => Effect.void,
+      ...makeTestAnalytics(),
       record: (name, properties) =>
         Effect.sync(() => {
           events.push({ name, properties });
