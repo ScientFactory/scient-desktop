@@ -30,6 +30,8 @@ it.effect.skipIf(!binary)(
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-pi-legacy-reasoning-" });
         const instanceId = ProviderInstanceId.make("pi-legacy-reasoning");
+        // The saved settings are legacy. The model must still have native reasoning levels in Pi.
+        const modelId = "gpt-5.4";
         // This stale empty snapshot used to mask the native ladder after reload.
         let override = false;
         const factory = yield* makePiCustomModelsClientFactory(
@@ -47,7 +49,7 @@ it.effect.skipIf(!binary)(
                     models: [
                       {
                         id: "legacy",
-                        modelId: "gpt-5",
+                        modelId,
                         name: "Legacy model",
                         contextWindow: 64000,
                         maxOutputTokens: 1024,
@@ -131,7 +133,7 @@ export default function() {
           expect(composerCapabilities.optionDescriptors?.[0]).toMatchObject({
             options: expect.arrayContaining([{ id: "low", label: "Low" }]),
           });
-          const selected = { provider: "scient_legacy", modelId: "gpt-5" };
+          const selected = { provider: "scient_legacy", modelId };
           for (const level of ["low", "high"] as const) {
             expect(
               (yield* applyPiModelSelection(client, selected, level)).confirmedThinkingLevel,
