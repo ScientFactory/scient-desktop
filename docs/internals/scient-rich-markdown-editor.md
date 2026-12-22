@@ -571,9 +571,16 @@ the renderer.
 External rich projection uses non-history transactions and retains unaffected
 NodeViews and selections where mapping is safe. The coordinator maps local
 undo steps through outside changes and drops steps it cannot safely reapply.
-Paired Source opts out of Pierre's own undo stack. A retained rich edit or an
-unfinished composition keeps input in the originating view. Retrying a save
-cannot turn unrepresentable input into accepted source.
+A retained rich edit or an unfinished composition keeps input in the originating
+view. Retrying a save cannot turn unrepresentable input into accepted source.
+
+Paired Source uses the document's undo history and leaves no closed text in
+Pierre's session cache. It remembers positions for up to 100 documents. On
+reopen, it restores selections when the draft length and fingerprint match.
+If the text changed, it restores one collapsed caret. It maps that caret
+through the change log when the starting fingerprint matches. Otherwise it
+uses the old line and column, clamped to a valid position in the new text.
+The panel restores vertical scroll separately.
 The renderer owns file/panel/route guards. Native quit currently does not flush
 all editors through these guards; `DesktopLifecycle.ts` and the separate
 `EditorFlush` integration define that boundary.

@@ -237,6 +237,10 @@ import {
   sourcePatchesForPierreChanges,
 } from "~/scient/markdownEditor/host/sourceLineEndings";
 import {
+  rememberSourceView,
+  rememberedSourceView,
+} from "~/scient/markdownEditor/host/sourceViewMemory";
+import {
   normalizeSourceLineBreaks,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
@@ -1343,11 +1347,12 @@ export function EditableFileEditor({
   // SCIENT-FORK:START — a document session's source undo belongs to the document,
   // which keeps its id across an in-place rename and across reopening the file.
   const [fileEditStateKey] = useState(() => `scient-file:${environmentId}:${cwd}:${relativePath}`);
-  // A paired Markdown Source keeps no undo of its own (the document's one history has it), so
-  // its retained session is kept apart from one that does: neither is ever reused as the other.
+  // A paired Markdown Source keeps no Pierre session: the document holds its text and its one
+  // history, so a closed view would only hold a second copy. Its carets are kept apart
+  // (`rememberSourceView`), a few numbers per document; the panel keeps its scroll offset.
   const editStateKey = externalPersistence
     ? viewBinding
-      ? `scient-document-source:${documentIdentity(externalPersistence)}`
+      ? undefined
       : `scient-document:${documentIdentity(externalPersistence)}`
     : fileEditStateKey;
   // SCIENT-FORK:END
@@ -1489,12 +1494,22 @@ export function EditableFileEditor({
           if (current.draftSource !== externalFileRef.current.contents)
             setEditedContents(current.draftSource);
           projectionAppliedRef.current?.(current.draftSource);
+          // Where this document's Source carets were when its last editor closed.
+          const view = viewBinding
+            ? rememberedSourceView(documentIdentity(persistence), persistence)
+            : null;
+          if (view !== null) attachedEditor.setViewState(view);
         }
       } else if (projected) projectionAppliedRef.current?.(projected.contents);
       queueMicrotask(() => externalBindings.current.externalPersistence?.resumeExternalUpdates());
     },
     // SCIENT-FORK:END
-    onComplete: () => {
+    onComplete: ({ editor: completed }) => {
+      // SCIENT-FORK:START — a paired Source keeps where its carets were, not its text.
+      const persistence = externalBindings.current.externalPersistence;
+      if (viewBinding && persistence && completed === editorRef.current)
+        rememberSourceView(documentIdentity(persistence), persistence, completed);
+      // SCIENT-FORK:END
       editorRef.current = null;
       // SCIENT-FORK:START — a detached editor takes no in-place update.
       setEditor(null);
@@ -1956,7 +1971,7 @@ export function EditableFileEditor({
           <File<FileCommentAnnotationGroup>
             file={externalFile}
             edit={editable && !editingBlocked && !restorationBlocked}
-            editStateKey={editStateKey}
+            {...(editStateKey === undefined ? {} : { editStateKey })}
             editorOptions={editorOptions}
             onEditChange={handleEditChange}
             options={{
