@@ -1,6 +1,6 @@
 /**
- * macOS's name lookup service can stop answering while the network and the DNS servers work, which
- * stops every agent and download. See docs/internals/provider-lifecycle.md.
+ * macOS's name lookups can stop working while the network and the DNS servers do, which stops every
+ * agent and download. See docs/internals/provider-lifecycle.md.
  */
 import * as NodeDns from "node:dns";
 import * as NodeModule from "node:module";
@@ -25,11 +25,13 @@ import { type Addresses, askConfiguredServers, makeFallbackLookup } from "./fall
 
 /** Where Scient and most agents are downloaded from. */
 const WATCHED_HOST = "github.com";
+/** A second name, so a computer or network that refuses only the first is left as it is. */
+const CONTROL_HOST = "example.com";
 const CHECK_INTERVAL = "1 minute";
 /** Longer than a working lookup takes, on a slow network too. */
 const SYSTEM_ANSWER_WAIT = "3 seconds";
-/** A second look, so a network that is only just coming up is not taken for a stuck service. */
-const CONFIRM_DELAY = "2 seconds";
+/** Before the second look, so a network that is just coming up is not taken for a stuck service. */
+const CONFIRM_DELAY = "5 seconds";
 const IDLE_POLL_INTERVAL = "5 seconds";
 /** What the system gets to answer first once it is known to stall; most answers take far less. */
 const SYSTEM_HEAD_START_MS = 500;
@@ -47,38 +49,58 @@ export const Lookups = Context.Reference<{
   }),
 });
 
-/** Answers once the system's lookup is stuck: it has not answered twice, and the servers have. */
-export const awaitStuckLookup = Effect.gen(function* () {
+/** Looks names up with the system in a process of its own, started by its first lookup. */
+const isolatedSystemLookup = Effect.gen(function* () {
+  const host = yield* Effect.all({
+    executable: HostProcess.ExecutablePath,
+    isExecutable: HostProcess.IsExecutable,
+    environment: HostProcess.Environment,
+    platform: HostProcess.Platform,
+  });
+  return (
+    (yield* PeerNameLookup.Resolver) ??
+    (yield* Effect.acquireRelease(
+      Effect.sync(() => PeerNameLookup.makeWorkerResolver(host)),
+      (resolver) => Effect.sync(resolver.close),
+    ))
+  );
+});
+
+/**
+ * Answers once the system's lookup is stuck: it hangs or fails here, then for two names in
+ * `isolated`, while the DNS servers answer.
+ */
+export const awaitStuckLookup = Effect.fn("NameLookupFallback.awaitStuckLookup")(function* (
+  isolated: PeerNameLookup.PeerNameResolver,
+) {
   const { system, direct } = yield* Lookups;
-  // A stuck lookup cannot be cancelled and holds one of Node's threads, so there is only ever one.
-  let running: Promise<boolean> | undefined;
-  const systemAnswers = Effect.suspend(() => {
-    running ??= system(WATCHED_HOST)
-      .then(
-        () => true,
+  const answers = (lookup: () => Promise<Addresses>) =>
+    Effect.promise(() =>
+      lookup().then(
+        (addresses) => addresses.length > 0,
         () => false,
-      )
-      .finally(() => {
-        running = undefined;
-      });
-    const current = running;
-    return Effect.promise(() => current);
-  }).pipe(
-    Effect.timeoutOrElse({ duration: SYSTEM_ANSWER_WAIT, orElse: () => Effect.succeed(false) }),
-  );
-  const serversAnswer = Effect.promise(() =>
-    direct(WATCHED_HOST).then(
-      (addresses) => addresses.length > 0,
-      () => false,
-    ),
-  );
-  const isStuck = systemAnswers.pipe(
-    Effect.flatMap((answered) => (answered ? Effect.succeed(false) : serversAnswer)),
-  );
+      ),
+    );
+  const answersInTime = (lookup: () => Promise<Addresses>) =>
+    answers(lookup).pipe(
+      Effect.timeoutOrElse({ duration: SYSTEM_ANSWER_WAIT, orElse: () => Effect.succeed(false) }),
+    );
+  // A stuck lookup cannot be cancelled and holds one of Node's few threads, so one at a time.
+  let running: Promise<Addresses> | undefined;
+  const lookupHere = () =>
+    (running ??= system(WATCHED_HOST).finally(() => {
+      running = undefined;
+    }));
   while (true) {
-    if (yield* isStuck) {
+    if (!(yield* answersInTime(lookupHere))) {
       yield* Effect.sleep(CONFIRM_DELAY);
-      if (yield* isStuck) return;
+      // Two slow names are enough to hold up every lookup in this process, so look outside it.
+      const outside = yield* Effect.forEach(
+        [WATCHED_HOST, CONTROL_HOST],
+        (host) => answersInTime(() => isolated.lookup(host, { all: true })),
+        { concurrency: "unbounded" },
+      );
+      if (!outside.includes(true) && (yield* answers(() => direct(WATCHED_HOST)))) return;
     }
     yield* Effect.sleep(CHECK_INTERVAL);
   }
@@ -98,7 +120,11 @@ const replaceNodeLookup = (lookup: Parameters<typeof makeFallbackLookup>[0]["sys
         const given = rest.length > 1 ? rest[0] : {};
         lookup(host, typeof given === "number" ? { family: given } : (given ?? {}), callback);
       };
-      dns.lookup = Object.assign(replacement, original) as typeof NodeDns.lookup;
+      // Its hidden properties tell `util.promisify` to answer with the address and family.
+      dns.lookup = Object.defineProperties(
+        replacement,
+        Object.getOwnPropertyDescriptors(original),
+      ) as typeof NodeDns.lookup;
       NodeModule.syncBuiltinESMExports();
       return () => {
         dns.lookup = original;
@@ -178,26 +204,14 @@ export const rebuildWhenIdle = Effect.fn("NameLookupFallback.rebuildWhenIdle")(f
   );
 });
 
-/** Looks names up both ways for the rest of the scope. */
-export const activate = Effect.fn("NameLookupFallback.activate")(function* () {
+/** Looks names up both ways for the rest of the scope. Answers whether agents now do too. */
+export const activate = Effect.fn("NameLookupFallback.activate")(function* (
+  isolated: PeerNameLookup.PeerNameResolver,
+) {
   const { direct } = yield* Lookups;
   const clock = yield* Clock.clockWith(Effect.succeed);
-  const host = yield* Effect.all({
-    executable: HostProcess.ExecutablePath,
-    isExecutable: HostProcess.IsExecutable,
-    environment: HostProcess.Environment,
-    platform: HostProcess.Platform,
-  });
-  // Stuck system lookups wait in their own process, not on this one's few threads.
-  const system =
-    (yield* PeerNameLookup.Resolver) ??
-    (yield* Effect.acquireRelease(
-      Effect.sync(() => PeerNameLookup.makeWorkerResolver(host)),
-      (resolver) => Effect.sync(resolver.close),
-    ));
-  const names = PeerNameLookup.make(system, () => clock.currentTimeMillisUnsafe());
   const lookup = makeFallbackLookup({
-    system: names.lookup,
+    system: PeerNameLookup.make(isolated, () => clock.currentTimeMillisUnsafe()).lookup,
     direct,
     headStartMs: SYSTEM_HEAD_START_MS,
   });
@@ -212,13 +226,14 @@ export const activate = Effect.fn("NameLookupFallback.activate")(function* () {
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) !== "darwin") return;
-    yield* awaitStuckLookup.pipe(
+    const isolated = yield* isolatedSystemLookup;
+    yield* awaitStuckLookup(isolated).pipe(
       Effect.andThen(
         Effect.logWarning(
           "macOS is not answering name lookups but the DNS servers are; looking names up directly",
         ),
       ),
-      Effect.andThen(activate()),
+      Effect.andThen(activate(isolated)),
       Effect.flatMap((agentsChanged) => (agentsChanged ? rebuildWhenIdle() : Effect.void)),
       Effect.catchCause((cause) => Effect.logError("direct name lookup could not start", cause)),
       Effect.forkScoped,

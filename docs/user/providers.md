@@ -270,6 +270,8 @@ connections may use unrelated API keys, OAuth accounts, or local models.
   or provider availability before signing in again.
 - Runtime diagnostics describe the server and may show paths from another computer when you are
   connected remotely.
-- On a Mac, name lookups (DNS) sometimes get stuck while the network works. Scient notices within
-  seconds of opening and then finds servers itself, so providers keep working; one that is busy
-  restarts when it finishes. If other apps also fail to connect, restart the Mac.
+- On a Mac, some Wi-Fi networks block the Apple service behind **Limit IP Address Tracking**. Browsers
+  may work while other apps can't find any server. Scient notices within seconds of opening and finds
+  servers itself; a provider that is busy restarts when it finishes. To fix it for every app, open
+  **System Settings > Wi-Fi**, choose **Details** beside the network, turn off **Limit IP Address
+  Tracking**, then turn Wi-Fi off and on. Each network has its own setting.

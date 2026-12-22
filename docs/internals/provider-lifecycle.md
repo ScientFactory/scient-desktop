@@ -554,19 +554,25 @@ binary or command.
 
 ### When macOS stops answering name lookups
 
-macOS's lookup service can stop answering `getaddrinfo` while the network and the DNS servers work.
-Every agent, sign-in and download then hangs or fails, though Scient's window stays online because
-Chromium connects it. First seen on macOS 27.2 on 2026-12-22, where restarting `mDNSResponder` did
-not help. [`NameLookupFallback`](../../apps/server/src/scient/nameLookup/NameLookupFallback.ts)
-checks for it at launch and every minute on macOS. When the system gives no answer twice and the
-computer's own DNS servers do, for the rest of the run:
+macOS's own name lookups (`getaddrinfo`) can hang or fail while the network and the DNS servers work.
+Every agent, sign-in and download then stops, though browsers may keep working. First seen on macOS 27.2.1 on 2026-12-22: the Wi-Fi network's **Limit IP Address
+Tracking** was on, so macOS sent its lookups through Apple's relay (`mask.icloud.com`), which that
+network blocked. Turning the setting off for the network fixed it; restarting the Mac or
+`mDNSResponder` did not. The setting is per network, so a Mac can work at home and fail elsewhere.
+
+[`NameLookupFallback`](../../apps/server/src/scient/nameLookup/NameLookupFallback.ts) checks for any
+such failure at launch and every minute on macOS. When the system does not answer within three
+seconds, then in a separate process does not answer for two names either, and the computer's own DNS
+servers do answer, for the rest of the run:
 
 - the server's connections ask the system first and those servers after half a second, or at once
   when the system fails, so hosts-file, `.local` and VPN names keep working where the system answers;
 - `HTTPS_PROXY` points agents at a loopback proxy that connects the same way, and each provider is
   rebuilt with it once nothing runs on it. A proxy the user set is left alone.
 
-An offline computer, or a network whose DNS servers do not answer either, changes nothing. Not
+These lookups go to the network's DNS servers unencrypted, as they do with the setting off, and only
+for hosts Scient or an agent connects to. An offline computer, a single refused name, or a network
+whose DNS servers do not answer either changes nothing. Not
 covered: programs that ignore `HTTPS_PROXY`, code that calls `dns.promises.lookup` itself, and a
 managed policy's filtered copy of the environment.
 

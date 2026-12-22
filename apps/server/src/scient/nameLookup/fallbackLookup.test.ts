@@ -1,8 +1,9 @@
+import type * as NodeDns from "node:dns";
 import type * as NodeNet from "node:net";
 
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { type Addresses, makeFallbackLookup } from "./fallbackLookup.ts";
+import { type Addresses, askConfiguredServers, makeFallbackLookup } from "./fallbackLookup.ts";
 
 const SYSTEM: Addresses = [{ address: "192.0.2.1", family: 4 }];
 const DIRECT: Addresses = [
@@ -93,4 +94,34 @@ it("answers localhost and addresses while the system stays silent", async () => 
   await settle();
   expect(answers.toSorted()).toEqual(["127.0.0.1", "::1"]);
   expect(askDirect).not.toHaveBeenCalled();
+});
+
+describe("asking the DNS servers", () => {
+  const ask = (servers: { v4: Promise<Array<string>>; v6: Promise<Array<string>> }) => {
+    const answers: Array<unknown> = [];
+    const resolver = { resolve4: () => servers.v4, resolve6: () => servers.v6, cancel: () => {} };
+    void askConfiguredServers("example.com", resolver as unknown as NodeDns.promises.Resolver).then(
+      (addresses) => answers.push(addresses.map(({ address }) => address)),
+      (error: Error) => answers.push(error.message),
+    );
+    return answers;
+  };
+  const found = (address: string) => Promise.resolve([address]);
+  const refused = () => Promise.reject(notFound("no such name"));
+
+  it("does not wait out a server that drops IPv6 questions", async () => {
+    const answers = ask({ v4: found("192.0.2.2"), v6: new Promise(() => {}) });
+    await vi.advanceTimersByTimeAsync(HEAD_START_MS);
+    expect(answers).toEqual([["192.0.2.2"]]);
+  });
+
+  it("uses either family alone and reports a name with neither", async () => {
+    const both = ask({ v4: found("192.0.2.2"), v6: found("2001:db8::2") });
+    const onlyV6 = ask({ v4: refused(), v6: found("2001:db8::2") });
+    const neither = ask({ v4: refused(), v6: refused() });
+    await settle();
+    expect(both).toEqual([["192.0.2.2", "2001:db8::2"]]);
+    expect(onlyV6).toEqual([["2001:db8::2"]]);
+    expect(neither).toEqual(["no such name"]);
+  });
 });

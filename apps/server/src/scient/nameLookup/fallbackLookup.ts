@@ -9,21 +9,39 @@ const LOOPBACK: Addresses = [
   { address: "::1", family: 6 },
 ];
 
+/** Some networks drop IPv6 questions; an IPv4 answer waits this long for one, not for its timeout. */
+const IPV6_GRACE_MS = 300;
+
 /**
  * Asks the computer's own DNS servers itself, without the operating system's lookup service.
  * Knows nothing of the hosts file, `.local` names or a VPN's per-domain servers.
  */
-export const askConfiguredServers = async (host: string): Promise<Addresses> => {
+export const askConfiguredServers = async (
+  host: string,
   // A resolver reads the servers when it is made, and they change with the network.
-  const resolver = new NodeDns.promises.Resolver({ timeout: 2_000, tries: 2 });
-  const [v4, v6] = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
+  resolver: Pick<
+    NodeDns.promises.Resolver,
+    "resolve4" | "resolve6" | "cancel"
+  > = new NodeDns.promises.Resolver({ timeout: 2_000, tries: 2 }),
+): Promise<Addresses> => {
+  const v6 = resolver.resolve6(host).then(
+    (found) => found.map((address) => ({ address, family: 6 })),
+    () => [],
+  );
+  const v4 = await resolver.resolve4(host).then(
+    (found) => found.map((address) => ({ address, family: 4 })),
+    (error: NodeJS.ErrnoException) => error,
+  );
+  if (v4 instanceof Error) {
+    const addresses = await v6;
+    if (addresses.length === 0) throw v4;
+    return addresses;
+  }
+  const grace = new Promise<Addresses>((resolve) => setTimeout(resolve, IPV6_GRACE_MS, []));
+  const inTime = await Promise.race([v6, grace]);
+  resolver.cancel();
   // IPv4 first: these answers do not say whether the network carries IPv6.
-  const addresses = [
-    ...(v4.status === "fulfilled" ? v4.value : []).map((address) => ({ address, family: 4 })),
-    ...(v6.status === "fulfilled" ? v6.value : []).map((address) => ({ address, family: 6 })),
-  ];
-  if (addresses.length === 0 && v4.status === "rejected") throw v4.reason;
-  return addresses;
+  return [...v4, ...inTime];
 };
 
 /**
@@ -85,7 +103,8 @@ export const makeFallbackLookup =
     };
     const headStart = setTimeout(askDirect, isLocalhost ? 0 : input.headStartMs);
 
-    input.system(host, { ...options, all: true }, (error, addresses) => {
+    // Every family: concurrent lookups of one name share the system's answer.
+    input.system(host, { all: true }, (error, addresses) => {
       if (error === null && Array.isArray(addresses) && answer(addresses)) return;
       systemError =
         error ?? Object.assign(new Error(`${host} has no address`), { code: "ENOTFOUND" });
