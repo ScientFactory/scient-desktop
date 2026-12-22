@@ -1,9 +1,7 @@
-import * as NodeModule from "node:module";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -572,69 +570,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    // quarantine: #1576 SCIENT-FORK: Scient's saves publish through WorkspaceFileMutations (a
-    // temporary file, then rename) and wait for the workspace's publication order, so this stub
-    // never sees the write and another file's save waits too. The detached save is taken.
-    it.effect.skip(
-      "lets a client leave while the disk hangs, and keeps the next save waiting",
-      () =>
-        Effect.gen(function* () {
-          const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const cwd = yield* makeTempDir;
-          yield* writeTextFile(cwd, "notes.md", "one\n");
-          yield* writeTextFile(cwd, "other.md", "one\n");
-          const save = (relativePath: string, contents: string) =>
-            workspaceFileSystem.writeFile({
-              cwd,
-              relativePath,
-              contents,
-              ifRevisions: [fileContentRevision("one\n")],
-            });
-
-          // The service writes through node:fs/promises, whose ESM exports follow this object.
-          const fsPromises: {
-            writeFile: (target: string, contents: string, ...rest: Array<never>) => Promise<void>;
-          } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
-          const { writeFile } = fsPromises;
-          const writes: string[] = [];
-          const started = Promise.withResolvers<void>();
-          const disk = Promise.withResolvers<void>();
-          yield* Effect.acquireRelease(
-            Effect.sync(() => {
-              fsPromises.writeFile = async (target, contents, ...rest) => {
-                writes.push(contents);
-                if (contents === "first\n") {
-                  started.resolve();
-                  await disk.promise;
-                }
-                await writeFile(target, contents, ...rest);
-              };
-              NodeModule.syncBuiltinESMExports();
-            }),
-            () =>
-              Effect.sync(() => {
-                disk.resolve();
-                fsPromises.writeFile = writeFile;
-                NodeModule.syncBuiltinESMExports();
-              }),
-          );
-
-          const first = yield* Effect.forkChild(save("notes.md", "first\n"));
-          yield* Effect.promise(() => started.promise);
-          yield* Fiber.interrupt(first);
-          const next = yield* Effect.forkChild(Effect.flip(save("notes.md", "next\n")));
-          // Two whole saves of another file take longer than the way to the disk that `next` has.
-          yield* save("other.md", "two\n");
-          yield* save("other.md", "two\n");
-          expect(writes).toEqual(["first\n", "two\n", "two\n"]);
-
-          disk.resolve();
-          expect((yield* Fiber.join(next))._tag).toBe("WorkspaceFileChangedError");
-          expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("first\n");
-        }),
-    );
+    // SCIENT-FORK: T3's "lets a client leave while the disk hangs, and keeps the next save waiting"
+    // stubs a write Scient's saves don't make; its counterpart is in WorkspaceFileSystem.scient.test.ts.
 
     it.effect("rejects writes outside the workspace root", () =>
       Effect.gen(function* () {

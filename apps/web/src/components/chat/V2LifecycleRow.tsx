@@ -82,11 +82,9 @@ import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
-// SCIENT-FORK:START — Scient's mark on lifecycle rows.
+// SCIENT-FORK:START — Scient's mark on lifecycle rows, and their reading direction.
 import { ScientTraceSymbolMono } from "~/scient/presentation/ScientTraceSymbol";
-// SCIENT-FORK:START
 import { arrowSequence, ownDirectionProps } from "~/scient/bidi/interfaceDirection";
-// SCIENT-FORK:END
 // SCIENT-FORK:END
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";

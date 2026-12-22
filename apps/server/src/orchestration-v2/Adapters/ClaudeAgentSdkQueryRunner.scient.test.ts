@@ -11,6 +11,7 @@ import { vi } from "vite-plus/test";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ConnectorSessionDelivery from "../../scient/extensions/ConnectorSessionDelivery.ts";
 import * as ExtensionDeliveryReceipts from "../../scient/extensions/ExtensionDeliveryReceipts.ts";
+import type { ClaudeConnectors } from "../../scient/extensions/ClaudeConnectorRegistration.ts";
 import { ExtensionDeliveryReceipts as ExtensionDeliveryReceiptsTag } from "../../scient/extensions/ExtensionsServices.ts";
 import { ClaudeAgentSdkQueryRunner, layerQueryRunner } from "./ClaudeAdapter.ts";
 import { assert, it } from "@effect/vitest";
@@ -176,9 +177,9 @@ describe("Scient connectors and provider-native MCP servers", () => {
 
   /**
    * The production receipt store and the per-credential tracker the session
-   * manager puts on the MCP config, for a credential that delivered both.
+   * manager puts on the MCP config, for a credential that delivered these.
    */
-  const makeReceipt = Effect.gen(function* () {
+  const makeReceipt = Effect.fnUntraced(function* (names = ["github", "linear"]) {
     const receipts = yield* ExtensionDeliveryReceipts.make;
     const delivery = yield* ConnectorSessionDelivery.make.pipe(
       Effect.provideService(ExtensionDeliveryReceiptsTag, receipts),
@@ -194,7 +195,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
       providerInstanceId: ProviderInstanceId.make("claudeAgent"),
       providerSessionId: "credential-1",
       issuedAt: "2026-10-21T00:00:00.000Z",
-      delivered: [entry("github"), entry("linear")],
+      delivered: names.map(entry),
       skipped: [],
     });
     return {
@@ -213,6 +214,10 @@ describe("Scient connectors and provider-native MCP servers", () => {
     beginRegistration?: Effect.Effect<McpConnectorRegistrationReporter>,
     lastNativeServerNames: ReadonlyArray<string> = ["github", "linear"],
     retryMcpInBackground?: (name: string) => boolean,
+    connectors: Pick<ClaudeConnectors, "yielding" | "pluginServers"> = {
+      yielding: ["github", "linear"],
+      pluginServers: {},
+    },
   ) =>
     Effect.gen(function* () {
       const runner = yield* ClaudeAgentSdkQueryRunner;
@@ -230,11 +235,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
         ...(beginRegistration === undefined
           ? {}
           : {
-              yieldToNativeServers: {
-                serverNames: ["github", "linear"],
-                lastNativeServerNames,
-                beginRegistration,
-              },
+              connectors: { ...connectors, lastNativeServerNames, beginRegistration },
             }),
       });
     }).pipe(Effect.provide(realQueryRunner));
@@ -260,7 +261,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
         ...collision("github"),
         { name: "notes", status: "connected", source: "user" },
       ]);
-      const receipt = yield* makeReceipt;
+      const receipt = yield* makeReceipt();
 
       yield* open(receipt.begin);
 
@@ -280,7 +281,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
       Effect.gen(function* () {
         const sdk = yield* stubSdk();
         sdk.mcpServerStatus.mockResolvedValue(collision("github"));
-        const receipt = yield* makeReceipt;
+        const receipt = yield* makeReceipt();
 
         // Every server timed out before, so each one could start in the background.
         yield* open(receipt.begin, undefined, () => true);
@@ -307,7 +308,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
       Effect.gen(function* () {
         const sdk = yield* stubSdk();
         sdk.mcpServerStatus.mockRejectedValue(new Error("mcp_status failed"));
-        const receipt = yield* makeReceipt;
+        const receipt = yield* makeReceipt();
 
         yield* open(receipt.begin, lastNative);
 
@@ -332,7 +333,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
     Effect.gen(function* () {
       const sdk = yield* stubSdk();
       sdk.mcpServerStatus.mockRejectedValueOnce(new Error("mcp_status failed"));
-      const receipt = yield* makeReceipt;
+      const receipt = yield* makeReceipt();
 
       yield* open(receipt.begin);
       assert.deepEqual((yield* receipt.current).delivered, []);
@@ -350,7 +351,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
     Effect.gen(function* () {
       const sdk = yield* stubSdk();
       sdk.mcpServerStatus.mockRejectedValueOnce(new Error("mcp_status failed"));
-      const receipt = yield* makeReceipt;
+      const receipt = yield* makeReceipt();
       yield* open(receipt.begin);
 
       const registration = gate<Registration>();
@@ -370,7 +371,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
     Effect.gen(function* () {
       const sdk = yield* stubSdk();
       sdk.mcpServerStatus.mockRejectedValueOnce(new Error("mcp_status failed"));
-      const receipt = yield* makeReceipt;
+      const receipt = yield* makeReceipt();
       yield* open(receipt.begin);
 
       // Recovery whose registration lists an error for one connector.
@@ -401,7 +402,7 @@ describe("Scient connectors and provider-native MCP servers", () => {
   it.effect("reports connectors a fallback query dropped after two registration timeouts", () =>
     Effect.gen(function* () {
       const sdk = yield* stubSdk();
-      const receipt = yield* makeReceipt;
+      const receipt = yield* makeReceipt();
       const first = gate<Registration>();
       const second = gate<Registration>();
       sdk.setMcpServers.mockImplementationOnce(first.wait).mockImplementationOnce(second.wait);
@@ -426,12 +427,83 @@ describe("Scient connectors and provider-native MCP servers", () => {
     }),
   );
 
+  // The receipt entry `github_key` registers as `linear`, standing in for a plugin's own server.
+  describe("a plugin's own server served with a saved key", () => {
+    const failure = { added: [], removed: [], errors: { linear: "synthetic failure" } };
+    const failed = { delivered: [], skipped: [["github_key", "registration-failed"]] };
+
+    it.effect("reports one the CLI refused, without asking for the native servers", () =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        const receipt = yield* makeReceipt(["github_key"]);
+        const connectors = { yielding: [], pluginServers: { github_key: "linear" } };
+
+        sdk.setMcpServers.mockResolvedValueOnce(failure);
+        yield* open(receipt.begin, [], undefined, connectors);
+        assert.deepEqual(yield* receipt.current, failed);
+        assert.strictEqual(sdk.mcpServerStatus.mock.calls.length, 0);
+
+        // The next query registers it.
+        yield* open(receipt.begin, [], undefined, connectors);
+        assert.deepEqual(yield* receipt.current, { delivered: ["github_key"], skipped: [] });
+      }),
+    );
+
+    it.effect("replaces the plugin's server while another connector gives way", () =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        const receipt = yield* makeReceipt(["github", "github_key"]);
+        sdk.mcpServerStatus.mockResolvedValue([...collision("github"), ...collision("linear")]);
+        sdk.setMcpServers.mockResolvedValueOnce(failure);
+
+        yield* open(receipt.begin, [], undefined, {
+          yielding: ["github"],
+          pluginServers: { github_key: "linear" },
+        });
+
+        assert.deepEqual(sdk.setMcpServers.mock.calls, [
+          [{ scient: mcpServers.scient, linear: mcpServers.linear }],
+        ]);
+        assert.deepEqual(yield* receipt.current, {
+          delivered: [],
+          skipped: [
+            ["github", "name-collision"],
+            ["github_key", "registration-failed"],
+          ],
+        });
+      }),
+    );
+
+    it.effect("reports one a fallback query dropped after two registration timeouts", () =>
+      Effect.gen(function* () {
+        const sdk = yield* stubSdk();
+        const receipt = yield* makeReceipt(["github_key"]);
+        const first = gate<Registration>();
+        const second = gate<Registration>();
+        sdk.setMcpServers.mockImplementationOnce(first.wait).mockImplementationOnce(second.wait);
+
+        const opening = yield* open(receipt.begin, [], undefined, {
+          yielding: [],
+          pluginServers: { github_key: "linear" },
+        }).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* first.reached;
+        yield* TestClock.adjust("90 seconds");
+        yield* second.reached;
+        yield* TestClock.adjust("90 seconds");
+        yield* Fiber.join(opening);
+
+        assert.deepEqual(sdk.setMcpServers.mock.calls.at(-1), [{ scient: mcpServers.scient }]);
+        assert.deepEqual(yield* receipt.current, failed);
+      }),
+    );
+  });
+
   it.effect.each(["collision", "no collision"] as const)(
     "keeps the newer query's outcome when an older query reports last (older sees %s)",
     (olderSees) =>
       Effect.gen(function* () {
         const sdk = yield* stubSdk();
-        const receipt = yield* makeReceipt;
+        const receipt = yield* makeReceipt();
         const older = gate<Status>();
         sdk.mcpServerStatus
           .mockImplementationOnce(older.wait)

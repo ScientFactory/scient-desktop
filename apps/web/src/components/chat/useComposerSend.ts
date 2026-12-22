@@ -1221,10 +1221,7 @@ export function useComposerSend(input: ComposerSendInput) {
         if (scientFeedbackCommand) {
           clearComposerDraftContent(composerDraftTarget);
           if (replyTo) useComposerDraftStore.getState().setReplyTo(composerDraftTarget, replyTo);
-          if (isCurrentRouteThread()) {
-            promptRef.current = "";
-            composerRef.current?.resetCursorState();
-          }
+          writeToEditor("");
           requestFeedback({
             source: "slash-command",
             ...(isServerThread
