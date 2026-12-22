@@ -29,16 +29,6 @@ function charAt(text: SourceText, offset: number): string {
   return offset < 0 || offset >= text.length ? "" : text.slice(offset, offset + 1);
 }
 
-/** Source offset of a normalized offset; never splits a CRLF. */
-export function sourceOffsetOfNormalized(source: SourceText | string, normalized: number): number {
-  return textOf(source).sourceOffset(normalized);
-}
-
-/** Normalized offset (each CRLF one `\n`) of an exact source offset. */
-export function normalizedOffsetOfSource(source: SourceText | string, offset: number): number {
-  return textOf(source).normalizedOffset(offset);
-}
-
 /**
  * Exact source patches for edits made in a normalized view of `source`.
  * Untouched endings keep their bytes; an inserted break takes its line's ending.

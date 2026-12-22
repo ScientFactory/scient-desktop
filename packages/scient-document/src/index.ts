@@ -64,9 +64,7 @@ export {
 export { SourceText, type SourceLineEnding } from "./sourceText.ts";
 export {
   normalizedEditsFromSourcePatches,
-  normalizedOffsetOfSource,
   normalizeSourceLineBreaks,
-  sourceOffsetOfNormalized,
   sourcePatchesFromNormalizedEdits,
   type NormalizedSourceEdit,
 } from "./lineEndings.ts";
