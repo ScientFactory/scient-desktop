@@ -19,6 +19,8 @@ import {
   type MarkdownParseEnvironment,
   type ScientMarkdownProjection,
 } from "./projection";
+import { withMarkdownSourceId } from "./schema";
+import { sourceIdOf } from "./writebackBlocks";
 
 /**
  * Bring a live rich document to a new source text without rebuilding it: nodes of unchanged
@@ -282,11 +284,6 @@ function renamedBlock(block: MarkdownSourceBlock, id: string): MarkdownSourceBlo
   };
 }
 
-function sourceIdOf(node: ProseMirrorNode): string | null {
-  const id = node.attrs.sourceId;
-  return typeof id === "string" && id.length > 0 ? id : null;
-}
-
 /** Rich nodes between two kept ones, and the next blocks that take their place. */
 interface ReplacedRun {
   readonly nodeFrom: number;
@@ -366,38 +363,39 @@ export function applyScientSourceUpdate(
   });
 
   const runs = replacedRuns(plan);
-  const editedIds = editedBlockIds(document, runs, nodes);
 
   // Identities: a kept node keeps its id unless an earlier node already uses it.
   const ids = new Array<string>(nextBlocks.length);
   const used = new Set<string>();
+  const claim = (index: number, preferred: string | null) => {
+    let id = preferred;
+    if (id === null || used.has(id)) {
+      renamedSerial += 1;
+      id = `source-r${renamedSerial}-${nextBlocks[index]!.kind}`;
+    }
+    used.add(id);
+    ids[index] = id;
+    return id;
+  };
   const renames: Array<{ readonly position: number; readonly id: string }> = [];
   for (let node = 0; node < plan.kept.length; node += 1) {
     const next = plan.kept[node]!;
     if (next < 0) continue;
-    let id = sourceIdOf(document.child(node));
-    if (id === null || used.has(id)) {
-      renamedSerial += 1;
-      id = `source-r${renamedSerial}-${nextBlocks[next]!.kind}`;
-      renames.push({ position: positions[node]!, id });
-    }
-    used.add(id);
-    ids[next] = id;
+    const previous = sourceIdOf(document.child(node));
+    const id = claim(next, previous);
+    if (id !== previous) renames.push({ position: positions[node]!, id });
+  }
+  // A whole parse numbers new blocks by position. Reserve matching edits first so an
+  // insertion earlier in the document cannot take their identities.
+  for (const [index, id] of editedBlockIds(document, runs, nodes)) {
+    if (!used.has(id)) claim(index, id);
   }
   const freshNodes = new Map<number, ProseMirrorNode>();
   for (const index of plan.fresh) {
-    let node = nodes.get(index);
+    const node = nodes.get(index);
     if (!node) return null;
-    let id = editedIds.get(index) ?? nextBlocks[index]!.id;
-    if (used.has(id)) {
-      renamedSerial += 1;
-      id = `source-r${renamedSerial}-${nextBlocks[index]!.kind}`;
-    }
-    if (sourceIdOf(node) !== id)
-      node = node.type.create({ ...node.attrs, sourceId: id }, node.content, node.marks);
-    used.add(id);
-    ids[index] = id;
-    freshNodes.set(index, node);
+    const id = ids[index] ?? claim(index, nextBlocks[index]!.id);
+    freshNodes.set(index, sourceIdOf(node) === id ? node : withMarkdownSourceId(node, id));
   }
 
   const tr: Transaction = closeHistory(state.tr)

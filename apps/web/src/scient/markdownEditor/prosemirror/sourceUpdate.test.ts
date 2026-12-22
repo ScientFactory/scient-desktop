@@ -153,6 +153,37 @@ describe("rich source updates", () => {
     );
   });
 
+  it("reserves an edited paragraph's identity before naming earlier insertions", () => {
+    const source = "One.\n\nTwo.\n\nThree.\n\nFour.\n";
+    const { document, ledger, parseEnvironment } = createScientMarkdownProjection(source);
+    const patches = [
+      { start: 6, end: 6, replacement: "A.\n\nB.\n\n" },
+      { start: 12, end: 17, replacement: "Changed" },
+    ];
+    // The whole parser numbers blocks by position, so B gets the old identity of Three.
+    const nextLedger = createMarkdownSourceLedger(applyMarkdownSourcePatches(source, patches));
+    const plan = planScientSourceUpdate({
+      document,
+      ranges: ledger.blocks.map(({ start, end }) => ({ from: start, to: end })),
+      previous: { ledger, environment: parseEnvironment },
+      nextLedger,
+      patches,
+    });
+    const state = EditorState.create({ doc: document });
+    const result = applyScientSourceUpdate(state, plan, buildScientSourceUpdateNodesNow(plan));
+    const nodes = children(result!.state.doc);
+    expect(nodes.map((node) => node.textContent)).toEqual([
+      "One.",
+      "A.",
+      "B.",
+      "Two.",
+      "Changed.",
+      "Four.",
+    ]);
+    expect(nodes[4]!.attrs.sourceId).toBe(document.child(2).attrs.sourceId);
+    expect(new Set(nodes.map((node) => node.attrs.sourceId)).size).toBe(nodes.length);
+  });
+
   it("slices a local definition edit that changes links throughout a long document", async () => {
     const source =
       Array.from({ length: 900 }, (_, index) => `Paragraph ${index} links to [a].\n\n`).join("") +
