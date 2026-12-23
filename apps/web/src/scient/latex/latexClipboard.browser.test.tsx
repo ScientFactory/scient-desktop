@@ -171,6 +171,10 @@ it("drops a note at the pointer in a paragraph the caret has just left", async (
   const moved = document(String.raw`One  word.` + "\n\n" + String.raw`Next Yon\marginpar{A}.`);
   drag(editor, after(editor, "Yon"));
   await expect.poll(() => fixture.source).toBe(moved);
+  // The first drop's rendering of the paragraph has ended: the second must do it again.
+  const target = editor.view.nodeDOM(editor.state.doc.firstChild!.nodeSize) as HTMLElement;
+  expect(target.textContent).toContain("Next Yon");
+  await expect.poll(() => target.style.contentVisibility).toBe("");
   editor.commands.undo();
   drag(editor, after(editor, "Yon"));
   await expect.poll(() => fixture.source).toBe(moved);
