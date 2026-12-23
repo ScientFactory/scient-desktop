@@ -737,8 +737,8 @@ jobs:
 
   # SCIENT-FORK:START — duration-balanced hosted shards, JSON reports and performance suites.
   # apps/server sets `fileParallelism: false` for local runs. On these 4-vCPU runners the Test
-  # step turns it back on with one worker per vCPU, as upstream's server shards do; each file
-  # still runs in its own process.
+  # step turns it back on with one worker per vCPU, as upstream's server shards do; files
+  # outside the shared list still run in their own process.
   test_server:
     # The organization allows 60 concurrent jobs; six runners keep each near six minutes.
     needs: [queue_ci, changes]
