@@ -982,18 +982,24 @@ describe("AccountsService code senders", () => {
 
   it.effect("a sender no site accepted a code from for half a year is forgotten", () =>
     Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-06-01T12:00:00.000Z"));
-      const { service } = yield* makeHarness({ storage: memoryStore() });
-      yield* service.noteCodeSender(["example.com"], "+15550100");
-      yield* TestClock.adjust("120 days");
-      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
-      expect((yield* service.codeSenders(["example.com"])).size).toBe(2);
-      yield* TestClock.adjust("61 days");
-      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+      const storage = memoryStore();
+      // Each day is its own server run on the same store. One server kept open across them would
+      // run its every-minute upkeep for each minute of the year.
+      const senders = (day: string, accepted?: string) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse(`${day}T12:00:00.000Z`));
+          const { service } = yield* makeHarness({ storage });
+          if (accepted) yield* service.noteCodeSender(["example.com"], accepted);
+          return [...(yield* service.codeSenders(["example.com"]))].toSorted();
+        }).pipe(Effect.scoped);
+      const [phone, mail] = ["+15550100", "no-reply@example.com"];
+      expect(yield* senders("2026-06-01", phone)).toEqual([phone]);
+      expect(yield* senders("2026-09-29", mail)).toEqual([phone, mail]);
+      // 181 days after the phone's last code, 61 after the mail's.
+      expect(yield* senders("2026-11-29")).toEqual([mail]);
       // A code accepted again keeps its sender.
-      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
-      yield* TestClock.adjust("179 days");
-      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+      yield* senders("2026-11-29", mail);
+      expect(yield* senders("2027-05-27")).toEqual([mail]);
     }),
   );
 
