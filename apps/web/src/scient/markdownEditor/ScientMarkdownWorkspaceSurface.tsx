@@ -1,9 +1,9 @@
 import { Schema } from "effect";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useEffectEvent } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -13,8 +13,6 @@ import {
 
 import type { MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
-import { Button } from "~/components/ui/button";
-import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import type { FileCitation, LocalApi } from "@t3tools/contracts";
 import { MarkdownCitationActions } from "./MarkdownCitationActions";
 import type { MarkdownCitationSource, MarkdownCiteHandler } from "./markdownCitation";
@@ -50,6 +48,7 @@ import {
 import { showScientRichFenceContextMenu } from "./richFenceContextMenu";
 import { showScientMarkdownTableContextMenu } from "./tableContextMenu";
 import { ScientMarkdownControls } from "./ui/ScientMarkdownControls";
+import { PendingInputNotice } from "./ui/PendingInputNotice";
 import { ScientMarkdownFooter } from "./ui/ScientMarkdownFooter";
 import { useDocumentShortcuts } from "./useDocumentShortcuts";
 import { useEditorPresentation } from "./useEditorPresentation";
@@ -663,43 +662,11 @@ function ScientMarkdownWorkspaceSurfaceOwner(
           }
           controller={controller}
         />
-        {retainedInput && !canEditPendingInput ? (
-          <div role="status" className="px-3 py-2 text-sm">
-            <T>
-              This document has unfinished input in another open editor. Return there to correct or
-              undo it before editing here.
-            </T>
-          </div>
-        ) : null}
-        {pendingWriteback && canEditPendingInput ? (
-          <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-            <span>
-              <T>
-                <Var>{pendingWriteback.message}</Var> Your input remains open here. Correct it or
-                undo the change. It is not saved or protected against an app restart.
-              </T>
-            </span>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => controller.executeKeyboardCommand("markdown.undo")}
-            >
-              <T context="button, undoes the last change">Undo</T>
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() =>
-                void writeTextToClipboard(
-                  JSON.stringify(pendingWriteback.document.toJSON(), null, 2),
-                  namedClipboardTarget("pending document input"),
-                )
-              }
-            >
-              <T>Copy recovery data</T>
-            </Button>
-          </div>
-        ) : null}
+        <PendingInputNotice
+          pending={canEditPendingInput ? pendingWriteback : null}
+          heldElsewhere={retainedInput !== null && !canEditPendingInput}
+          onUndo={() => controller.executeKeyboardCommand("markdown.undo")}
+        />
         <ScientMarkdownFooter controller={controller} updating={updating} />
         {props.citationSource ? (
           <MarkdownCitationActions
