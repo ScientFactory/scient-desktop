@@ -731,7 +731,8 @@ jobs:
         with:
           name: vitest-web-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/vitest-web-${{ matrix.shard }}.json
-          if-no-files-found: ignore
+          # A passing rerun must replace the timings of the attempt that failed.
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
           overwrite: true
           retention-days: 14
 
@@ -892,7 +893,8 @@ jobs:
         with:
           name: vitest-server-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/vitest-server-${{ matrix.shard }}.json
-          if-no-files-found: ignore
+          # A passing rerun must replace the timings of the attempt that failed.
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
           overwrite: true
           retention-days: 14
 

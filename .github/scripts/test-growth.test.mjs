@@ -98,6 +98,35 @@ test("charges new files and real growth, not an existing file's own weight or it
   assert.match(judge({ files: timing.files, sourceLines: 0 }).problems.join(), /86 s of CI time/);
 });
 
+test("moving or splitting a test costs nothing, but tests added along the way count", () => {
+  const spent = (files, times, renames) => {
+    const seconds = new Map(times.map(([path, value]) => [web(path), value]));
+    const timing = timeFiles(files, {
+      seconds,
+      weights,
+      ran: { web: true, server: true },
+      renames: new Map(renames),
+    });
+    return judge({ files: timing.files, sourceLines: 0 }).seconds;
+  };
+  const old = changed("heavy", { deleted: true, net: -9 });
+  const renames = [[web("new"), web("heavy")]];
+  // The same tests under a new name, on a slow run.
+  assert.equal(spent([old, changed("new", { added: true, net: 9 })], [["new", 88]], renames), 0);
+  // Tests moved out of a T3 file are Scient's from now on.
+  assert.equal(spent([changed("new", { added: true, net: 9 })], [["new", 88]], renames), 88);
+  const split = (rest) =>
+    spent(
+      [changed("heavy", { net: -5 }), changed("new", { added: true, net: 5 })],
+      [
+        ["heavy", rest],
+        ["new", 30],
+      ],
+    );
+  assert.equal(split(12), 0);
+  assert.equal(split(42), 30);
+});
+
 test("reports a changed test that no shard timed, unless its suite was not run", () => {
   const files = [
     changed("new", { added: true }),
@@ -120,6 +149,17 @@ test("scales a shard on a slow runner back to the recorded weights", () => {
   const testResults = [result("steady", 4), result("heavy", 84), result("new", 60)];
   const seconds = measuredSeconds([{ suite: "web", report: { testResults } }], weights);
   assert.equal(seconds.get(web("new")), 30);
+});
+
+test("a file without times is unknown, unless every test in it was skipped", () => {
+  const seconds = (status) => {
+    const testResults = [
+      { name: `/repo/${web("new")}`, startTime: 5, assertionResults: [{ status }] },
+    ];
+    return measuredSeconds([{ suite: "web", report: { testResults } }], weights).get(web("new"));
+  };
+  assert.equal(seconds("passed"), undefined);
+  assert.equal(seconds("skipped"), 0);
 });
 
 test("an exception needs both the label and a written reason", () => {

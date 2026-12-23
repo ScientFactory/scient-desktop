@@ -61,6 +61,14 @@ export const addedSourceLines = (diff) =>
     return total + (chunk.slice(chunk.indexOf("\n+++ ") + 5).match(/^\+/gm)?.length ?? 0);
   }, 0);
 
+/** A file whose tests were all skipped may have no times. Any other file without them is unknown. */
+function secondsOf({ startTime, endTime, assertionResults = [] }) {
+  if (Number.isFinite(startTime) && Number.isFinite(endTime) && endTime >= startTime)
+    return (endTime - startTime) / 1_000;
+  const skipped = ({ status }) => ["pending", "skipped", "todo", "disabled"].includes(status);
+  return assertionResults.length > 0 && assertionResults.every(skipped) ? 0 : undefined;
+}
+
 /**
  * Each test file's seconds from the run's reports. A slow runner makes every file in its shard
  * slow, so a shard slower than the recorded weights is scaled back to them.
@@ -73,41 +81,54 @@ export function measuredSeconds(reports, weights) {
       const name = result.name.replaceAll("\\", "/");
       return [
         `apps/${suite}/${name.slice(name.lastIndexOf(marker) + marker.length)}`,
-        // A file whose tests are all skipped has no end time.
-        (result.endTime - result.startTime) / 1_000 || 0,
+        secondsOf(result),
       ];
     });
     const ratios = files
-      .filter(([path]) => weights.get(path) >= 0.5)
+      .filter(([path, measured]) => weights.get(path) >= 0.5 && measured !== undefined)
       .map(([path, measured]) => measured / weights.get(path))
       .sort((a, b) => a - b);
     const slowdown = ratios.length ? Math.max(1, ratios[Math.floor(ratios.length / 2)]) : 1;
-    for (const [path, measured] of files) seconds.set(path, measured / slowdown);
+    for (const [path, measured] of files)
+      if (measured !== undefined) seconds.set(path, measured / slowdown);
   }
   return seconds;
 }
 
 /**
- * What each file adds in seconds: all of a new file, minus a deleted file's recorded time, and an
- * existing file's growth once it is past the noise. `untimed` are files a suite should have
- * reported and did not; `unrecorded` are existing files with no recorded time to compare with.
+ * Seconds each file adds. An existing file, even if moved (`renames`: new path to old), counts only
+ * past the noise, and gives back what it shrank by when it lost cases, so splitting a file is free.
+ * `untimed` files should have been reported; `unrecorded` ones have no recorded time to compare.
  */
-export function timeFiles(files, { seconds, weights, ran }) {
+export function timeFiles(files, { seconds, weights, ran, renames = new Map() }) {
   const untimed = [];
   const unrecorded = [];
+  const deleted = new Set(files.filter((file) => file.deleted).map((file) => file.path));
+  // A test moved from a T3 file is not in `deleted`, so it stays a new file.
+  const movedFrom = (file) => {
+    const old = file.added ? renames.get(file.path) : undefined;
+    return deleted.has(old) ? old : undefined;
+  };
+  const moved = new Set(files.map(movedFrom).filter(Boolean));
   const timed = files.map((file) => {
     const suite = /^apps\/(web|server)\//.exec(file.path)?.[1];
-    const recorded = weights.get(file.path);
-    if (file.deleted) return { ...file, seconds: -(recorded ?? 0) };
+    if (file.deleted)
+      return { ...file, seconds: moved.has(file.path) ? 0 : -(weights.get(file.path) ?? 0) };
     const measured = seconds.get(file.path);
     if (measured === undefined) {
       if (suite && ran[suite]) untimed.push(file.path);
       return { ...file, seconds: 0 };
     }
-    if (file.added) return { ...file, seconds: measured };
-    if (recorded === undefined) unrecorded.push(file.path);
-    const grew = recorded !== undefined && measured > recorded * LIMITS.noise;
-    return { ...file, seconds: grew ? measured - recorded : 0 };
+    const old = movedFrom(file);
+    if (file.added && !old) return { ...file, seconds: measured };
+    const recorded = weights.get(old ?? file.path);
+    if (recorded === undefined) {
+      unrecorded.push(file.path);
+      return { ...file, seconds: 0 };
+    }
+    const net = file.net + (files.find(({ path }) => path === old)?.net ?? 0);
+    const counts = measured > recorded * LIMITS.noise || (net < 0 && measured < recorded);
+    return { ...file, seconds: counts ? measured - recorded : 0 };
   });
   return { files: timed, untimed, unrecorded };
 }
@@ -124,7 +145,8 @@ export function judge({ files, sourceLines, untimed = [] }) {
     );
   if (seconds > LIMITS.seconds)
     problems.push(
-      `Its new tests take ${Math.round(seconds)} s of CI time. The limit is ${LIMITS.seconds} s.`,
+      `Its tests add ${Math.round(seconds)} s of CI time. The limit is ${LIMITS.seconds} s. ` +
+        "If one existing file was only slow this once, rerun its shard.",
     );
   return { cases, seconds, allowed, problems, untimed };
 }
@@ -212,9 +234,10 @@ export function check({ base, head, reports, ran, pull }) {
   };
   // Tests without rename detection, so a T3 test moved to a Scient name counts as Scient's; a
   // Scient test that only moves is a removal and an addition that cancel out.
-  const diff = (renames, ...paths) =>
-    git("diff", "-U0", renames, "--no-ext-diff", base, head, "--", ...paths);
-  const changed = changedTests(diff("--no-renames", "*.test.*", "*.spec.*", "*.story.*"), {
+  const diff = (options, ...paths) =>
+    git("diff", ...options, "--no-ext-diff", base, head, "--", ...paths);
+  const tests = ["*.test.*", "*.spec.*", "*.story.*"];
+  const changed = changedTests(diff(["-U0", "--no-renames"], ...tests), {
     upstreamBefore: upstream(base),
     upstreamAfter: upstream(head),
   });
@@ -225,10 +248,15 @@ export function check({ base, head, reports, ran, pull }) {
       ),
     ),
   );
-  const timing = timeFiles(changed, { seconds: measuredSeconds(reports, weights), weights, ran });
+  const moves = diff(["--name-status", "-z", "-M", "--diff-filter=R"], ...tests);
+  const renames = new Map(
+    [...moves.matchAll(/R\d+\0([^\0]+)\0([^\0]+)\0/g)].map(([, old, path]) => [path, old]),
+  );
+  const seconds = measuredSeconds(reports, weights);
+  const timing = timeFiles(changed, { seconds, weights, ran, renames });
   const verdict = judge({
     files: timing.files,
-    sourceLines: addedSourceLines(diff("-M", ":!.repos")),
+    sourceLines: addedSourceLines(diff(["-U0", "-M"], ":!.repos")),
     untimed: timing.untimed,
   });
   const granted = exception(pull);
