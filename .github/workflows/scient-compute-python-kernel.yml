@@ -9,7 +9,8 @@
 #
 # Every proof runs on the four computers Scient ships for: Apple Silicon, Intel
 # Mac, Windows x64 and Linux x64. Macs run theirs in the `macos` job. The Intel Mac
-# runs nightly, and in pull requests that change how Compute is installed or set up.
+# runs nightly, before every release, and in pull requests that change how Compute is
+# installed or set up.
 name: Scient Compute Python Kernel
 
 on:
@@ -28,7 +29,8 @@ on:
         default: false
       # `linux` when only broad inputs (dependencies, configuration, workspace
       # code) changed, `no-intel` when nothing about installing or setting up Compute did;
-      # see compute-ci-gate.mjs. Anything else runs all four.
+      # see compute-ci-gate.mjs. `intel` is what a release still has to prove. Anything else
+      # runs all four.
       platforms:
         type: string
         default: all
@@ -47,12 +49,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: scient-compute-python-kernel-${{ github.event.pull_request.number || github.sha }}
+  # A Beta and a stable candidate can start from one commit; neither may wait for the other.
+  group: scient-compute-python-kernel-${{ github.event.pull_request.number || github.sha }}${{ inputs.platforms == 'intel' && format('-release-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   managed_python:
-    if: ${{ inputs.managed_python }}
+    if: ${{ inputs.managed_python && inputs.platforms != 'intel' }}
     name: Managed Python toolkits / ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -131,7 +134,7 @@ jobs:
         run: vp test bench --run src/scient/compute/ManagedPythonProduct.bench.ts --maxWorkers=1
 
   managed_recipes:
-    if: ${{ inputs.managed_python && inputs.platforms != 'linux' }}
+    if: ${{ inputs.managed_python && inputs.platforms != 'linux' && inputs.platforms != 'intel' }}
     name: Managed Python recipes / windows-2025
     runs-on: windows-2025
     timeout-minutes: 20
@@ -190,7 +193,7 @@ jobs:
         run: vp test run src/scient/compute/ComputeRecipe.live.test.ts --maxWorkers=1
 
   real_kernel:
-    if: ${{ inputs.real_kernel || inputs.python_product }}
+    if: ${{ (inputs.real_kernel || inputs.python_product) && inputs.platforms != 'intel' }}
     name: Real kernel / ${{ matrix.runner }}${{ matrix.python != 'both' && format(' / Python {0}', matrix.python) || '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -359,7 +362,7 @@ jobs:
       # One job per computer (Apple Silicon runs these in `macos`). The three proofs share only
       # setup: each runs from a clean start (compute-roles.mjs) whatever an earlier one did.
       matrix:
-        include: ${{ fromJSON(inputs.platforms == 'linux' && '[{"runner":"ubuntu-24.04"}]' || inputs.platforms == 'no-intel' && '[{"runner":"ubuntu-24.04"},{"runner":"windows-2025"}]' || '[{"runner":"ubuntu-24.04"},{"runner":"windows-2025"},{"runner":"macos-15-intel"}]') }}
+        include: ${{ fromJSON(inputs.platforms == 'linux' && '[{"runner":"ubuntu-24.04"}]' || inputs.platforms == 'no-intel' && '[{"runner":"ubuntu-24.04"},{"runner":"windows-2025"}]' || inputs.platforms == 'intel' && '[{"runner":"macos-15-intel"}]' || '[{"runner":"ubuntu-24.04"},{"runner":"windows-2025"},{"runner":"macos-15-intel"}]') }}
     defaults:
       run:
         shell: bash
@@ -529,7 +532,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.platforms == 'no-intel' && '[{"runner":"macos-15","target":"darwin-arm64","languages":true}]' || '[{"runner":"macos-15","target":"darwin-arm64","languages":true},{"runner":"macos-15-intel","target":"darwin-x64","languages":false}]') }}
+        include: ${{ fromJSON(inputs.platforms == 'no-intel' && '[{"runner":"macos-15","target":"darwin-arm64","languages":true}]' || inputs.platforms == 'intel' && '[{"runner":"macos-15-intel","target":"darwin-x64","languages":false}]' || '[{"runner":"macos-15","target":"darwin-arm64","languages":true},{"runner":"macos-15-intel","target":"darwin-x64","languages":false}]') }}
     defaults:
       run:
         shell: bash

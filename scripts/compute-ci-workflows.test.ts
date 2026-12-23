@@ -35,8 +35,10 @@ describe("Compute CI suite selection", () => {
         },
       },
       jobs: {
-        real_kernel: { if: "${{ inputs.real_kernel || inputs.python_product }}" },
-        managed_python: { if: "${{ inputs.managed_python }}" },
+        real_kernel: {
+          if: "${{ (inputs.real_kernel || inputs.python_product) && inputs.platforms != 'intel' }}",
+        },
+        managed_python: { if: "${{ inputs.managed_python && inputs.platforms != 'intel' }}" },
       },
     });
   });
@@ -214,14 +216,17 @@ describe("Compute CI suite selection", () => {
     const runners =
       platforms === "linux"
         ? ["ubuntu-24.04"]
-        : all.filter((runner) => platforms !== "no-intel" || runner !== "macos-15-intel");
+        : platforms === "intel"
+          ? ["macos-15-intel"]
+          : all.filter((runner) => platforms !== "no-intel" || runner !== "macos-15-intel");
     const on = (proof: boolean) => (proof ? runners : undefined);
     return Object.fromEntries(
       Object.entries({
         managed: on(managed_python),
         kernel: on(real_kernel),
         languages: on(real_kernel),
-        product: real_kernel || python_product ? ["ubuntu-24.04"] : undefined,
+        product:
+          platforms !== "intel" && (real_kernel || python_product) ? ["ubuntu-24.04"] : undefined,
       }).filter(([, runners]) => runners !== undefined),
     );
   };
@@ -231,7 +236,7 @@ describe("Compute CI suite selection", () => {
     for (const real_kernel of [true, false])
       for (const managed_python of [true, false])
         for (const python_product of [true, false, undefined])
-          for (const platforms of ["all", "no-intel", "linux", undefined]) {
+          for (const platforms of ["all", "no-intel", "intel", "linux", undefined]) {
             const inputs = { real_kernel, managed_python, python_product, platforms };
             expect(runnersOf(inputs), JSON.stringify(inputs)).toEqual(selected(inputs));
           }
@@ -252,6 +257,27 @@ describe("Compute CI suite selection", () => {
     const both = { real_kernel: true, managed_python: true, platforms: "all" };
     for (const leg of legsOf("macos", both))
       expect(leg.target, String(leg.runner)).toBe(evaluate(target, { matrix: leg }));
+  });
+
+  it("proves the Intel Mac before a release is published, whatever the pull requests skipped", () => {
+    const { jobs: release } = workflow("release.yml") as {
+      jobs: Record<string, { if: string; needs: Array<string>; with?: object; uses?: string }>;
+    };
+    expect(release.intel_compute).toMatchObject({
+      uses: "./.github/workflows/scient-compute-python-kernel.yml",
+      with: { platforms: "intel" },
+    });
+    expect(release.publish!.needs).toContain("intel_compute");
+    const outputs = { publish_release: "true", rehearsal: "false" };
+    const publishes = (result: string) =>
+      evaluate(release.publish!.if, {
+        needs: {
+          preflight: { result: "success", outputs },
+          assemble: { result: "success" },
+          intel_compute: { result },
+        },
+      });
+    expect(["success", "failure", "cancelled", "skipped"].filter(publishes)).toEqual(["success"]);
   });
 
   it("finds an Intel leg that is missing or listed twice, or a proof step that did not run", () => {
@@ -515,7 +541,7 @@ describe("Compute CI suite selection", () => {
         },
         // Windows, where managed_python is longest, qualifies recipes beside it.
         managed_recipes: {
-          if: "${{ inputs.managed_python && inputs.platforms != 'linux' }}",
+          if: "${{ inputs.managed_python && inputs.platforms != 'linux' && inputs.platforms != 'intel' }}",
           "runs-on": "windows-2025",
           steps: expect.arrayContaining([
             expect.objectContaining({

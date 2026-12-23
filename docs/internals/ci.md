@@ -218,7 +218,8 @@ publishing candidate waits at the protected `production` environment after assem
 artifact can be accepted before publication. macOS publication requires signing and notarization;
 Windows uses Azure Trusted Signing unless an unsigned installer is explicitly approved for that
 candidate. Non-publishing rehearsals may be unsigned, but they never create or overwrite a tag or
-release.
+release. Beta and stable publication both also wait for the Intel Mac's Compute checks, which pull
+requests mostly skip.
 
 Preflight shares pnpm's lockfile verification results with the desktop build jobs through a small
 artifact. This avoids repeating dependency checks, especially on Windows, without transferring the
@@ -301,7 +302,9 @@ The required `Check` gate includes applicable native Compute suites, selected by
 - The Intel Mac runs only for changes to how Compute is installed or set up (`COMPUTE_SETUP` in the
   gate): managed Python, its recipes and toolkits, the R, Julia and bridge kernels, the shared
   download code, and the native jobs themselves. Other Compute changes run on Apple Silicon,
-  Windows and Linux, and the nightly run finds a problem only the Intel Mac has.
+  Windows and Linux. The nightly run finds a problem only the Intel Mac has, and
+  [`release.yml`](../../.github/workflows/release.yml) runs the Intel Mac on the exact commit beside
+  the builds, so none is published without it.
 
 Both suites stay enabled on every platform by default for reusable callers and manual dispatch,
 which can also select either suite. The nightly run, and any main push that cannot reuse queue
