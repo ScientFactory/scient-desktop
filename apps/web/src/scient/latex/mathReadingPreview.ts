@@ -1,19 +1,31 @@
+import { mathReadingPriority, mathReadingPriorityRevision } from "./mathReadingPriority";
 import { latexReadingCacheBudget } from "./latexReadingCache";
 import { MathfieldElement, type MacroDictionary } from "mathlive";
 import type { DocumentMathMacro } from "./latexDocumentMacros";
 import { mathSymbolMacros } from "./mathSymbolPresentation";
+import { withOptionalForms } from "./mathOptionalMacros";
 import staticMathStyles from "mathlive/static.css?inline";
 import { mathLanguageStyles } from "./mathTextFormatting";
 import type { MathPreviewContext, MathPreviewRequest } from "./mathReadingPreviewProtocol";
 
-let previewStyleText: string | undefined;
+// Detached and never populated with formula markup or exposed to a caller.
+const previewTemplates = new WeakMap<Document, DocumentFragment>();
 
-function mathReadingStyles() {
+function previewTemplate(doc: Document) {
+  const cached = previewTemplates.get(doc);
+  if (cached) return cached;
+  const template = doc.createDocumentFragment();
+  const style = doc.createElement("style");
   // Every formula uses the same CSS. Strip global font declarations once.
-  return (previewStyleText ??= `${staticMathStyles.replace(/@font-face\s*\{[^}]*\}/gu, "")}
+  style.textContent = `${staticMathStyles.replace(/@font-face\s*\{[^}]*\}/gu, "")}
     ::selection { background: transparent; color: inherit; }
     ${mathLanguageStyles}
-  `);
+  `;
+  const content = doc.createElement("span");
+  content.dataset.mathPreviewContent = "";
+  template.append(style, content);
+  previewTemplates.set(doc, template);
+  return template;
 }
 /** Passive completion state stays inside the shadow root, outside the editor's DOM observer. */
 export function mathReadingPreviewReady(element: Element): boolean {
@@ -31,17 +43,12 @@ export function mathReadingPreviewReady(element: Element): boolean {
 /** Keep mathematical layout independent of prose CSS and document invalidation. */
 export function installMathReadingPreview(element: HTMLElement): ShadowRoot {
   const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
-  if (root.querySelector("[data-math-preview-content]")) return root;
+  if (root.firstChild && root.querySelector("[data-math-preview-content]")) return root;
   // Fonts are already bundled globally by MathLive's fonts.css. A style
   // element per formula, not one shared adopted stylesheet: Chromium parses
   // identical text once, while every adopter of a shared sheet made each later
   // style update cost time in proportion to all formulas in the document.
-  const style = document.createElement("style");
-  style.textContent = mathReadingStyles();
-  root.append(style);
-  const content = document.createElement("span");
-  content.dataset.mathPreviewContent = "";
-  root.append(content);
+  root.appendChild(previewTemplate(element.ownerDocument).cloneNode(true));
   return root;
 }
 
@@ -51,6 +58,12 @@ const dictionaries = new WeakMap<object, MacroDictionary>();
 function previewMacros(macros: Readonly<Record<string, DocumentMathMacro>>) {
   const cached = dictionaries.get(macros);
   if (cached) return cached;
+  const dictionary = { ...defaultMacros(), ...withOptionalForms(macros) };
+  dictionaries.set(macros, dictionary);
+  return dictionary;
+}
+
+function defaultMacros() {
   // The static renderer replaces rather than extends its macro dictionary.
   // Obtain the library's defaults once, including built-in aliases, using a
   // temporary connected field. It owns no user input or document listeners.
@@ -66,9 +79,13 @@ function previewMacros(macros: Readonly<Record<string, DocumentMathMacro>>) {
       host.remove();
     }
   }
-  const dictionary = { ...defaults, ...macros };
-  dictionaries.set(macros, dictionary);
-  return dictionary;
+  return defaults;
+}
+
+type PreviewPriority = Element | (() => number) | undefined;
+function readPriority(priority: PreviewPriority) {
+  if (typeof priority === "function") return priority();
+  return priority ? mathReadingPriority(priority) : 0;
 }
 
 type PreviewJob = {
@@ -82,18 +99,19 @@ type PreviewJob = {
     symbol,
     {
       complete: (markup: string | null, cached?: boolean, transient?: boolean) => void;
-      priority: () => number;
+      priority: PreviewPriority;
     }
   >;
 };
-// The worker processes messages in order. A short queue keeps it converting
-// while Chromium lays out the paper, and limits the backlog ahead of new input.
-const inFlight: PreviewJob[] = [];
-const LOOKAHEAD = 8;
+const pending = new Map<number, PreviewJob>();
 const requests = new Map<string, PreviewJob>();
 const markupCache = latexReadingCacheBudget.cache<string | null>("formula");
 let worker: Worker | undefined;
 let ready = false;
+let active: PreviewJob | undefined;
+// A single synchronous converter replies in post order. Keep a small window
+// of work in its inbox during large opens so a busy renderer does not idle it.
+const posted: PreviewJob[] = [];
 let sequence = 0;
 let deadline: ReturnType<typeof setTimeout> | undefined;
 let idle: ReturnType<typeof setTimeout> | undefined;
@@ -147,14 +165,50 @@ function mathReadingPreviewKey(
   return JSON.stringify([contextFor(macros, colors).id, display, source]);
 }
 
+// Cache only the dispatch order, never the visibility used for cache admission.
+// Pending membership, shared subscribers and observer changes invalidate the order.
+// Arbitrary priority callbacks may change between any two dispatch windows.
+let ranked: { revision: number; jobs: PreviewJob[] } | undefined;
+function dispatchWindow() {
+  const slots = 8 - posted.length - (active ? 1 : 0);
+  if (slots <= 0) return [];
+  const revision = mathReadingPriorityRevision();
+  if (!ranked || ranked.revision !== revision) {
+    let dynamic = false;
+    const order = [];
+    for (const job of pending.values()) {
+      let priority = -Infinity;
+      for (const subscriber of job.subscribers.values()) {
+        if (typeof subscriber.priority === "function") dynamic = true;
+        priority = Math.max(priority, readPriority(subscriber.priority));
+      }
+      order.push({ job, priority });
+    }
+    // Stable sort in Map insertion order for ties. Consume from the end.
+    const jobs = order
+      .sort((a, b) => b.priority - a.priority || a.job.id - b.job.id)
+      .map(({ job }) => job)
+      .reverse();
+    if (dynamic) {
+      ranked = undefined;
+      return jobs.slice(-slots).reverse();
+    }
+    ranked = { revision, jobs };
+  }
+  return ranked.jobs.splice(-slots).reverse();
+}
+
 function stopWorker() {
+  ranked = undefined;
+  for (const job of posted.splice(0)) {
+    if (job.subscribers.size) pending.set(job.id, job);
+  }
   clearTimeout(deadline);
   clearTimeout(idle);
   worker?.terminate();
   worker = undefined;
   ready = false;
   sentContexts.clear();
-  inFlight.length = 0;
 }
 
 function remember(key: string, markup: string | null, reading: boolean) {
@@ -180,7 +234,7 @@ export function retainMathReadingPreview(
 }
 
 function deliver(job: PreviewJob, markup: string | null, transient = false) {
-  if (requests.get(job.key) === job) requests.delete(job.key);
+  requests.delete(job.key);
   for (const [id, subscriber] of job.subscribers) {
     job.subscribers.delete(id);
     try {
@@ -193,43 +247,53 @@ function deliver(job: PreviewJob, markup: string | null, transient = false) {
   }
 }
 
-function unavailable() {
-  stopWorker();
-  const jobs = [...requests.values()];
-  requests.clear();
-  for (const job of jobs) deliver(job, null, true);
-}
-
-function watchFirst() {
+function finish(markup: string | null, transient = false) {
   clearTimeout(deadline);
-  const job = inFlight[0];
-  if (job)
-    deadline = setTimeout(() => {
-      stopWorker();
-      deliver(job, null, true);
-      pump();
-    }, 3000);
-}
-
-function finish(markup: string | null) {
-  const job = inFlight.shift()!;
-  watchFirst();
+  const job = active;
+  active = posted.shift();
+  if (active) armDeadline();
   try {
-    if (job.subscribers.size && markup !== null)
-      remember(
-        job.key,
-        markup,
-        [...job.subscribers.values()].some((subscriber) => subscriber.priority() >= 2),
-      );
-    deliver(job, markup);
+    if (job?.subscribers.size) {
+      if (markup !== null)
+        remember(
+          job.key,
+          markup,
+          [...job.subscribers.values()].some(
+            (subscriber) => readPriority(subscriber.priority) >= 2,
+          ),
+        );
+      deliver(job, markup, transient);
+    }
   } finally {
     pump();
   }
 }
 
-function pump(): void {
+let preparingDefaults = false;
+
+/** Overlap converter startup and the one-time MathLive seed with project
+ * assembly. Never queue a formula, focus a field or wait on idle work. */
+export function warmMathReadingPreview() {
+  if (!worker && typeof Worker !== "undefined") pump(true);
+  if (defaults || preparingDefaults || typeof requestIdleCallback !== "function") return;
+  preparingDefaults = true;
+  requestIdleCallback((idle) => {
+    preparingDefaults = false;
+    if (defaults || !worker || idle.timeRemaining() < 10 || !document.body) return;
+    if (document.activeElement?.matches("input,textarea,[contenteditable=true],math-field")) return;
+    try {
+      defaultMacros();
+    } catch {
+      // Speculative only. The first actual subscriber can initialize normally.
+    }
+  });
+}
+
+function pump(warm = false) {
   clearTimeout(idle);
-  if (!requests.size) {
+  if (active && (!pending.size || posted.length >= 7)) return;
+  if (!warm && pending.size === 0) {
+    // Keep the converter warm across ordinary view switches, then release it.
     idle = setTimeout(stopWorker, 30_000);
     return;
   }
@@ -247,61 +311,74 @@ function pump(): void {
             clearTimeout(deadline);
             ready = true;
             pump();
-          } else if (inFlight.length && event.data.id === inFlight[0]!.id)
-            finish(event.data.markup ?? null);
+          } else if (event.data.id === active?.id) finish(event.data.markup ?? null);
         },
       );
-      const failed = () => {
-        if (worker === owner) unavailable();
+      const unavailable = () => {
+        if (worker !== owner) return;
+        stopWorker();
+        const jobs = [...pending.values()];
+        pending.clear();
+        const current = active;
+        active = undefined;
+        if (current) deliver(current, null, true);
+        for (const job of jobs) deliver(job, null, true);
       };
       worker.addEventListener("error", (event) => {
         event.preventDefault();
-        failed();
+        unavailable();
       });
-      deadline = setTimeout(failed, import.meta.env.DEV ? 60_000 : 15_000);
+      deadline = setTimeout(unavailable, import.meta.env.DEV ? 60_000 : 15_000);
     } catch {
-      unavailable();
+      stopWorker();
+      const jobs = [...pending.values()];
+      pending.clear();
+      for (const job of jobs) deliver(job, null, true);
     }
     return;
   }
   if (!ready) return;
-  while (inFlight.length < LOOKAHEAD) {
-    let active: PreviewJob | undefined;
-    let maximum = -Infinity;
-    for (const job of requests.values()) {
-      if (inFlight.includes(job)) continue;
-      let priority = -Infinity;
-      for (const subscriber of job.subscribers.values())
-        priority = Math.max(priority, subscriber.priority());
-      if (priority > maximum) {
-        active = job;
-        maximum = priority;
-      }
+  for (const job of dispatchWindow()) {
+    pending.delete(job.id);
+    if (active) posted.push(job);
+    else {
+      active = job;
+      armDeadline();
     }
-    if (!active) return;
     try {
-      const resetContexts = sentContexts.size >= 16 && !sentContexts.has(active.contextId);
-      // Send a document's dictionary once per worker, rather than cloning the
-      // full dictionary hundreds of times while its formulas open.
-      const input: MathPreviewRequest = {
-        id: active.id,
-        source: active.source,
-        display: active.display,
-        contextId: active.contextId,
-        ...(resetContexts ? { resetContexts: true } : {}),
-        ...(!sentContexts.has(active.contextId) ? { context: active.context } : {}),
-      };
-      worker.postMessage(input, []);
-      if (resetContexts) sentContexts.clear();
-      sentContexts.add(active.contextId);
-      inFlight.push(active);
-      if (inFlight.length === 1) watchFirst();
+      postPreview(worker, job);
     } catch {
       stopWorker();
-      deliver(active, null, true);
-      return pump();
+      finish(null, true);
+      return;
     }
   }
+}
+
+function armDeadline() {
+  // Bound a pathological formula without blocking the renderer or losing its
+  // source. The remaining formulas resume in a fresh worker.
+  deadline = setTimeout(() => {
+    stopWorker();
+    finish(null, true);
+  }, 3000);
+}
+
+function postPreview(worker: Worker, job: PreviewJob) {
+  const resetContexts = sentContexts.size >= 16 && !sentContexts.has(job.contextId);
+  // Send a document's dictionary once per worker, rather than cloning the
+  // full dictionary hundreds of times while its formulas open.
+  const input: MathPreviewRequest = {
+    id: job.id,
+    source: job.source,
+    display: job.display,
+    contextId: job.contextId,
+    ...(resetContexts ? { resetContexts: true } : {}),
+    ...(!sentContexts.has(job.contextId) ? { context: job.context } : {}),
+  };
+  worker.postMessage(input, []);
+  if (resetContexts) sentContexts.clear();
+  sentContexts.add(job.contextId);
 }
 
 /** Share immutable markup and in-flight work; cancellation belongs to each view. */
@@ -311,11 +388,11 @@ export function mathReadingPreview(
   macros: Readonly<Record<string, DocumentMathMacro>>,
   colors: Readonly<Record<string, string>> | undefined,
   complete: (markup: string | null, cached?: boolean, transient?: boolean) => void,
-  priority: () => number = () => 0,
+  priority?: PreviewPriority,
 ) {
   const context = contextFor(macros, colors);
   const key = mathReadingPreviewKey(source, display, macros, colors);
-  const cached = markupCache.get(key, priority() >= 2);
+  const cached = markupCache.get(key, readPriority(priority) >= 2);
   if (cached !== undefined) {
     complete(cached, true);
     return () => {};
@@ -332,17 +409,25 @@ export function mathReadingPreview(
       subscribers: new Map(),
     };
     requests.set(key, job);
+    pending.set(job.id, job);
   }
   const subscriber = Symbol();
   job.subscribers.set(subscriber, { complete, priority });
+  if (pending.has(job.id)) ranked = undefined;
   pump();
   return () => {
     if (!job.subscribers.delete(subscriber)) return;
+    if (pending.has(job.id)) ranked = undefined;
     if (job.subscribers.size) return;
+    pending.delete(job.id);
     if (requests.get(key) === job) requests.delete(key);
-    // Only the first expansion can block the queue. Drain later replies in
-    // order without restarting the worker or disturbing other subscribers.
-    if (inFlight[0] === job) stopWorker();
-    pump();
+    if (active === job) {
+      // A converter cannot process a cancellation while stuck in synchronous
+      // expansion. Release its owner and resume other views in a fresh worker;
+      // late responses from the terminated worker are already owner-guarded.
+      active = undefined;
+      stopWorker();
+      pump();
+    } else if (pending.size === 0 && !active) pump();
   };
 }

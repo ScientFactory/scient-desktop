@@ -48,6 +48,7 @@ export function useChatMarkdownSurfaceGuards(input: {
     environmentId,
     cwd,
     idKind: "surface",
+    observePending: false,
     genericPendingIds,
     onAttention: handleMarkdownAttention,
   });

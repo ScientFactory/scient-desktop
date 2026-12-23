@@ -87,7 +87,11 @@ describe("incremental visual worker input", () => {
     expect(state.expand(delta)).toBeNull();
     expect(createVisualProcessingState().expand(delta)).toBeNull();
     const small = createVisualProcessingState(4, 1);
-    small.retain(1, input.projection);
+    expect(state.has(1)).toBe(false);
+    expect(state.has(2)).toBe(true);
+    expect(small.sizeOf(input.projection)).toBe(JSON.stringify(input.projection).length * 2);
+    expect(small.retain(1, input.projection)).toBe(false);
+    expect(small.has(1)).toBe(false);
     expect(small.expand(delta)).toBeNull();
   });
 });

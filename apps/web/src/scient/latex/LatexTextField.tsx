@@ -22,7 +22,7 @@ import {
 } from "./latexEditRanges";
 
 export const LatexDraftContext = createContext<{
-  reportDraft: (id: string, pending: boolean) => void;
+  reportDraft: (id: string, pending: boolean, cell?: HTMLElement) => void;
   undo: (redo: boolean) => void;
   commit?: (change: () => void | boolean) => boolean;
   saveError?: string | null;

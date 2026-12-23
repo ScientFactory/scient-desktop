@@ -12,6 +12,69 @@ import { readablePackageDeclarations, visualProjectContext } from "./latexProjec
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexExamSetup } from "./latexExamLists";
 
+it("scopes the APS comparison commands to REVTeX and respects local overrides", () => {
+  const setup = (head: string) => latexDocumentMathSetup(head + "\n\\begin{document}").macros;
+  expect(setup("\\documentclass{article}")["agt"]).toBeUndefined();
+  expect(setup("\\documentclass{beamer}")["alt"]).toBeUndefined();
+  expect(setup("\\documentclass[aps]{revtex4-2}")["agt"]?.def).toBe("\\gtrsim");
+  expect(setup("\\usepackage{revsymb}")["alt"]?.def).toBe("\\lesssim");
+  expect(setup("\\documentclass{revtex4-2}\\renewcommand{\\agt}{x}")["agt"]?.def).toBe("x");
+});
+
+it("only reads optional defaults and conditionals with an exact supported template", () => {
+  const setup = latexDocumentMathSetup(String.raw`\newcommand{\fraction}[2][1]{\frac{#1}{#2}}
+\newcommand{\reverse}[2][1]{\frac{#2}{#1}}
+\newcommand{\duplicate}[2][1]{\frac{#1}{\sqrt{#2#2}}}
+\newcommand{\branch}[2][\right]{\ifx#1\right\left.#2\right\rvert\else\input{p}#2#1\rvert\fi}
+\newcommand{\danger}[2][\right]{\relax \ifx#1\right\relax \left.\else\input{p}\fi#2#1\rvert}
+\newcommand{\unknown}[2][\undef]{\frac{#1}{#2}}
+\begin{document}`);
+  expect(setup.macros["fraction"]).toMatchObject({ args: 1, def: "\\frac{1}{#1}" });
+  expect(setup.unsupported).toEqual(
+    expect.arrayContaining(["danger", "reverse", "unknown", "duplicate", "branch"]),
+  );
+});
+
+it("protects unsupported optional values without locking the next formula", () => {
+  const source = String.raw`\documentclass{article}
+\newcommand{\ratio}[2][1]{\frac{#1}{#2}}
+\begin{document}
+\[\ratio[\unknown]{y}\]
+
+\[\ratio[2]{y}\]
+\end{document}`;
+  const displays = projectLatexVisualDocument(source).blocks.map((block) => block.node);
+  expect(displays.map((node) => !!node.attrs?.lockedSource)).toEqual([true, false]);
+});
+
+it("copies a known macro at the point of a literal let and allows an explicit reset", () => {
+  const { macros, unsupported } =
+    latexDocumentMathSetup(String.raw`\newcommand{\envert}[1]{\left\lvert#1\right\rvert}
+\let\abs = \envert
+\renewcommand{\envert}[1]{(#1)}
+\let\C\relax
+\newcommand{\C}{\mathbb{C}}
+\begin{document}`);
+  expect(macros["abs"]).toMatchObject({ def: "\\left\\lvert#1\\right\\rvert", args: 1 });
+  expect(macros["envert"]?.def).toBe("(#1)");
+  expect(macros["C"]?.def).toBe("\\mathbb{C}");
+  expect(unsupported).toEqual([]);
+});
+
+it("keeps unknown, conditional, recursive and unresolved aliases opaque", () => {
+  const { unsupported } = latexDocumentMathSetup(String.raw`\let\future=\later
+\newcommand{\later}{x}
+\iffoo\let\maybe\later\fi
+\newcommand{\looped}{\looped}
+\let\bad=\looped
+\let\reset\relax
+\let\primitive\input
+\begin{document}`);
+  expect(unsupported).toEqual(
+    expect.arrayContaining(["future", "maybe", "bad", "reset", "primitive"]),
+  );
+});
+
 const file = (contents: string, id: string): VisualProjectFile => ({
   contents,
   revision: `revision-${id}`,
@@ -32,6 +95,31 @@ function open(root: string, entries: Record<string, string>) {
   const projection = projectLatexVisualDocument(document.source, 0, context.setupSource);
   return { files, document, context, projection };
 }
+
+it("keeps a missing literal preamble include in the file and watches for its arrival", () => {
+  const source = "\\include{version}\n\\begin{document}\nValue $x$.\n\\end{document}";
+  const { document, context, files, projection } = open("main.tex", { "main.tex": source });
+  expect(document.source).toBe(source);
+  expect(context.absent).toContain("version.tex");
+  expect(context.setupSource).not.toContain("\\include{version}");
+  expect(projection.rawBlocks).toBe(0);
+  const pending = assembleVisualProject("main.tex", files, {});
+  expect(visualProjectContext("main.tex", pending, files, {}).setupSource).toContain(
+    "\\include{version}",
+  );
+  const unreadable = new Set(["version.tex"]);
+  expect(visualProjectContext("main.tex", document, files, { unreadable }).setupSource).toContain(
+    "\\include{version}",
+  );
+  const input = open("main.tex", { "main.tex": source.replace("include", "input") });
+  expect(input.context.setupSource).toContain("\\input{version}");
+  const restored = open("main.tex", {
+    "main.tex": source,
+    "version.tex": "\\newcommand{\\version}{42}\n",
+  });
+  expect(restored.context.setupSource).toContain("\\newcommand{\\version}{42}");
+  expect(restored.context.absent).not.toContain("version.tex");
+});
 
 function replaceText(node: JSONContent, from: string, to: string): boolean {
   if (node.type === "text" && node.text?.includes(from)) {

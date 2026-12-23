@@ -83,9 +83,14 @@ function present(participant: Participant | null, selected = false, selectionOve
     guideOwner?.removeAttribute("data-scient-selection-active");
     guideOwner = next;
   }
-  participant?.element.toggleAttribute("data-scient-active-slot", true);
+  // The structured document paints its selection in the overlay. Reflect
+  // native selection state only on nested fields. Even descendant-only
+  // ::selection rules invalidate the entire paper when its attributes change.
+  if (participant && !participant.element.classList.contains("scient-latex-visual-document")) {
+    participant.element.toggleAttribute("data-scient-active-slot", true);
+    participant.element.toggleAttribute("data-scient-selection-overlay", selectionOverlay);
+  }
   participant?.element.toggleAttribute("data-scient-selection-active", selected);
-  participant?.element.toggleAttribute("data-scient-selection-overlay", selectionOverlay);
   guideOwner?.toggleAttribute("data-scient-editing-guides", true);
   guideOwner?.toggleAttribute("data-scient-selection-active", selected);
 }
@@ -150,6 +155,15 @@ function emptyTextFields(owner: HTMLElement | null) {
   ].filter((field) => !field.value && !field.readOnly && !field.closest("td,th"));
 }
 
+function selectionLayer() {
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.className = "scient-latex-selection-overlay";
+    overlay.setAttribute("aria-hidden", "true");
+  }
+  return overlay;
+}
+
 function paint() {
   frame = 0;
   // Toolbar buttons may prevent focus transfer. Only actual menu focus needs
@@ -161,6 +175,20 @@ function paint() {
   if (!root || !snapshot || !active?.element.isConnected) {
     present(null);
     overlay?.replaceChildren();
+    return;
+  }
+  // Put the absolute layer in the formula before reading the first glyph.
+  // Moving it between the glyph and origin reads forces a second layout on
+  // field entry. Ordinary prose still avoids all overlay work.
+  const field = active.element.closest(".scient-latex-mathfield");
+  if (field && overlay?.parentElement !== field) field.append(selectionLayer());
+  // A collapsed equation has a native caret. Give the new field one
+  // paint before measuring its optional scope outline. Re-capture on
+  // that frame so a move, menu or new field cannot paint stale guides.
+  if (field && !held && !snapshot.selectionOverlay && presentation !== active) {
+    present(active);
+    if (overlay?.childNodes.length) overlay.replaceChildren();
+    schedule();
     return;
   }
   const selection = snapshot.selection();
@@ -189,25 +217,24 @@ function paint() {
     root.dispatchEvent(new CustomEvent("scient-latex-selection-scope", { detail: snapshot.path }));
     return;
   }
-  if (!overlay) {
-    overlay = document.createElement("div");
-    overlay.className = "scient-latex-selection-overlay";
-    overlay.setAttribute("aria-hidden", "true");
-  }
+  const layer = selectionLayer();
   // Paint in the same scrolling layer as the ink. A fixed body overlay waits
   // for main-thread measurement while compositor scrolling moves the page.
   // Math's own viewport carries its overlay during horizontal panning too.
   const anchor =
-    active.element.closest(".scient-latex-mathfield") ??
+    field ??
     active.element.closest(".scient-latex-page-zoom-frame") ??
     active.element.closest(".scient-latex-visual-scroll") ??
     root;
-  if (overlay.parentElement !== anchor) anchor.append(overlay);
+  // Changing :last-child on the page stage would invalidate every formula.
+  // The permanent host has no box, so the frame remains the scroll anchor.
+  const host = field ?? anchor.querySelector(":scope > .scient-latex-selection-host") ?? anchor;
+  if (layer.parentElement !== host) host.append(layer);
   // The layer is one CSS pixel square. Its measured dimensions give the exact
   // ancestor scale without offsetWidth rounding at fractional document zoom.
-  const origin = overlay.getBoundingClientRect();
+  const origin = layer.getBoundingClientRect();
   if (origin.width <= 0 || origin.height <= 0) {
-    overlay.replaceChildren();
+    layer.replaceChildren();
     return;
   }
   const boxes = (rects: readonly DOMRect[], kind: string, scopePadding?: number, vacant = false) =>
@@ -237,14 +264,16 @@ function paint() {
       });
       return [box];
     });
-  const documentStyle = getComputedStyle(
-    active.element.closest(".scient-latex-visual-document") ?? root,
-  );
+  // The math layer lives inside the document and inherits its colors.
+  // Only external layers need copies of these custom properties.
+  const documentStyle = field
+    ? null
+    : getComputedStyle(active.element.closest(".scient-latex-visual-document") ?? root);
   const colors = [
     "--scient-latex-selection-background",
     "--scient-latex-cell-selection-background",
     "--scient-latex-retained-selection-background",
-  ].map((name) => [name, documentStyle.getPropertyValue(name)] as const);
+  ].map((name) => [name, documentStyle?.getPropertyValue(name) ?? ""] as const);
   const children = [
     ...(splitRetained
       ? []
@@ -283,16 +312,19 @@ function paint() {
   // before writing any overlay variable, rather than flushing after each one.
   present(active, selection.length > 0, snapshot.selectionOverlay === true);
   for (const [name, value] of [["--scient-scope-pixel", `${1 / origin.width}px`], ...colors])
-    if (overlay.style.getPropertyValue(name) !== value) overlay.style.setProperty(name, value);
-  overlay.toggleAttribute("data-scient-selection-held", Boolean(held));
-  overlay.replaceChildren(...children);
+    if (layer.style.getPropertyValue(name) !== value) layer.style.setProperty(name, value);
+  layer.toggleAttribute("data-scient-selection-held", Boolean(held));
+  layer.replaceChildren(...children);
   root.dispatchEvent(new CustomEvent("scient-latex-selection-scope", { detail: snapshot.path }));
 }
 function schedule() {
   if (!frame) frame = requestAnimationFrame(paint);
 }
 function scrolled(event: Event) {
-  const anchor = overlay?.parentElement;
+  const parent = overlay?.parentElement;
+  const anchor = parent?.classList.contains("scient-latex-selection-host")
+    ? parent.parentElement
+    : parent;
   if (!anchor || !overlay?.isConnected) {
     schedule();
     return;
@@ -402,6 +434,7 @@ function restore(event: Event) {
 
 /** One selection owner, even when keyboard focus is inside a portal or nested editor. */
 export function registerLatexSelection(participant: Participant): {
+  isPresented: () => boolean;
   refresh: () => void;
   dispose: () => void;
 } {
@@ -429,6 +462,7 @@ export function registerLatexSelection(participant: Participant): {
     window.addEventListener("resize", schedule, { signal });
   }
   return {
+    isPresented: () => presentation === participant,
     refresh: () => {
       if (active === participant) schedule();
     },

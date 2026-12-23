@@ -39,6 +39,8 @@ export function LatexVisualSourcePane(
     | "wordWrap"
     | "threadRef"
     | "onCite"
+    | "onSessionEdit"
+    | "nativeHistoryGeneration"
   > & {
     reveal: LatexVisualSourceReveal;
     onNavigateVisual?: ((source: string, line: number) => void) | undefined;

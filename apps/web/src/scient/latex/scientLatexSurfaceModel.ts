@@ -13,17 +13,18 @@ import { isActiveLatexInstall } from "./latexToolchainSetupModel";
 import { msg, plural, part, type Msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 
-/**
- * Scient-owned browser storage keeps the `scient.` prefix and a camelCase
- * name, so nothing this fork remembers can collide with an inherited
- * `t3code.*` key or be mistaken for one when a profile is inspected.
- */
-export const LATEX_PREVIEW_MODE_STORAGE_KEY = "scient.latexPreviewMode";
-export const LATEX_SPLIT_PREVIEW_STORAGE_KEY = "scient.latexSplitPreview";
-export const LATEX_SPLIT_RATIO_STORAGE_KEY = "scient.latexSplitRatio";
-
-export const LATEX_PREVIEW_MODES = ["source", "split", "visual", "pdf"] as const;
-export type ScientLatexPreviewMode = (typeof LATEX_PREVIEW_MODES)[number];
+import type { ScientLatexPreviewMode } from "./latexPreviewMode";
+export {
+  DEFAULT_LATEX_PREVIEW_MODE,
+  LATEX_PREVIEW_MODES,
+  LATEX_PREVIEW_MODE_STORAGE_KEY,
+  LATEX_SPLIT_PREVIEWS,
+  LATEX_SPLIT_PREVIEW_STORAGE_KEY,
+  LATEX_SPLIT_RATIO_STORAGE_KEY,
+  normalizeLatexPreviewMode,
+  type ScientLatexPreviewMode,
+  type ScientLatexSplitPreview,
+} from "./latexPreviewMode";
 
 /** `msg()` strings: resolve them with `useMessages()` where they are shown. */
 export const LATEX_PREVIEW_MODE_LABELS: Readonly<Record<ScientLatexPreviewMode, string | Msg>> = {
@@ -33,15 +34,6 @@ export const LATEX_PREVIEW_MODE_LABELS: Readonly<Record<ScientLatexPreviewMode, 
   pdf: "PDF",
 };
 
-export const LATEX_SPLIT_PREVIEWS = ["visual", "pdf"] as const;
-export type ScientLatexSplitPreview = (typeof LATEX_SPLIT_PREVIEWS)[number];
-export function normalizeLatexSplitPreview(
-  value: string | null | undefined,
-): ScientLatexSplitPreview {
-  return value === "visual" ? "visual" : "pdf";
-}
-
-export const DEFAULT_LATEX_PREVIEW_MODE: ScientLatexPreviewMode = "visual";
 export const DEFAULT_LATEX_SPLIT_FRACTION = 0.5;
 /** Neither half may be squeezed into a strip too narrow to work in. */
 export const MIN_LATEX_SPLIT_FRACTION = 0.2;
@@ -100,12 +92,6 @@ function latexFirstBuildInstallingLabel(
   return resolve(
     msg`${plural({ count: packages.length - MAX_NAMED_FIRST_BUILD_PACKAGES }, { one: part`First build: installing LaTeX packages (this can take a few minutes): ${{ packages: packages.slice(0, MAX_NAMED_FIRST_BUILD_PACKAGES).join(", ") }} and ${{ count: packages.length - MAX_NAMED_FIRST_BUILD_PACKAGES }} more`, other: part`First build: installing LaTeX packages (this can take a few minutes): ${{ packages: packages.slice(0, MAX_NAMED_FIRST_BUILD_PACKAGES).join(", ") }} and ${{ count: packages.length - MAX_NAMED_FIRST_BUILD_PACKAGES }} more` })}`,
   );
-}
-
-export function normalizeLatexPreviewMode(
-  value: string | null | undefined,
-): ScientLatexPreviewMode {
-  return LATEX_PREVIEW_MODES.find((mode) => mode === value) ?? DEFAULT_LATEX_PREVIEW_MODE;
 }
 
 function clampLatexSplitFraction(value: number): number {

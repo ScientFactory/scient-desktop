@@ -84,6 +84,10 @@ const OWNED_ENVIRONMENTS = new Set([
   "prooftree",
   "bprooftree",
   "forest",
+  // Literal examples can look like ordinary prose. Keep the original delimiters
+  // and spacing together even if the body happens to parse as a paragraph.
+  "forestexample",
+  "LTXexample",
   "xy",
   "dot2tex",
   "asy",
@@ -437,7 +441,7 @@ const SYNTAX_CHANGES =
  * and nested environments, inline or display formulas, but no alignment `&` or row ending
  * `\\\\`, no script characters or parameters outside a formula, and no syntax changes.
  */
-function ordinaryBody(body: string, environment = ""): boolean {
+function ordinaryBody(body: string, environment = "", allowLineBreaks = false): boolean {
   let depth = 0;
   let groups = 0;
   const skipTo = (closing: string, from: number) => {
@@ -481,11 +485,25 @@ function ordinaryBody(body: string, environment = ""): boolean {
       }
       // A row ending: in a wrapper of a grid, the body is cells, not lines of text. Inside a
       // declaration's argument in Elsevier's frontmatter (`\title{…\\…}`) it breaks a line.
-      if (body[at + 1] === "\\" && !(environment === "frontmatter" && depth > 0)) return false;
+      if (
+        body[at + 1] === "\\" &&
+        !allowLineBreaks &&
+        !(environment === "frontmatter" && depth > 0)
+      )
+        return false;
       const command = /^\\([A-Za-z@]+)/u.exec(body.slice(at));
       if (command) {
         const name = command[1]!;
         if (SYNTAX_CHANGES.test(name)) return false;
+        // Underscores in literal keys are data, not unpaired math scripts.
+        // Skip only the key and leave the surrounding prose under inspection.
+        if (/^(?:label|ref|eqref|pageref|autoref|cref|Cref|cite)$/u.test(name)) {
+          const key = latexSourceArgument(body, at + command[0].length);
+          if (key && /^[A-Za-z0-9:._,+/-]+$/u.test(key.value)) {
+            at = key.end - 1;
+            continue;
+          }
+        }
         if (name === "begingroup" || name === "bgroup") groups++;
         else if ((name === "endgroup" || name === "egroup") && --groups < 0) return false;
         at += command[0].length - 1;
@@ -607,13 +625,30 @@ export function latexEnvironmentContainer(
   source: string,
   definitions?: ReadonlyMap<string, LatexEnvironmentDefinition>,
   exam?: LatexExamSetup | null,
+  loaded?: ReadonlySet<string>,
 ): LatexEnvironmentContainerRange | null {
   const opening = /^\\begin\{([A-Za-z@]+\*?)\}/u.exec(source);
   if (!opening) return null;
   const environment = opening[1]!;
   const solution = solutionContainer(environment, definitions, exam);
-  if (!solution && latexEnvironmentIsOwned(environment)) return null;
-  const definition = solution?.definition ?? definitions?.get(environment);
+  const posterColumns =
+    (environment === "columns" || environment === "subcolumns") &&
+    loaded?.has("tikzposter") &&
+    !definitions?.has(environment);
+  const letterhead =
+    environment === "letterhead" && loaded?.has("uvaletter") && !definitions?.has(environment);
+  if (!solution && !posterColumns && latexEnvironmentIsOwned(environment)) return null;
+  const letter =
+    environment === "letter" &&
+    !definitions?.has(environment) &&
+    (loaded?.has("letter") || loaded?.has("dinbrief") || loaded?.has("scrlttr2"));
+  const poster =
+    environment === "poster" &&
+    (loaded?.has("xebaposter") || loaded?.has("baposter")) &&
+    !definitions?.has(environment);
+  const definition: LatexEnvironmentDefinition | undefined = poster
+    ? { kind: "plain", signature: ["m", "m", "m", "m", "m"], spacedOptional: false }
+    : (solution?.definition ?? definitions?.get(environment));
   if (definition && definition.kind !== "plain") return null;
   const closing = `\\end{${environment}}`;
   if (!source.endsWith(closing) || environmentEnd(source, 0) !== source.length) return null;
@@ -623,7 +658,17 @@ export function latexEnvironmentContainer(
     : openingEnd(source, opening[0].length, to);
   if (from === null) return null;
   const body = source.slice(from, to);
-  if (!ordinaryBody(body, environment)) return null;
+  if (!ordinaryBody(body, environment, letter || letterhead || posterColumns || poster))
+    return null;
+  let label = latexWithoutComments(source.slice(opening[0].length, from)).trim();
+  if (poster) {
+    // Options and artwork stay in the protected opening. Use the printed title for the label.
+    const options = latexSourceArgument(source, opening[0].length);
+    const logo = options && latexSourceArgument(source, options.end);
+    const title = logo && latexSourceArgument(source, logo.end);
+    if (!title) return null;
+    label = title.value.trim();
+  }
   return {
     environment,
     ...(solution
@@ -636,7 +681,7 @@ export function latexEnvironmentContainer(
       : {}),
     from,
     to,
-    arguments: latexWithoutComments(source.slice(opening[0].length, from)).trim(),
+    arguments: label,
   };
 }
 

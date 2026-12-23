@@ -1,8 +1,11 @@
 import type { MathfieldElement } from "mathlive";
 
+const pending = new WeakMap<MathfieldElement, () => void>();
+
 /** MathLive repeats keyboard-sink focus after 60 ms. Preserve newer user focus
  * during that initial handoff rather than allowing its delayed callback to win. */
 export function focusAdmittedMathField(math: MathfieldElement, fallback: HTMLElement) {
+  pending.get(math)?.();
   const document = math.ownerDocument;
   let newer: HTMLElement | undefined;
   const pointer = (event: PointerEvent) => {
@@ -31,6 +34,7 @@ export function focusAdmittedMathField(math: MathfieldElement, fallback: HTMLEle
     } else newer = event.target;
   };
   const cancel = () => {
+    if (pending.get(math) === cancel) pending.delete(math);
     clearTimeout(timeout);
     document.removeEventListener("pointerdown", pointer, true);
     document.removeEventListener("focus", focus, true);
@@ -40,6 +44,7 @@ export function focusAdmittedMathField(math: MathfieldElement, fallback: HTMLEle
   document.addEventListener("focus", focus, true);
   document.addEventListener("keydown", key, true);
   const timeout = setTimeout(cancel, 150);
+  pending.set(math, cancel);
   math.focus();
   const sink = math.shadowRoot?.querySelector<HTMLElement>(".ML__keyboard-sink");
   sink?.focus({ preventScroll: true });

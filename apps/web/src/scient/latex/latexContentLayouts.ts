@@ -27,6 +27,9 @@ export function latexContentDeclarations(source: string, start = 0) {
     const name = command[1]!;
     let end = next + command[0].length;
     if (sizes.has(name)) style.size = name;
+    else if (name === "sffamily") style.fontFamily = "var(--font-sans, sans-serif)";
+    else if (name === "rmfamily") style.fontFamily = "var(--scient-latex-font-family)";
+    else if (name === "ttfamily") style.fontFamily = "var(--font-mono, monospace)";
     else if (
       [
         "bfseries",
@@ -92,7 +95,11 @@ export function latexContentWrapper(source: string) {
       const close = source.lastIndexOf("\\endgroup", end);
       const declarations = latexContentDeclarations(source, "\\begingroup".length);
       return {
-        from: declarations.from,
+        from:
+          declarations.from +
+          (/^\s*\\renewcommand\{\\arraystretch\}\{(?:[1-3](?:\.\d+)?|0\.\d+)\}\s*(?=\\begin\{tabular[x*]?\})/u.exec(
+            source.slice(declarations.from, close),
+          )?.[0].length ?? 0),
         to: close,
         layout: { kind: "contentGroup", ...declarations.style },
       };
@@ -102,7 +109,11 @@ export function latexContentWrapper(source: string) {
   if (colored) {
     const color = latexSourceArgument(source, colored[0].length);
     const body = color && latexSourceArgument(source, color.end);
-    if (body && !source.slice(body.end).trim() && /\\(?:rule|par|begin)\b/u.test(body.value))
+    if (
+      body &&
+      !source.slice(body.end).trim() &&
+      (/\\(?:rule|par|begin)\b/u.test(body.value) || latexContentDeclarations(body.value).from > 0)
+    )
       return {
         from: body.from,
         to: body.to,
@@ -219,6 +230,8 @@ export function latexContentHeadingMacros(source: string) {
     macros.delete(key);
     if (conditional || body.value.length > 4096) continue;
     const definition = latexWithoutComments(body.value).trim();
+    // A local type style alone does not break the paragraph around a call.
+    if (!/\\(?:par|vspace|rule)\b/u.test(definition)) continue;
     const contentAt = definition.indexOf("#1");
     if (
       contentAt < 0 ||

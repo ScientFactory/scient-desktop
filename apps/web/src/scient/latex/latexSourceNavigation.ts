@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react";
 import { sourceOffset } from "../math/input/sourceAdapter";
-import type { VisualProjectDocument, VisualProjectFile } from "./latexProjectVisual";
+import { mapVisualProjectRange, type VisualProjectSource } from "./latexProjectRanges";
 
 export interface LatexSourceNavigation {
   readonly requestId: number;
@@ -11,6 +11,7 @@ export interface LatexSourceNavigation {
 
 export interface LatexVisualNavigation {
   readonly requestId: number;
+  readonly snapshotId: string;
   readonly source: string;
   readonly from: number;
   readonly to: number;
@@ -31,26 +32,30 @@ export function sourcePositionFromPointerEvent(event: MouseEvent<HTMLElement>) {
 
 /** Reverse the include mapping only for the exact draft the source pane displayed. */
 export function projectVisualNavigation(
-  document: VisualProjectDocument,
-  files: ReadonlyMap<string, VisualProjectFile>,
+  project: VisualProjectSource,
   target: LatexSourceNavigation,
 ): LatexVisualNavigation | null {
-  if (files.get(target.path)?.contents !== target.source) return null;
+  const file = project.files.get(target.path);
+  if (!file || file.contents !== target.source) return null;
   const line = target.source.split(/\r\n|[\r\n]/u)[target.line - 1];
   if (line === undefined) return null;
   const start = sourceOffset(target.source, { line: target.line - 1, character: 0 });
   const end = start + Math.max(1, line.length);
-  const span = document.spans.find(
-    (item) =>
-      item.path === target.path &&
-      item.sourceFrom < end &&
-      item.sourceFrom + item.to - item.from > start,
-  );
-  if (!span) return null;
+  const mapped = mapVisualProjectRange(project, {
+    snapshotId: project.editorSnapshot.id,
+    physical: {
+      path: target.path,
+      revision: file.revision,
+      owner: file.owner,
+      from: start,
+      to: end,
+    },
+  });
+  if (!mapped) return null;
   return {
     requestId: target.requestId,
-    source: document.source,
-    from: span.from + Math.max(0, start - span.sourceFrom),
-    to: span.from + Math.min(span.to - span.from, end - span.sourceFrom),
+    snapshotId: mapped.snapshotId,
+    source: project.document.source,
+    ...mapped.assembled,
   };
 }

@@ -3,6 +3,17 @@ import { DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { PagedPlan } from "./latexPagedFlow";
 import { paperZoom } from "./latexNaturalMeasurement";
 
+/** offsetWidth rounds to whole pixels. At fit zoom that error accumulates
+ * across every page when a screen distance is converted to document space. */
+export function pageScale(root: HTMLElement, screenWidth: number) {
+  if (root.closest("[data-live-typesetting], [data-stable-opening]")) {
+    const style = getComputedStyle(root);
+    const width = parseFloat(style.width);
+    if (style.boxSizing === "border-box" && width > 0) return screenWidth / width;
+  }
+  return screenWidth / (root.offsetWidth || 1);
+}
+
 export interface PageGeometry {
   readonly page: number;
   readonly from: number;
@@ -21,6 +32,29 @@ export interface PagedTableLayout {
   readonly offsets: readonly { row: number; left: number }[];
 }
 export const latexPagedKey = new PluginKey<Presentation>("scientPagedPresentation");
+// The planner verifies nondecreasing starts AND ends while emitting a complete
+// immutable plan. Reuse that proof for navigation and local transaction maps.
+export const orderedPageRanges = new WeakSet<readonly PageGeometry[]>();
+
+export function pageAtPosition(geometry: readonly PageGeometry[], position: number) {
+  if (!geometry.length) return null;
+  if (!orderedPageRanges.has(geometry) || !Number.isFinite(position)) {
+    const hit = geometry.find((part) => part.from <= position && part.to > position);
+    return (hit ?? geometry.findLast((part) => part.from <= position) ?? geometry[0])!.page + 1;
+  }
+  // First end strictly after the caret. This preserves the first match on
+  // overlapping lines. In a gap, use the preceding line, including empty ones.
+  let lo = 0;
+  let hi = geometry.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (geometry[mid]!.to <= position) lo = mid + 1;
+    else hi = mid;
+  }
+  const next = geometry[lo];
+  const line = next && next.from <= position ? next : geometry[Math.max(0, lo - 1)]!;
+  return line.page + 1;
+}
 export interface PagedLayoutProgress {
   pending: boolean;
   /**
@@ -37,9 +71,80 @@ export function pagedLayoutSettled(view: EditorView): boolean {
 }
 export function visualPageAt(state: EditorState, position: number): number | null {
   const geometry = latexPagedKey.getState(state)?.geometry;
-  if (!geometry?.length) return null;
-  const hit = geometry.find((part) => part.from <= position && part.to > position);
-  return (hit ?? geometry.findLast((part) => part.from <= position) ?? geometry[0])!.page + 1;
+  return geometry ? pageAtPosition(geometry, position) : null;
+}
+
+// Layout publishes immutable arrays and remaps ranges by copy. A revision can
+// survive a remap, so key by the actual array. Skip sorting for one-off reads.
+const topOrders = new WeakMap<readonly PageGeometry[], "seen" | readonly number[] | null>();
+
+function lowerBoundByTop(geometry: readonly PageGeometry[], top: number) {
+  if (geometry.length < 128 || !Number.isFinite(top)) return null;
+  let order = topOrders.get(geometry);
+  if (order === undefined) {
+    topOrders.set(geometry, "seen");
+    return null;
+  }
+  if (order === "seen") {
+    // Column starts can move upward. Stable sorting preserves source order
+    // for rows at the same height, including empty fragments.
+    order = geometry.every((part) => Number.isFinite(part.top))
+      ? geometry.map((_, i) => i).sort((a, b) => geometry[a]!.top - geometry[b]!.top)
+      : null;
+    topOrders.set(geometry, order);
+  }
+  if (!order) return null;
+  let lo = 0;
+  let hi = order.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (geometry[order[mid]!]!.top < top) lo = mid + 1;
+    else hi = mid;
+  }
+  return { order, lo };
+}
+
+export function firstVisiblePageLine(
+  geometry: readonly PageGeometry[],
+  top: number,
+  bottom: number,
+) {
+  const index = lowerBoundByTop(geometry, top);
+  if (index) {
+    const i = index.order[index.lo];
+    return i !== undefined && geometry[i]!.top < bottom ? geometry[i] : undefined;
+  }
+  let first: PageGeometry | undefined;
+  for (const part of geometry)
+    if (part.top >= top && part.top < bottom && (!first || part.top < first.top)) first = part;
+  return first;
+}
+
+export function nearestPageLine(geometry: readonly PageGeometry[], y: number) {
+  const index = lowerBoundByTop(geometry, y);
+  if (!index) {
+    let closest: PageGeometry | undefined;
+    for (const part of geometry)
+      if (!closest || Math.abs(part.top - y) < Math.abs(closest.top - y)) closest = part;
+    return closest;
+  }
+  // Distance increases away from the split. Inspect all ties on either side
+  // because the original scan picked the earliest source line, even at a midpoint.
+  const { order, lo } = index;
+  let best = Infinity;
+  let distance = Infinity;
+  for (const step of [-1, 1]) {
+    for (let i = step < 0 ? lo - 1 : lo; i >= 0 && i < order.length; i += step) {
+      const source = order[i]!;
+      const delta = Math.abs(geometry[source]!.top - y);
+      if (delta > distance) break;
+      if (delta < distance || source < best) {
+        distance = delta;
+        best = source;
+      }
+    }
+  }
+  return geometry[best];
 }
 
 /** Browser text hit testing sees translated column fragments that lie outside a paragraph's box. */
@@ -62,10 +167,7 @@ export function pagedPositionAtPoint(view: EditorView, left: number, top: number
   const box = view.dom.getBoundingClientRect();
   const scale = paperZoom(view, box);
   const y = (top - box.top) / scale;
-  let closest: PageGeometry | undefined;
-  for (const part of geometry)
-    if (!closest || Math.abs(part.top - y) < Math.abs(closest.top - y)) closest = part;
-  return closest?.from ?? null;
+  return nearestPageLine(geometry, y)?.from ?? null;
 }
 
 /** The innermost block the reader sees at the top of the reading area. */
@@ -103,9 +205,7 @@ export function readLatexVisibleReadingTarget(view: EditorView, box: DOMRect, pa
   if (geometry?.length && !readsText()) {
     const top = (y - paper.top) / zoom;
     const bottom = (box.bottom - paper.top) / zoom;
-    let first: (typeof geometry)[number] | undefined;
-    for (const part of geometry)
-      if (part.top >= top && part.top < bottom && (!first || part.top < first.top)) first = part;
+    const first = firstVisiblePageLine(geometry, top, bottom);
     if (first) {
       try {
         const line = view.coordsAtPos(first.from);

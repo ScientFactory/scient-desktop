@@ -1,4 +1,5 @@
 import { fieldNavigation } from "./latexFieldNavigation";
+import { createPortal } from "react-dom";
 import {
   useContext,
   useEffect,
@@ -154,6 +155,15 @@ export function LatexInlineField(props: {
   const hidden = useRef(latexInlineFieldEdges(initialSource));
   const acknowledged = useRef(props.source);
   const root = useRef<HTMLDivElement>(null);
+  // Set up nested ProseMirror fields before attaching them. Reconfiguring
+  // each connected table cell can otherwise force page-wide layout.
+  const [host] = useState(() => {
+    if (props.owner.isDestroyed || !props.owner.view.dom.hasAttribute("data-stable-opening"))
+      return null;
+    const element = props.owner.view.dom.ownerDocument.createElement("div");
+    element.style.display = "contents";
+    return element;
+  });
   const innerEditor = useRef<Editor | null>(null);
   const adopting = useRef(false);
   const [publication] = useState(createEditorBackgroundTask);
@@ -243,6 +253,24 @@ export function LatexInlineField(props: {
     if (event.isComposing) return false;
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
+    // Chromium's document-boundary motion can escape a nested editing
+    // host and put the very next character at the end of the paper.
+    if (
+      command &&
+      !event.altKey &&
+      (key === "home" || key === "end") &&
+      /^\d+-\d+$/.test(current.current.cell) &&
+      view.hasFocus() &&
+      event.target === view.dom &&
+      !view.composing
+    ) {
+      event.preventDefault();
+      const { doc, selection } = view.state;
+      const edge = key === "home" ? TextSelection.atStart(doc) : TextSelection.atEnd(doc);
+      const next = event.shiftKey ? TextSelection.between(selection.$anchor, edge.$head) : edge;
+      view.dispatch(view.state.tr.setSelection(next).scrollIntoView());
+      return true;
+    }
     if (command && (key === "z" || key === "y")) {
       event.preventDefault();
       if (!flushCell.current()) return true;
@@ -382,15 +410,18 @@ export function LatexInlineField(props: {
     unwritten.current = source === null || source === undefined;
     if (unwritten.current) {
       if (!field.view.composing) refuseFieldEdit(field);
-      else reportDraft(id, true);
+      else reportDraft(id, true, field.view.dom);
       return;
     }
     pending.current = source === acknowledged.current ? null : source;
     pendingEdit.current = pending.current === null ? null : fieldChange(paragraph);
-    reportDraft(id, pending.current !== null);
+    reportDraft(id, pending.current !== null, field.view.dom);
     publication.schedule(() => flushCell.current());
-    cancelJournal.current?.();
-    cancelJournal.current = afterEditorPaint(journal);
+    if (cancelJournal.current == null)
+      cancelJournal.current = afterEditorPaint(() => {
+        cancelJournal.current = null;
+        journal();
+      });
   });
   const editor = useEditor({
     shouldRerenderOnTransaction: false,
@@ -486,12 +517,22 @@ export function LatexInlineField(props: {
     innerEditor.current = editor;
     flushCell.current = publishPending;
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attach the initialized editor host before the first paint
+  useLayoutEffect(() => {
+    if (!host || !editor || !root.current) return;
+    root.current.append(host);
+    return () => host.remove();
+  }, [host, editor]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs editability, aria label, and adopted content into the ProseMirror editor DOM and state
   useLayoutEffect(() => {
     if (!editor) return;
-    editor.setEditable(!props.disabled, false);
-    editor.view.dom.setAttribute("aria-label", props.label);
-    editor.view.dom.setAttribute("data-table-cell", props.cell);
+    // setEditable refreshes the whole nested view, even for a no-op. Initial
+    // options already carry these values for every cell on the page.
+    const editable = !props.disabled;
+    if (editor.options.editable !== editable) editor.setEditable(editable, false);
+    const dom = editor.view.dom;
+    if (dom.getAttribute("aria-label") !== props.label) dom.setAttribute("aria-label", props.label);
+    if (dom.dataset.tableCell !== props.cell) dom.setAttribute("data-table-cell", props.cell);
     if (props.source !== acknowledged.current && pending.current === null && !unwritten.current) {
       let cancelled = false;
       // React node views must update after the enclosing document's commit.
@@ -517,6 +558,7 @@ export function LatexInlineField(props: {
       unwritten.current = false;
       publication.cancel();
       cancelJournal.current?.();
+      cancelJournal.current = null;
       acknowledged.current = event.detail;
       whileAdopting(adopting, () =>
         editor.commands.setContent(inlineDocument(event.detail), { emitUpdate: false }),
@@ -542,6 +584,7 @@ export function LatexInlineField(props: {
       window.removeEventListener("scient-latex-checkpoint-fields", checkpoint);
       publication.cancel();
       cancelJournal.current?.();
+      cancelJournal.current = null;
       journal();
     };
   });
@@ -550,7 +593,7 @@ export function LatexInlineField(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports draft state to the draft context and listens for outside pointerdown on the document until unmount
   useEffect(() => {
     if (!editor) return;
-    reportDraft(id, pending.current !== null);
+    reportDraft(id, pending.current !== null || unwritten.current, editor.view.dom);
     const clear = (event: PointerEvent) => {
       if (
         event.target instanceof Element &&
@@ -579,7 +622,11 @@ export function LatexInlineField(props: {
       }}
     >
       <LatexInlineOwnerContext value={props.owner}>
-        <EditorContent editor={editor} />
+        {host ? (
+          createPortal(<EditorContent editor={editor} />, host)
+        ) : (
+          <EditorContent editor={editor} />
+        )}
       </LatexInlineOwnerContext>
     </div>
   );

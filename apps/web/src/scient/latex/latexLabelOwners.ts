@@ -52,7 +52,7 @@ function labelOwners(facts: LabelFacts): ReadonlyMap<string, Owner> {
   // \newtheorem{name} environments step their counter; \newtheorem*{name} ones step none.
   const theorems = new Set<string>();
   const unnumbered = new Set<string>();
-  const boundary = latexDocumentBoundary(source, commands);
+  const boundary = latexDocumentBoundary(source);
   const from = boundary?.bodyFrom ?? 0;
   const to = boundary?.bodyTo ?? source.length;
   for (const command of commands) {
@@ -193,4 +193,30 @@ const isLabel = (node: JSONContent) =>
 /** Inline content without its labels, as the text around them reads. */
 export function latexWithoutLabels(content: readonly JSONContent[]): JSONContent[] {
   return content.filter((node) => !isLabel(node));
+}
+
+/** A pure transposition must carry every label's original numbering token.
+ * Ordinary edits continue to use the stricter stationary-owner check. */
+export function latexSwapPreservesOwners(
+  before: string,
+  after: string,
+  a: number,
+  b: number,
+  c: number,
+) {
+  if (
+    !(0 <= a && a < b && b < c && c <= before.length) ||
+    after !== before.slice(0, a) + before.slice(b, c) + before.slice(a, b) + before.slice(c)
+  )
+    return false;
+  const was = labelOwners(latexLabelFacts(before));
+  const now = labelOwners(latexLabelFacts(after));
+  if (was.size !== now.size) return false;
+  for (const [key, owner] of was) {
+    const next = now.get(key);
+    if (!next || typeof owner === "string" || typeof next === "string") return false;
+    const shift = owner.from < a || owner.from >= c ? 0 : owner.from < b ? c - b : a - b;
+    if (owner.from + shift !== next.from || owner.to + shift !== next.to) return false;
+  }
+  return true;
 }

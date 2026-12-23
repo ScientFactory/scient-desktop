@@ -474,3 +474,81 @@ Source preservation and recovery behavior lives in
 [Source-derived writing canvas](../internals/scient-latex-visual.md#source-and-editing).
 The remaining performance and caret/selection work is tracked in its
 [Remaining fixes](../internals/scient-latex-visual.md#remaining-fixes) section.
+
+## Local Visual writing decision, 18 December 2026
+
+This workspace decision supersedes the on-page source-only exception for Visual and
+the Visual side of Split. It leaves the historical placement record above intact.
+Keep the paper print-like, including actual reference and footnote marks, captions,
+code and verbatim text. Preserve first-click editing, navigation and keyboard access.
+
+**Implemented in the local scientific structure work.** Citation and reference
+search, manual bibliography copy and target diagnostics use the existing picker.
+Citation commands, statement labels and footnote commands use contextual controls.
+Use the outline for section moves. Marker activation and return stay navigable.
+
+**Local implementation status, 18 December.** Visual and the Visual pane of
+Split now share the reader bar's Edit LaTeX or View LaTeX action between zoom
+and search. When the surface hosts the reader bar, the action travels with it.
+Read-only inspection sits outside the disabled editing tools. The action opens
+one panel over the workspace above the footer. Selecting an object alone leaves
+the panel closed. Escape cancels a draft and Control/Command + Enter applies it.
+
+The paper retains captions, reference and footnote marks, listings and direct
+editing. The two Complex drawings use selectable sketches. The surrounding
+interface identifies approximations and provides the existing explicit consent
+step for host drawing execution where available. Previewing a draft never grants
+that consent. Unrecognized syntax can remain visible as literal text. Parameter
+fields require a resolved literal declaration and a matching invocation. Apply
+checks the source snapshot, current physical ownership and bytes. Mismatches
+keep the draft available for copying. This status covers the local development
+tree. Narrow hosted composition, source fidelity and desktop operation still
+need qualification in the full application.
+
+## Local implementation status, writing Phase 7, 18 December 2026
+
+These are local Dev implementation notes. The recorded placement decisions above remain in force.
+
+- Text > Formatting groups Copy bold and italic and Apply copied formatting before Clear formatting. These actions transfer those two marks between single text runs within one editor session.
+- Document > Writing checks opens the existing search area outside the paper. Choose a local language rule set, bold or italic text, or a complete simple inline formula. Each replacement is reviewed individually. Ordinary prose Find remains separate.
+- Styles, lists, breaks and page setup keep their existing homes. The Visual surface retains one contextual LaTeX action in the footer and one local source panel, including when hosted. Native Split and desktop keyboard coverage remain open.
+
+## Local implementation status, writing Phase 8, 18 December 2026
+
+Document > Local review follows Writing checks in the LaTeX Visual editor.
+This location is a local Dev implementation choice pending owner reconciliation.
+The owner reference has no specific placement for this review workflow.
+
+The panel sits in the workspace outside the paper. It shows physical locations,
+reviewer discussions and explicit comparisons. Escape returns to the editor.
+Opening the existing contextual LaTeX panel temporarily hides review and keeps
+its draft in memory. The shared toolbar, reader footer, printing and export
+commands retain their existing placement. The same Visual component is used
+in Split. Full desktop and native Split checks remain open.
+
+### 18 December 2026. Local implementation status for proposed edits
+
+Document > Local suggestions sits beside Local review in Visual, including
+the shared Visual component in Split. This Dev placement awaits owner review.
+The deterministic example uses selected excerpts only. A second excerpt
+requires explicit pinning for comparison. The workspace panel shows the
+file and range, the selection and the proposal, with individual decisions.
+It floats over part of the viewport opposite the caret. Escape returns to
+the document. Review, suggestions and contextual source share visibility.
+No change to the page, footer, print or export command locations.
+
+## Local implementation status, writing Phase 9 placement correction, 18 December 2026
+
+This replaces only the floating implementation described in the local status
+notes above. Visual, including the Visual component used by Split, reserves
+one dock between the document viewport and the footer. Local suggestions,
+Local review and the contextual LaTeX panel take turns in this region.
+The active tool scrolls independently. The source panel has priority.
+Closing it restores any hidden review draft or suggestion cards in this
+mounted editor. Closing the dock restores the previous reading position
+unless the user has navigated or edited.
+
+The contextual Edit LaTeX or View LaTeX action is now a code icon in the
+footer beside the object controls. No controls are added to the paper. The change affects viewport
+height only. The existing document menus and historical placement decisions
+remain in place. Native desktop Split still needs verification.

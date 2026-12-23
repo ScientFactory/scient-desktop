@@ -877,6 +877,14 @@ export class MarkdownDraftCheckpointWriter {
       this.latest = undefined;
       return;
     }
+    // Queue removal behind any active write as soon as the source is clean.
+    // A fresh renderer can reopen it before the next typing deadline.
+    if (!keep && !this.strictReviewWriting) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+      void this.drain();
+      return;
+    }
     // Leading deadline, not an endlessly postponed debounce during typing.
     // After a failure, the next attempt waits out the current backoff.
     if (this.timer === undefined && this.writing === undefined)

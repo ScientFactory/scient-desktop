@@ -69,6 +69,14 @@ export function latexPageLayoutOpening(source: string, setup?: LatexLanguageSetu
       from: "\\begin{landscape}".length,
       layout: { kind: "landscape" },
     };
+  // Plain size wrappers use the normal environment reader. Preserve the
+  // specialized layout for math, hard breaks and nested layout commands,
+  // which the ordinary prose reader can reject as a whole.
+  if (
+    source.startsWith("\\begin{small}") &&
+    /[\\$]/u.test(source.slice("\\begin{small}".length, -"\\end{small}".length))
+  )
+    return { environment: "small", from: "\\begin{small}".length, layout: { kind: "small" } };
   const aligned = /^\\begin\{(flushleft|flushright|center)\}/u.exec(source);
   if (aligned)
     return {

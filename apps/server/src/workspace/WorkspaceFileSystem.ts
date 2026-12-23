@@ -50,6 +50,7 @@ import {
   WorkspaceFileMutationIntentConflictError,
 } from "../scient/workspace/WorkspaceFileErrors.ts";
 import {
+  documentTextLimit,
   makeWorkspaceFileMutations,
   revisionForBytes,
   type WorkspaceFileMutationMethods,
@@ -752,7 +753,26 @@ export const make = Effect.gen(function* () {
             offset += bytesRead;
           }
           const fileBytes = buffer.subarray(0, offset);
-          const truncated = stat.size > maxBytes;
+          // Do not issue write authority for an early EOF or a file changing
+          // underneath the read. Publication independently rechecks every byte.
+          const after = yield* Effect.tryPromise({
+            try: () => handle.stat(),
+            catch: (cause) =>
+              new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+                operationPath: realTargetPath,
+                operation: "stat",
+                cause,
+              }),
+          });
+          const truncated =
+            stat.size > maxBytes ||
+            offset !== stat.size ||
+            after.size !== stat.size ||
+            after.mtimeMs !== stat.mtimeMs ||
+            after.ctimeMs !== stat.ctimeMs;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
@@ -821,7 +841,7 @@ export const make = Effect.gen(function* () {
     input: ProjectReadFileInput,
     purpose: "view" | "contained",
     mappedPath?: string,
-    maxBytes = PROJECT_READ_FILE_MAX_BYTES,
+    maxBytes = documentTextLimit(input.relativePath),
   ) {
     const target = yield* resolveReadTarget(input, purpose, mappedPath);
     return yield* readTarget(input, target, maxBytes);

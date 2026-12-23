@@ -209,7 +209,7 @@ function splitMarkers(content: readonly JSONContent[], markers: string): JSONCon
   );
 }
 
-/** The document without what lies between two markers in one paragraph, and what was there. */
+/** Join ordinary prose at the edges of a mixed paste to the destination paragraph. */
 function takeBetween(
   root: JSONContent,
   first: string,
@@ -235,6 +235,16 @@ function takeBetween(
 }
 
 /** The document with `nodes` where the marker stands: inline at its place, blocks beside its paragraph. */
+export function mixedDisplayEdges(nodes: readonly JSONContent[]) {
+  const mixed = nodes.length > 1 && nodes.some((n) => n.type === "latexDisplayMath");
+  const open = (node: JSONContent | undefined) =>
+    mixed &&
+    node?.type === "paragraph" &&
+    Object.values(node.attrs ?? {}).every((value) => value == null);
+  return { start: open(nodes[0]), end: open(nodes.at(-1)) };
+}
+
+/** The document without what lies between two markers in one paragraph, and what was there. */
 function putAt(
   root: JSONContent,
   marker: string,
@@ -254,6 +264,21 @@ function putAt(
       const at = parts?.findIndex((part) => part.type === "marker") ?? -1;
       if (at < 0 || inline) return [visit(child)];
       found = true;
+      if (pastedBytes !== undefined && child.type === "paragraph") {
+        const { start, end } = mixedDisplayEdges(nodes);
+        if (start || end)
+          return [
+            {
+              ...child,
+              content: [...parts!.slice(0, at), ...(start ? (nodes[0]!.content ?? []) : [])],
+            },
+            ...nodes.slice(start ? 1 : 0, end ? -1 : undefined),
+            {
+              ...child,
+              content: [...(end ? (nodes.at(-1)!.content ?? []) : []), ...parts!.slice(at + 1)],
+            },
+          ];
+      }
       return [
         { ...child, content: parts!.slice(0, at) },
         ...nodes,
