@@ -159,6 +159,11 @@ for (const previousId of [49, 50, 71] as const) {
               [181, "DeletedThreadWorktreeIndex"],
               [182, "PullRequestWatchCandidateIndex"],
               [183, "RemoteResultIndex"],
+              [184, "DeletedThreadIndex"],
+              [185, "RunProviderInstanceIndex"],
+              [186, "WorkflowStepThreadIndexes"],
+              [187, "ProviderAutoUpdateReleases"],
+              [188, "ScheduledTaskCreatedFrom"],
             ]);
             assert.deepStrictEqual(
               yield* sql`SELECT * FROM scient_schema_migrations ORDER BY migration_id`,

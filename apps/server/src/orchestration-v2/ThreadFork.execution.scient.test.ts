@@ -717,7 +717,7 @@ it.effect("a side chat of a busy Scient fork carries its frozen history by refer
     );
     assert.deepEqual(
       references.map((item) => [
-        item.threadId,
+        "threadId" in item ? item.threadId : null,
         item.id,
         "sourceOnly" in item ? item.forkPosition : "body",
       ]),

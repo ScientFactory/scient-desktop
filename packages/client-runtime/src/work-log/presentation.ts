@@ -1,6 +1,7 @@
 import {
   isOrchestrationV2WorkActive,
   isToolLifecycleItemType,
+  type AssetImageDimensions,
   type AssetResource,
   type RuntimeItemStatus,
   type ToolActivitySource,
@@ -20,7 +21,8 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { viewedImageMarkdownSource, viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
@@ -641,6 +643,14 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
     : viewedImagePathOf(entry);
 }
 
+/** The size the image's tool call recorded, used until the asset URL brings the file's own. */
+export function workEntryViewedImageDimensions(
+  entry: WorkLogPresentationEntry,
+): AssetImageDimensions | undefined {
+  const item = entry.structuredPayload;
+  return item?.type === "dynamic_tool" ? item.viewedImageDimensions : undefined;
+}
+
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??
@@ -657,6 +667,7 @@ export interface ViewedImage {
   // SCIENT-FORK:START — the server's copy, so two looks at a file that changed are two images.
   readonly chatImageId?: string | undefined;
   // SCIENT-FORK:END
+  readonly dimensions?: AssetImageDimensions;
 }
 
 // SCIENT-FORK:START — a viewed image is its kept copy, or its path when there is none.
@@ -686,7 +697,13 @@ export function workEntriesViewedImages(
       ...(chatImageId === undefined ? {} : { chatImageId }),
     };
     const key = viewedImageKey(image);
-    images.set(key, { ...image, pending: (images.get(key)?.pending ?? true) && image.pending });
+    const earlier = images.get(key);
+    const dimensions = workEntryViewedImageDimensions(entry) ?? earlier?.dimensions;
+    images.set(key, {
+      ...image,
+      pending: (earlier?.pending ?? true) && image.pending,
+      ...(dimensions ? { dimensions } : {}),
+    });
   }
   const kept = new Set(
     [...images.values()].flatMap((image) => (image.chatImageId === undefined ? [] : image.path)),
@@ -702,9 +719,6 @@ export interface ViewedImageAsset {
   readonly alt: string;
   readonly srcFragment: string;
 }
-
-// SCIENT-FORK: the server resolves viewed images the same way, so this lives in shared.
-export { viewedImageMarkdownSource };
 
 export function resolveViewedImageAsset(
   path: string,
@@ -1256,9 +1270,48 @@ function firstSentence(text: string): string | undefined {
   return end ? text.slice(0, end.index + end[0].length) : undefined;
 }
 
-export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  if (heading !== undefined) return plainText(unlinkedText(heading)).trim();
+const leadingHeadingPattern = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
+const headingLinePattern = /^ {0,3}\*\*([^*\r\n]+)\*\*[ \t]*\r?$/;
+const fenceLinePattern = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})+)? {0,3}(`{3,}|~{3,})/;
+
+// Some providers concatenate every `**Heading**` section of a thought into one reasoning item;
+// track the newest completed heading outside fenced code blocks.
+function latestThoughtHeading(markdown: string): string | undefined {
+  let heading = leadingHeadingPattern.exec(markdown)?.[1];
+  if (heading === undefined) return undefined;
+  let fence: { marker: string; indent: number } | undefined;
+  let lineStart = 0;
+  let lineEnd = markdown.indexOf("\n");
+  // Skip the final unterminated line: it may still be streaming (`**Note:**` before ` more text`).
+  while (lineEnd !== -1) {
+    const line = markdown.slice(lineStart, lineEnd);
+    // A list item's fence ends when a nonblank line leaves the item.
+    if (fence?.indent && line.slice(0, fence.indent).trim()) fence = undefined;
+    const content = line.slice(fence?.indent ?? 0);
+    const match = fenceLinePattern.exec(content);
+    if (match) {
+      const marker = match[2]!;
+      const indent = match[1]?.length ?? 0;
+      const info = content.slice(match[0].length);
+      if (!fence) {
+        if (marker[0] === "~" || !info.includes("`")) fence = { marker, indent };
+      } else if (!indent && marker.startsWith(fence.marker) && info.trim() === "") {
+        fence = undefined;
+      }
+    } else if (!fence) {
+      heading = headingLinePattern.exec(line)?.[1] ?? heading;
+    }
+    lineStart = lineEnd + 1;
+    lineEnd = markdown.indexOf("\n", lineStart);
+  }
+  return heading;
+}
+
+export function liveThoughtLine(detail: string, sliceSource?: (text: string) => string): string {
+  const heading = latestThoughtHeading(detail);
+  const source = heading ?? detail;
+  const markdown = sliceSource ? sliceSource(source) : source;
+  if (heading !== undefined) return plainText(unlinkedText(markdown)).trim();
   // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
   // length, until one shows the first sentence. Only links and code spans reach across a blank
   // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix

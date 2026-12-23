@@ -415,7 +415,7 @@ export const AntigravityDriver: ScientProviderDriver<
     }
 
     const digest = yield* Digest.Digest;
-    const random = yield* SecureRandom.SecureRandom;
+    const random = yield* SecureRandom.SecureRandom; // SCIENT-FORK: connection actions
     const fileSystem = yield* FileSystem.FileSystem;
     // SCIENT-FORK: Marketplace plugin actions and the usage-limit probe read over HTTP.
     const httpClient = yield* HttpClient.HttpClient;
@@ -772,7 +772,7 @@ export const AntigravityDriver: ScientProviderDriver<
         childProcessSpawner: spawner,
         spawn,
         profileMcpNames,
-      }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+      });
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;

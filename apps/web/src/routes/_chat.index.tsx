@@ -1,4 +1,5 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -124,7 +125,7 @@ function IndexDraftLanding() {
     }
     startedAttemptRef.current = attempt;
     // SCIENT-FORK:START — an automatic claim yields to any explicit navigation.
-    void handleNewThread(projectRef, {
+    void handleNewThread(readNewThreadProjectRef(projectRef), {
       replace: true,
       navigationKind: "automatic",
       ...(emptyStart ? { showStartCards: true } : {}),

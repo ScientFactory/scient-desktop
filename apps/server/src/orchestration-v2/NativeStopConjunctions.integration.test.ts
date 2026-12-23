@@ -321,6 +321,7 @@ emit({ kind: "ready" });
             stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
             renameSession: () => Effect.void,
             backgroundTasks: () => Effect.succeed(false),
+            hasListeningServer: Effect.succeed(false),
             mcpServerStatus: Effect.succeed([]),
             readMcpResource: () => Effect.die("unexpected MCP resource read"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),

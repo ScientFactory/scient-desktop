@@ -188,10 +188,9 @@ export function mergeCatalogs(input: {
 export const sameCatalog = (left: Catalog, right: Catalog) =>
   JSON.stringify(left) === JSON.stringify(right);
 
-// Committed catalogs are `vp fmt` output (width 100): a non-empty object always breaks; an array
-// stays on one line when it fits with the comma after it, unless it holds an object or lists
-// several multi-entry arrays.
-const PRINT_WIDTH = 100;
+// Committed catalogs are `vp fmt` output (width 320, objects collapsed): a value stays on one line
+// when it fits with the comma after it, unless it lists several multi-entry arrays or objects.
+const PRINT_WIDTH = 320;
 
 function isWide(codePoint: number) {
   return (
@@ -267,7 +266,15 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** The one-line form, or undefined when the value must break. */
 function flat(value: unknown): string | undefined {
-  if (isRecord(value)) return Object.keys(value).length === 0 ? "{}" : undefined;
+  if (isRecord(value)) {
+    const entries: string[] = [];
+    for (const [key, entry] of Object.entries(value)) {
+      const text = flat(entry);
+      if (text === undefined) return undefined;
+      entries.push(`${JSON.stringify(key)}: ${text}`);
+    }
+    return entries.length === 0 ? "{}" : `{ ${entries.join(", ")} }`;
+  }
   if (!Array.isArray(value)) return JSON.stringify(value);
   if (mustBreakArray(value)) return undefined;
   const items: string[] = [];

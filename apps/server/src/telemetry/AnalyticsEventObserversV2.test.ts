@@ -38,6 +38,7 @@ import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const now = DateTime.makeUnsafe("2026-10-04T10:00:00Z");
 const threadId = ThreadId.make("private-thread");
@@ -116,7 +117,7 @@ function analyticsFixture() {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
   const availability = { available: true };
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties });

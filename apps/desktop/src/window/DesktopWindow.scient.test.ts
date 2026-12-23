@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -243,6 +244,7 @@ const makeHarness = Effect.fnUntraced(function* (
         Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
           register: () => Effect.void,
           recordMetrics: () => Effect.void,
+          mainRendererGone: Stream.empty,
           shutdown: Effect.void,
         }),
         layerDesktopEnvironment(quietPlatform, host.platform),

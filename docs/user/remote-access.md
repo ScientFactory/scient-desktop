@@ -110,6 +110,24 @@ Cloudflare decrypts tunnel traffic at its edge before passing it on, as with
 any site behind Cloudflare. A computer that stays offline for a while loses its
 tunnel and gets a new one, at the same address, when it comes back.
 
+### Direct connections on your own network
+
+While Scient Connect is on, the computer also accepts connections on its local network
+and Tailscale addresses, so the desktop and mobile apps connect directly when they are on the
+same network and go through Scient Connect otherwise. There is nothing to set up. On Windows,
+allow Scient when Windows Firewall asks. Browsers at `app.scientfactory.com` cannot use these
+plain HTTP addresses: they go through Scient Connect, or a Tailscale HTTPS address if you turned
+one on.
+
+Every connection still has to sign in, and only private addresses are answered. Direct
+connections use plain HTTP, though: a sign-in copied from one is useless to anyone else, but
+someone who can watch the network could read what is sent. On a network you do not trust, turn
+**Scient Connect** off in **Sharing & access**. In the desktop app that is the only way to stop
+direct connections: turning off **Network access** does not, and the app ignores `T3CODE_HOST`. For
+a server you run yourself, `T3CODE_HOST=127.0.0.1` stops them and keeps Scient Connect; a
+[background service](./background-service.md#configure-the-service-environment) reads it from
+`service.env`.
+
 Each account can link a limited number of computers at once. **Settings →
 Sharing & access** shows how many are in use, and says so when a new computer
 doesn't fit. To free a place, select **Manage tunnels**, then **Deregister** a
@@ -230,15 +248,13 @@ A pairing link for a saved machine is refused when it comes from an address
 that machine does not have yet; add that address with **Add route** instead.
 Pairing again over an address the machine already has still works. A new route
 is placed by speed, in that order, and you can reorder routes at any time.
-On Android, connections follow the saved order. Put LAN and Tailscale above
-Scient Connect to give those routes time to respond before the app tries the relay.
 
 While connected through a paired address, Scient also learns the machine's
 current LAN and Tailscale addresses and adds them as routes, so pairing once
 is enough to use the LAN at home. When the
 machine's LAN address changes, for example after it joins another Wi-Fi network,
 the learned route follows it. The machine must allow network access for its LAN
-address to be learned: **Network access** in the desktop app, or
+address to be learned: Scient Connect or **Network access** in the desktop app, or
 `scient serve --lan` for a server in a terminal.
 You can reorder a learned route, but not remove it; it
 goes away with the route it was learned through, or when the machine stops
@@ -253,11 +269,11 @@ then lists this device under **Sharing & access** like any paired device, and yo
 can revoke it there. Signing out of Scient Connect, or switching accounts, removes
 these routes from the device.
 
-Scient connects over the first route that answers. Away from home, a LAN
-address that does not answer is checked briefly and skipped. It is only tried
-again, after the other routes, if none of them connect. While connected over a
-later route, Scient checks the earlier ones when your network changes, when you
-return to the app, and every minute, and moves back as soon as one works. A
+Scient reconnects over the route that worked last, or else over the first one that
+answers. Away from home, a LAN address that does not answer is checked briefly and
+skipped. While connected over a later route, Scient checks the earlier ones when your
+network changes, when you return to the app, and every minute. It moves to an earlier
+route only once that one is connected, so switching does not interrupt your work. A
 route whose machine refused this device's sign-in is marked **Sign-in
 refused**; pair that address again with **Add route** to use it.
 

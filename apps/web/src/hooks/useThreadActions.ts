@@ -53,6 +53,7 @@ import {
 } from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
+import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { readLocalApi } from "../localApi";
 import {
   readDelegatedUnderParent,
@@ -548,7 +549,9 @@ export function useThreadActions() {
         await router.navigate({ to: "/", replace: true });
         return archiveResult;
       }
-      const projectRef = scopeProjectRef(thread.environmentId, thread.projectId);
+      const projectRef = readNewThreadProjectRef(
+        scopeProjectRef(thread.environmentId, thread.projectId),
+      );
       const navigationResult = await settlePromise(() => handleNewThread(projectRef));
       // SCIENT-FORK:END
       if (navigationResult._tag === "Failure") {

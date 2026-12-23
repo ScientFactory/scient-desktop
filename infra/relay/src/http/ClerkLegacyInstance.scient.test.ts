@@ -49,6 +49,7 @@ const primaryOnly: RelayConfiguration.RelayConfiguration["Service"] = {
   cloudMintPublicKey: "cloud-mint-public-key",
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
+  managedEndpointConnectorTokenKey: Redacted.make("unused"),
 };
 const withLegacy: RelayConfiguration.RelayConfiguration["Service"] = {
   ...primaryOnly,

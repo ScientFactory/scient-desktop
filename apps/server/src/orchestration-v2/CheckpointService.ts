@@ -356,10 +356,6 @@ export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdi
     scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`),
 );
 
-// Completion refs belong to restore and multi-turn diffs. A single turn starts from the
-// checkout the provider actually saw, which can include edits from another thread.
-export const turnStartRef = (ref: CheckpointRef) => CheckpointRef.make(`${ref}-start`);
-
 function checkpointIdForScopeOrdinal(
   idAllocator: IdAllocator.IdAllocatorV2["Service"],
   input: {
@@ -615,7 +611,6 @@ export const layer: Layer.Layer<
     });
 
     const captureScopeBaselineLocked = (input: {
-      readonly thread?: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
       readonly excludePaths: ReadonlyArray<string> | undefined;
@@ -636,46 +631,23 @@ export const layer: Layer.Layer<
             cwd: input.scope.cwd,
             checkpointRef,
           });
-          const shared = input.ordinalWithinScope > 0 && input.thread !== undefined;
-          // SCIENT-FORK: Snapshot a gap after a steer to include intervening workspace edits.
-          const startRef = shared
-            ? turnStartRef(
-                yield* checkpointRefFor({
-                  scopeId: input.scope.id,
-                  ordinalWithinScope: input.ordinalWithinScope + 1,
-                }),
-              )
-            : undefined;
-          // Steering restarts the same run: an existing start keeps its earlier attempts' edits in
-          // the diff. The start goes first, so a restart after a baseline made here still finds it.
-          const refs = [
-            ...(startRef !== undefined &&
-            !(yield* checkpointStore.hasCheckpointRef({
-              cwd: input.scope.cwd,
-              checkpointRef: startRef,
-            }))
-              ? [startRef]
-              : []),
-            ...(exists ? [] : [checkpointRef]),
-          ];
-          if (refs.length === 0) return;
-
+          if (exists) {
+            return;
+          }
           if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
 
-          for (const ref of refs) {
-            yield* captureWorkspaceCheckpoint(
-              {
-                cwd: input.scope.cwd,
-                checkpointRef: ref,
-                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-              },
-              true,
-            ).pipe(
-              Effect.catchTags({
-                VcsUnsupportedOperationError: () => Effect.void,
-              }),
-            );
-          }
+          yield* captureWorkspaceCheckpoint(
+            {
+              cwd: input.scope.cwd,
+              checkpointRef,
+              ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+            },
+            true,
+          ).pipe(
+            Effect.catchTags({
+              VcsUnsupportedOperationError: () => Effect.void,
+            }),
+          );
         }),
       ).pipe(
         Effect.mapError(
@@ -862,9 +834,6 @@ export const layer: Layer.Layer<
                   cwd: input.scope.cwd,
                   checkpointRef,
                   ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
-                  ...(input.ordinalWithinScope > 1 && input.scope.kind === "root_run"
-                    ? { turnStartRef: turnStartRef(checkpointRef) }
-                    : {}),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore
@@ -1426,9 +1395,7 @@ export const layer: Layer.Layer<
           Effect.andThen(
             checkpointStore.deleteCheckpointRefs({
               cwd: input.scope.cwd,
-              checkpointRefs: input.checkpoints.flatMap(({ ref, ordinalWithinScope }) =>
-                ordinalWithinScope > 1 ? [ref, turnStartRef(ref)] : [ref],
-              ),
+              checkpointRefs: input.checkpoints.map((checkpoint) => checkpoint.ref),
             }),
           ),
         ),

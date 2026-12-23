@@ -13,6 +13,7 @@ import * as BrowserPageAnalytics from "./BrowserPageAnalytics.ts";
 import { createBrowserPageMapper } from "./BrowserPageAnalytics.ts";
 import { BrowserTabNoteBoard, BrowserTabNotes } from "./BrowserTabNotes.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const base = {
   threadId: "thread",
@@ -310,7 +311,7 @@ describe("BrowserPageAnalytics.layer", () => {
                 Layer.succeed(
                   AnalyticsService,
                   AnalyticsService.of({
-                    recordOwners: () => Effect.void,
+                    ...makeTestAnalytics(),
                     record: (name, properties) =>
                       Deferred.succeed(recorded, { name, properties }).pipe(Effect.as(true)),
                     flush: Effect.void,

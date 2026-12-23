@@ -43,6 +43,7 @@ import {
   type SignInAttempt,
   type SignInCaller,
 } from "./guardedSignIn.ts";
+import { makeTestAnalytics } from "../../../../testkit/AnalyticsFixtures.ts";
 
 const scope = {
   threadId: ThreadId.make("thread-fixture"),
@@ -2531,7 +2532,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
       };
       const events: unknown[] = [];
       const analytics = AnalyticsService.of({
-        recordOwners: () => Effect.void,
+        ...makeTestAnalytics(),
         flush: Effect.void,
         record: (name, properties) =>
           Effect.sync(() => {

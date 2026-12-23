@@ -1054,6 +1054,37 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
       }),
   );
 
+  it.effect(
+    "keeps a handoff's history and summary through a delivery update without its body",
+    () =>
+      Effect.gen(function* () {
+        const { store, handoff } = yield* fixture([item(97, "Use dataset A.")]);
+        const stored = Effect.map(
+          store.getThreadRecords(threadId, ["contextHandoffs"]),
+          ({ contextHandoffs }) =>
+            contextHandoffs.find((candidate) => candidate.id === handoff.id)!,
+        );
+        yield* store.apply({
+          id: EventId.make("saved-with-summary"),
+          type: "context-handoff.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...handoff, summaryText: "Saved summary" },
+        });
+        const before = yield* stored;
+        assert.isDefined(before.historySource);
+        const { history: _history, historySource: _source, ...record } = before;
+        yield* store.apply({
+          id: EventId.make("delivered-without-body"),
+          type: "context-handoff.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...record, status: "superseded", summaryText: "", bodyOmitted: true },
+        });
+        assert.deepEqual(yield* stored, { ...before, status: "superseded" });
+      }),
+  );
+
   it.effect("matches eager prompts and receipts through a refused send and retry", () =>
     Effect.gen(function* () {
       const items: OrchestrationV2TurnItem[] = [
@@ -1151,15 +1182,15 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
           actual.receipts.at(-1)?.itemIds,
           actual.offer.messages.map((m) => m.itemId),
         );
-        assert.deepEqual(actual.receipts.at(-1)?.omittedItemIds, [
-          prior,
-          ...items
+        assert.deepEqual(
+          actual.receipts.at(-1)?.omittedItemIds,
+          items
             .filter(
               (source) =>
                 source !== items[1] && !actual.offer.messages.some((m) => m.itemId === source.id),
             )
             .map((source) => source.id),
-        ]);
+        );
         if (budget === 16_000) {
           assert.include(actual.context, "Answer: B");
           assert.include(actual.context, "Imported result");
