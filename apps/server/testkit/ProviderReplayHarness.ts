@@ -707,6 +707,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       Layer.mergeAll(
         layerContinuationRequests,
+        layerEffectOutboxProvided,
         layerThreadManagementProvided,
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
       ),
