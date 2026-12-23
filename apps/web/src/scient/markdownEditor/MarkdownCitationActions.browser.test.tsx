@@ -321,6 +321,9 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     expect(host).not.toBe(document.body);
     expect(host.parentElement).toBe(document.body);
     await act(() => {
+      // Selecting focused the editor, and 20 ms after focus ProseMirror puts its own selection
+      // back unless the writer has left.
+      _fixture.controller.view!.dom.blur();
       window.getSelection()!.removeAllRanges();
       document.dispatchEvent(new Event("selectionchange"));
     });
