@@ -456,6 +456,7 @@ export const DesktopUpdateFact = Schema.Struct({
     "app.install.timing",
     "app.background.summary",
     "app.background.event",
+    "app.window.buttons_corrected",
   ]),
   occurredAt: TrimmedNonEmptyString,
   appVersion: TrimmedNonEmptyString,

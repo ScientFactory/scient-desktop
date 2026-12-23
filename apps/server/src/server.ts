@@ -43,6 +43,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 // SCIENT-FORK:START — keep-awake reads Scient's definition of work.
+import * as HighCpuReport from "./scient/highCpu/HighCpuReport.ts";
 import * as ScientKeepAwakeService from "./scient/keepAwake/KeepAwakeService.ts";
 // SCIENT-FORK:END
 import * as ServerConfig from "./config.ts";
@@ -932,8 +933,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(layerServerRestart),
   ),
   layerThreadPullRequestWorker,
-  // SCIENT-FORK:START — keep-awake reads Scient's definition of work.
-  KeepAwake.layer.pipe(
+  // SCIENT-FORK:START — keep-awake reads Scient's definition of work, as the high-CPU report does.
+  Layer.merge(KeepAwake.layer, HighCpuReport.layer).pipe(
     Layer.provide(ScientKeepAwakeService.layer),
     Layer.provide(ProjectionStoreV2.layer),
   ),
