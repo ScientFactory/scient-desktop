@@ -27,14 +27,28 @@ describe("Markdown search work", () => {
   });
 
   // regression: "cat" → "cats" matched its own result, giving "catss dog cat".
-  it("replaces each match once before returning to replaced text", () => {
+  // "aa" → "aaba" matched from its own last letter, skipping the rest of the text.
+  it.each([
+    [
+      "cat dog cat\n\nlast cat\n",
+      "cat",
+      "cats",
+      [
+        "cats dog cat|last cat",
+        "cats dog cats|last cat",
+        "cats dog cats|last cats",
+        "catss dog cats|last cats",
+      ],
+    ],
+    ["aaaa\n", "aa", "aaba", ["aabaaa", "aabaaaba"]],
+  ])("replaces each match in %j once before returning", (source, query, replacement, steps) => {
     let state = EditorState.create({
-      doc: scientMarkdownParser.parse("cat dog cat\n\nlast cat\n"),
+      doc: scientMarkdownParser.parse(source),
       plugins: [scientMarkdownSearchPlugin()],
     });
     state = state.apply(
       configureScientMarkdownSearch(state.tr, {
-        query: "cat",
+        query,
         caseSensitive: false,
         wholeWord: false,
       }),
@@ -42,15 +56,10 @@ describe("Markdown search work", () => {
     const replaceNext = () => {
       const search = scientMarkdownSearchState(state);
       const active = search.matches.slice(search.activeIndex, search.activeIndex + 1);
-      state = state.apply(replaceScientMarkdownSearchMatches(state.tr, active, "cats"));
+      state = state.apply(replaceScientMarkdownSearchMatches(state.tr, active, replacement));
       return state.doc.textBetween(0, state.doc.content.size, "|");
     };
 
-    expect([replaceNext(), replaceNext(), replaceNext(), replaceNext()]).toEqual([
-      "cats dog cat|last cat",
-      "cats dog cats|last cat",
-      "cats dog cats|last cats",
-      "catss dog cats|last cats",
-    ]);
+    expect(steps.map(replaceNext)).toEqual(steps);
   });
 });

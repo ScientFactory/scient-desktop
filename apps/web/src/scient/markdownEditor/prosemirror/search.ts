@@ -39,12 +39,14 @@ export type ScientSearchMatchFilter = (
   match: ScientMarkdownSearchMatch,
 ) => boolean;
 
+/** With `restart`, no match spans that position: the search starts anew there. */
 function documentMatches(
   doc: ProseMirrorNode,
   query: string,
   caseSensitive: boolean,
   wholeWord: boolean,
   accepts?: ScientSearchMatchFilter,
+  restart = 0,
 ): ReadonlyArray<ScientMarkdownSearchMatch> {
   if (query.length === 0) return [];
   const matches: ScientMarkdownSearchMatch[] = [];
@@ -54,9 +56,16 @@ function documentMatches(
     if (node.type.name === "code_block") return false;
     if (!node.inlineContent) return;
     const text = node.textBetween(0, node.content.size, "\uFFFC", "\uFFFC");
-    for (const match of markdownTextMatches(text, query, caseSensitive, wholeWord)) {
-      const found = { from: position + 1 + match.from, to: position + 1 + match.to };
-      if (!accepts || accepts(doc, found)) matches.push(found);
+    const search = (start?: number) =>
+      markdownTextMatches(text, query, caseSensitive, wholeWord, start);
+    const split = restart - position - 1;
+    const found =
+      split > 0 && split < text.length
+        ? [...search().filter(({ to }) => to <= split), ...search(split)]
+        : search();
+    for (const match of found) {
+      const placed = { from: position + 1 + match.from, to: position + 1 + match.to };
+      if (!accepts || accepts(doc, placed)) matches.push(placed);
     }
     return false;
   });
@@ -91,8 +100,10 @@ function configuredState(
     readonly wholeWord: boolean;
   },
   accepts?: ScientSearchMatchFilter,
+  restart?: number,
 ): ScientMarkdownSearchState {
-  const matches = documentMatches(doc, input.query, input.caseSensitive, input.wholeWord, accepts);
+  const { query, caseSensitive, wholeWord } = input;
+  const matches = documentMatches(doc, query, caseSensitive, wholeWord, accepts, restart);
   const activeIndex =
     matches.length === 0 ? 0 : Math.min(Math.max(0, input.activeIndex), matches.length - 1);
   return {
@@ -154,7 +165,7 @@ export function scientMarkdownSearchPlugin(
           };
         }
         if (meta?.action === "replaced") {
-          const replaced = configuredState(transaction.doc, previous, accepts);
+          const replaced = configuredState(transaction.doc, previous, accepts, meta.end);
           const activeIndex = Math.max(
             0,
             replaced.matches.findIndex((match) => match.from >= meta.end),
