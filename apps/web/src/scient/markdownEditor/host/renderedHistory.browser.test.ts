@@ -31,6 +31,7 @@ import {
   renderedViewHistory,
   type RenderedHistoryDirection,
 } from "./renderedHistory";
+import { createRenderedUpdates, type RenderedUpdates } from "./renderedUpdates";
 import {
   longParagraph,
   REFUSED_MARKER,
@@ -53,7 +54,6 @@ function historyLease(
     subscribe: coordinator.subscribe,
     change: (source, version, options) => coordinator.change(source, version, options),
     applyEdit: (edit) => coordinator.applyEdit(edit),
-    resumeExternalUpdates: () => coordinator.resumeExternalUpdates(),
     ...coordinatorHistoryLeaseMembers(coordinator),
   };
   // A fixture: the members a paired Rendered view never calls are left out.
@@ -163,8 +163,10 @@ function mount(fixture: Fixture, initial: string, options: MountOptions = {}) {
   let shownVersion = lease.getSnapshot().editVersion;
   const handOff = vi.fn<(direction: RenderedHistoryDirection, basedOnVersion: number) => void>();
   let controller: ScientMarkdownEditorView | null = null;
+  let updates: RenderedUpdates | null = null;
   const history = renderedViewHistory({
     controller: () => controller,
+    updates: () => updates,
     persistence: () => lease,
     isActive: () => true,
     onShown: (version) => {
@@ -202,6 +204,9 @@ function mount(fixture: Fixture, initial: string, options: MountOptions = {}) {
   });
   const editor = controller;
   fixture.stack.defer(() => editor.destroy());
+  const editorUpdates = createRenderedUpdates(editor);
+  updates = editorUpdates;
+  fixture.stack.defer(() => editorUpdates.dispose());
   const scroller = document.createElement("div");
   scroller.style.cssText = "height:400px;width:600px;overflow-y:auto;";
   const host = document.createElement("div");
@@ -224,6 +229,12 @@ function mount(fixture: Fixture, initial: string, options: MountOptions = {}) {
     disk,
     history,
     lease,
+    /** An outside change waiting for its turn, and how often it had one. */
+    outsideChange: () => {
+      const ended = vi.fn();
+      editorUpdates.run("outside", { round: () => null, show: () => "done", ended });
+      return ended;
+    },
     controller: editor,
     view,
     handOff,
@@ -493,7 +504,7 @@ describe("Rendered undo and redo through the document's history", () => {
     expect(fixture.errors).toEqual([]);
   });
 
-  it("holds outside changes while a step waits and presses are queued, asking again once after", async () => {
+  it("lets an outside change have its turn only after the waiting and queued steps", async () => {
     await using fixture = createFixture();
     const parser = heldParser();
     const original = longDocument("Before");
@@ -502,16 +513,12 @@ describe("Rendered undo and redo through the document's history", () => {
       ledgerParser: parser.parser,
       sourceSteps: [{ start: 0, end: original.length, replacement: replaced }],
     });
-    const resume = vi.spyOn(t.coordinator, "resumeExternalUpdates");
     await t.caretAt(10);
-    expect(t.history.holdsOutsideChange()).toBe(false);
-
     await undoKey();
     await redoKey();
     expect(parser.waiting).toBe(1);
-    // As the outside-change projection asks: it waits for the writer's steps.
-    expect(t.history.holdsOutsideChange()).toBe(true);
-    expect(resume).not.toHaveBeenCalled();
+    const outside = t.outsideChange();
+    expect(outside).not.toHaveBeenCalled();
     const drafts = [t.lease.getSnapshot().draftSource];
     const stopRecording = t.lease.subscribe(() => {
       const draft = t.lease.getSnapshot().draftSource;
@@ -521,19 +528,18 @@ describe("Rendered undo and redo through the document's history", () => {
     await expect
       .poll(() => {
         parser.release();
-        return t.history.holdsOutsideChange();
+        return outside.mock.calls.length;
       })
-      .toBe(false);
+      .toBe(1);
     stopRecording();
     // The undo, then the queued redo: neither lost.
     expect(drafts).toEqual([replaced, original, replaced]);
     expect(t.shown()).toBe(replaced);
-    await expect.poll(() => resume.mock.calls.length).toBe(1);
     expect(fixture.errors).toEqual([]);
   });
 
   it.each(["typed", "disposed"] as const)(
-    "asks for a held outside change again when a waiting step is given up (%s)",
+    "lets a held outside change go on when a waiting step is given up (%s)",
     async (ending) => {
       await using fixture = createFixture();
       const parser = heldParser();
@@ -543,16 +549,15 @@ describe("Rendered undo and redo through the document's history", () => {
         ledgerParser: parser.parser,
         sourceSteps: [{ start: 0, end: original.length, replacement: replaced }],
       });
-      const resume = vi.spyOn(t.coordinator, "resumeExternalUpdates");
       await t.caretAt("# After".length);
       await undoKey();
       expect(parser.waiting).toBe(1);
-      expect(t.history.holdsOutsideChange()).toBe(true);
+      const outside = t.outsideChange();
+      expect(outside).not.toHaveBeenCalled();
       if (ending === "typed") await userEvent.keyboard("Z");
       else t.history.dispose();
       expect(parser.aborted).toBe(1);
-      expect(t.history.holdsOutsideChange()).toBe(false);
-      await expect.poll(() => resume.mock.calls.length).toBe(1);
+      await expect.poll(() => outside.mock.calls.length).toBe(1);
       expect(fixture.errors).toEqual([]);
     },
   );

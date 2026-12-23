@@ -18,7 +18,6 @@ export function registerRichExternalProjection(
   persistence: MarkdownPersistenceLease,
   onShown: (editVersion: number) => void,
   onRefused: (error: Error) => void,
-  historyHoldsChanges: () => boolean,
 ): () => void {
   const { session } = controller;
   /** The change the document asks for, until its round. */
@@ -76,8 +75,6 @@ export function registerRichExternalProjection(
 
   const unregister = persistence.registerExternalProjection((update) => {
     if (detached || session.pendingWriteback !== null) return null;
-    // The writer's step goes first: a parse for this change would cancel the step's.
-    if (historyHoldsChanges()) return "defer";
     if (resultFor(update) === null) {
       if (updates.has("outside")) return "defer";
       result = null;

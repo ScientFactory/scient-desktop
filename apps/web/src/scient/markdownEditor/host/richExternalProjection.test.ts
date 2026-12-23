@@ -3,7 +3,7 @@ import {
   type MarkdownSourceLedger,
 } from "@scientfactory/scient-markdown";
 import { EnvironmentId } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   MarkdownLedgerCancelledError,
@@ -188,7 +188,6 @@ function attach(
   bindings: {
     readonly onShown?: Projection[3];
     readonly onRefused?: Projection[4];
-    readonly historyHoldsChanges?: Projection[5];
   } = {},
 ) {
   return registerRichExternalProjection(
@@ -200,13 +199,8 @@ function attach(
       ((error) => {
         throw error;
       }),
-    bindings.historyHoldsChanges ?? (() => false),
   );
 }
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 describe("outside changes in the Rendered view", () => {
   it("shows a bounded outside change at once, in place", async () => {
@@ -231,17 +225,16 @@ describe("outside changes in the Rendered view", () => {
 
   it("starts no parse while the writer's undo or redo waits, and shows the change after", async () => {
     using h = setup(LONG);
-    let historyHolds = true;
-    const detach = attach(h, { historyHoldsChanges: () => historyHolds });
+    const detach = attach(h);
+    h.updates.run("step", { round: () => "wait", show: () => "done", ended: () => {} });
     h.setDisk(WITH_DEFINITION);
     const refreshed = h.lease.refresh();
     await settle();
     // Nothing that would cancel the step's parse: the document waits, as for a composition.
     expect(h.gate.calls).toHaveLength(0);
     expect(h.lease.getSnapshot()).toMatchObject({ draftSource: LONG, pending: true });
-    // The steps end: the history asks the document again.
-    historyHolds = false;
-    h.lease.resumeExternalUpdates();
+    // The steps end: the document is asked again.
+    h.updates.stop("step");
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
     h.gate.finish();
     await vi.waitFor(() => expect(h.session.session.draftSource).toBe(WITH_DEFINITION));

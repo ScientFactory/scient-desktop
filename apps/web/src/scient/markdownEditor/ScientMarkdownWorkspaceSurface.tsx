@@ -69,7 +69,7 @@ import {
   renderedEditHistoryOptions,
   renderedViewHistory,
 } from "./host/renderedHistory";
-import { createRenderedUpdates } from "./host/renderedUpdates";
+import { createRenderedUpdates, type RenderedUpdates } from "./host/renderedUpdates";
 import { createRichCatchUp, type RichCatchUp } from "./host/richCatchUp";
 import { registerRichExternalProjection } from "./host/richExternalProjection";
 import { uploadedImagePlacement, type UploadedImagePlacement } from "./host/uploadedImagePlacement";
@@ -268,6 +268,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
   // Brings the view to the document after changes it did not make, without a whole parse on the
   // main thread.
   const catchUpRef = useRef<RichCatchUp | null>(null);
+  const updatesRef = useRef<RenderedUpdates | null>(null);
   // Rendered cannot show the document's text: thrown to the pane, which hands it to Source.
   const [handedOff, setHandedOff] = useState<{ readonly error: unknown } | null>(null);
   // A dormant view neither follows edits nor originates them; it is caught up when it
@@ -336,6 +337,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
   );
   const selectResult = useStableCallback(() => resultsRef.current?.openPicker());
   const readController = useStableCallback(() => controllerRef.current);
+  const readUpdates = useStableCallback(() => updatesRef.current);
   const isShown = useStableCallback(() => activeViewRef.current && isViewActive());
   // Not while catching up: the view shows another text than the document.
   const takesInput = useStableCallback(() => isShown() && catchUpRef.current?.isBehind() !== true);
@@ -359,6 +361,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
   const [sharedHistory] = useState(() =>
     renderedViewHistory({
       controller: readController,
+      updates: readUpdates,
       persistence: () => readBindings().persistence,
       isActive: takesInput,
       onShown: recordShownVersion,
@@ -492,6 +495,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
   useLayoutEffect(() => {
     controllerRef.current = controller;
     catchUpRef.current = catchUp;
+    updatesRef.current = updates;
   });
   useDocumentQuoteTarget(
     props.citationSource && viewActive
@@ -516,18 +520,9 @@ function ScientMarkdownWorkspaceSurfaceOwner(
             props.persistence,
             recordShownVersion,
             handOffToSource,
-            sharedHistory.holdsOutsideChange,
           )
         : undefined,
-    [
-      controller,
-      updates,
-      props.persistence,
-      viewActive,
-      handOffToSource,
-      recordShownVersion,
-      sharedHistory,
-    ],
+    [controller, updates, props.persistence, viewActive, handOffToSource, recordShownVersion],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a dormant view stops catching up; it is prepared when it is shown again
   useEffect(() => {

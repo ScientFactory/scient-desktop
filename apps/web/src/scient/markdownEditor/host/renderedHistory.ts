@@ -3,19 +3,20 @@ import {
   type DocumentChangeOptions,
   type DocumentHistoryPlan,
   type DocumentSelection,
-  type DocumentSourceChange,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
 
+import { MarkdownLedgerRefusedError } from "../parsing/markdownLedgerWorker";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import type { ScientMarkdownExternalHistory } from "../prosemirror/plugins";
 import {
   minimalSourcePatch,
   scientMarkdownTransactionOriginKey,
-  type ScientSourceUpdateOutcome,
+  type ScientReadySourceUpdate,
   type ScientUserSourceChange,
 } from "../prosemirror/session";
 import type { ScientMarkdownEditorView } from "../prosemirror/view";
+import type { RenderedUpdates, RenderedUpdateWork } from "./renderedUpdates";
 import { sourceEditHistoryOptions } from "./sourceLineEndings";
 
 /**
@@ -59,6 +60,7 @@ export type RenderedHistoryDirection = "undo" | "redo";
 
 interface RenderedViewHistoryBindings {
   readonly controller: () => ScientMarkdownEditorView | null;
+  readonly updates: () => RenderedUpdates | null;
   readonly persistence: () => MarkdownPersistenceLease;
   /** The paired switch gives this view input. */
   readonly isActive: () => boolean;
@@ -73,11 +75,6 @@ interface RenderedViewHistoryBindings {
 }
 
 interface RenderedViewHistory extends ScientMarkdownExternalHistory {
-  /**
-   * Whether an outside change waits for the writer's steps: true while a step waits for its parse
-   * or presses are queued. The document is asked again once they end.
-   */
-  readonly holdsOutsideChange: () => boolean;
   /** Gives up waiting and queued steps; the document is left as it is. */
   dispose(): void;
 }
@@ -88,54 +85,55 @@ interface RenderedViewHistory extends ScientMarkdownExternalHistory {
  * between them.
  */
 const MAX_QUEUED_STEPS = 100;
-/** An outside change outdates a waiting plan; it is planned again this many times at most. */
-const MAX_REPLANS = 1;
 
 /**
  * Rendered's undo and redo in the document's one history (shared with Source). A step is planned,
  * prepared in Rendered and taken only once Rendered shows it; refused text goes to Source
  * (`handOff`). An edit, undo or redo made elsewhere while steps wait or are queued gives them up;
- * an outside change waits for them (`holdsOutsideChange`).
+ * an outside change waits for them.
  */
 export function renderedViewHistory(bindings: RenderedViewHistoryBindings): RenderedViewHistory {
-  /** Presses not yet planned, in order. */
-  let queue: RenderedHistoryDirection[] = [];
-  /** The parse a planned step waits for. */
-  let waiting: { readonly cancel: () => void } | null = null;
-  let drain: ReturnType<typeof setTimeout> | null = null;
+  /** Presses not taken yet, in order; the first is the one being prepared. */
+  let presses: RenderedHistoryDirection[] = [];
+  /** The step the first press takes, on the text both the document and the view have. */
+  let plan: DocumentHistoryPlan | null = null;
+  /** A press was made with focus in the editor. */
+  let hadFocus = false;
   let stopListening: (() => void) | null = null;
   /** The document is taking a step of ours. */
   let taking = false;
-  /** An outside change was held for the steps: the document is asked again once they end. */
-  let outsideChangeHeld = false;
+  /** The last press found a step to take. */
+  let found = false;
 
-  /** Gives up everything waiting or queued; what was taken stays. */
-  const stop = () => {
-    queue = [];
-    const parse = waiting;
-    waiting = null;
-    parse?.cancel();
-    if (drain !== null) clearTimeout(drain);
-    drain = null;
+  const clear = () => {
+    presses = [];
+    plan = null;
+    hadFocus = false;
     stopListening?.();
     stopListening = null;
-    if (outsideChangeHeld) {
-      outsideChangeHeld = false;
-      // After this turn: a key's edit can end the steps while the document notifies its change.
-      const persistence = bindings.persistence();
-      queueMicrotask(() => persistence.resumeExternalUpdates());
-    }
   };
-  const busy = () => waiting !== null || drain !== null;
+  /** Gives up every press not taken; what was taken stays. */
+  const stop = () => {
+    clear();
+    bindings.updates()?.stop("step");
+  };
 
   /**
    * Anything edited, undone or redone elsewhere while steps wait or are queued gives them up: a
    * press is for the step it was made at, never another one.
    */
-  const listen = (lease: MarkdownPersistenceLease) => {
-    stopListening ??= lease.subscribeChanges((change: DocumentSourceChange) => {
+  const listen = () => {
+    stopListening ??= bindings.persistence().subscribeChanges((change) => {
       if (change.kind === "edit" || (change.kind !== "external" && !taking)) stop();
     });
+  };
+
+  /** The editor, unless the writer moved to the other view or is composing: no step then. */
+  const steppable = () => {
+    const controller = bindings.controller();
+    return controller !== null && bindings.isActive() && !controller.isComposing()
+      ? controller
+      : null;
   };
 
   /** Focus comes back to the editor only if it did not go elsewhere meanwhile. */
@@ -171,28 +169,27 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
     if (restoreFocus) controller.focus();
   };
 
-  /** Takes a planned step that Rendered is ready to show, and shows it. False when it cannot. */
-  const take = (
-    direction: RenderedHistoryDirection,
-    plan: DocumentHistoryPlan,
-    ready: Extract<ScientSourceUpdateOutcome, { kind: "ready" }>,
-    restoreFocus: boolean,
-  ): boolean => {
-    const controller = bindings.controller();
-    if (controller === null) return false;
+  /** Takes the planned step, which Rendered is ready to show, and shows it. False when it cannot. */
+  const take = (controller: ScientMarkdownEditorView, ready: ScientReadySourceUpdate): boolean => {
     const lease = bindings.persistence();
     // A view holding an edit back, or showing other text, could not show the step: none is taken.
     const session = controller.session;
     if (
+      plan === null ||
       session.pendingWriteback !== null ||
       session.session.draftSource !== lease.getSnapshot().draftSource
     )
       return false;
+    const restoreFocus = hadFocus && focusStayed(controller);
     // The document first, at the plan's version: a stale plan takes nothing (it is planned again).
     const options = { origin: "rendered", basedOnVersion: plan.basedOnVersion };
+    let outcome: ReturnType<MarkdownPersistenceLease["undo"]>;
     taking = true;
-    const outcome = direction === "undo" ? lease.undo(options) : lease.redo(options);
-    taking = false;
+    try {
+      outcome = presses[0] === "undo" ? lease.undo(options) : lease.redo(options);
+    } finally {
+      taking = false;
+    }
     if (!outcome.applied) return false;
     // Then the view. Its observers, and the document's, may edit; neither makes the step undone.
     if (!controller.applyPreparedSourceUpdate(ready)) return true;
@@ -206,113 +203,65 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
     return true;
   };
 
-  /** The next queued press, in a task of its own. */
-  const scheduleNext = () => {
-    if (queue.length === 0) {
-      stop();
-      return;
-    }
-    listen(bindings.persistence());
-    drain = setTimeout(() => {
-      drain = null;
-      const controller = bindings.controller();
-      const next = queue.shift();
+  const work: RenderedUpdateWork = {
+    round: () => {
+      const controller = steppable();
+      const lease = bindings.persistence();
+      const { draftSource, editVersion } = lease.getSnapshot();
+      plan = presses[0] === "undo" ? lease.planUndo() : lease.planRedo();
+      // Active and holding nothing back, the view shows the accepted text the plan is made on.
       if (
-        next === undefined ||
         controller === null ||
-        !bindings.isActive() ||
-        controller.isComposing()
-      ) {
-        stop();
-        return;
-      }
-      run(next, focusStayed(controller), 0);
-    }, 0);
-  };
-
-  /** What a prepared step comes to: taken, handed to Source, planned again or given up. */
-  const settle = (
-    direction: RenderedHistoryDirection,
-    plan: DocumentHistoryPlan,
-    outcome: ScientSourceUpdateOutcome,
-    restoreFocus: boolean,
-    replans: number,
-  ): boolean => {
-    if (outcome.kind === "ready" && take(direction, plan, outcome, restoreFocus)) {
-      scheduleNext();
-      return true;
-    }
-    if (outcome.kind === "failed") {
+        plan === null ||
+        plan.basedOnVersion !== editVersion ||
+        controller.session.session.draftSource !== draftSource
+      )
+        return null;
+      found = true;
+      return {
+        previousSource: draftSource,
+        source: applyExactSourcePatches(draftSource, plan.patches),
+        patches: plan.patches.map(({ start, end, replacement }) => ({ start, end, replacement })),
+        editVersion: editVersion + 1,
+      };
+    },
+    show: (ready) => {
+      const controller = steppable();
+      if (controller === null) return "done";
+      if (!take(controller, ready)) return "again";
+      presses.shift();
+      // The next press in a task of its own, so input and painting go between them.
+      return presses.length > 0 ? "next" : "done";
+    },
+    ended: (error) => {
+      const [direction] = presses;
+      const planned = plan;
+      clear();
       // Source takes this step; the presses after it are not carried over.
-      stop();
-      bindings.handOff(direction, plan.basedOnVersion);
-      return true;
-    }
-    // Outdated: the document moved on outside this view (an edit here gives the steps up
-    // before this runs), or the parse was cancelled. Planned again from the newest text.
-    if (replans < MAX_REPLANS) return run(direction, restoreFocus, replans + 1);
-    stop();
-    return false;
-  };
-
-  /** Plans a step and takes it, now or once its parse is done. False when there is none. */
-  const run = (
-    direction: RenderedHistoryDirection,
-    restoreFocus: boolean,
-    replans: number,
-  ): boolean => {
-    const controller = bindings.controller();
-    const lease = bindings.persistence();
-    const plan = direction === "undo" ? lease.planUndo() : lease.planRedo();
-    const shown = controller?.session.session.draftSource;
-    // Active and holding nothing back, the view shows the accepted text the plan is made on.
-    if (
-      controller === null ||
-      plan === null ||
-      plan.basedOnVersion !== lease.getSnapshot().editVersion ||
-      shown !== lease.getSnapshot().draftSource
-    ) {
-      stop();
-      return false;
-    }
-    const prepared = controller.session.prepareSourceUpdate({
-      previousSource: shown,
-      source: applyExactSourcePatches(shown, plan.patches),
-      patches: plan.patches.map(({ start, end, replacement }) => ({ start, end, replacement })),
-      editVersion: plan.basedOnVersion + 1,
-    });
-    if (prepared.kind !== "pending")
-      return settle(direction, plan, prepared, restoreFocus, replans);
-    const parse = { cancel: prepared.cancel };
-    waiting = parse;
-    listen(lease);
-    void prepared.ready.then((outcome) => {
-      if (waiting !== parse) return;
-      waiting = null;
-      const current = bindings.controller();
-      // The writer moved to the other view or is composing: the step is not taken under them.
-      if (!bindings.isActive() || current === null || current.isComposing()) {
-        stop();
-        return;
-      }
-      settle(direction, plan, outcome, restoreFocus && focusStayed(current), replans);
-    });
-    return true;
+      if (error instanceof MarkdownLedgerRefusedError && direction && planned && steppable())
+        bindings.handOff(direction, planned.basedOnVersion);
+    },
   };
 
   const step = (direction: RenderedHistoryDirection): boolean => {
-    const controller = bindings.controller();
+    const controller = steppable();
+    const updates = bindings.updates();
     const view = controller?.view;
-    if (!controller || !view || !bindings.isActive() || controller.isComposing()) return false;
+    if (!controller || !updates || !view) return false;
     // An edit Rendered kept back never reached the document: undo takes it back here, and
     // nothing else moves until it is resolved.
     if (controller.session.pendingWriteback !== null)
       return direction === "undo" && controller.revertRefusedEdit();
-    if (busy()) {
-      if (queue.length < MAX_QUEUED_STEPS) queue.push(direction);
+    hadFocus ||= view.dom.contains(view.dom.ownerDocument.activeElement);
+    if (updates.has("step")) {
+      if (presses.length <= MAX_QUEUED_STEPS) presses.push(direction);
       return true;
     }
-    return run(direction, view.dom.contains(view.dom.ownerDocument.activeElement), 0);
+    presses = [direction];
+    found = false;
+    updates.run("step", work);
+    if (updates.has("step")) listen();
+    return found;
   };
 
   return {
@@ -326,11 +275,6 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
       bindings.controller()?.session.pendingWriteback == null &&
       bindings.persistence().getSnapshot().canRedo,
     subscribe: (listener) => bindings.persistence().subscribe(listener),
-    holdsOutsideChange: () => {
-      if (!busy()) return false;
-      outsideChangeHeld = true;
-      return true;
-    },
     dispose: stop,
   };
 }
