@@ -816,8 +816,22 @@ history. It prepares a projection of the result and checks the draft version
 again before applying both changes in the same task. If the parser refuses
 that text, Source takes the step after activation, subject to the same
 version check. If a worker is needed, the current text stays editable.
-Subsequent history commands queue while the worker runs. An accepted edit
-cancels pending commands so it always applies to the text on screen.
+Subsequent history commands queue while the worker runs. An accepted edit, or
+an undo or redo from another view, cancels pending commands: a press never
+takes a step other than the one it was made for.
+
+Each Rendered editor has one owner of the updates it did not make itself
+(`host/renderedUpdates.ts`). It runs one at a time, most urgent first, because
+each kind is only valid once the one before it is done:
+
+1. Show the accepted document, for a view switch or a shown view that is behind.
+2. Take the writer's waiting undo and redo presses, in order.
+3. Show a change made to the file.
+
+More urgent work interrupts the rest, which gets another turn after it. An
+outdated round goes again after 100 ms and gives up after eight more in a row.
+While the document keeps changing, showing it waits for a pause. New ways to
+update Rendered belong in this order, not in a caller with its own retries.
 
 The mounted rich surface owns its editor controller and projects the leased persistence snapshot. Save
 acknowledgements update metadata without replacing ProseMirror state, selection, or undo history.
