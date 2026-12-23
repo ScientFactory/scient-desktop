@@ -575,8 +575,8 @@ export class ScientMarkdownEditorView {
   private slashActiveIndex = 0;
   private citationCandidates: ReadonlyArray<LibraryCitationCandidate> = [];
   private citationActiveIndex = 0;
-  /** Where the `[@` starts whose menu Escape closed, for as long as the caret stays in it. */
-  private citationDismissedFrom: number | null = null;
+  /** Where the `/` or `[@` starts whose menu Escape closed, for as long as the caret stays in it. */
+  private menuDismissedFrom: number | null = null;
   private findOpen = false;
   private findFocusRequest = 0;
   private findReturnFocus: HTMLElement | null = null;
@@ -1162,8 +1162,8 @@ export class ScientMarkdownEditorView {
     const wasEmpty = documentIsEmpty(previousDoc);
     const state = this.session.applyTransaction(transaction, origin);
     this.editorView.updateState(state);
-    if (this.citationDismissedFrom !== null)
-      this.citationDismissedFrom = transaction.mapping.map(this.citationDismissedFrom);
+    if (this.menuDismissedFrom !== null)
+      this.menuDismissedFrom = transaction.mapping.map(this.menuDismissedFrom);
     if (state.doc !== transaction.before) {
       this.refreshImageContexts();
       // Node views read positions lazily; only a change to which footnotes exist, or their order,
@@ -2793,7 +2793,7 @@ export class ScientMarkdownEditorView {
       return;
     }
     this.snapshotStale = false;
-    this.forgetDismissedCitation();
+    this.forgetDismissedMenu();
     this.snapshotVersion += 1;
     this.snapshot = this.createSnapshot();
     this.listeners.forEach((listener) => listener());
@@ -2805,7 +2805,19 @@ export class ScientMarkdownEditorView {
     this.options.onSelectionSourceOffsetChange?.(sourceOffset);
   }
 
+  /** What the writer typed after `/`, while its menu is open. */
   private slashQuery(): string | null {
+    const query = this.slashQueryAtCaret();
+    if (query === null || this.slashStart(query) === this.menuDismissedFrom) return null;
+    return query;
+  }
+
+  /** Where the `/` of the query before the caret is. */
+  private slashStart(query: string): number {
+    return (this.editorView?.state ?? this.session.state).selection.from - query.length - 1;
+  }
+
+  private slashQueryAtCaret(): string | null {
     const state = this.editorView?.state ?? this.session.state;
     const { selection } = state;
     if (!selection.empty || selection.$from.parent.type.name !== "paragraph") return null;
@@ -2841,11 +2853,15 @@ export class ScientMarkdownEditorView {
     return request !== null && open(request);
   }
 
-  /** The caret left the dismissed `[@`: one typed there later, or a return to it, asks again. */
-  private forgetDismissedCitation(): void {
-    if (this.citationDismissedFrom === null) return;
-    const query = libraryCitationQuery(this.editorView?.state ?? this.session.state);
-    if (query?.from !== this.citationDismissedFrom) this.citationDismissedFrom = null;
+  /** The caret left the dismissed text: one typed there later, or a return to it, asks again. */
+  private forgetDismissedMenu(): void {
+    if (this.menuDismissedFrom === null) return;
+    const slash = this.slashQueryAtCaret();
+    const from =
+      slash === null
+        ? libraryCitationQuery(this.editorView?.state ?? this.session.state)?.from
+        : this.slashStart(slash);
+    if (from !== this.menuDismissedFrom) this.menuDismissedFrom = null;
   }
 
   private citationMenu(): {
@@ -2854,7 +2870,7 @@ export class ScientMarkdownEditorView {
   } | null {
     if (!modeIsEditable(this.mode) || this.citationCandidates.length === 0) return null;
     const query = libraryCitationQuery(this.editorView?.state ?? this.session.state);
-    if (!query || query.from === this.citationDismissedFrom) return null;
+    if (!query || query.from === this.menuDismissedFrom) return null;
     const items = filterLibraryCitations(this.citationCandidates, query.query);
     return items.length > 0 ? { query, items } : null;
   }
@@ -2910,7 +2926,7 @@ export class ScientMarkdownEditorView {
     }
     if (event.key === "Escape") {
       event.preventDefault();
-      this.citationDismissedFrom = menu.query.from;
+      this.menuDismissedFrom = menu.query.from;
       this.publishSnapshot(false);
       return true;
     }
@@ -2935,6 +2951,12 @@ export class ScientMarkdownEditorView {
       const direction = event.key === "ArrowDown" ? 1 : -1;
       this.slashActiveIndex = (this.slashActiveIndex + direction + items.length) % items.length;
       this.publishSnapshot();
+      return true;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      this.menuDismissedFrom = this.slashStart(query);
+      this.publishSnapshot(false);
       return true;
     }
     if (event.key !== "Enter") return false;
@@ -3127,7 +3149,7 @@ export class ScientMarkdownEditorView {
     const query = this.slashQuery();
     if (!view || query === null || !modeIsEditable(this.mode)) return false;
     const { selection } = view.state;
-    const from = selection.from - query.length - 1;
+    const from = this.slashStart(query);
     if (from > selection.$from.start() && command !== "result") return false;
     view.dispatch(view.state.tr.delete(from, selection.from));
     this.slashActiveIndex = 0;

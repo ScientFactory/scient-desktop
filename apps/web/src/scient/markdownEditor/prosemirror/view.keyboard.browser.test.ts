@@ -307,3 +307,41 @@ describe("quoting a PDF passage in the Markdown editor", () => {
     expect(reader.controller.insertQuotation(markdownQuote(passage))).toBe(false);
   });
 });
+
+it("closes the slash menu with Escape, and offers it again for a new slash", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => host.remove());
+  const controller = new ScientMarkdownEditorView({
+    messages: () => mSource,
+    source: "",
+    revision: "r0",
+    mode: "write",
+    ariaLabel: "Markdown document",
+  });
+  cleanup.defer(() => act(() => controller.destroy()));
+  const view = controller.mount(host);
+  const type = (text: string) => act(() => view.dispatch(view.state.tr.insertText(text)));
+  const press = (key: string) =>
+    act(() => {
+      view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+  const source = () => controller.session.session.draftSource;
+
+  await type("/head");
+  expect(controller.getSnapshot().slashQuery).toBe("head");
+  await press("Escape");
+  await type("ing");
+  expect(controller.getSnapshot().slashQuery).toBeNull();
+  await press("Enter");
+  expect(source()).toContain("/heading");
+
+  await type("/head");
+  await press("ArrowDown");
+  await press("Enter");
+  await type("Title");
+  expect(source()).toBe("/heading\n\n## Title");
+});
