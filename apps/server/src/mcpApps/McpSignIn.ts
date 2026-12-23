@@ -763,7 +763,8 @@ const make = Effect.gen(function* () {
   const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
     input: McpGatewaySignOutInput,
   ) {
-    if (Option.isNone(settings) || Option.isNone(oauth)) {
+    // SCIENT-FORK: without T3's gateway there is no sign-in to end; see below.
+    if (Option.isNone(settings)) {
       return yield* fail(input.server, "This environment's sign-ins aren't available.");
     }
     const current = yield* settings.value.getSettings.pipe(
@@ -776,6 +777,9 @@ const make = Effect.gen(function* () {
     ) {
       return yield* fail(input.server, "This server changed elsewhere, so nothing was saved.");
     }
+    // Scient doesn't run T3's gateway, so T3 holds nothing. Forms sign out before they move or
+    // remove a server, and a failure here would block that save.
+    if (Option.isNone(oauth)) return;
     // SCIENT-FORK:END
     const { server: name, removingFrom } = input;
     const projectId = removingFrom === undefined ? input.projectId : removingFrom;
