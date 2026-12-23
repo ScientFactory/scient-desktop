@@ -22,7 +22,7 @@ import {
   type PrepareMarkdownExternalUpdate,
 } from "@scientfactory/scient-markdown";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentId, ProjectReadFileResult } from "@t3tools/contracts";
+import type { ProjectReadFileResult } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { randomUUID } from "~/lib/utils";
@@ -175,8 +175,6 @@ export interface MarkdownPersistenceLease {
   readonly resolveRestoredDraft: (choice: "keep" | "file") => Promise<boolean>;
   readonly restoreRecovery: () => boolean;
   readonly holdForRename: () => (() => void) | null;
-  /** Removes only a clean ordinary recovery copy; never a pending namespace intent. */
-  readonly settleRecoveryCopy?: () => Promise<boolean>;
   /**
    * Why this file's recovery copies are not being kept, or null while they
    * are. Changes once per episode and notifies `subscribe` listeners.
@@ -1022,8 +1020,6 @@ export class MarkdownPersistenceRegistry {
         isActive() && ownedEntry.pendingInput === null
           ? ownedEntry.coordinator.holdForRename()
           : null,
-      settleRecoveryCopy: () =>
-        guarded(() => ownedEntry.checkpoint?.settle() ?? Promise.resolve(true)),
       beginMove: (destination) =>
         isActive() ? this.beginMove(ownedEntry, owner, destination, isActive) : null,
       registerExternalProjection: (prepare) => {
@@ -1042,18 +1038,6 @@ export class MarkdownPersistenceRegistry {
         if (isActive()) ownedEntry.coordinator.resumeExternalUpdates();
       },
     };
-  }
-
-  async flushWorkspace(environmentId: EnvironmentId, cwd: string): Promise<boolean> {
-    const entries = [...this.entries.values()].filter(
-      (entry) => entry.target.environmentId === environmentId && entry.target.cwd === cwd,
-    );
-    const outcomes = await Promise.all(
-      entries.map((entry) =>
-        entry.pendingInput === null ? entry.coordinator.flushNow() : Promise.resolve(false),
-      ),
-    );
-    return outcomes.every(Boolean);
   }
 
   flushTarget(target: MarkdownPersistenceTarget): Promise<boolean> {
