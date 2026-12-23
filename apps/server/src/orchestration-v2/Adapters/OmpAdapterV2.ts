@@ -200,6 +200,11 @@ const ompSignInFailed = (
 // SCIENT-FORK:END
 /** A first launch after an update also waits on the OS's scan of the agent's large executable. */
 const OMP_READY_TIMEOUT = "20 seconds";
+/**
+ * SCIENT-FORK: how often a starting turn asks a running agent for its state again after the RPC
+ * client's 30 second limit. Hundreds of connector tools arriving at once held an agent for 42.
+ */
+const OMP_BUSY_STATE_RETRIES = 3;
 const JsonString = Schema.fromJsonString(Schema.String);
 const decodeSubagentCancellation = Schema.decodeUnknownEffect(
   Schema.Struct({ cancelled: Schema.Boolean }),
@@ -2081,6 +2086,35 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 return yield* new NativeSessionOperationError({
                   detail: `${target.name} did not report a default model or the selection is not provider/model.`,
                 });
+              // SCIENT-FORK:START - a busy agent answers late. Stop is queued behind this start, so
+              // the turn itself looks for one while it waits, and again before it sends anything.
+              const admitted = turnInput.shouldStartProviderTurn ?? (() => Effect.succeed(true));
+              const decline = (broken: boolean) =>
+                onUpdate({ type: "terminal", status: "interrupted", promptDropped: true, broken });
+              const answered = yield* client.getState().pipe(
+                Effect.retry({
+                  times: OMP_BUSY_STATE_RETRIES,
+                  while: (cause) => cause._tag === "OmpRpcCommandError" && cause.code === "timeout",
+                }),
+                Effect.as(true),
+                // A Stop recorded since the last look outranks the timeout that ends the wait.
+                Effect.catchTags({
+                  OmpRpcCommandError: (cause) =>
+                    admitted().pipe(
+                      Effect.flatMap((current) =>
+                        current ? Effect.fail(cause) : Effect.succeed(false),
+                      ),
+                    ),
+                }),
+                Effect.raceFirst(
+                  Effect.sleep("1 second").pipe(
+                    Effect.andThen(Effect.suspend(admitted)),
+                    Effect.repeat({ while: (current) => current }),
+                  ),
+                ),
+              );
+              if (!answered || !(yield* admitted())) return yield* decline(false);
+              // SCIENT-FORK:END
               if (model.provider.startsWith("scient_") && client.refreshModels)
                 yield* client.refreshModels();
               // SCIENT-FORK: /goal, /plan exit, and bare /plan answer through their own RPC
@@ -2116,8 +2150,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               const previousSlug =
                 previous.model && encodeOmpModelSlug(previous.model.provider, previous.model.id);
               let mutated = false;
+              // Answers whether the agent is back on its previous selection.
               const restore = Effect.gen(function* () {
-                if (!mutated || !previous.model) return;
+                if (!mutated || !previous.model) return !mutated;
                 lastSelection = undefined;
                 yield* client
                   .setModel(previous.model.provider, previous.model.id)
@@ -2128,7 +2163,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 const actualSlug =
                   actual.model && encodeOmpModelSlug(actual.model.provider, actual.model.id);
                 if (actualSlug) yield* onUpdate({ type: "model", model: actualSlug });
-                if (actualSlug !== previousSlug || actual.thinkingLevel !== previous.thinkingLevel)
+                const restored =
+                  actualSlug === previousSlug && actual.thinkingLevel === previous.thinkingLevel;
+                if (!restored)
                   yield* onUpdate({
                     type: "tool",
                     id: `${nativeTurnId}:restore-warning`,
@@ -2136,6 +2173,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                     status: "completed",
                     output: `${target.name} could not restore the previous selection; its current model is ${actualSlug ?? "unknown"} with ${actual.thinkingLevel ?? "unknown"} reasoning.`,
                   });
+                return restored;
               });
               yield* Effect.gen(function* () {
                 const level = selected === undefined ? undefined : ompThinkingLevel(selected);
@@ -2266,6 +2304,14 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                   ),
                 ),
               );
+              // SCIENT-FORK: a Stop recorded during the preparation keeps the message unsent.
+              // A conversation whose selection cannot be put back is reopened for the next one.
+              if (!(yield* admitted()))
+                return yield* restore.pipe(
+                  Effect.timeout("3 seconds"),
+                  Effect.orElseSucceed(() => false),
+                  Effect.flatMap((restored) => decline(!restored)),
+                );
               const admission = yield* runtime.begin(nativeTurnId);
               promptSentAt = DateTime.toEpochMillis(yield* DateTime.now);
               if (admission.steering) {
