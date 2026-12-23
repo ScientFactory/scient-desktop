@@ -276,19 +276,6 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   const started = new Map<string, Set<string>>();
   /** Every session cookie value a running copy may hold, kept across new sign-ins. */
   const startedCookies = new Map<string, Set<string>>();
-  /** The Accounts revision and key values each connector last started with, per project. */
-  const authorized = new Map<
-    string,
-    {
-      readonly revision: number | undefined;
-      readonly values: string;
-      /** A copy started with other key values while older copies may still run. */
-      readonly mixed: boolean;
-    }
-  >();
-  const authorizationKey = (connectorId: string, projectId: ProjectId | undefined) =>
-    `${connectorId}\u0000${projectId ?? ""}`;
-
   /** Parsed manifests by folder, re-read when the file changes. */
   const manifests = new Map<
     string,
@@ -941,6 +928,36 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       const found = yield* directories;
       const platform = yield* HostProcess.Platform;
       const fields = bundleFields(manifest, found);
+      // A revision belongs to one launch. Neither a newer copy nor a setup answerer
+      // should inherit another process's keys. Read it before resolving any of them.
+      let revision = yield* revisionOf;
+      const resolved = new Map<string, string | undefined>();
+      const keysCurrent = Effect.gen(function* () {
+        if (resolved.size === 0 || Option.isNone(options.accounts)) return true;
+        const next = yield* revisionOf;
+        if (next !== undefined && next === revision) return true;
+        for (const [key, previous] of resolved) {
+          const ref = local.keys[key];
+          if (ref === undefined) return false;
+          const value = yield* options.accounts.value
+            .resolveBound(
+              ref,
+              {
+                kind: "local-connector",
+                connectorId: record.connectorId,
+                connector: record.displayName,
+                key,
+                ...(location === undefined ? {} : { projectId: location.projectId }),
+              },
+              { auditAllowed: false },
+            )
+            .pipe(Effect.result);
+          if ((value._tag === "Success" ? Redacted.value(value.success) : undefined) !== previous)
+            return false;
+        }
+        revision = next;
+        return true;
+      });
       const answers: Record<string, SettingValue> = {};
       const missing: string[] = [];
       for (const field of fields) {
@@ -964,6 +981,10 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
             ...(location === undefined ? {} : { projectId: location.projectId }),
           })
           .pipe(Effect.result);
+        resolved.set(
+          field.key,
+          value._tag === "Success" ? Redacted.value(value.success) : undefined,
+        );
         if (value._tag === "Success") answers[field.key] = Redacted.value(value.success);
         else missing.push(`${field.title} (its key in Accounts is unavailable)`);
       }
@@ -1032,6 +1053,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         );
         return {
           launch,
+          keysCurrent,
           credentials: NO_CREDENTIALS,
           missing: [signInProblem],
           waitingForSignIn: signingIn,
@@ -1058,7 +1080,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
           {},
           local.directory,
         );
-        return { launch, credentials: NO_CREDENTIALS, missing } satisfies CheckedStart;
+        return { launch, keysCurrent, credentials: NO_CREDENTIALS, missing } satisfies CheckedStart;
       }
       if (signInProblem !== undefined) missing.push(signInProblem);
       const built = yield* bundleLaunch({
@@ -1095,16 +1117,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       const cookies = startedCookies.get(record.connectorId) ?? new Set<string>();
       for (const value of session.hide) cookies.add(value);
       startedCookies.set(record.connectorId, cookies);
-      const entry = authorizationKey(record.connectorId, location?.projectId);
-      const joined = values.join("\u0000");
-      const before = authorized.get(entry);
-      authorized.set(entry, {
-        revision: yield* revisionOf,
-        values: joined,
-        mixed: before !== undefined && (before.mixed || before.values !== joined),
-      });
       return {
         launch,
+        keysCurrent,
         credentials: credentialSet(Object.values(built.secrets), session.hide),
         liveCredentials: () => credentialsFor(record.connectorId),
         missing,
@@ -1293,73 +1308,25 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return yield* Effect.fail({ message: `Scient has no ${method.slice(0, 80)}.` });
   });
 
-  /**
-   * Whether running copies may keep their keys: checked again whenever Accounts changed since
-   * they started. A key turned off, removed, out of the project's scope or changed returns false.
-   */
-  const stillAuthorized = Effect.fn("LocalConnectors.stillAuthorized")(function* (
+  /** A revoked website grant ends the session even if its process is currently idle. */
+  const signInAllowed = Effect.fn("LocalConnectors.signInAllowed")(function* (
     record: ConnectorRecord,
-    location:
-      | { readonly projectId: ProjectId; readonly scheduledTaskId?: string | undefined }
-      | undefined,
+    projectId: ProjectId | undefined,
   ) {
     const local = record.local;
-    const signInAccount = local === undefined ? undefined : signInAccountOf(local);
-    const checksKeys = local !== undefined && Object.keys(local.keys).length > 0;
-    if (
-      local === undefined ||
-      ((!checksKeys || Option.isNone(options.accounts)) && signInAccount === undefined)
-    ) {
-      return true;
-    }
-    const key = authorizationKey(record.connectorId, location?.projectId);
-    const previous = authorized.get(key);
-    if (previous === undefined) return true;
-    // Older copies may hold a key the newest start replaced: restart them all.
-    if (previous.mixed) {
-      authorized.delete(key);
-      return false;
-    }
-    const revision = yield* revisionOf;
-    if (revision !== undefined && previous.revision === revision) return true;
-    // The linked sign-in is held to Accounts' Off switches, scope and existence, like a key.
-    if (signInAccount !== undefined && Option.isSome(options.sessions)) {
-      const site = yield* signInSiteOf(local);
-      const allowed =
-        site !== undefined &&
-        (yield* options.sessions.value.allowed({
-          connectorId: record.connectorId,
-          accountId: signInAccount,
-          site,
-          projectId: location?.projectId,
-        }));
-      if (!allowed) return false;
-    }
-    if (!checksKeys || Option.isNone(options.accounts)) {
-      authorized.set(key, { revision, values: previous.values, mixed: false });
-      return true;
-    }
-    const values: string[] = [];
-    for (const [name, ref] of Object.entries(local.keys)) {
-      const value = yield* options.accounts.value
-        .resolveBound(
-          ref,
-          {
-            kind: "local-connector",
-            connectorId: record.connectorId,
-            connector: record.displayName,
-            key: name,
-            ...(location === undefined ? {} : { projectId: location.projectId }),
-          },
-          { auditAllowed: false },
-        )
-        .pipe(Effect.result);
-      if (value._tag === "Failure") return false;
-      values.push(Redacted.value(value.success));
-    }
-    if (values.join("\u0000") !== previous.values) return false;
-    authorized.set(key, { revision, values: previous.values, mixed: false });
-    return true;
+    if (!local || Option.isNone(options.sessions)) return true;
+    const accountId = signInAccountOf(local);
+    if (!accountId) return true;
+    const site = yield* signInSiteOf(local);
+    return (
+      site !== undefined &&
+      (yield* options.sessions.value.allowed({
+        connectorId: record.connectorId,
+        accountId,
+        site,
+        projectId,
+      }))
+    );
   });
 
   const discard = (local: LocalLaunchRecord) =>
@@ -1436,7 +1403,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     secretsFor: (connectorId: string) => [...(started.get(connectorId) ?? [])],
     /** Every key and session cookie its starts handed the program, read live for each answer. */
     credentialsFor,
-    stillAuthorized,
+    signInAllowed,
   };
 });
 

@@ -1363,23 +1363,27 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly signal: AbortSignal;
     },
     location: ConnectorForwardRequest["location"],
+    providerInstanceId?: ProviderInstanceId,
   ) {
-    // A key turned off, removed or changed in Accounts stops the copies holding it; the agent's
-    // next request starts a fresh one, which asks Accounts again.
     if (
       request.sessionId !== undefined &&
-      !(yield* localConnectors.stillAuthorized(record, location))
+      record.local?.signIn !== undefined &&
+      !(yield* localConnectors.signInAllowed(record, location?.projectId))
     ) {
-      yield* localHost.stop(
+      yield* localHost.close(
         record.connectorId,
-        `${record.displayName} restarted because its key or sign-in changed in Accounts.`,
+        "The connector's sign-in is no longer available.",
+        ({ projectId }) => projectId === location?.projectId,
       );
-      // A sign-in that was turned off or removed leaves no session behind.
-      if (record.local?.signIn !== undefined && Option.isSome(signInSessions))
-        yield* signInSessions.value.remove(record.connectorId);
+      if (Option.isSome(signInSessions)) yield* signInSessions.value.remove(record.connectorId);
     }
     const response = yield* localHost.exchange(
-      { connectorId: record.connectorId, displayName: record.displayName },
+      {
+        connectorId: record.connectorId,
+        displayName: record.displayName,
+        projectId: location?.projectId,
+        providerInstanceId,
+      },
       request,
       localConnectors.start(record, record.serverName, location),
       record.local?.signIn === undefined ? undefined : signInHandler(record, location),
@@ -2890,7 +2894,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lifetimes.get(connectorId)?.abort();
     flows.cancelConnector(connectorId);
     sessions.dropConnector(connectorId);
-    yield* localHost.stop(connectorId, `${record.displayName} was removed in Scient.`);
+    yield* localHost.close(connectorId, `${record.displayName} was removed in Scient.`);
     const committed = yield* lifecycle(connectorId)
       .withPermits(1)(
         Effect.gen(function* () {
@@ -3890,9 +3894,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   );
 
   /**
-   * The agent's session is gone. A program Scient runs takes its session down when it stops, so
-   * the agent's discovery meets the empty server, as on a new session (some agents end the whole
-   * turn on a 404 here); anything else hears the session is gone and starts a new one.
+   * A missing or closed session still answers local discovery as an empty server.
+   * Some agents end the whole turn on a 404 here.
    */
   const sessionGone = Effect.fn("ConnectorRuntime.sessionGone")(function* (
     record: ConnectorRecord,
@@ -4073,6 +4076,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 signal: exchange.signal,
               },
               request.location,
+              request.scope.thread?.providerInstanceId,
             ).pipe(Effect.onInterrupt(() => release));
       if (outcome.type !== "response") {
         yield* release;
@@ -4705,12 +4709,26 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }),
         );
       }
-      // Turned off, set up again or restarted: running copies stop; the next request starts anew.
-      if (restarts || input.enabled === false) {
-        yield* localHost.stop(
-          input.connectorId,
-          input.enabled === false ? "This connector was turned off in Scient." : "Restarting.",
-        );
+      if (input.enabled === false) {
+        yield* localHost.close(input.connectorId, "This connector was turned off in Scient.");
+      } else {
+        if (availability?.type === "projects" || input.agents != null) {
+          const projects =
+            availability?.type === "projects"
+              ? new Set<string>(availability.projectIds)
+              : undefined;
+          const agents = input.agents == null ? undefined : new Set<string>(input.agents);
+          yield* localHost.close(
+            input.connectorId,
+            "This connector is no longer available to this agent or project.",
+            ({ projectId, providerInstanceId }) =>
+              (projectId !== undefined && projects !== undefined && !projects.has(projectId)) ||
+              (providerInstanceId !== undefined &&
+                agents !== undefined &&
+                !agents.has(providerInstanceId)),
+          );
+        }
+        if (restarts) yield* localHost.stop(input.connectorId, "Restarting.");
       }
     }),
     remove: Effect.fn("ConnectorRuntime.remove")(function* (input) {

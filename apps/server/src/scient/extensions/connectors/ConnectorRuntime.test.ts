@@ -2412,6 +2412,7 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
   const keys = new Map<string, { name: string; value: string; envName?: string }>();
   let next = 0;
   let revision = 0;
+  let launches = 0;
   const summaries = () =>
     [...keys].map(([accountId, key]) => ({
       accountId,
@@ -2452,8 +2453,9 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
         keys.delete(accountId);
         return { removalId: "synthetic-removal" };
       }),
-    resolveBound: (ref, consumer) =>
+    resolveBound: (ref, consumer, options) =>
       Effect.suspend(() => {
+        if (options?.auditAllowed !== false) launches++;
         const accountId = ref.replace(/^account:/, "").replace(/:token$/, "");
         const key = keys.get(accountId);
         return key === undefined || consumer.kind !== "local-connector"
@@ -2470,7 +2472,7 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
       else entry.value = value;
     }
   };
-  return { keys, layer, changeKey };
+  return { keys, layer, changeKey, launches: () => launches };
 };
 
 describe("local connectors", () => {
@@ -2528,6 +2530,7 @@ describe("local connectors", () => {
     (change) =>
       Effect.gen(function* () {
         const { accounts, first, connect } = yield* rawLocal();
+        const before = accounts.launches();
         accounts.changeKey(change === "rotate" ? "sk-replacement-123456" : undefined);
         // Exercise an old copy, then an independent new initialize. Even clients that
         // reinitialize used to lose that second copy at notifications/initialized.
@@ -2544,6 +2547,32 @@ describe("local connectors", () => {
           change === "rotate" ? "[redacted by Scient]" : "scient_connector_setup",
         );
         expect(answer).not.toContain("sk-replacement");
+        // One fresh preparation per session, including the independent initialize.
+        expect(accounts.launches() - before).toBe(2);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["project", "agent"])(
+    "does not revive a session after losing its %s grant",
+    (scope) =>
+      Effect.gen(function* () {
+        const { harness, connectorId, first } = yield* rawLocal();
+        if (scope === "project") {
+          yield* harness.runtime.update({
+            connectorId,
+            availability: { type: "projects", projectIds: [] },
+          });
+          yield* harness.runtime.update({ connectorId, availability: { type: "all-projects" } });
+        } else {
+          yield* harness.runtime.update({
+            connectorId,
+            agents: [ProviderInstanceId.make("claude")],
+          });
+          yield* harness.runtime.update({ connectorId, agents: null });
+        }
+        expect(
+          (yield* harness.proxy(connectorId, toolCall(3), { session: first.session })).status,
+        ).toBe(404);
       }).pipe(Effect.provide(testLayer)),
   );
 
