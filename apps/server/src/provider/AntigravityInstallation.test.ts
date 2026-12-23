@@ -139,14 +139,13 @@ interface HarnessOptions {
     request: HttpClientRequest.HttpClientRequest,
   ) => HttpClientResponse.HttpClientResponse;
   readonly platform?: NodeJS.Platform;
-  readonly arch?: NodeJS.Architecture;
+  readonly arch?: NodeJS.Architecture; // SCIENT-FORK
   readonly path?: string;
   readonly previous?: boolean;
   readonly fileSystem?: FileSystem.FileSystem;
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly validate?: AntigravityInstallation.AntigravityInstallationOptions["validate"];
-  readonly useDefaultValidation?: boolean;
-  readonly connectTimeout?: boolean;
+  readonly useDefaultValidation?: boolean; // SCIENT-FORK
   readonly manifest?: Effect.Effect<ModelManifest.ModelManifestData>;
   readonly native?: boolean;
   readonly nativeVersion?: string;
@@ -164,7 +163,7 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   const baseDir =
     options.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" }));
   const platform = options.platform ?? hostPlatform;
-  const arch = options.arch ?? "x64";
+  const arch = options.arch ?? "x64"; // SCIENT-FORK
   const archive = options.archive ?? completeArchive;
   const asset =
     options.asset === undefined ? yield* releaseAsset(archive, platform) : options.asset;
@@ -224,6 +223,7 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
     ...(options.updateChecksEnabled === undefined
       ? {}
       : { updateChecksEnabled: options.updateChecksEnabled }),
+    // SCIENT-FORK:START
     ...(options.useDefaultValidation
       ? {}
       : {
@@ -232,6 +232,7 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
               Effect.andThen(options.validate?.(executable, version) ?? Effect.void),
             ),
         }),
+    // SCIENT-FORK:END
   }).pipe(
     options.spawner
       ? Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.spawner)
@@ -267,16 +268,6 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
                 new Response(JSON.stringify(options.nativeManifest?.(manifest) ?? manifest)),
               );
             });
-          }
-          if (options.connectTimeout) {
-            return Effect.fail(
-              new HttpClientError.HttpClientError({
-                reason: new HttpClientError.TransportError({
-                  request,
-                  cause: new Error("Connect Timeout Error (attempted address: dl.google.com:443)"),
-                }),
-              }),
-            );
           }
           if (options.download) return Effect.succeed(options.download(request));
           const response = HttpClientResponse.fromWeb(

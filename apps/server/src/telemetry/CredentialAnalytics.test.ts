@@ -15,6 +15,7 @@ import {
   type Credential,
 } from "./CredentialAnalytics.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -156,6 +157,7 @@ describe("credential analytics service", () => {
             Layer.succeed(
               AnalyticsService,
               AnalyticsService.of({
+                ...makeTestAnalytics(),
                 record: (name) =>
                   Effect.sync(() => events.push(name)).pipe(
                     Effect.tap((count) =>
@@ -164,7 +166,6 @@ describe("credential analytics service", () => {
                     Effect.as(true),
                   ),
                 flush: Effect.void,
-                recordOwners: () => Effect.void,
               }),
             ),
             Layer.succeed(ScientAnalyticsAvailability, { available: true }),

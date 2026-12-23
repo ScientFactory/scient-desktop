@@ -21,6 +21,7 @@ vi.mock("../../state/query", () => ({
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: new Proxy({}, { get: () => () => ({}) }),
+  providersByEnvironmentIgnoringCheckedAtAtom: {},
 }));
 vi.mock("./useProviderEnableAction", () => ({
   useProviderEnableAction: () => ({ access: "granted" }),

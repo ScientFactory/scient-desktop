@@ -3,12 +3,13 @@ import * as Effect from "effect/Effect";
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { makeComputeOutputAnalytics } from "./ComputeOutputAnalytics.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const fixture = () => {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
   const availability = { available: true };
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties });

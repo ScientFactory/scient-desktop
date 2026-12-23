@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../state/session", () => ({
+  environmentSession: {},
   useEnvironmentScope: () => true,
   usePreparedConnection: (environmentId: string | null) => {
     if (environmentId !== ENVIRONMENT) return Option.none();

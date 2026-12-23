@@ -20,6 +20,7 @@ import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import type { Calls } from "./Calls.ts";
+import { makeProviderSession, makeProviderThread } from "../PersistenceFixtures.ts";
 
 export interface StoryProviderConfig {
   readonly driver?: string;
@@ -128,29 +129,21 @@ export const make = (input: {
         // SCIENT-FORK:START — accept the app row like the native adapters.
         providerThreadId?: ProviderThreadId,
         // SCIENT-FORK:END
-      ): OrchestrationV2ProviderThread => ({
-        // SCIENT-FORK:START — derive an id only for a new row.
-        id: providerThreadId ?? providerThreadIdOf(threadId),
-        // SCIENT-FORK:END
-        driver,
-        providerInstanceId: instanceId,
-        providerSessionId: session.providerSessionId,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        nativeThreadRef: {
+      ): OrchestrationV2ProviderThread =>
+        // SCIENT-FORK: derive an id only for a new row.
+        makeProviderThread(threadId, providerThreadId ?? providerThreadIdOf(threadId), at, {
           driver,
-          nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
-          strength: "strong",
-        },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: null,
-        lastRunOrdinal: null,
-        handoffIds: [],
-        forkedFrom,
-        createdAt: at,
-        updatedAt: at,
-      });
+          providerInstanceId: instanceId,
+          providerSessionId: session.providerSessionId,
+          nativeThreadRef: {
+            driver,
+            nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
+            strength: "strong",
+          },
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          forkedFrom,
+        });
 
       const rememberTurn = (
         turn:
@@ -183,18 +176,13 @@ export const make = (input: {
         instanceId,
         driver,
         providerSessionId: session.providerSessionId,
-        providerSession: {
-          id: session.providerSessionId,
+        providerSession: makeProviderSession(session.providerSessionId, now, {
           driver,
           providerInstanceId: instanceId,
-          status: "ready",
           cwd: session.runtimePolicy.cwd ?? "/story",
           model: session.modelSelection.model,
           capabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        },
+        }),
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,

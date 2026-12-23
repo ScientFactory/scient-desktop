@@ -382,7 +382,7 @@ const makeStartFixture = Effect.fnUntraced(function* () {
               Effect.map((current) => current.runs.find((candidate) => candidate.id === id)),
             ),
           hasUnpairedRunInterruptRequest: () => Ref.get(stopRequested),
-          getTurnStartHistory: () => Effect.succeed([]),
+          getProviderSwitchHistory: () => Effect.succeed([]),
           getContextHistoryCandidates: () => Effect.succeed([]),
           getForkHistoryItems: () => Effect.succeed([]),
         }),

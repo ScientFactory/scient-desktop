@@ -23,7 +23,7 @@ import {
 import { requestKnownCategories } from "./discover/clientCategories.ts";
 const decodeInstall = Schema.decodeUnknownEffect(Schema.Struct({ pluginName: Schema.String }));
 const encode = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-type Plugin = CodexSchema.V2PluginListResponse__PluginSummary;
+type Plugin = CodexSchema.V2PluginSummary;
 const plugin = (id: string, overrides: Partial<Plugin> = {}): Plugin => ({
   id,
   name: id,
@@ -51,7 +51,7 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
       type: "chatgpt",
       email: "test@example.com",
       planType: "plus",
-    } as CodexSchema.V2GetAccountResponse__Account | null,
+    } as CodexSchema.V2Account | null,
     installed: new Set<string>(),
     installedRemoteId: undefined as string | undefined,
     app: {

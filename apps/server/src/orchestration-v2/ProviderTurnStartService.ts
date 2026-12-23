@@ -2082,7 +2082,7 @@ export const layer: Layer.Layer<
         promptMessage.text === providerMessage.text
           ? items
           : items.map((item) =>
-              !("sourceOnly" in item) &&
+              !("sourceOnly" in item || "unread" in item) &&
               item.type === "user_message" &&
               item.messageId === providerMessage.id
                 ? { ...item, text: promptMessage.text }
@@ -2302,7 +2302,10 @@ export const layer: Layer.Layer<
         );
         const coveredItemIds = new Set([
           ...deliveredItemIds,
-          ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
+          ...settledHandoffs.flatMap((handoff) => [
+            ...(handoff.history?.omittedItemIds ?? []),
+            ...(handoff.delivery?.omittedItemIds ?? []),
+          ]),
         ]);
         // SCIENT-FORK:START — explicit refusal records settlement without delivery; old or
         // uncertain receipts may have delivered and must not duplicate native history.
@@ -2316,6 +2319,17 @@ export const layer: Layer.Layer<
         const deliveredAttemptIds = new Set(
           projection.providerTurns.filter(isAcceptedDelivery).map((turn) => turn.runAttemptId),
         );
+        const coveredRuns = settledHandoffs.flatMap(
+          (handoff) => handoff.history?.omittedRuns ?? [],
+        );
+        // SCIENT-FORK: a source-only candidate has no ordinal, so only its ID can cover it.
+        const isCovered = (
+          item: Pick<OrchestrationV2TurnItem, "id" | "runId"> & { readonly ordinal?: number },
+        ) =>
+          coveredItemIds.has(item.id) ||
+          coveredRuns.some(
+            (run) => run.runId === item.runId && (item.ordinal ?? Infinity) <= run.throughOrdinal,
+          );
         const droppedAttemptIds = new Set(
           projection.providerTurns
             .filter((turn) => !isDeliveredProviderTurn(turn))
@@ -2380,7 +2394,7 @@ export const layer: Layer.Layer<
                   item.runId !== null &&
                   (nativeInputRunIds.has(item.runId) ||
                     (legacyInputRunIds.has(item.runId) &&
-                      !coveredItemIds.has(item.id) &&
+                      !isCovered(item) &&
                       !legacyRecoveredRunIds.has(item.runId)));
                 if (
                   item.runId === run.id ||
@@ -2418,7 +2432,7 @@ export const layer: Layer.Layer<
           sameNativeThread,
           handoffUsage,
           deliveredItemIds,
-          coveredItemIds,
+          isCovered,
           acceptedAttempts,
           missedRuns,
           missedRunIds,
@@ -2456,7 +2470,7 @@ export const layer: Layer.Layer<
       };
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
-          const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
+          const { missedRunIds, isCovered, missedRuns, acceptedAttempts } = context;
           // SCIENT-FORK:START — missing native receipts read portable history before this
           // attempt becomes running; a failed read must not strand a run without a native turn.
           const missedRunHistory =
@@ -2466,7 +2480,7 @@ export const layer: Layer.Layer<
             (item) => item.runId !== null && missedRunIds.has(item.runId),
           );
           const missedItems = missedHistory.filter(
-            (item) => !coveredItemIds.has(item.id) && isContextHistoryItem(item),
+            (item) => !isCovered(item) && ("unread" in item || isContextHistoryItem(item)),
           );
           // SCIENT-FORK:END
           // The resume fallback summary already covers every earlier run in order. A
@@ -2534,7 +2548,7 @@ export const layer: Layer.Layer<
           if (promptHistory === undefined) return undefined;
           // SCIENT-FORK:END
           const attachments = promptHistory.flatMap((item) =>
-            !("sourceOnly" in item) &&
+            !("sourceOnly" in item || "unread" in item) &&
             item.type === "user_message" &&
             item.runId !== null &&
             promptRunIds.includes(item.runId)
@@ -2553,10 +2567,6 @@ export const layer: Layer.Layer<
       );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
         function* () {
-          // SCIENT-FORK:START — portable history excludes rolled-back runs.
-          const history = yield* prepareHistoryBeforeStart();
-          if (history === undefined) return PORTABLE_HISTORY_SETTLED;
-          // SCIENT-FORK:END
           const runs = yield* handoffRuns;
           // SCIENT-FORK:START — turn-start context already includes the fresh prompts.
           const boundary = contextBoundary;
@@ -2576,17 +2586,18 @@ export const layer: Layer.Layer<
             includedRunIds.add(source.id);
             to = Math.max(to, source.ordinal);
           }
+          // SCIENT-FORK:START — portable history excludes rolled-back runs. Both history readers
+          // include the fork's frozen rows, apart from hidden side-chat ancestry.
+          const history = yield* prepareHistoryBeforeStart([
+            ...includedRunIds,
+            ...(boundary === 0 ? [null] : []),
+          ]);
+          if (history === undefined) return PORTABLE_HISTORY_SETTLED;
           const items = [
-            // SCIENT-FORK:START — both history readers include the fork's frozen rows, apart
-            // from hidden side-chat ancestry.
             ...(boundary === 0 ? yield* inheritedHistory : []),
-            // SCIENT-FORK:END
-            ...historyWithPromptReference(
-              history.filter((item) =>
-                item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
-              ),
-            ),
+            ...historyWithPromptReference(history),
           ];
+          // SCIENT-FORK:END
           // Rolling back every earlier run (editing the only message) leaves nothing to carry
           // over: the fresh session needs no summary, and an empty one shows as a handoff.
           if (items.length === 0) return undefined;
@@ -3676,8 +3687,10 @@ export const layer: Layer.Layer<
       // SCIENT-FORK:END
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
         handoff: OrchestrationV2ContextHandoff,
+        firstWrite = false,
       ) {
         const updatedAt = yield* DateTime.now;
+        const { history: _history, ...record } = handoff;
         yield* eventSink.write({
           events: [
             {
@@ -3689,7 +3702,9 @@ export const layer: Layer.Layer<
               runId: run.id,
               providerInstanceId: run.providerInstanceId,
               occurredAt: updatedAt,
-              payload: { ...handoff, updatedAt },
+              payload: firstWrite
+                ? { ...handoff, updatedAt }
+                : { ...record, summaryText: "", bodyOmitted: true, updatedAt },
             },
           ],
         });
@@ -3708,6 +3723,8 @@ export const layer: Layer.Layer<
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
+          // Delivery is what first stores a retry handoff; every other one is already stored.
+          const unstoredHandoffIds = new Set(retryHandoffIds);
           const usesRuntimeInstruction = session.driver === "codex" && !compact;
           let runtimeInstruction = usesRuntimeInstruction
             ? preparedSkills.runtimeInstruction
@@ -3775,7 +3792,10 @@ export const layer: Layer.Layer<
                         ...history,
                       }),
                   }),
-              persist: persistHandoff,
+              persist: (handoff) =>
+                persistHandoff(handoff, unstoredHandoffIds.has(handoff.id)).pipe(
+                  Effect.tap(() => Effect.sync(() => unstoredHandoffIds.delete(handoff.id))),
+                ),
             });
           const delivery = yield* prepareDelivery().pipe(
             Effect.catchTags({

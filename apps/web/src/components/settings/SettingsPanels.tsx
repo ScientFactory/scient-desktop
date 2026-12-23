@@ -1343,6 +1343,8 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {/* SCIENT-FORK: T3's telemetry levels are not offered. */}
     </SettingsPageContainer>
   );
 }

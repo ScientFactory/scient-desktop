@@ -85,6 +85,7 @@ import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const environmentDescriptor = descriptorOf(environmentId, "MCP HTTP server test");
@@ -525,6 +526,7 @@ it.effect("answers with the page's text and why when the requested picture faile
   const analytics = Layer.succeed(
     AnalyticsService.AnalyticsService,
     AnalyticsService.AnalyticsService.of({
+      ...makeTestAnalytics(),
       ...disabledAnalyticsService,
       record: (event, properties) =>
         event === "mcp.tool.invoked"

@@ -11,6 +11,7 @@ import { consumeHujiCapture, reportHujiFailure, matchedHujiKey, prepareHuji } fr
 import { HujiTrial, observeHujiTrial } from "./hujiDiagnostics.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { parseTotp } from "./signIn/totp.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 it("checks timing locally, including keys without an interval", () => {
   const timestamp = 1723456789000;
@@ -140,7 +141,7 @@ it.effect("reports local setup failures without the input and isolates failed te
   Effect.gen(function* () {
     const events: unknown[] = [];
     const analytics = AnalyticsService.of({
-      recordOwners: () => Effect.void,
+      ...makeTestAnalytics(),
       flush: Effect.void,
       record: (name, properties) =>
         Effect.sync(() => {

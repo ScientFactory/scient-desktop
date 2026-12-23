@@ -115,7 +115,7 @@ describe("a Stata run", () => {
   it("keeps a huge log's start and end, and still sees the error at its end", async () => {
     const { write, run } = await project("stata", "a.do");
     const rows = Array.from({ length: 120_000 }, (_, index) => `row ${index} ${"x".repeat(40)}`);
-    const log = stataLog(...rows, ". exit 459", "r(459);");
+    const log = stataLog(rows.join("\n"), ". exit 459", "r(459);");
     const outcome = await run(() => write("a.log", log), 0);
     expect(Buffer.byteLength(shown(outcome))).toBeLessThan(3.1 * 1024 * 1024);
     expect(shown(outcome)).toMatch(/row 0 [\s\S]*… [\d.]+ MB more of a\.log …[\s\S]*row 119999 /u);

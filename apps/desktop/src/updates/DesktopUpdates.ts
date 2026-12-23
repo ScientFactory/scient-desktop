@@ -38,6 +38,7 @@ import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopNetworkCost from "../app/DesktopNetworkCost.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopRestartTiming from "../app/DesktopRestartTiming.ts";
@@ -568,6 +569,7 @@ export const make = Effect.gen(function* () {
   const restartTiming = yield* DesktopRestartTiming.DesktopRestartTiming;
   const updateSave = yield* DesktopUpdateSave.DesktopUpdateSave;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  const networkCost = yield* DesktopNetworkCost.DesktopNetworkCost;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1390,6 +1392,15 @@ export const make = Effect.gen(function* () {
           );
           continue;
         }
+        // The offer stays on screen, so the user can still download it by hand. Looks again after
+        // the next check, as T3's poll does.
+        if (yield* networkCost.isMetered()) {
+          yield* logUpdaterInfo("skipping background download on a metered network", { version });
+          yield* PubSub.take(actionCompletions).pipe(
+            Effect.timeoutOption(AUTO_UPDATE_POLL_INTERVAL),
+          );
+          continue;
+        }
         // A retry refreshes the feed before trusting a cached archive again.
         const result = yield* downloadAvailableUpdate(
           Option.isSome(backoff) ? "explicit" : "background",
@@ -2112,22 +2123,27 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK: never make Quit wait for a replacement download.
       if (options?.automatic)
         return { accepted: false, completed: false, failed: false, state: retained };
-      const cleared = yield* stateMutex.withPermits(1)(
-        Effect.gen(function* () {
-          if (Option.isSome(yield* Ref.get(activeUpdateActionRef))) {
-            return false;
-          }
-          const current = yield* Ref.get(updateStateRef);
-          if (current.downloadedVersion !== retainedVersion) {
-            return false;
-          }
-          const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
-          yield* Ref.set(updateStateRef, nextState);
-          yield* PubSub.publish(stateChanges, nextState);
-          return true;
-        }),
+      const admission = yield* Effect.scoped(
+        admitAfterCheck(
+          Effect.gen(function* () {
+            const current = yield* Ref.get(updateStateRef);
+            if (current.downloadedVersion !== retainedVersion) {
+              return "refused" as const;
+            }
+            const activeAction = yield* Ref.get(activeUpdateActionRef);
+            if (Option.isSome(activeAction)) {
+              return activeAction.value === "check"
+                ? ("wait-for-check" as const)
+                : ("refused" as const);
+            }
+            const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
+            yield* Ref.set(updateStateRef, nextState);
+            yield* PubSub.publish(stateChanges, nextState);
+            return "admitted" as const;
+          }),
+        ),
       );
-      if (!cleared) {
+      if (admission === "refused") {
         return {
           accepted: false,
           completed: false,

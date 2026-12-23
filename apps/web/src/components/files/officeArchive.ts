@@ -1377,43 +1377,10 @@ export async function prepareOffice(
         : "ppt/presentation.xml";
   if (!result.archive.file(root)) throw new PreviewError({ code: "office-not-open-xml" });
   if (result.word) {
-    const references = new Map<string, string>();
-    const relationships = xmlParser();
-    relationships.on("opentag", (tag) => {
-      if (tag.local !== "Relationship") return;
-      const target = tag.attributes.Target?.value ?? "";
-      if (isExternalWordTarget(tag.attributes.TargetMode?.value ?? "", target)) return;
-      const type = tag.attributes.Type?.value ?? "";
-      const path = resolveWordTarget("word/", target);
-      if (path && result.archive.file(path))
-        references.set(tag.attributes.Id?.value ?? "", type.slice(type.lastIndexOf("/") + 1));
-    });
-    const relationshipXml = await result.archive
-      .file("word/_rels/document.xml.rels")
-      ?.async("string");
-    if (relationshipXml) relationships.write(relationshipXml).close();
-    let xml = joinWordBatches(result.word.documents);
-    const removed: { start: number; end: number }[] = [];
-    const parser = xmlParser();
-    let start = -1;
-    // Bounded parts can be omitted; dangling story references otherwise reject the entire body in the engine.
-    parser.on("opentag", (tag) => {
-      if (tag.local !== "headerReference" && tag.local !== "footerReference") return;
-      const id = Object.values(tag.attributes).find((attr) => attr.local === "id")?.value ?? "";
-      if (references.get(id) !== tag.local.replace("Reference", ""))
-        start = xml.lastIndexOf("<", parser.position - 1);
-    });
-    parser.on("closetag", (tag) => {
-      if (start >= 0 && (tag.local === "headerReference" || tag.local === "footerReference")) {
-        removed.push({ start, end: parser.position });
-        start = -1;
-      }
-    });
-    parser.write(xml).close();
-    xml = omitXmlRanges(xml, removed);
+    const document = joinWordBatches(result.word.documents);
     // SCIENT-FORK:START — resolve Word paragraph alignment in the bounded preview copy.
     const styles = await result.archive.file("word/styles.xml")?.async("string");
-    xml = wordPreviewAlignment(xml, styles ?? "");
+    const xml = wordPreviewAlignment(document, styles ?? "");
     // SCIENT-FORK:END
     result.archive.file(root, xml);
   }

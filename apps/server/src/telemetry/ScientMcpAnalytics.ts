@@ -630,7 +630,7 @@ export function refusedDelegateTarget(
         : undefined;
   const model =
     typeof target.model === "string"
-      ? (catalogModelLabel(providers, target.model) ?? "other")
+      ? (catalogModelLabel(providers, driver ?? "", target.model) ?? "other")
       : undefined;
   return {
     ...(driver === undefined ? {} : { targetProvider: driver }),
