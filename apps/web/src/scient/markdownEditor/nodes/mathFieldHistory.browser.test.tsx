@@ -242,9 +242,13 @@ function focusedField(view: EditorView) {
 /** Opens the equation as the writer does: a click on it, caret at the end of its TeX. */
 async function clickEquation(view: EditorView) {
   // Typeset first: the click's locator must not name the source stand-in KaTeX replaces.
-  const equation = view.dom.querySelector<HTMLElement>(".scient-markdown-math")!;
-  await expect.poll(() => equation.dataset.scientMarkdownMathValidity).toBe("valid");
-  await userEvent.click(equation.querySelector<HTMLElement>(".scient-markdown-math-render")!);
+  // The equation reads "valid" before React has drawn it, so wait for the drawing itself.
+  const typeset = () =>
+    view.dom.querySelector<HTMLElement>(
+      ".scient-markdown-math[data-scient-markdown-math-validity='valid'] .scient-markdown-math-render:has(.katex)",
+    );
+  await expect.poll(typeset).not.toBeNull();
+  await userEvent.click(typeset()!);
   expect(document.activeElement).toBe(mathField(view));
 }
 

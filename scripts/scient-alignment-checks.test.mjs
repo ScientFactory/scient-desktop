@@ -32,6 +32,24 @@ afterEach(() => {
     NodeFS.rmSync(directory, { recursive: true, force: true });
 });
 
+test("the web unit check runs every web project except the browser", () => {
+  const { groups } = JSON.parse(
+    NodeFS.readFileSync(new URL("./scient-alignment-checks.json", import.meta.url), "utf8"),
+  );
+  const config = NodeFS.readFileSync(
+    new URL("../apps/web/vite.config.ts", import.meta.url),
+    "utf8",
+  );
+  const projects = [...config.matchAll(/^ {4}name: "([a-z-]+)",$/gm)].map(([, name]) => name);
+  NodeAssert.ok(projects.includes("unit") && projects.includes("unit-pure"), projects.join());
+  const [prefix, ...rest] = groups["web-unit"].args.at(-1).split("*");
+  NodeAssert.deepEqual(rest, [""]);
+  NodeAssert.deepEqual(
+    projects.filter((name) => !name.startsWith(prefix)),
+    ["browser"],
+  );
+});
+
 test("shared contracts and unknown consumers conservatively select all boundaries", () => {
   NodeAssert.deepEqual(ids(["packages/contracts/src/orchestrationV2.ts"]), all);
   NodeAssert.deepEqual(ids(["apps/server/src/a-new-consumer.ts"]), all);

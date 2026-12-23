@@ -2,7 +2,7 @@ import "../../index.css";
 import "./scient-latex.css";
 import { Profiler, useState } from "react";
 import type { Editor } from "@tiptap/core";
-import { closeHistory } from "@tiptap/pm/history";
+import { closeHistory, undoDepth } from "@tiptap/pm/history";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
@@ -211,7 +211,10 @@ describe("typing in LaTeX Visual", () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mountAt(colored(String.raw`A \textcolor{red}{ab} z.`), "ab");
     const { view } = mounted.editor;
+    expect(undoDepth(view.state)).toBe(0);
     await userEvent.keyboard("{Backspace}{Backspace}");
+    // The two keys are one undo step only when they come within half a second of each other.
+    const deletionSteps = undoDepth(view.state);
     // The caret stands after the empty piece; it keeps its place in the text.
     const caret = view.state.selection.head - 1;
     await act(() => {
@@ -229,9 +232,11 @@ describe("typing in LaTeX Visual", () => {
     });
     expect(mounted.shown.source).toBe(saved);
     expect(mounted.shown.edits).toBe(edits);
-    // Undo takes the deletion back with its wrapper, as after leaving focus.
+    // Saving adds no undo step, and undo takes the deletion back with its wrapper.
+    expect(undoDepth(view.state)).toBe(deletionSteps);
     await act(() => {
-      mounted.editor.commands.undo();
+      for (let step = 0; step < deletionSteps; step++)
+        expect(mounted.editor.commands.undo()).toBe(true);
       expect(mounted.save()).toBe(true);
     });
     expect(mounted.shown.source).toBe(colored(String.raw`A \textcolor{red}{ab} z.`));

@@ -8,6 +8,8 @@
     "packages/scient-skills"
   ],
   "ownedFiles": [
+    "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/server/src/mcp/ScientMcpInvocation.ts",
     "apps/server/src/mcp/ScientMcpProtocol.ts",
     "apps/server/src/mcp/ScientOperationCatalog.ts",

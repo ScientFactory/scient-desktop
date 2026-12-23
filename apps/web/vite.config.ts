@@ -25,6 +25,7 @@ import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 // SCIENT-FORK:START — balance CI's fixed three web shards using recorded file durations.
+import pureUnitFiles from "./src/testUtils/pureUnitFiles.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — opt-in CI attribution of browser page and socket loss.
@@ -137,6 +138,28 @@ const unitTestProject = {
     ],
   },
 } satisfies TestProjectInlineConfiguration;
+
+// SCIENT-FORK:START — short unit files that leave nothing behind share a process, because loading
+// their modules takes far longer than their tests. .github/scripts/shared-test-files.mjs has the rule.
+const isolatedUnitTestProject = {
+  ...unitTestProject,
+  test: { ...unitTestProject.test, exclude: [...unitTestProject.test.exclude, ...pureUnitFiles] },
+} satisfies TestProjectInlineConfiguration;
+const sharedUnitTestProject = {
+  ...unitTestProject,
+  test: {
+    ...unitTestProject.test,
+    name: "unit-pure",
+    include: pureUnitFiles,
+    isolate: false,
+    setupFiles: [
+      ...unitTestProject.test.setupFiles,
+      "../../packages/shared/src/testing/leavesNothingBehind.ts",
+    ],
+    benchmark: { exclude: ["**/*"] },
+  },
+} satisfies TestProjectInlineConfiguration;
+// SCIENT-FORK:END
 
 // Starting the browser project costs several seconds; skip whichever project
 // a run of named test files does not need.
@@ -726,7 +749,11 @@ export default defineConfig(({ command, mode }) => {
     worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
     test: {
       projects: [
-        ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
+        // SCIENT-FORK:START — the unit project is split in two.
+        ...(namesUnitTest === false
+          ? []
+          : [defineProject(isolatedUnitTestProject), defineProject(sharedUnitTestProject)]),
+        // SCIENT-FORK:END
         ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
       ],
       // SCIENT-FORK:START — balance both test projects by recorded duration.

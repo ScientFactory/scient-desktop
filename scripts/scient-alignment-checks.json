@@ -42,7 +42,7 @@
     },
     "web-unit": {
       "cwd": "apps/web",
-      "args": ["exec", "vp", "test", "run", "--project", "unit"]
+      "args": ["exec", "vp", "test", "run", "--project", "unit*"]
     },
     "web-browser": {
       "cwd": "apps/web",

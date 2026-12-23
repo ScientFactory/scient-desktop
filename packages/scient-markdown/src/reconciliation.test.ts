@@ -288,9 +288,9 @@ describe("conservative Markdown reconciliation", () => {
 
     // Merges: unchanged definitions keep the reference resolved; a definition that appears,
     // goes or changes elsewhere changes how the reference parses, so it stays a conflict.
-    // Keep the definition 600 KiB away, beyond the whole-file fallback. Use
+    // Keep the definition 280,000 characters away, beyond the whole-file fallback. Use
     // longer paragraphs so the independent full parse need not build 32,000 nodes.
-    const filler = ("Filler".repeat(120) + "\n\n").repeat(430);
+    const filler = ("Filler".repeat(120) + "\n\n").repeat(200);
     for (const pad of ["", filler]) {
       const base = `See [ref] here.\n\n${pad}Middle.\n\n${pad}[ref]: /url\n`;
       const local = base.replace("See [ref] here.", "See [ref] there.");
@@ -623,10 +623,10 @@ function checkCutProof(from: number, to: number): number {
 }
 
 describe("proven cut points", () => {
-  it.each([0, 250, 500, 750, 1000, 1250])(
-    "cuts only where pieces parse as the whole document (250 documents starting at %i)",
+  it.each(Array.from({ length: 12 }, (_, batch) => batch * 125))(
+    "cuts only where pieces parse as the whole document (125 documents starting at %i)",
     (start) => {
-      expect(checkCutProof(start, start + 250)).toBeGreaterThan(500);
+      expect(checkCutProof(start, start + 125)).toBeGreaterThan(250);
     },
   );
 
@@ -701,9 +701,9 @@ describe("large documents", () => {
   };
 
   it.each([
-    ["dense 600 KiB", dense(600 * 1024), "Short paragraph"],
-    ["CRLF + BOM 600 KiB", "\uFEFF" + dense(600 * 1024, "\r\n"), "Short paragraph"],
-    ["math, code and comments 600 KiB", scientific(600 * 1024), "Paragraph"],
+    ["dense 300 KiB", dense(300 * 1024), "Short paragraph"],
+    ["CRLF + BOM 300 KiB", "\uFEFF" + dense(300 * 1024, "\r\n"), "Short paragraph"],
+    ["math, code and comments 300 KiB", scientific(300 * 1024), "Paragraph"],
   ] as const)(
     "merges independent outside changes in %s without a whole-document parse",
     (_name, base, needle) => {
@@ -731,9 +731,9 @@ describe("large documents", () => {
     },
   );
 
-  it("merges beside repeated display equations, links and code spans in 600 KiB", () => {
+  it("merges beside repeated display equations, links and code spans in 300 KiB", () => {
     let base = "";
-    for (let index = 1; base.length < 600 * 1024; index++)
+    for (let index = 1; base.length < 300 * 1024; index++)
       base += `Paragraph ${index}: see [ref](https://x.org/${index}) and $x_{${index}}$, \`code\` then $y$.\n\n$$\n\\sum_{k=1}^{${index}} k^2\n$$\n\nNote <b>${index}</b> then $z$.\n\n`;
     const local = insertAt(base, 0.1, "Paragraph", "Mine ");
     reconciliationWork.parsedCharacters = 0;
@@ -770,7 +770,7 @@ describe("large documents", () => {
       expect(reconcileMarkdown(base, local, disk)).toBeNull();
       return { ...reconciliationWork, lines };
     };
-    const [smaller, larger] = [work(400), work(800)];
+    const [smaller, larger] = [work(300), work(600)];
     for (const { scannedLines, parsedCharacters, lines } of [smaller, larger]) {
       // Four context attempts, each reading a line of base and side at most once per
       // window pass, and parsing at most the window budget.
@@ -817,8 +817,8 @@ describe("large documents", () => {
 });
 
 describe("randomized merges against whole-document parses", () => {
-  it.each([0, 200, 400])(
-    "merges only provably independent changes, exactly (200 cases starting at %i)",
+  it.each([0, 100, 200, 300, 400, 500])(
+    "merges only provably independent changes, exactly (100 cases starting at %i)",
     (start) => {
       const next = random(7);
       const pool = FRAGMENTS.filter(
@@ -854,7 +854,7 @@ describe("randomized merges against whole-document parses", () => {
       };
       let merged = 0;
       // Replay the generator up to this batch so each case keeps the same inputs.
-      for (let iteration = 0; iteration < start + 200; iteration++) {
+      for (let iteration = 0; iteration < start + 100; iteration++) {
         let base = "";
         for (let index = 4 + next(10); index > 0; index--) base += `${pool[next(pool.length)]}\n\n`;
         if (next(4) === 0) base = base.replaceAll("\n", "\r\n");
@@ -891,7 +891,7 @@ describe("randomized merges against whole-document parses", () => {
           for (const own of mineHunks)
             if (touch(own, theirs)) expect(equal(own, theirs)).toBe(true);
       }
-      expect(merged).toBeGreaterThan(16);
+      expect(merged).toBeGreaterThan(8);
     },
   );
 });

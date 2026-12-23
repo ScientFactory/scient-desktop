@@ -54,7 +54,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   Package sweeps default to cached batches of four files with isolated workers. `--group-size 1`
   selects individual cache entries. Web and server require `--include-heavy` or `--all` even
   with caching. See [local test commands](./scripts.md#build-check-test) for opt-outs and package coverage.
-- **Test Web**: twelve shards of `vp run --filter @t3tools/web test --shard N/12`, each on its own
+- **Test Web**: seven shards of `vp run --filter @t3tools/web test --shard N/7`, each on its own
   runner, covering both unit tests and `*.browser.test.{ts,tsx}` in headless Chromium. This keeps
   the large web suite from competing with other workspace packages. The last shard first builds
   and boots the production web client and runs the editor timing budgets, on the runner's clean
@@ -68,7 +68,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   as `browser-lifecycle-<shard>-attempt-<n>` for 14 days; it is evidence for investigating a
   lost browser connection, not a qualification input, and does not change test results. Raw
   TCP close carries no WebSocket close code or reason.
-- **Test Server**: twelve shards of `vp run --filter t3 test --shard N/12 --fileParallelism
+- **Test Server**: six shards of `vp run --filter t3 test --shard N/6 --fileParallelism
   --maxWorkers=4`. The server config keeps `fileParallelism: false` for local runs; CI runs four
   files at a time, each in its own process, and spends no Electron download on these shards.
   The last shard first runs the compute session Python bridge tests and the server timing
@@ -252,6 +252,31 @@ latest attempt, and from no other shard. A run from before a shard-count change 
 used, even when only its lower-numbered shards passed; otherwise its file is not written and its `cp` fails, so the checked-in weights stay. The verifier loads the actual Vitest configurations, discovers every test
 specification, and checks that the configured partitions cover each exactly once. Vitest's
 `list --filesOnly --shard` does not apply the sequencer.
+
+## Files that share a test process
+
+Loading a test file's modules usually takes longer than its tests. Short web and server unit files
+that leave nothing behind therefore share a process (the `unit-pure` Vitest projects), listed in
+`apps/{server,web}/src/testUtils/pureUnitFiles.json`. `.github/scripts/shared-test-files.mjs` has
+the rule: no module mocks, global stubs, fake clocks or environment changes, no helper that
+registers hooks, and no real-system or long-running test.
+
+A new file runs in its own process until the lists are rebuilt:
+
+```sh
+node .github/scripts/shared-test-files.mjs --write
+```
+
+A `.github/scripts` test fails when a listed file stops qualifying; remove it from the list. When a
+file passes alone but fails beside others, add it to `NEEDS_OWN_PROCESS` in that script with the
+reason, then rebuild.
+
+Each listed file also fails when it ends with the environment, the working directory, the console, a
+global, or `Object`'s, `Array`'s, `String`'s or `Promise`'s prototype changed
+(`packages/shared/src/testing/leavesNothingBehind.ts`). It cannot see state inside a module or an
+object, so the rule above still matters. A library's change, such
+as pdf.js filling in browser globals, is reported only for the first file in a process that loads
+it, so other files that load the library may need their own process too.
 
 ## Native Compute suites
 

@@ -564,27 +564,27 @@ describe("CI workflow decisions", () => {
   });
 
   it.each([
-    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 35],
-    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 39],
-    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 38],
-    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 35],
+    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 24],
+    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 28],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 27],
+    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 24],
     // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
     // manual runs add the full WSL installer's Linux prerequisites and payload check.
-    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 48],
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 48],
+    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 37],
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 37],
     [
       "Compute PR",
       "apps/server/src/scient/compute/ComputeSessionService.ts",
       "pull_request",
       false,
-      50,
+      39,
     ],
-    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 39],
-    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 36],
+    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 28],
+    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 25],
     // The probe, two suite reporters, four stable contexts, the receipt and Check.
     ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 9],
-    ["main push", "docs/operations/00_development.md", "push", false, 56],
-    ["nightly", "docs/operations/00_development.md", "schedule", false, 57],
+    ["main push", "docs/operations/00_development.md", "push", false, 45],
+    ["nightly", "docs/operations/00_development.md", "schedule", false, 46],
     // Probe, two suite reporters, four stable contexts, the store refresh, Check.
     ["reused main push", "docs/operations/00_development.md", "push", true, 9],
   ] as const)(
