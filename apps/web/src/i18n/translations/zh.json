@@ -7925,7 +7925,7 @@
   "320abbac2c297ca3": "启用网络访问？",
   "e3f8e8aa11137a18": "停用网络访问？",
   "f3773890162ac04c": "允许你的其他设备通过网络连接 Scient。配对设备以授予访问权限。Scient 将重启。",
-  "85cd1c353c53f20a": "通过本地网络连接的设备将断开连接。现有隧道（如 Tailscale HTTPS）仍可正常使用。Scient 将重启。",
+  "e39f52b709ffbf69": "通过本地网络配对的设备将断开连接。使用 Scient Connect 的设备仍可通过本地网络连接。Tailscale HTTPS 等隧道仍可正常使用。Scient 将重启。",
   "cbe80eca0e698d0a": "重启并启用",
   "2628614d596fcd69": "重启并停用",
   "a2d5eb6f5a1d67ea": "关闭 WSL 并切回 Windows？",

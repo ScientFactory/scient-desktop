@@ -8640,7 +8640,7 @@
   "320abbac2c297ca3": "Aktivera nätverksåtkomst?",
   "e3f8e8aa11137a18": "Inaktivera nätverksåtkomst?",
   "f3773890162ac04c": "Låt dina andra enheter ansluta till Scient över nätverket. Parkoppla enheter för att ge dem åtkomst. Scient startas om.",
-  "85cd1c353c53f20a": "Enheter som är anslutna via ditt lokala nätverk kopplas från. Befintliga tunnlar, som Tailscale HTTPS, fortsätter att fungera. Scient startas om.",
+  "e39f52b709ffbf69": "Enheter som du parkopplat via ditt lokala nätverk kopplas från. Enheter som använder Scient Connect kan fortfarande ansluta via det. Tunnlar som Tailscale HTTPS fortsätter att fungera. Scient startas om.",
   "cbe80eca0e698d0a": "Starta om och aktivera",
   "2628614d596fcd69": "Starta om och inaktivera",
   "a2d5eb6f5a1d67ea": "Stänga av WSL och byta tillbaka till Windows?",

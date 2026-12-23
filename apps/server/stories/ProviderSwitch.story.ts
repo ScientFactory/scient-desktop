@@ -386,7 +386,12 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.succeed(codex.unloadThread),
         Story.call(codex.unloadThread, { threadId: t1 }),
         Story.succeed(codex.unloadThread),
-        Story.turnStarts(t1, /Fresh answer only[\s\S]*continue after fresh/, { provider: claude }),
+        // SCIENT-FORK: the stored record holds no text to check, so the delivered prompt is checked.
+        Story.turnStarts(
+          t1,
+          /^(?![\s\S]*TOP_SECRET_EARLIER_CONTEXT)[\s\S]*Fresh answer only[\s\S]*continue after fresh/,
+          { provider: claude },
+        ),
         Story.emit(Provider.turnCompleted(t1)),
         Story.projection(t1, (p) => {
           const handoff = p.contextHandoffs.at(-1);

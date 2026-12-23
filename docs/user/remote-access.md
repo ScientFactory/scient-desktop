@@ -115,14 +115,16 @@ tunnel and gets a new one, at the same address, when it comes back.
 While Scient Connect is on, the computer also accepts connections on its local network
 and Tailscale addresses, so the desktop and mobile apps connect directly when they are on the
 same network and go through Scient Connect otherwise. There is nothing to set up. On Windows,
-allow Scient when Windows Firewall asks. Browsers at `app.scientfactory.com` always use Scient
-Connect.
+allow Scient when Windows Firewall asks. Browsers at `app.scientfactory.com` cannot use these
+plain HTTP addresses: they go through Scient Connect, or a Tailscale HTTPS address if you turned
+one on.
 
 Every connection still has to sign in, and only private addresses are answered. Direct
 connections use plain HTTP, though: a sign-in copied from one is useless to anyone else, but
 someone who can watch the network could read what is sent. On a network you do not trust, turn
-**Scient Connect** off in **Sharing & access**. To keep Scient Connect and stop only the direct
-connections, set `T3CODE_HOST=127.0.0.1` for the server; a
+**Scient Connect** off in **Sharing & access**. In the desktop app that is the only way to stop
+direct connections: turning off **Network access** does not, and the app ignores `T3CODE_HOST`. For
+a server you run yourself, `T3CODE_HOST=127.0.0.1` stops them and keeps Scient Connect; a
 [background service](./background-service.md#configure-the-service-environment) reads it from
 `service.env`.
 

@@ -9616,7 +9616,7 @@
   "320abbac2c297ca3": "Włączyć dostęp do sieci?",
   "e3f8e8aa11137a18": "Wyłączyć dostęp do sieci?",
   "f3773890162ac04c": "Pozwól innym urządzeniom łączyć się ze Scient przez sieć. Sparuj urządzenia, aby dać im dostęp. Scient zostanie uruchomiony ponownie.",
-  "85cd1c353c53f20a": "Urządzenia połączone przez sieć lokalną zostaną rozłączone. Istniejące tunele, na przykład Tailscale HTTPS, nadal działają. Scient zostanie uruchomiony ponownie.",
+  "e39f52b709ffbf69": "Urządzenia sparowane przez sieć lokalną zostaną rozłączone. Urządzenia korzystające ze Scient Connect nadal będą mogły się przez nią łączyć. Tunele, na przykład Tailscale HTTPS, nadal działają. Scient zostanie uruchomiony ponownie.",
   "cbe80eca0e698d0a": "Uruchom ponownie i włącz",
   "2628614d596fcd69": "Uruchom ponownie i wyłącz",
   "a2d5eb6f5a1d67ea": "Wyłączyć WSL i przełączyć z powrotem na Windows?",

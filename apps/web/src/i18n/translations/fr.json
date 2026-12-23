@@ -8966,7 +8966,7 @@
   "320abbac2c297ca3": "Activer l’accès réseau ?",
   "e3f8e8aa11137a18": "Désactiver l’accès réseau ?",
   "f3773890162ac04c": "Permettez à vos autres appareils de se connecter à Scient via le réseau. Appairez des appareils pour leur donner accès. Scient va redémarrer.",
-  "85cd1c353c53f20a": "Les appareils connectés via votre réseau local seront déconnectés. Les tunnels existants, comme Tailscale HTTPS, continuent de fonctionner. Scient va redémarrer.",
+  "e39f52b709ffbf69": "Les appareils que vous avez associés via votre réseau local seront déconnectés. Les appareils utilisant Scient Connect pourront toujours s’y connecter. Les tunnels comme Tailscale HTTPS continuent de fonctionner. Scient va redémarrer.",
   "cbe80eca0e698d0a": "Redémarrer et activer",
   "2628614d596fcd69": "Redémarrer et désactiver",
   "a2d5eb6f5a1d67ea": "Désactiver WSL et revenir à Windows ?",

@@ -8887,7 +8887,7 @@
   "320abbac2c297ca3": "Ativar o acesso à rede?",
   "e3f8e8aa11137a18": "Desativar o acesso à rede?",
   "f3773890162ac04c": "Permita que seus outros dispositivos se conectem ao Scient pela rede. Pareie dispositivos para dar acesso a eles. O Scient será reiniciado.",
-  "85cd1c353c53f20a": "Os dispositivos conectados pela sua rede local serão desconectados. Túneis existentes, como o Tailscale HTTPS, continuam funcionando. O Scient será reiniciado.",
+  "e39f52b709ffbf69": "Os dispositivos que você pareou pela rede local serão desconectados. Os dispositivos que usam o Scient Connect ainda poderão se conectar por ela. Túneis como o Tailscale HTTPS continuam funcionando. O Scient será reiniciado.",
   "cbe80eca0e698d0a": "Reiniciar e ativar",
   "2628614d596fcd69": "Reiniciar e desativar",
   "a2d5eb6f5a1d67ea": "Desativar o WSL e voltar para o Windows?",

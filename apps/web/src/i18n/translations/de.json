@@ -9159,7 +9159,7 @@
   "320abbac2c297ca3": "Netzwerkzugriff aktivieren?",
   "e3f8e8aa11137a18": "Netzwerkzugriff deaktivieren?",
   "f3773890162ac04c": "Lass deine anderen Geräte sich über das Netzwerk mit Scient verbinden. Kopple Geräte, um ihnen Zugriff zu geben. Scient startet neu.",
-  "85cd1c353c53f20a": "Über dein lokales Netzwerk verbundene Geräte werden getrennt. Bestehende Tunnel wie Tailscale HTTPS funktionieren weiter. Scient startet neu.",
+  "e39f52b709ffbf69": "Geräte, die du über dein lokales Netzwerk gekoppelt hast, werden getrennt. Geräte mit Scient Connect können sich weiterhin darüber verbinden. Tunnel wie Tailscale HTTPS funktionieren weiter. Scient startet neu.",
   "cbe80eca0e698d0a": "Neu starten und aktivieren",
   "2628614d596fcd69": "Neu starten und deaktivieren",
   "a2d5eb6f5a1d67ea": "WSL deaktivieren und zu Windows zurückwechseln?",
