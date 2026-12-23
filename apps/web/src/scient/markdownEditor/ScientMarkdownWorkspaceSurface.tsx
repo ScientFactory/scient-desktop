@@ -536,8 +536,8 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       "rendered",
       richViewParticipant({
         controller,
+        catchUp,
         persistence: () => bindingsRef.current.persistence,
-        shownVersion: readShownVersion,
         onShown: recordShownVersion,
         canEdit: editable,
       }),
@@ -546,7 +546,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       unregister();
       unsubscribe();
     };
-  }, [controller, props.viewBinding, editable, readShownVersion, recordShownVersion]);
+  }, [controller, catchUp, props.viewBinding, editable, recordShownVersion]);
   useOpenEditorRegistration(controller, props.persistence);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the persistence lease and releases the pending-input claim on cleanup

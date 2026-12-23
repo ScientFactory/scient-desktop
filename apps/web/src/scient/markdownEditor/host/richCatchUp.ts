@@ -1,3 +1,4 @@
+import { MarkdownLedgerRefusedError } from "../parsing/markdownLedgerWorker";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import type { ScientMarkdownEditorView } from "../prosemirror/view";
 import type { RenderedUpdates, RenderedUpdateWork } from "./renderedUpdates";
@@ -25,6 +26,12 @@ interface RichCatchUpBindings {
 export interface RichCatchUp {
   /** Brings the view to the accepted document: at once when the text is the same or near. */
   synchronize(): void;
+  /**
+   * The same for a view without input: true once it shows the accepted document, whatever changes
+   * meanwhile; false when aborted or while it holds a refused edit. Throws or rejects when it
+   * cannot show the document.
+   */
+  prepare(signal: AbortSignal): boolean | Promise<boolean>;
   /** The view shows other text than the document and waits for a parse: it must not edit. */
   isBehind(): boolean;
   /** The view went dormant: what it waited for is dropped, and prepared when it is shown again. */
@@ -41,6 +48,8 @@ export function createRichCatchUp(bindings: RichCatchUpBindings): RichCatchUp {
   let behind = false;
   /** The document's version at the last round: a newer one waits until the document holds still. */
   let seen: number | null = null;
+  /** Takes the outcome when the view switch asked, not the shown view. */
+  let preparing: ((outcome: boolean | Error) => void) | null = null;
 
   const setBehind = (next: boolean) => {
     if (behind === next) return;
@@ -68,7 +77,7 @@ export function createRichCatchUp(bindings: RichCatchUpBindings): RichCatchUp {
       if (isShown() || controller.session.pendingWriteback !== null) return null;
       // Read-only now would end the composition; its text is refused (an older version) and the
       // view catches up once it has settled.
-      if (controller.isComposing()) return "wait";
+      if (preparing === null && controller.isComposing()) return "wait";
       const moved = seen !== null && seen !== editVersion;
       seen = editVersion;
       if (moved) return "wait";
@@ -81,7 +90,9 @@ export function createRichCatchUp(bindings: RichCatchUpBindings): RichCatchUp {
       );
       return { previousSource, source, patches, editVersion };
     },
-    pending: () => setBehind(true),
+    pending: () => {
+      if (preparing === null) setBehind(true);
+    },
     show: (ready, change) => {
       const before = accepted().editVersion;
       // Passing the patches keeps a writer in a nested field there, with the caret moved past them.
@@ -92,25 +103,55 @@ export function createRichCatchUp(bindings: RichCatchUpBindings): RichCatchUp {
       return accepted().editVersion === before ? "next" : "again";
     },
     ended: (error) => {
+      // Refused, but the document has moved on: its newest text is what counts.
+      if (error instanceof MarkdownLedgerRefusedError && seen !== accepted().editVersion)
+        return updates.run("document", work);
       seen = null;
-      if (!bindings.isActive()) return;
-      if (error !== null) bindings.handOff(error);
-      else if (isShown()) caughtUp();
+      if (error === null && isShown()) caughtUp();
+      if (preparing !== null) preparing(error ?? isShown());
+      else if (error !== null && bindings.isActive()) bindings.handOff(error);
     },
+  };
+
+  const stopWork = () => {
+    updates.stop("document");
+    seen = null;
   };
 
   return {
     synchronize: () => {
       if (!bindings.isActive()) return;
       if (!isShown()) return updates.run("document", work);
-      updates.stop("document");
-      seen = null;
+      stopWork();
       caughtUp();
+    },
+    prepare: (signal) => {
+      preparing?.(false);
+      stopWork();
+      let outcome = null as boolean | Error | null;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const finish = (next: boolean | Error) => {
+        outcome = next;
+        preparing = null;
+        signal.removeEventListener("abort", abort);
+        resolve();
+      };
+      const abort = () => {
+        stopWork();
+        finish(false);
+      };
+      const result = () => {
+        if (outcome instanceof Error) throw outcome;
+        return outcome === true;
+      };
+      preparing = finish;
+      signal.addEventListener("abort", abort, { once: true });
+      updates.run("document", work);
+      return outcome === null ? promise.then(result) : result();
     },
     isBehind: () => behind,
     stop: () => {
-      updates.stop("document");
-      seen = null;
+      if (preparing === null) stopWork();
       setBehind(false);
     },
   };

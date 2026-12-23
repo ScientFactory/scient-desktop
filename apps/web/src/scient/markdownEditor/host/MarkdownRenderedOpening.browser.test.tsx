@@ -286,7 +286,7 @@ describe("a paired document opened in Rendered", () => {
 });
 
 describe("a switch to Rendered whose parse other work cancels", () => {
-  it("never parses on the main thread: it offers Retry, keeping Source and Rendered as they were", async () => {
+  it("asks again, never parsing on the main thread, and Source keeps input meanwhile", async () => {
     const parses = heldParses();
     parses.release();
     const source = longDocument("Kept");
@@ -315,16 +315,18 @@ describe("a switch to Rendered whose parse other work cancels", () => {
       editVersion: lease.getSnapshot().editVersion,
     });
     expect(other.kind).toBe("pending");
+    const asked = parses.state.waiting.length;
     if (other.kind === "pending") other.cancel();
-    await expect
-      .poll(() => screen.viewSwitch().getState())
-      .toMatchObject({ active: "source", status: { kind: "failed", target: "rendered" } });
+    await expect.poll(() => parses.state.waiting.length).toBeGreaterThan(asked);
+    expect(screen.viewSwitch().getState()).toMatchObject({
+      active: "source",
+      status: { kind: "preparing", target: "rendered" },
+    });
     // Nothing is shown in its place: the session has no main-thread parse to make up for it.
     expect(controller.session.session.draftSource).toBe(source);
     expect(lease.getSnapshot().draftSource).toBe(replaced);
 
     parses.release();
-    screen.viewSwitch().retry();
     await expect
       .poll(() => screen.viewSwitch().getState(), { timeout: 10_000 })
       .toMatchObject({ active: "rendered", status: { kind: "idle" } });

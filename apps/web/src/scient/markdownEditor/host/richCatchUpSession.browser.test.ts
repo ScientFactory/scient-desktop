@@ -167,6 +167,47 @@ describe("a shown paired Rendered view catching up with its document", () => {
     expect(h.session.session.draftSource).toBe(LONG);
   });
 
+  it("shows the newest text when an older one is refused", async () => {
+    using h = setup();
+    h.document(`Older.${BOTH_ENDS}`);
+    h.catchUp.synchronize();
+    h.document(BOTH_ENDS);
+    h.gate.refuse();
+    await vi.waitFor(() => expect(h.gate.calls).toHaveLength(2));
+    h.gate.finish();
+    await vi.waitFor(() => expect(h.session.session.draftSource).toBe(BOTH_ENDS));
+    expect(h.handedOff).toEqual([]);
+    expect(h.behind).toEqual([true, false]);
+  });
+
+  it("prepares a view without input for the text the writer settles on, once they pause", async () => {
+    using _clock = fakeTimers();
+    using h = setup();
+    h.deactivate();
+    const typed = (count: number) =>
+      BOTH_ENDS.replace("Intro.", `${"[a]: /x\n".repeat(count)}Intro.`);
+    h.document(typed(1));
+    const prepared = h.catchUp.prepare(new AbortController().signal);
+    // Typing goes on in Source, faster than the wait, while and after the first text is parsed.
+    for (let count = 2; count <= 20; count += 1) {
+      h.document(typed(count));
+      if (count === 3) h.gate.finish();
+      await settle();
+      await vi.advanceTimersByTimeAsync(90);
+    }
+    // The text it had when it was asked, and nothing since: it never chases the keys.
+    expect(h.gate.calls.map((call) => call.source)).toEqual([typed(1)]);
+    // The writer pauses: the newest text is prepared with no further input.
+    using parses = vi.spyOn(h.session, "prepareSourceUpdate");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(parses).toHaveBeenCalledOnce();
+    if (h.gate.calls.length > 1) h.gate.finish();
+    await expect(prepared).resolves.toBe(true);
+    expect(h.session.session.draftSource).toBe(typed(20));
+    expect(h.behind).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("goes again after each outdated parse, then gives the document to Source", async () => {
     using _clock = fakeTimers();
     using h = setup();
@@ -192,6 +233,26 @@ describe("a shown paired Rendered view catching up with its document", () => {
     expect(prepares).toHaveBeenCalledTimes(9);
     expect(h.gate.calls).toHaveLength(1);
     expect(h.session.session.draftSource).toBe(LONG);
+  });
+
+  it("fails when showing the text is what keeps moving it, instead of preparing forever", async () => {
+    using _clock = fakeTimers();
+    using h = setup();
+    h.deactivate();
+    let moves = 0;
+    h.controller.applyPreparedSourceUpdate.mockImplementation((ready) => {
+      const applied = ready.apply();
+      moves += 1;
+      h.document(`${h.session.session.draftSource}!`);
+      return applied;
+    });
+    h.document(`${LONG}Ends.\n`);
+    const prepared = h.catchUp.prepare(new AbortController().signal);
+    const failed = expect(prepared).rejects.toThrow("falling behind");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failed;
+    expect(moves).toBe(9);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("stops when the view goes dormant, and is editable again", async () => {

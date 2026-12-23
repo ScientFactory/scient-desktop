@@ -78,7 +78,8 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
   const end = (entry: Entry, error: Error | null) => {
     entries.delete(entry.kind);
     entry.work.ended(error);
-    go();
+    // Unless it started new work that already waits.
+    if (timer === null) go();
   };
 
   const settle = (

@@ -156,34 +156,6 @@ describe("createMarkdownViewSwitch", () => {
     }
   });
 
-  it("fails a request whose own preparation keeps moving the text, instead of preparing forever", async () => {
-    vi.useFakeTimers();
-    try {
-      const { document, viewSwitch, rendered, source } = setup("source");
-      document.edit("b");
-      const prepare = vi.fn((target: MarkdownViewTarget) => {
-        rendered.shown = target;
-        document.edit(`${target.source}!`);
-        return true;
-      });
-      rendered.prepare = prepare;
-      expect(viewSwitch.request("rendered")).toBe("preparing");
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(viewSwitch.getState()).toMatchObject({
-        active: "source",
-        status: { kind: "failed", target: "rendered" },
-      });
-      expect(source.active).toBe(true);
-      expect(rendered.active).toBe(false);
-      const preparations = prepare.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(prepare.mock.calls.length).toBe(preparations);
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("holds the switch while the active view retains input, and clears when it is resolved", () => {
     const { viewSwitch, rendered, source } = setup();
     rendered.hold = "This table cannot be saved as Markdown.";
@@ -248,48 +220,6 @@ describe("createMarkdownViewSwitch", () => {
     rendered.pending.shift()!.resolve(true);
     await flush();
     expect(viewSwitch.getState().active).toBe("rendered");
-  });
-
-  it("prepares the version the writer settled on once past the retry limit, without a keystroke", async () => {
-    vi.useFakeTimers();
-    try {
-      const { document, viewSwitch, rendered, source } = setup("source");
-      rendered.mode = "async";
-      document.edit("b");
-      viewSwitch.request("rendered");
-      for (let round = 0; round < 10; round += 1) {
-        document.edit(`b${round}`);
-        viewSwitch.sourceChanged();
-        rendered.pending.shift()?.resolve(true);
-        await vi.advanceTimersByTimeAsync(0);
-      }
-      // Past the limit nothing is prepared while the writer is still typing.
-      expect(rendered.pending).toHaveLength(0);
-      expect(viewSwitch.getState()).toMatchObject({
-        active: "source",
-        status: { kind: "preparing", target: "rendered" },
-      });
-      expect(source.active).toBe(true);
-      // Each accepted change restarts the wait.
-      await vi.advanceTimersByTimeAsync(100);
-      document.edit("final");
-      viewSwitch.sourceChanged();
-      await vi.advanceTimersByTimeAsync(100);
-      expect(rendered.pending).toHaveLength(0);
-      // The writer stopped: the settled version is prepared with no further input.
-      await vi.advanceTimersByTimeAsync(60);
-      expect(rendered.pending).toHaveLength(1);
-      expect(rendered.pending[0]!.target).toEqual(document.read());
-      rendered.pending.shift()!.resolve(true);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(viewSwitch.getState()).toMatchObject({ active: "rendered", status: { kind: "idle" } });
-      expect(rendered.shown).toEqual(document.read());
-      expect(source.active).toBe(false);
-      // Nothing is left scheduled.
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("fails a preparation refused at the current version, and recovers on retry", async () => {
@@ -379,18 +309,13 @@ describe("createMarkdownViewSwitch", () => {
     expect(onActivated).toHaveBeenLastCalledWith("rendered");
   });
 
-  it("gives input only once an async catch-up shows the version, retrying a cancelled one", async () => {
+  it("gives input only once an async catch-up shows the version", async () => {
     const { document, viewSwitch, rendered } = setup("source");
     rendered.mode = "async";
     document.edit("ab");
     viewSwitch.mountFailed("source", new Error("source"));
     expect(viewSwitch.getState()).toMatchObject({ active: "rendered", catchingUp: "rendered" });
     expect(rendered.active).toBe(false);
-    // Cancelled by other work: tried again, the same view kept.
-    rendered.pending.shift()!.resolve(false);
-    await flush();
-    expect(rendered.pending).toHaveLength(1);
-    expect(viewSwitch.getState().generation.rendered).toBe(0);
     // An outside change meanwhile: the newest version is what it must show.
     document.edit("abc");
     rendered.pending.shift()!.resolve(true);
@@ -400,10 +325,10 @@ describe("createMarkdownViewSwitch", () => {
     await flush();
     expect(rendered.shown).toEqual(document.read());
     expect(rendered.active).toBe(true);
-    expect(viewSwitch.getState().catchingUp).toBeNull();
+    expect(viewSwitch.getState()).toMatchObject({ catchingUp: null, generation: { rendered: 0 } });
   });
 
-  it("builds the view left anew when it cannot show the text, or keeps being cancelled", async () => {
+  it("builds the view left anew when it cannot show the text, at once or later", async () => {
     const refused = setup("source");
     refused.document.edit("ab");
     refused.rendered.mode = "throw";
@@ -415,20 +340,18 @@ describe("createMarkdownViewSwitch", () => {
     });
     expect(refused.rendered.active).toBe(false);
 
-    const cancelled = setup("source");
-    cancelled.document.edit("ab");
-    cancelled.rendered.mode = "async";
-    cancelled.viewSwitch.mountFailed("source", new Error("source"));
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      cancelled.rendered.pending.shift()!.resolve(false);
-      await flush();
-    }
-    expect(cancelled.viewSwitch.getState()).toMatchObject({
+    const later = setup("source");
+    later.document.edit("ab");
+    later.rendered.mode = "async";
+    later.viewSwitch.mountFailed("source", new Error("source"));
+    later.rendered.pending.shift()!.resolve(false);
+    await flush();
+    expect(later.viewSwitch.getState()).toMatchObject({
       catchingUp: null,
       generation: { rendered: 1 },
     });
-    expect(cancelled.rendered.pending).toHaveLength(0);
-    expect(cancelled.rendered.active).toBe(false);
+    expect(later.rendered.pending).toHaveLength(0);
+    expect(later.rendered.active).toBe(false);
   });
 
   it.each(["cancelled", "failed", "reversed"] as const)(
