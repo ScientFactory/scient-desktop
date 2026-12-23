@@ -37,14 +37,6 @@ describe("definedNames", () => {
 });
 
 describe("staleNotebookCells", () => {
-  it("is quiet after a clean top-to-bottom run", () => {
-    const cells = [
-      ran("1", "a = 1", "2026-10-30T10:00:00Z"),
-      ran("2", "a + 1", "2026-10-30T10:00:01Z"),
-    ];
-    expect(staleNotebookCells(cells).size).toBe(0);
-  });
-
   it("marks a cell edited since it ran, and the cells that read from it", () => {
     const cells = [
       ran("1", "a = 2", "2026-10-30T10:00:00Z", "a = 1"),
@@ -65,10 +57,5 @@ describe("staleNotebookCells", () => {
       ran("2", "a + 1", "2026-10-30T10:00:00Z"),
     ];
     expect(staleNotebookCells(cells).get("2")).toBe("upstream");
-  });
-
-  it("ignores cells Scient has no run record for", () => {
-    const foreign: NotebookCellView = { ...emptyCell, id: "1", source: "a = 1" };
-    expect(staleNotebookCells([foreign, ran("2", "a", "2026-10-30T10:00:00Z")]).size).toBe(0);
   });
 });

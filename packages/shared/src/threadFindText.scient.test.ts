@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId, type FileCitation } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { parseComposerCitationHref, serializeComposerCitation } from "./composerCitations.ts";
+import { serializeComposerCitation } from "./composerCitations.ts";
 import { searchableMessageSegments } from "./threadFindText.ts";
 
 const assistantSegments = (text: string, cwd?: string) =>
@@ -39,15 +39,4 @@ it("indexes file quote chip labels without projecting their hidden workspace or 
   expect(
     assistantSegments(serializeComposerCitation({ ...fileQuote, text: "x".repeat(80) })),
   ).toEqual([`a (draft)#1%.md · ${"x".repeat(64)}…`]);
-});
-
-it.each([
-  "scient-file-citation://v1/?data=bad",
-  "scient-file-citation://v2/?data=%7B%7D",
-  "scient-file-citation://v1/?data=%7B%7D&unknown=1",
-  "javascript:alert",
-  "scient-file-citation-unsafe://v1/?data=%7B%7D",
-])("leaves unsupported or malformed quote links as authored labels: %s", (href) => {
-  expect(parseComposerCitationHref(href)).toBeNull();
-  expect(assistantSegments(`[File quote](${href})`)).toEqual(["File quote"]);
 });

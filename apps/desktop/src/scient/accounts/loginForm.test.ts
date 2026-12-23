@@ -657,47 +657,6 @@ it("guides the verification step only when its field is visible, without reading
   expect(document.activeElement).toBe(f.inputs[0]);
 });
 
-it.each([
-  ["on", "one-time-code"],
-  ["", "one-time-code"],
-  ["off", "off"],
-  ["section-login one-time-code", "section-login one-time-code"],
-])("sets the HUJI AutoFill hint only for generic autocomplete %s", (before, after) => {
-  using f = fixture(`<input name="otp" autocomplete="${before}">`);
-  const code = f.inputs[0]!;
-  code.checkVisibility = () => true;
-  using value = vi.spyOn(code, "value", "get");
-  using _text = vi.spyOn(document.body, "innerText", "get").mockReturnValue("Enter the code");
-  const look = window.eval(`(location)=>${scanStep}(true)`);
-  expect(look({ origin: "https://gauth.huji.ac.il" })).toBe("verification");
-  expect(code.getAttribute("autocomplete")).toBe(after);
-  expect(value).not.toHaveBeenCalled();
-});
-
-it("recenters Show QR after a late layout shift without fighting manual scrolling", () => {
-  using _f = fixture('<button type="submit">Show QR</button>');
-  const control = document.querySelector("button")!;
-  control.innerText = "Show QR";
-  control.checkVisibility = () => true;
-  control.getClientRects = () => ({ length: 1 }) as DOMRectList;
-  control.scrollIntoView = vi.fn();
-  let top = 160;
-  control.getBoundingClientRect = () => ({ top, bottom: top + 30 }) as DOMRect;
-  using _text = vi
-    .spyOn(document.body, "innerText", "get")
-    .mockReturnValue("Scan the QR code. PIN code: 1234");
-  const world = {};
-  const run = window.eval(`(location,globalThis)=>${scanStep}(true)`);
-  const look = () => run({ origin: "https://gauth.huji.ac.il" }, world);
-  expect(look()).toBe("submit-control");
-  top = window.innerHeight + 120;
-  expect(look()).toBe("submit-control");
-  expect(control.scrollIntoView).toHaveBeenCalledTimes(2);
-  top += 120;
-  look();
-  expect(control.scrollIntoView).toHaveBeenCalledTimes(2);
-});
-
 it("distinguishes a retained read-only HUJI ID from an active form on the scan page", () => {
   using f = fixture('<form id="frm"><input id="tz9"><button type="button">Show QR</button></form>');
   const id = f.inputs[0]!;

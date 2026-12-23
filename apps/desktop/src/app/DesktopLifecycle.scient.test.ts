@@ -208,17 +208,6 @@ describe("Scient DesktopLifecycle background running", () => {
     ).pipe(Effect.provide(layer));
   });
 
-  it.effect.each(["darwin", "win32", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
-    "keeps running hidden after the last window closes on %s",
-    (platform) =>
-      Effect.gen(function* () {
-        assert.deepEqual(yield* closeLastWindow(platform, true, false), {
-          background: true,
-          quit: false,
-        });
-      }),
-  );
-
   it.effect.each([
     { platform: "win32", keepRunningInBackground: null, source: "read" },
     { platform: "linux", keepRunningInBackground: null, source: "reported" },

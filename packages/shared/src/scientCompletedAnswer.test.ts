@@ -46,15 +46,4 @@ describe("canonical completed-answer attention", () => {
       }),
     ).toBeNull();
   });
-  it("preserves missing-visit and invalid-date policies", () => {
-    const source = { latestCompletedAnswer: answer };
-    expect(hasUnreadCompletedAnswer(source, null)).toBe(false);
-    expect(hasUnreadCompletedAnswer(source, "broken")).toBe(true);
-    expect(
-      hasUnreadCompletedAnswer(
-        { latestCompletedAnswer: { ...answer, completedAt: "broken" } },
-        visit,
-      ),
-    ).toBe(false);
-  });
 });

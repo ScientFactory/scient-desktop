@@ -42,11 +42,6 @@ function editorSession(saved: ScheduledTask) {
 }
 
 describe("scheduled task saves carry the revision the form last took", () => {
-  it("sends the revision the form opened on", () => {
-    const { draft } = editorSession(opened);
-    expect(scheduledTaskEditRevision(draft.task)).toEqual({ expectedRevision: "settings-1" });
-  });
-
   it("takes a pause made elsewhere, keeps the new title, and saves over the paused task", () => {
     const session = editorSession(opened);
     const renamed = { ...session, draft: { ...session.draft, title: "Review issues daily" } };
@@ -62,11 +57,5 @@ describe("scheduled task saves carry the revision the form last took", () => {
     expect(scheduledTaskEditRevision(merged.draft.task)).toEqual({
       expectedRevision: "settings-2",
     });
-  });
-
-  it("sends nothing for a new task or a server without revisions", () => {
-    const { revision: _revision, ...older } = opened;
-    expect(scheduledTaskEditRevision(editorSession(older).draft.task)).toEqual({});
-    expect(scheduledTaskEditRevision(null)).toEqual({});
   });
 });

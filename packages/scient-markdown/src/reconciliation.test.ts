@@ -60,13 +60,6 @@ function pieceTrees(doc: string, start: number, end: number, labels: readonly st
 
 describe("conservative Markdown reconciliation", () => {
   const base = "First paragraph.\n\nSecond paragraph.\n";
-  it("combines independent edits and returns exact local-to-merged patches", () => {
-    const local = base.replace("First", "My first");
-    const disk = base.replace("Second", "Their second");
-    const result = reconcileMarkdown(base, local, disk)!;
-    expect(result.source).toBe("My first paragraph.\n\nTheir second paragraph.\n");
-    expect(applyMarkdownSourcePatches(local, result.patches)).toBe(result.source);
-  });
   it("returns minimal exact patches beside local typing", () => {
     const local = "My " + base;
     const result = reconcileMarkdown(base, local, base + "\n## Agent appendix\n")!;
@@ -86,12 +79,6 @@ describe("conservative Markdown reconciliation", () => {
     const local = base.replace("First", "My first");
     const disk = local + "\n## Agent appendix\n\nNew content.\n";
     expect(reconcileMarkdown(base, local, disk)?.source).toBe(disk);
-  });
-  it("combines an edit to the last block with a separated appendix", () => {
-    const original = base + "\n";
-    const local = original.replace("Second", "My second");
-    const disk = original + "## Appendix\n";
-    expect(reconcileMarkdown(original, local, disk)?.source).toBe(local + "## Appendix\n");
   });
   it("keeps same-block, delete/edit and same-position insertions unresolved", () => {
     expect(

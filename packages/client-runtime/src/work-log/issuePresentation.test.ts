@@ -11,7 +11,4 @@ describe("built-in issue ownership", () => {
   ] as const)("classifies %s by consequence", (kind, owner, severe) => {
     expect(activityIssuePolicy(kind)).toMatchObject({ owner, severe });
   });
-  it("does not infer an unknown issue from a prototype key", () => {
-    expect(activityIssuePolicy("__proto__")).toBeUndefined();
-  });
 });

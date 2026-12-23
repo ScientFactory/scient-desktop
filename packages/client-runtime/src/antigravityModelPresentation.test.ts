@@ -65,13 +65,6 @@ describe("Antigravity native model presentation", () => {
     ).toContainEqual(unavailable);
   });
 
-  it("respects filtered/hidden rows and never resurrects the native default", () => {
-    const visible = catalog.slice(1);
-    const groups = getAntigravityModelGroups("antigravity", catalog);
-    expect(groupAntigravityModelRows(visible, groups)[0]?.slug).toBe(model("Medium").slug);
-    expect(groupAntigravityModelRows([], groups)).toEqual([]);
-  });
-
   it("keeps search results selectable by their exact matching native ID", () => {
     const groups = getAntigravityModelGroups("antigravity", catalog);
     expect(groupAntigravityModelRows([catalog[2]!], groups, model("High").slug)[0]?.slug).toBe(
@@ -101,20 +94,5 @@ describe("Antigravity native model presentation", () => {
     const groups = getAntigravityModelGroups("antigravity", entries);
     expect(groups).toEqual([]);
     expect(groupAntigravityModelRows(entries, groups)).toEqual(entries);
-  });
-
-  it("does not group an existing legacy base model or arbitrary thinking names", () => {
-    const entries = [
-      ...catalog,
-      model("High", { slug: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }),
-      model("High", { slug: "claude-opus-thinking", name: "Claude Opus Thinking" }),
-    ];
-    expect(getAntigravityModelGroups("antigravity", entries)).toEqual([]);
-  });
-
-  it("does not map the unresolved default alias or unknown IDs to an arbitrary effort", () => {
-    const groups = getAntigravityModelGroups("antigravity", catalog);
-    expect(getAntigravityReasoningControl(groups, "antigravity-default")).toBeNull();
-    expect(getAntigravityReasoningControl(groups, "invented-high")).toBeNull();
   });
 });

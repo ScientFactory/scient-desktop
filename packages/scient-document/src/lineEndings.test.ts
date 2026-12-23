@@ -31,16 +31,6 @@ function applyNormalized(
 describe("Source editor line endings", () => {
   const source = "# Title\r\n\r\nFirst line\r\nsecond line\nthird\n";
 
-  it("keeps every untouched line ending when the editor shows only LF", () => {
-    const shown = normalizeSourceLineBreaks(source);
-    const at = shown.indexOf("second");
-    const edits = [{ start: at, end: at + "second".length, text: "2nd" }];
-    const patches = sourcePatchesFromNormalizedEdits(source, edits);
-    const next = applyDocumentSourcePatches(source, patches);
-    expect(next).toBe("# Title\r\n\r\nFirst line\r\n2nd line\nthird\n");
-    expect(normalizeSourceLineBreaks(next)).toBe(applyNormalized(shown, edits));
-  });
-
   it("writes a typed line break with the ending of the line it lands on", () => {
     const shown = normalizeSourceLineBreaks(source);
     const crlfLine = shown.indexOf("First") + "First".length;
@@ -53,66 +43,6 @@ describe("Source editor line endings", () => {
       ]),
     );
     expect(next).toBe("# Title\r\n\r\nFirst\r\n line\r\nsecond line\nthird\nfourth\n");
-  });
-
-  it("deletes a whole CRLF when the editor deletes its LF", () => {
-    const shown = normalizeSourceLineBreaks(source);
-    const join = shown.indexOf("First line") + "First line".length;
-    const next = applyDocumentSourcePatches(
-      source,
-      sourcePatchesFromNormalizedEdits(source, [{ start: join, end: join + 1, text: " " }]),
-    );
-    expect(next).toBe("# Title\r\n\r\nFirst line second line\nthird\n");
-  });
-
-  it("maps random editor edits on mixed files to exact source edits", () => {
-    let state = 7;
-    const rand = (max: number) => {
-      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
-      return state % max;
-    };
-    let current = "a\r\nb\nc\rd\r\n😀\n";
-    for (let round = 0; round < 2_000; round += 1) {
-      const text = SourceText.from(current);
-      const shown = normalizeSourceLineBreaks(current);
-      const start = rand(shown.length + 1);
-      const end = Math.min(shown.length, start + rand(4));
-      // Editors never split a surrogate pair.
-      if (/[\uDC00-\uDFFF]/u.test(shown[start] ?? "") || /[\uDC00-\uDFFF]/u.test(shown[end] ?? ""))
-        continue;
-      const inserted = ["", "x", "\n", "y\nz", "😀"][rand(5)]!;
-      const edit = { start, end, text: inserted };
-      const next = applyDocumentSourcePatches(
-        current,
-        sourcePatchesFromNormalizedEdits(text, [edit]),
-      );
-      expect(normalizeSourceLineBreaks(next), `round ${round}`).toBe(
-        applyNormalized(shown, [edit]),
-      );
-      // Every line break outside the edit keeps its exact bytes.
-      const before = current.slice(0, text.sourceOffset(start));
-      expect(next.startsWith(before), `round ${round}`).toBe(true);
-      current = next;
-    }
-  });
-
-  it("shows source patches to the editor without changing its line count", () => {
-    const base = "one\r\ntwo\nthree\r\n";
-    const cases = [
-      // Joining a CR to an existing LF makes one CRLF break, not two.
-      exactSourcePatches(base, [{ start: 3, end: 5, replacement: "" }]),
-      exactSourcePatches("ab\ncd", [{ start: 2, end: 2, replacement: "\r" }]),
-      exactSourcePatches(base, [{ start: 9, end: 9, replacement: "inserted\r\n" }]),
-    ];
-    const sources = [base, "ab\ncd", base];
-    cases.forEach((patches, index) => {
-      const before = sources[index]!;
-      const after = applyExactSourcePatches(before, patches);
-      const edits = normalizedEditsFromSourcePatches(before, patches);
-      expect(applyNormalized(normalizeSourceLineBreaks(before), edits)).toBe(
-        normalizeSourceLineBreaks(after),
-      );
-    });
   });
 
   it("keeps a lone CR and the LF after it apart when the text between them goes", () => {

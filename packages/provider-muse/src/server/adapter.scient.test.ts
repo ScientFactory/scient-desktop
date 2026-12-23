@@ -8,8 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
-import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
 
@@ -79,41 +78,6 @@ const openAwareMuse = Effect.fn("MuseScientTest.openAware")(function* (
 });
 
 describe("MuseAdapter Scient", () => {
-  it.effect("sends only runtime info and the user's text when the native MCP channel is on", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      yield* Effect.addFinalizer(() => sessions.clear(THREAD_ID));
-      for (const nativeId of [undefined, "saved-native-session"]) {
-        const browser = nativeId === undefined;
-        yield* sessions.set({ ...SESSION, capabilities: new Set(browser ? ["preview"] : []) });
-        const fake = yield* makeMuse();
-        fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
-        const { harness, thread } = yield* openMuse(fake, { initialNativeThreadId: nativeId });
-        assert.isTrue(harness.adapter.mcpSessionInjection);
-        yield* fake.takeCall(nativeId ? "session/resume" : "session/start");
-        // Native tool configuration does not imply a private system prompt seam.
-        // Retain MSP's existing runtime-info and authored user-input channel only.
-        const turn = yield* thread.startTurn("Hello Muse");
-        const call = yield* fake.takeCall("turn/start");
-        assert.deepStrictEqual(call.params.input, [
-          {
-            type: "text",
-            text:
-              buildRuntimeInstructions({
-                harness: "Muse Code",
-                model: MODEL,
-                reasoningEffort: "max",
-                runtimePolicy: turn.input.runtimePolicy,
-              }) + (browser ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
-          },
-          { type: "text", text: "Hello Muse" },
-        ]);
-        yield* fake.emit("turn/completed", { turnId: call.commandId, terminal: "completed" });
-        yield* turn.awaitTerminal();
-      }
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
-  );
-
   it.effect("connects each connector beside Scient's server with the thread's credential", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;

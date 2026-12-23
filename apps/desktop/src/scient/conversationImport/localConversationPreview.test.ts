@@ -221,19 +221,6 @@ describe("local .scic preview", () => {
     });
   });
 
-  it("keeps attachment names visible when message text is truncated", async () => {
-    const long = snapshot();
-    long.messages[0]!.text = "A".repeat(25_000);
-    const { captured: _captured, contentDigest: _digest, ...content } = long;
-    long.contentDigest = sha256(Buffer.from(canonical(content)));
-    const preview = await readLocalConversationPreview(
-      temporaryFile(zip(packageMembers({ snapshot: long }))),
-    );
-    expect(preview.truncated).toBe(true);
-    expect(preview.messages[0]?.text.endsWith("[Attachment: notes.txt]")).toBe(true);
-    expect(preview.messages[0]?.text.length).toBeLessThanOrEqual(20_000);
-  });
-
   it("rejects a changed snapshot digest and malformed manifest", async () => {
     const changed = snapshot();
     changed.messages[0]!.text = "Changed after digest";

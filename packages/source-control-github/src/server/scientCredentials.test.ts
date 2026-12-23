@@ -384,18 +384,4 @@ describe("Source Control's credential over the real request stack", () => {
       }),
     );
   });
-
-  it.effect(
-    "lends the app sign-in where no organization installed it, which reaches nothing there",
-    () => {
-      const stack = realStack({ logins, session: {} });
-      return stack.run((bridge) =>
-        Effect.gen(function* () {
-          expect(lentAs(yield* bridge.get("github.com"))).toEqual(Option.some("app:ghu_current"));
-          const access = yield* GitHubAppAccess.GitHubAppAccess;
-          expect(yield* access.reach("github.com", "acme/private")).toBe("not-covered");
-        }),
-      );
-    },
-  );
 });

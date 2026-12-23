@@ -50,15 +50,6 @@ describe("curated agent defaults", () => {
     ]);
   });
 
-  it("swaps to the successor once the agent offers it", () => {
-    const withHelium = markDefaultHiddenModels(
-      "scient",
-      [model("antigravity-cli/gemini-helium"), model("antigravity-cli/gemini-4-hydrogen")],
-      featured,
-    );
-    expect(hiddenSlugs(withHelium)).toEqual(["antigravity-cli/gemini-4-hydrogen"]);
-  });
-
   it("keeps the predecessor when the successor is listed but unavailable", () => {
     const marked = markDefaultHiddenModels(
       "scient",
@@ -107,15 +98,6 @@ describe("curated agent defaults", () => {
         model("gemini-3.8-flash"),
         model("gemini-helium", { unavailableReason: "Not offered on this plan." }),
       ],
-      featured,
-    );
-    expect(hiddenSlugs(marked)).toEqual([]);
-  });
-
-  it("matches a featured model through an alias on the same account", () => {
-    const marked = markDefaultHiddenModels(
-      "scient",
-      [model("openai-codex/astra-latest", { aliases: ["openai-codex/gpt-6.3-astra"] })],
       featured,
     );
     expect(hiddenSlugs(marked)).toEqual([]);

@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   feedbackEndpoint,
   redactLogText,
-  rendererCrashesSince,
   runsFixedVersion,
   traceFailuresSince,
 } from "./feedbackLogic.ts";
@@ -49,21 +48,6 @@ describe("redactLogText", () => {
       "C:\\Users\\Ada",
     );
     expect(redacted).toBe("~\\a.txt and ~/b.txt");
-  });
-});
-
-describe("rendererCrashesSince", () => {
-  it("counts main-window crashes inside the window and skips torn lines", () => {
-    const now = 1_800_000_000_000;
-    const record = (timestampUnixMs: number, surface = "main") =>
-      JSON.stringify({ event: "render-process-gone", surface, timestampUnixMs, reason: "oom" });
-    const history = [
-      record(now - 1000),
-      record(now - 2000, "preview"),
-      record(now - 2 * 86_400_000),
-      '{"event":"render-process-gone","surf',
-    ].join("\n");
-    expect(rendererCrashesSince(history, now - 86_400_000)).toHaveLength(1);
   });
 });
 

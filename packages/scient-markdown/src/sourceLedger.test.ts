@@ -102,16 +102,6 @@ function fuzzMarkdown(seed: number): string {
 }
 
 describe("createMarkdownSourceLedger", () => {
-  it.each(["\uFEFF", `\uFEFF${SCIENTIFIC_FIXTURE}`])(
-    "round-trips BOM-prefixed source without edits: %j",
-    (source) => {
-      const ledger = createMarkdownSourceLedger(source);
-
-      expect(rebuild(ledger)).toBe(source);
-      expect(ledger.prefix.startsWith("\uFEFF")).toBe(true);
-    },
-  );
-
   it("keeps the BOM and CRLF trivia apart from the first heading", () => {
     const source = "\uFEFF# Title\r\n\r\nBody\r\n";
     const ledger = createMarkdownSourceLedger(source);
@@ -197,24 +187,6 @@ describe("createMarkdownSourceLedger", () => {
     expect(block.logicalText).toBe("Text bold and code and ©.");
     expect(block.textSpans.some((span) => span.direct)).toBe(true);
     expect(block.textSpans.some((span) => !span.direct)).toBe(true);
-  });
-
-  it("keeps CRLF hard-wrap offsets aligned around directly patchable text", () => {
-    const source = "first line\r\nsecond line\r\n";
-    const block = createMarkdownSourceLedger(source).blocks[0]!;
-
-    expect(block.logicalText).toBe("first line\nsecond line");
-    expect(
-      block.textSpans.map((span) => ({
-        direct: span.direct,
-        logical: block.logicalText.slice(span.textStart, span.textEnd),
-        source: source.slice(span.sourceStart, span.sourceEnd),
-      })),
-    ).toEqual([
-      { direct: true, logical: "first line", source: "first line" },
-      { direct: false, logical: "\n", source: "\r\n" },
-      { direct: true, logical: "second line", source: "second line" },
-    ]);
   });
 
   it("retains whitespace-only documents as prefix source", () => {

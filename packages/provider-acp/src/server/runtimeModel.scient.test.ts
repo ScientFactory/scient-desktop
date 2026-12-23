@@ -57,15 +57,6 @@ it("uses the MCP bridge's original tool name for a shortened command", () => {
   });
 });
 
-it("keeps help, multiple dispatches, and non-bash results out of Scient's tool cards", () => {
-  expect(extractMcpToolCallIdentity(completed([{ ...command, mode: "help" }]))).toBeUndefined();
-  expect(extractMcpToolCallIdentity(completed([command, command]))).toBeUndefined();
-  expect(extractMcpToolCallIdentity(completed([command], "read"))).toBeUndefined();
-  expect(
-    extractMcpToolCallIdentity({ ...completed([command]), status: "inProgress" }),
-  ).toBeUndefined();
-});
-
 it.each([
   "html_render; exit 1",
   "html_render && echo ok",

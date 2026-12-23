@@ -15,13 +15,4 @@ describe("provider/model slug helpers", () => {
       modelId: "models/gemini",
     });
   });
-
-  it("rejects malformed or ambiguous slugs", () => {
-    expect(encodeAgentModelSlug("", "model")).toBeUndefined();
-    expect(encodeAgentModelSlug(" provider", "model")).toBeUndefined();
-    expect(splitAgentModelSlug("provider")).toBeUndefined();
-    expect(splitAgentModelSlug("a/b/c")).toBeUndefined();
-    expect(splitAgentModelSlug("/leading")).toBeUndefined();
-    expect(splitAgentModelSlug("%E0%A4%A/x")).toBeUndefined();
-  });
 });

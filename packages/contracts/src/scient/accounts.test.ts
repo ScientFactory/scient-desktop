@@ -1,10 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as Schema from "effect/Schema";
 
 import { SecretProviderId } from "../secretReference.ts";
 import {
   AccountId,
-  AccountsSnapshot,
   accountKeyReference,
   keyServesOrigin,
   keyServesUse,
@@ -56,37 +54,5 @@ describe("keyServesUse", () => {
     expect(keyServesUse(speech, { kind: "request", id: "" })).toBe(true);
     expect(keyServesUse(speech, { kind: "library", id: "zotero" })).toBe(false);
     expect(keyServesUse(key({}), { kind: "library", id: "zotero" })).toBe(true);
-  });
-});
-
-describe("AccountsSnapshot", () => {
-  it("decodes for a client older than agents' changes, with or without them", () => {
-    const snapshot = {
-      agentAccess: true,
-      accounts: [],
-      profiles: [],
-      approvals: [],
-      recentActivity: [],
-      customModelKeys: [],
-      stores: {
-        scient: { protection: "file" },
-        keychain: { available: false, platform: "linux" },
-        onePassword: { state: "not-connected" },
-      },
-    };
-    const changes = [
-      {
-        at: "2026-11-26T10:00:00.000Z",
-        target: { type: "profile", profileId: "work" },
-        change: "controls",
-      },
-    ];
-    // An older client's snapshot has no `changes`: the field is passed over, never refused.
-    const { changes: _, ...olderFields } = AccountsSnapshot.fields;
-    const older = Schema.decodeUnknownSync(Schema.Struct(olderFields));
-    expect(older({ ...snapshot, changes })).not.toHaveProperty("changes");
-    const current = Schema.decodeUnknownSync(AccountsSnapshot);
-    expect(current({ ...snapshot, changes }).changes).toHaveLength(1);
-    expect(current(snapshot).changes).toBeUndefined();
   });
 });

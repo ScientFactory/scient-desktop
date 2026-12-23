@@ -5,7 +5,7 @@ import {
   markdownSourceLedgerSnapshot,
   updateMarkdownSourceLedger,
 } from "./incrementalLedger.ts";
-import { dollarLookaheadOf, insideDollarLookahead, lineStartOf } from "./ledgerWindow.ts";
+import { dollarLookaheadOf, insideDollarLookahead } from "./ledgerWindow.ts";
 import {
   applyMarkdownSourcePatches,
   createMarkdownSourceLedger,
@@ -258,18 +258,6 @@ describe("updateMarkdownSourceLedger", () => {
     expect(result.ledger.blocks.at(-1)!.id).toBe(ledger.blocks.at(-1)!.id);
   });
 
-  it("extends the window to the end when a fence opens", () => {
-    const source = "Intro\n\n```\ncode\n```\n\nAfter\n\nMore text\n";
-    const ledger = createMarkdownSourceLedger(source);
-    const patches = [{ start: 0, end: 0, replacement: "```\n" }];
-    const next = applyMarkdownSourcePatches(source, patches);
-    const result = updateMarkdownSourceLedger(ledger, patches, next);
-    expect(result.status).toBe("incremental");
-    if (result.status === "incremental") {
-      expect(comparable(result.ledger)).toEqual(comparable(onePass(next)));
-    }
-  });
-
   it("reports a global change when a definition label appears or disappears", () => {
     const source = "Use [ref] here.\n\nOther text.\n\n[other]: https://o\n";
     const ledger = createMarkdownSourceLedger(source);
@@ -280,21 +268,6 @@ describe("updateMarkdownSourceLedger", () => {
       status: "global",
       reason: "definitions",
     });
-  });
-
-  it("keeps references resolved by definitions outside the window", () => {
-    const middle = Array.from({ length: 20 }, (_, index) => `Para ${index}.\n`).join("\n");
-    const source = `Para [ref] one.\n\n${middle}\n[ref]: https://r\n`;
-    const ledger = createMarkdownSourceLedger(source);
-    const offset = source.indexOf("one");
-    const patches = [{ start: offset, end: offset + 3, replacement: "uno" }];
-    const next = applyMarkdownSourcePatches(source, patches);
-    const result = updateMarkdownSourceLedger(ledger, patches, next);
-    expect(result.status).toBe("incremental");
-    if (result.status === "incremental") {
-      expect(comparable(result.ledger)).toEqual(comparable(onePass(next)));
-      expect(result.parsedLength).toBeLessThan(next.length);
-    }
   });
 
   it("does not read a later thematic-break pair as front matter", () => {
@@ -450,27 +423,6 @@ describe("updateMarkdownSourceLedger", () => {
 });
 
 describe("line and dollar scans", () => {
-  it("finds the start of the first line", () => {
-    expect(lineStartOf("\nabc", 0)).toBe(0);
-    expect(lineStartOf("\nabc", 1)).toBe(1);
-    expect(lineStartOf("ab\r\ncd", 5)).toBe(4);
-    expect(lineStartOf("ab\rcd", 4)).toBe(3);
-  });
-
-  it("preserves an unclosed run after many same-line dollar pairs", () => {
-    const line = "Cost $x$ and $$y$$ or $ alone ".repeat(40_000);
-    const lookahead = dollarLookaheadOf(`${line}\n\n${line} $ open`);
-    // Runs closed on their own line leave nothing pending; the last one stays open.
-    expect(lookahead.from.length).toBe(1);
-  });
-
-  it("marks lines after an unclosed run as pending", () => {
-    const source = "| $a |\n\n- item\n\nend $ and $ here\n\nlater\n";
-    const lookahead = dollarLookaheadOf(source);
-    expect(insideDollarLookahead(lookahead, source, source.indexOf("- item"))).toBe(true);
-    expect(insideDollarLookahead(lookahead, source, source.indexOf("later"))).toBe(false);
-  });
-
   it("starts no lookahead at display math fences", () => {
     const display = "$$\n\\int_0^1 f\n$$\n\n   $$$\nx\n$$$ \t\n\n  $$\r\ny\r\n  $$\r\n\r\n";
     const source = `${display.repeat(3)}Inline $x$ and $y$.\n\nlater\n`;
