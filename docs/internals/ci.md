@@ -271,8 +271,10 @@ A `.github/scripts` test fails when a listed file stops qualifying; remove it fr
 file passes alone but fails beside others, add it to `NEEDS_OWN_PROCESS` in that script with the
 reason, then rebuild.
 
-Each listed file also fails when it ends with the environment, the console, a global or a built-in
-prototype changed (`packages/shared/src/testing/leavesNothingBehind.ts`). A library's change, such
+Each listed file also fails when it ends with the environment, the working directory, the console, a
+global, or `Object`'s, `Array`'s, `String`'s or `Promise`'s prototype changed
+(`packages/shared/src/testing/leavesNothingBehind.ts`). It cannot see state inside a module or an
+object, so the rule above still matters. A library's change, such
 as pdf.js filling in browser globals, is reported only for the first file in a process that loads
 it, so other files that load the library may need their own process too.
 
