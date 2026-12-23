@@ -764,6 +764,18 @@ describe("sidebar render isolation", () => {
     // The message search debounce renders the sidebar once; polling assertions advance fake
     // timers, so finish it before counting.
     vi.advanceTimersByTime(1_000);
+    // SCIENT-FORK:START — a row shows a placeholder first; its body then mounts and subscribes.
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelectorAll('[role="option"]').length,
+        "result bodies still to mount",
+      ).toBe(
+        screen.container.querySelectorAll('[data-sidebar-row-body="mounted"] [role="option"]')
+          .length,
+      ),
+    );
+    await act(() => undefined);
+    // SCIENT-FORK:END
     const untouched = new Set(threads.slice(4).map((thread) => thread.id));
     const rendersOfUntouched = () =>
       vi

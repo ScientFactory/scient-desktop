@@ -2361,7 +2361,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
   );
 
   // SCIENT-FORK:START — upstream's test, against Scient's own process-tree cleanup.
-  it.effect("installs on Windows when the validation process exits during cleanup", () =>
+  it.effect.each([
+    { name: "installs when the process had already exited", exitCode: 128, phase: "succeeded" },
+    { name: "refuses when the process could not be stopped", exitCode: 5, phase: "failed" },
+  ])("after a Windows validation, $name", ({ exitCode, phase }) =>
     Effect.gen(function* () {
       const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const initializeResult = {
@@ -2381,7 +2384,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           .once("line", (line) => {
             const { id } = JSON.parse(line);
             const response = JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n";
-            process.stdout.write(response, () => process.exit(0));
+            process.stdout.write(response, () => ${exitCode === 128 ? "process.exit(0)" : "{}"});
           });
       `;
       const node = yield* HostProcess.ExecutablePath;
@@ -2389,22 +2392,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         platform: "win32",
         archive: Buffer.from(zipFixtures.windows, "base64"),
         useDefaultValidation: true,
-        // The process exits before taskkill runs, so taskkill reports a missing process.
         spawner: ChildProcessSpawner.make((command) => {
           if (!ChildProcess.isStandardCommand(command)) return nodeSpawner.spawn(command);
           if (command.command.endsWith("agy_acp_server.exe")) {
             return nodeSpawner.spawn(ChildProcess.make(node, ["-e", agent]));
           }
           if (command.command.endsWith("taskkill.exe")) {
-            return nodeSpawner.spawn(ChildProcess.make(node, ["-e", "process.exit(128)"]));
+            return nodeSpawner.spawn(ChildProcess.make(node, ["-e", `process.exit(${exitCode})`]));
           }
           return nodeSpawner.spawn(command);
         }),
       });
       yield* installation.start;
       expect(yield* terminalState(installation)).toMatchObject({
-        phase: "succeeded",
-        installedVersion: "fixture-new",
+        phase,
+        installedVersion: exitCode === 128 ? "fixture-new" : null,
       });
     }),
   );

@@ -12,12 +12,18 @@ import { PanelRightIcon } from "lucide-react";
 import { Suspense, useState } from "react";
 
 import type { DraftId } from "../../composerDraftStore";
-import { readLocalStorageValue, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { getClientSettings } from "../../hooks/useSettings";
 import { lazyPanel } from "../../lib/lazyPanel";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+// SCIENT-FORK:START
+import {
+  readWindowPreference,
+  writeWindowPreference,
+} from "../../scient/multiWindow/windowPreferences";
+import { renameFileTab } from "../../scient/rightPanel/tabHistory";
+// SCIENT-FORK:END
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   closeThreadOverlay,
@@ -165,9 +171,10 @@ export function FilePreviewDialogHost(props: {
   const openInPanel = (relativePath: string, line: number | undefined) => {
     // The panel remembers its own Markdown view; keep the one being read.
     if (line === undefined && isMarkdownPreviewFile(relativePath)) {
-      writeLocalStorageValue(
+      // SCIENT-FORK: each desktop window keeps its own choice.
+      writeWindowPreference(
         RENDER_MARKDOWN_STORAGE_KEY,
-        readLocalStorageValue(RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY, true, Schema.Boolean),
+        readWindowPreference(RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY, true, Schema.Boolean),
         false,
         Schema.Boolean,
       );
@@ -176,7 +183,7 @@ export function FilePreviewDialogHost(props: {
   };
   // SCIENT-FORK:START — a file renamed in the dialog stays open under its new name, as its tab does.
   const followRename = (keepState: boolean) => (fromPath: string, toPath: string) => {
-    useRightPanelStore.getState().renameFileSurface(threadRef, fromPath, toPath, { keepState });
+    renameFileTab(threadRef, fromPath, toPath, { keepState });
     showFileInDialog(scopedThreadKey(threadRef), toPath, undefined);
   };
   // SCIENT-FORK:END

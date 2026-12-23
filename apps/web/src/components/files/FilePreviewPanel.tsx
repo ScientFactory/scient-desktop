@@ -214,7 +214,11 @@ import {
   shouldUseScientMarkdownEditor,
 } from "~/scient/markdownEditor/markdownDocumentPaths";
 import { ScientMarkdownPersistenceNotice } from "~/scient/markdownEditor/ui/ScientMarkdownPersistenceNotice";
-import { useMarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceLease";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  markdownViewGroup,
+  useMarkdownPersistenceLease,
+} from "~/scient/markdownEditor/persistence/useMarkdownPersistenceLease";
 import { useMarkdownPersistenceGuards } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceGuards";
 import { useMarkdownSourcePersistence } from "~/scient/markdownEditor/persistence/useMarkdownSourcePersistence";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
@@ -2375,6 +2379,13 @@ function FilePreviewPanelContent({
     authoritativeReadError: queriedFile.readError,
     onAttentionResolved: () => handleSaveResolutionApplied(),
     workspaceMutationId,
+    // The dialog can show the same document as the panel behind it; both follow a rename.
+    viewGroup:
+      relativePath !== null && isScientMarkdownDocumentPath(relativePath)
+        ? markdownViewGroup(scopedThreadKey(threadRef))
+        : undefined,
+    onMoved: (from, to) =>
+      setHandledReveal((current) => (current?.path === from ? { ...current, path: to } : current)),
   });
   // SCIENT-FORK:START — a document session's draft is the displayed file
   const { markdownRefreshFailure, markdownRefreshCopy, file } = scientDocumentSessionFile(
@@ -2794,7 +2805,6 @@ function FilePreviewPanelContent({
         { environmentId, cwd, relativePath: from },
         { environmentId, cwd, relativePath: to },
       );
-      setHandledReveal((current) => (current?.path === from ? { ...current, path: to } : current));
       moveFileLineReveal(from, to);
     },
   });

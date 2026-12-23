@@ -323,7 +323,7 @@ import {
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 // SCIENT-FORK:START
 import { useBrowserHistoryProjectLink } from "~/scient/browser/useBrowserHistoryProjectLink";
-import { renameInTabHistory, useRightPanelTabHistory } from "~/scient/rightPanel/tabHistory";
+import { renameFileTab, useRightPanelTabHistory } from "~/scient/rightPanel/tabHistory";
 import { PanelFilesLayout } from "~/scient/rightPanel/PanelFilesColumn";
 import {
   openPodcastCollection,
@@ -5077,18 +5077,9 @@ function ChatViewContent(props: ChatViewProps) {
                 return composerRef.current?.citeText(citation, anchor) ?? false;
               },
               // A rename carries the tab's Back and Forward history with it.
-              onFileRenamed: (fromPath, toPath) =>
-                renameInTabHistory(activeThreadRef, fromPath, toPath, () =>
-                  useRightPanelStore
-                    .getState()
-                    .renameFileSurface(activeThreadRef, fromPath, toPath),
-                ),
+              onFileRenamed: (fromPath, toPath) => renameFileTab(activeThreadRef, fromPath, toPath),
               onFileMoved: (fromPath, toPath) =>
-                renameInTabHistory(activeThreadRef, fromPath, toPath, () =>
-                  useRightPanelStore
-                    .getState()
-                    .renameFileSurface(activeThreadRef, fromPath, toPath, { keepState: true }),
-                ),
+                renameFileTab(activeThreadRef, fromPath, toPath, { keepState: true }),
               onOpenFileSource: openFileSourceSurface,
               onHtmlPresentationRequestHandled: handleHtmlPresentationRequestHandled,
               onLatexPresentationRequestHandled: handleLatexPresentationRequestHandled,
