@@ -292,6 +292,18 @@ describe("server browser pages in Chromium", () => {
       answerMs = 1_000;
       await page.evaluate(`void fetch("/results").then(() => setTimeout(() => { ${show} }, 400))`);
       expect(await click(1_200)).toBe("sent");
+      // regression: refused while it was on screen, having come during the last look at the page.
+      await page.setContent("<main>Results</main>");
+      await page.evaluate(`{
+        const find = document.querySelectorAll;
+        let looks = 0;
+        document.querySelectorAll = function (selector) {
+          if (selector.includes("aria-busy") && ++looks === 2) { ${show} }
+          return find.call(this, selector);
+        };
+      }`);
+      expect(await click()).toBe("sent");
+      await page.goto("https://app.test/");
       for (const busy of ["<p>Searching…</p>", '<ul aria-busy="true"><li>Trips</li></ul>']) {
         await page.setContent(busy);
         await page.evaluate(`void setTimeout(() => { ${show} }, 500)`);

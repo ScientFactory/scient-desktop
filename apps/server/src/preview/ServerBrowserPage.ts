@@ -1220,6 +1220,11 @@ const targetProblem = async (
   }
 };
 
+/** Whether a person could use the target now. */
+const isUsable = async (locator: Locator, state: "visible" | "attached") =>
+  (state === "visible" ? await locator.isVisible() : (await locator.count()) > 0) &&
+  !(await locator.evaluate(coveredByDialog, 0));
+
 /** How long an idle page has to draw what its last answer brought. */
 const TARGET_DRAW_MS = 500;
 /** Waits for a target a person could use, and refuses the action if an idle page has none. */
@@ -1237,7 +1242,8 @@ const requireTarget = async (
     refusal = problem === undefined ? undefined : await targetRefusal(page, input, problem);
     if (!refusal) return;
   }
-  throw refusal;
+  // The target may have come while the refusal was put together.
+  if ((await answered(isUsable(locator, state))) === false) throw refusal;
 };
 
 const isDownloadLink = (node: unknown) =>
