@@ -721,6 +721,40 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     },
   );
 
+  it("backs off and shows a lasting failure once while the person goes on typing", async () => {
+    installSaveClock();
+    let full = true;
+    const h = fixture({ classifyFailure: () => "transient" });
+    const save = h.write.getMockImplementation()!;
+    h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+    const shown: unknown[] = [];
+    h.coordinator.subscribe(() => {
+      const { error } = h.coordinator.getSnapshot();
+      if (error !== (shown.at(-1) ?? null)) shown.push(error);
+    });
+    const typeFor = async (seconds: number) => {
+      for (let second = 0; second < seconds; second += 1) {
+        h.coordinator.change(`${h.coordinator.getSnapshot().draftSource}k${second}=1\n`);
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+    };
+    await typeFor(4);
+    expect(shown).toEqual([]);
+    await typeFor(56);
+    expect(h.write).toHaveBeenCalledTimes(6);
+    expect(shown).toEqual(["full"]);
+    full = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(shown).toEqual(["full", null]);
+    expect(h.disk().source).toBe(h.coordinator.getSnapshot().draftSource);
+    // The next save that fails is a new one: quiet and quick again.
+    full = true;
+    h.write.mockClear();
+    await typeFor(4);
+    expect(h.write).toHaveBeenCalledTimes(3);
+    expect(shown).toEqual(["full", null]);
+  });
+
   it("goes on after a conflict meets a save already failing", async () => {
     installSaveClock();
     let attempts = 0;

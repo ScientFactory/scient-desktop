@@ -62,8 +62,10 @@ Pending renames and older-record recovery still have attention and reviewed
 confirmation paths; they can prevent an immediate flush.
 
 - A failed save goes again after 0.25, 1, 3, 10, then every 30 seconds, for as long
-  as it takes. Saving by hand doesn't wait out the delay. Before going again over
-  newer typing or an undo it reads what landed, so undone text is never sent.
+  as it takes. Typing on doesn't shorten the delay or hide a failure that lasts; a
+  save that lands, a reconnect or `retry` starts over. Saving by hand doesn't wait out
+  the delay. Before going again over newer typing or an undo it reads what landed, so
+  undone text is never sent.
 - Brief holds stay out of sight. A failure that lasts, or isn't transient, shows one
   notice (`ScientMarkdownPersistenceNotice`, shared by Markdown and LaTeX) with the
   real reason and **Save a copy**.

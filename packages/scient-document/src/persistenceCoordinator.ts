@@ -327,7 +327,14 @@ export class DocumentPersistenceCoordinator<
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private dirtySince: number | null = null;
-  private retryCount = 0;
+  /**
+   * Failures of the save that is due, including of the read that checks the file before it goes
+   * again. Only a save that landed, nothing left to save, a reconnect or `retry` starts it over:
+   * a read that worked says nothing about the write.
+   */
+  private saveFailures = 0;
+  /** Failures in a row of a read that belongs to no save. */
+  private readFailures = 0;
   private readonly disconnectedError = new Error(
     "Connection unavailable; your local edits remain open.",
   );
@@ -812,7 +819,8 @@ export class DocumentPersistenceCoordinator<
   retry(): Promise<boolean> {
     if (this.disposed || this.snapshot.conflict !== null || this.snapshot.attention !== null)
       return Promise.resolve(false);
-    this.retryCount = 0;
+    this.saveFailures = 0;
+    this.readFailures = 0;
     this.clearRetry();
     if (this.verificationNeeded) this.readRequest = { purpose: { type: "verify" } };
     this.update({ error: null });
@@ -1136,6 +1144,8 @@ export class DocumentPersistenceCoordinator<
       this.requestedGeneration += 1;
       // A failed save that was waiting goes now, instead of being forgotten.
       if (this.retryTimer !== null && this.ambiguousIntent !== null) this.savingAgain = true;
+      this.saveFailures = 0;
+      this.readFailures = 0;
       this.clearRetry();
       if (
         this.snapshot.attention === null &&
@@ -1467,7 +1477,7 @@ export class DocumentPersistenceCoordinator<
       this.attemptMayHaveLanded = false;
       this.replayingEarlierSave = false;
       this.reconciliationCount = 0;
-      this.retryCount = 0;
+      this.saveFailures = 0;
       this.confirmedBaselineVersion = this.issuedIntents.has(intent) ? intent.editVersion : null;
       this.update({
         baselineSource: intent.source,
@@ -1638,10 +1648,13 @@ export class DocumentPersistenceCoordinator<
         return;
       }
       this.reconciledGeneration = operation.generation;
-      this.retryCount = 0;
+      this.readFailures = 0;
       const accepted = this.acceptRead(disk, purpose);
+      if (this.snapshot.draftSource === this.snapshot.baselineSource) this.saveFailures = 0;
       operation.request.resolve?.(accepted);
       this.scheduleDraft();
+      // The check passed and the save it was for is still due.
+      if (this.savingAgain) this.drive();
     } catch (error) {
       if (this.readOperation?.id !== operation.id) return;
       this.readOperation = null;
@@ -1666,12 +1679,14 @@ export class DocumentPersistenceCoordinator<
         return;
       }
       const kind = this.classify(error);
-      if (this.canRetry(kind)) {
+      const delays = this.options.retryDelaysMs ?? [250, 1_000, 3_000];
+      const failures = this.checkingFailedSave ? this.saveFailures : this.readFailures;
+      const delay = delays[failures];
+      if (kind === "transient" && delay !== undefined) {
         this.readRequest ??= operation.request;
         this.clearDebounce();
-        const delays = this.options.retryDelaysMs ?? [250, 1_000, 3_000];
-        const delay = delays[this.retryCount] ?? 0;
-        this.retryCount += 1;
+        if (this.checkingFailedSave) this.saveFailures += 1;
+        else this.readFailures += 1;
         this.retryTimer = setTimeout(() => {
           this.retryTimer = null;
           this.publish();
@@ -1688,7 +1703,7 @@ export class DocumentPersistenceCoordinator<
           // A failed background refresh is not an unsaved edit. Leave its
           // generation unreconciled so the next hint/reconnect reads again.
           if (kind === "disconnected") this.connected = false;
-          this.retryCount = 0;
+          this.readFailures = 0;
           this.update({ error: null });
         } else {
           this.readFailure = error;
@@ -1935,6 +1950,11 @@ export class DocumentPersistenceCoordinator<
     const matchesAttempt = attempted !== null && disk.source === attempted.source;
     const matchesBaseline = disk.source === current.baselineSource;
     const clean = !current.pending;
+    // A save that still fails keeps its message through the check, instead of it blinking.
+    const failing =
+      this.saveFailures > 0 && this.stoppedWrite === null && current.error !== this.readFailure
+        ? current.error
+        : null;
     // Text the person has since moved on from may or may not be on disk, so a merge can't
     // tell their undo from someone else's change.
     const canReconcile =
@@ -1946,6 +1966,9 @@ export class DocumentPersistenceCoordinator<
     if (matchesDraft || matchesAttempt || matchesBaseline) {
       this.publicationUncertain = false;
       const adopt = matchesDraft || clean;
+      if (matchesAttempt) this.saveFailures = 0;
+      const error = adopt || matchesAttempt ? null : failing;
+      if (error !== null) this.savingAgain = true;
       if (!adopt && matchesAttempt && !matchesBaseline)
         this.confirmedBaselineVersion =
           attempted !== null && this.issuedIntents.has(attempted) ? attempted.editVersion : null;
@@ -1962,7 +1985,7 @@ export class DocumentPersistenceCoordinator<
             ? Math.max(current.confirmedEditVersion, attempted.editVersion)
             : current.confirmedEditVersion,
         conflict: null,
-        error: null,
+        error,
       });
       return true;
     }
@@ -2018,6 +2041,8 @@ export class DocumentPersistenceCoordinator<
               exact = null;
             }
             this.nextChange = { patches: exact, origin: "external", kind: "external" };
+            const error = merged.source === disk.source ? null : failing;
+            if (error !== null) this.savingAgain = true;
             this.update({
               baselineSource: disk.source,
               baselineRevision: disk.revision,
@@ -2025,7 +2050,7 @@ export class DocumentPersistenceCoordinator<
               editVersion: update.editVersion,
               ...(clean ? { confirmedEditVersion: update.editVersion } : {}),
               conflict: null,
-              error: null,
+              error,
             });
             return true;
           }
@@ -2094,20 +2119,20 @@ export class DocumentPersistenceCoordinator<
     }
   }
 
+  /** A read now is the check before a failed or refused save goes again, so it is one of its tries. */
+  private get checkingFailedSave(): boolean {
+    return this.ambiguousIntent !== null && !this.publicationUncertain;
+  }
+
   private handleReadFailure(error: unknown, kind: DocumentPersistenceFailureKind): void {
     // The check before saving again failed: the save still goes on trying.
-    if (this.ambiguousIntent !== null && !this.publicationUncertain) {
+    if (this.checkingFailedSave) {
       this.handleFailure(error, kind);
       return;
     }
     this.clearDebounce();
     if (kind === "disconnected") this.connected = false;
     this.update({ error });
-  }
-
-  private canRetry(kind: DocumentPersistenceFailureKind): boolean {
-    const delays = this.options.retryDelaysMs ?? [250, 1_000, 3_000];
-    return kind === "transient" && this.retryCount < delays.length;
   }
 
   /**
@@ -2132,15 +2157,15 @@ export class DocumentPersistenceCoordinator<
       return;
     }
     const delays = this.options.retryDelaysMs ?? SAVE_RETRY_DELAYS_MS;
-    const delay = delays[Math.min(this.retryCount, delays.length - 1)] ?? 0;
-    this.retryCount += 1;
+    const delay = delays[Math.min(this.saveFailures, delays.length - 1)] ?? 0;
+    this.saveFailures += 1;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
       this.savingAgain = true;
       this.publish();
       this.drive();
     }, delay);
-    if (kind !== "transient" || this.retryCount > QUIET_SAVE_RETRIES) this.update({ error });
+    if (kind !== "transient" || this.saveFailures > QUIET_SAVE_RETRIES) this.update({ error });
     else this.publish();
   }
 
