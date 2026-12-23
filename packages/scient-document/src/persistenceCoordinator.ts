@@ -801,8 +801,10 @@ export class DocumentPersistenceCoordinator<
     return this.flushNow();
   }
 
-  /** A held external mutation failed without a confirmed success acknowledgement. */
-  /** A rename's lost answer stays with its id, for replay. Otherwise the file says what stands. */
+  /**
+   * A held external mutation failed without a confirmed success acknowledgement. A rename's lost
+   * answer stays with its id, for replay. Otherwise the file says what stands.
+   */
   noteMutationFailure(_error: unknown, mutationId?: string): void {
     if (this.disposed) return;
     if (mutationId !== undefined) {

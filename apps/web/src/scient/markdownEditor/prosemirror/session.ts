@@ -353,7 +353,7 @@ function rebindNodeMarkup(
 }
 
 /**
- * Framework-neutral ProseMirror session. A later React adapter owns one
+ * Framework-neutral ProseMirror session. `ScientMarkdownEditorView` owns one
  * persistent EditorView and delegates every transaction here.
  */
 export class ScientProseMirrorSession {
