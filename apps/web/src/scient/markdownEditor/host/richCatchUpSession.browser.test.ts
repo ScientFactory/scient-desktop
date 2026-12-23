@@ -13,6 +13,7 @@ import {
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import { ScientProseMirrorSession, type ScientReadySourceUpdate } from "../prosemirror/session";
 import type { ScientMarkdownEditorView } from "../prosemirror/view";
+import { createRenderedUpdates } from "./renderedUpdates";
 import { createRichCatchUp } from "./richCatchUp";
 
 /** Whole-document parses the test finishes by hand, as a worker would. */
@@ -86,8 +87,11 @@ function setup() {
   const behind: boolean[] = [];
   const handedOff: unknown[] = [];
   let active = true;
+  const view = controller as unknown as ScientMarkdownEditorView;
+  const updates = createRenderedUpdates(view);
   const catchUp = createRichCatchUp({
-    controller: controller as unknown as ScientMarkdownEditorView,
+    controller: view,
+    updates,
     persistence: () => lease,
     shownVersion: () => shownVersion,
     onShown: (version) => {
@@ -98,7 +102,7 @@ function setup() {
     onBehindChange: (next) => behind.push(next),
   });
   return {
-    [Symbol.dispose]: () => catchUp.dispose(),
+    [Symbol.dispose]: () => updates.dispose(),
     session,
     gate,
     controller,
@@ -118,17 +122,6 @@ function setup() {
     deactivate: () => {
       active = false;
     },
-    /** Another preparation on the rich editor, which cancels one in progress. */
-    prepareOther: () =>
-      session.prepareSourceUpdate({
-        previousSource: session.session.draftSource,
-        source: `Other.\n\n${LONG}Other.\n`,
-        patches: [
-          { start: 0, end: 0, replacement: "Other.\n\n" },
-          { start: LONG.length, end: LONG.length, replacement: "Other.\n" },
-        ],
-        editVersion: 99,
-      }),
   };
 }
 
@@ -174,30 +167,30 @@ describe("a shown paired Rendered view catching up with its document", () => {
     expect(h.session.session.draftSource).toBe(LONG);
   });
 
-  it("tries a cancelled parse again, waiting longer each time, then gives the document to Source", async () => {
+  it("goes again after each outdated parse, then gives the document to Source", async () => {
     using _clock = fakeTimers();
     using h = setup();
+    // The view changed before each prepared text could be shown.
+    h.controller.applyPreparedSourceUpdate.mockReturnValue(false);
     h.document(BOTH_ENDS);
+    using prepares = vi.spyOn(h.session, "prepareSourceUpdate");
     h.catchUp.synchronize();
-    const ours = () => h.gate.calls.filter((call) => call.source === BOTH_ENDS).length;
-    for (let attempt = 1; attempt <= 6; attempt += 1) {
-      expect(ours()).toBe(attempt);
-      expect(h.prepareOther().kind).toBe("pending");
-      await settle();
+    h.gate.finish();
+    await settle();
+    for (let round = 1; round <= 8; round += 1) {
+      expect(prepares).toHaveBeenCalledTimes(round);
       // Not a refusal, and not asked again before its wait is over.
       expect(h.handedOff).toEqual([]);
-      await vi.advanceTimersByTimeAsync(100 * 2 ** (attempt - 1) - 1);
-      expect(ours()).toBe(attempt);
+      await vi.advanceTimersByTimeAsync(99);
+      expect(prepares).toHaveBeenCalledTimes(round);
       await vi.advanceTimersByTimeAsync(1);
     }
-    expect(ours()).toBe(7);
-    expect(h.prepareOther().kind).toBe("pending");
-    await settle();
     expect(h.handedOff).toHaveLength(1);
     expect(h.handedOff[0]).not.toBeInstanceOf(MarkdownLedgerRefusedError);
     // Nothing more runs after it gave up.
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(ours()).toBe(7);
+    expect(prepares).toHaveBeenCalledTimes(9);
+    expect(h.gate.calls).toHaveLength(1);
     expect(h.session.session.draftSource).toBe(LONG);
   });
 

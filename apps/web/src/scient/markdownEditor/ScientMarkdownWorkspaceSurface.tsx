@@ -69,6 +69,7 @@ import {
   renderedEditHistoryOptions,
   renderedViewHistory,
 } from "./host/renderedHistory";
+import { createRenderedUpdates } from "./host/renderedUpdates";
 import { createRichCatchUp, type RichCatchUp } from "./host/richCatchUp";
 import { registerRichExternalProjection } from "./host/richExternalProjection";
 import { uploadedImagePlacement, type UploadedImagePlacement } from "./host/uploadedImagePlacement";
@@ -458,6 +459,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
         history: sharedHistory,
       }),
   );
+  const [updates] = useState(() => createRenderedUpdates(controller));
   // Whether the writer was in the view when it started waiting for a parse.
   const [updating, setUpdating] = useState(false);
   const focusedBeforeCatchUpRef = useRef(false);
@@ -477,6 +479,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
   const [catchUp] = useState(() =>
     createRichCatchUp({
       controller,
+      updates,
       persistence: () => readBindings().persistence,
       shownVersion: readShownVersion,
       onShown: recordShownVersion,
@@ -603,7 +606,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
     // Persistence outlives this view. Unmount must never flush or unblock it.
     // Finished uploads still waiting are reported as lost (with Insert); the list above goes.
     sharedHistory.dispose();
-    catchUp.dispose();
+    updates.dispose();
     controller.destroy();
     controllerRef.current = null;
     readBindings().viewBinding.reportUploads([], () => {});
