@@ -17,9 +17,7 @@ export {
   type MarkdownSaveIntent,
 } from "./session.ts";
 export type {
-  MarkdownAuthorizedCurrentReview,
   MarkdownPersistenceFailureKind,
-  MarkdownPersistenceOptions,
   MarkdownPersistenceReadResult,
   MarkdownPersistenceSnapshot,
   MarkdownExternalUpdate,
