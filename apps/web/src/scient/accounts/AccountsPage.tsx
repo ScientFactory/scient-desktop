@@ -2019,6 +2019,12 @@ function AccountsContent({
         ]
       : []),
   ];
+  const codesMatch =
+    supportsCodes &&
+    canWrite &&
+    (!query ||
+      gt`Verification codes`.toLowerCase().includes(query) ||
+      codeAccounts.some((account) => matchesAccount(account, query)));
   const appsMatch =
     Boolean(managedRows.length || githubRows.length || signedOut.length) &&
     (!query ||
@@ -2150,6 +2156,7 @@ function AccountsContent({
         !listedAccounts.length &&
         !matchingLogins.length &&
         !matchingKeys.length &&
+        !codesMatch &&
         !appsMatch ? (
           <EmptySearch>
             <T>No matching saved accounts, keys or secrets</T>
@@ -2275,7 +2282,7 @@ function AccountsContent({
             onOpen={() => setDialog("api-keys")}
           />
         ) : null}
-        {!query && supportsCodes && canWrite && (
+        {codesMatch && (
           <ListRow
             icon={<SmartphoneIcon />}
             title={gt`Verification codes`}

@@ -868,13 +868,15 @@ export const layer = Layer.effect(
       string,
       { until: number; values: Map<string, Redacted.Redacted<string>> }
     >();
-    const conversationGrants = new Set<string>();
-    const grantKey = (threadId: string, target: AccountTarget) =>
+    /** The conversations the person approved, per login or profile. */
+    const conversationGrants = new Map<string, Set<string>>();
+    const grantKey = (target: AccountTarget) =>
       JSON.stringify([
-        threadId,
         target.type,
         target.type === "account" ? target.accountId : target.profileId,
       ]);
+    const grantedIn = (threadId: string, target: AccountTarget) =>
+      conversationGrants.get(grantKey(target))?.has(threadId) === true;
     const handoffs = new Map<string, AccountHandoff>();
     const attempts = new Map<string, AccountSignInAttempt>();
     const signInEnds = new Map<AccountId, AccountSignInEnd>();
@@ -1939,8 +1941,7 @@ export const layer = Layer.effect(
               state.agentAccess,
               controls,
               scope,
-              scope.threadId !== undefined &&
-                conversationGrants.has(grantKey(scope.threadId, target)),
+              scope.threadId !== undefined && grantedIn(scope.threadId, target),
             ).decision === "allowed") &&
         (use?.key === undefined || (row !== undefined && keyServesUse(row.summary, use.key))) &&
         (use?.since === undefined || unchangedSince(row, use.since.updatedAt)) &&
@@ -2129,6 +2130,8 @@ export const layer = Layer.effect(
               ...(input.visibility ? { visibility: input.visibility } : {}),
             },
       );
+      // An approval given to one conversation ends with the access it was given under.
+      if (input.access !== undefined) conversationGrants.delete(grantKey(input.target));
       yield* denyRevoked;
     });
     /** An agent's change, with its chat, for the person to see (AMENDMENTS 56). */
@@ -6200,7 +6203,7 @@ export const layer = Layer.effect(
                       state.agentAccess,
                       controls,
                       scope,
-                      conversationGrants.has(grantKey(scope.threadId, target)),
+                      grantedIn(scope.threadId, target),
                     ).decision !== "allowed" ||
                     pinnedRefusal(scope, target) !== undefined
                   )
@@ -8153,7 +8156,7 @@ export const layer = Layer.effect(
                   state.agentAccess,
                   controls,
                   scope,
-                  conversationGrants.has(grantKey(scope.threadId, target)),
+                  grantedIn(scope.threadId, target),
                 )
               : ({ decision: "denied", reason: "off" } as const);
           }),
@@ -8555,7 +8558,12 @@ export const layer = Layer.effect(
               after &&
               authorizationDecision(state.agentAccess, after, entry.scope).decision !== "denied"
             )
-              conversationGrants.add(grantKey(entry.scope.threadId, entry.approval.target));
+              conversationGrants.set(
+                grantKey(entry.approval.target),
+                new Set(conversationGrants.get(grantKey(entry.approval.target))).add(
+                  entry.scope.threadId,
+                ),
+              );
             yield* Deferred.succeed(entry.answer, decision);
           }),
         ),
@@ -9793,7 +9801,7 @@ export const layer = Layer.effect(
                         state.agentAccess,
                         controls,
                         scope,
-                        conversationGrants.has(grantKey(scope.threadId, target)),
+                        grantedIn(scope.threadId, target),
                       );
                 const audit = {
                   target,

@@ -6345,6 +6345,13 @@ describe("AccountsService grants and approvals", () => {
           reason: "out-of-scope",
         });
         yield* service.setControls({ target, scope: { type: "all-projects" } });
+        expect(yield* service.authorize(scope, target, "request")).toEqual({ decision: "allowed" });
+        // Off ends it: Ask asks this conversation again.
+        yield* service.setControls({ target, access: "off" });
+        yield* service.setControls({ target, access: "ask" });
+        expect(yield* service.authorize({ ...scope, unattended: true }, target, "request")).toEqual(
+          { decision: "denied", reason: "declined" },
+        );
         const restarted = yield* makeHarness({ storage });
         expect(
           yield* restarted.service.authorize({ ...scope, unattended: true }, target, "request"),
