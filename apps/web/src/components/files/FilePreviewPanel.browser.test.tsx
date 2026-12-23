@@ -241,6 +241,7 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
+import DialogFilePreviewPanel from "~/scient/fileSurfaces/DialogFilePreviewPanel"; // SCIENT-FORK
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -562,6 +563,38 @@ describe("source file focus", () => {
       .toBeInTheDocument();
   });
 });
+
+// SCIENT-FORK:START — one mounted source editor owns the file's retained undo history.
+it("edits a source file in the dialog while the side panel shows it too", async () => {
+  using _settings = setup();
+  await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+  const contents = "const a = 1;\nconst b = 2;\n";
+  state.file = {
+    relativePath: "both.ts",
+    contents,
+    byteLength: contents.length,
+    truncated: false,
+  };
+  const panel = filePreview("both.ts");
+  await using screen = await render(
+    <>
+      <div data-testid="panel">{panel}</div>
+      <div data-testid="dialog">
+        <DialogFilePreviewPanel {...panel.props} dialog />
+      </div>
+    </>,
+  );
+  for (const view of ["panel", "dialog"]) {
+    await vi.waitFor(() =>
+      expect(
+        screen.container
+          .querySelector(`[data-testid="${view}"] diffs-container`)
+          ?.shadowRoot?.querySelector('[data-content][contenteditable="true"]')?.textContent,
+      ).toContain("const b = 2;"),
+    );
+  }
+});
+// SCIENT-FORK:END
 
 describe("source file line selection", () => {
   it("selects the dragged line numbers in another window", async () => {

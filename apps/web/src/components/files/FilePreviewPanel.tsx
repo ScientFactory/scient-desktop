@@ -1,5 +1,5 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useLayoutEffect } from "react";
+import { use, useLayoutEffect } from "react";
 import type { EditorSelection } from "@pierre/diffs/edit";
 import { revealFileEditorSelection, type SourceSelectionReveal } from "./fileEditorSourceReveal";
 import {
@@ -12,6 +12,7 @@ import {
   StaticTextFileSurface,
   type FilePostRender,
 } from "~/scient/fileSurfaces/StaticTextFileSurface";
+import { RetainedSourceUndoContext } from "~/scient/fileSurfaces/retainedSourceUndo";
 import {
   retryScientViewerAsset,
   scientViewerRevisionSuffix,
@@ -1305,9 +1306,13 @@ export function EditableFileEditor({
   // SCIENT-FORK:START — a document session's source undo belongs to the document,
   // which keeps its id across an in-place rename and across reopening the file.
   const [fileEditStateKey] = useState(() => `scient-file:${environmentId}:${cwd}:${relativePath}`);
-  const editStateKey = externalPersistence
-    ? `scient-document:${documentIdentity(externalPersistence)}`
-    : fileEditStateKey;
+  // A second view of the file, such as the file dialog, keeps its own undo.
+  const retainsUndo = use(RetainedSourceUndoContext);
+  const editStateKey = !retainsUndo
+    ? undefined
+    : externalPersistence
+      ? `scient-document:${documentIdentity(externalPersistence)}`
+      : fileEditStateKey;
   // SCIENT-FORK:END
   const [editedContents, setEditedContents] = useState<string | null>(null);
   const { ready: editable, onPostRender: onEditablePostRender } =
@@ -1841,7 +1846,7 @@ export function EditableFileEditor({
           <File<FileCommentAnnotationGroup>
             file={externalFile}
             edit={editable && !editingBlocked && !restorationBlocked}
-            editStateKey={editStateKey}
+            {...(editStateKey === undefined ? {} : { editStateKey })}
             editorOptions={editorOptions}
             onEditChange={handleEditChange}
             options={{

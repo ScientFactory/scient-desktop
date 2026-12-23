@@ -33,7 +33,11 @@ import {
   RENDER_MARKDOWN_STORAGE_KEY,
 } from "./filePreviewMode";
 
-const FilePreviewPanel = lazyPanel(() => import("./FilePreviewPanel"));
+// SCIENT-FORK:START — Scient's source editors keep one undo history per file.
+const FilePreviewPanel = lazyPanel(
+  () => import("../../scient/fileSurfaces/DialogFilePreviewPanel"),
+);
+// SCIENT-FORK:END
 
 const filePreviewDialogAtom = makeThreadOverlayAtom<{
   readonly relativePath: string;
