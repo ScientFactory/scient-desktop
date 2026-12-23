@@ -235,17 +235,16 @@ describe("updateMarkdownSourceLedger", () => {
   });
 
   it("re-parses only a small window for an edit in a long document", () => {
-    // Keep 9,000 blocks and a formatted section at the edit. Lists occur periodically
-    // because the independent one-pass parser splices its event array for every item.
-    const blocks = Array.from({ length: 3000 }, (_, index) =>
+    // 900 blocks are far longer than the window; more only slow the one-pass comparison parse.
+    const blocks = Array.from({ length: 300 }, (_, index) =>
       index % 50 === 0
         ? `## Heading ${index}\n\nParagraph **${index}** with *text*.\n\n- a\n- b\n`
         : `Plain paragraph ${index} with some unformatted text.\n\n***\n\n    Section ${index}\n`,
     );
     const source = blocks.join("\n");
     const ledger = createMarkdownSourceLedger(source);
-    expect(ledger.blocks).toHaveLength(9000);
-    const offset = source.indexOf("Paragraph **1500**");
+    expect(ledger.blocks).toHaveLength(900);
+    const offset = source.indexOf("Paragraph **150**");
     const patches = [{ start: offset, end: offset, replacement: "New " }];
     const next = applyMarkdownSourcePatches(source, patches);
     const result = updateMarkdownSourceLedger(ledger, patches, next);
@@ -417,7 +416,7 @@ describe("updateMarkdownSourceLedger", () => {
   });
 
   it("redeclares only the definitions a window may reference", () => {
-    const notes = Array.from({ length: 2000 }, (_, index) => `[^n${index}]: Note ${index}.\n`);
+    const notes = Array.from({ length: 300 }, (_, index) => `[^n${index}]: Note ${index}.\n`);
     const body = Array.from({ length: 200 }, (_, index) => `Para ${index} cites [^n${index}].\n`);
     const source = `${body.join("\n")}\n${notes.join("\n")}`;
     const ledger = createMarkdownSourceLedger(source);

@@ -1265,7 +1265,8 @@ describe("moves to the document's edges", () => {
     await using fixture = createFixture();
     const { controller, scroller, view } = await focused(fixture, `Paragraph\n\n${tail}\n`);
     await userEvent.keyboard(edgeKeys("end"));
-    expectEndInView(view, scroller);
+    // The block may already have grown here, a moment before the view follows it.
+    await vi.waitFor(() => expectEndInView(view, scroller));
     const last = view.state.doc.content.size - view.state.doc.lastChild!.nodeSize;
     await vi.waitFor(() => expect(materialized(view.nodeDOM(last) as HTMLElement)).toBe(true));
     await observedLayout(view.dom);
