@@ -11,10 +11,17 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { reconcileMarkdown, type MarkdownReconciliation } from "@scientfactory/scient-markdown";
 import { EnvironmentId, ProjectWriteFileError } from "@t3tools/contracts";
-import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
+import {
+  coordinatorHistoryLeaseMembers,
+  type MarkdownPersistenceLease,
+} from "../persistence/markdownPersistenceRegistry";
 import { ScientMarkdownPersistenceNotice } from "./ScientMarkdownPersistenceNotice";
 import { classifyMarkdownPersistenceFailure } from "../persistence/markdownPersistenceTransport";
 import { MarkdownPersistenceRegistry } from "../persistence/markdownPersistenceRegistry";
+import {
+  RecoveryCopyFailure,
+  type RecoveryCopyFailureKind,
+} from "../persistence/markdownDraftCheckpoint";
 import {
   markdownViewTransition,
   resolveMarkdownRenderedState,
@@ -34,6 +41,7 @@ describe("Markdown persistence feedback", () => {
     _fixture: _Fixture,
     coordinator: DocumentPersistenceCoordinator<MarkdownReconciliation>,
     extra: Partial<Parameters<typeof ScientMarkdownPersistenceNotice>[0]> = {},
+    leaseOverrides: Partial<MarkdownPersistenceLease> = {},
   ) {
     const persistence: MarkdownPersistenceLease = {
       target: {
@@ -54,6 +62,7 @@ describe("Markdown persistence feedback", () => {
       subscribe: coordinator.subscribe,
       change: (source, version) => coordinator.change(source, version),
       applyEdit: coordinator.applyEdit.bind(coordinator),
+      ...coordinatorHistoryLeaseMembers(coordinator),
       noteFreshnessHint: () => coordinator.noteFreshnessHint(),
       flushNow: () => coordinator.flushNow(),
       recreateMissingCurrent: () => coordinator.recreateMissingCurrent(),
@@ -73,6 +82,7 @@ describe("Markdown persistence feedback", () => {
       registerExternalProjection: () => () => {},
       resumeExternalUpdates: () => coordinator.resumeExternalUpdates(),
       release: () => {},
+      ...leaseOverrides,
     };
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
@@ -283,6 +293,86 @@ describe("Markdown persistence feedback", () => {
       "Details",
     ]);
     expect(coordinator.getSnapshot()).toMatchObject({ attention: null, draftSource: "B" });
+  });
+
+  it("names an unreadable recovery copy as the reason a save stopped", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
+      source: "A",
+      revision: "rA",
+      write: async () => {
+        throw new Error("admission refused", {
+          cause: new RecoveryCopyFailure({ kind: "damaged", message: "private storage detail" }),
+        });
+      },
+      read: async () => ({ source: "A", revision: "rA" }),
+      classifyFailure: () => "terminal",
+    });
+    const host = await mount(fixture, coordinator);
+    await act(async () => {
+      coordinator.change("B");
+      await coordinator.flushNow();
+    });
+    const region = host.querySelector("[role=region]")!;
+    expect(region.textContent).toContain("Couldn’t save: this file’s recovery copy is damaged");
+    expect(region.textContent).not.toContain("private storage detail");
+    expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toContain(
+      "Save a copy",
+    );
+  });
+
+  it("says once that unsaved text has no recovery copy, and clears when copies resume", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    const coordinator = new DocumentPersistenceCoordinator({
+      reconcile: reconcileMarkdown,
+      source: "A",
+      revision: "rA",
+      write: async () => ({ revision: "rB" }),
+      read: async () => ({ source: "A", revision: "rA" }),
+      classifyFailure: () => "transient",
+      debounceMs: 60_000,
+    });
+    let status: RecoveryCopyFailureKind | null = null;
+    const listeners = new Set<() => void>();
+    const host = await mount(
+      fixture,
+      coordinator,
+      {},
+      {
+        getRecoveryCopyStatus: () => status,
+        subscribe: (listener) => {
+          listeners.add(listener);
+          const unsubscribe = coordinator.subscribe(listener);
+          return () => {
+            listeners.delete(listener);
+            unsubscribe();
+          };
+        },
+      },
+    );
+    const setStatus = (next: RecoveryCopyFailureKind | null) =>
+      act(() => {
+        status = next;
+        for (const listener of listeners) listener();
+      });
+    // Nothing unsaved: nothing to say.
+    await setStatus("full");
+    expect(host.querySelector("[role=region]")).toBeNull();
+    await act(() => {
+      coordinator.change("B");
+    });
+    const region = host.querySelector("[role=region]")!;
+    expect(region.textContent).toContain("Changes aren’t backed up: recovery storage is full");
+    expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+      "Save a copy",
+    ]);
+    await setStatus(null);
+    expect(host.querySelector("[role=region]")).toBeNull();
   });
 
   it("offers an explicit retry after a project save stops", async () => {

@@ -25,7 +25,10 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { resolveChatShortcutCommand } from "../../keybindings";
 import type { MarkdownPersistenceLease } from "./persistence/markdownPersistenceRegistry";
-import { MarkdownPersistenceRegistry } from "./persistence/markdownPersistenceRegistry";
+import {
+  coordinatorHistoryLeaseMembers,
+  MarkdownPersistenceRegistry,
+} from "./persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./persistence/markdownDraftCheckpointTestkit";
 
 import {
@@ -101,7 +104,15 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
       if (accepted && previous !== source) bindings.current.onDraftSourceChange?.(source);
       return accepted;
     },
-    applyEdit: coordinator.applyEdit.bind(coordinator),
+    // Rendered's edits arrive as exact patches; the host hears of them as of any other change.
+    applyEdit: (edit) => {
+      const previous = coordinator.getSnapshot().draftSource;
+      const outcome = coordinator.applyEdit(edit);
+      const source = coordinator.getSnapshot().draftSource;
+      if (outcome.accepted && previous !== source) bindings.current.onDraftSourceChange?.(source);
+      return outcome;
+    },
+    ...coordinatorHistoryLeaseMembers(coordinator),
     noteFreshnessHint: (reason) => coordinator.noteFreshnessHint(reason),
     flushNow: () => coordinator.flushNow(),
     recreateMissingCurrent: () => coordinator.recreateMissingCurrent(),
@@ -164,7 +175,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
   async function mountPersistenceFixture(_fixture: _Fixture, props: TestSurfaceProps) {
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
-    const changed = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
+    const changed = vi.spyOn(DocumentPersistenceCoordinator.prototype, "applyEdit");
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
@@ -468,7 +479,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
     const opened = vi.fn();
-    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
+    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "applyEdit");
     let resolveSave!: (value: { revision: string }) => void;
     const saved = new Promise<{ revision: string }>((resolve) => {
       resolveSave = resolve;
@@ -580,7 +591,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       .mockResolvedValueOnce({ revision: "r2" });
     const onPendingChange = vi.fn();
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
-    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
+    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "applyEdit");
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));

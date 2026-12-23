@@ -2598,8 +2598,8 @@ The rich Markdown editor is isolated under `packages/scient-markdown`,
 `apps/web/src/scient/markdownEditor`, `apps/web/src/scient/presentation`, and
 `apps/server/src/scient/markdown`, with `packages/contracts/src/scientMarkdown.ts`
 and `packages/client-runtime/src/state/scientMarkdownHttp.ts` as the owned files
-outside those roots. The inherited-host seams are limited to one lazy editor
-mount and eye switch in `FilePreviewPanel.tsx`, the Files bar's New menu and a
+outside those roots. The inherited-host seams are limited to the paired view mount, eye switch
+and Source editor bindings in `FilePreviewPanel.tsx`, the Files bar's New menu and a
 folder's New document in `FileBrowserPanel.tsx` (see "Side panel and Files bar"),
 a generic current-file control slot in
 `FileBreadcrumbNavigator.tsx`, the pending-departure calls in `ChatView.tsx`,
@@ -2615,6 +2615,43 @@ heading sizes and the collapsed-table truncation (#393). Each is inside a
 `SCIENT-FORK` region. Source projection, the save queue, command policy, nested-node
 behavior, and Markdown transport must remain outside inherited T3 components. See
 [Scient rich Markdown editor](docs/internals/scient-rich-markdown-editor.md).
+
+The browser test project in `apps/web/vite.config.ts` forwards the strict
+Markdown benchmark flag to Chromium. Without it, the CI command silently uses
+the local timing limits. The alias in the same file gives the page and Markdown worker
+the same DOM-free `decode-named-character-reference` implementation.
+The browser export touches `document` at module initialization. Keep the
+worker test for named entities and verify the production worker when
+updating Vite or the Markdown parser.
+
+The existing micromark patches also keep large inline and table edits scalable.
+Merge adjacent data tokens in a single pass. Index table edits by position
+so adding a cell does not rescan the earlier edits. Track the current row and
+index its literal ranges so math inside code or a link destination stays literal.
+Check `ledgerParse.test.ts` against the installed dependencies on updates.
+
+The `@pierre/diffs` patch adds an opt-in `externalHistory` editor option.
+Paired Markdown Source uses the document's undo history. Preserve exact-text,
+version and composition checks when applying outside edits. Other editors
+still use Pierre's native history.
+
+Pierre retains the logical caret when a virtualized row is offscreen.
+The browser selection may point elsewhere until that row is mounted. T3
+#39681 protects a drag whose anchor disappears while the window shifts.
+A quick click can finish before the browser reports the new selection.
+In that case the previous caret must never suppress the new click.
+Keep each press separate, let browser navigation take over from a pending
+focus request and ignore a delayed notification of the editor's own caret
+write if the keyboard has already moved the selection. A native selection can
+change before its notification arrives. After a plain or Shift click or a
+browser navigation key, read it before handling an editor command, starting
+a composition, typing, cutting or pasting. For a late touch or pen click,
+accept the browser selection only inside the tapped editor row. A cancelled
+touch or a pen lifted without selecting must leave the offscreen caret protected.
+Run `pierre-editor-offscreen-caret.browser.test.tsx` and the window-shift
+drag tests in `FilePreviewPanel.browser.test.tsx` together on upgrades.
+On a dependency update run `pierre-editor-external-history.browser.test.ts`
+against the installed package, including keyed session reuse in both modes.
 
 LaTeX Source saving shares the Scient-owned document session and
 `apps/web/src/scient/markdownEditor/persistence/markdownPersistenceRegistry.ts`.
@@ -2780,6 +2817,11 @@ this is accepted to keep one shared rule. A keyboard selection keeps T3's left e
 `resolveSelectionToolbarPosition` prefers below. The chat, file, Office,
 LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
 the PDF reader through `PdfQuoteLayer`.
+
+Rendered Markdown gives each selection bar a persistent container under the window's
+popup root. Keep the optional `container` on `SelectionCitationToolbar` when syncing T3.
+Removing a bar directly from the body on the first keystroke forced Chromium to
+recalculate styles across long documents. Other callers keep their usual portal.
 
 ## Finding words across PDF lines
 

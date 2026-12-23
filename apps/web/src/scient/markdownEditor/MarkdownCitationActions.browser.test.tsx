@@ -14,7 +14,9 @@ import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
 } from "~/components/ComposerPromptEditorTiptap";
+import { PortalContainerContext } from "~/components/ui/portal-container";
 import { collapseExpandedComposerCursor, formatCitationForComposer } from "~/composer-logic";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { MarkdownCitationActions } from "./MarkdownCitationActions";
 import { ScientMarkdownEditorView } from "./prosemirror/view";
 
@@ -184,6 +186,49 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     expect(_fixture.editor.current!.readSnapshot().value.startsWith("My question.")).toBe(true);
   });
 
+  it("offers Ask in chat for a selection in a popped-out window", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width:820px;height:600px;border:0";
+    document.body.append(frame);
+    _fixture.cleanup.defer(() => frame.remove());
+    const popout = frame.contentDocument!;
+    // As a thread pop-out does, so its nodes are made by this page.
+    popout.createElement = document.createElement.bind(document);
+    popout.body.append(_fixture.host);
+
+    await act(
+      async () =>
+        await _fixture.root0.rerender(
+          <OwnerWindowContext value={popout.defaultView}>
+            <PortalContainerContext value={popout.body}>
+              <Fixture fixture={_fixture} />
+            </PortalContainerContext>
+          </OwnerWindowContext>,
+        ),
+    );
+    const node = _fixture.controller.view!.dom.querySelector("p")!.firstChild!;
+    // The new window's own resize dismisses the bar until a gesture; a keyboard selection is one.
+    await new Promise((resolve) => popout.defaultView!.requestAnimationFrame(resolve));
+    await act(() => {
+      node.parentElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Shift", bubbles: true }),
+      );
+      popout.getSelection()!.setBaseAndExtent(node, 2, node, 10);
+      popout.dispatchEvent(new Event("selectionchange"));
+    });
+    const cite = await vi.waitFor(() => {
+      const button = popout.querySelector<HTMLButtonElement>('[aria-label="Ask in chat"]');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    await act(() => cite.click());
+    const quotes = collectComposerCitations(_fixture.host.querySelector("output")!.textContent!);
+    expect(quotes.map(({ citation }) => citation)).toMatchObject([{ text: "selected" }]);
+  });
+
   it("keeps the source selection and draft when the composer refuses insertion", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -255,6 +300,42 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     });
     expect(_fixture.controller.createSaveIntent()).toBeNull();
     expect(onUserSourceChange).not.toHaveBeenCalled();
+  });
+  // Adding or removing a child of the body restyled every block of a long document on the
+  // keystroke that hid the bar. It shows and hides inside one host kept while it is mounted.
+  it("shows and hides Ask in chat inside one host, and removes the host on unmount", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await act(async () => await _fixture.root0.rerender(<Fixture fixture={_fixture} />));
+    const bar = () =>
+      document.querySelector('[aria-label="Ask in chat"]')?.closest<HTMLElement>("[role='group']");
+    const records: MutationRecord[] = [];
+    const bodyChanges = new MutationObserver((batch) => records.push(...batch));
+    _fixture.cleanup.defer(() => bodyChanges.disconnect());
+    bodyChanges.observe(document.body, { childList: true });
+
+    await selectAndShowToolbar(_fixture);
+    const host = bar()!.parentElement!;
+    expect(host).not.toBe(document.body);
+    expect(host.parentElement).toBe(document.body);
+    await act(() => {
+      // Selecting focused the editor, and 20 ms after focus ProseMirror puts its own selection
+      // back unless the writer has left.
+      _fixture.controller.view!.dom.blur();
+      window.getSelection()!.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await vi.waitFor(() => expect(bar()).toBeFalsy());
+    expect(host.isConnected).toBe(true);
+    await selectAndShowToolbar(_fixture);
+    expect(bar()!.parentElement).toBe(host);
+    expect([...records, ...bodyChanges.takeRecords()]).toEqual([]);
+    bodyChanges.disconnect();
+
+    await act(async () => await _fixture.root0.rerender(null));
+    expect(host.isConnected).toBe(false);
   });
 });
 

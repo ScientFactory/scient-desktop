@@ -1,5 +1,5 @@
 import type { Node as ProseMirrorNode } from "prosemirror-model";
-import { Plugin, PluginKey, type Transaction } from "prosemirror-state";
+import { Plugin, PluginKey, type EditorState, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
 import {
@@ -16,11 +16,25 @@ import {
   type StrongScriptCounts,
 } from "../../bidi/contentDirection";
 import { currentInterfaceDirection } from "../../bidi/interfaceDirection";
+import { changedTopLevelBlocksOf, type ChangedTopLevelBlock } from "./changedBlocks";
+
+interface DocumentCounts {
+  readonly blocks: ReadonlyArray<StrongScriptCounts>;
+  readonly total: StrongScriptCounts;
+}
+
+interface Section {
+  readonly endIndex: number;
+  readonly body: StrongScriptCounts;
+  readonly direction: FixedContentDirection;
+}
 
 interface DirectionPresentationState {
   readonly direction: FixedContentDirection;
   readonly decorations: DecorationSet;
-  readonly headingDirections: ReadonlyMap<ProseMirrorNode, FixedContentDirection>;
+  readonly counts: DocumentCounts;
+  /** Indexed by block, so typing above a heading never moves its entry. */
+  readonly sections: ReadonlyArray<Section | undefined>;
 }
 
 interface DirectionContext {
@@ -175,18 +189,31 @@ export function resolveProseMirrorTableColumnDirections(
   );
 }
 
+function blockCounts(node: ProseMirrorNode): StrongScriptCounts {
+  return node.type.name === "table" ? tableDirectionCounts(node) : proseCounts(node);
+}
+
+function documentCounts(document: ProseMirrorNode): DocumentCounts {
+  const blocks: StrongScriptCounts[] = [];
+  let ltr = 0;
+  let rtl = 0;
+  document.forEach((node) => {
+    const counts = blockCounts(node);
+    blocks.push(counts);
+    ltr += counts.ltr;
+    rtl += counts.rtl;
+  });
+  return { blocks, total: { ltr, rtl } };
+}
+
+function documentDirection({ blocks, total }: DocumentCounts): FixedContentDirection {
+  return resolveStructuredDirectionFromCounts(blocks, total, currentInterfaceDirection());
+}
+
 export function resolveScientMarkdownDocumentDirection(
   document: ProseMirrorNode,
 ): FixedContentDirection {
-  const blocks: StrongScriptCounts[] = [];
-  let aggregate = ZERO_COUNTS;
-  document.forEach((node) => {
-    const counts = node.type.name === "table" ? tableDirectionCounts(node) : proseCounts(node);
-    blocks.push(counts);
-    aggregate = addCounts(aggregate, counts);
-  });
-  // A document with no letters yet starts on the interface's reading side.
-  return resolveStructuredDirectionFromCounts(blocks, aggregate, currentInterfaceDirection());
+  return documentDirection(documentCounts(document));
 }
 
 export function resolveProseMirrorTableDirection(
@@ -196,58 +223,46 @@ export function resolveProseMirrorTableDirection(
   return resolveDominantDirectionFromCounts(tableDirectionCounts(table), fallbackDirection);
 }
 
-interface HeadingSection {
-  readonly heading: ProseMirrorNode;
-  readonly level: number;
-  counts: StrongScriptCounts;
+function headingLevel(node: ProseMirrorNode): number | null {
+  return node.type.name === "heading" ? Number(node.attrs.level ?? 1) : null;
 }
 
-function resolveHeadingDirections(
+/** A section counts non-heading blocks up to the next heading of its level or higher. */
+function resolveSections(
   document: ProseMirrorNode,
-  fallbackDirection: FixedContentDirection,
-): ReadonlyMap<ProseMirrorNode, FixedContentDirection> {
-  const directions = new Map<ProseMirrorNode, FixedContentDirection>();
-  const activeSections: HeadingSection[] = [];
-  const finish = (section: HeadingSection) => {
-    directions.set(
-      section.heading,
-      resolveHeadingSectionDirectionFromCounts(
-        proseCounts(section.heading),
-        section.counts,
-        fallbackDirection,
+  counts: DocumentCounts,
+  direction: FixedContentDirection,
+): ReadonlyArray<Section | undefined> {
+  const sections: Array<Section | undefined> = [];
+  const active: Array<{ index: number; level: number; ltr: number; rtl: number }> = [];
+  let ltr = 0;
+  let rtl = 0;
+  const finish = (endIndex: number) => {
+    const start = active.pop()!;
+    const body = { ltr: ltr - start.ltr, rtl: rtl - start.rtl };
+    sections[start.index] = {
+      endIndex,
+      body,
+      direction: resolveHeadingSectionDirectionFromCounts(
+        counts.blocks[start.index]!,
+        body,
+        direction,
       ),
-    );
+    };
   };
-
-  document.forEach((node) => {
-    if (node.type.name === "heading") {
-      const level = Number(node.attrs.level ?? 1);
-      while (
-        activeSections.length > 0 &&
-        activeSections[activeSections.length - 1]!.level >= level
-      ) {
-        finish(activeSections.pop()!);
-      }
-      activeSections.push({ counts: ZERO_COUNTS, heading: node, level });
-      return;
+  document.forEach((node, _position, index) => {
+    const level = headingLevel(node);
+    if (level !== null) {
+      while (active.length && active[active.length - 1]!.level >= level) finish(index);
+      active.push({ index, level, ltr, rtl });
+    } else {
+      const block = counts.blocks[index]!;
+      ltr += block.ltr;
+      rtl += block.rtl;
     }
-
-    const counts = node.type.name === "table" ? tableDirectionCounts(node) : proseCounts(node);
-    for (const section of activeSections) section.counts = addCounts(section.counts, counts);
   });
-  while (activeSections.length > 0) finish(activeSections.pop()!);
-  return directions;
-}
-
-function directionsEqual(
-  left: ReadonlyMap<ProseMirrorNode, FixedContentDirection>,
-  right: ReadonlyMap<ProseMirrorNode, FixedContentDirection>,
-): boolean {
-  if (left.size !== right.size) return false;
-  for (const [node, direction] of left) {
-    if (right.get(node) !== direction) return false;
-  }
-  return true;
+  while (active.length) finish(document.childCount);
+  return sections;
 }
 
 function addNodeDecorations(
@@ -255,7 +270,8 @@ function addNodeDecorations(
   position: number,
   context: DirectionContext,
   direction: FixedContentDirection,
-  headingDirections: ReadonlyMap<ProseMirrorNode, FixedContentDirection>,
+  /** The section direction when `node` is a top-level heading. */
+  headingDirection: FixedContentDirection | undefined,
   decorations: Decoration[],
 ): void {
   const nodeName = node.type.name;
@@ -288,7 +304,7 @@ function addNodeDecorations(
       authoredDirection ??
       context.inheritedDirection ??
       context.tableContentDirection ??
-      headingDirections.get(node) ??
+      headingDirection ??
       resolveProseBlockDirectionFromCounts(proseCounts(node), direction);
   } else if (nodeName === "paragraph") {
     resolved =
@@ -325,56 +341,77 @@ function addNodeDecorations(
       position + 1 + offset,
       childContext,
       direction,
-      headingDirections,
+      undefined,
       decorations,
     );
   });
 }
 
+let fullBuilds = 0;
+
+/** How many whole-document builds ran; tests use it to show an edit stayed incremental. */
+export function scientMarkdownDirectionFullBuilds(): number {
+  return fullBuilds;
+}
+
 function buildDirectionPresentation(document: ProseMirrorNode): DirectionPresentationState {
-  const direction = resolveScientMarkdownDocumentDirection(document);
-  const headingDirections = resolveHeadingDirections(document, direction);
+  fullBuilds += 1;
+  const counts = documentCounts(document);
+  const direction = documentDirection(counts);
+  const sections = resolveSections(document, counts, direction);
   const decorations: Decoration[] = [];
 
-  document.forEach((child, offset) => {
+  document.forEach((child, offset, index) => {
     addNodeDecorations(
       child,
       offset,
       { domDirection: direction },
       direction,
-      headingDirections,
+      sections[index]?.direction,
       decorations,
     );
   });
   return {
     direction,
     decorations: DecorationSet.create(document, decorations),
-    headingDirections,
+    counts,
+    sections,
   };
 }
 
-/**
- * Where the transaction kept a top-level block whole: the same node, mapped without any part
- * deleted, so its decorations mapped with it. A moved block is deleted and reinserted as the same
- * node and loses its decorations, so it is not kept.
- */
-function keptTopLevelPositions(transaction: Transaction, document: ProseMirrorNode): Set<number> {
-  const after = new Map<number, ProseMirrorNode>();
-  document.forEach((node, position) => after.set(position, node));
-  const kept = new Set<number>();
-  transaction.before.forEach((node, position) => {
-    const from = transaction.mapping.mapResult(position, 1);
-    const to = transaction.mapping.mapResult(position + node.nodeSize, -1);
-    if (
-      !from.deleted &&
-      !to.deleted &&
-      to.pos - from.pos === node.nodeSize &&
-      after.get(from.pos) === node
-    ) {
-      kept.add(from.pos);
-    }
-  });
-  return kept;
+/** Ordinary typing changes the document total and only the sections containing the edit.
+ * A heading's own words never contribute to the body of an enclosing section. */
+function updateBlock(
+  current: DirectionPresentationState,
+  document: ProseMirrorNode,
+  block: ChangedTopLevelBlock,
+  rebuild: ChangedTopLevelBlock[],
+) {
+  const { index, node } = block;
+  const before = current.counts.blocks[index]!;
+  const after = blockCounts(node);
+  const delta = { ltr: after.ltr - before.ltr, rtl: after.rtl - before.rtl };
+  if (delta.ltr === 0 && delta.rtl === 0) return current;
+  const blocks = current.counts.blocks.slice();
+  blocks[index] = after;
+  const counts = { blocks, total: addCounts(current.counts.total, delta) };
+  const sections = current.sections.slice();
+  const heading = sections[index];
+  for (let i = Math.min(index, sections.length - 1); i >= 0; i--) {
+    const section = sections[i];
+    if (!section || section.endIndex <= index) continue;
+    const body = heading ? section.body : addCounts(section.body, delta);
+    const direction = resolveHeadingSectionDirectionFromCounts(blocks[i]!, body, current.direction);
+    sections[i] = { ...section, direction, body };
+    if (heading) break;
+    if (direction !== section.direction)
+      rebuild.push({
+        index: i,
+        node: document.child(i),
+        position: document.resolve(0).posAtIndex(i),
+      });
+  }
+  return { counts, sections };
 }
 
 function updateDirectionPresentation(
@@ -383,39 +420,69 @@ function updateDirectionPresentation(
   document: ProseMirrorNode,
 ): DirectionPresentationState {
   if (!transaction.docChanged) return current;
-  const direction = resolveScientMarkdownDocumentDirection(document);
-  const headingDirections = resolveHeadingDirections(document, direction);
-  // Checking every block against every step of a long transaction (a paste with one source
-  // identity step per block) costs more than rebuilding.
+  const changed = changedTopLevelBlocksOf(transaction);
+  if (changed === null) return buildDirectionPresentation(document);
+  const rebuild = [...changed];
+  const before = transaction.before;
+  const block = changed.length === 1 ? changed[0] : undefined;
+  let counts: DocumentCounts;
+  let sections: DirectionPresentationState["sections"];
   if (
-    direction !== current.direction ||
-    !directionsEqual(headingDirections, current.headingDirections) ||
-    transaction.steps.length > 1
+    block &&
+    before.childCount === document.childCount &&
+    headingLevel(before.child(block.index)) === headingLevel(block.node)
   ) {
-    return buildDirectionPresentation(document);
+    ({ counts, sections } = updateBlock(current, document, block, rebuild));
+  } else {
+    // Structural edits can move section boundaries. Compare headings at their
+    // mapped positions so distant edits do not invalidate every heading between them.
+    counts = documentCounts(document);
+    sections = resolveSections(document, counts, current.direction);
+    const previous = new Map<number, FixedContentDirection>();
+    before.forEach((_node, position, index) => {
+      const section = current.sections[index];
+      if (!section) return;
+      const mapped = transaction.mapping.mapResult(position, 1);
+      if (!mapped.deleted) previous.set(mapped.pos, section.direction);
+    });
+    const touched = new Set(changed.map(({ index }) => index));
+    document.forEach((node, position, index) => {
+      const section = sections[index];
+      if (section && !touched.has(index) && section.direction !== previous.get(position))
+        rebuild.push({ index, node, position });
+    });
   }
-
-  const kept = keptTopLevelPositions(transaction, document);
+  const direction = documentDirection(counts);
+  if (direction !== current.direction) return buildDirectionPresentation(document);
   let decorations = current.decorations.map(transaction.mapping, document);
-  document.forEach((node, position) => {
-    if (kept.has(position)) return;
+  const removed: Decoration[] = [];
+  const added: Decoration[] = [];
+  for (const { position, node, index } of rebuild) {
     const end = position + node.nodeSize;
     // `find` also returns the decorations of the blocks this one touches.
-    decorations = decorations.remove(
-      decorations.find(position, end).filter((found) => found.from >= position && found.to <= end),
-    );
-    const replacements: Decoration[] = [];
+    for (const found of decorations.find(position, end)) {
+      if (found.from >= position && found.to <= end) removed.push(found);
+    }
     addNodeDecorations(
       node,
       position,
       { domDirection: direction },
       direction,
-      headingDirections,
-      replacements,
+      sections[index]?.direction,
+      added,
     );
-    decorations = decorations.add(document, replacements);
-  });
-  return { decorations, direction, headingDirections };
+  }
+  decorations = decorations.remove(removed).add(document, added);
+  return { decorations, direction, counts, sections };
+}
+
+/** The decorations a fresh build gives `document`; tests compare the incremental result to it. */
+export function buildScientMarkdownDirectionDecorations(document: ProseMirrorNode): DecorationSet {
+  return buildDirectionPresentation(document).decorations;
+}
+
+export function scientMarkdownDirectionDecorations(state: EditorState): DecorationSet {
+  return directionPresentationKey.getState(state)?.decorations ?? DecorationSet.empty;
 }
 
 /** Semantic `dir` is presentation state: it never enters transactions or Markdown source. */

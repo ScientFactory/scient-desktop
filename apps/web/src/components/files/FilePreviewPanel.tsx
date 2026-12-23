@@ -21,6 +21,7 @@ import {
 } from "~/scient/fileSurfaces/scientWorkspaceViewerRefresh";
 import {
   ScientMathSourceToolbar,
+  applyShownSource,
   minimalSourceEdit,
   moveEditorToSource,
   scientEditorGutterUtility,
@@ -131,6 +132,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
   type RefObject,
@@ -221,6 +223,32 @@ import {
 } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceLease";
 import { useMarkdownPersistenceGuards } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceGuards";
 import { useMarkdownSourcePersistence } from "~/scient/markdownEditor/persistence/useMarkdownSourcePersistence";
+import {
+  MarkdownPairedViews,
+  useMarkdownViewActive,
+  type MarkdownViewBinding,
+} from "~/scient/markdownEditor/host/MarkdownPairedViews";
+import type {
+  MarkdownViewKind,
+  MarkdownViewSwitch,
+} from "~/scient/markdownEditor/host/markdownViewSwitch";
+import { leaseSharesHistory } from "~/scient/markdownEditor/host/sharedHistoryLease";
+import {
+  useMarkdownSourceView,
+  useShownSourceText,
+} from "~/scient/markdownEditor/host/sourceViewParticipant";
+import {
+  pierreForm,
+  sourcePatchesForPierreChanges,
+} from "~/scient/markdownEditor/host/sourceLineEndings";
+import {
+  rememberSourceView,
+  rememberedSourceView,
+} from "~/scient/markdownEditor/host/sourceViewMemory";
+import {
+  normalizeSourceLineBreaks,
+  type DocumentSourcePatch,
+} from "@scientfactory/scient-document";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import {
   documentIdentity,
@@ -420,6 +448,9 @@ function workspaceViewerAssetResource(
     : threadResource;
 }
 // SCIENT-FORK:START — the Markdown surface loads on first use
+// SCIENT-FORK: no view switch yet (another file type, or the Markdown views still mounting).
+const noMarkdownViewSubscription = () => () => undefined;
+
 const ScientMarkdownFileSurface = lazy(() =>
   import("~/scient/markdownEditor/ScientMarkdownFileSurface").then((module) => ({
     default: module.ScientMarkdownFileSurface,
@@ -1157,6 +1188,10 @@ interface EditableFileSurfaceProps {
   caretQuote?: SourceCaretQuote | undefined;
   // SCIENT-FORK:END
   retainSelectionOnBlur?: boolean;
+  // SCIENT-FORK:START — a paired Markdown Source view's own view toggle. Pressing it switches
+  // views with Source's caret, so it does not dismiss the selection as other presses do.
+  viewToggleRef?: RefObject<HTMLElement | null> | undefined;
+  // SCIENT-FORK:END
   sourceSelectionReveal?: SourceSelectionReveal | undefined;
   onEditorSelectionChange?: (selection: EditorSelection | null) => void;
   renderEditorGutterAction?: (
@@ -1189,11 +1224,17 @@ export function EditableFileSurface(props: EditableFileSurfaceProps & { initialS
 
 export function MarkdownSourceSurface({
   persistence,
+  viewBinding,
   ...props
-}: Omit<Parameters<typeof EditableFileEditor>[0], "contents" | "revision" | "onContentsChange"> & {
+}: Omit<
+  Parameters<typeof EditableFileEditor>[0],
+  "contents" | "revision" | "onContentsChange" | "viewBinding"
+> & {
   persistence: MarkdownPersistenceLease;
+  /** Set when this Source view is paired with Rendered for the same document. */
+  viewBinding?: MarkdownViewBinding;
 }) {
-  const bindings = useMarkdownSourcePersistence(persistence);
+  const bindings = useMarkdownSourcePersistence(persistence, viewBinding);
   return (
     <DiffWorkerPoolProvider>
       <EditableFileEditor {...props} {...bindings} />
@@ -1218,9 +1259,12 @@ export function EditableFileEditor({
   wordWrap,
   onPostRender,
   onContentsChange,
+  onSourcePatches,
   onProjectionApplied,
   externalPersistence,
   onExternalVersionApplied,
+  readAppliedVersion,
+  viewBinding,
   editingBlocked = false,
   onSelectionChange,
   activeLineRange,
@@ -1228,6 +1272,7 @@ export function EditableFileEditor({
   caretQuote,
   // SCIENT-FORK:END
   retainSelectionOnBlur = false,
+  viewToggleRef,
   sourceSelectionReveal,
   onEditorSelectionChange,
   renderEditorGutterAction,
@@ -1244,9 +1289,14 @@ export function EditableFileEditor({
   | "saveResolution"
 > & {
   onContentsChange: (source: string) => void;
+  /** Exact edits for a document session; returns the accepted source, or null when refused. */
+  onSourcePatches?: (patches: ReadonlyArray<DocumentSourcePatch>) => string | null;
   onProjectionApplied?: (source: string) => void;
   externalPersistence?: MarkdownPersistenceLease;
   onExternalVersionApplied?: (version: number) => void;
+  /** The accepted version the editor's text was last taken from; null when unknown. */
+  readAppliedVersion?: () => number | null;
+  viewBinding?: MarkdownViewBinding;
   editingBlocked?: boolean;
 }) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
@@ -1273,6 +1323,11 @@ export function EditableFileEditor({
     onSelectionChange?.(range);
   };
   const surfaceRef = useRef<HTMLDivElement>(null);
+  // SCIENT-FORK:START — the shown file's virtualizer, for a paired Source view to scroll with.
+  const virtualFileRef = useRef<Pick<VirtualizedFile, "scrollToLine" | "cancelScroll"> | null>(
+    null,
+  );
+  // SCIENT-FORK:END
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const attachSurface = useStableCallback((element: HTMLDivElement | null) => {
@@ -1293,6 +1348,8 @@ export function EditableFileEditor({
   });
   // SCIENT-FORK:START — Shared document lease gates retained native source history.
   const applyingExternal = useRef(false);
+  // The exact source (all its line endings) an in-place projection moves the editor to.
+  const projectedSource = useRef<string | null>(null);
   const projectionReady = useRef(false);
   const [restorationBlocked, setRestorationBlocked] = useState(false);
   const externalBindings = useRef({ externalPersistence, onExternalVersionApplied });
@@ -1306,17 +1363,26 @@ export function EditableFileEditor({
   );
   // SCIENT-FORK:START — track native edits between React commits as well as incoming replacements.
   const lastEditorSource = useRef({ file: externalFile, contents: externalFile.contents });
+  const externalFileRef = useRef(externalFile);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the shown file for editor callbacks that run outside render
+  useLayoutEffect(() => {
+    externalFileRef.current = externalFile;
+  });
   // SCIENT-FORK:END
   // SCIENT-FORK:START — a document session's source undo belongs to the document,
   // which keeps its id across an in-place rename and across reopening the file.
   const [fileEditStateKey] = useState(() => `scient-file:${environmentId}:${cwd}:${relativePath}`);
-  // A second view of the file, such as the file dialog, keeps its own undo.
+  // A paired Markdown Source keeps no Pierre session: the document holds its text and its one
+  // history, so a closed view would only hold a second copy. Its carets are kept apart
+  // (`rememberSourceView`), a few numbers per document; the panel keeps its scroll offset.
+  // A second view of any other file, such as the file dialog, keeps its own undo.
   const retainsUndo = use(RetainedSourceUndoContext);
-  const editStateKey = !retainsUndo
-    ? undefined
-    : externalPersistence
-      ? `scient-document:${documentIdentity(externalPersistence)}`
-      : fileEditStateKey;
+  const editStateKey =
+    viewBinding || !retainsUndo
+      ? undefined
+      : externalPersistence
+        ? `scient-document:${documentIdentity(externalPersistence)}`
+        : fileEditStateKey;
   // SCIENT-FORK:END
   const [editedContents, setEditedContents] = useState<string | null>(null);
   const { ready: editable, onPostRender: onEditablePostRender } =
@@ -1327,8 +1393,12 @@ export function EditableFileEditor({
     FileCommentAnnotationGroup,
     undefined
   > | null>(null);
+  // SCIENT-FORK:START — a dormant paired Source view keeps what it shows, whatever it is, and
+  // never reloads: once activated it is brought to the accepted source in place (undo kept).
+  const viewActive = useMarkdownViewActive(viewBinding);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — an open editor takes a new version as an edit, which keeps your place.
-  const outsideChange = contents !== (editedContents ?? externalFile.contents);
+  const outsideChange = viewActive && contents !== (editedContents ?? externalFile.contents);
   const updatesInPlace = editor !== null && externalPersistence === undefined;
   // The version last taken from outside, in place or not; undoing back to it restores its line
   // endings.
@@ -1351,6 +1421,13 @@ export function EditableFileEditor({
       );
     }
   }
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — the exact source the editor shows, and its line index for mapping edits.
+  const shownSourceText = useShownSourceText(externalPersistence);
+  const shownSource = () =>
+    lastEditorSource.current.file === externalFileRef.current
+      ? lastEditorSource.current.contents
+      : externalFileRef.current.contents;
   // SCIENT-FORK:END
   // SCIENT-FORK:START — the server's editor flush names a file whose input method is composing.
   const compositionTarget = useStableCallback(
@@ -1381,6 +1458,10 @@ export function EditableFileEditor({
   }, [editor, sourceSelectionReveal, editable, editingBlocked, restorationBlocked]);
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
     ownsVerticalViewport: true,
+    // SCIENT-FORK:START — paired Markdown Source: undo and redo belong to the document's one
+    // history, so Pierre keeps no stack to rebase outside edits over (any size, any overlap).
+    ...(viewBinding ? { externalHistory: true } : {}),
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — Rebase or refuse stale source projection without dropping undo.
     onAttach: (attachedEditor) => {
       editorRef.current = attachedEditor;
@@ -1398,10 +1479,11 @@ export function EditableFileEditor({
         snapshot &&
         !snapshot.editingBlocked &&
         persistence.getPendingInput() === null &&
-        restored.contents !== snapshot.draftSource
+        restored.contents !== pierreForm(snapshot.draftSource)
       ) {
         const previous = restored.contents;
-        const current = snapshot.draftSource;
+        // Pierre writes one line ending; a mixed-ending draft is shown in its first one.
+        const current = pierreForm(snapshot.draftSource);
         const edit = minimalSourceEdit(previous, current);
         const prepared = attachedEditor.prepareExternalEdits(previous, [edit]);
         const latest = persistence.getSnapshot();
@@ -1410,20 +1492,12 @@ export function EditableFileEditor({
           externalBindings.current.externalPersistence === persistence &&
           editorRef.current === attachedEditor &&
           latest.editVersion === snapshot.editVersion &&
-          latest.draftSource === current &&
+          latest.draftSource === snapshot.draftSource &&
           !latest.editingBlocked &&
           persistence.getPendingInput() === null &&
           previous.slice(0, edit.start) + edit.text + previous.slice(edit.end) === current
         ) {
-          applyingExternal.current = true;
-          applyExternalProjection(
-            () => {
-              prepared();
-            },
-            () => {
-              applyingExternal.current = false;
-            },
-          );
+          applyShownSource({ applyingExternal, projectedSource }, snapshot.draftSource, prepared);
         }
       }
       // Without a document session the latest text, or your unsaved draft, wins over a retained copy.
@@ -1431,17 +1505,39 @@ export function EditableFileEditor({
       const projected = attachedEditor.getFile();
       if (persistence) {
         const current = persistence.getSnapshot();
+        // Equal up to line endings: Pierre shows a mixed-ending draft with one ending, and its
+        // edits map back through the draft's own line table.
         projectionReady.current =
           externalBindings.current.externalPersistence === persistence &&
           editorRef.current === attachedEditor &&
-          projected?.contents === current.draftSource;
+          projected !== undefined &&
+          normalizeSourceLineBreaks(projected.contents) ===
+            normalizeSourceLineBreaks(current.draftSource);
         setRestorationBlocked(!projectionReady.current);
-      }
-      if (projected) projectionAppliedRef.current?.(projected.contents);
+        if (projectionReady.current) {
+          lastEditorSource.current = {
+            file: externalFileRef.current,
+            contents: current.draftSource,
+          };
+          if (current.draftSource !== externalFileRef.current.contents)
+            setEditedContents(current.draftSource);
+          projectionAppliedRef.current?.(current.draftSource);
+          // Where this document's Source carets were when its last editor closed.
+          const view = viewBinding
+            ? rememberedSourceView(documentIdentity(persistence), persistence)
+            : null;
+          if (view !== null) attachedEditor.setViewState(view);
+        }
+      } else if (projected) projectionAppliedRef.current?.(projected.contents);
       queueMicrotask(() => externalBindings.current.externalPersistence?.resumeExternalUpdates());
     },
     // SCIENT-FORK:END
-    onComplete: () => {
+    onComplete: ({ editor: completed }) => {
+      // SCIENT-FORK:START — a paired Source keeps where its carets were, not its text.
+      const persistence = externalBindings.current.externalPersistence;
+      if (viewBinding && persistence && completed === editorRef.current)
+        rememberSourceView(documentIdentity(persistence), persistence, completed);
+      // SCIENT-FORK:END
       editorRef.current = null;
       // SCIENT-FORK:START — a detached editor takes no in-place update.
       setEditor(null);
@@ -1456,6 +1552,7 @@ export function EditableFileEditor({
   const editorBaseline = normalizeLineBreaks(loadedSource);
   const handleEditChange = ({
     file,
+    changes,
     editor: changedEditor,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
@@ -1481,14 +1578,30 @@ export function EditableFileEditor({
       normalizeLineBreaks(file.contents) === normalizeLineBreaks(previousSource)
     )
       return;
-    // The editor uses one line ending throughout. Undoing back to the loaded text must
-    // restore the original line endings, including mixed ones.
-    const nextContents =
-      normalizeLineBreaks(file.contents) === editorBaseline ? loadedSource : file.contents; // SCIENT-FORK
+    let nextContents: string;
+    // SCIENT-FORK:START — a document session takes Pierre's changes as exact patches through the
+    // source it shows, so every untouched line ending stays as it was, mixed ones included.
+    if (onSourcePatches) {
+      if (applyingExternal.current) {
+        nextContents = projectedSource.current ?? file.contents;
+      } else {
+        const patches = sourcePatchesForPierreChanges(shownSourceText(previousSource), changes);
+        const accepted = patches === null ? null : onSourcePatches(patches);
+        // A refused edit leaves the editor on text the document did not take: reload the
+        // accepted source (Pierre's own text differs from it, which reads as an outside change).
+        nextContents = accepted ?? file.contents;
+      }
+    } else {
+      // The editor uses one line ending throughout. Undoing back to the loaded text must
+      // restore the original line endings, including mixed ones.
+      nextContents =
+        normalizeLineBreaks(file.contents) === editorBaseline ? loadedSource : file.contents;
+    }
+    // SCIENT-FORK:END
     setEditedContents(nextContents);
     // SCIENT-FORK:START — Pierre also reports incoming prop replacements as edit changes.
     lastEditorSource.current = { file: externalFile, contents: nextContents };
-    if (!applyingExternal.current && nextContents !== previousSource)
+    if (!onSourcePatches && !applyingExternal.current && nextContents !== previousSource)
       onContentsChange(nextContents);
     // SCIENT-FORK:END
     if (nextLineAnnotations) {
@@ -1528,7 +1641,37 @@ export function EditableFileEditor({
     onEditorSelectionChange,
     onRunShortcut,
     outsideSource: updatesInPlace && outsideChange ? contents : null,
+    viewActive,
+    projectedSource,
+    shownSource,
+    onCompositionSettled: () => viewBinding?.viewSwitch.compositionEnded(),
   });
+  // SCIENT-FORK:START — a paired Source view takes part in its document's view switch.
+  useMarkdownSourceView({
+    viewBinding,
+    persistence: externalPersistence,
+    editor,
+    surfaceRef,
+    projectionReady,
+    applyingExternal,
+    projectedSource,
+    shownSource,
+    appliedVersion: () => readAppliedVersion?.() ?? null,
+    shownText: shownSourceText,
+    scrollToLine: (lineNumber, align, onDone) => {
+      const file = virtualFileRef.current;
+      if (file === null) return null;
+      file.scrollToLine(lineNumber, align, onDone);
+      return () => file.cancelScroll(onDone);
+    },
+    onShown: (source, version) => {
+      lastEditorSource.current = { file: externalFileRef.current, contents: source };
+      setEditedContents(source);
+      setRestorationBlocked(false);
+      onExternalVersionApplied?.(version);
+    },
+  });
+  // SCIENT-FORK:END
   const readCitationBaseline = () =>
     externalBindings.current.externalPersistence?.getSnapshot().baselineSource ??
     citationBaseline ??
@@ -1681,6 +1824,8 @@ export function EditableFileEditor({
       isIgnoredTarget: (event) =>
         (toolbarElementRef.current !== null &&
           event.composedPath().includes(toolbarElementRef.current)) ||
+        // SCIENT-FORK: the switch the toggle starts reads the caret after this press.
+        (viewToggleRef?.current != null && event.composedPath().includes(viewToggleRef.current)) ||
         (citationToolbar !== null && event.composedPath().includes(citationToolbar)),
       onDismiss: () => {
         setSelectedRange(null);
@@ -1692,7 +1837,7 @@ export function EditableFileEditor({
         }
       },
     });
-  }, [hasOpenCommentForm, setSelectedRange, retainSelectionOnBlur, citationToolbar]);
+  }, [hasOpenCommentForm, setSelectedRange, retainSelectionOnBlur, citationToolbar, viewToggleRef]);
   const resolveEditorSelection = (): ResolvedFileSelection | null => {
     const editor = editorRef.current;
     if (!editor || !scrollContainer) return null;
@@ -1749,6 +1894,10 @@ export function EditableFileEditor({
   const noteLongLines = useLongLineNotes();
   const handlePostRender: FilePostRender = (fileContainer, instance, phase) => {
     noteLongLines(fileContainer);
+    // SCIENT-FORK:START — the shown file's virtualizer, for a paired Source view to scroll with.
+    virtualFileRef.current =
+      phase !== "unmount" && instance instanceof VirtualizedFile ? instance : null;
+    // SCIENT-FORK:END
     onPostRender(fileContainer, instance, phase);
     onEditablePostRender(instance.file, phase);
 
@@ -2025,6 +2174,12 @@ function RenderedMarkdownSurface({
       onTaskListChange={onTaskListChange}
     />
   );
+}
+
+/** The view a paired document's switch is still bringing up, or null. */
+function pendingMarkdownViewOf(viewSwitch: MarkdownViewSwitch | null): MarkdownViewKind | null {
+  const status = viewSwitch?.getState().status;
+  return status?.kind === "preparing" || status?.kind === "deferred" ? status.target : null;
 }
 
 function renderedToggleLabel(
@@ -2362,7 +2517,30 @@ function FilePreviewPanelContent({
         : isHtml
           ? ("html" as const)
           : null;
-  const surfaceRendered = hasTablePreview ? renderTable : rendered;
+  // SCIENT-FORK:START — a paired Markdown document's toggle shows the view that has input, which
+  // changes only once the other view is ready (a switch never waits for a save).
+  const [markdownViewSwitch, setMarkdownViewSwitch] = useState<MarkdownViewSwitch | null>(null);
+  const pairedMarkdownView = useSyncExternalStore(
+    markdownViewSwitch?.subscribe ?? noMarkdownViewSubscription,
+    () => markdownViewSwitch?.getState().active ?? null,
+  );
+  // The view a switch is still preparing; pressing the toggle again gives it up.
+  const pendingMarkdownView = useSyncExternalStore(
+    markdownViewSwitch?.subscribe ?? noMarkdownViewSubscription,
+    () => pendingMarkdownViewOf(markdownViewSwitch),
+  );
+  // SCIENT-FORK:END
+  // Paired views: the panel's chrome follows the view that has input, which a held, failed or
+  // still-preparing request leaves where it was.
+  const showsRenderedMarkdown =
+    isMarkdownDocument && pairedMarkdownView !== null
+      ? pairedMarkdownView === "rendered"
+      : renderMarkdown;
+  const surfaceRendered = hasTablePreview
+    ? renderTable
+    : isMarkdownDocument
+      ? showsRenderedMarkdown
+      : rendered;
   // SCIENT-FORK:END
   // A denied read is explained in terms of the computer that holds the file.
   const hostOs =
@@ -2467,7 +2645,7 @@ function FilePreviewPanelContent({
   const showsRawText =
     previewPath !== null &&
     file.data !== null &&
-    !(isMarkdownDocument && renderMarkdown) &&
+    !(isMarkdownDocument && showsRenderedMarkdown) &&
     !(tableDelimiter && renderTable) &&
     !renderBrowserFile &&
     !isMedia &&
@@ -2531,7 +2709,32 @@ function FilePreviewPanelContent({
     setRenderMarkdownPreferred(next.preferred);
     setHandledReveal(next.handledReveal);
   };
+  // SCIENT-FORK:START — Rendered and Source are two views of one editing session: switching
+  // neither saves nor waits. They share the document's history, which a registry or lease kept
+  // from older code across a hot reload lacks; those keep the save-then-switch views.
+  const pairsMarkdownViews =
+    documentSessionIsCurrent &&
+    relativePath !== null &&
+    markdownLease !== null &&
+    leaseSharesHistory(markdownLease) &&
+    file.data !== null &&
+    markdownRenderable &&
+    shouldUseScientMarkdownEditor({
+      path: relativePath,
+      readOnly: false,
+      renderMarkdown: true,
+      truncated: false,
+    });
+  // SCIENT-FORK:END
+  // The panel's own view toggle, which a paired Source view does not dismiss its caret for.
+  const markdownViewToggleRef = useRef<HTMLSpanElement | null>(null);
   const handleRenderMarkdownChange = (pressed: boolean) => {
+    // SCIENT-FORK:START
+    if (pairsMarkdownViews && markdownViewSwitch !== null) {
+      markdownViewSwitch.request(pressed ? "rendered" : "source");
+      return;
+    }
+    // SCIENT-FORK:END
     const apply = () => applyMarkdownViewChange(pressed);
     if (relativePath === null) {
       apply();
@@ -3212,19 +3415,32 @@ function FilePreviewPanelContent({
             </Button>
           ) : null}
           {canToggleRenderedForSurface && !showPodcast ? (
-            <FileSurfaceAction
-              label={renderedToggleLabel(renderedMode!, surfaceRendered, m)}
-              pressed={surfaceRendered}
-              onPress={() => handleRenderedChange(!surfaceRendered)}
-            >
-              {surfaceRendered ? (
-                <Code2Icon className="size-3.5" />
-              ) : renderedMode === "table" ? (
-                <Table2Icon className="size-3.5" />
-              ) : (
-                <EyeIcon className="size-3.5" />
-              )}
-            </FileSurfaceAction>
+            // SCIENT-FORK: a paired Source view lets presses here keep its caret for the switch.
+            <span ref={markdownViewToggleRef} className="contents">
+              <FileSurfaceAction
+                label={
+                  pendingMarkdownView === null
+                    ? renderedToggleLabel(renderedMode!, surfaceRendered, m)
+                    : pendingMarkdownView === "source"
+                      ? m(msg("Stop opening markdown source"))
+                      : m(msg("Stop opening rendered markdown"))
+                }
+                pressed={surfaceRendered}
+                onPress={() =>
+                  pendingMarkdownView !== null && markdownViewSwitch !== null
+                    ? markdownViewSwitch.cancel()
+                    : handleRenderedChange(!surfaceRendered)
+                }
+              >
+                {surfaceRendered ? (
+                  <Code2Icon className="size-3.5" />
+                ) : renderedMode === "table" ? (
+                  <Table2Icon className="size-3.5" />
+                ) : (
+                  <EyeIcon className="size-3.5" />
+                )}
+              </FileSurfaceAction>
+            </span>
           ) : null}
           {copyableContents !== null && previewPath !== null ? (
             <FileSurfaceAction
@@ -3368,7 +3584,14 @@ function FilePreviewPanelContent({
           key={documentSurfaceKey}
           persistence={markdownLease}
           onOpenFile={onOpenFile}
-          {...(!renderMarkdown ? { onReturnToRich: () => applyMarkdownViewChange(true) } : {})}
+          {...(!showsRenderedMarkdown
+            ? {
+                onReturnToRich: () =>
+                  pairsMarkdownViews && markdownViewSwitch !== null
+                    ? markdownViewSwitch.request("rendered")
+                    : applyMarkdownViewChange(true),
+              }
+            : {})}
           {...(markdownRefreshCopy ? { refreshCopy: markdownRefreshCopy } : {})}
           {...(markdownRefreshFailure?.reason === "not_found"
             ? { missingFileChoices: missingFile.paths }
@@ -3774,7 +3997,65 @@ function FilePreviewPanelContent({
                 </ScientSurfaceSuspense>,
                 computeShowsEditor,
               )
-            ) : usesScientMarkdownEditor && markdownLease ? (
+            ) : pairsMarkdownViews && markdownLease ? (
+              // SCIENT-FORK:START — both views of the open document, each kept once used.
+              <MarkdownPairedViews
+                key={documentSurfaceKey}
+                persistence={markdownLease}
+                requested={renderMarkdown ? "rendered" : "source"}
+                revealLine={renderMarkdown ? null : revealLine}
+                revealRequestId={revealRequestId}
+                onActivated={(kind) => applyMarkdownViewChange(kind === "rendered")}
+                onSwitch={setMarkdownViewSwitch}
+                rendered={(viewBinding) => (
+                  <ScientSurfaceSuspense>
+                    {/* A new document's file name, drawn on its page. */}
+                    {newDocument.startBar}
+                    <ScientMarkdownFileSurface
+                      environmentId={environmentId}
+                      cwd={cwd}
+                      relativePath={relativePath}
+                      threadRef={threadRef}
+                      persistence={markdownLease}
+                      viewBinding={viewBinding}
+                      {...(onCiteFile ? { onCite: onCiteFile } : {})}
+                      citationReveal={citationRevealActive ? fileCitation : undefined}
+                      citationRevealId={revealRequestId}
+                      resolvedTheme={resolvedTheme}
+                      onOpenFile={onOpenFile}
+                      // The same document's source opens at the line without waiting for a save.
+                      onOpenFileSource={(path, line) =>
+                        path === relativePath
+                          ? onOpenFileSource(path, line)
+                          : runAfterPendingSave([relativePath], () => onOpenFileSource(path, line))
+                      }
+                    />
+                  </ScientSurfaceSuspense>
+                )}
+                source={(viewBinding) =>
+                  withContentFocus(
+                    <MarkdownSourceSurface
+                      threadRef={threadRef}
+                      onCite={onCiteFile}
+                      citationReveal={citationRevealActive ? fileCitation : undefined}
+                      persistence={markdownLease}
+                      viewBinding={viewBinding}
+                      environmentId={environmentId}
+                      cwd={cwd}
+                      relativePath={relativePath}
+                      composerDraftTarget={composerDraftTarget}
+                      resolvedTheme={resolvedTheme}
+                      revealRequestId={revealRequestId}
+                      wordWrap={wordWrap}
+                      onPostRender={fileLineReveal("virtualizer")}
+                      onEditorChange={handleEditorChangeStable}
+                      viewToggleRef={markdownViewToggleRef}
+                    />,
+                  )
+                }
+              />
+            ) : // SCIENT-FORK:END
+            usesScientMarkdownEditor && markdownLease ? (
               <ScientSurfaceSuspense>
                 {/* A new document's file name, drawn on its page. */}
                 {newDocument.startBar}
@@ -3973,14 +4254,6 @@ function FilePreviewPanelContent({
       </div>
     </div>
   );
-}
-
-function applyExternalProjection(apply: () => void, finish: () => void) {
-  try {
-    apply();
-  } finally {
-    finish();
-  }
 }
 
 // A draft has no thread yet, so its download is scoped to the draft's workspace instead.

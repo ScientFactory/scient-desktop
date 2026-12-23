@@ -165,13 +165,18 @@ async function applyAgentEdit(
     ? { source, patches: [{ start: 0, end: local.length, replacement: source }] }
     : reconcileMarkdown(local, local, source);
   expect(merged).not.toBeNull();
-  const apply = controller.prepareExternalUpdate({
+  const update = {
     ...merged!,
     previousSource: local,
     editVersion: controller.session.session.editVersion + 1,
-  });
-  expect(typeof apply).toBe("function");
-  await act(() => (apply as () => void)());
+  };
+  const prepared = controller.session.prepareSourceUpdate(update);
+  const outcome = prepared.kind === "pending" ? await prepared.ready : prepared;
+  expect(outcome.kind).toBe("ready");
+  if (outcome.kind !== "ready") return;
+  await act(() =>
+    expect(controller.applyPreparedSourceUpdate(outcome, { patches: update.patches })).toBe(true),
+  );
 }
 
 const popupOf = (selector: string) =>
@@ -1061,5 +1066,49 @@ describe("keyboard popups with the formatting row hidden", () => {
       expect(box.left).toBeLessThanOrEqual(button.right);
       expect(box.right).toBeGreaterThanOrEqual(button.left);
     });
+  });
+});
+
+describe("selection toolbar host", () => {
+  // Adding or removing a child of the body restyled every block of a long document on the
+  // keystroke that hid the toolbar. It shows and hides inside one host kept while it is mounted.
+  it("shows and hides the toolbar inside one host, leaving the body's children alone", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { view } = await mountDocumentPane(
+      resources,
+      { width: 600, height: 400 },
+      "Some words to select\n",
+    );
+    const toolbar = () =>
+      document.body.querySelector<HTMLElement>(".scient-markdown-selection-toolbar");
+    const select = async (from: number, to: number) => {
+      await act(() => {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+        view.focus();
+      });
+      return vi.waitFor(() => {
+        expect(toolbar()?.checkVisibility({ visibilityProperty: true })).toBe(true);
+        return toolbar()!;
+      });
+    };
+    const records: MutationRecord[] = [];
+    const bodyChanges = new MutationObserver((batch) => records.push(...batch));
+    resources.defer(() => bodyChanges.disconnect());
+    bodyChanges.observe(document.body, { childList: true });
+
+    const host = (await select(6, 11)).parentElement!;
+    expect(host).not.toBe(document.body);
+    expect(host.parentElement).toBe(document.body);
+    await userEvent.keyboard("x");
+    await vi.waitFor(() => expect(toolbar()).toBeNull());
+    expect(view.state.doc.textContent).toBe("Some x to select");
+    expect(view.hasFocus()).toBe(true);
+    expect((await select(1, 5)).parentElement).toBe(host);
+    expect([...records, ...bodyChanges.takeRecords()]).toEqual([]);
+    bodyChanges.disconnect();
+
+    // Unmounts the controls; disposing again at the end of the test does nothing.
+    await resources.disposeAsync();
+    expect(host.isConnected).toBe(false);
   });
 });

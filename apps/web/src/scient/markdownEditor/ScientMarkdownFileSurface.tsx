@@ -39,6 +39,8 @@ import { useFinalUnmount } from "./useFinalUnmount";
 import { ScientMarkdownWorkspaceSurface } from "./ScientMarkdownWorkspaceSurface";
 import type { ScientMarkdownLinkCopyRequest, ScientMarkdownLinkKind } from "./linkContextMenu";
 import { isScientMarkdownDocumentPath } from "./markdownDocumentPaths";
+import type { MarkdownViewBinding } from "./host/MarkdownPairedViews";
+import { offerLostImage } from "./host/lostImageToast";
 import { resolveMarkdownImageSource } from "./markdownImageSource";
 import { uploadMarkdownImage } from "./assets/client";
 import {
@@ -103,7 +105,11 @@ function workspacePathParent(relativePath: string): {
 
 type Snapshot = { readonly contents: string; readonly revision: string };
 export type ScientMarkdownFileSurfaceProps = (
-  | { readonly persistence: MarkdownPersistenceLease }
+  | {
+      readonly persistence: MarkdownPersistenceLease;
+      /** Set when Rendered is paired with Source for this document. */
+      readonly viewBinding?: MarkdownViewBinding;
+    }
   | { readonly persistence: null; readonly readOnlyFile: Snapshot }
 ) & {
   readonly onCite?: MarkdownCiteHandler;
@@ -585,6 +591,7 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
         // The open document, not its path: an in-place rename keeps this editor.
         key={documentIdentity(props.persistence)}
         persistence={props.persistence}
+        {...(props.viewBinding ? { viewBinding: props.viewBinding } : {})}
         citationSource={{ ...props.threadRef, cwd: props.cwd, path: props.relativePath }}
         {...(props.onCite ? { onCite: props.onCite } : {})}
         citationReveal={props.citationReveal}
@@ -640,7 +647,11 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
           )
         }
         {...(external ? {} : { uploadImage })}
-        onImageUploadFailure={(error) => {
+        onImageUploadFailure={(error, placement) => {
+          if (placement) {
+            offerLostImage(placement, m);
+            return;
+          }
           toastManager.add({
             type: "error",
             title: m(msg("Unable to add image")),

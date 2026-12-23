@@ -7,7 +7,12 @@ import { insertMatrix, matrixAt, matrixEdit } from "./matrix";
 import { MathInputController, type MathInputSnapshot } from "./controller";
 import { defaultMathBindings } from "./keymap";
 import { normalizeKeys as normalizeMathKeys } from "../../keyboard/keys";
-import { importKeyboardPreferences } from "../../keyboard/preferences";
+import {
+  DEFAULT_KEYBOARD_PREFERENCES,
+  importKeyboardPreferences,
+  reloadKeyboardPreferences,
+  saveKeyboardPreferences,
+} from "../../keyboard/preferences";
 
 function fixture(source = "", format: MathInputSnapshot["format"] = "tex", platform = "Linux") {
   let state: MathInputSnapshot = {
@@ -17,9 +22,13 @@ function fixture(source = "", format: MathInputSnapshot["format"] = "tex", platf
     editable: true,
   };
   const edits: string[] = [];
+  let reads = 0;
   const controller = new MathInputController(
     {
-      read: () => state,
+      read: () => {
+        reads += 1;
+        return state;
+      },
       focus: () => {},
       apply(expected, edit) {
         if (expected.source !== state.source) return false;
@@ -38,6 +47,7 @@ function fixture(source = "", format: MathInputSnapshot["format"] = "tex", platf
       state = { ...state, ...patch };
     },
     edits,
+    reads: () => reads,
   };
 }
 function key(key: string, modifiers: KeyboardEventInit = {}) {
@@ -247,5 +257,115 @@ describe("matrix transactions", () => {
   it("bounds dimensions and keeps cases two-column", () => {
     expect(insertMatrix({ from: 0, to: 0 }, "pmatrix", 0, 3)).toBeNull();
     expect(insertMatrix({ from: 0, to: 0 }, "cases", 2, 3)).toBeNull();
+  });
+});
+
+describe("keys that cannot act", () => {
+  const matrix = String.raw`\begin{bmatrix}a&b\end{bmatrix}`;
+  const places = [
+    ["prose", "שלום $x+y$ hello ", "markdown", 17],
+    ["equation", "שלום $x+y$ hello ", "markdown", 7],
+    ["matrix", matrix, "tex", matrix.indexOf("a&b")],
+  ] as const;
+  function at([, source, format, caret]: readonly [
+    string,
+    string,
+    MathInputSnapshot["format"],
+    number,
+  ]) {
+    const f = fixture(source, format);
+    f.set({ selection: { from: caret, to: caret } });
+    return f;
+  }
+  function withPreferences(patch: Partial<typeof DEFAULT_KEYBOARD_PREFERENCES>) {
+    saveKeyboardPreferences({ ...DEFAULT_KEYBOARD_PREFERENCES, ...patch });
+    return {
+      [Symbol.dispose]() {
+        localStorage.clear();
+        reloadKeyboardPreferences();
+      },
+    };
+  }
+
+  it.each(places)("does not read the editor for typing in %s", (...place) => {
+    const f = at(place);
+    for (const event of [
+      key("a", { code: "KeyA" }),
+      key("ש", { code: "KeyA" }),
+      key("A", { code: "KeyA", shiftKey: true }),
+      key("1", { code: "Digit1" }),
+      key("\\", { code: "Backslash" }),
+      key("Backspace"),
+      key("ArrowLeft"),
+      key("Shift", { shiftKey: true }),
+      key("Tab", { altKey: true }),
+      key("Enter", { ctrlKey: true }),
+      key("x", { code: "KeyX", ctrlKey: true }),
+      key("m", { code: "KeyM", altKey: true, isComposing: true }),
+    ]) {
+      expect(f.controller.owns(event), event.key).toBe(false);
+      expect(f.controller.handle(event), event.key).toBe(false);
+    }
+    expect(f.reads()).toBe(0);
+    expect(f.edits).toEqual([]);
+  });
+
+  it("reads once per call for keys that can act, unless preferences turn them off", () => {
+    const prose = at(places[0]);
+    expect(prose.controller.owns(key(" "))).toBe(false);
+    expect(prose.controller.handle(key(" "))).toBe(false);
+    expect(prose.reads()).toBe(2);
+
+    const cell = at(places[2]);
+    expect(cell.controller.owns(key("Enter"))).toBe(true);
+    expect(cell.reads()).toBe(1);
+    expect(cell.controller.owns(key("Tab"))).toBe(true);
+    expect(cell.reads()).toBe(2);
+    {
+      using _preferences = withPreferences({ completion: "tab", matrixEnter: false });
+      expect(cell.controller.owns(key(" "))).toBe(false);
+      expect(cell.controller.handle(key("Enter"))).toBe(false);
+      expect(cell.reads()).toBe(2);
+      expect(cell.controller.owns(key("Tab"))).toBe(true);
+      expect(cell.reads()).toBe(3);
+    }
+    expect(cell.edits).toEqual([]);
+  });
+
+  it("keeps prefixes, their timeout and cancellation, on any layout", () => {
+    using _timers = fakeTimers();
+    const f = at(places[1]);
+    // A Hebrew layout reports the physical key in a sequence.
+    expect(f.controller.owns(key("צ", { code: "KeyM", altKey: true }))).toBe(true);
+    expect(f.controller.handle(key("צ", { code: "KeyM", altKey: true }))).toBe(true);
+    // While a prefix waits, every key reaches the sequence.
+    expect(f.controller.owns(key("כ", { code: "KeyF" }))).toBe(true);
+    expect(f.controller.handle(key("כ", { code: "KeyF" }))).toBe(true);
+    expect(f.state().source).toContain("\\frac{}{}");
+
+    expect(f.controller.handle(key("m", { code: "KeyM", altKey: true }))).toBe(true);
+    expect(f.controller.getSnapshot().sequenceHint).toContain("Escape cancels");
+    expect(f.controller.handle(key("Escape"))).toBe(true);
+    expect(f.controller.getSnapshot().sequenceHint).toBe("");
+
+    expect(f.controller.handle(key("m", { code: "KeyM", altKey: true }))).toBe(true);
+    vi.advanceTimersByTime(2600);
+    const reads = f.reads();
+    expect(f.controller.owns(key("f", { code: "KeyF" }))).toBe(false);
+    expect(f.controller.handle(key("f", { code: "KeyF" }))).toBe(false);
+    expect(f.reads()).toBe(reads);
+    expect(f.edits).toHaveLength(1);
+  });
+
+  it("acts on custom shortcuts and still refuses read-only text", () => {
+    using _preferences = withPreferences({ overrides: { "math.symbol.alpha": ["alt+a"] } });
+    const f = at(places[1]);
+    expect(f.controller.owns(key("a", { code: "KeyA", altKey: true }))).toBe(true);
+    expect(f.controller.handle(key("a", { code: "KeyA", altKey: true }))).toBe(true);
+    expect(f.state().source).toContain("\\alpha");
+    f.set({ editable: false });
+    expect(f.controller.owns(key("a", { code: "KeyA", altKey: true }))).toBe(false);
+    expect(f.controller.handle(key("a", { code: "KeyA", altKey: true }))).toBe(false);
+    expect(f.edits).toHaveLength(1);
   });
 });

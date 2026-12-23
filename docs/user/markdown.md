@@ -3,7 +3,7 @@
 Status: Draft
 Owner: Yaacov
 Created: 2026-10-22
-Last updated: 2026-11-10
+Last updated: 2026-12-22
 Purpose: Help for rich and Source Markdown editing, scientific objects, saving, and recovery.
 Doc type: Current implementation
 
@@ -39,8 +39,21 @@ document read-only, and keyboard shortcuts still work.
 The file-header button switches between **Show markdown source** and **Show
 rendered markdown**. Scient remembers that presentation preference. A link to a
 specific source line opens Source so the line can be revealed. There is no
-Markdown split view. Switching presentation waits for pending changes and does
-not itself edit the file.
+Markdown split view.
+
+Both views share your latest accepted text. You can switch while a save is in
+progress. Switching does not save the file or add an undo step. If you're still
+composing text, finish the composition first. If Scient cannot represent an
+edit in Markdown, correct it or undo it before switching.
+
+You can keep typing while the other view opens. Choose **Stop** to stay in
+the current view. Your edits stay in the document. If the other view fails
+to open, you can choose **Retry** or **Dismiss** and keep editing.
+
+When you restore a long draft or choose the version on disk, Rendered may be
+read-only for a moment. Wait for the pause message at the bottom to clear
+before typing. If Scient cannot display the text in Rendered, you can
+continue editing it in Source.
 
 Managed files, read-only connections and
 partial large-file previews cannot use the writable rich surface. MDX has a
@@ -189,7 +202,9 @@ Use **Math → Inline math** or **Display math**, or `/equation` for a display
 equation. Select existing math to edit its TeX and open **Symbols & structures**
 for the shared input tools. Source recognizes supported dollar and backslash
 forms, including `$…$`, `$$…$$`, `\(…\)`, and `\[…\]`. Recognition is contextual;
-ordinary currency-like text is not always treated as math.
+ordinary currency-like text is not always treated as math. While you edit an
+equation, Scient can change `$…$` to `\(…\)` to keep unfinished TeX recognizable
+as math when you reopen the file.
 
 Invalid intermediate TeX can leave the last valid typeset equation visible
 while you finish editing. The equation's source field is the text being edited;
@@ -243,6 +258,12 @@ PNG, JPEG, GIF, WebP, and AVIF uploads are supported, up to the 20 MB asset limi
 SVG upload is not supported. The server validates the bytes and type, saves the
 asset in a sibling `assets` directory by default, and then inserts a relative
 path. Relative image paths resolve from the Markdown file's folder.
+
+You can switch to Source while an image uploads. If it finishes while
+you're in Source, return to Rendered to place the image. If its original
+position is gone, choose **Copy Markdown** and paste the image where it
+belongs. When **Insert** is available, you can also place the caret in the
+same document in Rendered and choose **Insert**.
 
 Before inserting beside front matter, display math, or another source-only
 object, put the caret in an ordinary paragraph and check Source afterward.
@@ -298,8 +319,9 @@ include refused rich input. Check the copied file before relying on it.
 
 Choose **Recreate file** to save a missing file again if its name is still
 free. **Retry read** checks the file again without saving. When an earlier
-version is available, **Review changes** shows how it differs from your text. Visible typing is not proof that the disk file was saved. File/view
-changes, renames and exports can wait for pending input or saves to settle.
+version is available, **Review changes** shows how it differs from your text.
+Seeing your text in the editor does not confirm a save. Leaving the file, renaming it or exporting it can wait for
+pending input or saves to settle.
 
 Quitting the desktop app does not wait for the same document-saving checks.
 Finish any save or recovery notice and preserve unresolved work before quitting;
@@ -322,9 +344,8 @@ When both writers changed unambiguously separate Markdown blocks, Scient can
 merge them. A paragraph, list, table or fence is one block; separate lines inside
 it do not necessarily merge.
 
-Very large documents (about 256,000 characters or 2,000 blocks) are not merged
-automatically. The same local-version/history choice below applies when a
-live conflict cannot be merged within those limits.
+On large files, Scient merges changes only when it can verify that the edits
+are independent within its processing limits.
 
 When a live edit cannot merge, Scient saves your version and keeps the replaced
 file in history. Open **Review changes** and choose **Use the other version** if you want that text
@@ -339,11 +360,9 @@ revision history.
 If math, citation or footnote source is focused during an outside change, leave
 and recheck the field against Source before typing further: a focused native
 field can retain older text. Multiple windows are not a collaborative editor;
-checkpoint ownership and simultaneous edits have separate limits. If the notice
-says **Another editor owns this file's recovery checkpoint**, preserve this
-window's work with **Save a copy**. Continued typing and retries do not restore
-that writer's ownership. Do not clear recovery storage to resolve it before
-preserving the work from each window.
+only one window can own the recovery copy. If Scient says the file is open
+in another window, use **Save a copy** to preserve this window's work. Keep
+the text from each window before clearing recovery storage.
 
 ### File history, recovery copies and undo
 
@@ -359,20 +378,33 @@ Markdown also keeps an accepted-source draft checkpoint in local app/browser
 storage. Reopening checks it against the file, with the choices above when they
 differ. This checkpoint is separate from server history, refused rich input,
 and a successful file save. The newest typing can be lost before it commits.
-Storage has shared record and size limits; failed checkpoint admission can keep
-a save retrying without reaching the disk even while typing remains possible.
-With several source copies in one record, the budget can be reached around half
-a million characters; the exact threshold depends on those copies. Such local
-storage/admission failures show **Couldn’t save** immediately while retries
-continue, rather than waiting through the quiet retries for a brief disk failure.
-Use **Save a copy** and preserve unresolved work before clearing storage or
-restarting to investigate a storage problem.
+Storage has shared limits on the number and size of recovery copies. Scient
+stores shared text once and records changes against it. Large edits can still
+exceed the available space.
 
-Undo belongs to the active editing surface. Rich commands, embedded code and
-equation undo/redo feed rich history; caption fields also retain native text
-undo. A save acknowledgement does not clear rich history. Reopening, switching
-between rich and Source, or adopting outside content does not guarantee one
-continuous undo stack. Untouched source ranges are reused, but editing a rich
+**Changes aren’t backed up** means the latest text might be available only in
+the open editor. **Couldn’t save** means the disk save failed or Scient could
+not safely start it. For example, Scient can open a file while its recovery
+copy is unreadable, but it pauses saving to protect that copy. Use **Save a
+copy** before closing the file or troubleshooting storage. If Scient asks
+you to reopen the file, review the recovery copy before continuing.
+
+Before you switch to an older version of Scient, finish saving your drafts.
+Older versions may be unable to read a newer recovery copy or save that file.
+Reopen it in the newer version to recover your edits. Keep local storage intact.
+
+Undo and Redo follow accepted edits across both views of an open document.
+For example, edit a sentence in Rendered, switch to Source and change a link.
+Back in Rendered, Undo restores the link. Undo again restores the sentence.
+A save keeps the history. Reopening the file or accepting outside changes can
+limit what you can undo. Fields such as image captions also have local text undo.
+
+If Undo takes you back to text that Rendered cannot display, Scient opens
+Source so you can keep editing. Undoing a large change can take a moment.
+Typing while that change is still being prepared cancels the pending undo
+and applies your typing to the text you see.
+
+Untouched source ranges are reused, but editing a rich
 block can normalize that block's Markdown. Use Source when exact syntax is the
 purpose of the edit.
 

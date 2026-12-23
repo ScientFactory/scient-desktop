@@ -127,6 +127,7 @@ import {
 } from "../../writing/dockChrome";
 import { ScientFindBar } from "../../writing/ScientFindBar";
 import { PanelTabNewWindowItem } from "../../multiWindow/PanelTabNewWindowItem";
+import { useSelectionOverlayHost } from "./selectionOverlayHost";
 import { ScientWikiLinkPicker } from "./ScientWikiLinkPicker";
 
 const ignoreWikiLinkSelection = () => undefined;
@@ -1211,8 +1212,8 @@ export function TableActions({
 
 /**
  * Floating formatting toolbar anchored just above the text selection. It is
- * portaled to the body and never participates in document flow, so selecting
- * text cannot shift the document. While the pointer is held down (drag or
+ * portaled to its own host under the body and never participates in document
+ * flow, so selecting text cannot shift the document. While the pointer is held down (drag or
  * double-click in progress) it stays hidden and appears on release.
  */
 function SelectionToolbar({
@@ -1235,6 +1236,7 @@ function SelectionToolbar({
   const gt = useGT();
   const messages = useMessages();
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const host = useSelectionOverlayHost();
   const [anchor, setAnchor] = useState<{ left: number; top: number; bottom: number } | null>(null);
   const [place, setPlace] = useState<"above" | "below">("above");
   const [selectingWithPointer, setSelectingWithPointer] = useState(false);
@@ -1324,7 +1326,7 @@ function SelectionToolbar({
     }
   });
 
-  if (!snapshot.editable || anchor === null) {
+  if (!snapshot.editable || anchor === null || host === null) {
     return null;
   }
 
@@ -1399,7 +1401,7 @@ function SelectionToolbar({
         onLinked={onWikiLinkSelected}
       />
     </div>,
-    document.body,
+    host,
   );
 }
 

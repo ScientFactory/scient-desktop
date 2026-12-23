@@ -47,6 +47,8 @@ function fixture(
     focus: vi.fn(),
     focusAt: vi.fn(),
     caretAtEdge: vi.fn(() => false),
+    selection: vi.fn(() => ({ code: "", anchor: 0, head: 0 })),
+    select: vi.fn(),
   } as unknown as EditorView;
   const nodeView = createScientRawBlockNodeView(
     node,
@@ -73,6 +75,8 @@ describe("raw Markdown source islands", () => {
         focus: vi.fn(),
         focusAt: vi.fn(),
         caretAtEdge: vi.fn(() => false),
+        selection: vi.fn(() => ({ code: "", anchor: 0, head: 0 })),
+        select: vi.fn(),
         refreshAppearance: vi.fn(),
         replaceExternalCode: vi.fn(),
         setEditable: vi.fn(),
