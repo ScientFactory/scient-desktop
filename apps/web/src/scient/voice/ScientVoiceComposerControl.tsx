@@ -44,7 +44,6 @@ import { useCloudDictation } from "./cloudDictation";
 import { useCatalogDictation } from "./catalogDictation";
 import { type VoiceSetupSnapshot, getVoiceBridge } from "./voiceClient.ts";
 import { useChatGptDictation } from "./chatGptDictation.ts";
-import { MAX_RECORDING_MS } from "./useVoiceRecorder";
 import { formatVoiceTimer, useScientVoiceController } from "./useScientVoiceController.ts";
 import {
   makeVoiceTranscriptCorrectionClient,
@@ -400,7 +399,6 @@ export function ScientVoiceComposerControl({
   });
   if ((!available && !busy) || engine === "off" || readyModelBecameUnavailable) return null;
 
-  const remainingMs = MAX_RECORDING_MS - controller.elapsedMs;
   const actionsClassName = cn(
     "flex shrink-0 items-center justify-end gap-2",
     presentation === "composer" ? "w-28 sm:w-25" : "w-24",
@@ -423,10 +421,10 @@ export function ScientVoiceComposerControl({
               <VoiceWaveform levels={controller.levels} />
               <span
                 dir="ltr"
-                aria-label={remainingMs <= 30_000 ? gt`Time remaining` : gt`Time recorded`}
-                className="w-9 shrink-0 text-muted-foreground text-xs tabular-nums"
+                aria-label={gt`Time recorded`}
+                className="min-w-9 shrink-0 text-muted-foreground text-xs tabular-nums"
               >
-                {formatVoiceTimer(remainingMs <= 30_000 ? remainingMs : controller.elapsedMs)}
+                {formatVoiceTimer(controller.elapsedMs)}
               </span>
               <span className="sr-only" role="status">
                 <T context="voice recording in progress">Recording</T>

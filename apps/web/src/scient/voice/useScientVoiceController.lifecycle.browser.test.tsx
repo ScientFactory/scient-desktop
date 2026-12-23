@@ -4,7 +4,6 @@ import { EnvironmentId, type VoiceDictationEngine, type VoiceTranscript } from "
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { UseVoiceRecorderOptions } from "./useVoiceRecorder.ts";
 import type { VoiceSetupClient } from "./voiceClient";
 import type { VoiceJobTranscriber } from "./voiceProcessing.ts";
 import type { VoiceTranscriptCorrectionClient } from "./voiceTranscriptCorrectionClient.ts";
@@ -17,7 +16,6 @@ const recorder = vi.hoisted(() => ({
   errorKind: null,
   levels: [],
 }));
-const callbacks = vi.hoisted(() => ({ current: undefined as UseVoiceRecorderOptions | undefined }));
 const analytics = vi.hoisted(() => vi.fn());
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -29,10 +27,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 vi.mock("./useVoiceRecorder.ts", () => ({
-  useVoiceRecorder: (options: UseVoiceRecorderOptions) => {
-    callbacks.current = options;
-    return recorder;
-  },
+  useVoiceRecorder: () => recorder,
 }));
 vi.mock("../analytics/client.ts", () => ({
   useRecordScientAnalytics: () => analytics,
@@ -90,10 +85,6 @@ describe("voice operation ownership", () => {
   }
   async function _setupFixture0(_fixture: _Fixture) {
     vi.clearAllMocks();
-    callbacks.current = undefined;
-    _fixture.stack.defer(() => {
-      callbacks.current = undefined;
-    });
     correctionClient = undefined;
     chatGpt = undefined;
     engine = undefined;
@@ -292,31 +283,6 @@ describe("voice operation ownership", () => {
     expect(vi.mocked(correctionClient.correct).mock.calls[0]![0].signal.aborted).toBe(true);
     expect(client.cancelTranscriptionRequest).not.toHaveBeenCalled();
     await act(() => correction.reject(new Error("cancelled")));
-    expect(delivered).not.toHaveBeenCalled();
-  });
-
-  it.each(["cancel", "unmount"])("ignores automatic-stop delivery after %s", async (action) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await act(
-      async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} owner="owner" />),
-    );
-    await start(_fixture);
-    const autoStop = callbacks.current!.onAutoStop!;
-    await act(async () =>
-      action === "cancel" ? control(_fixture).cancel() : await _fixture.root0.rerender(null),
-    );
-    await act(() =>
-      autoStop({
-        base64: "synthetic",
-        wavBytes: new Uint8Array(),
-        sampleRateHz: 24000,
-        durationMs: 180000,
-      }),
-    );
-    expect(client.transcribe).not.toHaveBeenCalled();
     expect(delivered).not.toHaveBeenCalled();
   });
 

@@ -21,7 +21,6 @@ import { composerTargetKey, useComposerDraftStore } from "../../composerDraftSto
 import { pendingDraftWork } from "../../components/chat/pendingDraftWork";
 import { ScientVoiceComposerControl } from "./ScientVoiceComposerControl";
 import { toastManager } from "../../components/ui/toast.tsx";
-import type { UseVoiceRecorderOptions } from "./useVoiceRecorder.ts";
 import {
   registerVoiceDraftEndpoint,
   type VoiceDraftEndpoint,
@@ -40,8 +39,7 @@ const recorder = vi.hoisted(() => ({
 }));
 const analytics = vi.hoisted(() => vi.fn());
 vi.mock("./useVoiceRecorder.ts", () => ({
-  MAX_RECORDING_MS: 60_000,
-  useVoiceRecorder: (_options: UseVoiceRecorderOptions) => recorder,
+  useVoiceRecorder: () => recorder,
 }));
 vi.mock("../analytics/client.ts", () => ({
   useRecordScientAnalytics: () => analytics,
