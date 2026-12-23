@@ -427,6 +427,16 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
           },
           input.spawner,
         ));
+    const configuredCheckCache = yield* Ref.make<CodexCapabilityCheck | null>(null);
+    const probeConfiguredRuntime = probeRuntime(configuredBinaryPath).pipe(
+      Effect.tap((check) => Ref.set(configuredCheckCache, check)),
+    );
+    // Re-derive selection after runtime actions. Cache configured health to avoid app-server probes
+    // per summary, but drop that check before download so replacement decisions use current PATH
+    // state.
+    const configuredCheck = Effect.gen(function* () {
+      return (yield* Ref.get(configuredCheckCache)) ?? (yield* probeConfiguredRuntime);
+    });
     // A failed check hands the provider to PATH Codex until selection is
     // re-checked, so one slow start (a cold disk, a first-launch malware scan)
     // is retried before the private copy loses selection.
@@ -443,7 +453,7 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
                 Effect.filterOrElse(
                   (check) => !(check.healthy && check.unanswered),
                   (check) =>
-                    probeRuntime(configuredBinaryPath).pipe(
+                    probeConfiguredRuntime.pipe(
                       Effect.map((path): CodexCapabilityCheck =>
                         path.healthy && !path.unanswered
                           ? { healthy: false, reason: "it did not answer while PATH Codex did" }
@@ -493,7 +503,6 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
       yield* Ref.set(managedHealthCache, { launchPath: status.launchPath, check });
       return check.healthy;
     });
-    const probeConfiguredRuntime = probeRuntime(configuredBinaryPath);
     // Probe the configured PATH/custom binary whenever selection might still
     // choose it. Skip when the installed managed runtime has already passed
     // the capability probe and will win selection.
@@ -501,21 +510,8 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
       hasCustomRuntime,
       managedRuntimeHealthy: initialManagedRuntimeHealthy,
     });
-    const initialConfiguredCheck = skipConfiguredProbe ? null : yield* probeConfiguredRuntime;
+    const initialConfiguredCheck = skipConfiguredProbe ? null : yield* configuredCheck;
     const configuredRuntimeHealthy = initialConfiguredCheck?.healthy ?? false;
-    // Re-derive selection after runtime actions. Cache configured health to avoid app-server probes
-    // per summary, but drop that check before download so replacement decisions use current PATH
-    // state.
-    const configuredCheckCache = yield* Ref.make<CodexCapabilityCheck | null>(
-      initialConfiguredCheck,
-    );
-    const configuredCheck = Effect.gen(function* () {
-      const cached = yield* Ref.get(configuredCheckCache);
-      if (cached !== null) return cached;
-      const probed = yield* probeConfiguredRuntime;
-      yield* Ref.set(configuredCheckCache, probed);
-      return probed;
-    });
     /** The PATH Codex's own release, once a probe has read it. */
     const systemVersionOf = (check: CodexCapabilityCheck | null) =>
       check?.healthy ? check.version : null;

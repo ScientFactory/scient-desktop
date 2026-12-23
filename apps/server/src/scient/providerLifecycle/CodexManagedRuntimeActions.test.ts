@@ -525,7 +525,11 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
       Effect.gen(function* () {
         const sourceWhen = (unanswered: ReadonlyArray<"path" | "private">) =>
           fixture({ pathVersion: "99.0.0", privateCopy: true, unanswered }).pipe(
-            Effect.map(({ resolution }) => resolution.summary.source),
+            Effect.map(({ resolution, pathCodex }) => {
+              // One look at PATH Codex decides both the comparison and the selection.
+              expect(pathCodex.probes).toBeLessThan(2);
+              return resolution.summary.source;
+            }),
           );
         expect(yield* sourceWhen([])).toBe("scient_managed");
         expect(yield* sourceWhen(["path", "private"])).toBe("scient_managed");
