@@ -940,6 +940,8 @@ describe("an open Markdown document's two views", () => {
       await expect.poll(renderedText).toContain(needle + typed + token);
     }
     await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+    // Source can show the text before the switch places its caret, which would undo a click.
+    await expect.poll(() => paired()?.dataset.activeView).toBe("source");
     for (const [index, { needle, typed }] of steps.entries())
       await expect.poll(() => sourceRoot().textContent).toContain(`${needle}${typed}Wv${index}V`);
 
