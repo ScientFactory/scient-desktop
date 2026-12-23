@@ -732,61 +732,61 @@
     "muse": {
       "contractRevision": 2,
       "channel": "stable",
-      "version": "1.5.4-R11531.1",
+      "version": "1.5.5-R11585.1",
       "artifacts": {
         "darwin-arm64": {
           "artifactName": "muse-aarch64-macos",
-          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=muse-aarch64-macos",
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-macos",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "2b8add1e769f5cd2366996ef17e08c7d6a7da4e9cace1dbb7bc9d14f00ac1e6f"
+            "digest": "5912277c370f588216b182d2df9b747cf0cfe019cb68d4b3ea5b4a4642bde272"
           },
-          "size": 573070032
+          "size": 574962384
         },
         "darwin-x64": {
           "artifactName": "muse-x86-macos",
-          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=muse-x86-macos",
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-macos",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "e250ecac584a95b8469a86a2be52532f76b7659cedccfe1bd74302642ab31140"
+            "digest": "090887eea7ddd74cad650fb4974d35492e21fcb2daabfda57f93570dcdfec41e"
           },
-          "size": 601292608
+          "size": 603233152
         },
         "linux-arm64-glibc": {
           "artifactName": "muse-aarch64-linux",
-          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=muse-aarch64-linux",
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-linux",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "517597153eda8db27efa99b318e663b6e8efb7ea88f0c4131626a77ceda6c018"
+            "digest": "ca1f71034563d1542d8a0d3a78cf1f2ecc1aa9342fa2976de66de3f04e102a13"
           },
-          "size": 481547400
+          "size": 501273992
         },
         "linux-x64-glibc": {
           "artifactName": "muse-x86-linux",
-          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=muse-x86-linux",
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-linux",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "1c0648c6ebae998b31b94e5ff9f5d6779332ec4cd6b61b0e68b273905bb7f8c8"
+            "digest": "cd34211ca3e22a1847108c0ea2631a54f5e682b5c4ccda2312443685cde409af"
           },
-          "size": 539285880
+          "size": 562870904
         },
         "win32-arm64": {
           "artifactName": "muse-aarch64-windows.exe",
-          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=muse-aarch64-windows.exe",
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-windows.exe",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "bab0901207ca73a270673bdb20f13c51eaa385f66899371b4b8db8baafa12c43"
+            "digest": "6bb607ab39453283252582034f504776dbd9116da3563954b7ce68f1aedf8019"
           },
-          "size": 388759288
+          "size": 391575800
         },
         "win32-x64": {
           "artifactName": "muse-x86-windows.exe",
-          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=muse-x86-windows.exe",
+          "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-windows.exe",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "758a30c70e31c340eb7a150c5e2d511159594161f1f74364baac4759b730fc4d"
+            "digest": "99312f8592c9cc94ff487e289b81b4828487a3832cbc926ccb214e3dec9445a4"
           },
-          "size": 421867768
+          "size": 424959224
         }
       }
     }
