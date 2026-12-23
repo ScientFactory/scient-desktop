@@ -26,6 +26,7 @@ type SearchMeta =
       readonly wholeWord: boolean;
     }
   | { readonly action: "navigate"; readonly direction: -1 | 1 }
+  | { readonly action: "replaced"; readonly end: number }
   | { readonly action: "clear" };
 
 const scientMarkdownSearchPluginKey = new PluginKey<ScientMarkdownSearchState>(
@@ -152,6 +153,18 @@ export function scientMarkdownSearchPlugin(
             decorations: decorationsFor(transaction.doc, previous.matches, activeIndex),
           };
         }
+        if (meta?.action === "replaced") {
+          const replaced = configuredState(transaction.doc, previous, accepts);
+          const activeIndex = Math.max(
+            0,
+            replaced.matches.findIndex((match) => match.from >= meta.end),
+          );
+          return {
+            ...replaced,
+            activeIndex,
+            decorations: decorationsFor(transaction.doc, replaced.matches, activeIndex),
+          };
+        }
         if (!transaction.docChanged) return previous;
         return configuredState(transaction.doc, previous, accepts);
       },
@@ -179,6 +192,26 @@ export function navigateScientMarkdownSearch(
   return transaction.setMeta(scientMarkdownSearchPluginKey, {
     action: "navigate",
     direction,
+  } satisfies SearchMeta);
+}
+
+/**
+ * Replaces matches given in document order. The first match after the new text becomes active,
+ * wrapping to the first one, so replacing again never starts with text just inserted.
+ */
+export function replaceScientMarkdownSearchMatches(
+  transaction: Transaction,
+  matches: ReadonlyArray<ScientMarkdownSearchMatch>,
+  replacement: string,
+): Transaction {
+  const last = matches.at(-1);
+  if (!last) return transaction;
+  const priorSteps = transaction.steps.length;
+  for (const match of matches.toReversed())
+    transaction.insertText(replacement, match.from, match.to);
+  return transaction.setMeta(scientMarkdownSearchPluginKey, {
+    action: "replaced",
+    end: transaction.mapping.slice(priorSteps).map(last.to),
   } satisfies SearchMeta);
 }
 

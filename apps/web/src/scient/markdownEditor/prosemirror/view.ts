@@ -74,6 +74,7 @@ import {
   clearScientMarkdownSearch,
   configureScientMarkdownSearch,
   navigateScientMarkdownSearch,
+  replaceScientMarkdownSearchMatches,
   scientMarkdownSearchState,
 } from "./search";
 import {
@@ -1746,6 +1747,10 @@ export class ScientMarkdownEditorView {
         .setMeta(scientMarkdownTransactionOriginKey, "system")
         .setMeta("addToHistory", false),
     );
+    this.selectActiveFindMatch(view);
+  }
+
+  private selectActiveFindMatch(view: EditorView): void {
     const search = scientMarkdownSearchState(view.state);
     const match = search.matches[search.activeIndex];
     if (!match) return;
@@ -1762,19 +1767,12 @@ export class ScientMarkdownEditorView {
     const view = this.editorView;
     if (!view || !modeIsEditable(this.mode)) return false;
     const search = scientMarkdownSearchState(view.state);
-    if (search.matches.length === 0) return false;
-    let transaction = view.state.tr;
-    if (all) {
-      for (let index = search.matches.length - 1; index >= 0; index -= 1) {
-        const match = search.matches[index];
-        if (match) transaction = transaction.insertText(replacement, match.from, match.to);
-      }
-    } else {
-      const match = search.matches[search.activeIndex];
-      if (!match) return false;
-      transaction = transaction.insertText(replacement, match.from, match.to);
-    }
-    view.dispatch(transaction.scrollIntoView());
+    const targets = all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1);
+    if (targets.length === 0) return false;
+    view.dispatch(
+      replaceScientMarkdownSearchMatches(view.state.tr, targets, replacement).scrollIntoView(),
+    );
+    if (!all) this.selectActiveFindMatch(view);
     return true;
   }
 

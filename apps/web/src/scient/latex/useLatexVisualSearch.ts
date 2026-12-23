@@ -8,6 +8,7 @@ import {
   clearScientMarkdownSearch,
   configureScientMarkdownSearch,
   navigateScientMarkdownSearch,
+  replaceScientMarkdownSearchMatches,
   scientMarkdownSearchPlugin,
   scientMarkdownSearchState,
 } from "../markdownEditor/prosemirror/search";
@@ -76,9 +77,7 @@ function replaceByBlock(
       stop();
       return;
     }
-    let transaction = editor.state.tr;
-    for (const match of matches.toReversed())
-      transaction = transaction.insertText(replacement, match.from, match.to);
+    const transaction = replaceScientMarkdownSearchMatches(editor.state.tr, matches, replacement);
     editor.view.dispatch(index === 0 ? transaction.scrollIntoView() : transaction);
     // The editor refuses an edit its source cannot hold.
     if (editor.state.doc === expected || !commit()) {
@@ -169,6 +168,7 @@ export function useLatexVisualSearch(
       if (targets.length === 0) return false;
       stopReplacing.current();
       stopReplacing.current = replaceByBlock(editor, targets, replacement, commit);
+      if (!all) revealMatch();
       return true;
     },
     closeFind: close,
