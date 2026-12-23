@@ -296,8 +296,10 @@ export function derivePendingBackgroundWork(input: {
       taskId: `github-run:${run.url}`,
       kind: "monitor",
       awaited: true,
-      ...(run.watch.waitingAttempt === undefined ? {} : { needsUserAction: true as const }),
-      description: `Watching GitHub Actions run ${run.url.split("/").at(-1)}`,
+      ...(run.watch.waiting === undefined
+        ? {}
+        : { needsUserAction: true as const, needsUserActionAt: run.watch.waiting.since }),
+      description: `Actions #${run.url.split("/").at(-1)}`,
     });
   }
   // SCIENT-FORK:END

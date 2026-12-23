@@ -48,15 +48,21 @@ it("normalizes pasted URLs and rejects unrelated links", () => {
     assert.isNull(parseRunUrl(value));
 });
 it("only notifies once per approval wait and distinguishes failure from cancellation", () => {
-  const entry = { url, watch: { id: "one", waitingAttempt: 1 } };
-  assert.isUndefined(transition(entry, { ...run, status: "waiting" }));
-  assert.deepEqual(transition(entry, { ...run, status: "in_progress" })?.next, { id: "one" });
+  const now = "2026-12-23T10:00:00.000Z";
+  const watch = { id: "one", startedAt: now };
+  const entry = { url, watch: { ...watch, waiting: { attempt: 1, since: now } } };
+  assert.deepEqual(
+    transition({ url, watch }, { ...run, conclusion: "action_required" }, now)?.next,
+    entry.watch,
+  );
+  assert.isUndefined(transition(entry, { ...run, status: "waiting" }, now));
+  assert.deepEqual(transition(entry, { ...run, status: "in_progress" }, now)?.next, watch);
   for (const [conclusion, outcome] of [
     ["cancelled", "cancelled"],
     ["failure", "failed"],
     ["timed_out", "failed"],
   ] as const) {
-    const result = transition(entry, { ...run, conclusion });
+    const result = transition(entry, { ...run, conclusion }, now);
     assert.equal(
       result && "wake" in result ? result.wake.notification.outcome : undefined,
       outcome,
@@ -73,12 +79,12 @@ it.layer(layer)("Actions on a thread without a PR", (it) => {
         const threadId = ThreadId.make("actions-test");
         const get = () => engine.getThreadProjection(threadId);
         let i = 0;
-        const change = (action: "start" | "stop") =>
+        const change = (action: "start" | "stop", target = url) =>
           engine.dispatch({
             type: "thread.github-run.watch",
             commandId: CommandId.make("change-" + ++i),
             threadId,
-            url,
+            url: target,
             action,
           });
         yield* engine.dispatch({
@@ -107,6 +113,15 @@ it.layer(layer)("Actions on a thread without a PR", (it) => {
         );
         yield* stale;
         assert.equal((yield* get()).messages.length, 0);
+        const other = url + "7";
+        yield* change("start", other);
+        const offline = yield* makeSweep(() => Effect.fail("retry" as const));
+        for (let j = 0; j < 10; j++) yield* offline;
+        const refused = yield* makeSweep(() => Effect.fail("unavailable" as const));
+        yield* refused;
+        assert.lengthOf((yield* get()).thread.githubRuns ?? [], 2);
+        yield* change("stop", other);
+        assert.isEmpty((yield* get()).messages);
         const waiting = yield* makeSweep(() =>
           Effect.succeed({ ...run, status: "waiting", conclusion: null }),
         );
@@ -116,23 +131,53 @@ it.layer(layer)("Actions on a thread without a PR", (it) => {
           (yield* get()).messages.map((m) => m.notification?.outcome),
           ["updated"],
         );
+        assert.isString((yield* get()).thread.githubRuns?.[0]?.watch.waiting?.since);
+        // The first notice is still starting. A second run's approval queues behind it.
+        yield* change("start", other);
+        yield* waiting;
+        const queued = Effect.gen(function* () {
+          return (yield* get()).runs.filter((r) => r.status === "queued");
+        });
+        assert.lengthOf(yield* queued, 1);
+        yield* change("stop", other);
+        assert.isEmpty(yield* queued);
+        yield* change("start", other);
+        yield* waiting;
+        const finishOther = yield* makeSweep((_, id) =>
+          Effect.succeed(
+            id === Number(other.split("/").at(-1))
+              ? run
+              : { ...run, status: "waiting", conclusion: null },
+          ),
+        );
+        yield* finishOther;
+        const [last] = yield* queued;
+        assert.equal(
+          (yield* get()).messages.find((m) => m.id === last?.userMessageId)?.notification?.outcome,
+          "completed",
+        );
+        assert.lengthOf(yield* queued, 1);
+        yield* change("stop", other);
+        assert.isEmpty(yield* queued);
         const finished = yield* makeSweep(() => Effect.succeed(run));
         yield* finished;
         yield* finished;
         const result = yield* get();
         assert.isUndefined(result.thread.githubRuns);
-        assert.sameMembers(
-          result.messages.map((m) => m.notification?.outcome),
-          ["updated", "completed"],
+        const [completion] = yield* queued;
+        assert.lengthOf(yield* queued, 1);
+        assert.equal(
+          result.messages.find((m) => m.id === completion?.userMessageId)?.notification?.outcome,
+          "completed",
         );
-        assert.deepEqual(result.runs.map((r) => r.status).sort(), ["queued", "starting"]);
-        yield* change("start");
+        yield* change("start", other);
         yield* engine.dispatch({
           type: "thread.stop",
           threadId,
           commandId: CommandId.make("stop-all"),
         });
         assert.isUndefined((yield* get()).thread.githubRuns);
+        assert.isEmpty(yield* queued);
       }),
   );
 });

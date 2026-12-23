@@ -1773,6 +1773,9 @@ const make = Effect.gen(function* () {
       if (Option.isSome(unsettled)) return true;
       // Settling ends every watch; one the agent started after asking to settle must outlive it.
       if (
+        records.thread.githubRuns?.some(
+          ({ watch }) => !DateTime.isLessThan(DateTime.makeUnsafe(watch.startedAt), requestedAt),
+        ) || // SCIENT-FORK
         threadPullRequestsOf(records.thread).some(
           (link) =>
             link.watch !== undefined &&
@@ -2421,6 +2424,7 @@ const make = Effect.gen(function* () {
       hasStoppableRun ||
       hasPendingRecovery ||
       child.thread.limitRecovery?.autoResume === true ||
+      (child.thread.githubRuns?.length ?? 0) > 0 || // SCIENT-FORK
       (child.thread.pullRequests ?? []).some((link) => link.watch !== undefined) ||
       derivePendingBackgroundWork({
         latestRun,

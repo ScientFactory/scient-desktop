@@ -8,6 +8,7 @@ import {
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -23,7 +24,7 @@ type Reader = NonNullable<SourceControlDriverInstance["workflowRun"]>;
 type Result = Effect.Success<ReturnType<Reader>>;
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(GithubRunWatch)));
 
-export function transition(entry: GithubRunWatch, run: Result | null) {
+export function transition(entry: GithubRunWatch, run: Result | null, now: string) {
   const { url, watch } = entry;
   const notify = (
     summary: string,
@@ -34,7 +35,7 @@ export function transition(entry: GithubRunWatch, run: Result | null) {
     next,
     wake: {
       text: `${summary} (${url}). ${next ? "Scient is still watching. Check the deployment requirements before taking action." : "Scient stopped watching this run."}`,
-      notification: { source: { kind: "monitor" as const }, outcome, summary },
+      notification: { source: { kind: "monitor" as const, githubRunUrl: url }, outcome, summary },
     },
   });
   if (!run)
@@ -44,26 +45,26 @@ export function transition(entry: GithubRunWatch, run: Result | null) {
       null,
     );
   const label = `GitHub Actions run ${url.split("/").at(-1)} on ${run.headSha.slice(0, 10)} (attempt ${run.attempt})`;
-  if (run.status === "completed") {
+  if (run.status === "completed" && run.conclusion !== "action_required") {
     const conclusion = run.conclusion ?? "unknown";
     const outcome =
       conclusion === "success"
         ? "completed"
         : conclusion === "cancelled"
           ? "cancelled"
-          : ["failure", "timed_out", "startup_failure", "action_required"].includes(conclusion)
+          : ["failure", "timed_out", "startup_failure"].includes(conclusion)
             ? "failed"
             : "unknown";
     return notify(`${label} finished with conclusion ${conclusion}`, outcome, null);
   }
-  if (run.status === "waiting") {
-    if (watch.waitingAttempt === run.attempt) return;
+  if (run.status === "waiting" || run.conclusion === "action_required") {
+    if (watch.waiting?.attempt === run.attempt) return;
     return notify(`${label} is waiting. Check for a pending approval`, "updated", {
-      id: watch.id,
-      waitingAttempt: run.attempt,
+      ...watch,
+      waiting: { attempt: run.attempt, since: now },
     });
   }
-  if (watch.waitingAttempt !== undefined) return { expected: watch, next: { id: watch.id } };
+  if (watch.waiting) return { expected: watch, next: { id: watch.id, startedAt: watch.startedAt } };
 }
 
 /** A single GitHub request per run across all watching threads. No agent turn during quiet reads. */
@@ -78,18 +79,20 @@ export const makeSweep = Effect.fn("GithubRunWatch.makeSweep")(function* (read: 
       SELECT thread_id, json_extract(payload_json,'$.githubRuns') AS runs
       FROM orchestration_v2_projection_threads INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
       WHERE ${sql.literal(PULL_REQUEST_WATCH_CANDIDATE_CONDITION)}
-        AND json_type(payload_json,'$.githubRuns[0]') IS NOT NULL
+        AND json_valid(payload_json) AND json_type(payload_json,'$.githubRuns[0]') IS NOT NULL
         AND json_extract(payload_json,'$.handoff.state') IS NOT 'departed'
     `;
     const groups = new Map<string, Array<{ threadId: ThreadId; entry: GithubRunWatch }>>();
+    const live = new Set<string>();
     for (const row of rows) {
       for (const entry of yield* decode(row.runs)) {
+        live.add(entry.watch.id);
         const group = groups.get(entry.url) ?? [];
         group.push({ threadId: ThreadId.make(row.thread_id), entry });
         groups.set(entry.url, group);
       }
     }
-    for (const key of failures.keys()) if (!groups.has(key)) failures.delete(key);
+    for (const key of failures.keys()) if (!live.has(key)) failures.delete(key);
     yield* Effect.forEach(
       groups,
       ([url, group]) =>
@@ -102,14 +105,18 @@ export const makeSweep = Effect.fn("GithubRunWatch.makeSweep")(function* (read: 
               onSuccess: (run) => run,
             }),
           );
-          if (result === "limited") return;
-          if (result === "retry") {
-            const count = (failures.get(url) ?? 0) + 1;
-            failures.set(url, count);
-            if (count < 8) return;
-          } else failures.delete(url);
+          // A transport outage can outlast the build. Only repeated access or invalid
+          // response errors end a registration, and a new watcher gets its own retries.
+          if (result === "limited" || result === "retry") return;
+          const now = DateTime.formatIso(yield* DateTime.now);
           for (const { threadId, entry } of group) {
-            const action = transition(entry, typeof result === "string" ? null : result);
+            const key = entry.watch.id;
+            if (result === "unavailable") {
+              const count = (failures.get(key) ?? 0) + 1;
+              failures.set(key, count);
+              if (count < 8) continue;
+            } else failures.delete(key);
+            const action = transition(entry, result === "unavailable" ? null : result, now);
             if (!action) continue;
             const uuid = yield* random.uuidV4();
             yield* engine

@@ -17434,7 +17434,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             )).messages;
     const bufferedMessageIds = new Set(
-      queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
+      queuedMessages
+        .filter((message) => {
+          const source = message.notification?.source;
+          return (
+            isBufferedProviderNotification(message) ||
+            (source?.kind === "monitor" && source.githubRunUrl !== undefined)
+          );
+        })
+        .map((message) => message.id),
     );
     for (const run of runs) {
       // A resumed queue can have a lower ordinal than a pending continuation source.
@@ -21173,15 +21181,53 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
         } else if (
-          !prior ||
-          (typeof action !== "string" &&
-            (action.expected.id !== prior.id ||
-              action.expected.waitingAttempt !== prior.waitingAttempt ||
-              !active))
+          typeof action !== "string" &&
+          (!prior ||
+            action.expected.id !== prior.id ||
+            action.expected.waiting?.attempt !== prior.waiting?.attempt ||
+            action.expected.waiting?.since !== prior.waiting?.since ||
+            !active)
         )
           break;
+
+        // A new state supersedes any queued notice for this URL. Cancel it under
+        // the registration lock, including a final wake whose watch already ended.
+        const queued = (yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: ["queued"],
+        })).runs;
+        if (queued.length) {
+          const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+            messageIds: queued.map((r) => r.userMessageId),
+          });
+          const superseded = new Set(
+            messages
+              .filter(
+                (m) =>
+                  m.notification?.source.kind === "monitor" &&
+                  m.notification.source.githubRunUrl === url,
+              )
+              .map((m) => m.id),
+          );
+          for (const run of queued) {
+            if (superseded.has(run.userMessageId))
+              yield* dispatchQueuedRunCancel(
+                {
+                  type: "queued-run.cancel",
+                  commandId: command.commandId,
+                  threadId: thread.id,
+                  runId: run.id,
+                },
+                events,
+              );
+          }
+        }
+        if (action === "stop" && !prior) break;
         const next =
-          action === "start" ? { id: command.commandId } : action === "stop" ? null : action.next;
+          action === "start"
+            ? { id: command.commandId, startedAt: DateTime.formatIso(yield* DateTime.now) }
+            : action === "stop"
+              ? null
+              : action.next;
         const remaining = runs.filter((entry) => entry.url !== url);
         if (next) remaining.push({ url, watch: next });
         yield* emit(

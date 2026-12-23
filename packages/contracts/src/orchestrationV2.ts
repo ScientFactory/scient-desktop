@@ -681,7 +681,11 @@ export const sameThreadGroup = (
 // SCIENT-FORK:START — a distinct registration survives retries of the same workflow.
 export const GithubRunWatch = Schema.Struct({
   url: TrimmedNonEmptyString,
-  watch: Schema.Struct({ id: Schema.String, waitingAttempt: Schema.optional(PositiveInt) }),
+  watch: Schema.Struct({
+    id: Schema.String,
+    startedAt: IsoDateTime,
+    waiting: Schema.optional(Schema.Struct({ attempt: PositiveInt, since: IsoDateTime })),
+  }),
 });
 export type GithubRunWatch = typeof GithubRunWatch.Type;
 // SCIENT-FORK:END
@@ -1905,6 +1909,7 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     CommandNotificationSource,
     Schema.Struct({
       kind: Schema.Literal("monitor"),
+      githubRunUrl: Schema.optional(TrimmedNonEmptyString), // SCIENT-FORK: identify queued Actions wakes.
       pullRequest: Schema.optional(MonitorPullRequestStamp),
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
