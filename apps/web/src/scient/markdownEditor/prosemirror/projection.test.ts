@@ -203,8 +203,8 @@ describe("Scient ProseMirror projection", () => {
     );
   });
 
-  it("serializes a task checkbox change without touching the following block", () => {
-    const source = "- [x] Complete\n- [ ] Pending\n\nFollowing  bytes.\n";
+  it("changes one character of the source for a task checkbox", () => {
+    const source = "- [x] Complete\n- [X]  _Pending_\n\nFollowing  bytes.\n";
     const state = new ScientProseMirrorSession({ source, revision: "sha256:before" });
     const list = state.state.doc.firstChild!;
     const firstItemPosition = 1;
@@ -216,8 +216,7 @@ describe("Scient ProseMirror projection", () => {
       "user",
     );
 
-    expect(state.session.draftSource).toContain("- [ ] Complete\n- [ ] Pending");
-    expect(state.session.draftSource.endsWith("\n\nFollowing  bytes.\n")).toBe(true);
+    expect(state.session.draftSource).toBe(source.replace("[x]", "[ ]"));
   });
 
   // regression: the outer item of `- - [ ] task` got the checkbox.
@@ -230,14 +229,17 @@ describe("Scient ProseMirror projection", () => {
       });
       return items;
     };
-    const state = new ScientProseMirrorSession({ source: "- - [ ] task\n", revision: "r" });
+    const state = new ScientProseMirrorSession({
+      source: "- - [ ] task\n- [X] next\n",
+      revision: "r",
+    });
     const [outer, inner] = itemsOf(state);
     expect([outer!.taskChecked, inner!.taskChecked]).toEqual([null, false]);
     state.applyTransaction(
       state.state.tr.setNodeMarkup(inner!.position, undefined, { taskChecked: true }),
       "user",
     );
-    expect(state.session.draftSource).toBe("- - [x] task\n");
+    expect(state.session.draftSource).toBe("- - [x] task\n- [X] next\n");
 
     for (const source of [
       "- > [ ] quoted\n",

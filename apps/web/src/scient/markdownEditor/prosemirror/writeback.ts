@@ -550,10 +550,9 @@ export class ScientMarkdownWriteback {
   }
 
   /**
-   * A narrow patch of `original` reading back alone as `node`; what it shares with `previous`'s
-   * proven patch is not proven again. An edit outside `isInlineEdit` (syntax the ledger reads
-   * its own way) is read back as a fresh parse would, alone, unless the table is one the ledger
-   * reads row by row as markdown-it does (`readsAsPipeTable`), each row already proven.
+   * A narrow patch of `original` reading back alone as `node`, or null. Read back as a fresh
+   * parse would, unless every edit is in line or ticks a task (nothing moves), or the table is
+   * one the ledger reads row by row (`readsAsPipeTable`). What `previous` proved is kept.
    */
   private narrowPatch(
     node: ProseMirrorNode,
@@ -573,8 +572,8 @@ export class ScientMarkdownWriteback {
     const table = node.type.name === "table";
     const body = table ? tableBodyStartOf(patch.source, 0) : -1;
     if (!(
-      patch.edits.every((edit) =>
-        isInlineEdit(patch.source, edit.start, edit.end, edit.removed, body),
+      patch.edits.every(
+        (edit) => edit.task || isInlineEdit(patch.source, edit.start, edit.end, edit.removed, body),
       ) ||
       (table && readsAsPipeTable(patch.source, patch.edits)) ||
       this.readsBackAlone(node, patch.source)
