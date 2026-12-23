@@ -78,7 +78,6 @@ export function useMarkdownFileLinks(input: {
     reportFailure: false,
     refresh: true,
   });
-  const mountedRef = useRef(true);
   const linkOpenRequestRef = useRef(0);
   const linkFeedbackToastRef = useRef<ReturnType<typeof anchoredToastManager.add> | null>(null);
 
@@ -93,7 +92,7 @@ export function useMarkdownFileLinks(input: {
     return linkOpenRequestRef.current;
   });
   const showLinkFeedback = useStableCallback((anchor: HTMLElement, title: string) => {
-    if (!mountedRef.current || !anchor.isConnected) return;
+    if (!anchor.isConnected) return;
     dismissLinkFeedback();
     linkFeedbackToastRef.current = anchoredToastManager.add({
       data: { tooltipStyle: true },
@@ -103,15 +102,13 @@ export function useMarkdownFileLinks(input: {
     });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks component liveness in a ref and dismisses the link feedback toast on unmount
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      linkOpenRequestRef.current += 1;
-      dismissLinkFeedback();
-    };
-  }, [dismissLinkFeedback]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops an unanswered open and closes its toast when the document closes
+  useEffect(
+    () => () => {
+      beginLinkOpen();
+    },
+    [beginLinkOpen],
+  );
 
   // Bind link resolution to the click: discard answers after a newer click, editor unmount, or
   // anchor detach. A stalled environment must degrade like an unavailable one; only unique
@@ -142,7 +139,7 @@ export function useMarkdownFileLinks(input: {
             FILE_LINK_RESOLVE_WAIT_MS,
             null,
           );
-    if (!mountedRef.current || request !== linkOpenRequestRef.current || !anchor.isConnected) {
+    if (request !== linkOpenRequestRef.current || !anchor.isConnected) {
       return;
     }
     const location = linkOpenLocation({
@@ -189,7 +186,7 @@ export function useMarkdownFileLinks(input: {
   const openIfListed = async (relativePath: string): Promise<boolean> => {
     const request = beginLinkOpen();
     const { result, entry } = await listEntry(relativePath);
-    if (!mountedRef.current || request !== linkOpenRequestRef.current) return true;
+    if (request !== linkOpenRequestRef.current) return true;
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     if (entry === undefined || entry.kind === "directory") return false;
     onOpenFile(relativePath);
@@ -198,7 +195,7 @@ export function useMarkdownFileLinks(input: {
   const openWorkspaceFile = async (relativePath: string, anchor: HTMLElement) => {
     const request = beginLinkOpen();
     const { result, entry } = await listEntry(relativePath);
-    if (!mountedRef.current || request !== linkOpenRequestRef.current || !anchor.isConnected) {
+    if (request !== linkOpenRequestRef.current || !anchor.isConnected) {
       return;
     }
     if (entry) {

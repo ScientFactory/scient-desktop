@@ -1,5 +1,4 @@
 import type { EnvironmentId, ProjectListEntriesResult } from "@t3tools/contracts";
-import { useLayoutEffect, useRef } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 
@@ -43,22 +42,11 @@ export function useWikiLinkTargets(input: {
     (path) => wikiLinkCandidatePathSet.has(path),
   );
 
-  const markdownPathSetRef = useRef<ReadonlySet<string>>(markdownPathSet);
-  const entriesTruncatedRef = useRef(listing?.truncated ?? true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the markdown path set for link-resolution callbacks to read
-  useLayoutEffect(() => {
-    markdownPathSetRef.current = markdownPathSet;
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring whether directory entries are truncated for link-resolution callbacks to read
-  useLayoutEffect(() => {
-    entriesTruncatedRef.current = listing?.truncated ?? true;
-  });
-
   const wikiLinkTargetExists = (target: string): boolean | null => {
     const resolved = resolveWikiLinkPath(documentPath, target);
     if (resolved === null) return false;
-    if (markdownPathSetRef.current.has(resolved)) return true;
-    return entriesTruncatedRef.current ? null : false;
+    if (markdownPathSet.has(resolved)) return true;
+    return (listing?.truncated ?? true) ? null : false;
   };
   const onWikiLinkSelected = (path: string) => {
     setStoredRecentWikiLinkPaths((current) =>
