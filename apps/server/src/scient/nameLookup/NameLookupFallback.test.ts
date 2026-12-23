@@ -266,6 +266,9 @@ it.effect("gives local connectors the proxy, and never over one set for the conn
       expect(own).toMatchObject({ HTTPS_PROXY: "http://corp.example:3128" });
       expect(own).not.toHaveProperty("https_proxy");
       expect(own).not.toHaveProperty("NODE_USE_ENV_PROXY");
+      const exclusions = yield* environmentOf({ NO_PROXY: "internal.example" });
+      expect(exclusions.no_proxy).toMatch(/^internal\.example,/u);
+      expect(exclusions.NO_PROXY).toBe(exclusions.no_proxy);
     }),
   ).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.provide(NodeServices.layer)),
 );

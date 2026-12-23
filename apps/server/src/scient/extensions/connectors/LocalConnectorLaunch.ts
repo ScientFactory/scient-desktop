@@ -76,25 +76,10 @@ export const resolveLocalLaunch = Effect.fn("LocalConnectorLaunch.resolve")(func
   if (unavailable !== undefined) return yield* new LocalLaunchError({ message: unavailable });
 
   const platform = yield* HostProcess.Platform;
-  // The user's login environment without Scient's internals, as agents get it.
-  const environment: Record<string, string> = {};
-  for (const [name, value] of Object.entries(
-    agentProcessEnvironment({
-      baseEnv: yield* HostProcess.Environment,
-      // Set below, keys filled in; named here so a proxy among them is the only one.
-      instanceEnvironment: Object.keys(template.environment).map((name) => ({
-        name,
-        value: "",
-        sensitive: false,
-      })),
-      platform,
-    }),
-  )) {
-    if (value !== undefined) environment[name] = value;
-  }
-  for (const [name, value] of Object.entries(template.environment)) {
+  const configured: Array<{ name: string; value: string; sensitive: boolean }> = [];
+  for (const [name, stored] of Object.entries(template.environment)) {
     let missing: string | undefined;
-    environment[name] = value.replace(SECRET_PATTERN, (_match, key: string) => {
+    const value = stored.replace(SECRET_PATTERN, (_match, key: string) => {
       const secret = secrets[key];
       if (secret === undefined) missing = key;
       return secret ?? "";
@@ -104,6 +89,18 @@ export const resolveLocalLaunch = Effect.fn("LocalConnectorLaunch.resolve")(func
         message: `The key for ${missing} is missing. Remove this connector and add it again.`,
       });
     }
+    configured.push({ name, value, sensitive: false });
+  }
+  // The user's login environment without Scient's internals, as agents get it.
+  const environment: Record<string, string> = {};
+  for (const [name, value] of Object.entries(
+    agentProcessEnvironment({
+      baseEnv: yield* HostProcess.Environment,
+      instanceEnvironment: configured,
+      platform,
+    }),
+  )) {
+    if (value !== undefined) environment[name] = value;
   }
 
   if (template.runtime === "scient-node") {
