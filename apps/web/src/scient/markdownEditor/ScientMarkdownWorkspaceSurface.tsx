@@ -512,8 +512,9 @@ function ScientMarkdownWorkspaceSurfaceOwner(
     if (behind || !focusedBeforeCatchUpRef.current) return;
     focusedBeforeCatchUpRef.current = false;
     // Back where the writer was, unless they went elsewhere meanwhile.
-    const focused = document.activeElement;
-    if (focused === null || focused === document.body) controller.focus();
+    // The document's own window: a popped-out thread is drawn into another one.
+    const { activeElement, body } = controller.view?.dom.ownerDocument ?? document;
+    if (activeElement === null || activeElement === body) controller.focus();
   });
   const handOffToSource = useStableCallback((error: unknown) => setHandedOff({ error }));
   const [catchUp] = useState(() =>

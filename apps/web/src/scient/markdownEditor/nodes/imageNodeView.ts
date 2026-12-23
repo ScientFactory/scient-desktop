@@ -252,7 +252,7 @@ class ScientImageNodeView implements NodeView {
       this.replacing ||
       this.pendingReplacement ||
       this.pendingMenu !== null ||
-      this.dom.contains(document.activeElement)
+      this.dom.contains(this.dom.ownerDocument.activeElement)
     )
       return false;
     this.root.unmount();
@@ -276,7 +276,9 @@ class ScientImageNodeView implements NodeView {
     if (node.type !== this.node.type) return false;
     if (node === this.node) return true;
     const typing =
-      !this.applying && document.activeElement === this.caption && this.captionEditable()
+      !this.applying &&
+      this.caption.ownerDocument.activeElement === this.caption &&
+      this.captionEditable()
         ? { text: this.caption.value, selection: textareaSelection(this.caption) }
         : null;
     // An upload owns the image version it started from, including its alt/title.
@@ -588,7 +590,7 @@ class ScientImageNodeView implements NodeView {
     this.captionActive = true;
     this.captionTarget = this.node;
     this.renderCaption();
-    if (document.activeElement !== this.caption) {
+    if (this.caption.ownerDocument.activeElement !== this.caption) {
       this.caption.focus({ preventScroll: true });
       this.caption.setSelectionRange(this.caption.value.length, this.caption.value.length);
     }
@@ -624,7 +626,7 @@ class ScientImageNodeView implements NodeView {
   private readonly handleCompositionEnd = () => {
     this.composing = false;
     this.publishCaption();
-    if (document.activeElement !== this.caption) this.handleCaptionBlur();
+    if (this.caption.ownerDocument.activeElement !== this.caption) this.handleCaptionBlur();
   };
   private publishCaption(): void {
     if (!this.captionActive || this.captionTarget !== this.node || this.referenceLabel() !== null)

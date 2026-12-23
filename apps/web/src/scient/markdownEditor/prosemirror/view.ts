@@ -648,8 +648,8 @@ export class ScientMarkdownEditorView {
       this.nestedCarets.forgetHandoff();
       const composing = this.isComposing();
       // Blurring ends a composition; ProseMirror commits its text a little later.
-      if (view && view.dom.contains(document.activeElement))
-        (document.activeElement as HTMLElement | null)?.blur();
+      const focused = view?.dom.ownerDocument.activeElement ?? null;
+      if (focused !== null && view?.dom.contains(focused)) (focused as HTMLElement).blur();
       if (composing) this.closeInputAfterComposition();
       else this.acceptsInput = false;
     }
@@ -673,7 +673,7 @@ export class ScientMarkdownEditorView {
   private fieldComposing(): boolean {
     const field = this.fieldComposition;
     if (field === null || !field.isConnected) return false;
-    const focused = document.activeElement;
+    const focused = field.ownerDocument.activeElement;
     return focused !== null && field.contains(focused);
   }
 

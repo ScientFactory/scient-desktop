@@ -1,0 +1,276 @@
+import { render } from "../../../../test/render";
+import "../../../index.css";
+
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { NodeSelection, TextSelection } from "prosemirror-state";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vitest/browser";
+
+import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
+import { RetainedSourceUndoContext } from "~/scient/fileSurfaces/retainedSourceUndo";
+
+import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurface";
+import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
+import { MarkdownPersistenceRegistry } from "../persistence/markdownPersistenceRegistry";
+import { markdownViewGroup } from "../persistence/useMarkdownPersistenceLease";
+import { ScientMarkdownEditorView } from "../prosemirror/view";
+import { MarkdownPairedViews } from "./MarkdownPairedViews";
+import type { MarkdownViewKind, MarkdownViewSwitch } from "./markdownViewSwitch";
+
+/** One document open twice, as the side panel and the file dialog over it can have it. */
+function openDocument(name: string, source: string) {
+  const target = {
+    environmentId: EnvironmentId.make(`two-panels-${name}`),
+    cwd: `/two-panels-${name}`,
+    relativePath: "notes.md",
+  };
+  const disk = { source, revision: "initial" };
+  const registry = new MarkdownPersistenceRegistry({
+    checkpointStore: createTestCheckpointStore(),
+    createTransport: () => ({
+      write: async (intent) => {
+        disk.source = intent.source;
+        disk.revision += "!";
+        return { revision: disk.revision };
+      },
+      read: async () => ({ ...disk }),
+      classifyFailure: () => "terminal",
+      subscribe: () => () => {},
+      project: () => {},
+    }),
+  });
+  const initial = {
+    relativePath: target.relativePath,
+    contents: source,
+    revision: disk.revision,
+    byteLength: source.length,
+    truncated: false,
+  };
+  const acquire = () => registry.acquire(target, initial, undefined, markdownViewGroup(name))!;
+  return { target, disk, acquire };
+}
+
+async function openPanel(
+  document_: ReturnType<typeof openDocument>,
+  kind: "panel" | "dialog",
+  initial: MarkdownViewKind,
+  container = document.createElement("div"),
+) {
+  const { target } = document_;
+  const lease = document_.acquire();
+  const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
+  let handle: MarkdownViewSwitch | null = null;
+  container.style.cssText = "display:flex;width:800px;height:240px";
+  const screen = await render(
+    <RetainedSourceUndoContext value={kind === "panel"}>
+      <MarkdownPairedViews
+        persistence={lease}
+        requested={initial}
+        revealRequestId={0}
+        revealLine={null}
+        onActivated={() => {}}
+        onSwitch={(next) => {
+          handle = next;
+        }}
+        rendered={(binding) => (
+          <ScientMarkdownWorkspaceSurface
+            persistence={lease}
+            viewBinding={binding}
+            ariaLabel={`Rendered ${kind}`}
+          />
+        )}
+        source={(binding) => (
+          <MarkdownSourceSurface
+            persistence={lease}
+            viewBinding={binding}
+            {...target}
+            composerDraftTarget={{
+              environmentId: target.environmentId,
+              threadId: ThreadId.make(`two-panels-${kind}`),
+            }}
+            resolvedTheme="light"
+            revealRequestId={0}
+            wordWrap={false}
+            onPostRender={() => {}}
+          />
+        )}
+      />
+    </RetainedSourceUndoContext>,
+    { container, router: false },
+  );
+  const rich = () =>
+    (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find((controller) =>
+      container.contains(controller.view?.dom ?? null),
+    ) ?? null;
+  const source = () =>
+    container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]') ?? null;
+  let open = true;
+  const close = async () => {
+    if (!open) return;
+    open = false;
+    await screen[Symbol.asyncDispose]();
+    lease.release();
+  };
+  return {
+    lease,
+    rich,
+    source,
+    async show(next: MarkdownViewKind) {
+      handle!.request(next);
+      await expect
+        .poll(() => handle!.getState())
+        .toMatchObject({ active: next, status: { kind: "idle" } });
+    },
+    viewSwitch: () => handle!,
+    close,
+    [Symbol.asyncDispose]: close,
+  };
+}
+
+type Panel = Awaited<ReturnType<typeof openPanel>>;
+
+/** Types at the end of the first paragraph of the panel's Rendered view. */
+async function typeInRendered(panel: Panel, text: string) {
+  await expect.poll(panel.rich).not.toBeNull();
+  const view = panel.rich()!.view!;
+  const end = view.state.doc.child(0).nodeSize - 1;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)));
+  view.focus();
+  await userEvent.keyboard(text);
+}
+
+/** Types at the end of the first line of the panel's Source view. */
+async function typeInSource(panel: Panel, text: string) {
+  await expect.poll(panel.source).not.toBeNull();
+  await userEvent.click(panel.source()!);
+  await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}");
+  await userEvent.keyboard(text);
+}
+
+const undo = () => userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+const redo = () => userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+
+describe("one Markdown document open in the side panel and the file dialog", () => {
+  it("shows each panel's typing in the other and keeps one undo order, byte for byte", async () => {
+    const source = "שלום alpha\r\n\r\nSecond paragraph.\r\n";
+    const document_ = openDocument("one-order", source);
+    const text = (first: string) => source.replace("alpha", first);
+    await using panel = await openPanel(document_, "panel", "source");
+    await using dialog = await openPanel(document_, "dialog", "rendered");
+    const draft = () => panel.lease.getSnapshot().draftSource;
+
+    await typeInSource(panel, "1");
+    await expect.poll(draft).toBe(text("alpha1"));
+    await expect.poll(() => dialog.rich()?.view?.dom.textContent).toContain("alpha1");
+    await typeInRendered(dialog, "2");
+    await expect.poll(draft).toBe(text("alpha12"));
+    await expect.poll(() => panel.source()?.textContent).toContain("alpha12");
+    await typeInSource(panel, "3");
+    await expect.poll(draft).toBe(text("alpha123"));
+
+    // The dialog's undo takes the panel's last step back first, then its own, and shows each.
+    dialog.rich()!.view!.focus();
+    await undo();
+    await expect.poll(draft).toBe(text("alpha12"));
+    await expect.poll(() => dialog.rich()!.view!.dom.textContent).toContain("alpha12Second");
+    await undo();
+    await expect.poll(draft).toBe(text("alpha1"));
+    await expect.poll(() => panel.source()?.textContent).not.toContain("alpha12");
+    // The panel redoes what the dialog undid, and undoes everything.
+    await userEvent.click(panel.source()!);
+    await redo();
+    await expect.poll(draft).toBe(text("alpha12"));
+    await undo();
+    await undo();
+    await expect.poll(draft).toBe(source);
+    await expect
+      .poll(() => dialog.rich()!.view!.dom.textContent)
+      .toBe("שלום alphaSecond paragraph.");
+  });
+
+  it("switches views in either panel without moving the other's, both on the newest text", async () => {
+    const document_ = openDocument("switching", "alpha\n\nSecond paragraph.\n");
+    await using panel = await openPanel(document_, "panel", "rendered");
+    await using dialog = await openPanel(document_, "dialog", "rendered");
+    const draft = () => panel.lease.getSnapshot().draftSource;
+    let first = "alpha";
+    for (const key of ["a", "b", "c"]) {
+      await typeInRendered(dialog, key);
+      first += key;
+      await expect.poll(draft).toBe(`${first}\n\nSecond paragraph.\n`);
+      await dialog.show("source");
+      expect(panel.viewSwitch().getState().active).toBe("rendered");
+      await typeInSource(dialog, key.toUpperCase());
+      first += key.toUpperCase();
+      await expect.poll(draft).toBe(`${first}\n\nSecond paragraph.\n`);
+      await expect.poll(() => panel.rich()!.view!.dom.textContent).toContain(first);
+      await typeInRendered(panel, ".");
+      first += ".";
+      await expect.poll(draft).toBe(`${first}\n\nSecond paragraph.\n`);
+      await dialog.show("rendered");
+      await expect.poll(() => dialog.rich()!.view!.dom.textContent).toContain(first);
+    }
+  });
+
+  it("goes on after the dialog closes: its unsaved text, its undo and the save", async () => {
+    const document_ = openDocument("closing", "alpha\n\nSecond paragraph.\n");
+    await using panel = await openPanel(document_, "panel", "rendered");
+    const dialog = await openPanel(document_, "dialog", "source");
+    await typeInSource(dialog, " typed");
+    await dialog.close();
+    const draft = () => panel.lease.getSnapshot().draftSource;
+    expect(draft()).toBe("alpha typed\n\nSecond paragraph.\n");
+    await expect.poll(() => document_.disk.source, { timeout: 5_000 }).toBe(draft());
+    await typeInRendered(panel, "!");
+    await expect.poll(draft).toBe("alpha typed!\n\nSecond paragraph.\n");
+    await undo();
+    await expect.poll(draft).toBe("alpha typed\n\nSecond paragraph.\n");
+    await undo();
+    await expect.poll(draft).toBe("alpha\n\nSecond paragraph.\n");
+    await expect.poll(() => document_.disk.source, { timeout: 5_000 }).toBe(draft());
+  });
+});
+
+describe("a Markdown document in a popped-out window", () => {
+  it("knows its own focus: keeps a composing equation field and drops focus on a switch", async () => {
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width:820px;height:300px;border:0";
+    document.body.append(frame);
+    const popout = frame.contentDocument!;
+    // As a thread pop-out does, so its nodes are made by this page.
+    popout.createElement = document.createElement.bind(document);
+    const container = document.createElement("div");
+    popout.body.append(container);
+    try {
+      const document_ = openDocument("popout", "Line with $x^2$ math.\n\nSecond.\n");
+      await using panel = await openPanel(document_, "panel", "rendered", container);
+      await expect.poll(panel.rich).not.toBeNull();
+      const controller = panel.rich()!;
+      const view = controller.view!;
+      let math = -1;
+      view.state.doc.descendants((node, position) => {
+        if (node.type.name === "inline_math") math = position;
+      });
+      view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, math)));
+      const field = await vi.waitFor(() => {
+        const found = view.dom.querySelector<HTMLTextAreaElement>(".scient-markdown-math-source");
+        if (found === null) throw new Error("The equation field is not open yet.");
+        return found;
+      });
+      field.focus();
+      expect(popout.activeElement).toBe(field);
+      field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+      expect(controller.isComposing()).toBe(true);
+      expect(panel.viewSwitch().request("source")).toBe("deferred");
+      field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+      await expect
+        .poll(() => panel.viewSwitch().getState())
+        .toMatchObject({ active: "source", status: { kind: "idle" } });
+      expect(view.dom.contains(popout.activeElement)).toBe(false);
+    } finally {
+      frame.remove();
+    }
+  });
+});

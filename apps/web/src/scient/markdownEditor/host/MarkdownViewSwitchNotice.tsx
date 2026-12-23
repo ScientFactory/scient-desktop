@@ -50,7 +50,8 @@ export function MarkdownViewSwitchNotice({
   const keepEditorFocus = (event: { preventDefault(): void }) => event.preventDefault();
   // A button reached with the keyboard hands focus back to that view, at its caret.
   const settle = (action: () => void) => {
-    const hadFocus = regionRef.current?.contains(document.activeElement) === true;
+    const hadFocus =
+      regionRef.current?.contains(regionRef.current.ownerDocument.activeElement) === true;
     action();
     // After React has removed the focused button, so the editor's own focus request is not undone.
     if (hadFocus) queueMicrotask(() => viewSwitch.focusActive());

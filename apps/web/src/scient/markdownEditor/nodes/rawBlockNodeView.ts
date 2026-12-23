@@ -293,7 +293,8 @@ class ScientRawBlockNodeView implements NodeView {
       this.sourceEditor.setAttribute("aria-label", label);
       this.sourceEditor.rows = definition ? 1 : 3;
       this.sourceEditor.tabIndex = definition ? 0 : -1;
-      if (this.sourceEditor !== document.activeElement) this.sourceEditor.value = source;
+      if (this.sourceEditor !== this.sourceEditor.ownerDocument.activeElement)
+        this.sourceEditor.value = source;
     }
     this.nestedEditor?.replaceExternalCode(source, kind);
   }

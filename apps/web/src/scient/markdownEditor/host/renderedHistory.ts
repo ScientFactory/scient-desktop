@@ -135,11 +135,10 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
 
   /** Focus comes back to the editor only if it did not go elsewhere meanwhile. */
   const focusStayed = (controller: ScientMarkdownEditorView) => {
-    const focused = document.activeElement;
+    const dom = controller.view?.dom;
+    const { activeElement, body } = dom?.ownerDocument ?? document;
     return (
-      focused === null ||
-      focused === document.body ||
-      controller.view?.dom.contains(focused) === true
+      activeElement === null || activeElement === body || dom?.contains(activeElement) === true
     );
   };
 
@@ -306,7 +305,7 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
       if (queue.length < MAX_QUEUED_STEPS) queue.push(direction);
       return true;
     }
-    return run(direction, view.dom.contains(document.activeElement), 0);
+    return run(direction, view.dom.contains(view.dom.ownerDocument.activeElement), 0);
   };
 
   return {

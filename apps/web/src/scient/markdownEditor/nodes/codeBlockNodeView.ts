@@ -205,7 +205,7 @@ class ScientCodeBlockNodeView implements NodeView {
       this.selected ||
       this.richSourceOpen ||
       this.inlineSourceHost ||
-      this.dom.contains(document.activeElement)
+      this.dom.contains(this.dom.ownerDocument.activeElement)
     )
       return false;
     this.materialized = false;

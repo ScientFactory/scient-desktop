@@ -196,7 +196,7 @@ class ScientMathNodeView implements NodeView {
       this.destroyed ||
       this.dom.classList.contains("is-selected") ||
       !this.sourceEditor.hidden ||
-      this.dom.contains(document.activeElement)
+      this.dom.contains(this.dom.ownerDocument.activeElement)
     )
       return false;
     this.validationVersion += 1;
@@ -387,7 +387,9 @@ class ScientMathNodeView implements NodeView {
    */
   private replayHistory(direction: "undo" | "redo"): void {
     const position = this.getPos();
-    const focused = document.activeElement === this.sourceEditor;
+    // The window the equation is drawn in, which can be a popped-out thread's.
+    const doc = this.sourceEditor.ownerDocument;
+    const focused = doc.activeElement === this.sourceEditor;
     const previous = this.sourceEditor.value;
     const caret = textareaSelection(this.sourceEditor);
     const before = this.view.state.doc;
@@ -414,7 +416,7 @@ class ScientMathNodeView implements NodeView {
     }
     const field = node === null ? null : nestedFieldOf(kept ? this.dom : view.nodeDOM(position!));
     if (node !== null && field !== null) {
-      if (nestedFieldContaining(document.activeElement, view.dom) === field) return;
+      if (nestedFieldContaining(doc.activeElement, view.dom) === field) return;
       const next = fieldText(String(node.attrs.tex));
       const selection = {
         anchor: mapFieldOffset(previous, next, caret.anchor, true),
@@ -435,7 +437,7 @@ class ScientMathNodeView implements NodeView {
         return;
       }
     }
-    if (focused && !view.dom.contains(document.activeElement)) view.focus();
+    if (focused && !view.dom.contains(doc.activeElement)) view.focus();
   }
 
   /**
@@ -448,7 +450,8 @@ class ScientMathNodeView implements NodeView {
       if (!this.composing) this.fieldBase = next;
       return;
     }
-    if (this.composing && document.activeElement === this.sourceEditor) return;
+    if (this.composing && this.sourceEditor.ownerDocument.activeElement === this.sourceEditor)
+      return;
     this.replaceFieldText(next, replaying);
     this.fieldBase = next;
   }
@@ -458,7 +461,7 @@ class ScientMathNodeView implements NodeView {
     const field = this.sourceEditor;
     const previous = field.value;
     if (previous === next) return;
-    if (document.activeElement !== field) {
+    if (field.ownerDocument.activeElement !== field) {
       field.value = next;
       return;
     }
@@ -474,7 +477,7 @@ class ScientMathNodeView implements NodeView {
     const tex = String(this.node.attrs.tex);
     // Rewriting an unchanged value would move a caret placed while the field is not focused.
     if (
-      this.sourceEditor !== document.activeElement &&
+      this.sourceEditor !== this.sourceEditor.ownerDocument.activeElement &&
       this.sourceEditor.value !== fieldText(tex)
     ) {
       this.sourceEditor.value = fieldText(tex);

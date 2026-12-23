@@ -395,7 +395,9 @@ function createPersistenceNoticeOperation({
   setBusy: Dispatch<SetStateAction<boolean>>;
 }) {
   return async (operation: () => Promise<boolean>) => {
-    const focusWasInNotice = regionRef.current?.contains(document.activeElement) ?? false;
+    // The window the notice is drawn in, which can be a popped-out thread's.
+    const doc = regionRef.current?.ownerDocument ?? document;
+    const focusWasInNotice = regionRef.current?.contains(doc.activeElement) ?? false;
     const surface = regionRef.current?.parentElement;
     setBusy(true);
     try {
@@ -405,8 +407,7 @@ function createPersistenceNoticeOperation({
       // Only restore focus when the user's action removed its focused control.
       if (focusWasInNotice)
         requestAnimationFrame(() => {
-          if (document.activeElement !== document.body && document.activeElement?.isConnected)
-            return;
+          if (doc.activeElement !== doc.body && doc.activeElement?.isConnected) return;
           const editor =
             surface?.querySelector<HTMLElement>(
               ".scient-markdown-workspace [contenteditable='true']",

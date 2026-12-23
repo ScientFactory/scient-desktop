@@ -324,7 +324,7 @@ class ScientReferenceNodeView implements NodeView {
    */
   private syncField(): void {
     const field = this.sourceEditor;
-    if (!field || (this.composing && field === document.activeElement)) return;
+    if (!field || (this.composing && field === field.ownerDocument.activeElement)) return;
     const next = sourceValue(this.node);
     this.replaceFieldText(next);
     this.fieldBase = next;
@@ -336,7 +336,7 @@ class ScientReferenceNodeView implements NodeView {
     const field = this.sourceEditor;
     if (!field || field.value === next) return;
     const previous = field.value;
-    const selection = field === document.activeElement ? textareaSelection(field) : null;
+    const selection = field === field.ownerDocument.activeElement ? textareaSelection(field) : null;
     field.value = next;
     if (selection) selectTextareaRange(field, mapFieldSelection(previous, next, selection));
   }
