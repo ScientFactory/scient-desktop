@@ -442,6 +442,16 @@ async function setup() {
       screen = await mount();
       await vi.waitFor(() => expect(runtime.editor).not.toBeNull(), { timeout: 10_000 });
     },
+    /** Closes the file's only view. Its save session and the app's file cache stay. */
+    close: async () => {
+      await screen[Symbol.asyncDispose]();
+      runtime.editor = null;
+    },
+    /** Opens the file again in a new view. */
+    reopen: async () => {
+      screen = await mount();
+      await vi.waitFor(() => expect(runtime.editor).not.toBeNull(), { timeout: 10_000 });
+    },
     remount: async () => {
       const before = runtime.editor;
       await act(() => remount());
@@ -1033,4 +1043,106 @@ describe("Try again while a save that failed for a transient reason is out again
     expect(fixture.requests).toHaveLength(2);
     expect(fixture.disk).toEqual(text("base mine"));
   });
+});
+
+// A choice made while a save is out is applied after its reply, and the file can be
+// closed by then. The app's copy of the draft must go all the same, or it comes back as saved.
+describe("Reload from disk, applied after the file was closed", () => {
+  /** A save of "base mine" is out and " more" was typed after it. */
+  async function savingWithNewerTyping(first: "ordinary" | "sent again after a failure") {
+    const fixture = await setup();
+    await fixture.type(" mine");
+    if (first !== "ordinary") {
+      fixture.failNextUnreached();
+      await fixture.flush();
+      await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
+    }
+    const sent = fixture.requests.length;
+    fixture.holdWrites();
+    await fixture.startFlush();
+    await vi.waitFor(() => expect(fixture.requests).toHaveLength(sent + 1));
+    await fixture.type(" more");
+    return fixture;
+  }
+  const chooseReload = async (fixture: Fixture) => {
+    await fixture.click("Reload file");
+    await fixture.click("Reload from disk");
+  };
+  /** The held save lands, and the closed file's session settles. */
+  const landsWhileClosed = async (fixture: Fixture) => {
+    await fixture.releaseWrites();
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
+    await fixture.flush();
+  };
+
+  it.each(["ordinary", "sent again after a failure"] as const)(
+    "never brings the discarded text back over a later outside change (%s save)",
+    async (first) => {
+      await using fixture = await savingWithNewerTyping(first);
+      await chooseReload(fixture);
+      await fixture.close();
+      await landsWhileClosed(fixture);
+      await fixture.outside(text("outside"), false);
+
+      await fixture.reopen();
+      await vi.waitFor(() => expect(fixture.editorText).toBe("outside"));
+      expect(fixture.pending).toBe(false);
+      await fixture.type(" x");
+      await fixture.flush();
+      expect(fixture.disk).toEqual(text("outside x"));
+      expect(fixture.requests.map((request) => request.contents)).not.toContain("base mine more");
+    },
+  );
+
+  it("keeps and saves typing that nobody discarded when the file is closed", async () => {
+    await using fixture = await savingWithNewerTyping("ordinary");
+    await fixture.close();
+    await fixture.releaseWrites();
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine more")));
+    await fixture.reopen();
+    expect(fixture.editorText).toBe("base mine more");
+  });
+
+  it("keeps text typed after the choice", async () => {
+    await using fixture = await savingWithNewerTyping("ordinary");
+    await chooseReload(fixture);
+    await fixture.type(" again");
+    await fixture.close();
+    await fixture.releaseWrites();
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine more again")));
+    await fixture.reopen();
+    expect(fixture.editorText).toBe("base mine more again");
+  });
+
+  it("keeps text typed in the reopened file before the reply", async () => {
+    await using fixture = await savingWithNewerTyping("ordinary");
+    await chooseReload(fixture);
+    await fixture.close();
+    await fixture.reopen();
+    expect(fixture.editorText).toBe("base mine more");
+    await fixture.type(" again");
+    await fixture.releaseWrites();
+    await fixture.flush();
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine more again")));
+    expect(fixture.editorText).toBe("base mine more again");
+  });
+
+  it.each([
+    { typedAfter: false, shows: "outside" },
+    { typedAfter: true, shows: "base mine more again" },
+  ])(
+    "a refused save drops only discarded text (typed after the choice: $typedAfter)",
+    async ({ typedAfter, shows }) => {
+      await using fixture = await savingWithNewerTyping("ordinary");
+      await chooseReload(fixture);
+      if (typedAfter) await fixture.type(" again");
+      await fixture.close();
+      await fixture.outside(text("outside"), false);
+      await fixture.releaseWrites();
+      await fixture.flush();
+      await fixture.reopen();
+      await vi.waitFor(() => expect(fixture.editorText).toBe(shows));
+      expect(fixture.disk).toEqual(text("outside"));
+    },
+  );
 });

@@ -394,11 +394,7 @@ export function useWorkspaceFileRefresh(input: {
     const applied = held?.action === "resend" ? null : held;
     setSaveResolution(null);
     setSaveError(null);
-    // Only an accepted choice can retire the optimistic text. A matching disk copy
-    // settles without a click and must also let future watcher reads reach the editor.
-    if (action === "discard" && input.relativePath !== null) {
-      clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
-    }
+    // The shared session has already dropped the optimistic text of an accepted discard.
     if (action === "discard" && applied === null) {
       // The shared session verified that disk and draft match, or a sibling view resolved it.
       setReloadNotice(null);
