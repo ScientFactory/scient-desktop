@@ -315,28 +315,36 @@ describe("durable open-document rename", () => {
     return () => spy.mock.calls.length;
   }
 
-  it("clears a landed rename's receipt at a bounded pace, then renames again", async () => {
-    const h = fixture();
-    const lease = await h.registry().open(h.from, {});
-    const clears = countClears();
-    let broken = true;
-    h.controls.clearing = () => {
-      if (broken) throw new Error("storage unavailable");
-    };
-    expect((await h.run(lease)).kind).toBe("repair");
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(clears()).toBeGreaterThan(3);
-    expect(clears()).toBeLessThan(12);
-    expect(lease.change("typed meanwhile", lease.getSnapshot().editVersion)).toBe(true);
-    expect(await lease.flushNow()).toBe(true);
-    broken = false;
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(h.records.get(projectFileOperationKey(h.destination))?.renameIntent ?? null).toBeNull();
-    const again = await h.run(lease, { destination: { ...h.destination, relativePath: "c.md" } });
-    expect(again.kind).toBe("moved");
-    expect(h.disk.get("c.md")?.source).toBe("typed meanwhile");
-    lease.release();
-  });
+  it.each([
+    ["storage fails", true],
+    ["another window holds the copy", false],
+  ])(
+    "clears a landed rename's receipt at a bounded pace while %s, then renames again",
+    async (_, savesMeanwhile) => {
+      const h = fixture();
+      const lease = await h.registry().open(h.from, {});
+      const key = projectFileOperationKey(h.destination);
+      const clears = countClears();
+      h.controls.clearing = () => {
+        if (savesMeanwhile) throw new Error("storage unavailable");
+        h.records.set(key, { ...h.records.get(key)!, token: "other window" });
+      };
+      expect((await h.run(lease)).kind).toBe("repair");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(clears()).toBeGreaterThan(3);
+      expect(clears()).toBeLessThan(12);
+      expect(lease.change("typed meanwhile", lease.getSnapshot().editVersion)).toBe(true);
+      expect(await lease.flushNow()).toBe(savesMeanwhile);
+      h.controls.clearing = null;
+      if (!savesMeanwhile) h.records.delete(key);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.disk.get("b.md")?.source).toBe("typed meanwhile");
+      expect(h.records.get(key)?.renameIntent ?? null).toBeNull();
+      const again = await h.run(lease, { destination: { ...h.destination, relativePath: "c.md" } });
+      expect(again.kind).toBe("moved");
+      lease.release();
+    },
+  );
 
   it("does not adopt another destination after a lost response", async () => {
     const h = fixture();

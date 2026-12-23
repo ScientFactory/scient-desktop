@@ -1658,6 +1658,49 @@ describe("durable publication admission", () => {
     },
   );
 
+  it.each(["neither had unsaved text", "the first had unsaved text"])(
+    "saves both windows' edits, one after the other, when %s as the second opened",
+    async (order) => {
+      const { store, values } = durableStore();
+      let disk = { source: "one\n\ntwo\n", revision: "r1" };
+      const window = () =>
+        new MarkdownPersistenceRegistry({
+          checkpointStore: store,
+          createTransport: () => ({
+            ...transport(
+              async (intent) => {
+                if (intent.expectedRevision !== disk.revision) throw new Error("revision conflict");
+                disk = { source: intent.source, revision: `r:${intent.source}` };
+                return { revision: disk.revision };
+              },
+              async () => disk,
+            ),
+            classifyFailure: () => "conflict",
+          }),
+        });
+      const a = await window().open(target);
+      if (order.startsWith("neither")) {
+        const b = await window().open(target);
+        a.change("one A\n\ntwo\n", 0);
+        b.change("one\n\ntwo B\n", 0);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(b.getSnapshot()).toMatchObject({ pending: false, error: null });
+        expect(b.getRecoveryCopyStatus?.()).toBeNull();
+      } else {
+        a.change("one A\n\ntwo\n", 0);
+        await vi.advanceTimersByTimeAsync(210);
+        expect(values.size).toBe(1);
+        await window().open(target);
+        await vi.advanceTimersByTimeAsync(60_000);
+        a.change("one A\n\ntwo B\n", a.getSnapshot().editVersion);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(a.getSnapshot()).toMatchObject({ pending: false, error: null });
+      }
+      expect(disk.source).toBe("one A\n\ntwo B\n");
+      expect(values.size).toBe(0);
+    },
+  );
+
   it("rejects a competing writer's CAS before it can mutate the backend", async () => {
     const { store, values } = durableStore();
     const firstWrite = vi.fn(() => new Promise<{ revision: string }>(() => {}));
