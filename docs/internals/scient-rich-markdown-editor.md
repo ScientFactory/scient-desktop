@@ -1026,8 +1026,9 @@ SCIENT_MARKDOWN_PERF_STRICT=1 pnpm exec vp test bench --run --project 'browser*'
 
 The maintained [`test:performance`](../../apps/web/package.json) script also includes the
 LaTeX performance fixtures. The final web shard runs it without the strict flag. Every run checks the
-median keystroke, which pauses on a shared runner do not move; the strict flag adds the p95 targets,
-which need an idle machine, where CI allows four times as much.
+median keystroke: under 8 ms, or 16 ms for the 500 KiB source document. Pauses on a shared runner
+move it far less than the p95. The strict flag adds the p95 targets, which need an idle machine;
+CI allows four times as much.
 The browser test project passes the runner's strict flag to Chromium at transform time. The ordinary correctness suite does not execute these `.bench.ts` fixtures.
 The 100 KiB fixture mounts a real Chromium editor but times synchronous construction, mounting,
 mode changes and dispatch; it is not an input-to-paint measurement. The 500 KiB, table and
