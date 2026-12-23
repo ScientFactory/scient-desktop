@@ -12,6 +12,7 @@ import * as AnalyticsService from "../../../telemetry/AnalyticsService.ts";
 import { disabledAnalyticsService } from "../../../telemetry/ScientAnalytics.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { ScientSourcesToolkitRegistrationLive } from "../../McpHttpServer.ts";
+import { makeTestAnalytics } from "../../../../testkit/AnalyticsFixtures.ts";
 
 const scope: McpInvocationContext.McpInvocationScope = {
   environmentId: EnvironmentId.make("sources-analytics-environment"),
@@ -76,6 +77,7 @@ it.effect("records calls of Scient's tools like T3's, without arguments", () => 
           Layer.succeed(
             AnalyticsService.AnalyticsService,
             AnalyticsService.AnalyticsService.of({
+              ...makeTestAnalytics(),
               ...disabledAnalyticsService,
               record: (event, properties) =>
                 event === "mcp.tool.invoked" && count < recorded.length

@@ -16,6 +16,7 @@ import { RpcTest } from "effect/rpc";
 import { makeAccountsRpcHandlers, type TabShows } from "../scient/accounts/AccountsRpcHandlers.ts";
 import { makeHarness, syntheticValue, website } from "../scient/accounts/Accounts.testkit.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 it.effect(
   "permits account observation but blocks every account change and autofill before execution",
@@ -280,6 +281,7 @@ it.effect(
         // A snapshot waits on Accounts' lock and checks; a fill's analytics must never ask for one.
         accounts: { ...service, snapshot: Effect.die("a fill read a snapshot") },
         analytics: {
+          ...makeTestAnalytics(),
           record: (event, properties) =>
             Effect.sync(() => {
               sent.push(
@@ -291,7 +293,6 @@ it.effect(
               return true;
             }),
           flush: Effect.void,
-          recordOwners: () => Effect.void,
         },
         caller: { sessionId: "session-desktop", subject: "desktop-bootstrap", client: "desktop" },
         observeRpcEffect: (_method, effect) => effect,

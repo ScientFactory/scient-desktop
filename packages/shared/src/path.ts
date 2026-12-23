@@ -65,11 +65,9 @@ export function normalizeProjectPathForComparison(value: string): string {
   return normalized;
 }
 
-// SCIENT-FORK:START — Scient's worktree checks use the literal `scientWorktreePath.ts`, so this
-// T3 helper has no caller here; `@public` keeps it for T3 merges.
-/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}.
- * @public
- */
+// SCIENT-FORK:START — Scient's worktree checks use the literal `scientWorktreePath.ts`; the
+// Library's project list is this helper's caller here.
+/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
 export function isSameOrInsideProjectPath(root: string, target: string): boolean {
   const rootKey = normalizeProjectPathForComparison(root);
   const targetKey = normalizeProjectPathForComparison(target);
@@ -301,11 +299,6 @@ const QUOTED_PATH_AT_END =
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
-
-/** Decodes backslash escapes in an unquoted POSIX shell path. */
-export function unescapeShellPath(value: string): string {
-  return value.replace(SHELL_ESCAPE, "$1");
-}
 
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {

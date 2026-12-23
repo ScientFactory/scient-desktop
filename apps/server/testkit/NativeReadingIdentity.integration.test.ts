@@ -104,6 +104,8 @@ const usage = {
   server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 },
   service_tier: "standard",
   speed: "standard",
+  fallback_credit: null,
+  output_tokens_details: { thinking_tokens: 0 },
 } satisfies NonNullableUsage;
 const assistantFrame = (text: string): SDKMessage => ({
   type: "assistant",
@@ -120,6 +122,7 @@ const assistantFrame = (text: string): SDKMessage => ({
     stop_sequence: null,
     container: null,
     context_management: null,
+    diagnostics: null,
     stop_details: null,
     usage,
   },
@@ -191,6 +194,7 @@ const makeFixture = Effect.fn("nativeReading.makeFixture")(function* () {
             renameSession: () => Effect.void,
             stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
             backgroundTasks: () => Effect.succeed(false),
+            hasListeningServer: Effect.succeed(false),
             mcpServerStatus: Effect.succeed([]),
             readMcpResource: () => Effect.die("unexpected MCP resource read"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),

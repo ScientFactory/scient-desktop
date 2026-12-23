@@ -1052,10 +1052,48 @@ environment authority for people and agents.
   rows carry no checkout's keys, notes or `pinned`. A Read only client writes
   no file, also when its project still has its own store: PDF text is read
   without being stored and no indexing pass starts (`storesFullText`), and
-  the style catalogue stays in memory (`writesDerivedFiles`).
+  the style catalogue stays in memory.
+- A thread's call may name another registered project with `projectId` on the
+  tools that take one. `resolveNamedProject` verifies it as it does an outside
+  client's, from `ScientSourcesProjectRegistry`, which `registerScientToolkit`
+  provides with the registry. The thread keeps its own grants: naming a project
+  adds no permission and asks for none (owner decision, 2026-12-22). Its own
+  project stays its checkout, so a worktree thread writes its worktree; another
+  project is always its registered folder. File paths are that project's. Zotero
+  keys follow the thread's own project (`agentZotero`), so naming a project
+  never borrows its accounts. A change's result carries `project`
+  (`sayingProject`).
+- Child projects (`LibraryTree.ts`): a registered project whose real folder is
+  inside another's, worked out from the registry on each read and never saved.
+  They join the project's sublibraries in one tree that the panel, the combined
+  list, agent `includeSublibraries` and export of named sources share. Nesting
+  is for finding papers and grants nothing. Node IDs carry the project's ID
+  because two copies of a project hold sublibraries with the same IDs. The
+  overview lists them only for a request with `childProjects`: an older client
+  would take them for sublibraries it can edit. A worktree has the children of
+  its registered folder, found by the host's project ID; a copied folder shares
+  the Scient identity, so that cannot decide. A child on its own store is
+  reported and left out, and a folder not set up as a project is not listed.
+- A read in a folder Scient has not set up as a project answers from the whole
+  Library (`resolveReadableStore`): its own list is empty, with a `warning` and
+  `libraryTotal`, and nothing is set up or written. A caller without
+  `sources:write` stores no PDF text in any project (`storesFullText`).
+- A project that keeps its own store reads My Library beside it
+  (`libraryBeside`): `scope: "library"` and `recentChanges` answer from the
+  Library, and `libraryTotal` counts it. An unscoped search takes hits from both,
+  and an unscoped quote check weighs the PDFs of both together, so a quote is
+  unique or absent only when it is so in both. A get or text read tries the
+  project's store first, then the Library when that copy lacks the PDF or
+  its text. Changes stay in the project's store.
+- A Zotero run's record decides where it files. A continuation that names
+  another project or sublibrary is refused before anything is brought. An
+  outside client names a project on every call, so its name counts too, except
+  for a run that adds to My Library alone.
 - `scient_sources_list` lists this project's pins under their project keys
   (`fromSnapshot` marks a pin this library lacks); `scope: "library"` lists the
-  whole library with `pinned` per record. `scient_sources_search` searches the
+  whole library with `pinned` per record. The project's list also counts what
+  the same request matches in the whole Library (`libraryTotal`), so an empty
+  project does not read as an empty Library. `scient_sources_search` searches the
   whole library and marks pinned hits with their project key.
 - Intake (`scient_sources_add`, identifier lists, `scient_sources_save_page`,
   reference files, `importEdited`, Zotero, `scient_paper_get` and the papers

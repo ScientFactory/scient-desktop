@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -243,6 +244,7 @@ const makeHarness = Effect.fnUntraced(function* (
         Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
           register: () => Effect.void,
           recordMetrics: () => Effect.void,
+          mainRendererGone: Stream.empty,
           shutdown: Effect.void,
         }),
         layerDesktopEnvironment(quietPlatform, host.platform),
@@ -280,6 +282,31 @@ const makeHarness = Effect.fnUntraced(function* (
   );
 
   return { fakes, session, createdOptions, mainWindow, revealed, layer, appListeners } as const;
+});
+
+describe("macOS window buttons", () => {
+  it.effect("a loaded window whose buttons are mirrored moves them into view", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, undefined, { platform: "darwin" });
+      const [main] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const { setWindowButtonPosition, webContents } = vi.mocked(main.window);
+        vi.mocked(webContents.getURL).mockReturnValue(main.loadURL.mock.lastCall![0]);
+        // The room Electron reserves for mirrored buttons 23 points apart.
+        const measured = Promise.resolve(0);
+        Object.assign(webContents, { mainFrame: { executeJavaScript: () => measured } });
+        main.emitContents("did-finish-load");
+        assert.equal(vi.mocked(setWindowButtonPosition).mock.lastCall?.[0]?.x, 16);
+        yield* Effect.promise(() =>
+          vi.waitFor(() =>
+            assert.equal(vi.mocked(setWindowButtonPosition).mock.lastCall?.[0]?.x, 62),
+          ),
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
 });
 
 describe("candidate startup", () => {

@@ -53,6 +53,11 @@ const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
   { action: "t3u-*", resource: "*", effect: "deny" },
+  { action: "automation_create", resource: "*", effect: "deny" },
+  { action: "automation_update", resource: "*", effect: "deny" },
+  { action: "automation_pause", resource: "*", effect: "deny" },
+  { action: "automation_resume", resource: "*", effect: "deny" },
+  { action: "automation_delete", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({

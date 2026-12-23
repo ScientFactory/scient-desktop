@@ -667,6 +667,10 @@ export const ReadPullRequestResult = Schema.Struct({
   ),
   conversation: Schema.optional(
     Schema.Struct({
+      currentApprovers: Schema.optional(Schema.Array(Schema.String)).annotate({
+        description:
+          "Current approver logins confirmed independently of incomplete comment history.",
+      }),
       reviewThreads: Schema.optional(
         Schema.Array(
           Schema.Struct({
@@ -688,6 +692,12 @@ export const ReadPullRequestResult = Schema.Struct({
             kind: PullRequestCommentKind,
             path: Schema.NullOr(Schema.String),
             reviewState: Schema.NullOr(Schema.String),
+            approvalConfirmed: Schema.optional(
+              Schema.Boolean.annotate({
+                description:
+                  "Whether this approval is confirmed as current. When false, treat APPROVED as history only.",
+              }),
+            ),
           }),
         ),
       ),
@@ -723,6 +733,7 @@ export const ListPullRequestsResult = Schema.Struct({
   ),
   truncated: Schema.Boolean,
   nextCursor: Schema.NullOr(Schema.String),
+  note: Schema.optional(Schema.String),
 });
 export type ListPullRequestsResult = typeof ListPullRequestsResult.Type;
 

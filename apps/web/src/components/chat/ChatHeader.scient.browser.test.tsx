@@ -71,8 +71,9 @@ it("tracks running state and prevents duplicate project actions during conversio
         updatedAt: "2026-01-01T00:00:00.000Z",
         scripts: [],
       }}
-      parentThreadLink={null}
-      onOpenThread={() => {}}
+      originTitle={null}
+      originDescription={null}
+      onOpenOrigin={() => {}}
       rightPanelOpen={false}
     />,
   );

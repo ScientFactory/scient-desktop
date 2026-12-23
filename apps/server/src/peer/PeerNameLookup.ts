@@ -129,6 +129,7 @@ export const makeWorkerResolver = (host: {
       }
       const error = Object.assign(new Error("The peer name lookup worker ended."), {
         code: "EAI_AGAIN",
+        workerEnded: true, // SCIENT-FORK: says nothing about the name or the system's lookup.
       });
       for (const waiting of asked.values()) waiting.reject(error);
       asked.clear();

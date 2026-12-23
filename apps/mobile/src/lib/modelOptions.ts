@@ -18,7 +18,12 @@ import {
   isProviderDriverKind,
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
-import { normalizeSelectionOptions, resolveHiddenModels } from "@t3tools/shared/model";
+import {
+  normalizeSelectionOptions,
+  preferReadyDefaults,
+  resolveHiddenModels,
+  resolveInstanceAutomaticModel,
+} from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 // SCIENT-FORK:START — Scient provider names and order
@@ -488,16 +493,20 @@ function computeModelOptions(
         }
       : undefined;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
+    // SCIENT-FORK:START — the default among the models the person shows, in their order.
+    const favoriteSlugs = (config?.settings?.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === provider.instanceId ? [favorite.model] : [],
+    );
+    const automaticModel = resolveInstanceAutomaticModel({
+      driver: provider.driver,
+      models: provider.models,
+      preferences,
+      favoriteSlugs,
+    });
+    // SCIENT-FORK:END
     // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on or starred.
     const hiddenModels = new Set(
-      resolveHiddenModels(
-        provider.driver,
-        provider.models,
-        preferences,
-        (config?.settings?.favorites ?? []).flatMap((favorite) =>
-          favorite.provider === provider.instanceId ? [favorite.model] : [],
-        ),
-      ),
+      resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
     );
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const models = provider.models.filter(
@@ -524,7 +533,7 @@ function computeModelOptions(
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
-        isDefault: model.isDefault === true,
+        isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
@@ -600,7 +609,7 @@ function computeModelOptions(
     }
   }
 
-  return [...options.values()];
+  return preferReadyDefaults([...options.values()], config?.providers ?? []); // SCIENT-FORK
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {

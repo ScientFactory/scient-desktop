@@ -20,7 +20,7 @@ import {
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 // SCIENT-FORK:START Scient Extensions connectors
-import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import type { ClaudeConnectors } from "../../scient/extensions/ClaudeConnectorRegistration.ts";
 // SCIENT-FORK:END
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -111,7 +111,7 @@ export const ClaudeProviderCapabilities = {
     supportsApplyPatchApproval: false,
     approvalsHaveNativeRequestIds: true,
     approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
+    approvalsCanOriginateFromSubagents: true,
   },
   planning: {
     emitsPlanUpdated: true,
@@ -196,15 +196,7 @@ export interface ClaudeAgentSdkQueryOpenInput {
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
   // SCIENT-FORK:START Scient Extensions connectors
-  /** Native servers win: setMcpServers replaces a native server of the same name. When the CLI
-   * can't list its servers, connectors named like one it last listed in this folder are withheld.
-   * Begin registration synchronously and report only the settled outcome, so the latest
-   * query owns the receipt. */
-  readonly yieldToNativeServers?: {
-    readonly serverNames: ReadonlyArray<string>;
-    readonly lastNativeServerNames: ReadonlyArray<string>;
-    readonly beginRegistration: Effect.Effect<McpProviderSession.McpConnectorRegistrationReporter>;
-  };
+  readonly connectors?: ClaudeConnectors | undefined;
   // SCIENT-FORK:END
 }
 
@@ -272,6 +264,11 @@ export interface ClaudeAgentSdkQuerySession {
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
+  /**
+   * Whether a server the thread's agent started, such as a dev server or a database, is listening.
+   * Closing this process ends it. Scans the host's ports, so ask only before closing.
+   */
+  readonly hasListeningServer: Effect.Effect<boolean>;
   /** User MCP servers left out after Claude never finished registering them. */
   readonly unavailableMcpServers?: ReadonlyArray<string>;
 }

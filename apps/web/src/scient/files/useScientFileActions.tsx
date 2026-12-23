@@ -61,7 +61,7 @@ import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelSto
 import { windowEditors } from "~/scient/editorFlush/EditorFlushHosts";
 import { flushFolderEditors } from "~/scient/editorFlush/flushFolderEditors";
 import { applyScientFileRename } from "~/scient/fileSurfaces/scientDocumentSession";
-import { renameInTabHistory } from "~/scient/rightPanel/tabHistory";
+import { renameFileTab } from "~/scient/rightPanel/tabHistory";
 import { readPrimaryEnvironmentId } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { readPreparedConnection } from "~/state/session";
@@ -379,10 +379,7 @@ export function useScientFileActions(input: {
         relativePath: surface.relativePath,
         usesDocumentSession: true,
         destinationRelativePath: destination,
-        onFileRenamed: (from, to) =>
-          renameInTabHistory(threadRef, from, to, () =>
-            useRightPanelStore.getState().renameFileSurface(threadRef, from, to),
-          ),
+        onFileRenamed: (from, to) => renameFileTab(threadRef, from, to),
       });
     }
   };

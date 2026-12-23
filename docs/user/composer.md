@@ -737,6 +737,11 @@ Relative paths resolve from the thread's workspace. Absolute paths and `file://`
 the environment's machine, even when you connect remotely or use your phone. Supported media
 can live outside the workspace, including in Downloads or `/tmp`.
 
+On the desktop app, right-click media or any file link and choose **Copy file** to paste the
+file itself into Finder, Explorer or another app. A file on a remote environment is downloaded
+first. On Linux with Wayland, return to Scient if you switched away during the download; the
+copy finishes then.
+
 Scient serves the original file without adding it to attachment storage. If that file is moved
 or deleted, its preview can no longer load from the environment. A browser or device may still
 have a cached copy. Supported video formats and codecs depend on the browser or device.

@@ -807,6 +807,20 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`56f3548f94f4a778788d3d99eefe83f340db9295` is recorded in
+[the 2026-12-23 56f3548f94f receipt](docs/internals/t3-upstream-sync-20261223-56f3548f94f.md), Scient PR #1594.
+Literal merge `9ae13e96f6eb18d0bbb533ad74e730c4f4e9cc3e` retains the 213 official commits after
+`22589b5c392` from owned base `789826286cb3f2a65bd354a4cec3e60e5ea6ff51`.
+T3's migration 179 is 189 here. T3's setting that deletes old tool calls is not offered.
+
+The previous committed alignment through
+`22589b5c3920f0b10d138189f71d10343361aee2` is recorded in
+[the 2026-12-22 22589b5c392 receipt](docs/internals/t3-upstream-sync-20261222-22589b5c392.md), Scient PR #1591.
+Literal merge `24db5314f7cdb8e46573ddf83290df4d2922fc40` retains the 175 official commits after
+`cdaa4e3e17b` from owned base `bb8e73436f8a0bb2c7439ec8a44dd093bce92d50`.
+T3's migrations 174–178 are 184–188 here. T3's telemetry tiers are not offered.
+
+The previous committed alignment through
 `cdaa4e3e17b140302b4ce2b8220ddcecb27c945e` is recorded in
 [the 2026-12-22 cdaa4e3e17b receipt](docs/internals/t3-upstream-sync-20261222-cdaa4e3e17b.md), Scient PR #1577.
 Literal merge `c4054d5e8bd78394c90df31a24dcc5cefa562c91` retains the 154 official commits after
@@ -3027,7 +3041,10 @@ When aligning, check:
 
 T3's `apps/web/src/components/files/officeArchive.ts` bounds a Word file before its engine opens it.
 Its limits are the ones Scient measured against the `@betteroffice/docx` engine, which runs in its
-own worker; they reached T3 as pingdotgg/t3code#32040 and the file is T3's, unchanged. Scient's
+own worker. They reached T3 as pingdotgg/t3code#32040. Scient resolves RTL body paragraph
+alignment in the bounded preview copy before BetterOffice opens it. Recheck `wordAlignment.test.ts`
+against the renderer when upgrading BetterOffice and remove the conversion once the engine
+handles Word's direction-relative alignment itself. Scient's
 `WordDocument.tsx` adds one thing: once layout passes 1,000 pages it shows the first 1,000 with the
 "Preview limited" notice instead of replacing them with an error.
 

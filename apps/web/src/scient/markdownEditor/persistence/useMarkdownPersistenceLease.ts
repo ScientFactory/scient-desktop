@@ -11,12 +11,28 @@ import { documentCurrentMissingReview } from "./documentFailureReason";
 const emptySubscribe = () => () => {};
 const emptySnapshot = () => null;
 
+const viewGroups = new Map<string, object>();
+
+/**
+ * The views that follow one another's renames: a thread's side panel and the file dialog over it.
+ * Sharing an owner lets either rename a document both show.
+ */
+export function markdownViewGroup(threadKey: string): object {
+  let group = viewGroups.get(threadKey);
+  if (group === undefined) viewGroups.set(threadKey, (group = {}));
+  return group;
+}
+
 export function useMarkdownPersistenceLease(input: {
   readonly target: MarkdownPersistenceTarget | null;
   readonly authoritativeSnapshot: ProjectReadFileResult | null;
   readonly authoritativeReadError?: ProjectReadFileError | null;
   readonly workspaceMutationId?: string | null;
   readonly onAttentionResolved?: () => void;
+  /** From `markdownViewGroup`, for views that follow one another's renames. */
+  readonly viewGroup?: object | undefined;
+  /** The document moved to a new path in place, by this view or another of its group. */
+  readonly onMoved?: (from: string, to: string) => void;
 }) {
   const key = input.target === null ? null : projectFileOperationKey(input.target);
   const available =
@@ -35,11 +51,13 @@ export function useMarkdownPersistenceLease(input: {
   const [admissionAttempt, setAdmissionAttempt] = useState(0);
   const retryAdmission = () => setAdmissionAttempt((attempt) => attempt + 1);
   // Every lease this view takes carries this owner, so an in-place rename can
-  // tell that no other view holds the document.
-  const [owner] = useState(() => ({}));
+  // tell that no view that cannot follow it holds the document.
+  const [ownView] = useState(() => ({}));
+  const owner = input.viewGroup ?? ownView;
   const open = useEffectEvent(() =>
     input.target === null ? null : markdownPersistenceRegistry.open(input.target, owner),
   );
+  const onMoved = useEffectEvent((from: string, to: string) => input.onMoved?.(from, to));
   // The bound document moved to a new path in place. The view follows it with
   // the same lease: no reopening, and no render without a lease in between.
   const [followed, setFollowed] = useState<{
@@ -65,6 +83,7 @@ export function useMarkdownPersistenceLease(input: {
             };
             handoff.current = next;
             setFollowed(next);
+            onMoved(move.from.relativePath, move.to.relativePath);
           }),
     [],
   );

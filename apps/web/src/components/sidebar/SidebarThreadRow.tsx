@@ -1968,7 +1968,7 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
             )}
           >
             {props.lastInGroup ? null : (
-              <span className="absolute inset-y-0 start-0 w-px bg-current" />
+              <span className="absolute inset-y-0 start-0 border-s border-current" />
             )}
             {/* Meets the middle of the title line at any interface font size. */}
             <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
@@ -2062,8 +2062,8 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
             ) : (
               <span
                 className={cn(
-                  "relative ms-auto flex h-6 shrink-0 items-center justify-end",
-                  !outline && "min-w-8",
+                  "relative flex h-6 shrink-0 items-center justify-end",
+                  outline ? "-ms-2.5 *:not-empty:ms-2.5" : "ms-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2513,12 +2513,13 @@ const SidebarSearchResultRowBody = memo(function SidebarSearchResultRowBody(prop
   scrollIntoView: boolean;
   isRouteActive: boolean;
   resultId: string;
+  resultIndex: number;
   searchMatch: EnvironmentThreadSearchMatch | null;
   searchQuery: string;
   /** The query `searchMatch` was found for, which lags `searchQuery` while a search runs. */
   searchMatchQuery?: string;
-  onHighlight: () => void;
-  onSelect: () => void;
+  onHighlight: (resultIndex: number) => void;
+  onSelect: (thread: SidebarThreadSummary) => void;
   onContextMenu: (
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
@@ -2635,7 +2636,7 @@ const SidebarSearchResultRowBody = memo(function SidebarSearchResultRowBody(prop
             aria-describedby={`${props.resultId}-pr`}
             aria-label={accessibility.label}
             {...dragListeners}
-            onMouseMove={props.onHighlight}
+            onMouseMove={() => props.onHighlight(props.resultIndex)}
             // Focus stays in the search box, as for Enter. A focused result would lose focus as
             // the results close, and its recovery scrolls the list away from the opened thread.
             // dnd-kit ignores a prevented press, so the drag listener runs first.
@@ -2643,7 +2644,7 @@ const SidebarSearchResultRowBody = memo(function SidebarSearchResultRowBody(prop
               dragListeners?.onPointerDown?.(event);
               event.preventDefault();
             }}
-            onClick={props.onSelect}
+            onClick={() => props.onSelect(props.thread)}
             onContextMenu={(event) => {
               event.preventDefault();
               props.onContextMenu(
@@ -2753,8 +2754,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(
           aria-selected={props.isHighlighted}
           aria-current={accessibility.current}
           aria-label={accessibility.label}
-          onMouseMove={props.onHighlight}
-          onClick={props.onSelect}
+          onMouseMove={() => props.onHighlight(props.resultIndex)}
+          onClick={() => props.onSelect(props.thread)}
           className="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-start text-sm text-sidebar-muted-foreground/75 outline-none"
         >
           {props.project ? <span className="size-4 shrink-0" aria-hidden /> : null}

@@ -718,7 +718,6 @@ it.layer(
             name: "GPT Live Codex",
             isCustom: false,
             capabilities: codexModelCapabilities,
-            isDefault: true, // SCIENT-FORK: Scient marks the automatic model choice.
           },
         ]);
         assert.deepStrictEqual(status.skills, [

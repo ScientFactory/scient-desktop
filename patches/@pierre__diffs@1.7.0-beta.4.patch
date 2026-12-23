@@ -44,6 +44,43 @@ index 6e7b486a02a0f9f9d2c57ea3d9e95b706925e72a..ddb71ccb45915f5011ca0eed5aa2d09e
  	}
  	customElements.define(DIFFS_TAG_NAME, FileDiffContainer);
  }
+diff --git a/dist/dom/ColumnReconciler.js b/dist/dom/ColumnReconciler.js
+index 545a3446a17190214924f5fc445c51bb1a24db52..cff0a2f575febc75b65ceda077c1fce0f607e752 100644
+--- a/dist/dom/ColumnReconciler.js
++++ b/dist/dom/ColumnReconciler.js
+@@ -1,4 +1,5 @@
+ import { attributeFor, hastToHtml } from "../utils/hastToHtml.js";
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ //#region src/dom/ColumnReconciler.ts
+ /**
+ * Keeps a code column's gutter and content children in step with a list of
+@@ -198,7 +199,7 @@ var ColumnReconciler = class {
+ 		let gutterCell = this.#gutter.firstElementChild;
+ 		let contentCell = this.#content.firstElementChild;
+ 		for (const spec of specs) {
+-			if (!(gutterCell instanceof HTMLElement) || !(contentCell instanceof HTMLElement)) throw new Error("ColumnReconciler: the columns have fewer rows than their specs");
++			if (!isHTMLElement(gutterCell) || !isHTMLElement(contentCell)) throw new Error("ColumnReconciler: the columns have fewer rows than their specs");
+ 			this.#rows.set(spec.key, {
+ 				gutter: gutterCell,
+ 				content: contentCell,
+@@ -224,7 +225,7 @@ function insertRun(parent, cursor, cells) {
+ 	const elements = new Array(cells.length);
+ 	let node = cursor == null ? parent.lastElementChild : cursor.previousElementSibling;
+ 	for (let index = cells.length - 1; index >= 0; index--) {
+-		if (!(node instanceof HTMLElement)) throw new Error("ColumnReconciler: a row cell did not parse to an element");
++		if (!isHTMLElement(node)) throw new Error("ColumnReconciler: a row cell did not parse to an element");
+ 		elements[index] = node;
+ 		node = node.previousElementSibling;
+ 	}
+@@ -236,7 +237,7 @@ function patchCell(element, previous, next) {
+ 		element.insertAdjacentHTML("beforebegin", hastToHtml(next));
+ 		const replacement = element.previousElementSibling;
+ 		element.remove();
+-		if (!(replacement instanceof HTMLElement)) throw new Error("ColumnReconciler: a row cell did not parse to an element");
++		if (!isHTMLElement(replacement)) throw new Error("ColumnReconciler: a row cell did not parse to an element");
+ 		return {
+ 			element: replacement,
+ 			reset: true
 diff --git a/dist/editor/editStack.js b/dist/editor/editStack.js
 index 64cfe074d5945797bdc66b8b32ccd853e1f05761..59c1bd751b8f2697e8ccaf1594a6c4f51c931cf0 100644
 --- a/dist/editor/editStack.js
@@ -194,7 +231,7 @@ index 30c476c7b7e559644fd8e190f570d25cc5c94eea..9dc65d47cff129c9ac94bb7c15318706
    get canUndo(): boolean;
    /** Whether there is an undone edit to redo. */
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f371821a85 100644
+index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882c0bcb634 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
 @@ -12,7 +12,7 @@ import { createSpriteElement } from "./sprite.js";
@@ -206,7 +243,15 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  import { EditStack } from "./editStack.js";
  import { getTextDocumentChangeTransaction } from "./textDocumentChangeTransaction.js";
  import { TextDocument } from "./textDocument.js";
-@@ -95,6 +95,8 @@ var Editor = class {
+@@ -71,6 +71,7 @@ var Editor = class {
+ 	#popoverManager;
+ 	#editorEventDisposes;
+ 	#globalEventDisposes;
++	#globalEventDocument;
+ 	#selectEventDisposes;
+ 	#detach;
+ 	#inChangeCallback = false;
+@@ -95,6 +96,8 @@ var Editor = class {
  	#deletionsColumn;
  	#overlayElement;
  	#overlayElements;
@@ -215,7 +260,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  	#caretElements;
  	#caretHighlightElements;
  	#primaryCaretElement;
-@@ -117,6 +119,21 @@ var Editor = class {
+@@ -117,6 +120,21 @@ var Editor = class {
  	#canMountSelectionAction = true;
  	#isPointerOverAnnotation = false;
  	#suppressNativeSelectionSync = false;
@@ -237,7 +282,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  	#contentHasFocus = false;
  	#focusRequest;
  	#isComposing = false;
-@@ -125,6 +142,7 @@ var Editor = class {
+@@ -125,6 +143,7 @@ var Editor = class {
  	#altColumnDrag;
  	#shiftKeyPressed = false;
  	#selectionStart;
@@ -245,7 +290,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  	#deletedSelectionText = "";
  	#reservedSelections;
  	#initSelections;
-@@ -184,6 +202,7 @@ var Editor = class {
+@@ -184,6 +203,7 @@ var Editor = class {
  			...this.#options,
  			...options
  		};
@@ -253,7 +298,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		if (previousRenderCaret !== this.#options.renderCaret) {
  			this.#caretElements?.forEach((element) => element.remove());
  			this.#caretElements = void 0;
-@@ -244,6 +263,7 @@ var Editor = class {
+@@ -244,6 +264,7 @@ var Editor = class {
  		const previousDiffSession = editSession.diffSession;
  		this.#initialState = void 0;
  		this.#editSession = editSession;
@@ -261,7 +306,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		this.#fileInstance = fileInstance;
  		this.#trackOwnedViewport();
  		this.#isRendering = true;
-@@ -285,10 +305,12 @@ var Editor = class {
+@@ -285,10 +306,12 @@ var Editor = class {
  			this.cleanUp("recycle");
  			if (editSession.type === "file-diff" && editSession.diffSession == null) editSession.diffSession = previousDiffSession;
  			if (this.#detach == null && editStateKey != null) {
@@ -274,7 +319,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  			if (this.#detach == null) {
  				this.#fileInstance = void 0;
  				this.#trackOwnedViewport();
-@@ -361,14 +383,73 @@ var Editor = class {
+@@ -361,14 +384,73 @@ var Editor = class {
  		}
  		return [replacementEnd, replacementEnd];
  	}
@@ -348,7 +393,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  	/** Undo the last edit. Does nothing when there is nothing to undo. */
  	undo() {
  		this.__assertOutsideChangeCallback("Editor.undo");
-@@ -536,6 +617,7 @@ var Editor = class {
+@@ -536,6 +618,7 @@ var Editor = class {
  		const fileInstance = this.#fileInstance;
  		const recycle = reason === "recycle";
  		this.#virtualizedInstance?.cancelScroll(this.#handleCaretRevealDone);
@@ -356,7 +401,15 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		this.#cancelEditPrediction(true, false);
  		if (!recycle) this.#editPredictionHistory = [];
  		const editSession = this.#editSession;
-@@ -584,6 +666,7 @@ var Editor = class {
+@@ -553,6 +636,7 @@ var Editor = class {
+ 		}
+ 		this.#globalEventDisposes?.forEach((dispose) => dispose());
+ 		this.#globalEventDisposes = void 0;
++		this.#globalEventDocument = void 0;
+ 		this.#editorEventDisposes?.forEach((dispose) => dispose());
+ 		this.#editorEventDisposes = void 0;
+ 		if (!recycle) {
+@@ -584,6 +668,7 @@ var Editor = class {
  		this.#contentHasFocus = false;
  		this.#overlayElement?.remove();
  		this.#overlayElement = void 0;
@@ -364,7 +417,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		this.#resizeObserver?.disconnect();
  		this.#resizeObserver = void 0;
  		this.#fontRemeasureScheduled = false;
-@@ -628,6 +711,7 @@ var Editor = class {
+@@ -628,6 +713,7 @@ var Editor = class {
  		return capturedDiffSession.hasChanges || hasEditorState || document?.canUndo === true || document?.canRedo === true;
  	}
  	#releaseEditSession(discardDiffState = false) {
@@ -372,7 +425,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		const editStateKey = this.#editStateKey;
  		if (editStateKey == null) return;
  		const editor = this.#getTypedEditor;
-@@ -657,6 +741,7 @@ var Editor = class {
+@@ -657,6 +743,7 @@ var Editor = class {
  	}
  	/** @internal */
  	__captureFocusForDOMReplacement() {
@@ -380,7 +433,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		const contentElement = this.#contentElement;
  		const shadowActiveElement = this.#fileContainer?.shadowRoot?.activeElement;
  		if (contentElement != null && (this.#contentHasFocus || shadowActiveElement === contentElement || shadowActiveElement != null && contentElement.contains(shadowActiveElement))) {
-@@ -708,12 +793,16 @@ var Editor = class {
+@@ -708,12 +795,16 @@ var Editor = class {
  			editSession.editor = void 0;
  			editSession.document = new TextDocument(file.name, file.contents, languageId, 0, new EditStack({ maxEntries: this.#options.historyMaxEntries }));
  			editSession.diffSession = void 0;
@@ -398,7 +451,15 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		editSession.fileInfo = {
  			name: file.name,
  			lang: file.lang
-@@ -784,6 +873,7 @@ var Editor = class {
+@@ -765,6 +856,7 @@ var Editor = class {
+ 			if (this.#themeStyleElement !== void 0) shadowRoot.appendChild(this.#themeStyleElement);
+ 			if (this.#spriteElement !== void 0) shadowRoot.prepend(this.#spriteElement);
+ 		}
++		this.#listenDocument(fileContainer.ownerDocument);
+ 		const languageId = fileOrDiff.lang ?? getFiletypeFromFileName(fileOrDiff.name);
+ 		const contents = "contents" in fileOrDiff ? fileOrDiff.contents : fileOrDiff.additionLines.join("");
+ 		if (editSession.document == null || editSession.fileInfo == null) {
+@@ -784,6 +876,7 @@ var Editor = class {
  			this.#selections = this.#initSelections;
  			if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && this.#options.__debug === true) console.log("[diffs/editor] text document initialized from", fileOrDiff.name);
  		}
@@ -406,7 +467,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		const textDocument = editSession.document;
  		if (this.#tokenizer != null && this.#tokenizer.highlighter !== highlighter) {
  			this.#tokenizer.cleanUp();
-@@ -839,7 +929,9 @@ var Editor = class {
+@@ -839,7 +932,9 @@ var Editor = class {
  				this.#initSelections = void 0;
  				this.#scrollToPrimaryCaret(false, "center");
  			} else if (this.#scrollingToLine !== void 0) this.#scrollToLine(this.#scrollingToLine, this.#scrollingToLineChar, this.#scrollingToLineNoFocus);
@@ -417,7 +478,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  			else if (this.#selections !== void 0 && this.#selections.length > 0 && this.#contentHasFocus && !this.#retainSearchPanelFocus) this.focus({ preventScroll: true });
  			if (this.#retainSearchPanelFocus) this.#searchPanel?.focus();
  			if (restoreEditorStateOnSync) {
-@@ -946,6 +1038,10 @@ var Editor = class {
+@@ -946,6 +1041,10 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		this.#resetSelectionGesture();
  		this.#suppressNativeSelectionSync = false;
@@ -428,7 +489,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		this.#overlayElements?.forEach((el) => el.remove());
  		this.#overlayElements = void 0;
  		this.#caretElements?.forEach((element) => element.remove());
-@@ -1022,6 +1118,19 @@ var Editor = class {
+@@ -1022,9 +1121,29 @@ var Editor = class {
  		this.#tokenizer?.applyStyle();
  		this.#spriteElement = createSpriteElement();
  		this.#overlayElement = h("div", { dataset: "editorOverlay" });
@@ -445,10 +506,21 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
 +			},
 +			textContent: "0"
 +		}, this.#overlayElement);
++	}
++	// The file can be drawn into another window, whose document gets the events and holds the selection.
++	#listenDocument(ownerDocument) {
++		if (this.#globalEventDocument === ownerDocument) return;
++		this.#globalEventDisposes?.forEach((dispose) => dispose());
++		this.#globalEventDocument = ownerDocument;
  		const replacementFocusTargetIsContent = (event) => {
  			const target = event.composedPath()[0];
- 			return target instanceof Node && this.#contentElement?.contains(target) === true;
-@@ -1032,9 +1141,19 @@ var Editor = class {
+-			return target instanceof Node && this.#contentElement?.contains(target) === true;
++			// Rows parsed from HTML in another window are not instances of this window's Node.
++			return target != null && "nodeType" in target && this.#contentElement?.contains(target) === true;
+ 		};
+ 		const cancelReplacementFocus = () => {
+ 			if (this.#focusRequest?.restore == null) return;
+@@ -1032,14 +1151,24 @@ var Editor = class {
  			this.#contentHasFocus = false;
  		};
  		const finishMouseSelection = (event) => {
@@ -468,12 +540,26 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  			if (refocusEditor) this.#focus();
  			if (this.#options.enabledSelectionAction === true && this.#selections !== void 0 && this.#selections.length > 0 && !isCollapsedSelection(this.#selections.at(-1))) this.#updateSelections(this.#selections);
  		};
-@@ -1055,21 +1174,34 @@ var Editor = class {
+ 		this.#globalEventDisposes = [
+-			addEventListener(document, "focusin", (event) => {
++			addEventListener(ownerDocument, "focusin", (event) => {
+ 				if (!replacementFocusTargetIsContent(event)) {
+ 					if (this.#focusRequest != null) {
+ 						this.#cancelFocusRequest();
+@@ -1048,28 +1177,41 @@ var Editor = class {
+ 					cancelReplacementFocus();
+ 				}
+ 			}, { passive: true }),
+-			addEventListener(document, "pointerdown", (event) => {
++			addEventListener(ownerDocument, "pointerdown", (event) => {
+ 				if (replacementFocusTargetIsContent(event)) this.#cancelFocusRequest();
+ 				else queueMicrotask(cancelReplacementFocus);
+ 			}, {
  				capture: true,
  				passive: true
  			}),
 -			addEventListener(document, "selectionchange", () => {
-+			addEventListener(document, "selectionchange", this.#readNativeSelection = () => {
++			addEventListener(ownerDocument, "selectionchange", this.#readNativeSelection = () => {
  				const shadowRoot = this.#fileContainer?.shadowRoot;
  				if (shadowRoot == null || !this.#canReadNativeSelection()) return;
 +				this.#nativeSelectionMoved = false;
@@ -507,7 +593,35 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				else if (this.#selections !== void 0 && this.#selections.length === 1) {
  					const previous = this.#selections[0];
  					if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
-@@ -1104,8 +1236,50 @@ var Editor = class {
+@@ -1081,20 +1223,23 @@ var Editor = class {
+ 				if (this.#reservedSelections !== void 0) this.#updateSelections([...this.#reservedSelections.filter((reservedSelection) => !selectionIntersects(reservedSelection, selection)), selection]);
+ 				else this.#updateSelections([selection]);
+ 			}, { passive: true }),
+-			addEventListener(document, "pointerup", finishMouseSelection, { passive: true }),
+-			addEventListener(document, "pointercancel", finishMouseSelection, { passive: true }),
+-			addEventListener(document, "keydown", (e) => {
++			addEventListener(ownerDocument, "pointerup", finishMouseSelection, { passive: true }),
++			addEventListener(ownerDocument, "pointercancel", finishMouseSelection, { passive: true }),
++			addEventListener(ownerDocument, "keydown", (e) => {
+ 				if (e.key === "Shift") this.#selectionStart = this.#selections?.at(-1);
+ 				else if (e.key === "Alt" && !e.repeat && this.#contentHasFocus && this.#options.editPrediction?.mode === "subtle") {
+ 					this.#editPredictionRevealed = !this.#editPredictionRevealed;
+ 					this.#updateSelections(this.#selections ?? []);
+ 				}
+ 			}, { passive: true }),
+-			addEventListener(document, "keyup", (e) => {
++			addEventListener(ownerDocument, "keyup", (e) => {
+ 				if (e.key === "Shift") this.#selectionStart = void 0;
+ 			}, { passive: true })
+ 		];
+ 	}
++	#getOwnerDocument() {
++		return this.#fileContainer?.ownerDocument ?? document;
++	}
+ 	#resetSelectionGesture() {
+ 		this.#selectEventDisposes?.forEach((dispose) => dispose());
+ 		this.#selectEventDisposes = void 0;
+@@ -1104,8 +1249,50 @@ var Editor = class {
  		this.#altColumnDrag = void 0;
  		this.#shiftKeyPressed = false;
  		this.#selectionStart = void 0;
@@ -522,7 +636,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
 +		if (!this.#dragAnchorUnmounted) return selection;
 +		let focus;
 +		if (selection !== void 0) {
-+			const direction = window.getSelection()?.direction;
++			const direction = this.#getOwnerDocument().getSelection()?.direction;
 +			if (direction === "backward") focus = selection.start;
 +			else if (direction === "forward") focus = selection.end;
 +			else focus = renderRange !== void 0 && selectionStart.end.line >= renderRange.startingLine + renderRange.totalLines ? selection.start : selection.end;
@@ -558,7 +672,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  	#replaceSelectEventListeners(disposes) {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = disposes;
-@@ -1130,6 +1304,7 @@ var Editor = class {
+@@ -1130,6 +1317,7 @@ var Editor = class {
  		this.#editorEventDisposes = [
  			addEventListener(contentEl, "focus", () => {
  				this.#contentHasFocus = true;
@@ -566,7 +680,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				onFocus?.();
  				if (!this.#isContentMouseDown && !this.#isComposing && this.#focusRequest == null && this.#selections !== void 0 && this.#selections.length > 0) this.#setWindowSelection(this.#selections.at(-1));
  			}, { passive: true }),
-@@ -1141,7 +1316,13 @@ var Editor = class {
+@@ -1141,7 +1329,13 @@ var Editor = class {
  			addEventListener(contentEl, "pointerdown", (e) => {
  				this.#canMountSelectionAction = true;
  				if (this.#focusRequest?.restore != null) this.#cancelFocusRequest();
@@ -580,7 +694,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				if (e.pointerType !== "mouse") return;
  				this.#altColumnDrag = void 0;
  				if (this.#isDeletedLineTarget(e)) {
-@@ -1163,6 +1344,7 @@ var Editor = class {
+@@ -1163,6 +1357,7 @@ var Editor = class {
  				this.#isContentMouseDown = true;
  				const isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
  				this.#selectionStart = void 0;
@@ -588,7 +702,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				if (isAltColumnDrag) {
  					this.#altColumnDrag = {
  						pointerId: e.pointerId,
-@@ -1182,6 +1364,10 @@ var Editor = class {
+@@ -1172,7 +1367,7 @@ var Editor = class {
+ 					};
+ 					this.#reservedSelections = void 0;
+ 					this.#updateSelections([]);
+-					selectEventDisposes.push(addEventListener(document, "pointermove", (moveEvent) => {
++					selectEventDisposes.push(addEventListener(this.#getOwnerDocument(), "pointermove", (moveEvent) => {
+ 						const drag = this.#altColumnDrag;
+ 						if (drag === void 0 || moveEvent.pointerType !== "mouse" || moveEvent.pointerId !== drag.pointerId) return;
+ 						drag.clientX = moveEvent.clientX;
+@@ -1182,6 +1377,10 @@ var Editor = class {
  						passive: true
  					}));
  				} else if (e.button === 0 && isPrimaryModifier(e)) this.#reservedSelections = this.#selections?.map((selection) => ({ ...selection }));
@@ -599,7 +722,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				this.#replaceSelectEventListeners(selectEventDisposes);
  				if (e.shiftKey) {
  					const primarySelection = this.#selections?.at(-1);
-@@ -1199,8 +1385,18 @@ var Editor = class {
+@@ -1199,8 +1398,18 @@ var Editor = class {
  			addEventListener(contentEl, "keydown", (e) => {
  				if (!targetIsContentElement(e)) return;
  				this.#canMountSelectionAction = true;
@@ -619,7 +742,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing && !this.#isComposing && (!e.altKey || this.#options.editPrediction?.mode === "subtle") && this.#editPrediction?.rendered === true) {
  					this.#acceptEditPrediction();
  					e.preventDefault();
-@@ -1238,6 +1434,14 @@ var Editor = class {
+@@ -1238,6 +1447,14 @@ var Editor = class {
  					e.preventDefault();
  					return;
  				}
@@ -634,7 +757,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				if ((e.key.length === 1 ? e.key.toLowerCase() : e.key) === "v" && isPrimaryModifier(e)) {
  					if (e.repeat) {
  						e.preventDefault();
-@@ -1258,6 +1462,17 @@ var Editor = class {
+@@ -1258,6 +1475,17 @@ var Editor = class {
  					}
  				}
  			}),
@@ -652,7 +775,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  			addEventListener(contentEl, "copy", (e) => {
  				if (!targetIsContentElement(e)) return;
  				e.preventDefault();
-@@ -1267,6 +1482,7 @@ var Editor = class {
+@@ -1267,6 +1495,7 @@ var Editor = class {
  			addEventListener(contentEl, "cut", (e) => {
  				if (!targetIsContentElement(e)) return;
  				e.preventDefault();
@@ -660,7 +783,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				if (this.#isDeletedTextSelectionActive()) e.clipboardData?.setData("text", this.#deletedTextForClipboard());
  				else {
  					const selectionTexts = this.#getSelectionClipboardTexts();
-@@ -1276,6 +1492,7 @@ var Editor = class {
+@@ -1276,6 +1505,7 @@ var Editor = class {
  			addEventListener(contentEl, "paste", (e) => {
  				if (!targetIsContentElement(e)) return;
  				e.preventDefault();
@@ -668,7 +791,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				const clipboardData = e.clipboardData;
  				const textDocument = this.#editSession?.document;
  				if (clipboardData === null || textDocument === void 0) return;
-@@ -1296,6 +1513,16 @@ var Editor = class {
+@@ -1296,6 +1526,16 @@ var Editor = class {
  					this.#cancelEditPrediction(true);
  					return;
  				}
@@ -685,7 +808,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				e.preventDefault();
  				this.#handleInput(e.inputType, e.data);
  			}),
-@@ -1305,6 +1532,8 @@ var Editor = class {
+@@ -1305,6 +1545,8 @@ var Editor = class {
  			}),
  			addEventListener(contentEl, "compositionstart", (e) => {
  				if (!targetIsContentElement(e)) return;
@@ -694,7 +817,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  				this.#cancelEditPrediction(true);
  				this.#setComposing(true);
  			}, { passive: true }),
-@@ -1336,6 +1565,7 @@ var Editor = class {
+@@ -1336,6 +1578,7 @@ var Editor = class {
  		}, { passive: true }), addEventListener(deletionsCode, "click", this.#moveCaretFromReadOnlyClick, { passive: true }));
  		this.#editorEventDisposes.push(addEventListener(contentEl, "click", (e) => {
  			if (this.#isDeletedLineTarget(e)) this.#moveCaretFromReadOnlyClick(e);
@@ -702,7 +825,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		}, { passive: true }));
  		if (gutterEl !== void 0) {
  			const resolveGutterTarget = (eventTarget, includeContentLine = false) => {
-@@ -1397,6 +1627,7 @@ var Editor = class {
+@@ -1379,7 +1622,7 @@ var Editor = class {
+ 				this.#updateSelections([selection]);
+ 				this.#setWindowSelection(selection);
+ 				this.#focus();
+-				this.#replaceSelectEventListeners([addEventListener(document, "mousemove", (e) => {
++				this.#replaceSelectEventListeners([addEventListener(this.#getOwnerDocument(), "mousemove", (e) => {
+ 					if (!this.#isGutterMouseDown) return;
+ 					const textDocument = this.#editSession?.document;
+ 					const lineIndex = resolveEditableLine(resolveGutterTarget(e.composedPath()[0], true));
+@@ -1397,6 +1640,7 @@ var Editor = class {
  		this.#resizeObserver = new ResizeObserver(this.#handleLayoutResize);
  		this.#resizeObserver.observe(contentEl);
  		this.#resizeObserver.observe(contentEl.parentElement);
@@ -710,7 +842,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		this.#computeContentOffset(contentEl);
  	}
  	#handleCustomPasteEvent = async () => {
-@@ -1628,7 +1859,7 @@ var Editor = class {
+@@ -1628,7 +1872,7 @@ var Editor = class {
  	}
  	#applyHistoryChange(command) {
  		const textDocument = this.#editSession?.document;
@@ -719,7 +851,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		if (command === "undo" && !textDocument.canUndo || command === "redo" && !textDocument.canRedo) return;
  		const selections = this.#selections;
  		const selectionOffsets = selections?.map((selection) => [textDocument.offsetAt(selection.start), textDocument.offsetAt(selection.end)]);
-@@ -1852,7 +2083,9 @@ var Editor = class {
+@@ -1852,7 +2096,9 @@ var Editor = class {
  		const change = textDocument.applyEdits(edits, true, selections, nextSelections, true);
  		if (change !== void 0) this.#applyChange(change, nextSelections);
  	}
@@ -730,7 +862,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		const lineAnnotations = this.#lineAnnotations?.length ?? 0;
  		const prevGutterWidth = this.#gutterWidthCache;
  		const prevContentWidth = this.#contentWidthCache;
-@@ -1860,12 +2093,12 @@ var Editor = class {
+@@ -1860,12 +2106,12 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		const gutterWidthChanged = this.#getGutterWidth() !== prevGutterWidth;
  		const contentWidthChanged = this.#getContentWidth() !== prevContentWidth;
@@ -746,7 +878,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		}
  		if (this.#selections !== void 0 || this.#matches !== void 0 || this.#markerRenderer !== void 0) {
  			this.#updateSelections(this.#selections ?? []);
-@@ -1945,6 +2178,19 @@ var Editor = class {
+@@ -1945,6 +2191,19 @@ var Editor = class {
  		}
  	}
  	#focus(position, preventScroll = true, restore) {
@@ -766,7 +898,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		this.#contentHasFocus = true;
  		const contentElement = this.#contentElement;
  		const restoreIsAvailable = () => {
-@@ -1980,6 +2226,81 @@ var Editor = class {
+@@ -1980,6 +2239,81 @@ var Editor = class {
  		if (restoreIsAvailable()) this.#contentElement?.focus({ preventScroll });
  		else this.#contentHasFocus = false;
  	}
@@ -830,7 +962,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
 +	*/
 +	#adoptTapSelection(event) {
 +		const target = event.composedPath()[0];
-+		const row = target instanceof Element ? target.closest("[data-line]") : null;
++		const row = target?.nodeType === 1 ? target.closest("[data-line]") : null;
 +		const shadowRoot = this.#fileContainer?.shadowRoot;
 +		const range = row != null && shadowRoot != null ? getComposedSelectionRange(shadowRoot) : void 0;
 +		if (range === void 0 || !row.contains(range.startContainer) || !row.contains(range.endContainer) || !this.#rangeBelongsToEditor(range)) return;
@@ -848,7 +980,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  	#releaseFocusRequest(request) {
  		if (this.#focusRequest === request) this.#focusRequest = void 0;
  	}
-@@ -2013,7 +2334,6 @@ var Editor = class {
+@@ -2013,7 +2347,6 @@ var Editor = class {
  			return;
  		}
  		const primaryPosition = primarySelection.direction === -1 ? primarySelection.end : primarySelection.start;
@@ -856,7 +988,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		this.#focus(primaryPosition, true, restore);
  	}
  	#replacementFocusIsAvailable(contentElement) {
-@@ -2089,6 +2409,10 @@ var Editor = class {
+@@ -2072,7 +2405,7 @@ var Editor = class {
+ 		else this.#scrollToPrimaryCaret();
+ 	}
+ 	#setWindowSelection(selection) {
+-		const winSelection = window.getSelection();
++		const winSelection = this.#getOwnerDocument().getSelection();
+ 		if (winSelection === null) return;
+ 		let { start, end, direction } = selection;
+ 		if (comparePosition(start, end) > 0) [start, end] = [end, start];
+@@ -2089,6 +2422,10 @@ var Editor = class {
  		];
  		try {
  			winSelection.setBaseAndExtent(anchorNode, clampDomOffset(anchorNode, anchorOffset), focusNode, clampDomOffset(focusNode, focusOffset));
@@ -867,7 +1008,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		} catch (err) {
  			console.error("[diffs/editor] failed to update window selection:", err);
  		}
-@@ -2123,6 +2447,16 @@ var Editor = class {
+@@ -2123,6 +2460,16 @@ var Editor = class {
  			this.#scrollCaretIntoView(line, character, "nearest");
  		}
  	};
@@ -884,7 +1025,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  	#focusAt(position) {
  		if (this.#focusRequest?.restore != null) this.#restoreReplacementFocus(position);
  		else this.#focus(position);
-@@ -2145,6 +2479,19 @@ var Editor = class {
+@@ -2145,6 +2492,19 @@ var Editor = class {
  			this.#scrollingToLineNoFocus = false;
  			return;
  		}
@@ -904,7 +1045,34 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		let yFix = 0;
  		if (this.#scrollingToLine === line && this.#contentElement !== void 0) for (let i = this.#contentElement.childElementCount - 1; i >= 0; i--) {
  			const child = this.#contentElement.children[i];
-@@ -2802,6 +3149,8 @@ var Editor = class {
+@@ -2246,7 +2606,7 @@ var Editor = class {
+ 		const anchorIndex = rows.indexOf(anchorContent);
+ 		const focusIndex = rows.indexOf(focusContent);
+ 		const [topContent, bottomContent] = focusIndex < anchorIndex ? [focusContent, anchorContent] : [anchorContent, focusContent];
+-		const winSelection = window.getSelection();
++		const winSelection = this.#getOwnerDocument().getSelection();
+ 		if (winSelection !== null) {
+ 			const range = document.createRange();
+ 			range.setStart(topContent, 0);
+@@ -2273,7 +2633,7 @@ var Editor = class {
+ 		const anchorContent = this.#contentRowForGutterRow(gutterRow, contentColumn);
+ 		if (anchorContent === void 0) return false;
+ 		this.#selectDeletedLines(anchorContent, anchorContent, code);
+-		if (isMouse) this.#replaceSelectEventListeners([addEventListener(document, "mousemove", (moveEvent) => {
++		if (isMouse) this.#replaceSelectEventListeners([addEventListener(this.#getOwnerDocument(), "mousemove", (moveEvent) => {
+ 			const moveTarget = moveEvent.composedPath()[0];
+ 			const moveGutter = moveTarget instanceof HTMLElement ? moveTarget.closest("[data-column-number]") : null;
+ 			if (moveGutter instanceof HTMLElement && code.contains(moveGutter)) {
+@@ -2287,7 +2647,7 @@ var Editor = class {
+ 		return this.#fileContainer?.shadowRoot?.querySelector("pre")?.hasAttribute("data-deleted-text-selection") ?? false;
+ 	}
+ 	#deletedTextForClipboard() {
+-		return this.#deletedSelectionText !== "" ? this.#deletedSelectionText : window.getSelection()?.toString() ?? "";
++		return this.#deletedSelectionText !== "" ? this.#deletedSelectionText : this.#getOwnerDocument().getSelection()?.toString() ?? "";
+ 	}
+ 	#setDeletedTextSelectionActive(active) {
+ 		const pre = this.#fileContainer?.shadowRoot?.querySelector("pre");
+@@ -2802,6 +3162,8 @@ var Editor = class {
  			}
  		}
  		if (selectionsChanged) this.#cancelEditPrediction(true);
@@ -913,7 +1081,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  		this.#syncEditPredictionSpacers();
  		this.#primaryCaretElement = void 0;
  		this.#setEditorActiveLineSafe(null);
-@@ -3370,6 +3719,7 @@ var Editor = class {
+@@ -3370,6 +3732,7 @@ var Editor = class {
  		this.#searchPanel = searchPanel;
  		this.#retainSearchPanelFocus = false;
  		searchPanel.mount();
@@ -921,7 +1089,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..3294eedc1ef96ba567a5d80ba88889f3
  	}
  	#searchWithNavigationTarget(textDocument, searchParams) {
  		const viewport = this.#getSearchViewportBounds();
-@@ -3793,6 +4143,11 @@ var Editor = class {
+@@ -3793,6 +4156,11 @@ var Editor = class {
  		return this.#getLineElement(line) !== void 0;
  	}
  };
@@ -1130,6 +1298,173 @@ index 96d4fb137ea683b66381b1ce6e47e8708a89366c..13f2564897a5bf53a8f311300003b3ea
  	}
  	/**
  	* Re-measure the '0' character width against the font that is loaded right
+diff --git a/dist/managers/InteractionManager.d.ts b/dist/managers/InteractionManager.d.ts
+index 8e28854116a0f9319debe280176b6809141da7af..94ed45968823fb532916bfbac41964a924061a8f 100644
+--- a/dist/managers/InteractionManager.d.ts
++++ b/dist/managers/InteractionManager.d.ts
+@@ -77,7 +77,7 @@ declare class InteractionManager<TMode extends InteractionManagerMode> {
+   private interactiveLinesAttr;
+   private interactiveLineNumbersAttr;
+   private hasPointerListeners;
+-  private hasDocumentPointerListeners;
++  private pointerListenersDocument;
+   private selectedRange;
+   private selectedRangeHighlightSide;
+   private selectedRangeLineNumberOnly;
+diff --git a/dist/managers/InteractionManager.js b/dist/managers/InteractionManager.js
+index fdf127abf7907e1597005a59ee5b54a9ae29fee6..b316889789dadfaa1a2dba819209cfc26813e8a2 100644
+--- a/dist/managers/InteractionManager.js
++++ b/dist/managers/InteractionManager.js
+@@ -5,6 +5,7 @@ import { hastToHtml } from "../utils/hastToHtml.js";
+ import { areSelectionPointsEqual } from "../utils/areSelectionPointsEqual.js";
+ import { createGutterUtilityElement } from "../utils/createGutterUtilityElement.js";
+ import { isGutterUtilityPath } from "../utils/isGutterUtilityPath.js";
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ //#region src/managers/InteractionManager.ts
+ var InteractionManager = class {
+ 	mode;
+@@ -19,7 +20,7 @@ var InteractionManager = class {
+ 	interactiveLinesAttr = false;
+ 	interactiveLineNumbersAttr = false;
+ 	hasPointerListeners = false;
+-	hasDocumentPointerListeners = false;
++	pointerListenersDocument;
+ 	selectedRange = null;
+ 	selectedRangeHighlightSide;
+ 	selectedRangeLineNumberOnly = false;
+@@ -630,7 +631,7 @@ var InteractionManager = class {
+ 		const lineIndex = this.mode === "diff" ? `${indexes[0]},${indexes[1]}` : `${indexes[0]}`;
+ 		const candidates = this.pre.querySelectorAll(`[data-column-number="${point.lineNumber}"][data-line-index="${lineIndex}"]`);
+ 		for (const element of candidates) {
+-			if (!(element instanceof HTMLElement)) continue;
++			if (!isHTMLElement(element)) continue;
+ 			const target = this.resolvePointerTarget(getElementPath(element));
+ 			if (!isLinePointerTarget(target)) continue;
+ 			if (this.mode === "diff" && point.side != null && target.side !== point.side) continue;
+@@ -638,18 +639,21 @@ var InteractionManager = class {
+ 		}
+ 	}
+ 	attachDocumentPointerListeners() {
+-		if (this.hasDocumentPointerListeners) return;
+-		document.addEventListener("pointermove", this.handleDocumentPointerMove);
+-		document.addEventListener("pointerup", this.handleDocumentPointerUp);
+-		document.addEventListener("pointercancel", this.handleDocumentPointerCancel);
+-		this.hasDocumentPointerListeners = true;
++		if (this.pointerListenersDocument !== void 0) return;
++		// The lines can be drawn into another window, whose document gets the pointer events.
++		const ownerDocument = this.pre?.ownerDocument ?? document;
++		ownerDocument.addEventListener("pointermove", this.handleDocumentPointerMove);
++		ownerDocument.addEventListener("pointerup", this.handleDocumentPointerUp);
++		ownerDocument.addEventListener("pointercancel", this.handleDocumentPointerCancel);
++		this.pointerListenersDocument = ownerDocument;
+ 	}
+ 	detachDocumentPointerListeners() {
+-		if (!this.hasDocumentPointerListeners) return;
+-		document.removeEventListener("pointermove", this.handleDocumentPointerMove);
+-		document.removeEventListener("pointerup", this.handleDocumentPointerUp);
+-		document.removeEventListener("pointercancel", this.handleDocumentPointerCancel);
+-		this.hasDocumentPointerListeners = false;
++		const ownerDocument = this.pointerListenersDocument;
++		if (ownerDocument === void 0) return;
++		ownerDocument.removeEventListener("pointermove", this.handleDocumentPointerMove);
++		ownerDocument.removeEventListener("pointerup", this.handleDocumentPointerUp);
++		ownerDocument.removeEventListener("pointercancel", this.handleDocumentPointerCancel);
++		this.pointerListenersDocument = void 0;
+ 	}
+ 	clearPointerSession() {
+ 		this.pointerSession = { mode: "idle" };
+@@ -703,7 +707,7 @@ var InteractionManager = class {
+ 	}
+ 	pathFromEventPath(path, excludeUtility) {
+ 		if (excludeUtility && isGutterUtilityPath(path)) return;
+-		for (const element of path) if (element instanceof Element) return this.pathFromElement(element, excludeUtility);
++		for (const element of path) if (element.nodeType === 1) return this.pathFromElement(element, excludeUtility);
+ 	}
+ 	pathFromElement(element, excludeUtility) {
+ 		const path = getElementPath(element);
+@@ -714,7 +718,7 @@ var InteractionManager = class {
+ 	}
+ 	pathFromAnnotationSlot(element) {
+ 		const annotatedLine = annotationRowFromSlot(element)?.previousElementSibling;
+-		if (annotatedLine instanceof HTMLElement && (annotatedLine.hasAttribute("data-line") || annotatedLine.hasAttribute("data-column-number"))) return getElementPath(annotatedLine);
++		if (isHTMLElement(annotatedLine) && (annotatedLine.hasAttribute("data-line") || annotatedLine.hasAttribute("data-column-number"))) return getElementPath(annotatedLine);
+ 		const point = selectionPointFromAnnotationSlotName(getAnnotationSlotName(element));
+ 		if (point == null) return;
+ 		const target = this.targetForSelectionPoint(point);
+@@ -810,7 +814,7 @@ var InteractionManager = class {
+ 			const renderEditorActiveLine = editorActiveLine != null && editorRowRange != null && (editorActiveLine.highlightSide == null || side == null || editorActiveLine.highlightSide === side);
+ 			if (!renderSelectedLines && !renderEditorActiveLine) continue;
+ 			const [gutter, content] = code.children;
+-			if (!(gutter instanceof HTMLElement) || !(content instanceof HTMLElement)) throw new Error("InteractionManager.renderSelection: missing gutter or content element");
++			if (!isHTMLElement(gutter) || !isHTMLElement(content)) throw new Error("InteractionManager.renderSelection: missing gutter or content element");
+ 			if (content.children.length !== gutter.children.length) throw new Error("InteractionManager.renderSelection: gutter and content children dont match, something is wrong");
+ 			columns.push({
+ 				content,
+@@ -856,7 +860,7 @@ var InteractionManager = class {
+ 			for (let i = 0; i < len; i++) {
+ 				const contentElement = content.children[i];
+ 				const gutterElement = gutter.children[i];
+-				if (!(contentElement instanceof HTMLElement) || !(gutterElement instanceof HTMLElement)) continue;
++				if (!isHTMLElement(contentElement) || !isHTMLElement(gutterElement)) continue;
+ 				const lineIndex = this.parseLineIndex(contentElement, split);
+ 				if ((lineIndex ?? 0) > finalLineIndex) break;
+ 				if (lineIndex == null) continue;
+@@ -865,7 +869,7 @@ var InteractionManager = class {
+ 					this.markSelected(gutterElement, attributeValue);
+ 					if (!selectedLines.lineNumberOnly) {
+ 						this.markSelected(contentElement, attributeValue);
+-						if (gutterElement.nextSibling instanceof HTMLElement && contentElement.nextSibling instanceof HTMLElement && (contentElement.nextSibling.hasAttribute("data-line-annotation") || contentElement.nextSibling.hasAttribute("data-merge-conflict-actions"))) {
++						if (isHTMLElement(gutterElement.nextSibling) && isHTMLElement(contentElement.nextSibling) && (contentElement.nextSibling.hasAttribute("data-line-annotation") || contentElement.nextSibling.hasAttribute("data-merge-conflict-actions"))) {
+ 							if (selectedIsSingle) {
+ 								attributeValue = "last";
+ 								this.markSelected(contentElement, "first");
+@@ -970,7 +974,7 @@ var InteractionManager = class {
+ 		let lineNumber;
+ 		let mergeConflictActionTarget;
+ 		for (const element of path) {
+-			if (!(element instanceof HTMLElement)) continue;
++			if (!isHTMLElement(element)) continue;
+ 			if (mergeConflictActionTarget == null && element.hasAttribute("data-merge-conflict-action")) {
+ 				const resolutionValue = element.getAttribute("data-merge-conflict-action") ?? void 0;
+ 				const conflictIndexValue = element.getAttribute("data-merge-conflict-conflict-index") ?? void 0;
+@@ -1158,7 +1162,7 @@ function isMergeConflictResolution(value) {
+ }
+ function queryHTMLElement(parent, query) {
+ 	const element = parent?.querySelector(query);
+-	return element instanceof HTMLElement ? element : void 0;
++	return isHTMLElement(element) ? element : void 0;
+ }
+ function getElementPath(element) {
+ 	const path = [];
+@@ -1171,21 +1175,21 @@ function getElementPath(element) {
+ }
+ function closestSelectableRow(element) {
+ 	const row = element.closest("[data-line], [data-column-number]");
+-	if (row instanceof HTMLElement) return row;
++	if (isHTMLElement(row)) return row;
+ 	const annotationRow = element.closest("[data-line-annotation], [data-gutter-buffer=\"annotation\"]");
+-	if (!(annotationRow instanceof HTMLElement)) return;
++	if (!isHTMLElement(annotationRow)) return;
+ 	const previousRow = annotationRow.previousElementSibling;
+-	return previousRow instanceof HTMLElement && (previousRow.hasAttribute("data-line") || previousRow.hasAttribute("data-column-number")) ? previousRow : void 0;
++	return isHTMLElement(previousRow) && (previousRow.hasAttribute("data-line") || previousRow.hasAttribute("data-column-number")) ? previousRow : void 0;
+ }
+ function annotationRowFromSlot(element) {
+ 	const slotted = element.closest("[slot^=\"annotation-\"]");
+-	const row = (slotted instanceof HTMLElement && slotted.assignedSlot != null ? slotted.assignedSlot : element.tagName === "SLOT" ? element : void 0)?.closest("[data-line-annotation]");
+-	return row instanceof HTMLElement ? row : void 0;
++	const row = (isHTMLElement(slotted) && slotted.assignedSlot != null ? slotted.assignedSlot : element.tagName === "SLOT" ? element : void 0)?.closest("[data-line-annotation]");
++	return isHTMLElement(row) ? row : void 0;
+ }
+ function getAnnotationSlotName(element) {
+ 	const slottedElement = element.closest("[slot^=\"annotation-\"]");
+-	if (slottedElement instanceof HTMLElement) return slottedElement.getAttribute("slot") ?? void 0;
+-	if (element instanceof HTMLElement) {
++	if (isHTMLElement(slottedElement)) return slottedElement.getAttribute("slot") ?? void 0;
++	if (isHTMLElement(element)) {
+ 		const slotName = element.getAttribute("name") ?? void 0;
+ 		return slotName != null && slotName.startsWith("annotation-") ? slotName : void 0;
+ 	}
 diff --git a/dist/react/utils/useFileDiffInstance.js b/dist/react/utils/useFileDiffInstance.js
 index 4f7edfc83853b5fec0e0ea2f7b53943105b2e0f1..9e122dec7b560f7a8f9f217ba67f4d1fdc14acd3 100644
 --- a/dist/react/utils/useFileDiffInstance.js
@@ -1241,6 +1576,30 @@ index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940
  function areTokensEqual(a, b) {
  	if (a === b) return true;
  	if (a.length !== b.length) return false;
+diff --git a/dist/utils/getComposedSelectionRange.js b/dist/utils/getComposedSelectionRange.js
+index acdec2ce50fc47572b9fd8db7d630e08e4a54066..46ca2e5abbff92f42f9dde2ce2a5d6db0c75eb64 100644
+--- a/dist/utils/getComposedSelectionRange.js
++++ b/dist/utils/getComposedSelectionRange.js
+@@ -23,7 +23,7 @@ function getShadowRootRange(shadowRoot) {
+ 	};
+ }
+ function getComposedSelectionRange(shadowRoot) {
+-	const selection = document.getSelection();
++	const selection = shadowRoot.ownerDocument.getSelection();
+ 	if (selection == null) return;
+ 	return typeof selection.getComposedRanges === "function" ? getComposedRange(selection, shadowRoot) : getShadowRootRange(shadowRoot);
+ }
+diff --git a/dist/utils/isHTMLElement.js b/dist/utils/isHTMLElement.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..ab6129b87862493e5370ad493457165ec1c5b6a0
+--- /dev/null
++++ b/dist/utils/isHTMLElement.js
+@@ -0,0 +1,5 @@
++// `instanceof HTMLElement` for an element of any window: one drawn into another window can be that window's class.
++function isHTMLElement(value) {
++	return value?.nodeType === 1 && value.namespaceURI === "http://www.w3.org/1999/xhtml";
++}
++export { isHTMLElement };
 diff --git a/dist/utils/parsePatchFiles.js b/dist/utils/parsePatchFiles.js
 index 48568bd6f669ba4826de17ba03caad466e1f0000..9c45bcd30c4423e9f28513cb5782d1518be3cff5 100644
 --- a/dist/utils/parsePatchFiles.js

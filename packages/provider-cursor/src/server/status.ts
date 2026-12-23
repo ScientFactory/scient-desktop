@@ -25,8 +25,6 @@ import {
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
 import packageJson from "../../package.json" with { type: "json" };
 
-import { toTitleCaseWords, type CursorAboutResult } from "./about.ts";
-
 const CURSOR_PRESENTATION = {
   displayName: "Grok Build",
   supportsConversationRollback: true,
@@ -81,6 +79,16 @@ function getCursorFallbackModels(
   cursorSettings: Pick<CursorSettings, "customModels">,
 ): ReadonlyArray<ServerProviderModel> {
   return providerModelsFromSettings([], cursorSettings.customModels, EMPTY_CAPABILITIES);
+}
+
+function toTitleCaseWords(value: string): string {
+  const parts: Array<string> = [];
+  for (const part of value.split(/[\s_-]+/g)) {
+    if (part.length > 0) {
+      parts.push(part.charAt(0).toUpperCase() + part.slice(1).toLowerCase());
+    }
+  }
+  return parts.join(" ");
 }
 
 function cursorSdkDefaultParameterValue(model: SDKModel, parameterId: string): string | undefined {
@@ -198,47 +206,6 @@ function cursorSdkAuth(user: SDKUser | undefined, type: "api-key" | "browser"): 
   };
 }
 
-function joinProviderMessages(...messages: ReadonlyArray<string | undefined>): string | undefined {
-  const parts: Array<string> = [];
-  for (const message of messages) {
-    const trimmed = message?.trim();
-    if (trimmed) {
-      parts.push(trimmed);
-    }
-  }
-  return parts.length > 0 ? parts.join(" ") : undefined;
-}
-
-// SCIENT-FORK: exported for Scient's Cursor snapshot tests.
-export function buildCursorProviderSnapshot(input: {
-  readonly checkedAt: string;
-  readonly cursorSettings: CursorSettings;
-  readonly parsed: CursorAboutResult;
-  readonly discoveredModels?: ReadonlyArray<ServerProviderModel>;
-  readonly discoveryWarning?: string;
-}): ServerProviderDraft {
-  const message = joinProviderMessages(input.parsed.message, input.discoveryWarning);
-  return buildServerProvider({
-    presentation: CURSOR_PRESENTATION,
-    enabled: input.cursorSettings.enabled,
-    checkedAt: input.checkedAt,
-    models: providerModelsFromSettings(
-      input.discoveredModels ?? [],
-      input.cursorSettings.customModels,
-      EMPTY_CAPABILITIES,
-    ),
-    slashCommands: [COMPACT_SLASH_COMMAND],
-    probe: {
-      installed: true,
-      version: input.parsed.version,
-      status:
-        input.discoveryWarning && input.parsed.status === "ready" ? "warning" : input.parsed.status,
-      auth: input.parsed.auth,
-      ...(message ? { message } : {}),
-    },
-  });
-}
-
 export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(function* (
   cursorSettings: CursorSettings,
   environment?: NodeJS.ProcessEnv,
@@ -352,17 +319,28 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
 
   const snapshot = catalogResult.success.value;
   const discoveredModels = buildCursorDiscoveredModelsFromSdk(snapshot.models);
-  return buildCursorProviderSnapshot({
+  const hasNoModels = discoveredModels.length === 0;
+  return buildServerProvider({
+    presentation: CURSOR_PRESENTATION,
+    enabled: cursorSettings.enabled,
     checkedAt,
-    cursorSettings,
-    parsed: {
+    models: providerModelsFromSettings(
+      discoveredModels,
+      cursorSettings.customModels,
+      EMPTY_CAPABILITIES,
+    ),
+    slashCommands: [COMPACT_SLASH_COMMAND],
+    probe: {
+      installed: true,
       version: CURSOR_SDK_VERSION,
-      status: "ready",
-      auth: cursorSdkAuth(snapshot.user, authenticationType),
+      status: hasNoModels ? "warning" : "ready",
+      auth: {
+        ...cursorSdkAuth(snapshot.user, authenticationType),
+        ...(snapshot.endpoint === undefined ? {} : { endpoint: snapshot.endpoint }),
+      },
+      ...(hasNoModels
+        ? { message: "Cursor SDK model discovery returned no built-in models." }
+        : {}),
     },
-    discoveredModels,
-    ...(discoveredModels.length === 0
-      ? { discoveryWarning: "Cursor SDK model discovery returned no built-in models." }
-      : {}),
   });
 });

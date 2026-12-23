@@ -119,7 +119,7 @@ import {
   listConnectedSources,
   readConnectedSources,
 } from "./signIn/connectedCodeSources.ts";
-import { signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
+import { onSignOutSites, signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
 import { keyNeedId, withNeedsYouSettled } from "./needsYou.ts";
 import {
   pinBinds,
@@ -1650,6 +1650,9 @@ export const layer = Layer.effect(
     let batch: { dirty: boolean; written: AccountsState; reserved: Array<string> } | undefined;
     /** Every stored list read whole at start: else nothing is swept this run. */
     let everyListRead = true;
+    /** Orders sign-outs and sign-ins acted on, so a look can tell what happened since it began. */
+    let signOutSequence = 0;
+    const signInActions = new Map<AccountId, number>();
     const commit = Effect.fn("AccountsService.commit")(function* (
       proposed: AccountsState,
       usageOnly = false,
@@ -1739,9 +1742,19 @@ export const layer = Layer.effect(
           ? {}
           : { escrowJournal }),
       };
+      const actedOn = () => {
+        if (next.accounts === state.accounts) return;
+        const was = new Map(
+          state.accounts.map(({ summary }) => [summary.accountId, summary.signIn]),
+        );
+        for (const { summary } of next.accounts)
+          if (summary.signIn?.by === "action" && summary.signIn !== was.get(summary.accountId))
+            signInActions.set(summary.accountId, ++signOutSequence);
+      };
       // Invalidate before the first write: cache hits must not bypass an in-flight revocation.
       if (!usageOnly) bindingRevision++;
       if (batch) {
+        actedOn();
         state = next;
         renameReceipts(renamed);
         batch.dirty = true;
@@ -1754,6 +1767,7 @@ export const layer = Layer.effect(
           }),
         ),
       );
+      actedOn();
       state = next;
       renameReceipts(renamed);
       // A restored slot goes with the last row naming its escrow; the escrow itself, with the sweep.
@@ -2017,7 +2031,6 @@ export const layer = Layer.effect(
       state.codeSources?.whatsapp === true ||
       (state.codeSources?.mailboxes?.length ?? 0) > 0;
     /** Sign-outs this process recorded, by sequence: an attempt compares them at each write. */
-    let signOutSequence = 0;
     let recentSignOuts: ReadonlyArray<SignOut & { readonly sequence: number }> = [];
     const signOutRecorded = (profileId: BrowserProfileId, site: string) => {
       signOutSequence++;
@@ -7235,6 +7248,29 @@ export const layer = Layer.effect(
       ),
       signedOut: Effect.sync(() => state.signedOut ?? []),
       signOutSequence: Effect.sync(() => signOutSequence),
+      notSignedInSince: Effect.fn("AccountsService.notSignedInSince")(
+        (sequence, profileId, sites) =>
+          Effect.sync(() => {
+            const outs = recentSignOuts.filter(
+              (entry) => entry.profileId === profileId && entry.sequence > sequence,
+            );
+            const signedIn = state.accounts.flatMap(
+              ({ summary: { accountId, details, signIn } }) => {
+                const at = signInActions.get(accountId) ?? 0;
+                return details.kind === "website" &&
+                  (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === profileId &&
+                  signIn?.state === "signed-in" &&
+                  at > sequence
+                  ? details.sites.filter(
+                      (own) =>
+                        !outs.some((out) => out.sequence > at && onSignOutSites([own], [out.site])),
+                    )
+                  : [];
+              },
+            );
+            return sites.filter((site) => !onSignOutSites(signedIn, [site]));
+          }),
+      ),
       signOutsSince: Effect.fn("AccountsService.signOutsSince")((sequence) =>
         Effect.sync(() => recentSignOuts.filter((entry) => entry.sequence > sequence)),
       ),
@@ -10182,35 +10218,46 @@ export const layer = Layer.effect(
           Effect.sync(() => samePinnedSession(findAccount(accountId)?.pinnedSession, digest)),
         ).pipe(Effect.orElseSucceed(() => false)),
       ),
-      recordCheck: Effect.fn("AccountsService.recordCheck")((accountId, { username, ...check }) =>
-        locked(
-          Effect.gen(function* () {
-            const account = findAccount(accountId);
-            // Google's own answer (`googleSessionsSeen`) is the one writer of its rows.
-            if (!account || isGoogleSessionRow(account.summary)) return;
-            const { details } = account.summary;
-            // A page naming who is signed in names a session row that had no one yet.
-            const named =
-              username !== undefined &&
-              check.state === "signed-in" &&
-              details.kind === "website" &&
-              details.username === undefined &&
-              account.summary.secrets.password === undefined
-                ? {
-                    ...account.summary,
-                    details: { ...details, username, origin: "browser-session" as const },
-                  }
-                : account.summary;
-            const summary = withSignIn(
-              named,
-              { ...check, at: yield* now },
-              yield* Clock.currentTimeMillis,
-              "look",
-            );
-            if (summary === account.summary) return;
-            yield* commit(replaceAccount({ ...account, summary }), true);
-          }),
-        ),
+      recordCheck: Effect.fn("AccountsService.recordCheck")(
+        (accountId, { username, ...check }, began) =>
+          locked(
+            Effect.gen(function* () {
+              const account = findAccount(accountId);
+              // Google's own answer (`googleSessionsSeen`) is the one writer of its rows.
+              if (!account || isGoogleSessionRow(account.summary)) return;
+              if (
+                began !== undefined &&
+                ((signInActions.get(accountId) ?? 0) > began ||
+                  (check.state === "signed-in" &&
+                    signedOutOfSite(
+                      account.summary,
+                      recentSignOuts.filter((entry) => entry.sequence > began),
+                    )))
+              )
+                return;
+              const { details } = account.summary;
+              // A page naming who is signed in names a session row that had no one yet.
+              const named =
+                username !== undefined &&
+                check.state === "signed-in" &&
+                details.kind === "website" &&
+                details.username === undefined &&
+                account.summary.secrets.password === undefined
+                  ? {
+                      ...account.summary,
+                      details: { ...details, username, origin: "browser-session" as const },
+                    }
+                  : account.summary;
+              const summary = withSignIn(
+                named,
+                { ...check, at: yield* now },
+                yield* Clock.currentTimeMillis,
+                "look",
+              );
+              if (summary === account.summary) return;
+              yield* commit(replaceAccount({ ...account, summary }), true);
+            }),
+          ),
       ),
       recordUse: Effect.fn("AccountsService.recordUse")(
         (

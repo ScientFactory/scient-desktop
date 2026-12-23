@@ -586,7 +586,7 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
           {/* SCIENT-FORK:END */}
           {visibility?.modelIsUnavailable ? null : (
             <span
-              className="ms-auto min-w-0 truncate text-muted-foreground text-xs"
+              className="ms-auto min-w-0 truncate text-muted-foreground"
               {...ownDirectionProps(picker.modelLabel)}
             >
               {picker.modelLabel}

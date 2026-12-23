@@ -5,10 +5,7 @@ import { CheckpointRef, CheckpointScopeId, RunId, ThreadId } from "@t3tools/cont
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  checkpointRefForScopeOrdinal,
-  turnStartRef,
-} from "../orchestration-v2/CheckpointService.ts";
+import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -79,10 +76,9 @@ const workspaceScopeId = CheckpointScopeId.make(
 );
 const baselineRef = CheckpointRef.make("refs/t3/test/baseline");
 const missingZero = CheckpointRef.make("refs/t3/test/missing-zero");
-// These workspaces predate per-turn start snapshots. Keep every other ref discoverable
-// so using a foreign ref or deriving an implicit zero would still fail the tests.
-const hasWorkspaceRef = (ref: CheckpointRef) =>
-  ref !== turnStartRef(secondRef) && ref !== missingZero;
+// Keep every other ref discoverable so using a foreign ref or deriving an implicit zero
+// would still fail the tests.
+const hasWorkspaceRef = (ref: CheckpointRef) => ref !== missingZero;
 function workspaceProjection(): ProjectionCheckpointContext {
   const projection = makeProjection();
   return {
@@ -147,7 +143,6 @@ it.effect(
         hasRef.mock.calls.map(([input]) => input),
         [
           { cwd: "/repo", checkpointRef: baselineRef },
-          { cwd: "/repo", checkpointRef: turnStartRef(secondRef) },
           { cwd: "/repo", checkpointRef: missingZero },
           { cwd: "/repo", checkpointRef: baselineRef },
         ],

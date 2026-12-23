@@ -197,10 +197,10 @@ models; the Antigravity account of Pi and Oh My Pi keeps its earlier hidden list
 
 | Subscription    | Shown by default                                                   | Preferred implicit default |
 | --------------- | ------------------------------------------------------------------ | -------------------------- |
-| ChatGPT (Codex) | GPT-6.3 Astra, GPT-6.1 Sol, GPT-6.2 Sol, GPT-6 Luna, GPT-6.1 Terra | GPT-6.1 Sol                |
-| Claude          | Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5                         | Opus 5.5                   |
+| ChatGPT (Codex) | GPT-6.3 Astra, GPT-6.1 Sol, GPT-6.2 Sol, GPT-6 Luna, GPT-6.1 Terra | GPT-6.3 Astra              |
+| Claude          | Fable 5.2, Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5, Haiku 5.5   | Opus 5.6                   |
 | Antigravity     | Claude Opus 5.5, Gemini Helium, Gemini 4 Neon                      | Gemini Helium              |
-| Google AI Ultra | Gemini Helium, Gemini 4 Neon                                       | The plan's default         |
+| Google AI Ultra | Gemini Helium, Gemini 4 Neon                                       | Gemini Helium              |
 | Grok            | Grok 4.7                                                           | The plan's default         |
 | Muse Code       | Ember 1.0, Ember 1.1, Wonder 1.0, Wonder Full 1.0                  | Wonder Full 1.0            |
 
@@ -270,3 +270,8 @@ connections may use unrelated API keys, OAuth accounts, or local models.
   or provider availability before signing in again.
 - Runtime diagnostics describe the server and may show paths from another computer when you are
   connected remotely.
+- On a Mac, some Wi-Fi networks block the Apple service behind **Limit IP Address Tracking**. Browsers
+  may work while other apps can't find any server. Scient notices within seconds of opening and finds
+  servers itself; a provider that is busy restarts when it finishes. To fix it for every app, open
+  **System Settings > Wi-Fi**, choose **Details** beside the network, turn off **Limit IP Address
+  Tracking**, then turn Wi-Fi off and on. Each network has its own setting.

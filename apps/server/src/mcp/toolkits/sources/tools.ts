@@ -127,6 +127,8 @@ export const ScientSourceAgentSummary = Schema.Struct({
   topics: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Library mode: whether this project pins it, and a pin this library lacks (snapshot). */
   libraryIds: Schema.optionalKey(Schema.Array(NonEmptyString)),
+  /** Projects inside this one that list it. */
+  projectIds: Schema.optionalKey(Schema.Array(NonEmptyString)),
   pinned: Schema.optionalKey(Schema.Boolean),
   fromSnapshot: Schema.optionalKey(Schema.Boolean),
   /** A snapshot pin whose identifier or title the Library holds: why not linked, and those sources. */
@@ -149,9 +151,14 @@ const ScientAgentCitationStyle = Schema.NullOr(
   }),
 );
 
+/** Plain strings: a minimum length on each would repeat in every tool's advertised schema. */
 const destination = {
-  libraryId: Schema.optionalKey(NonEmptyString),
-  projectId: Schema.optionalKey(NonEmptyString),
+  libraryId: Schema.optionalKey(Schema.String),
+  projectId: Schema.optionalKey(Schema.String),
+};
+/** In a change's result when the thread named another project: whose Library it changed. */
+export const changedProject = {
+  project: Schema.optionalKey(Schema.Struct({ projectId: NonEmptyString, title: Schema.String })),
 };
 export const ScientSourcesListResult = Schema.Struct({
   warning: Schema.optionalKey(NonEmptyString),
@@ -166,8 +173,14 @@ export const ScientSourcesListResult = Schema.Struct({
       }),
     ),
   ),
+  /** Registered projects whose folders are inside this one. */
+  projects: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ projectId: NonEmptyString, title: Schema.String })),
+  ),
   records: Schema.Array(ScientSourceAgentSummary).pipe(Schema.check(Schema.isMaxLength(50))),
   total: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** This project's list only: how many sources of the whole Library the same request matches. */
+  libraryTotal: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   nextOffset: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   /** Library mode: the move of this project into the Library, while there is something to say. */
   move: Schema.optionalKey(
@@ -342,7 +355,7 @@ const sourcesListTool = (mode: SourcesBackendMode) =>
     description:
       mode === "project"
         ? `List a page of this project's Library; total is its size. Use it before literature or citation work and web search; never edit .scient/sources directly.${LIST_FILTERS}`
-        : "List before research, citations or web search. Never edit .scient. Direct pins. libraries lists libraryId options. includeSublibraries adds descendants, scope library lists all. total counts matches. query searches keys, citation fields, IDs and tags. tags all match. collectionId includes children. savedSearchId from scient_sources_collections. Views: libraryCopies (backup/restore/join), inTrash, citationStyles (journal/name), duplicates (offset pairs, mergeOffset merges, allMerges includes nonundoable, pass revision), mergeId receipt, recentChanges newest first. Undo bulk batchIds in reverse order.",
+        : "List before research, citations or web search. Never edit .scient. total: direct matches here. libraryTotal: in all of My Library; list them too (scope library). libraries and projects are inside this one; includeSublibraries adds theirs. projectId (scient_project_list) acts there, paths too. query searches keys, citation fields, IDs and tags. tags all match. collectionId includes children. savedSearchId from scient_sources_collections. Views: libraryCopies (backup/restore/join), inTrash, citationStyles (journal/name), duplicates (offset pairs, mergeOffset merges, allMerges includes nonundoable, pass revision), mergeId receipt, recentChanges newest first. Undo bulk batchIds in reverse order.",
     parameters:
       mode === "project"
         ? Schema.Struct(listParameters)
@@ -383,7 +396,8 @@ const sourceGetTool = (mode: SourcesBackendMode) =>
         : Schema.Struct({
             ...destination,
             sourceId: NonEmptyString,
-            citationKey: Schema.optionalKey(CitationKey),
+            // The tool's description says what this one does; CitationKey's own would repeat.
+            citationKey: Schema.optionalKey(NonEmptyString),
             uses: Schema.optionalKey(Schema.Boolean),
           }),
     success: mode === "project" ? ScientSourceAgentDetail : ScientSourceAgentLibraryDetail,
@@ -455,6 +469,7 @@ const ScientSourceMetadataUpdateToolResult = Schema.Struct({
 
 /** Library mode: a reading-state change alone has no metadata check to report. */
 const ScientSourceLibraryUpdateToolResult = Schema.Struct({
+  ...changedProject,
   ...ScientSourceMetadataUpdateToolResult.fields,
   duplicate: Schema.optionalKey(ScientSourceMetadataUpdateToolResult.fields.duplicate),
   validationIssues: Schema.optionalKey(
@@ -673,6 +688,7 @@ export const ScientSourceAddInput = Schema.Struct({
 export type ScientSourceAddInput = typeof ScientSourceAddInput.Type;
 
 export const ScientSourceAddResult = Schema.Struct({
+  ...changedProject,
   outcome: Schema.Literals([
     "imported",
     "duplicate",
@@ -784,6 +800,7 @@ const ScientSourcesBibliographyTool = Tool.make("scient_sources_bibliography", {
     ),
   }),
   success: Schema.Struct({
+    ...changedProject,
     ...ScientManagedBibliographyStatus.fields,
     citationStyle: Schema.optionalKey(ScientAgentCitationStyle),
   }),
@@ -1030,6 +1047,7 @@ const ScientSourcesZoteroBrowseTool = Tool.make("scient_sources_zotero_browse", 
   .annotate(ScientOperation, sourceOperation("sources.zotero.browse", false));
 
 export const ScientSourcesZoteroImportResult = Schema.Struct({
+  ...changedProject,
   imported: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   skipped: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   failed: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -1272,6 +1290,7 @@ export const ScientSourcesLibraryOrganizeAction = Schema.Union([
 export type ScientSourcesLibraryOrganizeAction = typeof ScientSourcesLibraryOrganizeAction.Type;
 
 export const ScientSourcesLibraryOrganizeResult = Schema.Struct({
+  ...changedProject,
   ...ScientSourcesOrganizeResult.fields,
   promotedFolder: Schema.optionalKey(NonEmptyString),
   libraryId: Schema.optionalKey(NonEmptyString),
@@ -1402,6 +1421,7 @@ const FieldLoss = Schema.Struct({
 });
 
 export const ScientSourcesImportFileResult = Schema.Struct({
+  ...changedProject,
   format: FileFormat,
   entryCount: Schema.Int,
   importedCount: Schema.Int,
@@ -1468,6 +1488,7 @@ const ScientSourcesExportTool = Tool.make("scient_sources_export", {
     overwrite: Schema.optionalKey(Schema.Boolean),
   }),
   success: Schema.Struct({
+    ...changedProject,
     outcome: Schema.Literals(["written", "exists"]),
     relativePath: NonEmptyString,
     sourceCount: Schema.Int,
@@ -1502,6 +1523,7 @@ const ScientSourceSavePageTool = Tool.make("scient_sources_save_page", {
     ),
   }),
   success: Schema.Struct({
+    ...changedProject,
     outcome: Schema.Literals(["added", "existing", "not-added"]),
     sourceId: Schema.NullOr(NonEmptyString),
     revision: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
@@ -1533,6 +1555,7 @@ const sourcesCiteTool = (mode: SourcesBackendMode) =>
       format: Schema.optionalKey(Schema.Literals(["markdown", "latex"])),
     }),
     success: Schema.Struct({
+      ...changedProject,
       citation: Schema.String,
       sources: Schema.Array(
         Schema.Struct({

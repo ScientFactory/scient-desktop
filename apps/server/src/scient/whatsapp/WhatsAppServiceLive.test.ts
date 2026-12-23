@@ -35,6 +35,7 @@ import { MediaTools } from "../media/MediaTools.ts";
 import { WacliInstall } from "./WacliInstall.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
 import * as WhatsAppServiceLive from "./WhatsAppServiceLive.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const LINKED_DOCTOR = JSON.stringify({
   success: true,
@@ -240,6 +241,7 @@ const withService = <A, E>(
               Layer.succeed(
                 AnalyticsService,
                 AnalyticsService.of({
+                  ...makeTestAnalytics(),
                   ...disabledAnalyticsService,
                   record: (_event, properties) => Effect.as(recorded(properties ?? {}), true),
                 }),

@@ -22,6 +22,7 @@ import {
   type MediaToolsManifest,
   type MediaToolsPlatformArch,
 } from "./mediaToolsManifest.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const HOST_PLATFORM = HostProcess.Platform.defaultValue();
 const HOST_ARCH = HostProcess.Architecture.defaultValue();
@@ -264,13 +265,13 @@ describe.skipIf(HOST_PLATFORM === "win32")("MediaToolsLive", () => {
         Effect.provideService(
           AnalyticsService,
           AnalyticsService.of({
+            ...makeTestAnalytics(),
             record: (_name, properties) =>
               Effect.sync(() => {
                 recorded.push(properties);
                 return true;
               }),
             flush: Effect.void,
-            recordOwners: () => Effect.void,
           }),
         ),
       );

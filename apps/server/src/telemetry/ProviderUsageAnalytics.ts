@@ -24,6 +24,8 @@ import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
 } from "@t3tools/shared/model";
+import { PROVIDER_PROCESS_EXIT_CODES } from "@t3tools/provider-core/server/failure";
+import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 // SCIENT-FORK:START — name every model an agent reports, and a turn's main model
@@ -36,6 +38,8 @@ import {
 } from "./SkillDiscovery.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
 // SCIENT-FORK:END
+import type { ToolCountField } from "./eventProjection.ts";
+import { providerAuthKind } from "./ProviderDimensions.ts";
 
 // Bump when a field changes meaning, so reports can split old and new rows.
 const REPORT_VERSION = 2;
@@ -72,6 +76,12 @@ export interface ProviderTurnReport {
   readonly driver: string;
   readonly providerTurn: OrchestrationV2ProviderTurn;
   readonly context?: ProviderTurnAnalyticsContext;
+  /** Time to the turn's first output of any kind: reasoning, a plan or text. */
+  readonly ttftMs?: number;
+  /** Tool calls the turn made, by kind. Full only: `eventProjection.ts` drops them at Minimal. */
+  readonly toolCounts?: Readonly<Partial<Record<ToolCountField, number>>>;
+  /** Generic tool calls the turn made, by a key from the closed list in `toolNames.ts`. Full only. */
+  readonly toolNameCounts?: Readonly<Record<string, number>>;
 }
 
 export interface RunSettledReport {
@@ -80,6 +90,10 @@ export interface RunSettledReport {
   readonly completedAt: DateTime.Utc;
   // Run-owned children were still open when the run settled; their later turns are not added.
   readonly childrenRunning: boolean;
+  /** The closed failure class of a failed run. */
+  readonly failureClass?: string;
+  /** Read only to tell a provider process exit apart. Never sent. */
+  readonly failureCode?: string | null;
 }
 
 type Properties = Readonly<Record<string, unknown>>;
@@ -147,7 +161,12 @@ function modelObservation(
   if (distinct.size === 0 || models.some((entry) => entry === undefined || entry.length === 0)) {
     return {};
   }
-  return defined({ mixedModels: false, observedModel: label([...distinct][0]!) });
+  const observed = [...distinct][0]!;
+  return defined({
+    mixedModels: false,
+    observedModel: label(observed),
+    observedRawModel: scrubModelId(observed),
+  });
 }
 
 function selectionProperties(
@@ -157,6 +176,8 @@ function selectionProperties(
   const selection = context?.modelSelection;
   return defined({
     model: selection === undefined ? undefined : label(selection.model),
+    // Full only, like every raw model: `eventProjection.ts` drops it at Minimal.
+    rawModel: selection === undefined ? undefined : scrubModelId(selection.model),
     effort: selection === undefined ? undefined : selectedEffort(selection),
     serviceTier: selection === undefined ? undefined : selectedServiceTier(selection),
     runtimeMode: context?.runtimeMode,
@@ -213,6 +234,9 @@ export function providerTurnProperties(
     // SCIENT-FORK:END
     segment: context?.segment,
     childKind: childKind(context),
+    ttftMs: report.ttftMs,
+    ...report.toolCounts,
+    toolNameCounts: report.toolNameCounts,
     durationMs:
       providerTurn.startedAt && providerTurn.completedAt
         ? Math.max(
@@ -330,6 +354,12 @@ class RequestUsageLedger {
       segment: report.context?.segment,
       providerTurn: report.providerTurn,
     });
+  }
+
+  /** The open run's driver and context, read before `settle` closes it. */
+  peek(runId: RunId) {
+    const entry = this.open.get(runId);
+    return { driver: entry?.driver, context: entry?.context };
   }
 
   settle(report: RunSettledReport, labeler: ModelLabeler): Properties | undefined {
@@ -457,10 +487,22 @@ export const layer = Layer.effect(
     const labeler = Effect.map(
       registry.getProviders,
       (providers): ModelLabeler =>
-        (_driver, model) =>
+        (driver, model) =>
           // SCIENT-FORK: the agent's own name for a model outside the vendor catalogs.
-          reportedModelLabel(providers, model),
+          reportedModelLabel(providers, driver, model),
     );
+    const fullProperties = Effect.fn("ProviderTurnAnalytics.fullProperties")(function* (
+      context: ProviderTurnAnalyticsContext | undefined,
+    ) {
+      if (context === undefined || (yield* analytics.status).effectiveTier !== "full") return {};
+      const provider = (yield* registry.getProviders).find(
+        (candidate) => candidate.instanceId === context.modelSelection.instanceId,
+      );
+      return defined({
+        providerAuthKind: provider && providerAuthKind(provider),
+        providerCliVersion: provider?.version ?? undefined,
+      });
+    });
     return {
       // SCIENT-FORK: scoped counters share this request ledger's lifetime.
       observeSkills: (runId, scope, delivery) => ledger.observeSkills(runId, scope, delivery),
@@ -469,15 +511,32 @@ export const layer = Layer.effect(
       ),
       turnCompleted: Effect.fn("ProviderTurnAnalytics.turnCompleted")(function* (report) {
         ledger.add(report);
-        yield* analytics.record(
-          "provider.turn.completed",
-          providerTurnProperties(report, yield* labeler),
-        );
+        yield* analytics.record("provider.turn.completed", {
+          ...providerTurnProperties(report, yield* labeler),
+          ...(yield* fullProperties(report.context)),
+        });
       }),
       runSettled: Effect.fn("ProviderTurnAnalytics.runSettled")(function* (report) {
+        const { driver, context } = ledger.peek(report.runId);
         const properties = ledger.settle(report, yield* labeler);
-        if (properties !== undefined) {
-          yield* analytics.record("provider.request.completed", properties);
+        if (properties === undefined) return;
+        yield* analytics.record("provider.request.completed", {
+          ...properties,
+          ...(yield* fullProperties(context)),
+        });
+        if (report.status === "failed") {
+          if (PROVIDER_PROCESS_EXIT_CODES.has(report.failureCode ?? "")) {
+            yield* analytics.record("provider.session.crashed", {
+              provider: driver ?? "unknown",
+            });
+          }
+          yield* analytics.recordError({
+            runtime: "server",
+            source: "provider.run",
+            errorTag: report.failureClass ?? "ProviderRunFailed",
+            provider: driver,
+            rawModel: context?.modelSelection.model,
+          });
         }
       }),
     };

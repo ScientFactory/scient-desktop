@@ -54,7 +54,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
+  OrchestrationV2Subagent,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -185,12 +185,16 @@ type ProviderRetryItem = ProviderErrorItem & {
 };
 /** Suggestions outlive their sessions, so keep only the most recently updated threads. */
 const MAX_PROMPT_SUGGESTIONS = 256;
-const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
+const WORKING_RUN_STATUSES: ReadonlyArray<OrchestrationV2Run["status"]> = [
   "preparing",
   "starting",
   "running",
   "waiting",
-]);
+];
+
+const ACTIVE_SUBAGENT_STATUSES = OrchestrationV2Subagent.fields.status.literals.filter(
+  isOrchestrationV2WorkActive,
+);
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
 const delegatedTaskWillWake = (records: {
@@ -358,6 +362,7 @@ export interface ProviderSessionManagerV2Shape extends ProviderTextSnapshotManag
   }) => Effect.Effect<void, ProviderSessionOpenError>;
   readonly get: (
     providerSessionId: ProviderSessionId,
+    options?: { readonly touchActivity?: boolean },
   ) => Effect.Effect<
     Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>,
     ProviderSessionManagerV2Error
@@ -470,6 +475,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface LiveSessionEntry {
+  readonly openedCwd: string | null;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly lastDetachedThreadId?: ThreadId;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
@@ -509,6 +515,8 @@ interface LiveSessionEntry {
     ReadonlyArray<OrchestrationV2ProviderThread>
   >;
   // SCIENT-FORK:END
+  /** The machine's address each thread's connection was opened from, to notice that it is dead. */
+  readonly internetAddressByThread: Map<ThreadId, string | undefined>;
 }
 
 interface IdleThreadUnload {
@@ -756,6 +764,8 @@ export const layerWithOptions = (
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
+      const internetAddress = yield* HostProcess.InternetAddress;
+      const networkInterfaces = yield* HostProcess.NetworkInterfaces;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
@@ -1476,12 +1486,23 @@ export const layerWithOptions = (
                 mcpProject,
                 ...gatewayHooks(threadId, routedFingerprint),
                 tools: yield* routeThroughGateway(credential.config, tools, mcpGatewayEnabled),
-                hasPendingWake: projectionStore
-                  .getThreadRecords(threadId, ["runs", "subagents"])
-                  .pipe(
-                    Effect.map(delegatedTaskWillWake),
-                    Effect.orElseSucceed(() => false),
-                  ),
+                hasPendingWake: Effect.gen(function* () {
+                  const { subagents } = yield* projectionStore.getThreadRecords(
+                    threadId,
+                    ["subagents"],
+                    { subagentStatuses: ACTIVE_SUBAGENT_STATUSES },
+                  );
+                  const runIds = subagents.flatMap((task) =>
+                    task.origin === "app_owned" && task.runId !== null ? [task.runId] : [],
+                  );
+                  if (runIds.length === 0) return false;
+                  const { thread, runs } = yield* projectionStore.getThreadRecords(
+                    threadId,
+                    ["runs"],
+                    { runIds },
+                  );
+                  return delegatedTaskWillWake({ thread, runs, subagents });
+                }).pipe(Effect.orElseSucceed(() => false)),
                 capabilities: yield* awarenessManifest(
                   credential.config,
                   credential.config.capabilities,
@@ -2747,9 +2768,49 @@ export const layerWithOptions = (
                 cause,
               }),
             ),
+            // The session has left the live map, so a Stop here would leave its process running.
+            Effect.uninterruptible,
           );
         },
       );
+
+      // An open connection dies when its network is gone, or when a tunnel (an interface without a
+      // hardware address) takes over or ends. It usually lives on between two network cards.
+      // A sandbox can forbid the list, and then no connection counts as dead.
+      const areOnNetworkCards = (...addresses: ReadonlyArray<string | undefined>) =>
+        Effect.sync(() => {
+          const entries = Object.values(networkInterfaces()).flat();
+          const cards = entries.filter((entry) => entry?.mac !== "00:00:00:00:00:00");
+          return addresses.every((address) => cards.some((card) => card?.address === address));
+        }).pipe(Effect.catchCause(() => Effect.succeed(true)));
+
+      // After a network change an agent waits minutes for an answer on its dead connection. This runs
+      // the idle release now, with its guards for background work and dev servers. The timer it
+      // overtakes may be releasing already, so it is left to find its work done.
+      const dropIdleConnection = Effect.fn("ProviderSessionManager.dropIdleConnection")(function* (
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+      ) {
+        const { providerSessionId } = entry.runtime;
+        if (!entry.supportsMultipleProviderThreads && entry.idleFiber !== null) {
+          // SCIENT-FORK: the idle generation and runtime identify the owner this releases.
+          yield* releaseIfStillIdle({
+            providerSessionId,
+            generation: entry.idleGeneration,
+            expectedRuntime: entry.runtime,
+          });
+        }
+        for (const [providerThreadId, { threadId: owner, generation }] of entry.idleThreadUnloads) {
+          if (owner !== threadId) continue;
+          yield* unloadIdleThread({
+            providerSessionId,
+            threadId,
+            providerThreadId,
+            generation,
+            expectedRuntime: entry.runtime, // SCIENT-FORK
+          });
+        }
+      });
 
       const withActivityError = <A, E, R>(
         providerSessionId: ProviderSessionId,
@@ -3185,6 +3246,9 @@ export const layerWithOptions = (
           return [previous, updated] as const;
         });
 
+      // Never repeats, so a timer of an earlier load cannot unload a later one.
+      let unloadGeneration = 0;
+
       /**
        * Called before the thread is resumed or given a turn, so an unload
        * cannot land between a resume that found the thread loaded and the turn
@@ -3208,10 +3272,10 @@ export const layerWithOptions = (
           const previous = yield* updateIdleThreadUnload(
             input.providerSessionId,
             input.providerThread.id,
-            (current) => ({
+            () => ({
               threadId: input.threadId,
               providerThread: input.providerThread,
-              generation: (current?.generation ?? 0) + 1,
+              generation: ++unloadGeneration,
               fiber: null,
             }),
           );
@@ -3225,7 +3289,7 @@ export const layerWithOptions = (
           if (entry === undefined || hasBusyTurn(entry, providerThreadId)) return;
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
-          const generation = pending.generation + 1;
+          const generation = ++unloadGeneration;
           const fiber = yield* checkWhenIdle(
             entry.runtime,
             unloadIdleThread({
@@ -3252,7 +3316,7 @@ export const layerWithOptions = (
       );
 
       // Provider clients list a delegated child as an ordinary conversation, so a
-      // finished one is archived once its parent has the result.
+      // terminal one is archived once its delivery is settled or disposed.
       const delegatedChildArchive = Effect.fn("ProviderSessionManager.delegatedChildArchive")(
         function* (threadId: ThreadId) {
           const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
@@ -3271,13 +3335,18 @@ export const layerWithOptions = (
           if (
             task?.origin !== "app_owned" ||
             task.childThreadId !== threadId ||
-            task.status !== "completed"
+            (task.status !== "completed" &&
+              task.status !== "failed" &&
+              task.status !== "cancelled" &&
+              task.status !== "interrupted")
           ) {
             return undefined;
           }
           const delivery = task.completionDelivery?.state;
           if (delivery === "pending" || delivery === "claimed") return "awaiting_delivery";
-          return delivery === "delivered" || delivery === "acknowledged" ? "ready" : undefined;
+          return delivery === "delivered" || delivery === "acknowledged" || delivery === "disposed"
+            ? "ready"
+            : undefined;
         },
         (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
       );
@@ -3501,6 +3570,7 @@ export const layerWithOptions = (
                       );
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
                     if (detach) attachedThreadIds.delete(input.threadId);
+                    if (detach) latest.internetAddressByThread.delete(input.threadId);
                     return [
                       detach,
                       new Map(current).set(key, {
@@ -3912,7 +3982,10 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
+                    agentFeedbackMode.pipe(
+                      Effect.flatMap((agentFeedback) =>
+                        runtime.resumeTurn!({ ...input, agentFeedback }),
+                      ),
                       turnMetrics("resume", input.modelSelection.model),
                     ),
                   ),
@@ -3922,7 +3995,10 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!(input).pipe(
+                    agentFeedbackMode.pipe(
+                      Effect.flatMap((agentFeedback) =>
+                        runtime.compactThread!({ ...input, agentFeedback }),
+                      ),
                       turnMetrics("compact", input.modelSelection.model),
                     ),
                   ),
@@ -4691,6 +4767,27 @@ export const layerWithOptions = (
                     }
                   }
                   const key = sessionKey(input.providerSessionId);
+                  const target = {
+                    providerSessionId: input.providerSessionId,
+                    instanceId: input.modelSelection.instanceId,
+                    expectedDriver: input.expectedDriver,
+                  };
+                  // Before the owner check below, so a close that is still pending reads as busy.
+                  const connected = (yield* Ref.get(sessions)).get(key);
+                  if (connected !== undefined) {
+                    yield* checkDriver(target, connected.runtime.driver);
+                  }
+                  if (connected?.runtime.releaseOnNetworkChange) {
+                    const now = yield* internetAddress;
+                    const last = connected.internetAddressByThread.get(input.threadId) ?? now;
+                    const dead = now && last !== now && !(yield* areOnNetworkCards(last, now));
+                    if (dead && (yield* connected.runtime.releaseOnNetworkChange))
+                      yield* dropIdleConnection(connected, input.threadId);
+                    // A session that is kept waits this once, then has a new connection.
+                    (yield* Ref.get(sessions))
+                      .get(key)
+                      ?.internetAddressByThread.set(input.threadId, dead ? now : last);
+                  }
                   const findRetiring = () =>
                     [...closingSessions.values()].find(
                       (owner) =>
@@ -4750,21 +4847,47 @@ export const layerWithOptions = (
                     );
                   // SCIENT-FORK:END
                   let existing = (yield* Ref.get(sessions)).get(key);
-                  if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
-                    // Pins such as a listening dev server must not keep a new turn on a stale catalog.
+                  // An exclusive runtime can capture its launch directory for later native restarts.
+                  // Shared sessions may legitimately serve threads in different directories.
+                  const workspaceChanged =
+                    existing !== undefined &&
+                    !existing.supportsMultipleProviderThreads &&
+                    existing.attachedThreadIds.has(input.threadId) &&
+                    existing.openedCwd !== cwd &&
+                    // SCIENT-FORK:START — an omitted folder keeps the opening one, another path to
+                    // the same folder is no change, and another instance's session is refused below.
+                    cwd !== null &&
+                    existing.runtime.instanceId === input.modelSelection.instanceId &&
+                    !(yield* Effect.zipWith(
+                      fileSystem.realPath(cwd),
+                      fileSystem.realPath(existing.runtime.providerSession.cwd),
+                      (requested, current) => requested === current,
+                    ).pipe(Effect.orElseSucceed(() => false)));
+                  // SCIENT-FORK:END
+                  if (
+                    existing &&
+                    (workspaceChanged ||
+                      (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
+                  ) {
+                    // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
                     yield* releaseEntry({
                       providerSessionId: input.providerSessionId,
                       reason: "manual_shutdown",
-                      detail: `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
+                      detail: workspaceChanged
+                        ? "The thread's working directory changed."
+                        : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                       keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
                     });
                     existing = (yield* Ref.get(sessions)).get(key);
+                    if (workspaceChanged && existing !== undefined) {
+                      return yield* new ProviderSessionOpenError({
+                        instanceId: target.instanceId,
+                        providerSessionId: target.providerSessionId,
+                        cause:
+                          "The session is still busy in the previous working directory. Retry when the turn finishes.",
+                      });
+                    }
                   }
-                  const target = {
-                    providerSessionId: input.providerSessionId,
-                    instanceId: input.modelSelection.instanceId,
-                    expectedDriver: input.expectedDriver,
-                  };
                   if (existing !== undefined) {
                     if (releasingRuntimes.has(existing.runtime))
                       return yield* new ProviderSessionOpenError({
@@ -4780,7 +4903,6 @@ export const layerWithOptions = (
                         cause: "The live provider session belongs to another configured instance.",
                       });
                     }
-                    yield* checkDriver(target, existing.runtime.driver);
                     // Single-workspace processes retain their opening authority. Pooled
                     // protocols may apply cwd independently to each native thread; both
                     // negotiated capabilities are required before sharing across projects.
@@ -5096,6 +5218,7 @@ export const layerWithOptions = (
                             supportsMultipleProviderThreads: shared,
                             viewedIdlePolicy: shared ? viewedIdlePolicy : undefined,
                             runtime,
+                            openedCwd: cwd,
                             exposedRuntime,
                             eventSubscribers,
                             preparingCompactions,
@@ -5122,6 +5245,7 @@ export const layerWithOptions = (
                             idleFiber: null,
                             pinnedSinceMs: null,
                             idleThreadUnloads: new Map(),
+                            internetAddressByThread: new Map(),
                             // SCIENT-FORK: idle releases a handoff may need to wait for.
                             idleUnloadedProviderThreads: new Map(),
                           };
@@ -5185,6 +5309,11 @@ export const layerWithOptions = (
                             yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
                           }
                           yield* scheduleIdleRelease(input.providerSessionId);
+                          if (runtime.releaseOnNetworkChange)
+                            entry.internetAddressByThread.set(
+                              input.threadId,
+                              yield* internetAddress,
+                            );
                           return exposedRuntime;
                         }),
                       );
@@ -5223,12 +5352,12 @@ export const layerWithOptions = (
             }),
           ),
         get: Effect.fn("ProviderSessionManager.get")(
-          function* (providerSessionId) {
+          function* (providerSessionId, options) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
             if (entry === undefined || releasingRuntimes.has(entry.runtime)) {
               return Option.none<ProviderAdapter.ProviderAdapterSessionRuntime>();
             }
-            yield* touchActivity(providerSessionId);
+            if (options?.touchActivity !== false) yield* touchActivity(providerSessionId);
             return Option.some(entry.exposedRuntime);
           },
           (effect, providerSessionId) =>
@@ -5423,11 +5552,12 @@ export const layerWithOptions = (
                 // Runs, not the shell's activeRunId: the shell omits silent runs such as idle
                 // compaction. Background work outlives its run and still needs the process.
                 Effect.zipWith(
-                  projectionStore.getThreadRecords(threadId, ["runs"]),
+                  projectionStore.getThreadRecords(threadId, ["runs"], {
+                    runStatuses: WORKING_RUN_STATUSES,
+                  }),
                   projectionStore.getThreadShell(threadId),
                   ({ runs }, shell) =>
-                    runs.some((run) => WORKING_RUN_STATUSES.has(run.status)) ||
-                    (shell?.pendingBackgroundTasks?.length ?? 0) > 0,
+                    runs.length > 0 || (shell?.pendingBackgroundTasks?.length ?? 0) > 0,
                 ).pipe(
                   // An unreadable thread may still be working; never kill it unseen.
                   Effect.orElseSucceed(() => true),
@@ -5534,6 +5664,7 @@ export const layerWithOptions = (
               }
               const attachedThreadIds = new Set(entry.attachedThreadIds);
               attachedThreadIds.delete(input.threadId);
+              entry.internetAddressByThread.delete(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
               );

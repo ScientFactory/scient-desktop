@@ -433,8 +433,8 @@ export const makeSourcesLibrary = Effect.fn("evaluateMcpToolUse.makeSourcesLibra
   const context = yield* Layer.build(
     McpHttpServer.ScientSourcesToolkitRegistrationLive.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      // Thread callers only: the project registry serves outside clients.
-      Layer.provide(Layer.mock(ProjectService)({})),
+      // The thread's project is the only one, so nothing is inside it and no other can be named.
+      Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
       Layer.provide(
         Layer.succeed(WorkspaceBindingResolver, {
           ...resolver,

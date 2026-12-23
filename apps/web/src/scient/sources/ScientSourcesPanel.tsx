@@ -2,6 +2,8 @@ import {
   filePapers,
   LibraryGroups,
   LibraryNavigator,
+  libraryTarget,
+  pathPrefixIn,
   branches,
   type LibraryTarget,
   type NavigatorProps,
@@ -540,7 +542,22 @@ export function ScientSourcesPanel(original: {
   }, [dragActive]);
 
   const openSourceDetails = (sourceId: string) => {
-    setSelectedSourceId(sourceId);
+    const record = sources.overview?.records.find((entry) => entry.sourceId === sourceId);
+    // Only a list below this one has the saved copy, so only that list can open it.
+    const holder =
+      record?.fromSnapshot && record.pinned === false
+        ? branch.find(({ node }) => node.id !== active?.id && node.sourceIds.includes(sourceId))
+        : undefined;
+    if (holder) choose({ ...libraryTarget(libraries, holder.node, target), source: sourceId });
+    else setSelectedSourceId(sourceId);
+  };
+  /** Opens a file of the project a list belongs to, when this workspace holds that project. */
+  const fileOpenerFor = (list: LibraryTarget) => {
+    const open = props.onOpenFile;
+    const prefix = pathPrefixIn(original.root, list.owner);
+    return open && prefix !== null
+      ? { onOpenFile: (path: string, line: number) => open(prefix + path, line) }
+      : {};
   };
 
   const [previousLibrary, setPreviousLibrary] = useState({ library: sources.library });
@@ -622,8 +639,8 @@ export function ScientSourcesPanel(original: {
   };
   if (
     pendingDetail &&
-    sources.overview?.records.some((r) => r.sourceId === pendingDetail) &&
-    previousPanelContext.context === panelContext
+    sources.overviewIsCurrent &&
+    sources.overview?.records.some((r) => r.sourceId === pendingDetail)
   ) {
     setSelectedSourceId(pendingDetail);
     setPendingDetail(null);
@@ -1022,7 +1039,8 @@ export function ScientSourcesPanel(original: {
       canChangeProject: canPin,
       isCurrent: () => panelMounted.current && panelContextRef.current === panelContext,
       onView: () => {
-        if (group) return choose({ ...target, root: group.root, source: record.sourceId });
+        if (group)
+          return choose({ ...libraryTarget(libraries, group, target), source: record.sourceId });
         setEditingSource(false);
         openSourceDetails(record.sourceId);
       },
@@ -1715,7 +1733,10 @@ export function ScientSourcesPanel(original: {
                   size="xs"
                   variant="ghost"
                   onClick={() =>
-                    choose({ ...target, root: n.root, source: selectedRecord.sourceId })
+                    choose({
+                      ...libraryTarget(libraries, n, target),
+                      source: selectedRecord.sourceId,
+                    })
                   }
                 >
                   {n.name}
@@ -1907,9 +1928,7 @@ export function ScientSourcesPanel(original: {
                     libraryName={path}
                     sourceId={selectedRecord.sourceId}
                     version={libraryVersion}
-                    {...(props.onOpenFile && target.owner === original.root
-                      ? { onOpenFile: props.onOpenFile }
-                      : {})}
+                    {...fileOpenerFor(libraryTarget(libraries, node, target))}
                   />
                 ))
             ) : selectedRecord.pinned === false ? undefined : (
@@ -1918,9 +1937,7 @@ export function ScientSourcesPanel(original: {
                 root={props.root}
                 sourceId={selectedRecord.sourceId}
                 version={libraryVersion}
-                {...(props.onOpenFile && target.owner === original.root
-                  ? { onOpenFile: props.onOpenFile }
-                  : {})}
+                {...fileOpenerFor(target)}
               />
             )
           }
@@ -2602,7 +2619,7 @@ export function ScientSourcesPanel(original: {
               records={filteredSourceRecords}
               row={sourceRow}
               footer={fullTextFooter}
-              open={(node, source) => choose({ ...target, root: node.root, source })}
+              open={(node, source) => choose({ ...libraryTarget(libraries, node, target), source })}
             />
           ) : sourceView === "cards" ? (
             <SourceCards {...viewProps} />

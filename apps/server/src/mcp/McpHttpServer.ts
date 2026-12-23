@@ -189,7 +189,11 @@ import {
   ScientSourcesToolkitHandlersLive,
 } from "./toolkits/sources/handlers.ts";
 import { ScientSourcesLibraryToolkit, ScientSourcesToolkit } from "./toolkits/sources/tools.ts";
-import { callAsOutsideClient, outsideCall } from "./toolkits/sources/outside.ts";
+import {
+  callAsOutsideClient,
+  outsideCall,
+  ScientSourcesProjectRegistry,
+} from "./toolkits/sources/outside.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ScientSourcesBackend } from "../scient/sources/SourcesBackend.ts";
 import { ScientReferencesToolkitHandlersLive } from "./toolkits/references/handlers.ts";
@@ -840,6 +844,14 @@ const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
 const MAX_NAMED_ARGUMENTS = 5;
 const MAX_ARGUMENT_NAME_CHARS = 64;
 
+const unknownArgumentsMessage = (unknown: ReadonlyArray<string>, acceptedText: string) => {
+  const named = unknown
+    .slice(0, MAX_NAMED_ARGUMENTS)
+    .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
+  const more = unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
+  return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
+};
+
 /**
  * Rejects top-level arguments the advertised schema does not list, naming them. Nested objects stay lenient:
  * the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
@@ -851,13 +863,7 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
   return Schema.Record(Schema.String, Schema.Unknown).check(
     Schema.makeFilter((input) => {
       const unknown = Object.keys(input).filter((key) => !accepted.has(key));
-      if (unknown.length === 0) return undefined;
-      const named = unknown
-        .slice(0, MAX_NAMED_ARGUMENTS)
-        .map((key) => JSON.stringify(cutText(key, MAX_ARGUMENT_NAME_CHARS)));
-      const more =
-        unknown.length > named.length ? ` and ${unknown.length - named.length} more` : "";
-      return `Unknown argument${unknown.length === 1 ? "" : "s"} ${named.join(", ")}${more}. Accepted arguments: ${acceptedText}.`;
+      return unknown.length === 0 ? undefined : unknownArgumentsMessage(unknown, acceptedText);
     }),
   );
 };
@@ -1265,7 +1271,8 @@ const errorResult = (error: { readonly message: string }) =>
 
 /**
  * Intercepts registration, preserving Effect's schemas and result encoding. With `outside`,
- * the project registry, a client with no thread may call the tools `outsideCall` allows.
+ * the project registry, a client with no thread may call the tools `outsideCall` allows, and a
+ * thread may name another project.
  */
 export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
@@ -1310,7 +1317,13 @@ export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
                       return errorResult({ message: call.refused });
                     if (outside !== undefined && call !== undefined) {
                       return yield* callAsOutsideClient(
-                        { scope: current, grants: call.grants, projects: outside, payload },
+                        {
+                          scope: current,
+                          grants: call.grants,
+                          projects: outside,
+                          payload,
+                          writes: operation.requiredCapabilities.includes("sources:write"),
+                        },
                         registration.handle,
                       ).pipe(
                         Effect.map(liftScientToolImages),
@@ -1332,6 +1345,7 @@ export const registerScientToolkit = <Tools extends Record<string, Tool.Any>>(
                       Effect.map(liftScientToolImages),
                       Effect.provideService(WorkspaceBindingResolver, resolver),
                       Effect.provideService(AgentInvocationContext, invocation),
+                      Effect.provideService(ScientSourcesProjectRegistry, outside ?? null),
                       Effect.catchTags({
                         AgentOperationUnavailable: (error) => Effect.succeed(errorResult(error)),
                         AgentWorkspaceError: (error) => Effect.succeed(errorResult(error)),
@@ -2091,8 +2105,9 @@ const ScientReferencesToolkitRegistrationLive = registerScientToolkit(ScientRefe
 /** Library mode adds the pick between a review's versions to the same two tools. */
 const ScientSystematicReviewsToolkitRegistrationLive = Layer.unwrap(
   Effect.gen(function* () {
+    const projects = yield* ProjectService;
     return (yield* ScientSourcesBackend) === "library"
-      ? registerScientToolkit(ScientSystematicReviewsLibraryToolkit).pipe(
+      ? registerScientToolkit(ScientSystematicReviewsLibraryToolkit, projects).pipe(
           Layer.provide(ScientSystematicReviewsLibraryToolkitHandlersLive),
         )
       : registerScientToolkit(ScientSystematicReviewsToolkit).pipe(
@@ -2559,6 +2574,18 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
           typeof payload === "object" && payload !== null && !Array.isArray(payload)
             ? (payload as Record<string, unknown>)
             : undefined;
+        const unknownKeys = record
+          ? Object.keys(record).filter(
+              (key) => key !== "name" && key !== "arguments" && key !== "toolSummary",
+            )
+          : [];
+        if (unknownKeys.length > 0) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({
+              message: unknownArgumentsMessage(unknownKeys, "name, arguments"),
+            }),
+          );
+        }
         const name = typeof record?.name === "string" ? record.name.trim() : "";
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));

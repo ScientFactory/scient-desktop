@@ -74,7 +74,7 @@ export function universityStatus(
   const ended = recentEndOf(group, snapshot);
   // Only the row Sign in goes through: Ready says that press, or a paper, would sign in alone.
   const ready = readyToSignIn(signInRow(group), snapshot, nowMs);
-  // A failure gives way to Ready once its hold has lifted; it stays beside it (`readySession`).
+  // A failure gives way to Ready once its hold has lifted; it stays beside it (`readyDetail`).
   if (ended && !(ready && holdLifted(group, ended, nowMs))) return ended.outcome;
   if (group.rows.every(({ signIn }) => signedOutOnPurpose(signIn)))
     return openSignOut(group, snapshot) ? "sign-out-unfinished" : "signed-out";
@@ -90,16 +90,14 @@ function holdLifted(group: UniversityGroup, end: AccountSignInEnd, nowMs: number
   return lifts !== undefined && lifts <= nowMs;
 }
 
-/** Beside "Ready", the press's failure it outlived, else what the university's session last showed. */
-export const readySession = (
+/** What "Ready" means, beside it: an ended session is nothing for the person to fix. */
+export const READY_DETAIL = msg("Signs in when needed");
+
+/** Beside "Ready", the press's failure it outlived, else what Ready means. */
+export const readyDetail = (
   group: UniversityGroup,
   snapshot: Pick<AccountsSnapshot, "signInEnds">,
-): UniversityStatus =>
-  recentEnd(group, snapshot) === "failed"
-    ? "failed"
-    : group.rows.some(({ signIn }) => signIn?.state === "signed-out")
-      ? "signed-out"
-      : "unclear";
+) => (recentEnd(group, snapshot) === "failed" ? UNIVERSITY_STATUS_LABELS.failed : READY_DETAIL);
 
 /** Scient can sign this row in by itself when a paper needs it (`signsInAlone`). */
 export const readyToSignIn = (

@@ -138,6 +138,7 @@ const makeCapturedStopHarness = (name: string, closeFails = false) =>
                 Effect.die("No SDK flag settings mutation in captured Stop race"),
               stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
               backgroundTasks: () => Effect.succeed(false),
+              hasListeningServer: Effect.succeed(false),
               mcpServerStatus: Effect.succeed([]),
               readMcpResource: () => Effect.die("unexpected MCP resource read"),
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),

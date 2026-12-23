@@ -19,6 +19,8 @@ import {
 } from "@t3tools/shared/model";
 import { sortModelsForProviderInstance } from "./modelOrdering"; // SCIENT-FORK
 import {
+  isProviderSnapshotHealthy,
+  isProviderSnapshotPickerReady,
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
@@ -57,36 +59,21 @@ export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>):
   return entries.some((entry) => shouldShowInstanceBadge(entry, entries));
 }
 
-/**
- * Disabled instances may retain ready status until reconciliation. A warning still offers
- * the models of sub-providers that report no problem of their own.
- */
+const readinessSnapshot = ({ installed, models, snapshot, status }: ProviderInstanceEntry) => ({
+  ...snapshot,
+  installed,
+  models,
+  status,
+});
+
+/** Disabled instances may retain ready status until reconciliation. */
 function isProviderInstanceHealthy(entry: ProviderInstanceEntry): boolean {
-  if (!entry.enabled || !entry.isAvailable) return false;
-  if (entry.status === "ready") return true;
-  if (entry.status !== "warning") return false;
-  const usable = new Set(
-    entry.snapshot.subProviders?.flatMap((subProvider) =>
-      subProvider.unavailableReason === undefined ? [subProvider.name] : [],
-    ),
-  );
-  return entry.models.some(
-    (model) => model.subProvider !== undefined && usable.has(model.subProvider),
-  );
+  return entry.enabled && entry.isAvailable && isProviderSnapshotHealthy(readinessSnapshot(entry));
 }
 
-/** Also true after a check that only failed or ran late: an earlier check's models stay offered. */
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
-  if (isProviderInstanceHealthy(entry)) return true;
-  const { subProviders, auth, modelsRetained } = entry.snapshot;
-  if (!entry.enabled || !entry.isAvailable || subProviders !== undefined) return false;
-  if (modelsRetained === true) return true;
-  // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
   return (
-    entry.status === "warning" &&
-    entry.installed &&
-    auth.status === "authenticated" &&
-    entry.models.length > 0
+    entry.enabled && entry.isAvailable && isProviderSnapshotPickerReady(readinessSnapshot(entry))
   );
 }
 
@@ -239,7 +226,9 @@ function withPickerModels(
         continue;
       }
       seen.add(model.slug);
-      pickerModels.push(model);
+      // Visibility is settled here, so a model the person shows no longer counts as hidden.
+      const { hiddenByDefault: _settled, ...shown } = model;
+      pickerModels.push(shown);
     }
     if (entry.driverKind !== "antigravity") {
       const config = settings.providerInstances?.[entry.instanceId]?.config;
@@ -356,7 +345,7 @@ export function resolveSelectableProviderInstance(
 
 // SCIENT-FORK:START — an automatic choice goes to a provider that can answer, Scient first.
 /** A model the picker offers, or the default its driver starts with. */
-function resolveVisibleAutomaticModel(entry: ProviderInstanceEntry): string | undefined {
+export function resolveVisibleAutomaticModel(entry: ProviderInstanceEntry): string | undefined {
   const models = entry.pickerModels ?? entry.models;
   // A driver's own default only stands in for a list it does not report.
   if (models.length === 0 && entry.models.length > 0) return undefined;

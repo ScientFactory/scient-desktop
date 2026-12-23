@@ -50,6 +50,7 @@ import {
   updateScientSourceNoteForInvocation,
   updateScientSourceForInvocation,
 } from "./handlers.ts";
+import { makeTestAnalytics } from "../../../../testkit/AnalyticsFixtures.ts";
 
 // Public abstract services answer as for an unknown DOI (HTTP 404); any other request is an escape.
 const metadataRequests = vi.hoisted(() => ({ abstracts: [] as string[], escaped: [] as string[] }));
@@ -554,7 +555,7 @@ describe("Scient Sources MCP handlers", () => {
       const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] =
         [];
       const analytics = AnalyticsService.of({
-        recordOwners: () => Effect.void,
+        ...makeTestAnalytics(),
         record: (name, properties) =>
           Effect.sync(() => {
             events.push({ name, properties });
@@ -976,7 +977,7 @@ describe("Scient Sources MCP handlers", () => {
   it.effect("imports a project reference file as the agent and exports the Library back", () =>
     Effect.gen(function* () {
       const analytics = AnalyticsService.of({
-        recordOwners: () => Effect.void,
+        ...makeTestAnalytics(),
         record: () => Effect.succeed(true),
         flush: Effect.void,
       });

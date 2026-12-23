@@ -8,9 +8,12 @@ import {
   hasSavedSignIn,
   loginHeld,
   loginIndex,
+  restoresAlone,
   signInStopped,
 } from "@t3tools/shared/scientAccountSignIn";
+import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { siteUnder } from "@t3tools/shared/scientSiteMatch";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -31,8 +34,10 @@ import { pinBinds, waitReason } from "./taskPinRules.ts";
 
 /** One row a turn, so the sites never see a burst of visits from this computer. */
 const TURN = "10 minutes";
-/** A row last seen this long ago is due a look. */
+/** A row last seen working this long ago is due a look. */
 const DUE_MS = 24 * 60 * 60 * 1000;
+/** A university found signed out that Scient can sign back in to alone is tried this often. */
+const RESTORE_MS = 60 * 60 * 1000;
 /** Turns in a row the browser couldn't be reached for a row before it waits its day. */
 const MOST_MISSES = 3;
 /** A row a scheduled task waits on for this computer or a check is looked at again this often. */
@@ -68,15 +73,15 @@ export function pinWaitsOf(
 }
 
 /**
- * The rows due a turn, most overdue first. A row whose login any copy holds (`loginHeld`) isn't
- * due; one whose own stop has lifted is due at once unless renewal tried it since; any other a day
- * after its own last look or renewal, or, never seen, once used. Google is left to Google. Rows
- * with uses come first, then the longest unseen.
+ * The rows due a turn, used ones first, then the longest unseen: a stop that lifted (`loginHeld`),
+ * a row a day past being seen working or renewed, a university in `restoring` an hour past renewal.
+ * Any other look never dates a row, or each look would put its renewal off.
  */
 export function dueRenewals(
   accounts: ReadonlyArray<AccountSummary>,
   now: number,
   renewedAt: Readonly<Record<string, string>>,
+  restoring: ReadonlySet<string> = new Set(),
 ) {
   const logins = loginIndex(accounts);
   const due = (account: AccountSummary) => {
@@ -85,7 +90,11 @@ export function dueRenewals(
     const { signIn } = account;
     if (signIn === undefined) return account.lastUsedAt !== undefined && now - renewed >= DUE_MS;
     if (signInStopped(signIn) && renewed < Date.parse(signIn.at)) return true;
-    return now - Math.max(Date.parse(signIn.at), renewed) >= DUE_MS;
+    // Signed out on purpose, a turn would do nothing.
+    if (signedOutOnPurpose(signIn)) return false;
+    if (signIn.state === "signed-in")
+      return now - Math.max(Date.parse(signIn.at), renewed) >= DUE_MS;
+    return now - renewed >= (restoring.has(account.accountId) ? RESTORE_MS : DUE_MS);
   };
   return accounts
     .filter(
@@ -103,9 +112,16 @@ export function dueRenewals(
 }
 
 /**
- * This turn's rows; `lookOnly` with nobody at a window for a row that may send a code. Rows found
- * signed out go first once someone is back, then one row a task waits on (`pinWaits`, ahead of due
- * renewals unless the last turn went to one: `pinWaitedLast`). Auto-renew off: only looks.
+ * What a turn's row is looked at for: an ended university session Scient can open again alone, a
+ * row found signed out while nobody was there, a pinned task's wait, or its own renewal.
+ */
+const LANES = ["ended", "waiting", "pinned", "due"] as const;
+type RenewalLane = (typeof LANES)[number];
+
+/**
+ * This turn's rows, a row in its first lane only; `lookOnly` with nobody at a window for a row that
+ * may send a code. Lanes take turns from the one after the last (`lastLane`), so rows that keep
+ * coming back in one never hold up another. Auto-renew off: only looks.
  */
 export function renewalTurn(input: {
   readonly accounts: ReadonlyArray<AccountSummary>;
@@ -118,24 +134,31 @@ export function renewalTurn(input: {
   readonly renewAutomatically: boolean;
   /** `pinWaitsOf` the task pins. */
   readonly pinWaits?: Readonly<Record<string, string>>;
-  /** The last turn went to a row a pinned task waits on. */
-  readonly pinWaitedLast?: boolean;
+  /** The lane the last turn's row came from. */
+  readonly lastLane?: RenewalLane | undefined;
 }) {
   // Judged across the login's copies, as the engine does: a hold on any copy holds them all, and
   // one keeping a single session is only looked at, since signing in would end the person's own.
   const logins = loginIndex(input.accounts);
+  /** Rows that keep coming back take turns: the one renewed longest ago first. */
+  const longestWaiting = (a: AccountSummary, b: AccountSummary) => {
+    const [left, right] = [renewedOf(a, input.renewedAt), renewedOf(b, input.renewedAt)];
+    return left === right ? 0 : left < right ? -1 : 1;
+  };
   // A deferred row stays waiting through a look that couldn't tell (the site unreachable).
   const waiting =
     input.personActive && input.renewAutomatically
-      ? input.accounts.filter(
-          (account) =>
-            input.deferred.has(account.accountId) &&
-            (account.signIn?.state === "signed-out" ||
-              account.signIn?.state === "unknown" ||
-              account.signIn?.state === "needs-you") &&
-            !loginHeld(account, logins.of(account).newest, input.now) &&
-            !logins.of(account).oneSession,
-        )
+      ? input.accounts
+          .toSorted(longestWaiting)
+          .filter(
+            (account) =>
+              input.deferred.has(account.accountId) &&
+              (account.signIn?.state === "signed-out" ||
+                account.signIn?.state === "unknown" ||
+                account.signIn?.state === "needs-you") &&
+              !loginHeld(account, logins.of(account).newest, input.now) &&
+              !logins.of(account).oneSession,
+          )
       : [];
   const pinWaited = input.accounts
     .filter((account) => {
@@ -152,17 +175,40 @@ export function renewalTurn(input: {
     })
     // A browser that can't be reached records no turn, so the same row wins again, but only until
     // `MOST_MISSES` records one.
-    .toSorted((a, b) => {
-      const [left, right] = [renewedOf(a, input.renewedAt), renewedOf(b, input.renewedAt)];
-      return left === right ? 0 : left < right ? -1 : 1;
-    })
-    .slice(0, 1);
-  const due = dueRenewals(input.accounts, input.now, input.renewedAt);
-  const listed = new Set<string>();
-  const rows = [
-    ...waiting,
-    ...(input.pinWaitedLast === true ? [...due, ...pinWaited] : [...pinWaited, ...due]),
-  ].filter((account) => !listed.has(account.accountId) && listed.add(account.accountId));
+    .toSorted(longestWaiting);
+  const restoring = new Set(
+    input.accounts
+      .filter(
+        (account) =>
+          account.signIn?.state === "signed-out" &&
+          universityDetails(account.details) !== undefined &&
+          restoresAlone(
+            account,
+            {
+              accounts: input.accounts,
+              renewAutomatically: input.renewAutomatically,
+              signInFactors: input.factors,
+            },
+            input.now,
+          ),
+      )
+      .map(({ accountId }) => accountId as string),
+  );
+  const due = dueRenewals(input.accounts, input.now, input.renewedAt, restoring);
+  const ended = due.filter(({ accountId }) => restoring.has(accountId)).toSorted(longestWaiting);
+  const lanes: Record<RenewalLane, ReadonlyArray<AccountSummary>> = {
+    ended,
+    waiting,
+    pinned: pinWaited,
+    due,
+  };
+  const next = input.lastLane === undefined ? 0 : LANES.indexOf(input.lastLane) + 1;
+  const laneOf = new Map<AccountSummary, RenewalLane>();
+  for (const lane of LANES)
+    for (const account of lanes[lane]) if (!laneOf.has(account)) laneOf.set(account, lane);
+  const rows = [...LANES.slice(next), ...LANES.slice(0, next)].flatMap((lane) =>
+    lanes[lane].filter((account) => laneOf.get(account) === lane),
+  );
   return rows.map((account) => {
     const kept = logins.of(account).oneSession;
     const away = !input.personActive && mayAskCode(input.factors[account.accountId]);
@@ -170,17 +216,55 @@ export function renewalTurn(input: {
       account,
       lookOnly: !input.renewAutomatically || kept || away,
       defers: input.renewAutomatically && !kept,
-      /** Listed for a pinned task's wait, not for its own renewal. */
-      ...(pinWaited.includes(account) && !waiting.includes(account) ? { pinWait: true } : {}),
+      lane: laneOf.get(account)!,
     };
   });
 }
+
+const ERROR_KINDS = new Set(["TypeError", "RangeError", "ReferenceError", "SyntaxError"]);
+/** A frame in a file on this computer: `at name (/path/file.ts:1:2)` or `at file:///path/file.ts:1:2`. */
+const CODE_FRAME =
+  /^\s+at (?:.* \()?(?:file:\/\/|node:|\/|[A-Z]:[\\/])[^()?#]*?([\w.-]+\.[cm]?[jt]s:\d+:\d+)\)?$/u;
+
+/**
+ * What broke, for the trace: a known kind of error and the code files it passed through. Never the
+ * message, which can quote a page's address, and which opens the stack.
+ */
+export const crashSite = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause);
+  if (!(error instanceof Error)) return "unknown";
+  const stack = error.stack ?? "";
+  const message = stack.indexOf(error.message);
+  const frames =
+    message === -1
+      ? []
+      : stack
+          .slice(message + error.message.length)
+          .split("\n")
+          .slice(1);
+  const files = frames.flatMap((frame) => CODE_FRAME.exec(frame)?.[1] ?? []);
+  return [ERROR_KINDS.has(error.name) ? error.name : "Error", ...files.slice(0, 4)].join(" ");
+};
+
+/**
+ * A defect ends only what it broke. `Effect.ignore` lets one through, and it would end the loop, and
+ * with it every renewal, until the server restarts.
+ */
+const survives = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.catchCause((cause) =>
+      (Cause.hasDies(cause) || Cause.hasInterrupts(cause)
+        ? Effect.logWarning(`A sign-in renewal broke: ${crashSite(cause)}`)
+        : Effect.void
+      ).pipe(Effect.as(undefined)),
+    ),
+  );
 
 /**
  * Keeps sign-ins alive from the server, whether or not a window is open: each turn looks at the
  * most overdue row in its own profile and, if signed out, signs in once as Scient's own upkeep.
  * Each completed turn is recorded on the row, so the schedule survives restarts; a browser that
- * can't be reached is tried again next turn, a few times.
+ * can't be reached, or a row whose look breaks, is tried again next turn, a few times.
  */
 export const accountRenewalLayer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -189,8 +273,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
       AccountsService | PreviewAutomationBroker | ScheduledTaskService
     >();
     const misses = new Map<AccountId, number>();
-    /** The last turn went to a row a pinned task waits on: the next gives a due renewal its turn. */
-    let pinWaitedLast = false;
+    let lastLane: RenewalLane | undefined;
     /** Rows whose signed-out spell already reported that the setting stopped their renewal. */
     const blocked = new Set<AccountId>();
     const turn = Effect.gen(function* () {
@@ -215,12 +298,13 @@ export const accountRenewalLayer = Layer.effectDiscard(
         factors: yield* accounts.signInFactors,
         renewAutomatically,
         pinWaits,
-        pinWaitedLast,
+        lastLane,
       });
-      for (const { account, lookOnly, defers, pinWait } of rows) {
+      for (const { account, lookOnly, defers, lane } of rows) {
         if (yield* signedOutHere(account)) continue;
-        pinWaitedLast = pinWait === true;
-        const seen = yield* renewAccount(account, yield* environment.getEnvironmentId, lookOnly);
+        lastLane = lane;
+        const environmentId = yield* environment.getEnvironmentId;
+        const seen = yield* survives(renewAccount(account, environmentId, lookOnly));
         // Found signed out with a password it would have typed: the person's setting stopped it,
         // once per signed-out spell. Nothing was sent, so it is no attempt.
         if (
@@ -262,7 +346,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
         }
         return;
       }
-    }).pipe(Effect.ignore, Effect.withSpan("AccountsRenewal.turn"));
+    }).pipe(survives, Effect.withSpan("AccountsRenewal.turn"));
     yield* forkParked(
       Effect.sleep(TURN).pipe(
         Effect.andThen(turn),

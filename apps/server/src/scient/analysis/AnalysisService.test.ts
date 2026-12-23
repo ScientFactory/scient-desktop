@@ -50,6 +50,7 @@ import {
 import * as LocalAnalysisStore from "./LocalAnalysisStore.ts";
 import { bytesRevision } from "../workspace/RetainedFileMutation.ts";
 import { layerKnownWorkspacesAllowAll } from "../workspace/knownWorkspaces.testkit.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const output: ReadonlyArray<ExecutionOutputChunk> = [
   {
@@ -224,7 +225,7 @@ const analyticsFixture = Effect.gen(function* () {
   const terminalEvents = yield* Queue.unbounded<string>();
   const availability = { available: true };
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.gen(function* () {
         events.push({ name, properties });

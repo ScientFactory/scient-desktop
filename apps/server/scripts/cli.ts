@@ -89,6 +89,10 @@ const buildCmd = Command.make(
       yield* runCommand(
         ChildProcess.make(process.execPath, ["--run", "build:bundle"], {
           cwd: serverDir,
+          // SCIENT-FORK: the bundle reads the Office engines from the web client's files.
+          ...(config.skipWebClient
+            ? { env: { SCIENT_SKIP_WEB_CLIENT: "1" }, extendEnv: true }
+            : {}),
           stdout: config.verbose ? "inherit" : "ignore",
           stderr: "inherit",
           shell: false,

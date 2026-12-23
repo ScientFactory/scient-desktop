@@ -56,6 +56,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as WslImagePaste from "./WslImagePaste.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
+import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { DesktopTelemetryPublisher } from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRestartTiming from "../app/DesktopRestartTiming.ts";
@@ -92,6 +93,9 @@ import { BROWSER_TAB_BLINK_FEATURES } from "../scient/browser/passwordReveal.ts"
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 // SCIENT-FORK: no SpellCheckerLanguages import; Scient's configureSpelling sets the languages.
+// SCIENT-FORK:START — macOS can mirror the window buttons while the app runs in English.
+import { detectMirroredMacosWindowButtons, macosCloseButtonX } from "./scientMacosWindowButtons.ts";
+// SCIENT-FORK:END
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
 import connectingTemplate from "./connecting.html?raw";
@@ -135,7 +139,7 @@ const quitShortcutHandlers = new WeakMap<
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
   if (window.isDestroyed() || window.isFullScreen()) return;
   window.setWindowButtonPosition({
-    x: 16,
+    x: macosCloseButtonX(), // SCIENT-FORK: 16 unless macOS mirrors the buttons.
     y: Math.round(
       (WORKSPACE_TOPBAR_HEIGHT * window.webContents.getZoomFactor()) / 2 -
         MACOS_WINDOW_BUTTON_RADIUS,
@@ -520,7 +524,7 @@ function getWindowTitleBarOptions(
       // Reports where macOS put the buttons (left, or right in a right-to-left locale) to the page.
       titleBarOverlay: true,
       trafficLightPosition: {
-        x: 16,
+        x: macosCloseButtonX(), // SCIENT-FORK: 16 unless macOS mirrors the buttons.
         y: WORKSPACE_TOPBAR_HEIGHT / 2 - MACOS_WINDOW_BUTTON_RADIUS,
       },
     };
@@ -1125,6 +1129,7 @@ export const make = Effect.gen(function* () {
             }),
           ),
         ),
+      watchKeyHold: environment.platform === "darwin" ? watchMacKeyHold : undefined,
       notify: (hint) => {
         if (!window.isDestroyed()) {
           window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
@@ -1401,7 +1406,18 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK: a page that loaded (crash recovery included) needs no retry.
       failedLoads.delete(window);
       developmentLoadRetryIndex = 0;
-      if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      if (environment.platform === "darwin") {
+        syncMacosWindowButtons(window);
+        // SCIENT-FORK:START — the page reports the room Electron reserved, once it has loaded.
+        void detectMirroredMacosWindowButtons(window).then(
+          (mirrored) => {
+            if (mirrored) syncMacosWindowButtons(window);
+          },
+          // The page went away while answering; the next load measures again.
+          () => undefined,
+        );
+        // SCIENT-FORK:END
+      }
     });
     window.webContents.on(
       "did-fail-load",

@@ -323,6 +323,7 @@ describe("ClaudeAdapter Auto-accept edits (Approvals)", () => {
                   renameSession: () => Effect.void,
                   stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
                   backgroundTasks: () => Effect.succeed(false),
+                  hasListeningServer: Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
                   readMcpResource: () => Effect.die("unexpected MCP resource read"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -481,6 +482,7 @@ describe("ClaudeAdapter attachments (Attachments)", () => {
                 renameSession: () => Effect.void,
                 stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
                 backgroundTasks: () => Effect.succeed(false),
+                hasListeningServer: Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
                 readMcpResource: () => Effect.die("unexpected MCP resource read"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -1114,10 +1116,9 @@ describe("ClaudeAdapter provider-native inventory (NativeInventory)", () => {
           });
           yield* startWithGithub(threadId, runtime, providerThread);
           // If this query can't list its servers, github stays withheld.
-          assert.deepStrictEqual(
-            harness.openInputs[1]?.yieldToNativeServers?.lastNativeServerNames,
-            ["github"],
-          );
+          assert.deepStrictEqual(harness.openInputs[1]?.connectors?.lastNativeServerNames, [
+            "github",
+          ]);
         }),
       ).pipe(Effect.provide(adapterServices)),
   );
@@ -1359,6 +1360,7 @@ describe("ClaudeAdapter background wake turns (Replacements)", () => {
                   renameSession: () => Effect.void,
                   stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
                   backgroundTasks: () => Effect.succeed(false),
+                  hasListeningServer: Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
                   readMcpResource: () => Effect.die("unexpected MCP resource read"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -1541,6 +1543,7 @@ describe("ClaudeAdapter executable path (Sessions)", () => {
                   renameSession: () => Effect.void,
                   stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
                   backgroundTasks: () => Effect.succeed(false),
+                  hasListeningServer: Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
                   readMcpResource: () => Effect.die("unexpected MCP resource read"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -1634,6 +1637,7 @@ describe("ClaudeAdapter resume compaction (Sessions)", () => {
                     renameSession: () => Effect.void,
                     stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
                     backgroundTasks: () => Effect.succeed(false),
+                    hasListeningServer: Effect.succeed(false),
                     mcpServerStatus: Effect.succeed([]),
                     readMcpResource: () => Effect.die("unexpected MCP resource read"),
                     mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -2878,6 +2882,7 @@ describe("ClaudeAdapter restored upstream cases", () => {
                     renameSession: () => Effect.void,
                     stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
                     backgroundTasks: () => Effect.succeed(false),
+                    hasListeningServer: Effect.succeed(false),
                     mcpServerStatus: Effect.succeed([]),
                     readMcpResource: () => Effect.die("unexpected MCP resource read"),
                     mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -4237,6 +4242,7 @@ describe("ClaudeAdapter restored upstream cases", () => {
                   renameSession: () => Effect.void,
                   stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
                   backgroundTasks: () => Effect.succeed(false),
+                  hasListeningServer: Effect.succeed(false),
                   mcpServerStatus: Effect.succeed([]),
                   readMcpResource: () => Effect.die("unexpected MCP resource read"),
                   mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -4674,6 +4680,7 @@ describe("ClaudeAdapter restored upstream cases", () => {
                     renameSession: () => Effect.void,
                     stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
                     backgroundTasks: () => Effect.succeed(false),
+                    hasListeningServer: Effect.succeed(false),
                     mcpServerStatus: Effect.succeed([]),
                     readMcpResource: () => Effect.die("unexpected MCP resource read"),
                     mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
