@@ -684,7 +684,7 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
   }) => Effect.Effect<void, OrchestratorV2Error>;
-  /** Recheck explicit unsettle and new PR watches under the thread lock before settling. */
+  /** Recheck explicit unsettle and new watches under the thread lock before settling. */
   readonly settleThreadIfUnchanged: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -1566,6 +1566,19 @@ function pullRequestSnapshotEndsWatch(
       ))
   );
 }
+
+// SCIENT-FORK:START — the pre-check and the locked recheck must protect the same watches.
+export function watchSupersedesSettle(thread: OrchestrationV2AppThread, requestedAt: DateTime.Utc) {
+  const startedSince = (startedAt: string) =>
+    !DateTime.isLessThan(DateTime.makeUnsafe(startedAt), requestedAt);
+  return (
+    thread.githubRuns?.some(({ watch }) => startedSince(watch.startedAt)) ||
+    threadPullRequestsOf(thread).some(
+      (link) => link.watch !== undefined && startedSince(link.watch.startedAt),
+    )
+  );
+}
+// SCIENT-FORK:END
 
 type MonitorPullRequestStamp = NonNullable<
   Extract<OrchestrationV2Notification["source"], { readonly kind: "monitor" }>["pullRequest"]
@@ -23412,13 +23425,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
-          if (
-            threadPullRequestsOf(thread).some(
-              (link) =>
-                link.watch !== undefined &&
-                !DateTime.isLessThan(DateTime.makeUnsafe(link.watch.startedAt), input.requestedAt),
-            )
-          ) {
+          if (watchSupersedesSettle(thread, input.requestedAt)) {
             return "superseded" as const;
           }
           yield* dispatchWithReceiptEffect({
