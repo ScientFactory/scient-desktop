@@ -9,7 +9,7 @@ import {
   NumberFieldIncrement,
   NumberFieldInput,
 } from "~/components/ui/number-field";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import {
   FONT_GROUPS,
   FONT_SIZE_MAX,
@@ -77,12 +77,12 @@ export function FontControls(props: {
         // takes focus back so the panel stays open.
         if (
           event.key === "Enter" &&
-          event.target instanceof HTMLInputElement &&
+          isElementOfAnyWindow(event.target) &&
           event.target.hasAttribute("data-font-size-input")
         ) {
           // Without this, Enter would also reach the editor and replace the selected text.
           event.preventDefault();
-          const input = event.target;
+          const input = event.target as HTMLInputElement;
           input.blur();
           input.focus();
         }
@@ -174,7 +174,7 @@ export function FontControls(props: {
                 ? 1
                 : details.reason === "decrement-press"
                   ? -1
-                  : details.reason === "keyboard" && details.event instanceof KeyboardEvent
+                  : details.reason === "keyboard" && "key" in details.event
                     ? ({ ArrowUp: 1, ArrowDown: -1 }[details.event.key] ?? 0)
                     : 0;
             if (direction === 0) return;

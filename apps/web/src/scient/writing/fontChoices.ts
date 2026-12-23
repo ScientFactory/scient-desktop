@@ -10,6 +10,8 @@ import {
 } from "@scientfactory/scient-markdown/fonts";
 import { msg, type Msg } from "gt-react";
 
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+
 export { FONT_SIZE_MAX, FONT_SIZE_MIN, catalogueFont, normalizeFontSize };
 
 /** Sizes offered in the size field's list, in points (Word's list). */
@@ -43,7 +45,7 @@ const CSS_PIXELS_PER_POINT = 96 / 72;
 
 function selectionElement(ownerWindow: Window): Element | null {
   const anchor = ownerWindow.getSelection()?.anchorNode;
-  return anchor instanceof Element ? anchor : (anchor?.parentElement ?? null);
+  return anchor && isElementOfAnyWindow(anchor) ? anchor : (anchor?.parentElement ?? null);
 }
 
 /** The size in points that the text selected in the window is drawn at now, or null without a selection. */
@@ -59,7 +61,7 @@ export function drawnPointsAt(
 ): number | null {
   // Side 1 resolves into the text after the position, not into the element around it.
   const { node } = view.domAtPos(pos, 1);
-  const element = node instanceof Element ? node : node.parentElement;
+  const element = isElementOfAnyWindow(node) ? node : node.parentElement;
   return element === null ? null : pointsOf(element);
 }
 
