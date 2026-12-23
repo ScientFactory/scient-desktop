@@ -38,6 +38,8 @@ export interface PendingSurfaceDepartureOptions {
   readonly getAttentionSurfaceIds?: () => ReadonlySet<string>;
   /** Surfaces whose notice offers no working choice; the hold then names the failed save. */
   readonly getNoChoiceSurfaceIds?: () => ReadonlySet<string>;
+  /** Wake a queued departure when pending changes do not render its owner. */
+  readonly subscribeToPending?: (listener: () => void) => () => void;
   readonly onFlush?: (surfaceIds: ReadonlyArray<string>) => void;
   readonly onAttention?: (surfaceId: string) => void;
 }
@@ -154,6 +156,26 @@ export function usePendingSurfaceDeparture(
       return false;
     },
   );
+
+  const { subscribeToPending } = options;
+  // Don't navigate inside a persistence notification. Check the same request
+  // against live state after all observers (including recovery) have run.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the live save barrier and retire it before unmount
+  useLayoutEffect(() => {
+    if (!subscribeToPending) return;
+    let active = true;
+    const unsubscribe = subscribeToPending(() => {
+      const request = departureRef.current;
+      if (request)
+        queueMicrotask(() => {
+          if (active && departureRef.current === request) settleDeparture();
+        });
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [subscribeToPending, settleDeparture]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- settles a pending departure with the imperative toast and navigation when the pending set changes
   useEffect(() => {

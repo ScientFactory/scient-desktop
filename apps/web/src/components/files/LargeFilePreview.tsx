@@ -14,6 +14,7 @@ import {
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
+import { isLatexPreviewFile } from "./filePreviewMode";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 
@@ -68,7 +69,10 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
     if (isDone) handleLoad();
   }, [isDone]);
   // Deciding from the full text would highlight the preview, then drop it once the file arrives.
-  const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
+  // SCIENT-FORK: avoid tokenizing entire multi-megabyte TeX documents on the UI thread.
+  const highlight =
+    !isLatexPreviewFile(props.name) &&
+    estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
   return (
     <>

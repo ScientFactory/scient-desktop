@@ -21,7 +21,7 @@ import {
   flushVisualDraft,
   readPersistedVisualDraft,
 } from "./visualDrafts";
-import { parkUnpublishedSource, readStoredRecovery } from "./visualRecovery";
+import { parkUnpublishedSource, readStartupRecovery, readStoredRecovery } from "./visualRecovery";
 
 const key = "synthetic-source-recovery";
 const base = "\\documentclass{article}\n\\begin{document}Original.\\end{document}";
@@ -34,6 +34,7 @@ describe("Source recovery without a Visual editor", () => {
   let disk: { source: string; revision: string };
   let presentation: string;
   const write = vi.fn();
+  const offline = new Error("simulated unavailable writer");
   const openLease = () => {
     const registry = new MarkdownPersistenceRegistry({
       checkpointStore: createTestCheckpointStore(),
@@ -47,7 +48,7 @@ describe("Source recovery without a Visual editor", () => {
           disk = { source: intent.source, revision: `${disk.revision}+` };
           return { revision: disk.revision };
         },
-        classifyFailure: () => "conflict",
+        classifyFailure: (error) => (error === offline ? "terminal" : "conflict"),
         subscribe: () => () => {},
         project: () => {},
       }),
@@ -169,6 +170,216 @@ describe("Source recovery without a Visual editor", () => {
     await act(async () => _fixture.recovery.discard());
     expect(_fixture.recovery.recovery?.source).toBe(newer);
     expect(readStoredRecovery(key)?.source).toBe(newer);
+  });
+  it.each(["draft", "\\frac{1}{27}"])(
+    "recovers one interrupted %s over changed disk",
+    async (edit) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+      await mount(_fixture);
+      const unsaved = base.replace("Original", edit) + "\r\n% untouched \u{1F9ED}\n\\opaque{a}\r\n";
+      await act(async () => {
+        lease.change(unsaved, lease.getSnapshot().editVersion);
+      });
+      expect(lease.getSnapshot().pending).toBe(true);
+      window.dispatchEvent(new Event("pagehide"));
+      expect(readPersistedVisualDraft(key)?.source).toBe(unsaved);
+      expect(disk.source).toBe(base);
+      await act(async () => await _fixture.root0.rerender(null));
+      lease.release();
+      disk = { source: newer, revision: "external" };
+      lease = openLease();
+      await mount(_fixture);
+      expect(_fixture.recovery.recovery?.source).toBe(unsaved);
+      expect(_fixture.recovery.apply(base)).toBe(false);
+      expect(disk.source).toBe(newer);
+      expect(write).not.toHaveBeenCalled();
+      await act(async () => {
+        expect(_fixture.recovery.apply(newer)).toBe(true);
+      });
+      expect(_fixture.recovery.apply(newer)).toBe(false);
+      expect(lease.getSnapshot().draftSource).toBe(unsaved);
+      await act(async () => {
+        expect(await lease.flushNow()).toBe(true);
+      });
+      expect(write).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ source: unsaved, expectedRevision: "external" }),
+      );
+      expect(disk.source).toBe(unsaved);
+      expect(readStoredRecovery(key)).toBeNull();
+      expect(readPersistedVisualDraft(key)).toBeNull();
+    },
+  );
+  it("retains a failed save through retry until the exact source is acknowledged", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture);
+    write.mockRejectedValueOnce(offline);
+    await act(async () => {
+      lease.change(mine, lease.getSnapshot().editVersion);
+      expect(await lease.flushNow()).toBe(false);
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readPersistedVisualDraft(key)?.source).toBe(mine);
+    expect(disk.source).toBe(base);
+    await act(async () => {
+      expect(await lease.retry()).toBe(true);
+    });
+    expect(disk.source).toBe(mine);
+    expect(readPersistedVisualDraft(key)).toBeNull();
+  });
+  it.each(["in flight", "coalesced", "second undo"])(
+    "does not reopen a superseded denominator after undo and an immediate twin edit (%s)",
+    async (order) => {
+      await using fixture = _createFixture();
+      fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+      await _setupFixture0(fixture);
+      await mount(fixture);
+      const first = base.replace("Original", "\\frac{1}{27} and \\frac{1}{2}");
+      const twin = base.replace("Original", "\\frac{1}{2} and \\frac{1}{27}");
+      const original = base.replace("Original", "\\frac{1}{2} and \\frac{1}{2}");
+      const change = (text: string) =>
+        expect(lease.change(text, lease.getSnapshot().editVersion)).toBe(true);
+      change(original);
+      expect(await lease.flushNow()).toBe(true);
+      write.mockClear();
+      const gate = Promise.withResolvers<void>();
+      write.mockImplementationOnce(() => gate.promise);
+      change(first);
+      expect(flushVisualDraft(key)).toBe(true);
+      const publishing = order === "in flight" ? lease.flushNow() : null;
+      if (publishing) await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+      // Before the checkpoint timer fires, undo to the previous text and
+      // edit the second occurrence. A newly mounted view reads this lease.
+      change(original);
+      change(twin);
+      if (!publishing) {
+        // Also exercise coalescing two consecutive accepted versions.
+        expect(readPersistedVisualDraft(key)).toBeNull();
+        expect(flushVisualDraft(key)).toBe(true);
+        change(twin.replace("27", "278"));
+        if (order === "second undo") change(original);
+      }
+      const active = lease.getSnapshot().draftSource;
+      const startup = publishing ? readStartupRecovery(key, { source: active }).recovery : null;
+      if (publishing) {
+        expect(readPersistedVisualDraft(key)?.source).toBe(twin);
+        expect(write).toHaveBeenCalledOnce();
+      }
+      gate.resolve();
+      expect(await (publishing ?? lease.flushNow())).toBe(true);
+      expect(disk.source).toBe(active);
+      if (publishing) {
+        expect(
+          write.mock.calls.map(([intent]) => [intent.source, intent.expectedRevision]),
+        ).toEqual([
+          [first, "r1+"],
+          [twin, "r1++"],
+        ]);
+      }
+      expect(lease.getSnapshot()).toMatchObject({ pending: false, conflict: null });
+      expect(startup).toBeNull();
+      expect(readStartupRecovery(key, { source: disk.source }).recovery).toBeNull();
+      expect(readPersistedVisualDraft(key)).toBeNull();
+      expect(readStoredRecovery(key)).toBeNull();
+    },
+  );
+  it.each(["save", "startup", "undo"])(
+    "preserves another window's replacement of a superseded checkpoint on %s",
+    async (action) => {
+      await using fixture = _createFixture();
+      fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+      await _setupFixture0(fixture);
+      await mount(fixture);
+      expect(lease.change(mine, lease.getSnapshot().editVersion)).toBe(true);
+      expect(flushVisualDraft(key)).toBe(true);
+      expect(lease.change(newer, lease.getSnapshot().editVersion)).toBe(true);
+      const slot = "scient:latex-visual-draft:source:" + key;
+      const other = JSON.stringify({ source: mine, baseRevision: "external" });
+      localStorage.setItem(slot, other);
+      if (action === "startup") {
+        const revived = readStartupRecovery(key, { source: newer }).recovery;
+        expect(revived).toMatchObject({ source: mine, baseRevision: "external" });
+        expect(flushVisualDraft(key)).toBe(true);
+        expect(readPersistedVisualDraft(key)?.source).toBe(newer);
+        expect(await lease.flushNow()).toBe(true);
+        expect(readStoredRecovery(key)).toEqual(revived);
+      } else {
+        if (action === "undo")
+          expect(lease.change(base, lease.getSnapshot().editVersion)).toBe(true);
+        expect(await lease.flushNow()).toBe(true);
+        expect(disk.source).toBe(action === "undo" ? base : newer);
+        expect(localStorage.getItem(slot)).toBe(other);
+      }
+    },
+  );
+
+  it("keeps the latest twin draft and a real outside change when an earlier write loses", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    await mount(fixture);
+    const gate = Promise.withResolvers<void>();
+    write.mockImplementationOnce(() => gate.promise);
+    expect(lease.change(mine, lease.getSnapshot().editVersion)).toBe(true);
+    expect(flushVisualDraft(key)).toBe(true);
+    const saving = lease.flushNow({ stopOnConflict: true });
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+    expect(lease.change(base, lease.getSnapshot().editVersion)).toBe(true);
+    expect(lease.change(newer, lease.getSnapshot().editVersion)).toBe(true);
+    const outside = { source: base + "\r\n% external", revision: "r2" };
+    disk = outside;
+    gate.resolve();
+    expect(await saving).toBe(false);
+    expect(write).toHaveBeenCalledOnce();
+    expect(lease.getSnapshot()).toMatchObject({
+      pending: true,
+      draftSource: newer,
+      conflict: { externalRevision: "r2", externalSource: outside.source },
+    });
+    expect(flushVisualDraft(key)).toBe(true);
+    expect(readPersistedVisualDraft(key)?.source).toBe(newer);
+    expect(readStartupRecovery(key, { source: disk.source }).recovery?.source).toBe(newer);
+    expect(disk).toBe(outside);
+  });
+
+  it("preserves an undo to disk while an earlier write is still in flight", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture);
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    write.mockImplementation((intent) => (intent.source === mine ? first.promise : second.promise));
+    let saved!: Promise<boolean>;
+    await act(async () => {
+      lease.change(mine, lease.getSnapshot().editVersion);
+      saved = lease.flushNow();
+    });
+    expect(write).toHaveBeenCalledOnce();
+    flushVisualDraft(key);
+    await act(async () => {
+      lease.change(base, lease.getSnapshot().editVersion);
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    const during = readPersistedVisualDraft(key);
+    await act(async () => first.resolve());
+    expect(disk.source).toBe(mine);
+    expect(lease.getSnapshot()).toMatchObject({ draftSource: base, pending: true });
+    window.dispatchEvent(new Event("pagehide"));
+    const after = readPersistedVisualDraft(key);
+    await act(async () => {
+      second.resolve();
+      expect(await saved).toBe(true);
+    });
+    expect(disk.source).toBe(base);
+    expect(readPersistedVisualDraft(key)).toBeNull();
+    expect({ during, after }).toEqual({
+      during: { source: base, baseRevision: "r1" },
+      after: { source: base, baseRevision: "r1" },
+    });
   });
   it("keeps later typing recoverable across an earlier save acknowledgement", async () => {
     await using _fixture = _createFixture();

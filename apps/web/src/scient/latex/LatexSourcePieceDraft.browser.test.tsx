@@ -116,7 +116,7 @@ async function openChip(editor: Editor) {
   editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, piece)));
   editor.view.focus();
   await userEvent.keyboard("{Enter}");
-  const field = page.getByRole("textbox", { name: "Piece LaTeX source" });
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
   await expect.element(field).toHaveFocus();
   return field;
 }
@@ -135,7 +135,11 @@ it("never applies a draft over a chip that changed after it was opened", async (
   deliver(OUTSIDE);
   await applyKeys();
   await expect
-    .element(page.getByText("This LaTeX changed. Copy your draft, then open it again."))
+    .element(
+      page.getByText(
+        "The source or its owner changed. Copy this draft before reopening the current selection.",
+      ),
+    )
     .toBeVisible();
   expect(latest).toBe(OUTSIDE);
   await expect.element(field).toHaveValue("draft");

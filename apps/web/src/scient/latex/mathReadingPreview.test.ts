@@ -9,6 +9,23 @@ vi.mock("mathlive", () => ({
   },
 }));
 
+it("warms one idle seed without posting work or recreating it for input", async () => {
+  const callbacks: IdleRequestCallback[] = [];
+  vi.stubGlobal("requestIdleCallback", (run: IdleRequestCallback) => callbacks.push(run));
+  const connected = vi.spyOn(document.body, "append");
+  const { warmMathReadingPreview, mathReadingPreview } = await import("./mathReadingPreview");
+  warmMathReadingPreview();
+  warmMathReadingPreview();
+  expect(callbacks).toHaveLength(1);
+  const worker = PreviewWorker.instances[0]!;
+  callbacks[0]!({ didTimeout: false, timeRemaining: () => 30 });
+  expect(connected).toHaveBeenCalledTimes(1);
+  expect(worker.messages).toHaveLength(0);
+  const cancel = mathReadingPreview("x", false, {}, undefined, () => {});
+  expect(connected).toHaveBeenCalledTimes(1);
+  cancel();
+});
+
 class PreviewWorker extends EventTarget {
   static instances: PreviewWorker[] = [];
   messages: MathPreviewRequest[] = [];
@@ -43,6 +60,35 @@ afterEach(() => {
   vi.runOnlyPendingTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("bounds a large conversion window and restores only subscribed work after cancellation", async () => {
+  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const callbacks = Array.from({ length: 16 }, () => vi.fn());
+  const macros = {};
+  const cancel = callbacks.map((callback, i) =>
+    mathReadingPreview(String(i), false, macros, undefined, callback, () => (i === 15 ? 2 : 0)),
+  );
+  const first = PreviewWorker.instances[0]!;
+  first.receive({ ready: true });
+  expect(first.messages).toHaveLength(8);
+  expect(first.messages[0]!.source).toBe("15");
+  cancel[15]!();
+  expect(first.terminated).toBe(true);
+  const next = PreviewWorker.instances[1]!;
+  next.receive({ ready: true });
+  const queued = next.messages[1]!;
+  cancel[Number(queued.source)]!();
+  const replacement = vi.fn();
+  mathReadingPreview(queued.source, false, macros, undefined, replacement);
+  for (const message of next.messages) {
+    next.receive({ id: message.id, markup: message === queued ? "obsolete" : message.source });
+  }
+  expect(replacement).toHaveBeenCalledExactlyOnceWith(queued.source);
+  callbacks.forEach((callback, i) => {
+    if (i === 15 || String(i) === queued.source) expect(callback).not.toHaveBeenCalled();
+    else expect(callback).toHaveBeenCalledExactlyOnceWith(String(i));
+  });
 });
 
 it("distinguishes a worker failure from unsupported input and permits a fresh conversion", async () => {
@@ -165,4 +211,78 @@ it("keeps the worker and the remaining queue when a later sent formula is cancel
   expect(worker.messages.map((request) => request.source)).toEqual(["a", "b", "c", "d"]);
   for (const { id, source } of worker.messages) worker.receive({ id, markup: source });
   expect(received).toEqual(["a", "c", "d"]);
+});
+
+it("ranks a stable long queue once and delivers all windows FIFO", async () => {
+  const visibility = await import("./mathReadingPriority");
+  const reads = vi.spyOn(visibility, "mathReadingPriority");
+  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const count = 709;
+  const done: number[] = [];
+  for (let i = 0; i < count; i++)
+    mathReadingPreview(String(i), false, {}, undefined, () => done.push(i), {} as Element);
+  reads.mockClear();
+  const worker = PreviewWorker.instances[0]!;
+  worker.receive({ ready: true });
+  for (let i = 0; i < count; i++) {
+    const message = worker.messages[i]!;
+    expect(message.source).toBe(String(i));
+    worker.receive({ id: message.id, markup: null });
+  }
+  expect(done).toEqual(Array.from({ length: count }, (_, i) => i));
+  expect(reads).toHaveBeenCalledTimes(count);
+  reads.mockRestore();
+});
+
+it("reprioritizes on scroll, shared subscriber cancellation and new visibility", async () => {
+  let show!: (target: Element) => void;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+        show = (target) => callback([{ target, isIntersecting: true }]);
+      }
+      observe() {}
+      unobserve() {}
+    },
+  );
+  const { observeMathReadingPriority } = await import("./mathReadingPriority");
+  const { mathReadingPreview } = await import("./mathReadingPreview");
+  const elements = Array.from({ length: 48 }, () => ({}) as Element);
+  const release = elements.map((element) => observeMathReadingPriority(element));
+  const done = vi.fn();
+  const macros = {};
+  const cancel = elements.map((element, i) =>
+    mathReadingPreview(String(i), false, macros, undefined, done, element),
+  );
+  const worker = PreviewWorker.instances[0]!;
+  const drain = () => {
+    for (const message of worker.messages.slice(-8))
+      worker.receive({ id: message.id, markup: message.source });
+  };
+  worker.receive({ ready: true });
+  show(elements[47]!);
+  drain();
+  expect(worker.messages[8]!.source).toBe("47");
+  expect(worker.messages[9]!.source).toBe("8");
+  const extra = vi.fn();
+  const unsubscribe = mathReadingPreview("46", false, macros, undefined, extra, elements[47]!);
+  cancel[15]!();
+  drain();
+  expect(worker.messages[16]!.source).toBe("46");
+  expect(worker.messages[17]!.source).toBe("16");
+  unsubscribe();
+  const drop = mathReadingPreview("45", false, macros, undefined, extra, elements[47]!);
+  drop();
+  drain();
+  expect(worker.messages[24]!.source).toBe("23");
+  for (const message of worker.messages.slice(24, 32))
+    worker.receive({ id: message.id, markup: message.source });
+  for (let i = 32; i < worker.messages.length; i++) {
+    const message = worker.messages[i]!;
+    worker.receive({ id: message.id, markup: message.source });
+  }
+  expect(done).toHaveBeenCalledTimes(47);
+  expect(extra).not.toHaveBeenCalled();
+  for (const stop of release) stop();
 });

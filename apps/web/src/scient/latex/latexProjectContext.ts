@@ -403,6 +403,7 @@ function readDeclarations(
   maybe = false,
   defer?: DeferAt,
   classOptions?: readonly string[],
+  absentInclude?: (name: string) => boolean,
 ): string {
   const clean = maskLatexSource(text, { literals: true });
   const kept: string[] = [];
@@ -521,7 +522,18 @@ function readDeclarations(
           : undefined;
       const inserted = load(name, argument?.names ?? null, certain, token.index < bodies, options);
       if (own) {
-        ownText += text.slice(cursor, end) + inserted;
+        // A literal include with no project file reads nothing. Mask it only in the
+        // reader's setup, keeping the physical command and dependency watch intact.
+        const omit =
+          name === "include" &&
+          certain &&
+          !inserted &&
+          request &&
+          /^\\include\s*\{[A-Za-z0-9_-]+\}$/u.test(text.slice(token.index, end)) &&
+          absentInclude?.(request[2]!);
+        ownText += omit
+          ? text.slice(cursor, token.index) + " ".repeat(end - token.index)
+          : text.slice(cursor, end) + inserted;
         cursor = end;
       } else {
         if (certain && argument && LOADS.has(name) && name !== "documentclass")
@@ -935,11 +947,30 @@ export function visualProjectContext(
     (own: boolean): DeferAt =>
     (text, maybe) =>
       atBegin.push({ text, maybe, own });
+  const absentInclude = (name: string) => {
+    if (prefix || uncertain || changesIncludes || document.changesIncludes) return false;
+    const path = resolveLatexPath(rootDirectory, name + ".tex");
+    if (!path || !document.absent.includes(path) || !absent.has(path)) return false;
+    const facts = includeFacts(project());
+    return (
+      !facts.changes && !facts.named.has(name + ".tex") && !facts.masked.includes("\\input@path")
+    );
+  };
   const setupPreamble =
     (prefix
       ? `${readDeclarations(prefix, declared, true, project, loadIn(false), false, deferIn(true))}\n`
       : "") +
-    readDeclarations(ownPreamble, declared, true, project, loadIn(true), false, deferIn(true));
+    readDeclarations(
+      ownPreamble,
+      declared,
+      true,
+      project,
+      loadIn(true),
+      false,
+      deferIn(true),
+      undefined,
+      absentInclude,
+    );
   // The document's files TeX may read but Visual does not show change what they change.
   const shown = new Set(document.spans.flatMap((span) => (span.path === null ? [] : [span.path])));
   let others = "";
@@ -1113,7 +1144,29 @@ export function assembleLatexProject(
     plain = read(false, held);
     found = readingFacts(root, plain, files);
   }
+  // Implementation files sometimes change tokenization (for example the
+  // escape character). If splicing a preamble file hides the root's
+  // document opening, keep its include protected. Never offer package code
+  // as if it were the manuscript. Keep the dependencies watched below.
+  const original = files.get(root)?.contents;
+  let lostOpening = false;
+  if (original !== undefined && plain.document.source !== original) {
+    const rootOpening = latexPreambleEnd(original);
+    if (rootOpening < original.length) {
+      // An included file can supply its own opening and even terminate the
+      // assembly early. Only the original root command can start this body.
+      const opening = latexPreambleEnd(plain.document.source);
+      lostOpening = !plain.document.spans.some(
+        (span) =>
+          span.path === root &&
+          span.from <= opening &&
+          opening < span.to &&
+          span.sourceFrom + opening - span.from === rootOpening,
+      );
+    }
+  }
   if (
+    !lostOpening &&
     !found.changes &&
     !plain.document.changesIncludes &&
     !plain.context.changesIncludes &&

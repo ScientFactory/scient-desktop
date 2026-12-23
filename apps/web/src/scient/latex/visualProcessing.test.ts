@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { processVisualDocument } from "./visualProcessing";
+import { processVisualDocument, warmVisualProcessing } from "./visualProcessing";
 import {
   visualChangeReply,
   type VisualChangeInput,
@@ -64,6 +64,65 @@ function edit(
 }
 
 describe("visual processing ownership and scheduling", () => {
+  it("warms one idle worker without posting a document and retires it", async () => {
+    warmVisualProcessing();
+    warmVisualProcessing();
+    expect(workers).toHaveLength(1);
+    const worker = workers[0]!;
+    worker.emit({ ready: true });
+    expect(worker.requests).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(worker.terminated).toBe(true);
+  });
+
+  it("uses the warming worker only for the latest uncancelled request", async () => {
+    warmVisualProcessing();
+    const worker = workers[0]!;
+    const input = { kind: "project", source: "paper", setupSource: "paper" } as const;
+    const deliver = vi.fn();
+    const cancel = processVisualDocument(input, deliver);
+    cancel();
+    processVisualDocument({ ...input, source: "replacement" }, deliver);
+    worker.emit({ ready: true });
+    expect(workers).toHaveLength(1);
+    expect(worker.requests.map((request) => request.input)).toEqual([
+      { ...input, source: "replacement" },
+    ]);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("retires an unreadable reply and lets Retry start a fresh worker", async () => {
+    const input = { kind: "project", source: "paper", setupSource: "paper" } as const;
+    const deliver = vi.fn();
+    processVisualDocument(input, deliver);
+    const first = workers[0]!;
+    first.emit({ ready: true });
+    first.dispatchEvent(new MessageEvent("messageerror"));
+    expect(first.terminated).toBe(true);
+    expect(deliver).toHaveBeenCalledExactlyOnceWith(null);
+    processVisualDocument(input, deliver);
+    const retry = workers[1]!;
+    retry.emit({ ready: true });
+    first.emit({ id: retry.requests[0]!.id, output: null });
+    expect(deliver).toHaveBeenCalledTimes(1);
+    retry.emit({ id: retry.requests[0]!.id, output: null });
+    expect(deliver).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a long projection past the edit deadline but cancels it on navigation", async () => {
+    const source = "a".repeat(1_464_501);
+    const deliver = vi.fn();
+    const cancel = processVisualDocument({ kind: "project", source, setupSource: source }, deliver);
+    const worker = workers[0]!;
+    worker.emit({ ready: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(worker.terminated).toBe(false);
+    cancel();
+    expect(worker.terminated).toBe(true);
+    worker.emit({ id: worker.requests[0]!.id, output: null });
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
   it("restores accepted input identities, mappings and the base for the next edit", () => {
     const input = edit();
     const complete = vi.fn();

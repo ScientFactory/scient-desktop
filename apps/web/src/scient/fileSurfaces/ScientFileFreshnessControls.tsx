@@ -320,6 +320,7 @@ export function ScientFileFreshnessNotices(props: {
 export function ScientFileFreshnessStatus(
   props: Parameters<typeof ScientFileFreshnessNotices>[0] & {
     readonly pending: boolean;
+    readonly draftStatus?: { label: string; detail: string } | null;
     /** A failed save is waiting for an automatic retry. */
     readonly retrying?: boolean;
     /**
@@ -352,7 +353,8 @@ export function ScientFileFreshnessStatus(
     attention === "outcome_unknown"
       ? retainedAttentionCopy(attention, messages)
       : null;
-  const needsAttention = retainedAttention !== null || conflict || failed || readFailed;
+  const draft = props.draftStatus;
+  const needsAttention = retainedAttention !== null || conflict || failed || readFailed || !!draft;
   const retrying = !needsAttention && props.pending && props.retrying === true;
   // The short label is the button's text; the status is its full name.
   const [label, status] = retainedAttention
@@ -365,9 +367,11 @@ export function ScientFileFreshnessStatus(
           ? [gt`Retrying…`, gt`Not saved yet, retrying`]
           : readFailed
             ? [gt`Not loaded`, gt`The latest file couldn’t be loaded`]
-            : props.pending
-              ? [gt`Saving…`, gt({ context: "file save status" })`Saving`]
-              : [gt`Saved`, gt`Saved`];
+            : draft
+              ? [draft.label, draft.detail]
+              : props.pending
+                ? [gt`Saving…`, gt({ context: "file save status" })`Saving`]
+                : [gt`Saved`, gt`Saved`];
   return (
     <Popover>
       <PopoverTrigger
@@ -397,19 +401,22 @@ export function ScientFileFreshnessStatus(
         <PopoverTitle>
           <T>File status</T>
         </PopoverTitle>
+        {draft ? <p className="mt-2 text-xs text-muted-foreground">{draft.detail}</p> : null}
         {props.sessionAttention ? (
           <p className="mt-2 text-xs text-muted-foreground">
             {gt`${{ status }}. The notice above the document has the options.`}
           </p>
-        ) : needsAttention ? (
+        ) : conflict || failed || readFailed ? (
           <div className="mt-2 [&>div]:flex-wrap [&>div]:rounded-md [&>div]:border-0 [&>div>span]:whitespace-normal [&>div>span]:overflow-visible">
             <ScientFileFreshnessNotices {...props} />
           </div>
         ) : (
           <p className="mt-2 text-xs text-muted-foreground">
-            {props.pending
-              ? gt`Your changes are being saved to the project file.`
-              : gt`There are no pending file warnings.`}
+            {draft
+              ? null
+              : props.pending
+                ? gt`Your changes are being saved to the project file.`
+                : gt`There are no pending file warnings.`}
           </p>
         )}
       </PopoverPopup>

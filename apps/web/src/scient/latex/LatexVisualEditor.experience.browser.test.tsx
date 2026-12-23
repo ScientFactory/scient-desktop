@@ -90,13 +90,39 @@ it.each(["Backspace", "Delete"])(
   },
 );
 
+it("keeps a saved verbatim block read-only under keyboard deletion", async () => {
+  const original = doc(
+    "Before.\n\n\\begin{SaveVerbatim}{sample}\nAlpha\n\\end{SaveVerbatim}\n\nAfter.",
+  );
+  await using visual = await mount(original);
+  const { editor } = visual;
+  caretAfter(editor, "Before.");
+  await userEvent.keyboard("{ArrowDown}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  expect(editor.state.selection).toMatchObject({
+    node: {
+      type: { name: "latexRawBlock" },
+      attrs: { raw: expect.stringContaining("\\begin{SaveVerbatim}") },
+    },
+  });
+  for (const key of ["{Backspace}", "{Delete}"]) {
+    await userEvent.keyboard(key);
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+    expect(visual.source).toBe(original);
+  }
+});
+
 it("Escape cancels an open source box's draft from its field or from the text", async () => {
   const original = doc("Before the box.\n\n\\mystery{*}\n\nAfter the box.");
   await using visual = await mount(original);
   const { editor } = visual;
+  const openPanel = async () => {
+    await page.getByRole("button", { name: "Select this LaTeX block" }).click();
+    await page.getByRole("button", { name: "Edit LaTeX", exact: true }).click();
+  };
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
   for (const from of ["field", "text"]) {
-    await page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
-    const field = page.getByRole("textbox", { name: "Block LaTeX source" });
+    await openPanel();
     await expect.element(field).toHaveFocus();
     await userEvent.keyboard("qzp");
     await expect.element(field).toHaveValue("qzp\\mystery{*}");
@@ -105,10 +131,8 @@ it("Escape cancels an open source box's draft from its field or from the text", 
     await expect.element(field).not.toBeInTheDocument();
     expect(visual.source, from).toBe(original);
   }
-  await page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
-  await expect
-    .element(page.getByRole("textbox", { name: "Block LaTeX source" }))
-    .toHaveValue("\\mystery{*}");
+  await openPanel();
+  await expect.element(field).toHaveValue("\\mystery{*}");
 });
 
 it("copies a selected source box with its source as the HTML part's text too", async () => {
@@ -126,59 +150,83 @@ it("copies a selected source box with its source as the HTML part's text too", a
   expect(html.body.textContent).toBe("\\mystery{*} % all");
 });
 
-it.each([1200, 540, 300])(
-  "Fit width opens with body text of at least 12 px in a %i px panel, the page no wider than it",
+it.each([300, 540])(
+  "Fit width preserves the paper, margins and line breaks from a %i px panel to a wide pane",
   async (width) => {
     const words = "Words that wrap across the line of a narrow page. ".repeat(12);
-    await using visual = await mount(doc(`${words}\n\n${words}`), width);
-    const { editor, container } = visual;
-    const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
-    const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
-    const paragraph = editor.view.dom.querySelector("p")!;
-    await vi.waitFor(() => {
-      const scale = paper.getBoundingClientRect().width / paper.offsetWidth;
-      expect(
-        Number.parseFloat(getComputedStyle(paragraph).fontSize) * scale,
-      ).toBeGreaterThanOrEqual(11.99);
-      expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
-      expect(paragraph.getBoundingClientRect().right).toBeLessThanOrEqual(
-        paper.getBoundingClientRect().right,
-      );
-    });
-    // The text reflows inside the page; nothing was written.
-    expect(visual.source).toBe(doc(`${words}\n\n${words}`));
-  },
-);
-
-it.each([520, 1200])(
-  "Fit width keeps 12 px portrait text in a %i px panel beside a landscape page, which fits too",
-  async (width) => {
-    const words = "Words that wrap across the line of a narrow page. ".repeat(6);
-    const source = doc(
-      `${words}\n\n\\begin{landscape}\nWide page.\n\\end{landscape}`,
-      "\\usepackage{pdflscape}\n",
-    );
+    const source = doc(words + "\n\n" + words);
     await using visual = await mount(source, width);
     const { editor, container } = visual;
     const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
     const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
-    const [portrait, wide] = [...editor.view.dom.querySelectorAll("p")];
+    const paragraph = editor.view.dom.querySelector("p")!;
+    await document.fonts.ready;
+    const geometry = () => [
+      paper.offsetWidth,
+      paragraph.offsetWidth,
+      paragraph.offsetHeight,
+      getComputedStyle(editor.view.dom).paddingLeft,
+      getComputedStyle(editor.view.dom).paddingRight,
+    ];
     await vi.waitFor(() => {
-      const scale = paper.getBoundingClientRect().width / paper.offsetWidth;
-      for (const paragraph of [portrait!, wide!]) {
-        expect(
-          Number.parseFloat(getComputedStyle(paragraph).fontSize) * scale,
-        ).toBeGreaterThanOrEqual(11.99);
-        expect(paragraph.getBoundingClientRect().right).toBeLessThanOrEqual(
-          scroll.getBoundingClientRect().right,
-        );
-      }
       expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
     });
-    expect(wide!.textContent).toBe("Wide page.");
+    const narrow = paper.getBoundingClientRect().width;
+    const before = geometry();
+    container.style.width = "1200px";
+    await vi.waitFor(() => {
+      expect(paper.getBoundingClientRect().width).toBeGreaterThan(narrow);
+      expect(geometry()).toEqual(before);
+    });
     expect(visual.source).toBe(source);
   },
 );
+
+it("keeps a landscape sheet rotated when fitting a narrow pane", async () => {
+  const source = doc(
+    "Portrait.\n\n\\begin{landscape}\nWide page.\n\\end{landscape}",
+    "\\usepackage{pdflscape}\n",
+  );
+  await using visual = await mount(source, 520);
+  const { editor, container } = visual;
+  const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
+  const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
+  const [portrait, wide] = [...editor.view.dom.querySelectorAll("p")];
+  await vi.waitFor(() => {
+    expect(wide!.offsetWidth).toBeGreaterThan(portrait!.offsetWidth);
+    expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
+    expect(wide!.getBoundingClientRect().right).toBeLessThanOrEqual(
+      scroll.getBoundingClientRect().right,
+    );
+  });
+  expect(visual.source).toBe(source);
+});
+
+it("shows one footer return after a reference jump and dismisses it on the next click", async () => {
+  const source = doc("See \\eqref{eq:x}.\n\n\\begin{equation}x=1\\label{eq:x}\\end{equation}");
+  await using visual = await mount(source);
+  const { container } = visual;
+  const back = () => container.querySelector<HTMLButtonElement>("footer .scient-reference-return");
+  const ref = await vi.waitFor(() => {
+    const button = container
+      .querySelector(".scient-latex-equation-reference[data-resolved]")
+      ?.closest("button");
+    expect(button).toBeTruthy();
+    return button!;
+  });
+  expect(back()).toBeNull();
+  await userEvent.click(ref);
+  await vi.waitFor(() => expect(back()).not.toBeNull());
+  await userEvent.click(back()!);
+  await vi.waitFor(() => expect(back()).toBeNull());
+  expect(document.activeElement).toBe(ref);
+  await userEvent.click(ref);
+  await vi.waitFor(() => expect(back()).not.toBeNull());
+  await userEvent.click(container.querySelector("p")!);
+  await vi.waitFor(() => expect(back()).toBeNull());
+  expect(container.querySelector("[data-reference-highlight]")).toBeNull();
+  expect(visual.source).toBe(source);
+});
 
 const nestedLists = `\\begin{itemize}
 \\item One

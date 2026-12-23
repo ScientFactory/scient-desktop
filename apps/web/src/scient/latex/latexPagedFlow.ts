@@ -39,6 +39,7 @@ export interface PagedPlan {
   readonly units: readonly PagedUnit[];
   readonly placements: readonly PagedPlacement[];
   readonly pages: number;
+  readonly visited?: number;
   readonly labels?: readonly string[];
   readonly numbers?: readonly number[];
   readonly sheets?: readonly {
@@ -50,34 +51,155 @@ export interface PagedPlan {
   }[];
 }
 
+// The planner consumes only these scalar inputs. Keep this list exhaustive as
+// the unit schema evolves. Never retain the block, its key or source ranges.
+const flowFields = Object.keys({
+  height: true,
+  gap: true,
+  keepWithNext: true,
+  break: true,
+  breakBefore: true,
+  columns: true,
+  stretch: true,
+  noteHeight: true,
+  continuationHead: true,
+  continuationFoot: true,
+  gapShrink: true,
+  depth: true,
+} satisfies Record<Exclude<keyof PagedUnit, "key">, true>) as Exclude<keyof PagedUnit, "key">[];
+
+/** Keep recent plans within the same total unit budget when switching papers.
+ * Length selects one candidate in O(1). Reopening still measures the current DOM.
+ * Reuse only a complete numerical match, before any local edits or freezing. */
+export function openingFlowCache() {
+  const limit = 8192;
+  const plans = new Map<
+    number,
+    {
+      dimensions: PagedDimensions;
+      values: PagedUnit[(typeof flowFields)[number]][];
+      placements: readonly PagedPlacement[];
+      pages: number;
+    }
+  >();
+  let retained = 0;
+  return function* open(
+    units: readonly PagedUnit[],
+    dimensions: PagedDimensions,
+  ): Generator<void, PagedPlan> {
+    if (units.length < 128 || units.length > limit) return yield* planPagedFlow(units, dimensions);
+    const cached = plans.get(units.length);
+    if (
+      cached &&
+      cached.dimensions.height === dimensions.height &&
+      cached.dimensions.gap === dimensions.gap &&
+      cached.dimensions.top === dimensions.top &&
+      cached.dimensions.bottom === dimensions.bottom
+    ) {
+      let index = 0;
+      if (
+        units.every((unit) => flowFields.every((field) => unit[field] === cached.values[index++]))
+      ) {
+        plans.delete(units.length);
+        plans.set(units.length, cached);
+        return {
+          units,
+          dimensions,
+          placements: cached.placements,
+          pages: cached.pages,
+          visited: 0,
+        };
+      }
+    }
+    const plan = yield* planPagedFlow(units, dimensions);
+    const values: PagedUnit[(typeof flowFields)[number]][] = [];
+    for (const unit of units) for (const field of flowFields) values.push(unit[field]);
+    // Other plans may have completed while this generator was suspended.
+    if (plans.delete(units.length)) retained -= units.length;
+    while (retained + units.length > limit) {
+      const oldest = plans.keys().next().value!;
+      plans.delete(oldest);
+      retained -= oldest;
+    }
+    plans.set(units.length, {
+      dimensions: { ...dimensions },
+      values,
+      placements: plan.placements,
+      pages: plan.pages,
+    });
+    retained += units.length;
+    return plan;
+  };
+}
+
 /** Reuse identical measurements. A change can affect an earlier heading,
  * a whole column of elastic gaps or any preceding vertical fill. */
 export function* planPagedFlow(
   units: readonly PagedUnit[],
   dimensions: PagedDimensions,
   previous?: PagedPlan,
+  reuseMeasurements = true,
 ): Generator<void, PagedPlan> {
   const capacity = Math.max(1, dimensions.height - dimensions.top - dimensions.bottom);
   const stride = dimensions.height + dimensions.gap;
-  if (
+  const compatible =
     previous &&
-    units.length === previous.units.length &&
     (Object.keys(dimensions) as (keyof PagedDimensions)[]).every(
       (key) => previous.dimensions[key] === dimensions[key],
-    ) &&
-    units.every((unit, index) => previous.units[index] === unit)
-  )
-    return previous;
-
-  const placements: PagedPlacement[] = [];
-  let page = 0,
+    );
+  const matches = (unit: PagedUnit, prior: PagedUnit) =>
+    unit === prior || (reuseMeasurements && flowFields.every((key) => unit[key] === prior[key]));
+  let prefix = 0;
+  let suffix = units.length;
+  const shift = (previous?.units.length ?? 0) - units.length;
+  // Only plain single-column lines have a complete continuation state in
+  // page and bottom. A later float, heading or stretch can move earlier ink.
+  const plain = (unit: PagedUnit) =>
+    !unit.columns &&
+    !unit.stretch &&
+    !unit.keepWithNext &&
+    !unit.break &&
+    !unit.breakBefore &&
+    !unit.noteHeight &&
+    !unit.gapShrink &&
+    !unit.continuationHead &&
+    !unit.continuationFoot;
+  if (previous && compatible) {
+    const count = Math.min(units.length, previous.units.length);
+    while (prefix < count && matches(units[prefix]!, previous.units[prefix]!)) prefix++;
+    if (prefix === units.length && shift === 0) {
+      if (units.every((unit, index) => previous.units[index] === unit)) return previous;
+      return { ...previous, units, visited: 0 };
+    }
+    if (reuseMeasurements && units.every(plain) && previous.units.every(plain)) {
+      while (
+        suffix > prefix &&
+        suffix + shift > prefix &&
+        matches(units[suffix - 1]!, previous.units[suffix + shift - 1]!)
+      )
+        suffix--;
+    } else prefix = 0;
+  }
+  const placements: PagedPlacement[] = previous ? previous.placements.slice(0, prefix) : [];
+  const last = placements.at(-1);
+  let visited = 0;
+  let page = last?.page ?? 0,
     column = 0,
     columns = 1,
     origin = 0,
-    cursor = 0,
+    cursor = last?.bottom ?? 0,
     notes = 0;
   let deadline = performance.now() + 6;
-  for (let index = 0; index < units.length; index++) {
+  for (let index = prefix; index < units.length; index++) {
+    if (previous && index >= suffix) {
+      const prior = previous.placements[index + shift - 1];
+      if (page === (prior?.page ?? 0) && cursor === (prior?.bottom ?? 0)) {
+        for (let i = index + shift; i < previous.placements.length; i++)
+          placements.push(previous.placements[i]!);
+        break;
+      }
+    }
+    visited++;
     // A fixed pause every 128 lines costs over 100 frames for a long book.
     if (index % 128 === 0 && performance.now() >= deadline) {
       yield;
@@ -230,5 +352,5 @@ export function* planPagedFlow(
         ),
     );
   });
-  return { dimensions, units, placements, pages };
+  return { dimensions, units, placements, pages, visited };
 }

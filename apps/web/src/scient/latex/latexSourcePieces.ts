@@ -77,14 +77,14 @@ export const LatexSourcePieceKeys = Extension.create({
     const reveal = () => {
       const { selection } = this.editor.state;
       if (!(selection instanceof NodeSelection)) return false;
-      if (selection.node.attrs.name === LATEX_SOURCE_PIECE && isLatexLockedAtom(selection.node)) {
+      if (isLatexLockedAtom(selection.node)) {
         const target = this.editor.view.nodeDOM(selection.from);
         const chip =
           target instanceof HTMLElement ? target.querySelector("[data-source-piece-chip]") : null;
         chip?.dispatchEvent(new CustomEvent(LATEX_SOURCE_PIECE_EDIT_EVENT));
-        return true;
+        if (chip || selection.node.attrs.name === LATEX_SOURCE_PIECE) return true;
       }
-      // A prose macro has no field: Enter shows its source, and never splits around it.
+      // Calls without a field still reveal source and never split around it.
       const guarded = isLatexGuardedAtom(selection.node);
       if (!guarded && !isLatexBodyDefinition(selection.node)) return false;
       const target = this.editor.view.nodeDOM(selection.from);

@@ -102,6 +102,9 @@ export function LatexFigureToolbar(props: {
   hasCaption: boolean;
   /** A caption kept as source, shown but not edited here: Caption has no field to open. */
   captionLocked?: boolean;
+  fixedAppearance?: boolean;
+  fixedAlignment?: boolean;
+  fixedLabel?: boolean;
   label: string;
   draftKey: string | undefined;
   width: string;
@@ -225,44 +228,52 @@ export function LatexFigureToolbar(props: {
         commandScope="latex"
         disabled={disabled}
       >
-        <LatexFooterSubmenu label={gt`Width`}>
-          <FigureWidth
-            key={props.width}
-            value={props.width}
-            onChange={(figureWidth) => props.onAppearance({ figureWidth })}
-          />
-        </LatexFooterSubmenu>
-        <LatexFooterSubmenu label={gt`Alignment`}>
-          <LatexRadioChoices
-            value={props.alignment}
-            options={[
-              { value: "left", label: gt({ context: "figure alignment" })`Left` },
-              { value: "center", label: gt({ context: "figure alignment" })`Center` },
-              { value: "right", label: gt({ context: "figure alignment" })`Right` },
-            ]}
-            onChoose={(figureAlignment) => props.onAppearance({ figureAlignment })}
-          />
-        </LatexFooterSubmenu>
-        {props.hasCaption && (
-          <LatexFooterSubmenu label={gt`Caption position`}>
-            <LatexRadioChoices
-              value={props.captionPosition}
-              options={[
-                { value: "above", label: gt({ context: "caption position" })`Above` },
-                { value: "below", label: gt({ context: "caption position" })`Below` },
-              ]}
-              onChoose={(figureCaptionPosition) => props.onAppearance({ figureCaptionPosition })}
-            />
-          </LatexFooterSubmenu>
+        {!props.fixedAppearance && (
+          <>
+            <LatexFooterSubmenu label={gt`Width`}>
+              <FigureWidth
+                key={props.width}
+                value={props.width}
+                onChange={(figureWidth) => props.onAppearance({ figureWidth })}
+              />
+            </LatexFooterSubmenu>
+            {!props.fixedAlignment && (
+              <LatexFooterSubmenu label={gt`Alignment`}>
+                <LatexRadioChoices
+                  value={props.alignment}
+                  options={[
+                    { value: "left", label: gt({ context: "figure alignment" })`Left` },
+                    { value: "center", label: gt({ context: "figure alignment" })`Center` },
+                    { value: "right", label: gt({ context: "figure alignment" })`Right` },
+                  ]}
+                  onChoose={(figureAlignment) => props.onAppearance({ figureAlignment })}
+                />
+              </LatexFooterSubmenu>
+            )}
+            {props.hasCaption && (
+              <LatexFooterSubmenu label={gt`Caption position`}>
+                <LatexRadioChoices
+                  value={props.captionPosition}
+                  options={[
+                    { value: "above", label: gt({ context: "caption position" })`Above` },
+                    { value: "below", label: gt({ context: "caption position" })`Below` },
+                  ]}
+                  onChoose={(figureCaptionPosition) =>
+                    props.onAppearance({ figureCaptionPosition })
+                  }
+                />
+              </LatexFooterSubmenu>
+            )}
+            <LatexFooterSubmenu label={gt`Placement`}>
+              <LatexRadioChoices
+                value={props.placement}
+                options={placements}
+                onChoose={(figurePlacement) => props.onAppearance({ figurePlacement })}
+              />
+            </LatexFooterSubmenu>
+            <MenuSeparator />
+          </>
         )}
-        <LatexFooterSubmenu label={gt`Placement`}>
-          <LatexRadioChoices
-            value={props.placement}
-            options={placements}
-            onChoose={(figurePlacement) => props.onAppearance({ figurePlacement })}
-          />
-        </LatexFooterSubmenu>
-        <MenuSeparator />
         <DockCommandItem variant="destructive" onClick={props.onDelete}>
           <T>Delete figure</T>
         </DockCommandItem>
@@ -283,7 +294,7 @@ export function LatexFigureToolbar(props: {
           value={props.label}
           draftKey={props.draftKey}
           commitOn="blur"
-          disabled={disabled}
+          disabled={disabled || props.fixedLabel === true}
           isAvailable={(label) =>
             !label ||
             label === props.label ||

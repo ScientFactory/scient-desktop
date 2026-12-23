@@ -214,6 +214,7 @@ type DocumentPersistenceIo<R extends DocumentReconciliation> = Pick<
   | "classifyFailure"
   | "describeOutcome"
   | "resolve"
+  | "keepLocalOverConflicts"
   | "persistAuthorizedCurrentReview"
 >;
 
@@ -259,8 +260,12 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
 type ReadPurpose =
   | { readonly type: "freshness" }
   | { readonly type: "verify" }
-  | { readonly type: "local"; readonly expectedRevision: string }
-  | { readonly type: "disk"; readonly editVersion: number }
+  | { readonly type: "local"; readonly editVersion: number; readonly expectedRevision: string }
+  | {
+      readonly type: "disk";
+      readonly editVersion: number;
+      readonly expectedRevision?: string | undefined;
+    }
   | {
       readonly type: "retained";
       readonly recoveryId: string;
@@ -868,15 +873,25 @@ export class DocumentPersistenceCoordinator<
     }
     const accepted = await this.requestRead({
       type: "local",
+      editVersion: this.snapshot.editVersion,
       expectedRevision: expectedPresentedRevision,
     });
     return accepted ? this.flushNow() : false;
   }
 
-  resolveWithDisk(): Promise<boolean> {
+  resolveWithDisk(expectedRevision?: string): Promise<boolean> {
     if (this.disposed || this.snapshot.attention !== null || this.snapshot.conflict === null)
       return Promise.resolve(false);
-    return this.requestRead({ type: "disk", editVersion: this.snapshot.editVersion });
+    if (
+      expectedRevision !== undefined &&
+      this.snapshot.conflict.externalRevision !== expectedRevision
+    )
+      return Promise.resolve(false);
+    return this.requestRead({
+      type: "disk",
+      editVersion: this.snapshot.editVersion,
+      expectedRevision,
+    });
   }
 
   restoreRecovery(): boolean {
@@ -898,7 +913,7 @@ export class DocumentPersistenceCoordinator<
   private get conflictWaits(): boolean {
     return (
       this.snapshot.conflict !== null &&
-      (!this.options.keepLocalOverConflicts ||
+      (!this.io.keepLocalOverConflicts ||
         this.conflictStops > 0 ||
         this.conflictStopped ||
         this.keepLocalRetry !== null ||
@@ -929,7 +944,7 @@ export class DocumentPersistenceCoordinator<
       return;
     }
     if (
-      !this.options.keepLocalOverConflicts ||
+      !this.io.keepLocalOverConflicts ||
       conflict === null ||
       this.conflictStops > 0 ||
       this.conflictStopped ||
@@ -1042,7 +1057,7 @@ export class DocumentPersistenceCoordinator<
   replaceIo(renameRelease: () => void, io: DocumentPersistenceIo<R>): boolean {
     if (this.disposed || this.renameHold === null || this.renameRelease !== renameRelease)
       return false;
-    this.io = { ...io };
+    this.io = { keepLocalOverConflicts: this.io.keepLocalOverConflicts ?? false, ...io };
     return true;
   }
 
@@ -1463,9 +1478,11 @@ export class DocumentPersistenceCoordinator<
       }
       const purpose = operation.request.purpose;
       const protectedEditVersion =
-        purpose.type === "disk" ? purpose.editVersion : operation.editVersion;
+        purpose.type === "disk" || purpose.type === "local"
+          ? purpose.editVersion
+          : operation.editVersion;
       if (
-        (purpose.type === "freshness" || purpose.type === "disk") &&
+        (purpose.type === "freshness" || purpose.type === "disk" || purpose.type === "local") &&
         protectedEditVersion !== this.snapshot.editVersion
       ) {
         // A disk choice protects edits made after the click, including while
@@ -1715,7 +1732,11 @@ export class DocumentPersistenceCoordinator<
       });
       return false;
     }
-    if (purpose.type === "local" && disk.revision !== purpose.expectedRevision) {
+    if (
+      (purpose.type === "local" || purpose.type === "disk") &&
+      purpose.expectedRevision !== undefined &&
+      disk.revision !== purpose.expectedRevision
+    ) {
       this.ambiguousIntent = null;
       this.verificationNeeded = false;
       this.missingCreationHold = false;

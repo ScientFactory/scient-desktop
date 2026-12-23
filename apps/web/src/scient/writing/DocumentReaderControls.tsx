@@ -240,6 +240,7 @@ export function DocumentReaderControls(props: {
   shortcutLabel: (command: string) => string;
   moreActions?: ReactNode;
   contextControls?: ReactNode;
+  sourceAction?: ReactNode;
   /** When given, search is a field in the row instead of a button. */
   search?: ReaderSearch | undefined;
 }) {
@@ -391,14 +392,17 @@ export function DocumentReaderControls(props: {
         // sidebar, page and zoom at the end, before the surface's own actions.
         <>
           {host.leading}
-          {searchField}
-          {host.afterSearch}
+          {!props.sourceAction && searchField}
+          {!props.sourceAction && host.afterSearch}
           <div className="min-w-1 flex-1" />
           {host.beforeTrailing}
           {pageControls}
           <div className="scient-pdf-toolbar-separator" />
           {host.afterPage}
           {zoomControls}
+          {props.sourceAction}
+          {props.sourceAction && searchField}
+          {props.sourceAction && host.afterSearch}
           {host.afterZoom}
         </>
       ) : (
@@ -406,6 +410,7 @@ export function DocumentReaderControls(props: {
           {pageControls}
           <div className="scient-pdf-toolbar-separator" />
           {zoomControls}
+          {props.sourceAction}
           {searchField}
           {props.contextControls ?? <div className="min-w-1 flex-1" />}
         </>

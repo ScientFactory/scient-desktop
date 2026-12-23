@@ -31,6 +31,33 @@ function drawnWords(source: string, call: string): string[] {
   return found;
 }
 
+it("preserves titles when both branches forward to the original heading", () => {
+  const preamble = String.raw`\ifx\previewmode\undefined
+\else
+\newenvironment{sheet}{\begingroup}{\endgroup}
+\newcommand{\advancepage}{\end{sheet}\begin{sheet}}
+\let\savedtitle\subsection
+\renewcommand{\subsection}{\@ifstar{\savedtitle*}{\advancepage\savedtitle}}
+\fi
+`;
+  const source = document("\\subsection{First}", preamble);
+  const projection = projectLatexVisualDocument(source);
+  expect(projection.blocks[0]?.node.type).toBe("heading");
+  const nested = document("\\begin{landscape}\n\\subsection{First}\n\\end{landscape}", preamble);
+  expect(kinds(nested)).not.toContain("latexRawBlock");
+  const changed = replaceText(projection.content, "First", "Next");
+  expect(applyLatexVisualDocumentChange(source, projection, changed, {})?.source).toBe(
+    source.replace("First", "Next"),
+  );
+  for (const unsafe of [
+    preamble.replace("\\savedtitle\\subsection", "\\savedtitle\\section"),
+    preamble.replace("\\savedtitle*", "\\savedtitle"),
+    preamble.replace("\\end{sheet}", "\\stepcounter{section}"),
+    preamble + "\\let\\savedtitle\\section\n",
+  ])
+    expect(kinds(document("\\subsection{First}", unsafe))).toEqual(["latexRawBlock"]);
+});
+
 it("keeps prose before an unresolved chapter editable and protects the following text", () => {
   const source = "Before.\n\n\\input{other}\n\nAfter.";
   const projection = projectLatexVisualDocument(source);
@@ -609,5 +636,85 @@ describe("an assignment changes its own name, not the rest of the body", () => {
     expect(
       kinds(document("\\section{Secret.}", "\\DeclareRobustCommand{\\section}[1]{#1}\n")),
     ).toEqual(["latexRawBlock"]);
+  });
+});
+
+describe("localizing uncertain syntax", () => {
+  it("keeps a skipped, unbalanced dedication together and does not draw material after document end", () => {
+    const branch = String.raw`\ifdraft%
+{\begin{aside}
+Dedication
+\end{aside}
+\fi`;
+    const source = document(branch + "\n\nFollowing prose.") + "Invisible appendix";
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.blocks.map((block) => block.source)).toEqual([branch, "Following prose."]);
+    expect(projection.blocks[0]?.editable).toBe(false);
+    expect(saveRewrite(source, projection, replaceText, "Following", "Revised")?.source).toBe(
+      source.replace("Following", "Revised"),
+    );
+    for (const extra of ["\\input{unknown}", "\\catcode", "\\ifnested", "\\else", "\\def\\x{y}"]) {
+      expect(kinds(source.replace("Dedication", extra))).not.toContain("paragraph");
+    }
+  });
+
+  it("bounds font declarations only when used as a complete metadata field", () => {
+    const setup = "\\newcommand{\\banner}{\\textbf{Handbook}:\\\\\n\\Large{Second edition}}\n\n";
+    const body = "\n\nOrdinary prose.";
+    expect(kinds(document(setup + "\\title{\\banner}" + body)).at(-1)).toBe("paragraph");
+    expect(kinds(document(setup + "\\banner" + body)).at(-1)).toBe("latexRawBlock");
+    expect(
+      kinds(document(setup.replace("Second", "\\input{unsafe}") + "\\title{\\banner}" + body)).at(
+        -1,
+      ),
+    ).toBe("latexRawBlock");
+  });
+
+  it("requires a closed, non-escaping group for local syntax changes", () => {
+    const body = "Visible | hidden";
+    const local = "\\begingroup\\catcode124=14\\relax\\endgroup\n";
+    expect(kinds(document(body, local))).toEqual(["paragraph"]);
+    expect(
+      kinds(document(body, local.replace("\\catcode", "\\globaldefs=1\\relax\\catcode"))),
+    ).toEqual(["latexRawBlock"]);
+    expect(kinds(document(body, local.replace("\\catcode", "\\global\\catcode")))).toEqual([
+      "latexRawBlock",
+    ]);
+    expect(kinds(document(body, local.replace("\\endgroup", "")))).toEqual(["latexRawBlock"]);
+  });
+
+  it.each(["\\end {document}", "\\endinput"])(
+    "respects %s after recovering a skipped group",
+    (end) => {
+      const branch = "\\iffalse\n{\\begin{aside}\nDedication\n\\end{aside}\n\\fi";
+      const source = document(branch + "\n\nVisible.\n" + end + "\n\nHidden.\n\n% \\end{document}");
+      const projection = projectLatexVisualDocument(source);
+      expect(projection.blocks.map((block) => block.source)).toEqual([branch, "Visible."]);
+    },
+  );
+
+  it("tracks private helpers and literal starred environments to the first use", () => {
+    const pre = String.raw`\makeatletter
+\def\sample@open{\catcode124=13}
+\newenvironment{sample*}{\sample@open}{}
+\makeatother
+`;
+    const body = String.raw`First paragraph.
+
+\begin{sample*}Special\end{sample*}
+
+Last paragraph.`;
+    expect(kinds(document(body, pre))).toEqual(["paragraph", "latexRawBlock", "latexRawBlock"]);
+    expect(
+      kinds(document("First paragraph.", pre + "\\makeatletter\\sample@open\\makeatother\n")),
+    ).toEqual(["latexRawBlock"]);
+    expect(
+      kinds(
+        document("First paragraph.", pre + "\\makeatletter\\let\\temp\\sample@open\\makeatother\n"),
+      ),
+    ).toEqual(["latexRawBlock"]);
+    expect(kinds(document("First paragraph.", pre + "\\catcode124=13\n"))).toEqual([
+      "latexRawBlock",
+    ]);
   });
 });

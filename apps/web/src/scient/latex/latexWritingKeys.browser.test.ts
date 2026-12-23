@@ -69,3 +69,54 @@ it("dispatches LaTeX formatting keys and blocks StarterKit underline without a h
   expect(editor.isActive("underline")).toBe(false);
   expect(run).toHaveLength(3);
 });
+
+// Dispatch before the browser delivers selectionchange, as a click and the first
+// movement command in one input batch can do. No synthetic key default is needed.
+it.each([
+  ["ArrowLeft", 6, 6],
+  ["ArrowRight", 0, 0],
+  ["Home", 11, 11],
+  ["End", 9, 3],
+  ["Tab", 5, 5],
+  ["Backspace", 8, 4],
+  ["Delete", 5, 7],
+] as const)("publishes both text endpoints before %s runs", (key, anchor, head) => {
+  using fixture = open("First</p><p>אבג English");
+  const { view } = fixture.editor;
+  view.focus();
+  const text = view.dom.querySelectorAll("p")[1]!.firstChild!;
+  const at = (offset: number) => view.posAtDOM(text, offset);
+  const original = view.state.doc;
+  document.getSelection()!.setBaseAndExtent(text, anchor, text, head);
+  const ev = new KeyboardEvent("selectionprobe", { key, bubbles: true, cancelable: true });
+  view.dom.dispatchEvent(ev);
+  // Observe the input plugin directly, before any keymap or native default.
+  view.someProp("handleDOMEvents", (events) => events.keydown?.(view, ev) || false);
+  expect(view.state.selection.anchor).toBe(at(anchor));
+  expect(view.state.selection.head).toBe(at(head));
+  expect(view.state.doc).toBe(original);
+  expect(ev.defaultPrevented).toBe(false);
+});
+
+it("does not adopt composition, stale text or another input's selection", () => {
+  using fixture = open("First</p><p>second");
+  const { view } = fixture.editor;
+  view.focus();
+  const text = view.dom.querySelectorAll("p")[1]!.firstChild!;
+  const selection = view.state.selection;
+  const key = (isComposing = false) => {
+    const ev = new KeyboardEvent("selectionprobe", { key: "Home", isComposing, bubbles: true });
+    view.dom.dispatchEvent(ev);
+    view.someProp("handleDOMEvents", (events) => events.keydown?.(view, ev) || false);
+    expect(view.state.selection).toEqual(selection);
+  };
+  document.getSelection()!.collapse(text, 3);
+  key(true);
+  text.textContent = "changed";
+  document.getSelection()!.collapse(text, 3);
+  key();
+  text.textContent = "second";
+  using other = open("elsewhere");
+  other.editor.view.focus();
+  key();
+});

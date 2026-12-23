@@ -36,6 +36,16 @@ export interface LatexEditorSourceSnapshot {
 export interface LatexVisualEditRequest {
   readonly snapshot: LatexEditorSourceSnapshot;
   readonly edit: LatexSourceEdit;
+  /** Extra assertion for a known live field. Never a substitute for planning. */
+  readonly expectedTarget?: {
+    readonly path: string;
+    readonly documentId: string;
+    readonly revision: string;
+    readonly editVersion: number;
+    readonly occurrence: number;
+    readonly start: number;
+    readonly end: number;
+  };
   /**
    * The editor's own suggestion, such as a typed prefix's conversion. A refusal leaves the
    * writer's text as it is and is not an error to show.

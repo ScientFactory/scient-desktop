@@ -30,7 +30,8 @@ export interface VisualCheckpoint {
 const drafts = new Map<string, VisualCheckpoint>();
 // Only a successful write or adoption of accepted source owns a stored identity.
 // Observing another window's record does not authorize replacing it.
-const written = new Map<string, string | null>();
+const written = new Map<string, { identity: string; draft: Draft }>();
+const superseded = new Map<string, string>();
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 // Stored records that wait in their slot for the user's choice.
 const held = new Map<string, Draft>();
@@ -43,8 +44,24 @@ export function checkpointVisualDraft(
   source: string,
   baseRevision: string,
   files?: ProjectDraft["files"],
+  previous?: Draft | null,
 ): VisualCheckpoint | null {
   const draft = files ? { source: null, baseRevision, files } : { source, baseRevision };
+  const queued = drafts.get(key)?.draft;
+  const owned = written.get(key);
+  if (
+    !files &&
+    previous &&
+    owned &&
+    !held.has(key) &&
+    previous.baseRevision === baseRevision &&
+    (same(previous, owned.draft) ||
+      (queued && same(previous, queued) && superseded.get(key) === owned.identity))
+  ) {
+    superseded.set(key, owned.identity);
+  } else if (!queued || !same(queued, draft)) {
+    superseded.delete(key);
+  }
   const checkpoint = { source, draft };
   drafts.set(key, checkpoint);
   if (!pending.has(key))
@@ -76,17 +93,22 @@ export function flushVisualDraft(key: string): boolean {
     }
     if (occupiedByHeldDraft(key, draft)) return false;
     const identity = localStorage.getItem(storageKey(key));
-    if (identity !== null && identity !== written.get(key) && !same(decodeDraft(identity), draft)) {
+    if (
+      identity !== null &&
+      identity !== written.get(key)?.identity &&
+      !same(decodeDraft(identity), draft)
+    ) {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
       return false;
     }
     localStorage.setItem(storageKey(key), nextIdentity);
-    written.set(key, nextIdentity);
     // Another window's replacement is not an acknowledgement of our write.
     if (localStorage.getItem(storageKey(key)) !== nextIdentity) {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
       return false;
     }
+    written.set(key, { identity: nextIdentity, draft });
+    superseded.delete(key);
     drafts.delete(key);
     return true;
   } catch {
@@ -119,6 +141,7 @@ function dropUnwritten(key: string): void {
   pending.delete(key);
   drafts.delete(key);
   written.delete(key);
+  superseded.delete(key);
 }
 
 function occupiedByHeldDraft(key: string, incoming: Draft): boolean {
@@ -152,16 +175,44 @@ export function clearVisualDraft(key: string): void {
   removePersisted(key);
 }
 
-/**
- * Remove the copies that match, and only those. This window's unwritten
- * checkpoint and the persisted record are judged separately: neither goes
- * because the other matched, and neither stays because the other did not.
- */
+function ownsPredecessor(key: string, stored: Draft): boolean {
+  const identity = superseded.get(key);
+  const owned = written.get(key);
+  if (!identity || owned?.identity !== identity || held.has(key) || !same(owned.draft, stored))
+    return false;
+  try {
+    return localStorage.getItem(storageKey(key)) === identity;
+  } catch {
+    return false;
+  }
+}
+
+/** A second view may open before the lease's queued checkpoint lands. Only
+ * advance an owned predecessor to the exact source accepted by that view.
+ * Failed storage and unrelated records still follow ordinary recovery. */
+export function readStartupVisualDraft(key: string, source: string): Draft | null {
+  const stored = readPersistedVisualDraft(key);
+  if (
+    stored &&
+    stored.source !== source &&
+    drafts.get(key)?.draft.source === source &&
+    ownsPredecessor(key, stored)
+  ) {
+    flushVisualDraft(key);
+    return readPersistedVisualDraft(key);
+  }
+  return stored;
+}
+
+/** Judge the two slots independently unless the settled checkpoint also
+ * superseded this lease's exact stored predecessor. */
 function clearMatching(key: string, matches: (draft: Draft) => boolean): boolean {
   const unwritten = drafts.get(key)?.draft;
   const persisted = readPersistedVisualDraft(key);
   const unwrittenMatches = unwritten !== undefined && matches(unwritten);
-  const persistedMatches = persisted !== null && matches(persisted);
+  const persistedMatches =
+    persisted !== null &&
+    (matches(persisted) || (unwrittenMatches && ownsPredecessor(key, persisted)));
   if (unwrittenMatches) dropUnwritten(key);
   const removed = persistedMatches && removePersisted(key);
   return unwrittenMatches || removed;
@@ -189,9 +240,11 @@ export function discardVisualDraft(key: string, discarded: Draft): boolean {
  * someone's unsaved work.
  */
 export function storeVisualDraftInFreeSlot(key: string, draft: Draft): boolean {
-  const persisted = readPersistedVisualDraft(key);
-  if (persisted && !same(persisted, draft)) return false;
   try {
+    // An unreadable record still occupies the slot. Leave even an equivalent
+    // record intact so its exact identity survives another window's retry.
+    const raw = localStorage.getItem(storageKey(key));
+    if (raw !== null) return same(decodeDraft(raw), draft);
     setLocalStorageItem(storageKey(key), draft, Draft);
     return true;
   } catch {
@@ -205,7 +258,7 @@ export function adoptPersistedVisualDraft(key: string, draft: Draft): void {
     const identity = localStorage.getItem(storageKey(key));
     if (identity === null) return;
     const persisted = decodeDraft(identity);
-    if (same(persisted, draft)) written.set(key, identity);
+    if (same(persisted, draft)) written.set(key, { identity, draft });
   } catch {
     window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
   }

@@ -1,5 +1,6 @@
 import { Children, isValidElement, lazy, type ReactNode, Suspense } from "react";
 
+import { loadLatexSurface } from "./latexSurfaceImports";
 import { Spinner } from "~/components/ui/spinner";
 
 import { SurfaceErrorBoundary } from "~/scient/rightPanel/SurfaceErrorBoundary";
@@ -13,11 +14,7 @@ export const ScientPdfReader = lazy(() =>
     default: module.ScientPdfReader,
   })),
 );
-export const ScientLatexSurface = lazy(() =>
-  import("~/scient/latex/ScientLatexSurface").then((module) => ({
-    default: module.ScientLatexSurface,
-  })),
-);
+export const ScientLatexSurface = lazy(loadLatexSurface);
 export const ScientComputeFileSurface = lazy(() =>
   import("~/scient/compute/ScientComputeFileSurface").then((module) => ({
     default: module.ScientComputeFileSurface,

@@ -1,3 +1,14 @@
+.scient-latex-math-receiver {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 [data-math-editor-admission="pending"] {
   position: relative;
 }
@@ -11,17 +22,32 @@
 [data-math-editor-display="true"] > [data-math-editor-staging] {
   width: 100%;
 }
-.scient-latex-math-admission-hint {
+/* Keep reading ink and adjacent targets exposed while the receiver has focus. */
+[data-math-editor-admission="pending"] .scient-latex-math-admission-hint {
   position: absolute;
-  inset: 0 auto auto calc(100% + 4px);
-  z-index: 3;
-  white-space: nowrap;
-  font: 12px/1.4 sans-serif;
-  padding: 3px 6px;
-  border-radius: 4px;
-  background: var(--background, white);
-  color: var(--foreground, black);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
-[data-math-editor-display="true"] .scient-latex-math-admission-hint {
-  left: 0;
+/* A selected atom anchors the field while the user edits. The reference
+   highlight is drawn separately on its destination inside this wrapper. */
+.scient-latex-visual-document
+  :is(.node-latexInlineMath, .node-latexDisplayMath).ProseMirror-selectednode {
+  outline: none;
+}
+/* The selection anchor belongs to the editor. It is not a user range. */
+[data-math-editor-admission="pending"] .scient-latex-math-preview {
+  user-select: none;
+}
+/* A failed activation offers retry in flow, never over the next line of text. */
+.scient-latex-math-admission-hint {
+  font: 12px/1.4 sans-serif;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.scient-latex-math-admission-hint button {
+  text-decoration: underline;
+  cursor: pointer;
 }

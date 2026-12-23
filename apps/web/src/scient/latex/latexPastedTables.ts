@@ -163,6 +163,41 @@ function cellValue(cell: Element): string {
 
 const tidy = (value: string) => value.replace(/\s+/gu, " ").trim();
 
+/** A selected rectangle has no surrounding paragraphs to receive extra
+ * cells. Keep wrappers, spans, comments and math out of this path. */
+export function pastePlainCellRange(
+  rows: readonly (readonly string[])[],
+  firstRow: number,
+  lastRow: number,
+  firstColumn: number,
+  lastColumn: number,
+  plain: string,
+  writable: (row: number, column: number) => boolean,
+): string[][] | null {
+  if (plain.length > 65536 || (firstRow === lastRow && firstColumn === lastColumn)) return null;
+  const grid = spreadsheetCells(plain.replace(/\r\n?/gu, "\n").replace(/\n$/u, ""));
+  if (!grid || grid.length !== lastRow - firstRow + 1) return null;
+  const result = rows.map((row) => [...row]);
+  for (const [r, row] of grid.entries()) {
+    if (row.length !== lastColumn - firstColumn + 1) return null;
+    for (const [c, text] of row.entries()) {
+      const i = firstRow + r;
+      const j = firstColumn + c;
+      const previous = rows[i]?.[j];
+      if (
+        typeof previous !== "string" ||
+        !writable(i, j) ||
+        /[\\{}$%&#_^~\r\n]/u.test(previous) ||
+        /[\u0000-\u001f]/u.test(text) ||
+        tidy(text) !== text
+      )
+        return null;
+      result[i]![j] = escapeText(text);
+    }
+  }
+  return result;
+}
+
 /**
  * Plain text as a spreadsheet writes it: cells a tab apart, rows a line apart, quoted cells with
  * doubled quotes, the same number of cells in each row and a tab after text somewhere. Null for

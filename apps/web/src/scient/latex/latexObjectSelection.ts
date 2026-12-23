@@ -6,6 +6,11 @@ import { pagedPositionAtPoint } from "./latexPagedGeometry";
 type ObjectBounds = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
 type PointerPoint = Pick<PointerEvent, "clientX" | "clientY">;
 
+export const LATEX_DRAG_DISTANCE = 4;
+
+// An explicit whole-object selection must not admit a math editor.
+export class LatexWholeObjectSelection extends NodeSelection {}
+
 const pointerSelections = new WeakMap<EditorView, { selection: Selection; doc: DocumentNode }>();
 
 /** Nested editors and prose share the same native-drag fence. */
@@ -20,7 +25,7 @@ export function readLatexObjectDragSelection(view: EditorView) {
 }
 
 const LATEX_SELECTION_OBJECT_SELECTOR =
-  '.scient-latex-visual-inline-math, .scient-latex-visual-display-math, [data-node-view-wrapper][contenteditable="false"]';
+  '.scient-latex-visual-inline-math, .scient-latex-visual-display-math, [data-node-view-wrapper][contenteditable="false"], .node-latexInlineCommand, .node-latexRawBlock, .node-latexRichPreview, .node-latexInlineMath, .node-latexDisplayMath';
 
 /** These two surfaces already hand their own pointer gestures to the document. */
 export function latexObjectOwnsPointerSelection(node: DocumentNode): boolean {
@@ -85,17 +90,15 @@ export function latexDocumentSelectionAtPointer(
   point: PointerPoint,
 ): Selection | null {
   const { doc } = view.state;
-  const positionAtPoint = pagedPositionAtPoint(view, point.clientX, point.clientY);
-  const hit = positionAtPoint === null ? null : { pos: positionAtPoint };
-  if (!hit) return null;
-  let head = hit.pos;
   const target = view.dom.ownerDocument.elementFromPoint(point.clientX, point.clientY);
   const object = target ? latexSelectionObjectAtElement(view, target) : null;
   if (object) {
     const end = object.position + object.node.nodeSize;
-    head = anchor <= object.position ? end : anchor >= end ? object.position : head;
+    if (anchor <= object.position) return latexSelectionBetween(doc, anchor, end);
+    if (anchor >= end) return latexSelectionBetween(doc, anchor, object.position);
   }
-  return latexSelectionBetween(doc, anchor, head);
+  const head = pagedPositionAtPoint(view, point.clientX, point.clientY);
+  return head === null ? null : latexSelectionBetween(doc, anchor, head);
 }
 
 export function pointerInsideLatexObject(point: PointerPoint, bounds: ObjectBounds): boolean {
@@ -157,12 +160,24 @@ export function latexObjectSelectionAtPointer(
 
 /** Capture before nested editors repaint their selection; release only the owning pointer. */
 export function captureLatexObjectDrag(
-  pointerId: number,
+  start: PointerPoint & Pick<PointerEvent, "pointerId">,
   onMove: (event: PointerEvent) => void,
   onFinish: (event: PointerEvent) => void,
 ): () => void {
+  const { pointerId, clientX, clientY } = start;
+  let dragging = false;
+  const extend = (event: PointerEvent) => {
+    // A release can hit different ink after a field opens under a stationary pointer.
+    if (
+      !dragging &&
+      Math.hypot(event.clientX - clientX, event.clientY - clientY) < LATEX_DRAG_DISTANCE
+    )
+      return;
+    dragging = true;
+    onMove(event);
+  };
   const move = (event: PointerEvent) => {
-    if (event.pointerId === pointerId && event.buttons & 1) onMove(event);
+    if (event.pointerId === pointerId && event.buttons & 1) extend(event);
   };
   const cleanup = () => {
     window.removeEventListener("pointermove", move, true);
@@ -173,7 +188,7 @@ export function captureLatexObjectDrag(
     if (event.pointerId !== pointerId) return;
     // Release coordinates can differ from the last move, especially during
     // a scroll or when a reading block finishes layout.
-    if (event.type === "pointerup") onMove(event);
+    if (event.type === "pointerup") extend(event);
     cleanup();
     onFinish(event);
   };

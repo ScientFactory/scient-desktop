@@ -513,6 +513,25 @@ Backspace or Delete in a completely empty equation removes it. Clicking outside
 math dismisses its controls. MathLive's separate menu and virtual keyboard are
 hidden.
 
+### Select and paste equations
+
+Click a formula to place the caret. Drag within it to select part of the
+expression. Drag from the formula into prose, or from prose across a formula,
+to include the whole equation in the selection. Alt-click (Option-click on
+Mac) selects a whole object without entering its editor.
+
+To paste an equation between words, put the caret in the paragraph. An inline
+formula stays in the line. A display equation splits the paragraph and gets
+its own space. When a selection includes text on both sides of a display,
+the copied text joins the words at the destination.
+
+If a supported numbered equation already has a label in this document, Visual
+gives the copy a free key such as `eq:update-copy` or `eq:update-copy-2`.
+References copied with it follow the new key. References already in the
+paper keep pointing to the original. Cutting and moving the equation keeps
+its key if it is free at the destination. Check **Source** for custom labels
+or labels defined in another file.
+
 ### Insert or change a math structure
 
 Use the **Math** menu to insert or change a structure:
@@ -608,10 +627,18 @@ the compiled PDF remains authoritative. Table references also show the derived
 caption number and navigate to their labelled table. The label must exist in the
 document; an unlabelled nonfloating table does not create a reference target.
 
-Choose **Edit LaTeX** to edit the formula body above the footer. Supported edits
-update the equation and document as you type; there are no Apply or Cancel
-buttons. Escape or Ctrl/Cmd+Enter returns to the formula. The body editor preserves
-outer wrappers and metadata, including protected `\label`, `\tag`, `\notag` and
+Direct visual edits update the document as you type. To edit the code, click
+the formula and choose the **Edit LaTeX** code icon in the footer. This opens
+a separate draft with a local preview. **Apply** or Ctrl/Cmd+Enter commits
+a valid change and returns a caret to the document. **Cancel** or Escape
+discards an unapplied change. **View LaTeX** indicates a read-only selection.
+For example, a saved verbatim block opens read-only. Use Source to change or
+remove it. A locked caption or table cell also protects the whole object in
+the local panel. You can still edit an unlocked cell by selecting it directly.
+When you edit link text, Visual preserves its reference target.
+In exam documents, a recognized answer switch appears in the margin. Open it to
+change `\printanswers` or `\noprintanswers`. Use Source to edit the surrounding condition.
+Visual protects structure and numbering metadata, including `\label`, `\tag`, `\notag` and
 `\nonumber` commands in imported rows. Row count, placement and row metadata for
 such imported structures remain Source operations. Edits crossing an interior
 numbering command, nested numbering or commented equations can be refused.
@@ -776,7 +803,8 @@ item keeps its own opening, such as `\item[…]`, `\question[5]` or
 `\CorrectChoice`; into a list of another kind nothing is written. Visual still
 refuses an edit that would change a piece inside, format across it or join text
 to it (a cut or drag that would join a command such as `\LaTeX` to the word
-after it included), a paste that would define a label key a second time (by
+after it included), a paste that would still define a label key a second time
+after the equation-copy rule above (by
 `\label`, `\label[type]` or a listing's `label=`), a table pasted into a table
 cell or caption, and pasted LaTeX it would keep as source; make those in Source.
 A label key defined twice numbers no reference to it, and while the project has
@@ -1520,17 +1548,11 @@ slide is not applied either; select the whole box to delete it.
 Protection applies to those specific regions, not every possible unsupported
 TeX program.
 
-Click a source-only block to edit its source in place. **Apply LaTeX** and
-**Cancel** appear inside it; Ctrl/Cmd+Enter applies and Escape cancels, also
-after you have clicked back into the text. Apply checks whether the document
-changed underneath the draft. **Delete** in the block header explicitly removes
-the block and any open draft, with document undo. The arrow keys select a block,
-and Backspace or Delete then removes it, also undoable. Copying a selected block
-copies its LaTeX source, also into apps that paste rich text. Resize its field down to one line when needed; longer text remains
-scrollable. **Source** opens the owning file. These blocks have no object footer.
-Their LaTeX is shown left to right in a monospace face and one size, also on a
-title page or in right-to-left text; hold the pointer over a block to see why
-Visual keeps it as source.
+Click a source-only block and use the code icon in the footer to inspect
+its LaTeX. For editable blocks, **Apply** checks the draft against the
+current document. If the source changed underneath it, copy the draft before
+reopening the block. **Open Source** takes you to the owning file. Where
+available, **Delete** asks for confirmation before removing the block.
 
 Edits that cannot be written back remain local and are marked unsaved. Resolve
 that state before building, exporting or leaving the document. Block insertion
@@ -1762,6 +1784,31 @@ Very deeply nested groups can also prevent Visual from opening even in a small f
 <a id="selection-and-editing-scope"></a>
 
 <a id="empty-elements-and-editing-guides"></a>
+
+## Check writing and review changes locally
+
+In Visual or the Visual pane of Split, open **Document**.
+
+- **Writing checks** finds common English or Hebrew errors, wordy academic
+  English, bold or italic text, or a complete simple inline formula.
+  Inspect the match and choose **Replace once** to change it.
+- **Local review** lets you comment on plain prose or suggest a replacement
+  in one file. **Compare selected** shows the original, current and proposed
+  text. Reattach a stale comment before accepting a change. Accepting edits
+  the draft and supports Undo. Recording a comment leaves the paper unchanged.
+  The app saves notes and a full copy of each reviewed file version on this
+  device. Each review has a 4 MiB limit, and browser storage can fill sooner.
+  If saving fails, copy your unsaved text before closing. **Delete local review**
+  removes all notes and review copies for this review after confirmation.
+  It leaves the manuscript and its recovery drafts intact.
+- **Local suggestions** runs a local example on selected excerpts. Pin a
+  second excerpt to compare two passages. Accept or reject proposals
+  individually. Clear the excerpts or close the editor to release them.
+
+The source panel shares the space above the footer with review and
+suggestions. Close the panel to return to the previous tool.
+After following a reference, use **Back to reference** in the footer to
+return. Clicking elsewhere clears the return action and highlight.
 
 ## Select text, structures and document content
 

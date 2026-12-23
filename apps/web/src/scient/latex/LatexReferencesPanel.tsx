@@ -43,7 +43,18 @@ export interface BibliographyDocument {
   persistence?: MarkdownPersistenceLease | null;
   apply: (expected: string, next: string) => boolean | Promise<boolean>;
 }
+// Selection changes rerender the panel. A linked file publishes a new object on edits.
+const parsedFiles = new WeakMap<BibliographyDocument, ReturnType<typeof bibtexEntries>>();
+function linkedEntries(file: BibliographyDocument) {
+  const cached = parsedFiles.get(file);
+  if (cached) return cached;
+  const parsed = bibtexEntries(file.source);
+  parsedFiles.set(file, parsed);
+  return parsed;
+}
+
 export interface BibliographyDetails {
+  bibtex?: BibliographyEntry | undefined;
   key: string;
   title: string;
   path: string;
@@ -261,13 +272,20 @@ export function LatexReferencesPanel(props: {
   const [containerIndex, setContainerIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const paths = bibliographyPaths(props.setupSource, props.rootRelativePath);
+  // Selection and formula focus refresh the parent with new callbacks. Cache
+  // only the parse of the main text, never its writer or a checked revision.
+  const mainSource = props.documents[0]?.source;
+  const mainIndex = mainSource === undefined ? null : manualBibliography(mainSource);
   const updateFile = useStableCallback((file: BibliographyDocument) =>
     setFiles((current) => ({ ...current, [file.id]: file })),
   );
   // A supplied document is parsed once: the manual parse that admits it also indexes it.
   const indexed = [
     ...props.documents.flatMap((document) => {
-      const manual = manualBibliography(document.source);
+      const manual =
+        mainIndex && document.source === mainSource
+          ? mainIndex
+          : manualBibliography(document.source);
       if (manual.containers.length === 0) return [];
       return [
         { document, parsed: document.kind === "bibtex" ? bibtexEntries(document.source) : manual },
@@ -276,7 +294,7 @@ export function LatexReferencesPanel(props: {
     // BibliographyFile publishes every file as kind "bibtex".
     ...paths.slice(0, 24).flatMap((path) => {
       const document = files[`bib:${path}`];
-      return document ? [{ document, parsed: bibtexEntries(document.source) }] : [];
+      return document ? [{ document, parsed: linkedEntries(document) }] : [];
     }),
   ];
   const documents = indexed.map(({ document }) => document);
@@ -294,6 +312,7 @@ export function LatexReferencesPanel(props: {
       key: entry.key,
       title: bibliographyEntryTitle(entry),
       path: document.path,
+      bibtex: entry.kind === "bibtex" && !document.error ? entry : undefined,
     }));
     const previous = publishedCatalog.current;
     if (
@@ -303,7 +322,8 @@ export function LatexReferencesPanel(props: {
         (entry, index) =>
           entry.key === previous.entries[index]!.key &&
           entry.title === previous.entries[index]!.title &&
-          entry.path === previous.entries[index]!.path,
+          entry.path === previous.entries[index]!.path &&
+          entry.bibtex?.raw === previous.entries[index]!.bibtex?.raw,
       )
     )
       return;
@@ -529,7 +549,12 @@ export function LatexReferencesPanel(props: {
   };
   const writable = !!target && !target.readOnly && !props.disabled;
   const parserError = indexed.find(({ document }) => document.id === target?.id)?.parsed.error;
-  const containers = target?.kind === "bibitem" ? manualBibliography(target.source).containers : [];
+  const containers =
+    target?.kind !== "bibitem"
+      ? []
+      : mainIndex && target.source === mainSource
+        ? mainIndex.containers
+        : manualBibliography(target.source).containers;
   const filtered = candidates.filter(({ document, entry }) =>
     `${entry.key} ${entry.body} ${document.path}`.toLowerCase().includes(query.toLowerCase()),
   );

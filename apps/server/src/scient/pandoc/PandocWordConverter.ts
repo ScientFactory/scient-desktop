@@ -100,6 +100,7 @@ export class WordConversionError extends Schema.TaggedError<WordConversionError>
   "WordConversionError",
   {
     reason: WordConversionFailureReason,
+    cause: Schema.optional(Schema.Defect()),
     /** One line a user can act on. */
     message: Schema.String,
   },
@@ -349,8 +350,9 @@ const make = Effect.gen(function* () {
         );
         const decoded = yield* decodePandocDocument(new TextDecoder().decode(read.stdout)).pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new WordConversionError({
+                cause,
                 reason: "failed",
                 message: "Pandoc returned a document Scient could not read.",
               }),
@@ -432,6 +434,15 @@ const make = Effect.gen(function* () {
         };
         const conversionWarnings = [
           ...(input.latex?.warnings ?? []),
+          ...(input.latex
+            ? [
+                {
+                  code: "unsupported-construct" as const,
+                  message:
+                    "Unsupported LaTeX commands can disappear along with their contents. Compare the Word copy with the original before sharing.",
+                },
+              ]
+            : []),
           ...structure.warnings,
           ...bibliographyWarnings,
           ...citations.warnings,
@@ -441,7 +452,17 @@ const make = Effect.gen(function* () {
         const preparedBlocks = [...document.blocks];
 
         // 3. Write: only the files named below are readable inside the sandbox.
-        const args = ["--sandbox", "-f", "json", "-t", "docx", "--reference-doc=reference.docx"];
+        // On Windows Pandoc can classify a pipe as a terminal. Request binary stdout
+        // explicitly so the bounded stream still owns the private partial file.
+        const args = [
+          "--sandbox",
+          "-f",
+          "json",
+          "-t",
+          "docx",
+          "--output=-",
+          "--reference-doc=reference.docx",
+        ];
         yield* fileSystem.writeFile(
           path.join(scratch.work, "reference.docx"),
           yield* scientReferenceDocumentFor(baseFont, [...fontPass.used.values()]),

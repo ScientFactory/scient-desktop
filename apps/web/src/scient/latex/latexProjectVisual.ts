@@ -7,7 +7,13 @@ import {
   type DocumentSourceEdit,
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
-import type { LatexSourceEdit, LatexOwnedSourcePatch } from "./latexSourceEditPlan";
+import type { LatexVisualEditRequest, LatexSourceEdit } from "./latexSourceEditPlan";
+import {
+  bindProjectSpan,
+  insertionSpan,
+  publishProjectSpans,
+  repeatedProjectSpans,
+} from "./latexProjectRanges";
 import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVisualDocument";
 import { latexOpensConditional } from "./latexDocumentOwnCommands";
 import {
@@ -15,6 +21,7 @@ import {
   latexFileName,
   latexFileSpelling,
   latexLoopEnd,
+  latexPreambleEnd,
   latexSpacesEnd,
   latexUncertainLiterals,
   maskLatexSource,
@@ -51,6 +58,9 @@ export interface VisualProjectDocument {
    * outside `paths`.
    */
   incomplete: boolean;
+  /** First literal preamble input that could not be found after discovery. */
+  missingPreambleInput?: string;
+  cleanEnd?: boolean;
   /**
    * A file read closes a condition Visual did not see open: a stray `\fi`, or a name let to
    * one. No include of the project is then proved.
@@ -427,6 +437,8 @@ export function assembleVisualProject(
       return;
     }
     const clean = scan.masked;
+    let search: string[] = [];
+    let preambleEnd: number | undefined;
     if (scan.unfollowed) result.incomplete = unread = true;
     let start = 0,
       end = source.length;
@@ -487,6 +499,33 @@ export function assembleVisualProject(
           skipTo = loopEnd;
         }
         continue;
+      }
+      // Only a standing, literal search list in the root preamble is evidence
+      // for a fallback. Never infer a directory from a similarly named file.
+      if (
+        name === "def" &&
+        path === root &&
+        depth === 0 &&
+        !conditions.length &&
+        clean.startsWith("\\input@path", latexSpacesEnd(source, after))
+      ) {
+        const list =
+          /^\\def\s*\\input@path\s*\{((?:\s*\{[A-Za-z0-9_./-]+\/\}){1,16})\s*\}\s*\\makeatother\b/u.exec(
+            source.slice(at),
+          );
+        if (
+          list &&
+          /\\makeatletter\s*$/u.test(clean.slice(0, at)) &&
+          !/\\(?:begingroup|bgroup|begin|let|string|expandafter|csname)\b/u.test(
+            clean.slice(0, at),
+          ) &&
+          own().indexOf("\\input@path") === own().lastIndexOf("\\input@path")
+        ) {
+          const folders = Array.from(list[1]!.matchAll(/\{([^{}]+)\}/gu), (m) =>
+            resolveLatexPath(rootDirectory, m[1]!),
+          );
+          if (folders.every((folder): folder is string => folder !== null)) search = folders;
+        }
       }
       if (DEFINITION_COMMANDS.has(name)) {
         skipTo = definition(name, source, clean, after, end, [...stack, path]);
@@ -617,7 +656,28 @@ export function assembleVisualProject(
         result.incomplete = unread = true;
         continue;
       }
-      const { found, unknown } = candidates(bases, target, pageBreak);
+      let { found, unknown } = candidates(bases, target, pageBreak);
+      // A missing literal header leaves its effects unknown. Keep the command
+      // and watch all earlier candidates so a closer file takes precedence.
+      if (
+        !unknown &&
+        found.length === 0 &&
+        path === root &&
+        name === "input" &&
+        !kept &&
+        !bare &&
+        !alias &&
+        directories.length === 1 &&
+        target &&
+        at < (preambleEnd ??= latexPreambleEnd(source)) &&
+        preambleEnd < source.length
+      ) {
+        for (const base of search) {
+          ({ found, unknown } = candidates([base], target, false));
+          if (unknown || found.length) break;
+        }
+        if (!unknown && !found.length) result.missingPreambleInput ??= target;
+      }
       const namesake = alias === null ? null : candidates(bases, alias, pageBreak);
       // Read in batches; the include stays in place until every candidate is known. One that
       // is not there reads nothing.
@@ -638,7 +698,7 @@ export function assembleVisualProject(
         continue;
       }
       if (found.length === 0) {
-        // Not there: TeX looks on the search path a project file may set, which Visual does not.
+        // A path may search further than Visual could prove.
         if (/input@path/u.test(own())) result.incomplete = true;
         continue;
       }
@@ -747,12 +807,14 @@ export function assembleVisualProject(
     return bodyEnd;
   };
   expand(root, [], [], false, 0);
+  if (ended && !unread) result.cleanEnd = true;
   result.unsettled = unread || ended;
   result.source = chunks.join("");
   result.paths = [...visited];
   result.missing = [...new Set(result.missing)];
   result.absent = [...absent].filter((path) => !files.has(path));
   result.errors = [...new Set(result.errors)];
+  publishProjectSpans(result.spans);
   return result;
 }
 
@@ -777,24 +839,6 @@ function oneOwner(spans: readonly SourceSpan[]): boolean {
         after.sourceFrom === before.sourceFrom + before.to - before.from)
     );
   });
-}
-
-function insertionSpan(
-  document: VisualProjectDocument,
-  offset: number,
-  affinity: LatexOwnedSourcePatch["insertionAffinity"],
-): SourceSpan | undefined {
-  const interior = document.spans.find(
-    (span) => span.path !== null && span.from < offset && offset < span.to,
-  );
-  if (interior) return interior;
-  if (!affinity) return undefined;
-  const spans = document.spans.filter(
-    (span) =>
-      span.path !== null && (affinity === "before" ? span.to === offset : span.from === offset),
-  );
-  // Empty includes can share an assembled offset. Never guess which occurrence owns it.
-  return spans.length === 1 ? spans[0] : undefined;
 }
 
 // How far an edit is followed through a run of equal characters.
@@ -861,11 +905,14 @@ export function planVisualProjectEdit(
   edit: LatexSourceEdit,
   files: ReadonlyMap<string, VisualProjectFile>,
   root: string,
+  target?: LatexVisualEditRequest["expectedTarget"],
 ): VisualProjectEditPlan {
   const refused = (error: string): VisualProjectEditPlan => ({
     edits: new Map(),
     error,
   });
+  if (target && (edit.physical || edit.root || edit.patches.length !== 1))
+    return refused("The live selection no longer matches this edit.");
   if (edit.source !== document.source)
     return refused("The source changed while this edit was being prepared.");
   const byFile = new Map<string, DocumentSourcePatch[]>();
@@ -924,11 +971,22 @@ export function planVisualProjectEdit(
         );
       const file = files.get(span.path);
       if (!file) return refused(`The source for ${span.path} is no longer available.`);
-      const start = span.sourceFrom + patch.start - span.from;
-      const end = start + patch.end - patch.start;
-      const expected = document.source.slice(patch.start, patch.end);
-      if (file.contents.slice(start, end) !== expected)
+      const bound = bindProjectSpan(document, files, span, { from: patch.start, to: patch.end });
+      if (!bound)
         return refused("The source map is no longer current. Reopen the document before editing.");
+      const { from: start, to: end } = bound;
+      const expected = document.source.slice(patch.start, patch.end);
+      if (
+        target &&
+        (span.path !== target.path ||
+          span.occurrence !== target.occurrence ||
+          start !== target.start ||
+          end !== target.end ||
+          file.revision !== target.revision ||
+          file.owner?.documentId !== target.documentId ||
+          file.owner.editVersion !== target.editVersion)
+      )
+        return refused("The live selection no longer matches this edit.");
       append(span.path, { start, end, replacement: patch.replacement, expected });
       const byAppearance = appearances.get(span.path) ?? new Map<number, string[]>();
       byAppearance.set(span.occurrence, [
@@ -973,7 +1031,7 @@ export function planVisualProjectEdit(
     // A file shown more than once changes in every appearance, also ones the edit did not
     // touch, and each may read it under other definitions: none may change a locked piece.
     for (const [path, patches] of byFile) {
-      const spans = document.spans.filter((span) => span.path === path);
+      const spans = repeatedProjectSpans(document, path);
       const occurrences = [...new Set(spans.map((span) => span.occurrence))];
       if (occurrences.length < 2) continue;
       const assembled: DocumentSourcePatch[] = [];
@@ -1007,6 +1065,13 @@ export function planVisualProjectEdit(
     for (const [path, patches] of byFile) {
       const file = files.get(path)!;
       if (!file.owner) return refused(`Open ${path} to edit it.`);
+      const { documentId } = file.owner;
+      if (
+        document.paths.some(
+          (other) => other !== path && files.get(other)?.owner?.documentId === documentId,
+        )
+      )
+        return refused("Multiple project paths share this document. Edit it in Source.");
       if (file.truncated) return refused(`${path} is not completely loaded for editing.`);
       validateDocumentSourcePatches(file.contents, patches);
       edits.set(path, {
@@ -1067,7 +1132,7 @@ export function planVisualFileEdit(
 const placedAnchors = new WeakMap<LatexBuildPageAnchors, LatexSourcePageAnchors>();
 /** Per build and file: the contents last checked and whether they were compiled. */
 const checkedFiles = new WeakMap<
-  LatexBuildPageAnchors,
+  LatexBuildPageAnchors["sourceRevisions"],
   Map<string, { readonly contents: string; readonly compiled: boolean }>
 >();
 
@@ -1083,29 +1148,39 @@ function contentRevisions(contents: string) {
  * hashes per contents and placement per build; stale pages cannot describe an edited assembled
  * document.
  */
-export function placeBuildPageAnchors(
-  build: LatexBuildPageAnchors,
-  document: VisualProjectDocument,
+export function matchesVisualBuild(
+  revisions: LatexBuildPageAnchors["sourceRevisions"],
+  paths: readonly string[],
   files: ReadonlyMap<string, VisualProjectFile>,
-): LatexSourcePageAnchors | null {
-  const placed = placedAnchors.get(build);
-  if (placed) return placed;
-  let checked = checkedFiles.get(build);
-  if (!checked) checkedFiles.set(build, (checked = new Map()));
-  for (const path of document.paths) {
-    const contents = files.get(path)?.contents;
-    if (contents === undefined) continue;
+): boolean {
+  let checked = checkedFiles.get(revisions);
+  if (!checked) checkedFiles.set(revisions, (checked = new Map()));
+  for (const path of paths) {
+    const file = files.get(path);
+    if (!file || file.truncated) return false;
+    const contents = file.contents;
     let entry = checked.get(path);
     if (entry?.contents !== contents) {
-      const revision = build.sourceRevisions[path];
+      const revision = revisions[path];
       entry = {
         contents,
         compiled: revision !== undefined && contentRevisions(contents).includes(revision),
       };
       checked.set(path, entry);
     }
-    if (!entry.compiled) return null;
+    if (!entry.compiled) return false;
   }
+  return true;
+}
+
+export function placeBuildPageAnchors(
+  build: LatexBuildPageAnchors,
+  document: VisualProjectDocument,
+  files: ReadonlyMap<string, VisualProjectFile>,
+): LatexSourcePageAnchors | null {
+  if (!matchesVisualBuild(build.sourceRevisions, document.paths, files)) return null;
+  const placed = placedAnchors.get(build);
+  if (placed?.source === document.source) return placed;
   const lineStarts = new Map<string, number[]>();
   const starts = (contents: string, path: string) => {
     let result = lineStarts.get(path);
