@@ -3,8 +3,7 @@ import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import type { FileCitation } from "@t3tools/contracts";
 import type { MarkdownCiteHandler } from "./markdownCitation";
 import { isHostPath } from "@t3tools/shared/path";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useProjectEntriesQuery } from "~/components/files/projectFilesQueryState";
@@ -20,7 +19,6 @@ import { MarkdownCitationActions } from "./MarkdownCitationActions";
 import { ScientMarkdownEditorView, type ScientMarkdownEditorViewOptions } from "./prosemirror/view";
 import { useFinalUnmount } from "./useFinalUnmount";
 import { ScientMarkdownWorkspaceSurface } from "./ScientMarkdownWorkspaceSurface";
-import { isScientMarkdownDocumentPath } from "./markdownDocumentPaths";
 import type { MarkdownViewBinding } from "./host/MarkdownPairedViews";
 import {
   documentIdentity,
@@ -28,14 +26,7 @@ import {
 } from "./persistence/markdownPersistenceRegistry";
 import { useMarkdownFileImages } from "./useMarkdownFileImages";
 import { useMarkdownFileLinks } from "./useMarkdownFileLinks";
-import { markdownWikiTargetForPath, resolveWikiLinkPath } from "./workspacePaths";
-import {
-  EMPTY_WIKI_LINK_RECENT_PATHS,
-  promoteRecentWikiLinkPath,
-  sanitizeRecentWikiLinkPaths,
-  WikiLinkRecentPaths,
-  wikiLinkRecentsStorageKey,
-} from "./wikiLinkPicker";
+import { useWikiLinkTargets } from "./useWikiLinkTargets";
 import { useLibraryVersionStore } from "~/scient/sources/librarySourceRequest";
 import { openCitation as openLibraryCitation } from "~/scient/sources/citationNavigation";
 import { useLibraryCitations } from "~/scient/sources/useLibraryCitations";
@@ -89,25 +80,12 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
     entriesQuery.data?.truncated ?? true,
     ...(entriesQuery.data?.entries ?? []).map((entry) => [entry.kind, entry.path]),
   ]);
-  const allMarkdownPaths = (entriesQuery.data?.entries ?? [])
-    .filter((entry) => entry.kind === "file" && isScientMarkdownDocumentPath(entry.path))
-    .map((entry) => entry.path);
-  const markdownPaths = allMarkdownPaths.filter((path) => path !== props.relativePath);
-  const markdownPathSet = new Set(allMarkdownPaths);
-  const wikiLinkCandidates = markdownPaths.flatMap((path) => {
-    const target = markdownWikiTargetForPath(props.relativePath, path);
-    return target === null ? [] : [{ path, target }];
+  const wikiLinks = useWikiLinkTargets({
+    environmentId: props.environmentId,
+    cwd: props.cwd,
+    documentPath: props.relativePath,
+    listing: entriesQuery.data,
   });
-  const wikiLinkCandidatePathSet = new Set(wikiLinkCandidates.map((candidate) => candidate.path));
-  const wikiLinkStorageKey = wikiLinkRecentsStorageKey(String(props.environmentId), props.cwd);
-  const [storedRecentWikiLinkPaths, setStoredRecentWikiLinkPaths] = useLocalStorage(
-    wikiLinkStorageKey,
-    EMPTY_WIKI_LINK_RECENT_PATHS,
-    WikiLinkRecentPaths,
-  );
-  const recentWikiLinkPaths = sanitizeRecentWikiLinkPaths(storedRecentWikiLinkPaths).filter(
-    (path) => wikiLinkCandidatePathSet.has(path),
-  );
   const libraryVersion = useLibraryVersionStore((state) => state.byRoot[props.cwd] ?? "");
   const libraryCitations = useLibraryCitations({
     environmentId: props.environmentId,
@@ -128,23 +106,6 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
         at: request.at,
       }),
   );
-  const markdownPathSetRef = useRef<ReadonlySet<string>>(markdownPathSet);
-  const entriesTruncatedRef = useRef(entriesQuery.data?.truncated ?? true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring the markdown path set for link-resolution callbacks to read
-  useLayoutEffect(() => {
-    markdownPathSetRef.current = markdownPathSet;
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring whether directory entries are truncated for link-resolution callbacks to read
-  useLayoutEffect(() => {
-    entriesTruncatedRef.current = entriesQuery.data?.truncated ?? true;
-  });
-
-  const wikiLinkTargetExists = (target: string): boolean | null => {
-    const resolved = resolveWikiLinkPath(props.relativePath, target);
-    if (resolved === null) return false;
-    if (markdownPathSetRef.current.has(resolved)) return true;
-    return entriesTruncatedRef.current ? null : false;
-  };
   if (props.persistence === null) {
     return (
       <ReadOnlyMarkdown
@@ -180,21 +141,9 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
         workspaceResourceIndexKey={workspaceResourceIndexKey}
         {...links}
         onLocalHeadingOpened={supersedePendingOpen}
-        wikiLinkTargetExists={wikiLinkTargetExists}
+        {...wikiLinks}
         {...(libraryCitations ? { libraryCitations } : {})}
         onOpenCitation={openCitation}
-        wikiLinkCandidates={wikiLinkCandidates}
-        recentWikiLinkPaths={recentWikiLinkPaths}
-        onWikiLinkSelected={(path) => {
-          setStoredRecentWikiLinkPaths((current) =>
-            promoteRecentWikiLinkPath(
-              sanitizeRecentWikiLinkPaths(current).filter((candidatePath) =>
-                wikiLinkCandidatePathSet.has(candidatePath),
-              ),
-              path,
-            ),
-          );
-        }}
         {...images}
         {...(props.onOpenFileSource
           ? {
