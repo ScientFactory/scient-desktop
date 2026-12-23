@@ -709,7 +709,7 @@ export class MarkdownPersistenceRegistry {
       }
     }
     const lease = this.acquire(target, null, undefined, owner);
-    if (lease === null) throw new Error("The Markdown document could not be opened for editing.");
+    if (lease === null) throw new Error("This file could not be opened for editing.");
     lease.noteFreshnessHint("reopen");
     return lease;
   }

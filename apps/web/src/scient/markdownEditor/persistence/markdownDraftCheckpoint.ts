@@ -135,14 +135,14 @@ export const RECOVERY_COPY_FAILURES = [
 export type RecoveryCopyFailureKind = (typeof RECOVERY_COPY_FAILURES)[number];
 
 const RECOVERY_COPY_MESSAGES: Record<RecoveryCopyFailureKind, string> = {
-  unavailable: "Markdown recovery storage is unavailable; this file is not saved until it returns.",
-  damaged: "Markdown recovery data could not be read; it has been preserved.",
+  unavailable: "Recovery storage is unavailable; this file is not saved until it returns.",
+  damaged: "This file's recovery data could not be read; it has been preserved.",
   "unknown-format":
     "This file's recovery copy is in a format this version cannot read; it has been preserved.",
   owned: "Another editor owns this file's recovery checkpoint; its draft has been preserved.",
   unreviewed: "This file's recovery copy holds unreviewed text; reopen the file to review it.",
-  "too-large": "Markdown recovery checkpoint exceeds its storage budget.",
-  full: "Markdown recovery storage is full.",
+  "too-large": "This file's recovery checkpoint exceeds its storage budget.",
+  full: "Recovery storage is full.",
 };
 
 /** Carries only its kind and a fixed sentence; storage errors stay in `cause` for logs. */
@@ -293,7 +293,7 @@ function decode(value: unknown): MarkdownDraftCheckpoint | undefined {
     !("draftSource" in value) ||
     typeof value.draftSource !== "string"
   ) {
-    throw new Error("Markdown recovery data could not be read; it has been preserved.");
+    throw new Error("This file's recovery data could not be read; it has been preserved.");
   }
   const intent = "publicationIntent" in value ? value.publicationIntent : null;
   if (
@@ -394,7 +394,7 @@ const RECORDS = "document-input-blocks";
 const journalRecords = (key: string) => IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER]);
 /** Every string key sorts before every array key: this range holds heads only. */
 const heads = () => IDBKeyRange.upperBound([], true);
-const unreadable = "Markdown recovery data could not be read; it has been preserved.";
+const unreadable = "This file's recovery data could not be read; it has been preserved.";
 
 /** Splits a checkpoint into its source texts and the fields stored beside them. */
 function checkpointSources(checkpoint: MarkdownDraftCheckpoint): {
@@ -534,7 +534,7 @@ export function createIndexedDbMarkdownDrafts(
                 resolve({ head: head.result, records: records.result }),
               );
               transaction.addEventListener("abort", () =>
-                reject(transaction.error ?? new Error("Markdown recovery read was interrupted.")),
+                reject(transaction.error ?? new Error("Recovery read was interrupted.")),
               );
             }),
         );
@@ -629,7 +629,7 @@ function replaceDraft<T extends { readonly token: string }>(
     let accepted = false;
     transaction.addEventListener("complete", () => resolve(accepted));
     transaction.addEventListener("abort", () =>
-      reject(transaction.error ?? new Error("Markdown recovery write was interrupted.")),
+      reject(transaction.error ?? new Error("Recovery write was interrupted.")),
     );
     transaction.addEventListener("error", () => reject(transaction.error));
     const request = store.get(key);
@@ -711,7 +711,7 @@ function replaceJournal(
       resolve(accepted !== undefined);
     });
     transaction.addEventListener("abort", () =>
-      reject(failure ?? transaction.error ?? new Error("Markdown recovery write was interrupted.")),
+      reject(failure ?? transaction.error ?? new Error("Recovery write was interrupted.")),
     );
     transaction.addEventListener("error", () => reject(failure ?? transaction.error));
     const request = store.get(key);
