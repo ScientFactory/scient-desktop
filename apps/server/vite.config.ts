@@ -284,6 +284,9 @@ export default mergeConfig(
             name: "unit-pure",
             include: pureUnitFiles,
             isolate: false,
+            // SCIENT-FORK:START — see the file: which file loads first must not matter here.
+            setupFiles: ["./src/testUtils/sharedProcess.setup.ts"],
+            // SCIENT-FORK:END
             benchmark: { exclude: ["**/*"] },
           },
         },

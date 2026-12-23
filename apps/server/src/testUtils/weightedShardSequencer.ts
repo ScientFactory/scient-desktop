@@ -4,12 +4,16 @@ import * as NodePath from "node:path";
 
 import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 
+import pureUnitFiles from "./pureUnitFiles.json" with { type: "json" };
 import shardWeights from "./shardWeights.json" with { type: "json" };
 
 // Use the recorded median for new files.
 const UNRECORDED_FILE_SECONDS = 0.6;
 // Measured on CI shards: what a file costs before its first test, beyond its recorded time.
 const FILE_START_SECONDS = 2.2;
+// SCIENT-FORK: a file that shares a process finds its modules loaded.
+const SHARED_FILE_START_SECONDS = 0.1;
+const sharedFiles = new Set<string>(pureUnitFiles);
 
 const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
 
@@ -21,7 +25,8 @@ export class WeightedShardSequencer extends BaseSequencer {
       .map((spec) => {
         const key = NodePath.relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/");
         const recorded = recordedSeconds[key] ?? UNRECORDED_FILE_SECONDS;
-        return { spec, key, seconds: recorded + FILE_START_SECONDS };
+        const start = sharedFiles.has(key) ? SHARED_FILE_START_SECONDS : FILE_START_SECONDS;
+        return { spec, key, seconds: recorded + start };
       })
       .toSorted((a, b) => b.seconds - a.seconds || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
