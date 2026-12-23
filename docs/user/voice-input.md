@@ -24,7 +24,7 @@ for playback.
 Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` or `.m4a` file.
 
 - Codex on a [ChatGPT account connection](./providers-codex.md#connect-a-chatgpt-account) uses dictation even when **Raw audio** is on. Codex signed in through the Codex CLI sends recordings to models that support audio.
-- [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.
+- [Antigravity](./providers-antigravity.md#models-files-and-permissions) supports WAV and other audio formats up to 20 MiB per file.
 - [ACP Registry and local ACP agents](./providers-acp.md) that advertise audio prompts receive up to 10 MiB of WAV audio per message. If FFmpeg is available on the host, Scient can convert AAC recordings in M4A files to WAV within that limit. Other files remain available by path.
 
 ## Choose where audio goes
