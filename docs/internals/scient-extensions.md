@@ -368,7 +368,9 @@ backed by the credential port, following MCP authorization 2025-11-25:
    at most 16 pending.
 6. Refresh: single-flight per connector, 60 s leeway, one forced refresh after an
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
-   `needs-auth`; transient failures keep the connection. Rotated refresh tokens
+   `needs-auth`; transient failures keep the connection. Once the refresh holds
+   the lock, cancelling the request cannot interrupt rotation or its save.
+   Removal still aborts the exchange and fences the save. Rotated refresh tokens
    are kept in memory if persisting fails. A failed read of the saved sign-in
    because storage is unavailable leaves the connection intact, including
    during Undo. Once the vault opens, a record that fails decryption or

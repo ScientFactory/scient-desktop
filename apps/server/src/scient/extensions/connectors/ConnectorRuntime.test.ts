@@ -811,6 +811,15 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   return {
     config,
     runtime,
+    forwardCall: (connectorId: ConnectorId, id: number) =>
+      runtime.forward({
+        connectorId,
+        method: "POST",
+        headers: {},
+        body: new TextEncoder().encode(JSON.stringify(toolCall(id))),
+        scope: scope("provider-session-a"),
+        location: { projectId: threadProject, worktreePath: null },
+      }),
     send,
     request,
     proxy,
@@ -1597,6 +1606,49 @@ describe("connector token lifecycle", () => {
         authRevision: revision + 1,
       });
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["expiry", "401"])(
+    "saves a rotation despite cancellation at the vault write after %s",
+    (trigger) =>
+      Effect.gen(function* () {
+        const writing = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          wrapCredentials: (store) => ({
+            ...store,
+            replace: (...args) =>
+              Deferred.succeed(writing, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.andThen(store.replace(...args)),
+              ),
+          }),
+        });
+        if (trigger === "expiry") vendor.accessTokenTtlSeconds = 30;
+        const connectorId = yield* harness.connectSecure();
+        vendor.validTokens.clear();
+        const request = yield* harness
+          .forwardCall(connectorId, 1)
+          .pipe(Effect.scoped, Effect.forkScoped);
+        yield* Deferred.await(writing);
+        request.interruptUnsafe();
+        yield* Deferred.succeed(resume, undefined);
+        expect(Exit.hasInterrupts(yield* Fiber.await(request))).toBe(true);
+        expect(vendor.called).toEqual([]);
+
+        // A fresh cache must use the stored access token, then the rotated refresh token.
+        const restarted = yield* makeHarness();
+        restarted.delivered.add(connectorId);
+        yield* readJson(yield* restarted.proxy(connectorId, toolCall(2)));
+        expect(vendor.refreshCount).toBe(1);
+        expect(vendor.upstream.at(-1)?.authorization).toBe("Bearer vendor-access-token-2");
+        vendor.validTokens.clear();
+        expect(yield* readJson(yield* restarted.proxy(connectorId, toolCall(3)))).toMatchObject({
+          id: 3,
+          result: { content: [{ text: "found" }] },
+        });
+        expect(vendor.tokenRequests.at(-1)?.refresh_token).toBe("vendor-refresh-token-2");
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("refreshes once and replays the request after an upstream 401", () =>

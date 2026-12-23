@@ -1682,6 +1682,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     detectedBy: CredentialDetector = "connector_call",
   ) =>
     lifecycle(snapshot.connectorId).withPermits(1)(
+      // The issuer can spend the old refresh token even if the caller goes away.
+      // Waiting for the lock stays interruptible. Removal still aborts the lifetime signal.
       Effect.gen(function* () {
         const record = yield* findRecord(snapshot.connectorId);
         if (record === undefined || record.auth.type !== "oauth" || !isLive(record.connectorId)) {
@@ -1763,7 +1765,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           connectorId: record.connectorId,
         });
         return { type: "transient", session } satisfies RefreshOutcome;
-      }),
+      }).pipe(Effect.uninterruptible),
     );
 
   /**
@@ -4323,10 +4325,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       request.staleTokenHash !== undefined &&
       tokenHash(credential.accessToken) === request.staleTokenHash
     ) {
-      // Finished and saved even if the dev app stops waiting: a rotated refresh token is spent.
-      const refreshed = yield* Effect.uninterruptible(
-        refreshSession(record, credential.accessToken),
-      );
+      const refreshed = yield* refreshSession(record, credential.accessToken);
       credential =
         refreshed.type === "ok"
           ? { ...credential, accessToken: refreshed.session.accessToken }
