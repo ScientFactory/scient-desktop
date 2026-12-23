@@ -1,8 +1,4 @@
-import type {
-  MarkdownDocumentMode,
-  MarkdownSaveIntent,
-  MarkdownExternalUpdate,
-} from "@scientfactory/scient-markdown";
+import type { MarkdownDocumentMode, MarkdownExternalUpdate } from "@scientfactory/scient-markdown";
 import * as Schema from "effect/Schema";
 import { markdownLinkAtPosition, selectedMarkdownLink } from "./links";
 import { closeHistory, redoDepth, undoDepth } from "prosemirror-history";
@@ -220,11 +216,7 @@ export interface ScientMarkdownEditorViewOptions extends Pick<
   readonly mode?: MarkdownDocumentMode;
   readonly ariaLabel: string;
   /** Passed to the session as is; `change` has the exact patches and the history intent. */
-  readonly onUserSourceChange?: (
-    source: string,
-    intent: MarkdownSaveIntent | null,
-    change: ScientUserSourceChange,
-  ) => void;
+  readonly onUserSourceChange?: (source: string, change: ScientUserSourceChange) => void;
   readonly onWritebackRefusal?: (pending: ScientMarkdownPendingWriteback | null) => void;
   readonly onLocalHeadingOpened?: () => void;
   readonly onOpenLink?: ScientMarkdownLinkOpenHandler;

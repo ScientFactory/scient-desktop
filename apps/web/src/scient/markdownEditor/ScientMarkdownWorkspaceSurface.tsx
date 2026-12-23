@@ -314,54 +314,52 @@ function ScientMarkdownWorkspaceSurfaceOwner(
     );
     if (accepted && activeViewRef.current) setPendingWriteback(pending);
   });
-  const onUserSourceChange = useStableCallback(
-    (source: string, _intent: unknown, change: ScientUserSourceChange) => {
-      // A late callback in a dormant view (an upload, a nested field) cannot write; the view is
-      // brought back to the accepted source when it becomes active.
-      if (!activeViewRef.current || !isViewActive()) return;
-      const lease = bindingsRef.current.persistence;
-      const basedOnVersion = readShownVersion();
-      let accepted: boolean;
-      const sharesHistory = leaseSharesHistory(lease);
-      if (sharesHistory && lease.getSnapshot().draftSource === change.basedOnSource) {
-        // The exact edit, recorded as Rendered's in the document's one history.
-        const patches = narrowRenderedPatches(change.basedOnSource, change.patches);
-        accepted = lease.applyEdit({
-          basedOnVersion,
-          patches,
-          ...renderedEditHistoryOptions(change, patches),
-        }).accepted;
-        if (accepted && change.historyIntent?.close === true) lease.closeHistoryGroup();
-      } else if (sharesHistory && bindingsRef.current.viewBinding !== undefined) {
-        // Paired, the view showed older text: refused, never a whole replacement of the document.
-        accepted = false;
-      } else {
-        accepted = lease.change(source, basedOnVersion, { origin: "rendered" });
-      }
-      const snapshot = lease.getSnapshot();
-      const controller = controllerRef.current;
-      const catchUp = catchUpRef.current;
-      if (catchUp !== null && controller?.session.session.draftSource !== snapshot.draftSource) {
-        // Refused: the view goes back to the document once the originating ProseMirror dispatch
-        // has finished, with a whole parse off the main thread if it takes one.
-        queueMicrotask(() => {
-          const current = controllerRef.current;
-          if (current?.view) current.view.updateState(current.session.state);
-          catchUp.synchronize();
-        });
-        return;
-      }
-      recordShownVersion(snapshot.editVersion);
-      controller?.synchronizePersistence(snapshot);
-      if (!accepted)
-        queueMicrotask(() => {
-          // The originating ProseMirror dispatch finishes after this callback.
-          // Re-apply current truth after that dispatch if this view was stale.
-          const current = controllerRef.current;
-          if (current?.view) current.view.updateState(current.session.state);
-        });
-    },
-  );
+  const onUserSourceChange = useStableCallback((source: string, change: ScientUserSourceChange) => {
+    // A late callback in a dormant view (an upload, a nested field) cannot write; the view is
+    // brought back to the accepted source when it becomes active.
+    if (!activeViewRef.current || !isViewActive()) return;
+    const lease = bindingsRef.current.persistence;
+    const basedOnVersion = readShownVersion();
+    let accepted: boolean;
+    const sharesHistory = leaseSharesHistory(lease);
+    if (sharesHistory && lease.getSnapshot().draftSource === change.basedOnSource) {
+      // The exact edit, recorded as Rendered's in the document's one history.
+      const patches = narrowRenderedPatches(change.basedOnSource, change.patches);
+      accepted = lease.applyEdit({
+        basedOnVersion,
+        patches,
+        ...renderedEditHistoryOptions(change, patches),
+      }).accepted;
+      if (accepted && change.historyIntent?.close === true) lease.closeHistoryGroup();
+    } else if (sharesHistory && bindingsRef.current.viewBinding !== undefined) {
+      // Paired, the view showed older text: refused, never a whole replacement of the document.
+      accepted = false;
+    } else {
+      accepted = lease.change(source, basedOnVersion, { origin: "rendered" });
+    }
+    const snapshot = lease.getSnapshot();
+    const controller = controllerRef.current;
+    const catchUp = catchUpRef.current;
+    if (catchUp !== null && controller?.session.session.draftSource !== snapshot.draftSource) {
+      // Refused: the view goes back to the document once the originating ProseMirror dispatch
+      // has finished, with a whole parse off the main thread if it takes one.
+      queueMicrotask(() => {
+        const current = controllerRef.current;
+        if (current?.view) current.view.updateState(current.session.state);
+        catchUp.synchronize();
+      });
+      return;
+    }
+    recordShownVersion(snapshot.editVersion);
+    controller?.synchronizePersistence(snapshot);
+    if (!accepted)
+      queueMicrotask(() => {
+        // The originating ProseMirror dispatch finishes after this callback.
+        // Re-apply current truth after that dispatch if this view was stale.
+        const current = controllerRef.current;
+        if (current?.view) current.view.updateState(current.session.state);
+      });
+  });
   const readBindings = useStableCallback(() => bindingsRef.current);
   const selectImage = useStableCallback(() => imageInputRef.current?.click());
   const resultsRef = useRef<MarkdownResultsHandle | null>(null);

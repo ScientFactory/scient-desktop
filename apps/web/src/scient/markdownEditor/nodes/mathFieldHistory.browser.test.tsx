@@ -144,7 +144,7 @@ function mountStandalone(
     revision: "r0",
     ariaLabel: "Document",
     mode: "write",
-    onUserSourceChange: history ? (_source, _intent, change) => history.record(change) : vi.fn(),
+    onUserSourceChange: history ? (_source, change) => history.record(change) : vi.fn(),
     ...(history ? { history } : {}),
   });
   history?.bind(controller);

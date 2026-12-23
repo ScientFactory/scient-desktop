@@ -68,7 +68,7 @@ describe("ScientProseMirrorSession", () => {
     session.applyTransaction(session.state.tr.insertText("Edited ", 1, 1), "user");
 
     expect(onUserSourceChange).toHaveBeenCalledOnce();
-    expect(onUserSourceChange).toHaveBeenCalledWith("Edited Paragraph\n", expect.anything(), {
+    expect(onUserSourceChange).toHaveBeenCalledWith("Edited Paragraph\n", {
       basedOnSource: "Paragraph\n",
       patches: [{ start: 0, end: 0, replacement: "Edited " }],
       historyIntent: null,

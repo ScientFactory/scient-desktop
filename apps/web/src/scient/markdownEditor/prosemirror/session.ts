@@ -1,12 +1,10 @@
 import { sourceStringChange } from "@scientfactory/scient-document";
 import {
   applyUserMarkdownSource,
-  beginMarkdownSave,
   createMarkdownDocumentSession,
   setMarkdownDocumentMode,
   type MarkdownDocumentMode,
   type MarkdownDocumentSession,
-  type MarkdownSaveIntent,
   type MarkdownExternalUpdate,
   type MarkdownSourcePatch,
   createMarkdownSourceLedger,
@@ -80,11 +78,7 @@ export interface ScientProseMirrorSessionOptions {
    * The rich document changed the source. `change` gives the exact patches from the previous
    * draft and how the edit should enter a shared history.
    */
-  readonly onUserSourceChange?: (
-    source: string,
-    intent: MarkdownSaveIntent | null,
-    change: ScientUserSourceChange,
-  ) => void;
+  readonly onUserSourceChange?: (source: string, change: ScientUserSourceChange) => void;
   /** Routes undo/redo to a history outside ProseMirror (the paired Source view's). */
   readonly history?: ScientMarkdownExternalHistory | undefined;
   /** A projection of `source` prepared earlier (`prepareScientMarkdownProjection`). */
@@ -1052,9 +1046,8 @@ export class ScientProseMirrorSession {
     const nextSession = applyUserMarkdownSource(this.documentSession, source);
     if (nextSession === this.documentSession) return nextState;
     this.documentSession = nextSession;
-    const intent = beginMarkdownSave(nextSession);
     try {
-      this.options.onUserSourceChange?.(source, intent, {
+      this.options.onUserSourceChange?.(source, {
         basedOnSource,
         patches: [minimalSourcePatch(basedOnSource, source)],
         historyIntent: transaction.getMeta(scientMarkdownHistoryIntentKey) ?? null,
