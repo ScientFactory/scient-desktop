@@ -4,22 +4,11 @@ import type { FileCitation } from "@t3tools/contracts";
 import type { MarkdownCiteHandler } from "./markdownCitation";
 import { isHostPath } from "@t3tools/shared/path";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLayoutEffect, useRef, useState } from "react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
-import { resolveAssetUrl } from "~/assets/assetUrls";
-import {
-  refreshProjectEntriesQuery,
-  useProjectEntriesQuery,
-} from "~/components/files/projectFilesQueryState";
-import { toastManager } from "~/components/ui/toast";
-import { assetEnvironment } from "~/state/assets";
+import { useProjectEntriesQuery } from "~/components/files/projectFilesQueryState";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
-import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
-import { useMediaActionUrl } from "~/components/media/MediaActions";
-import { copyStaticImage, downloadStaticImage } from "~/components/preview/staticImageActions";
-import type { ScientImageAction } from "~/scient/images/ScientImageControls";
 
 import { MarkdownPdfExportMenuItems } from "../documentExport/MarkdownPdfExportMenuItems";
 import { savedMarkdownRevision } from "../documentExport/markdownSavedRevision";
@@ -33,13 +22,11 @@ import { useFinalUnmount } from "./useFinalUnmount";
 import { ScientMarkdownWorkspaceSurface } from "./ScientMarkdownWorkspaceSurface";
 import { isScientMarkdownDocumentPath } from "./markdownDocumentPaths";
 import type { MarkdownViewBinding } from "./host/MarkdownPairedViews";
-import { offerLostImage } from "./host/lostImageToast";
-import { resolveMarkdownImageSource } from "./markdownImageSource";
-import { uploadMarkdownImage } from "./assets/client";
 import {
   documentIdentity,
   type MarkdownPersistenceLease,
 } from "./persistence/markdownPersistenceRegistry";
+import { useMarkdownFileImages } from "./useMarkdownFileImages";
 import { useMarkdownFileLinks } from "./useMarkdownFileLinks";
 import { markdownWikiTargetForPath, resolveWikiLinkPath } from "./workspacePaths";
 import {
@@ -82,17 +69,18 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
   const readMessages = useStableCallback(() => m);
   const [wordExportOpen, setWordExportOpen] = useState(false);
   const [referenceCheckOpen, setReferenceCheckOpen] = useState(false);
-  const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
-    reportFailure: false,
-    // New sources and explicit viewing/refresh requests renew expired display access.
-    refresh: true,
-  });
-  const resolveImageActionUrl = useMediaActionUrl();
   const { supersedePendingOpen, openIfListed, ...links } = useMarkdownFileLinks({
     environmentId: props.environmentId,
     cwd: props.cwd,
     documentPath: props.relativePath,
     onOpenFile: props.onOpenFile,
+  });
+  const { uploadImage, onImageUploadFailure, ...images } = useMarkdownFileImages({
+    environmentId: props.environmentId,
+    cwd: props.cwd,
+    documentPath: props.relativePath,
+    threadRef: props.threadRef,
+    openIfListed,
   });
   const httpBaseUrl = useEnvironmentHttpBaseUrl(props.environmentId);
   const entriesQuery = useProjectEntriesQuery(props.environmentId, props.cwd);
@@ -157,110 +145,6 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
     if (markdownPathSetRef.current.has(resolved)) return true;
     return entriesTruncatedRef.current ? null : false;
   };
-  const resolveImageSource = async (authoredSource: string): Promise<string | null> => {
-    const source = resolveMarkdownImageSource(authoredSource, {
-      cwd: props.cwd,
-      documentPath: props.relativePath,
-      threadRef: props.threadRef,
-    });
-    if (!source) return null;
-    if (source.kind === "direct") return source.url;
-    if (!httpBaseUrl) return null;
-    const result = await createAssetUrl({
-      environmentId: props.environmentId,
-      input: { resource: source.resource },
-    });
-    if (result._tag === "Failure") return null;
-    const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
-    return url === null ? null : `${url}${source.suffix}`;
-  };
-  const uploadImage = async (file: File) => {
-    const result = await uploadMarkdownImage(props.environmentId, {
-      cwd: props.cwd,
-      documentRelativePath: props.relativePath,
-      file,
-    });
-    refreshProjectEntriesQuery(props.environmentId, props.cwd);
-    return {
-      src: result.markdownSource,
-      alt: file.name.replace(/\.[^.]+$/u, ""),
-    };
-  };
-  const imageOptions = {
-    resolveImageActions: (authoredSource: string): readonly ScientImageAction[] => {
-      const source = resolveMarkdownImageSource(authoredSource, {
-        cwd: props.cwd,
-        documentPath: props.relativePath,
-        threadRef: props.threadRef,
-      });
-      const copyText = async (value: string) => {
-        if (!(await writeTextToClipboard(value, namedClipboardTarget("image source")))) {
-          throw new Error(m(msg("The image source could not be copied.")));
-        }
-      };
-      const actions: ScientImageAction[] = [
-        {
-          id: "copy-source",
-          label: m(msg("Copy image source")),
-          run: () => copyText(authoredSource),
-        },
-      ];
-      if (!source) return actions;
-      const location =
-        source.kind === "direct"
-          ? { src: source.url }
-          : {
-              src: null,
-              asset: { environmentId: props.environmentId, resource: source.resource },
-            };
-      actions.unshift(
-        {
-          id: "copy-image",
-          label: m(msg("Copy image")),
-          run: () => copyStaticImage(resolveImageActionUrl(location)),
-        },
-        {
-          id: "download",
-          label: m(msg("Download original")),
-          run: async () =>
-            downloadStaticImage(await resolveImageActionUrl(location), source.fileName),
-        },
-      );
-      if (source.kind === "workspace") {
-        actions.push(
-          {
-            id: "copy-relative-path",
-            label: m(msg("Copy relative path")),
-            run: () => copyText(source.relativePath),
-          },
-          {
-            id: "copy-full-path",
-            label: m(msg("Copy full path")),
-            run: () => copyText(source.absolutePath),
-          },
-          {
-            id: "open-file",
-            label: m(msg("Open image file")),
-            closeViewer: true,
-            run: async () => {
-              // Resolve availability before switching files, matching ordinary workspace links.
-              if (!(await openIfListed(source.relativePath)))
-                throw new Error(m(msg("The image file is no longer available.")));
-            },
-          },
-        );
-      }
-      return actions;
-    },
-    onImageError: (error: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: m(msg("Image action failed")),
-        description:
-          error instanceof Error ? error.message : m(msg("The image action could not finish.")),
-      });
-    },
-  };
   if (props.persistence === null) {
     return (
       <ReadOnlyMarkdown
@@ -272,8 +156,7 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
           mode: "read",
           ariaLabel: gt`${{ path: props.relativePath }} Markdown document`,
           ...links,
-          resolveImageSource,
-          imageOptions,
+          ...images,
           onOpenCitation: openCitation,
           resolveTheme: () => props.resolvedTheme,
         }}
@@ -312,8 +195,7 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
             ),
           );
         }}
-        resolveImageSource={resolveImageSource}
-        imageOptions={imageOptions}
+        {...images}
         {...(props.onOpenFileSource
           ? {
               onOpenSourceLine: (line: number) =>
@@ -338,18 +220,7 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
           )
         }
         {...(external ? {} : { uploadImage })}
-        onImageUploadFailure={(error, placement) => {
-          if (placement) {
-            offerLostImage(placement, m);
-            return;
-          }
-          toastManager.add({
-            type: "error",
-            title: m(msg("Unable to add image")),
-            description:
-              error instanceof Error ? error.message : m(msg("The image upload failed.")),
-          });
-        }}
+        onImageUploadFailure={onImageUploadFailure}
       />
       {wordExportOpen ? (
         <WordFileExportDialog
