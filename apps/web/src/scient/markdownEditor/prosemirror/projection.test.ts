@@ -1,3 +1,4 @@
+import { createMarkdownSourceLedger } from "@scientfactory/scient-markdown";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createScientMarkdownProjection, projectScientMarkdownSource } from "./projection";
@@ -20,6 +21,11 @@ const SOURCE = [
   "| A | 2.4 |",
   "",
 ].join("\n");
+
+/** One item per level, each inside the one before. */
+function nestedBullets(levels: number): string {
+  return Array.from({ length: levels }, (_, i) => `${"  ".repeat(i)}- item ${i + 1}\n`).join("");
+}
 
 describe("Scient ProseMirror projection", () => {
   it("projects an empty file as one writable paragraph without changing its bytes", () => {
@@ -241,6 +247,61 @@ describe("Scient ProseMirror projection", () => {
       expect(
         itemsOf(new ScientProseMirrorSession({ source, revision: "r" }))[0]!.taskChecked,
       ).toBeNull();
+  });
+
+  it("shows the structure and text the source ledger reads", () => {
+    const kinds: Record<string, string> = {
+      bullet_list: "list",
+      ordered_list: "list",
+      list_item: "listItem",
+      code_block: "code",
+      horizontal_rule: "thematicBreak",
+    };
+    const compact = (text: string) => text.replace(/\s+/gu, "");
+    for (const source of [
+      "Text **bold** `code` [link](u)  \nnext line\n",
+      "Title\n===\n\n- a\n- b\n\n1. c\n2) d\n",
+      "- [ ] a\n  - [x] b\n\n    more\n  - - [ ] c\n",
+      "> # Head\n>\n> - a\nlazy\n>   ***\n>\n> 1. x\n>\n>        code\n",
+      "- ~~~r\n  x <- 1\n  ~~~\n- | a | b |\n  |---|---|\n  | 1 | 2 |\n",
+      nestedBullets(10),
+      nestedBullets(49),
+      `${"> ".repeat(99)}deep\n`,
+    ]) {
+      const session = new ScientProseMirrorSession({ source, revision: "r" });
+      const { blocks } = createMarkdownSourceLedger(source);
+      expect(session.state.doc.childCount).toBe(blocks.length);
+      blocks.forEach((block, index) => {
+        const node = session.state.doc.child(index);
+        const nested = new Set<string>();
+        node.descendants((child) => {
+          if (child.isBlock) nested.add(kinds[child.type.name] ?? child.type.name);
+          return child.type.name !== "table";
+        });
+        expect([kinds[node.type.name] ?? node.type.name, nested]).toEqual([
+          block.kind,
+          new Set(block.nestedBlockKinds),
+        ]);
+        expect(compact(node.textContent)).toBe(compact(block.logicalText));
+      });
+    }
+  });
+
+  // regression: from ten levels the deepest items were hidden and the whole list refused edits.
+  it("edits the deepest item of a nested list, and keeps one past the limit as source", () => {
+    const source = nestedBullets(49);
+    const state = new ScientProseMirrorSession({ source, revision: "r" });
+    let deepest = 0;
+    state.state.doc.descendants((node, position) => {
+      if (node.isText) deepest = position;
+    });
+    state.applyTransaction(state.state.tr.insertText("My ", deepest), "user");
+    expect(state.session.draftSource).toBe(source.replace("item 49", "My item 49"));
+
+    const tooDeep = nestedBullets(50);
+    const island = createScientMarkdownProjection(tooDeep).document.firstChild!;
+    expect(island.type.name).toBe("raw_block");
+    expect(island.attrs.source).toBe(tooDeep.trimEnd());
   });
 
   it("projects citations and footnotes as rich references with editable source", () => {

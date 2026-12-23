@@ -5,6 +5,13 @@ import type { Attrs } from "prosemirror-model";
 
 import type { MarkdownParseEnvironment } from "./projection";
 
+/**
+ * markdown-it leaves out what is nested deeper than this. A list takes two levels, so its
+ * CommonMark preset's 20 hid the tenth nested list; this is its general default. An object,
+ * because the option is missing from the types.
+ */
+export const MARKDOWN_NESTING = { maxNesting: 100 } as const;
+
 export const referenceAttributes = {
   referenceLabel: { default: null },
   referenceHref: { default: null },
@@ -111,7 +118,7 @@ function opaqueBlock(
 const definitionTokenizer = createDefinitionTokenizer();
 
 function createDefinitionTokenizer(): MarkdownIt {
-  const tokenizer = MarkdownIt("commonmark", { html: true }).enable("table");
+  const tokenizer = MarkdownIt("commonmark", { html: true, ...MARKDOWN_NESTING }).enable("table");
   tokenizer.block.ruler.before("table", "scient_opaque_block", opaqueBlock, {
     alt: ["paragraph", "reference", "blockquote", "list"],
   });

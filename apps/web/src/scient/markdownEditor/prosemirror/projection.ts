@@ -195,9 +195,13 @@ function parseBlockUncached(
     return rawBlock(block);
   }
   if (block.styleTags === "unreadable") return rawBlock(block);
-  const context = { ...scientMarkdownParseContext(environment), styleTags: [] as string[] };
+  const context = {
+    ...scientMarkdownParseContext(environment),
+    nestedTooDeep: false,
+    styleTags: [] as string[],
+  };
   const parsed = parseFaithfully(block.source, context);
-  if (!parsed || parsed.childCount !== 1) return rawBlock(block);
+  if (!parsed || parsed.childCount !== 1 || context.nestedTooDeep) return rawBlock(block);
   // The editor's reader pairs style tags itself, and its math and code rules differ from the
   // ledger's: a pair read differently would be rewritten with another meaning.
   const pairs = block.styleTags;

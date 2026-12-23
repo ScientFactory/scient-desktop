@@ -43,6 +43,8 @@ The tokenizer rule `scient_style_tag` reads all these tags; which pairs count is
 source ledger. A block containing a style tag pair that cannot be read faithfully, such as
 nested spans of the same kind or content that leaves `*`, `~`, `_`, a bracket or a link
 destination open across the tag, remains editable as source.
+A block nested deeper than `MARKDOWN_NESTING` (49 lists) also stays source, because markdown-it
+drops what lies below its limit.
 Whole-document font choices use the `fontsize` and `mainfont` keys in YAML front matter.
 Mark rank is `link`, `font_size`, `font_family`, then `underline`, `subscript`, `superscript`,
 `small_caps`, then `em`, `strong`, `strike`, `code`. None of the HTML-tag marks is `mixable`,
