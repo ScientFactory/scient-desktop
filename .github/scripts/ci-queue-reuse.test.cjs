@@ -1076,7 +1076,9 @@ for (const [name, mutate] of [
     (f) => {
       f.artifacts.set(
         10,
-        f.artifacts.get(10).filter((artifact) => artifact.name !== "vitest-server-12-attempt-1"),
+        f.artifacts
+          .get(10)
+          .filter((artifact) => artifact.name !== `vitest-server-${SHARDS.server}-attempt-1`),
       );
     },
   ],

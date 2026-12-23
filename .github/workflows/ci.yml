@@ -619,7 +619,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -740,7 +740,7 @@ jobs:
   # step turns it back on with one worker per vCPU, as upstream's server shards do; each file
   # still runs in its own process.
   test_server:
-    # The organization allows 60 concurrent jobs; twelve runners keep each near four minutes.
+    # The organization allows 60 concurrent jobs; six runners keep each near six minutes.
     needs: [queue_ci, changes]
     if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.notes_only != 'true') }}
     name: Test Server ${{ matrix.shard }}
@@ -754,7 +754,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
