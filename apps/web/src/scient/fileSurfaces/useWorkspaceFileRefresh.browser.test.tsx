@@ -353,12 +353,12 @@ describe("workspace refresh ownership", () => {
       revision: "r1",
     });
     expect(mocks.clearFile).not.toHaveBeenCalled();
+    // The save session drops the draft when it applies the choice; the view only settles.
     await act(() => result.handleSaveResolutionApplied("discard"));
-    expect(mocks.clearFile).toHaveBeenCalledWith(
-      input.environmentId,
-      input.cwd,
-      input.relativePath,
-    );
+    result = await render(_fixture, { sourcePending: false });
+    expect(result.saveResolution).toBeNull();
+    expect(result.reloadNotice).toBeNull();
+    expect(mocks.clearFile).not.toHaveBeenCalled();
   });
 
   it("never clears a dirty buffer when retrying after a failed refresh", async () => {
