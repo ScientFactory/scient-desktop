@@ -2,12 +2,7 @@ import { sourceStringChange } from "@scientfactory/scient-document";
 import {
   applyUserMarkdownSource,
   beginMarkdownSave,
-  confirmMarkdownSave,
   createMarkdownDocumentSession,
-  receiveExternalMarkdownSource,
-  rebaseLocalMarkdownDraft,
-  resolveMarkdownConflictWithDisk,
-  resolveMarkdownConflictWithLocal,
   setMarkdownDocumentMode,
   type MarkdownDocumentMode,
   type MarkdownDocumentSession,
@@ -221,9 +216,6 @@ export interface ScientMarkdownPendingWriteback {
     readonly blockRanges: ReadonlyArray<{ readonly from: number; readonly to: number }>;
   };
 }
-
-export type ScientExternalSourceResult = "adopted" | "conflict" | "unchanged" | "deferred";
-export type ScientExternalConflictResolution = "disk" | "local";
 
 function blockRanges(projection: ScientMarkdownProjection) {
   return projection.ledger.blocks.map((block) => ({
@@ -666,22 +658,12 @@ export class ScientProseMirrorSession {
     return this.freshResult(source);
   }
 
-  private adopt(result: ScientSourceUpdateResult, resetHistory = false): EditorState {
+  private adopt(result: ScientSourceUpdateResult): void {
     // A pending update is not cancelled: it comes back stale, and its whole parse is kept.
     this.projection = result.projection;
     this.projectedBlockRanges = result.blockRanges;
     this.sourceState = result.sourceState;
-    // A fresh state drops undo history; the unchanged nodes are still the same objects, so the
-    // view keeps their DOM and node views.
-    this.editorState = resetHistory
-      ? createEditorState(result.state.doc, this.editorState.plugins)
-      : result.state;
-    return this.editorState;
-  }
-
-  /** Show `source` (after `previousSource`), keeping unchanged blocks; throws when refused. */
-  private reproject(previousSource: string, source: string, resetHistory = false): EditorState {
-    return this.adopt(this.updateNow(previousSource, source), resetHistory);
+    this.editorState = result.state;
   }
 
   /** `source`'s ledger from the last whole parse, caught up by a window parse if it is behind. */
@@ -950,102 +932,13 @@ export class ScientProseMirrorSession {
     this.documentSession = setMarkdownDocumentMode(this.documentSession, mode);
   }
 
-  replaceUserSource(source: string): EditorState {
-    if (this.pending) return this.editorState;
-    const previousSource = this.documentSession.draftSource;
-    const nextSession = applyUserMarkdownSource(this.documentSession, source);
-    if (nextSession === this.documentSession) return this.editorState;
-    this.reproject(previousSource, source);
-    this.documentSession = nextSession;
-    const intent = beginMarkdownSave(nextSession);
-    this.options.onUserSourceChange?.(source, intent, {
-      basedOnSource: previousSource,
-      patches: [minimalSourcePatch(previousSource, source)],
-      historyIntent: null,
-      addToHistory: true,
-    });
-    return this.editorState;
-  }
-
-  confirmSave(intent: MarkdownSaveIntent, revision: string): void {
-    const nextSession = confirmMarkdownSave(this.documentSession, intent, revision);
-    if (nextSession === this.documentSession) return;
-    this.documentSession = nextSession;
-    // Persistence changes the CAS baseline, not the projection's source
-    // identities. Keep the ledger paired with the document it actually parsed;
-    // this also preserves undo history and newer in-flight edits.
-  }
-
   synchronizePersistence(snapshot: MarkdownDocumentSession): boolean {
     const previousSource = this.documentSession.draftSource;
     const sourceChanged = snapshot.draftSource !== previousSource;
     if (this.pending && sourceChanged) return false;
-    if (sourceChanged) this.reproject(previousSource, snapshot.draftSource);
+    if (sourceChanged) this.adopt(this.updateNow(previousSource, snapshot.draftSource));
     this.documentSession = { ...snapshot, mode: this.documentSession.mode };
     return sourceChanged;
-  }
-
-  /** A save intent for the current draft against the current baseline revision. */
-  createSaveIntent(): MarkdownSaveIntent | null {
-    if (this.pending) return null;
-    return beginMarkdownSave(this.documentSession);
-  }
-
-  receiveExternalSource(input: {
-    readonly source: string;
-    readonly revision: string;
-  }): ScientExternalSourceResult {
-    if (
-      input.source === this.documentSession.baselineSource &&
-      input.revision === this.documentSession.baselineRevision
-    ) {
-      return "unchanged";
-    }
-    if (this.pending) return "deferred";
-    const previousDraft = this.documentSession.draftSource;
-    const nextSession = receiveExternalMarkdownSource(this.documentSession, input);
-    this.documentSession = nextSession;
-    if (nextSession.conflict !== null) return "conflict";
-    if (nextSession.draftSource === previousDraft) return "unchanged";
-
-    this.reproject(previousDraft, nextSession.draftSource);
-    return "adopted";
-  }
-
-  resolveExternalConflict(resolution: ScientExternalConflictResolution): EditorState {
-    if (this.pending) return this.editorState;
-    if (this.documentSession.conflict === null) return this.editorState;
-    const previousSource = this.documentSession.draftSource;
-    this.documentSession =
-      resolution === "disk"
-        ? resolveMarkdownConflictWithDisk(this.documentSession)
-        : resolveMarkdownConflictWithLocal(this.documentSession);
-    if (resolution === "local") return this.editorState;
-    // Local edits were given up: undo must not bring them back.
-    return this.reproject(previousSource, this.documentSession.draftSource, true);
-  }
-
-  /** Keep the current document while adopting a host-provided disk snapshot as its CAS baseline. */
-  rebaseLocalChanges(input: { readonly source: string; readonly revision: string }): EditorState {
-    if (this.pending) return this.editorState;
-    this.documentSession = rebaseLocalMarkdownDraft(this.documentSession, input);
-    return this.editorState;
-  }
-
-  /** Discard is valid even when disk has not changed and no conflict object exists. */
-  discardLocalChanges(input: { readonly source: string; readonly revision: string }): EditorState {
-    const previousSource = this.documentSession.draftSource;
-    this.setPendingWriteback(null);
-    this.documentSession = {
-      ...this.documentSession,
-      baselineSource: input.source,
-      baselineRevision: input.revision,
-      draftSource: input.source,
-      editVersion: this.documentSession.editVersion + 1,
-      conflict: null,
-    };
-    // A held refused edit is not what the rich document's ranges describe; start from the source.
-    return this.reproject(previousSource, input.source, true);
   }
 
   /**
