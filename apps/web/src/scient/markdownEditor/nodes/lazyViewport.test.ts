@@ -44,6 +44,7 @@ describe("LazyViewport", () => {
         for (const frame of frames.splice(0)) frame(0);
       },
       built: () => viewport.isMaterialized(element),
+      setActive: (active: boolean) => viewport.setActive(active),
     };
   }
 
@@ -64,5 +65,27 @@ describe("LazyViewport", () => {
     far(false);
     nextFrame();
     expect(built()).toBe(false);
+  });
+
+  it("does not build an element that left while the editor was hidden", () => {
+    const { near, far, nextFrame, built, setActive } = observed();
+    near(true);
+    far(true);
+    setActive(false);
+    near(false);
+    far(false);
+    setActive(true);
+    nextFrame();
+    expect(built()).toBe(false);
+  });
+
+  it("builds an element still queued, or near again, when the editor is shown", () => {
+    const { near, nextFrame, built, setActive } = observed();
+    near(true);
+    setActive(false);
+    near(false, true);
+    setActive(true);
+    nextFrame();
+    expect(built()).toBe(true);
   });
 });
