@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
+import { ScientAnalyticsAvailability } from "../../telemetry/ScientAnalytics.ts";
 import { KeepAwakeService, KeepAwakeWorkError } from "../keepAwake/KeepAwakeService.ts";
 import * as HighCpuReport from "./HighCpuReport.ts";
 
@@ -18,6 +19,7 @@ const withServer = <A, E, R>(
     asked: number;
     readonly reports: Array<readonly [string, unknown]>;
   }) => Effect.Effect<A, E, R>,
+  analytics = true,
 ) =>
   Effect.gen(function* () {
     const reading = { cpuMs: 0, mainThreadMs: 0, atMs: 0 };
@@ -58,6 +60,7 @@ const withServer = <A, E, R>(
     );
     return yield* use(server).pipe(
       Effect.provide(layer),
+      Effect.provideService(ScientAnalyticsAvailability, { available: analytics }),
       Effect.provideService(HighCpuReport.ReadCpu, () => ({ ...reading })),
     );
   });
@@ -81,7 +84,7 @@ it.effect("reports a server that stays busy with no agent working, then stays qu
 it.effect("asks nothing and reports nothing while the server is quiet or its load is brief", () =>
   withServer((server) =>
     Effect.gen(function* () {
-      yield* server.run(1, 60);
+      yield* server.run(49.6, 60);
       expect(server.asked).toBe(0);
       for (let again = 0; again < 5; again++) {
         yield* server.run(100, 5);
@@ -90,6 +93,30 @@ it.effect("asks nothing and reports nothing while the server is quiet or its loa
       expect(server.asked).toBe(5);
       expect(server.reports).toEqual([]);
     }),
+  ),
+);
+
+it.effect("reports the next busy stretch after a quiet one", () =>
+  withServer((server) =>
+    Effect.gen(function* () {
+      yield* server.run(100, 10);
+      yield* server.run(1, 5);
+      yield* server.run(100, 10);
+      expect(server.reports).toHaveLength(2);
+      expect(server.reports[1]).toEqual(server.reports[0]);
+    }),
+  ),
+);
+
+it.effect("does nothing when analytics is off", () =>
+  withServer(
+    (server) =>
+      Effect.gen(function* () {
+        yield* server.run(100, 30);
+        expect(server.asked).toBe(0);
+        expect(server.reports).toEqual([]);
+      }),
+    false,
   ),
 );
 

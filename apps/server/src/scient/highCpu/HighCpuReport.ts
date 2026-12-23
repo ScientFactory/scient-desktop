@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
+import { ScientAnalyticsAvailability } from "../../telemetry/ScientAnalytics.ts";
 import { KeepAwakeService } from "../keepAwake/KeepAwakeService.ts";
 
 /** The app must not pay for this report, so it looks rarely and lets the system do the counting. */
@@ -39,6 +40,7 @@ export const ReadCpu = Context.Reference<() => CpuReading>("t3/scient/highCpu/Re
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
+    if (!(yield* ScientAnalyticsAvailability).available) return;
     const analytics = yield* AnalyticsService.AnalyticsService;
     const { anyWorking } = yield* KeepAwakeService;
     const read = yield* ReadCpu;
@@ -51,16 +53,17 @@ export const layer = Layer.effectDiscard(
       while (true) {
         yield* Effect.sleep(CHECK_INTERVAL);
         const now = read();
-        const percent = (ms: number) => Math.round((100 * ms) / (now.atMs - before.atMs));
+        const percent = (ms: number) => (100 * ms) / (now.atMs - before.atMs);
         const cpuPercent = percent(now.cpuMs - before.cpuMs);
         const mainThreadPercent = percent(now.mainThreadMs - before.mainThreadMs);
         before = now;
-        // Asking reads the database, so only a busy server is asked. No answer counts as working.
+        // Asking reads the active threads, so only a busy server is asked. No answer counts as working.
         const suspect =
           cpuPercent >= BUSY_PERCENT &&
           !(yield* anyWorking.pipe(Effect.catchCause(() => Effect.succeed(true))));
         if (!suspect) {
           busySince = undefined;
+          reportedAt = undefined;
           continue;
         }
         if (busySince === undefined) {
@@ -70,13 +73,13 @@ export const layer = Layer.effectDiscard(
         }
         if (reportedAt !== undefined && now.atMs - reportedAt < REPORT_INTERVAL_MS) continue;
         reportedAt = now.atMs;
-        const busyMinutes = Math.round((now.atMs - busySince) / 60_000);
-        yield* Effect.logWarning("the server is busy while no agent works", {
-          cpuPercent,
-          mainThreadPercent,
-          busyMinutes,
-        });
-        yield* analytics.record("app.cpu.high", { cpuPercent, mainThreadPercent, busyMinutes });
+        const report = {
+          cpuPercent: Math.round(cpuPercent),
+          mainThreadPercent: Math.round(mainThreadPercent),
+          busyMinutes: Math.round((now.atMs - busySince) / 60_000),
+        };
+        yield* Effect.logWarning("the server is busy while no agent works", report);
+        yield* analytics.record("app.cpu.high", report);
       }
     }).pipe(
       Effect.catchCause((cause) => Effect.logError("high CPU reports stopped", cause)),

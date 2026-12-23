@@ -196,4 +196,26 @@ describe("DesktopUpdateFacts", () => {
       );
     }),
   );
+
+  it.effect(
+    "delivers corrected window buttons without writing them where older releases read",
+    () =>
+      Effect.gen(function* () {
+        const home = temporaryHome();
+        const offered = yield* inLaunch(home, "true", (facts) =>
+          Effect.gen(function* () {
+            yield* facts.record("app.update.outcome", { step: "install", outcome: "failed" });
+            yield* facts.record("app.window.buttons_corrected", {});
+            return yield* nextOffers(facts, facts.sourceReady(PRIMARY_INSTANCE_ID));
+          }),
+        );
+        const names = (facts: ReadonlyArray<{ readonly name: string }>) =>
+          facts.map(({ name }) => name);
+        assert.deepEqual(names(offered), ["app.update.outcome", "app.window.buttons_corrected"]);
+        const journal = JSON.parse(NodeFS.readFileSync(journalFile(home), "utf8")) as {
+          readonly facts: ReadonlyArray<{ readonly name: string }>;
+        };
+        assert.deepEqual(names(journal.facts), ["app.update.outcome"]);
+      }),
+  );
 });

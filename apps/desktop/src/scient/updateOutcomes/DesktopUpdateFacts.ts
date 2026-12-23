@@ -68,6 +68,12 @@ export class DesktopUpdateFacts extends Context.Service<
 
 const { logWarning } = DesktopObservability.makeComponentLogger("desktop-update-facts");
 
+/**
+ * Releases before this fact reject a whole journal that holds it, so after a downgrade the other
+ * facts would be lost with it. It waits in memory instead: the next launch measures again.
+ */
+const isKeptOnDisk = (fact: DesktopUpdateFactValue) => fact.name !== "app.window.buttons_corrected";
+
 const emptyJournal: Journal = { version: 1, dropped: 0, facts: [] };
 
 /** Keeps the newest facts within the count and age bounds, counting what it drops. */
@@ -104,7 +110,7 @@ const make = Effect.gen(function* () {
   const writeLock = yield* Semaphore.make(1);
 
   const persist = (journal: Journal) =>
-    encodeJournal(journal).pipe(
+    encodeJournal({ ...journal, facts: journal.facts.filter(isKeptOnDisk) }).pipe(
       Effect.flatMap((text) =>
         fileSystem
           .makeDirectory(directory, { recursive: true })

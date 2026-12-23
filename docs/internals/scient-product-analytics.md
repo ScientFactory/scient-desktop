@@ -1525,12 +1525,18 @@ offer, so they are never sent.
 - `cpuPercent` is of one core, so it can pass 100. It covers the server process with its worker
   threads, not the windows, agents or other programs Scient starts. A low `mainThreadPercent`
   beside it means the work is in worker threads. Long work that no agent asked for counts too.
-- `app.cpu.high` repeats at most every six hours while the load lasts; `busyMinutes` keeps growing.
-- The window fact travels in the update-facts journal, so it survives a server that is not up yet.
+- `app.cpu.high` repeats at most every six hours while one busy stretch lasts, with the length so
+  far in `busyMinutes`. So a stretch can last longer than its last report says. A check below half
+  a core, or one that finds an agent working, ends the stretch; the next one is reported anew.
+- `agentsSwitched` says the fallback was turned on for agents. A busy provider switches once it is
+  idle, and one with its own proxy setting keeps it.
+- The window fact travels with the update facts but is kept in memory only: older releases reject a
+  whole journal that holds a name they do not know.
 
 The reports must not cost what they look for. The CPU check runs every five minutes and reads two
-counters the system already keeps; only a busy server is also asked, with one database read, whether
-an agent works. The other reports add nothing until the problem happens.
+counters the system already keeps; with analytics off it does not run. Only a busy server is also
+asked whether an agent works, which reads the active threads as keep-awake does every minute. The
+other reports add nothing until the problem happens.
 
 ## Privacy invariants
 
