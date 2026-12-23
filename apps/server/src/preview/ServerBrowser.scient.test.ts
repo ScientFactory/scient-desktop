@@ -676,6 +676,7 @@ const dependencies = Layer.mergeAll(
     installed: Effect.die("mock Chromium does not need an executable"),
   }),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
+    isRecording: () => false,
     get available() {
       return serverProfiles === undefined;
     },

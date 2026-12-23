@@ -14,9 +14,6 @@ the environment's `<scient-home>/userdata/settings.json` (`~/.scient-next/userda
 yourself. Scient reads the file as soon as it's saved. Agent sessions get the change when they
 next start.
 
-In the mobile app, **Settings → Tools** lists the same servers. You can sign in or out, turn a
-server back on, or remove it there. Add or edit servers on web or desktop.
-
 If **Found in your agents** appears in **Settings → Extensions → Installed**, open it to see the servers Claude, Codex, Grok Build, Kiro,
 Antigravity and fx load from their own config files on that environment. **Add** copies one
 into Scient's list, so every agent gets it. `${NAME}` references come along; keys and other values

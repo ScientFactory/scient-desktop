@@ -80,10 +80,7 @@ function generatedImageImportFailureReason(cause: unknown): string {
     : "unknown_import_failure";
 }
 
-type ImageGenerationItem = Extract<
-  CodexSchema.ServerNotification__ThreadItem,
-  { readonly type: "imageGeneration" }
->;
+type ImageGenerationItem = Extract<CodexSchema.V2ThreadItem, { readonly type: "imageGeneration" }>;
 type NodeUpdated = Extract<ProviderAdapterEvent, { readonly type: "node.updated" }>;
 type MessageUpdated = Extract<ProviderAdapterEvent, { readonly type: "message.updated" }>;
 type TurnItemUpdated = Extract<ProviderAdapterEvent, { readonly type: "turn_item.updated" }>;

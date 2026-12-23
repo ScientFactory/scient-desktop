@@ -63,6 +63,7 @@ it.live("ingests coordinator-owned workflow members after successful root settle
               renameSession: () => Effect.void,
               stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
               backgroundTasks: () => Effect.succeed(false),
+              hasListeningServer: Effect.succeed(false),
               mcpServerStatus: Effect.succeed([]),
               readMcpResource: () => Effect.die("unexpected MCP resource read"),
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),

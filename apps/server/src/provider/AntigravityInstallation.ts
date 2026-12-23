@@ -230,6 +230,14 @@ export interface AntigravityInstallationOptions {
   ) => Effect.Effect<void, AntigravityInstallationError, Scope.Scope>;
 }
 
+// SCIENT-FORK:START — every resolution announces the install state, unchanged or not. One made in
+// answer to such an announcement provides `false`, or it would set itself off without end.
+export const AnnounceUnchangedState = Context.Reference<boolean>(
+  "t3/provider/AntigravityInstallation/AnnounceUnchangedState",
+  { defaultValue: () => true },
+);
+// SCIENT-FORK:END
+
 const installationError = (operation: string, detail: string, cause?: unknown) =>
   new AntigravityInstallationError({
     operation,
@@ -415,7 +423,18 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const version = yield* SubscriptionRef.get(manifestVersion);
       return version !== null && !(yield* isWithdrawn(version)) ? version : null;
     });
-    yield* SubscriptionRef.updateEffect(state, (current) => {
+    // SCIENT-FORK:START — see AnnounceUnchangedState.
+    const announceUnchanged = yield* AnnounceUnchangedState;
+    const updateState = (
+      update: (current: ProviderInstallState) => Effect.Effect<ProviderInstallState, PlatformError>,
+    ) =>
+      SubscriptionRef.updateSomeEffect(state, (current) =>
+        Effect.map(update(current), (next) =>
+          next === current && !announceUnchanged ? Option.none() : Option.some(next),
+        ),
+      );
+    // SCIENT-FORK:END
+    yield* updateState((current) => {
       if (isRunning(current)) return Effect.succeed(current);
       if (installed === null) {
         return Effect.gen(function* () {
@@ -1417,7 +1436,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(SecureRandom.SecureRandom, random),
       Effect.mapError((cause) => {
         if (isInstallationError(cause)) return cause;
         const stderr = isAcpProcessExitedError(cause) ? (cause.stderr ?? "") : "";

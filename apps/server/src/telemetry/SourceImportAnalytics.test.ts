@@ -28,6 +28,7 @@ import { discardLocalPdfImportMaterial } from "../scient/sources/LocalPdfSourceA
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { makeSourceImportAnalytics } from "./SourceImportAnalytics.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 vi.mock("../scient/sources/LocalPdfSourceAdapter.ts", async (importOriginal) => {
   const original =
@@ -53,7 +54,7 @@ function analyticsFixture() {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
   const availability = { available: true };
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties });

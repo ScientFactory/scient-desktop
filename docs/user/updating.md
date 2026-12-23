@@ -10,7 +10,8 @@ Packaged Scient releases check their selected update track shortly after
 startup, every hour while the app is open, and shortly after the computer wakes
 from sleep. When a release is available, Scient
 downloads it in the background; the update control stays quiet meanwhile, and
-its tooltip shows the download.
+its tooltip shows the download. When Windows or Linux NetworkManager marks the
+connection as metered, Scient waits for you to choose the update instead.
 
 **Automatically install updates** is on by default in **Settings → About**.
 When an update is ready and work can be saved, quitting Scient installs it

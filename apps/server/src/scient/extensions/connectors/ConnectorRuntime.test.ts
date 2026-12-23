@@ -80,6 +80,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SourceControlCredentialError } from "@t3tools/source-control-core/server/driver";
 import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
 import { mailboxCodeReader } from "../../accounts/mailboxCodeSource.ts";
+import { makeTestAnalytics } from "../../../../testkit/AnalyticsFixtures.ts";
 
 /**
  * A fake vendor: MCP endpoints without auth, behind OAuth (with and without
@@ -809,6 +810,7 @@ const outageRecorder = () => {
     [];
   const restored = Deferred.makeUnsafe<void>();
   const service = AnalyticsService.of({
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         names.push(name);
@@ -826,7 +828,6 @@ const outageRecorder = () => {
         ),
       ),
     flush: Effect.void,
-    recordOwners: () => Effect.void,
   });
   return { names, sent, restored, service };
 };

@@ -199,6 +199,7 @@ import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as PrivateNetworkListener from "./environment/PrivateNetworkListener.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
@@ -210,6 +211,7 @@ import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClien
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import { makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { ComputeRecipeNetwork } from "./scient/compute/ComputeRecipeSource.ts";
 import { DEFAULT_SIGNAL_EXPORT, layerOtlpSerialization } from "@t3tools/shared/observability";
@@ -1172,16 +1174,22 @@ export const buildAppUnderTest = (options?: {
             latest: () => Effect.succeedNone,
           }),
         ),
-        Layer.provide(DirectEndpoints.layer),
+        Layer.provide(
+          DirectEndpoints.layer.pipe(
+            Layer.provide(
+              Layer.succeed(PrivateNetworkListener.PrivateNetworkListener, {
+                listen: () => Effect.succeed(new Set<string>()),
+              }),
+            ),
+          ),
+        ),
         Layer.provide(workspaceBindingResolverLayer),
         Layer.provide(GeneratedDocumentStore.layer),
         Layer.provide(resourceTelemetryLayer),
         Layer.provide(UsageService.layerTest),
         Layer.provide(
-          Layer.mock(AnalyticsService.AnalyticsService)({
-            record: () => Effect.succeed(true),
-            recordOwners: () => Effect.void,
-            flush: Effect.void,
+          Layer.succeed(AnalyticsService.AnalyticsService, {
+            ...makeTestAnalytics(() => Effect.succeed(true)),
             ...options?.layers?.analyticsService,
           }),
         ),
@@ -1267,6 +1275,7 @@ export const buildAppUnderTest = (options?: {
                 // side effects, and the link-state lock is a pass-through.
                 recoveryRequests: Stream.empty,
                 tunnelConnected: Stream.empty,
+                tunnelWanted: Stream.empty,
                 requestRecovery: () => Effect.void,
                 restartConnector: () => Effect.succeed(false),
                 withLinkStateLock: (effect) => effect,

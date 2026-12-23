@@ -4,6 +4,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { makeTranscriptionJobRecorder } from "./TranscriptionAnalytics.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const facts = {
   stage: "failed",
@@ -24,13 +25,13 @@ describe("makeTranscriptionJobRecorder", () => {
         Effect.provideService(
           AnalyticsService,
           AnalyticsService.of({
+            ...makeTestAnalytics(),
             record: (name, properties) =>
               Effect.sync(() => {
                 recorded.push([name, properties]);
                 return true;
               }),
             flush: Effect.void,
-            recordOwners: () => Effect.void,
           }),
         ),
       );
@@ -48,9 +49,9 @@ describe("makeTranscriptionJobRecorder", () => {
         Effect.provideService(
           AnalyticsService,
           AnalyticsService.of({
+            ...makeTestAnalytics(),
             record: () => Effect.die("analytics unavailable"),
             flush: Effect.void,
-            recordOwners: () => Effect.void,
           }),
         ),
       );

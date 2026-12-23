@@ -1779,7 +1779,7 @@ function makeLocalCommandHarness(input: {
           getThread,
           getRun,
           hasUnpairedRunInterruptRequest: () => Effect.succeed(false),
-          getTurnStartHistory: () =>
+          getProviderSwitchHistory: () =>
             input.recoveryAfterRollback === true
               ? Effect.succeed(recoveryHistoryItems)
               : input.previousTurn !== undefined
@@ -1795,7 +1795,7 @@ function makeLocalCommandHarness(input: {
           // SCIENT-FORK: Scient measures native history from byte estimates, not stored items.
           getNativeHistoryEstimates: () => Effect.succeed([]),
           getContextHistoryCandidates,
-          getForkHistoryItems: () => Effect.succeed([]),
+          getForkHistoryItems: (_threadId, items) => Effect.succeed(items ?? []),
           resolveContextHistory: ({ coverage }) =>
             Effect.succeed({
               messages: [],

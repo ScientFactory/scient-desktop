@@ -1847,8 +1847,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           child: Effect.Success<ReturnType<typeof delegateChild>>,
         ) {
           yield* complete(child.run);
-          let wake = yield* requests.take;
-          while (wake.threadId !== threadId) wake = yield* requests.take;
+          let wake = (yield* requests.take).request;
+          while (wake.threadId !== threadId) wake = (yield* requests.take).request;
           const delivery = wake.delegatedCompletion!;
           assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, "completed");
           const held = yield* roster;
@@ -1972,7 +1972,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
         assert.isNotEmpty(messageReads);
         assert.isTrue(messageReads.every((query) => query.includes("message_id IN")));
-        const wake = yield* requests.take;
+        const wake = (yield* requests.take).request;
         assert.equal(wake.delegatedCompletion?.parentRunId, runId);
       }),
     );
@@ -2091,7 +2091,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         assert.deepEqual(completed.completedAt, now);
         assert.equal(completed.checkpointId, checkpointId);
         assert.deepEqual(completed.delegatedCompletion?.delivery?.taskIds, [child.taskId]);
-        const wake = yield* requests.take;
+        const wake = (yield* requests.take).request;
         assert.equal(wake.delegatedCompletion?.parentRunId, runId);
         const delivery = completed.delegatedCompletion!.delivery!;
         yield* orchestrator.dispatch({
@@ -2150,8 +2150,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             now,
           });
           yield* orchestrator.recoverDelegatedTasks;
-          let firstWake = yield* requests.take;
-          while (firstWake.threadId !== parentThreadId) firstWake = yield* requests.take;
+          let firstWake = (yield* requests.take).request;
+          while (firstWake.threadId !== parentThreadId) firstWake = (yield* requests.take).request;
           yield* orchestrator.dispatch({
             type: "delegated_task.completion-delivery.acknowledge",
             commandId: CommandId.make(`command:background-wake-ack-${delivery}`),
@@ -2327,12 +2327,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           assert.equal(followup.status, "completed");
           assert.equal(followup.result, "The background command finished cleanly.");
           assert.equal(followup.completionDelivery?.state, "claimed");
-          let wake = yield* requests.take;
+          let wake = (yield* requests.take).request;
           while (
             wake.threadId !== parentThreadId ||
             wake.delegatedCompletion?.messageId === firstWake.delegatedCompletion?.messageId
           ) {
-            wake = yield* requests.take;
+            wake = (yield* requests.take).request;
           }
           assert.equal(wake.delegatedCompletion?.parentRunId, parentRunId);
         }),
@@ -2370,8 +2370,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           now,
         });
         yield* orchestrator.recoverDelegatedTasks;
-        let firstWake = yield* requests.take;
-        while (firstWake.threadId !== parentThreadId) firstWake = yield* requests.take;
+        let firstWake = (yield* requests.take).request;
+        while (firstWake.threadId !== parentThreadId) firstWake = (yield* requests.take).request;
         yield* orchestrator.dispatch({
           type: "delegated_task.completion-delivery.acknowledge",
           commandId: CommandId.make(`command:${name}-ack`),
@@ -2907,12 +2907,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         assert.equal(finished.status, "completed");
         assert.equal(finished.result, "FINAL-D");
         assert.equal(finished.completionDelivery?.state, "claimed");
-        let wake = yield* requests.take;
+        let wake = (yield* requests.take).request;
         while (
           wake.threadId !== followup.parentThreadId ||
           wake.delegatedCompletion?.messageId === followup.firstWake.delegatedCompletion?.messageId
         ) {
-          wake = yield* requests.take;
+          wake = (yield* requests.take).request;
         }
         assert.equal(wake.delegatedCompletion?.parentRunId, followup.parentRunId);
       }),
@@ -2961,8 +2961,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             now,
           });
           yield* orchestrator.recoverDelegatedTasks;
-          let firstWake = yield* requests.take;
-          while (firstWake.threadId !== parentThreadId) firstWake = yield* requests.take;
+          let firstWake = (yield* requests.take).request;
+          while (firstWake.threadId !== parentThreadId) firstWake = (yield* requests.take).request;
           assert.equal(firstWake.delegatedCompletion?.parentRunId, parentRunId);
           yield* orchestrator.dispatch({
             type: "delegated_task.completion-delivery.acknowledge",
@@ -3216,12 +3216,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           );
           assert.equal(followup.cancelledRunId, outcome === "cancelled" ? run.id : undefined);
           if (outcome !== "stopped" && outcome !== "cancelled") {
-            let wake = yield* requests.take;
+            let wake = (yield* requests.take).request;
             while (
               wake.threadId !== parentThreadId ||
               wake.delegatedCompletion?.messageId === firstWake.delegatedCompletion?.messageId
             ) {
-              wake = yield* requests.take;
+              wake = (yield* requests.take).request;
             }
             assert.equal(wake.delegatedCompletion?.parentRunId, parentRunId);
             assert.notEqual(

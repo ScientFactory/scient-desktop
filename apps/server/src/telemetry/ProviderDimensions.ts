@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ThreadShell,
   ServerProvider,
 } from "@t3tools/contracts";
+import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 
 import { modelKey } from "@scientfactory/analytics";
 
@@ -14,7 +15,6 @@ export interface ProviderDimensions {
 }
 
 /**
- * Provider driver and normalized model label; configured instance ids stay private.
  */
 export function providerDimensions(
   providers: ReadonlyArray<ServerProvider>,
@@ -37,32 +37,44 @@ const MANIFEST_LABELS: ReadonlyMap<string, string> = new Map(
   ),
 );
 
-// Drivers whose model lists come from the vendor. OpenCode, Pi, fx, and ACP agents list
-// the user's own configuration, such as local Ollama tags or GGUF paths.
-const VENDOR_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "grok",
-  "antigravity",
-  "kiro",
-  "muse",
-]);
+// Drivers with no bundled catalog, whose model lists come from the vendor. OpenCode, Pi, fx,
+// and ACP agents list the user's own configuration.
+const VENDOR_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["cursor", "grok", "kiro", "muse"]);
 
-// A custom endpoint, gateway, or Bedrock serves whatever names its owner chose.
-const listsVendorModels = ({ driver, auth }: ServerProvider) =>
-  VENDOR_CATALOG_DRIVERS.has(driver) &&
+// Claude sign-ins that reach the models through a cloud deployment or a gateway.
+const CLAUDE_INDIRECT_AUTH: ReadonlySet<string> = new Set(["bedrock", "cloudProvider"]);
+
+// Codex, Claude and Antigravity list the vendor's own models only when the account signs in to
+// the vendor itself. Through a gateway, a cloud deployment or an enterprise tenant the list can
+// hold names their owner chose. A sign-in with no type is unknown, so it is not trusted. A direct
+// sign-in can list early-access models, and those names are reported.
+const SIGNS_IN_TO_VENDOR: Readonly<Record<string, (type: string | undefined) => boolean>> = {
+  antigravity: (type) => type === "oauth-personal" || type === "gemini-api-key",
+  codex: (type) => type === "chatgpt" || type === "apiKey",
+  claudeAgent: (type) => type !== undefined && !CLAUDE_INDIRECT_AUTH.has(type),
+};
+
+// A custom endpoint serves whatever names its owner chose, and so can one that could not be read.
+// A list that is not from a complete, ready probe can still hold such names: the registry keeps
+// earlier models when a probe fails.
+const listsVendorModels = ({ driver, auth, status, modelsIncomplete }: ServerProvider) =>
+  status === "ready" &&
+  modelsIncomplete !== true &&
   auth.endpoint === undefined &&
+  auth.endpointUnknown !== true &&
   auth.type !== "customEndpoint" &&
-  auth.type !== "bedrock";
+  (VENDOR_CATALOG_DRIVERS.has(driver) ||
+    (Object.hasOwn(SIGNS_IN_TO_VENDOR, driver) && SIGNS_IN_TO_VENDOR[driver]!(auth.type)));
 
 /**
- * The vendor catalog slug that a native or routed model id names, such as
- * `anthropic/claude-opus-5-5` or a dated snapshot. Models outside the bundled
- * manifest and the vendors' own model lists, including user-added ones, return undefined.
+ * The catalog slug of an id, alias or dated snapshot that the bundled manifest knows, or that a
+ * trusted vendor list knows.
+ * SCIENT-FORK: exported for ScientModelLabels, which names any other id itself, so T3's
+ * `modelLabel` and its `custom:<driver>` are absent.
  */
 export function catalogModelLabel(
   providers: ReadonlyArray<ServerProvider>,
+  driver: string,
   model: string,
 ): string | undefined {
   const leaf = model.slice(model.lastIndexOf("/") + 1);
@@ -77,7 +89,8 @@ export function catalogModelLabel(
     if (label !== undefined) return label;
   }
   for (const provider of providers) {
-    if (!listsVendorModels(provider)) continue;
+    // Only the model's own driver: another vendor's list says nothing about this model.
+    if (provider.driver !== driver || !listsVendorModels(provider)) continue;
     const match = provider.models.find(
       (entry) =>
         !entry.isCustom &&
@@ -255,6 +268,9 @@ export function agentToolProperties(input: {
     tool: input.tool,
     callerProvider: caller.provider,
     callerModel: caller.model,
+    // Raw model names are Full only: `eventProjection.ts` drops them at Minimal.
+    callerRawModel:
+      input.caller === undefined ? undefined : scrubModelId(input.caller.modelSelection.model),
     callerOrigin:
       input.caller === undefined
         ? undefined
@@ -275,6 +291,7 @@ export function agentToolProperties(input: {
       ...base,
       targetProvider: target.provider,
       targetModel: target.model,
+      targetRawModel: scrubModelId(thread.modelSelection.model),
       targetRuntimeMode: thread.runtimeMode,
       targetInteractionMode: thread.interactionMode,
       crossProvider: crossProvider(caller.provider, target.provider),

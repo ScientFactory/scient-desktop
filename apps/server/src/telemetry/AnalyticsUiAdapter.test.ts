@@ -3,11 +3,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { makeAnalyticsUiAdapter } from "./AnalyticsUiAdapter.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 function fixture() {
   const events: unknown[] = [];
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties });

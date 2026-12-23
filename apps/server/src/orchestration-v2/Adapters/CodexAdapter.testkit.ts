@@ -293,9 +293,7 @@ export interface IssuedCodexReplayScope {
   readonly includeEmptySkillCatalogMarker?: boolean;
 }
 
-const decodeReplayCodexInput = Schema.decodeUnknownEffect(
-  Schema.Array(CodexSchema.V2TurnStartParams__UserInput),
-);
+const decodeReplayCodexInput = Schema.decodeUnknownEffect(Schema.Array(CodexSchema.V2UserInput));
 
 /** Project a fixture-declared complete empty skill scope, independently of outbound frames. */
 export function emptyMcpReplayPrompt(driver: ProviderDriverKind, text: string): string {

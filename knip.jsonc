@@ -105,7 +105,6 @@
         "scripts/qualifyScientAgentManagedRuntime.ts",
         "scripts/qualify-muse-runtime.ts",
         "scripts/fetch-expo-schema.ts",
-        "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
@@ -220,6 +219,7 @@
         // Retained donor telemetry export form (held in Diagnostics) and Files ancestor loader (unused
         // by Scient's Files tree). Kept unmounted so upstream changes still merge.
         "src/components/settings/TelemetryExportSettings.tsx",
+        "src/components/settings/TelemetrySettings.tsx",
         "src/components/files/loadFileAncestors.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
@@ -270,9 +270,8 @@
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
     "apps/mobile-nitro": {
-      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
       // Nitro UI loads the bundler plugin by its path in app.json.
-      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx", "bundler/stripImportMetaEnv.ts"],
+      "ignore": ["bundler/stripImportMetaEnv.ts"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
