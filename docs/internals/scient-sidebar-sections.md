@@ -227,10 +227,16 @@ groups stay independent: a section belongs to one environment, a group can span 
   clear of it in the same section leaves it. A drop at a loose place of another section, **Move
   to section…**, and leaving a shelf keep the group. A pinned thread cannot join a group listed
   below the pinned rows, since dragging never unpins.
-- **Dragging a heading** files every unarchived member of that section's part, including snoozed,
-  settled and filtered-out ones, and re-keys the listed ones together
-  (`planSectionsThreadGroupDrop`). A target that is another machine's section refuses the whole
-  group if any member lives elsewhere. A drop never lands one group inside another.
+- **Dragging a heading** files every loaded, unarchived member of that section's part, including
+  snoozed, settled and filtered-out ones, and re-keys the listed ones together
+  (`planSectionsThreadGroupDrop`). Older settled members this client has not loaded stay, as with
+  T3's rename and ungroup. A target that is another machine's section refuses the whole group if
+  any member lives elsewhere. A drop never lands one group inside another.
+- **Heading ids** name the place (`threadGroupHeadingId`), never the outline a row still has from
+  before a drop. dnd-kit unregisters a heading when another one with its id unmounts.
+- **Keys:** `Sidebar.tsx` derives every row's order key while either view is dragging. A member
+  without its own key takes its place from the group's first member, so the next one gets a key
+  when that member leaves the group.
 - **Writes:** membership and order go through the existing drop transaction; the group change is
   written last, by T3's `useSetThreadGroups`.
 

@@ -2973,7 +2973,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     AuthOrchestrationOperateScope,
   );
   const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
-    enabled: dragState !== null,
+    // SCIENT-FORK:START — the Sections view keeps its own drag state. Without every key, a drop
+    // there would write a new one for each row of the section.
+    enabled: dragState !== null || (sectionsView && sections.interacting),
+    // SCIENT-FORK:END
     threads: listedThreads,
     // SCIENT-FORK:START — drag keys follow the canonical Active order, not the status placement.
     activeThreads: canonicalActiveThreads,

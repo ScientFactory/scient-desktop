@@ -311,16 +311,23 @@ export function arrangeSectionRows<T>(
   return [...listed(pinned, "pinned"), ...listed(active, "active")];
 }
 
+/** The row id of a thread group's heading. `part` is the user's section when it lists in one. */
+export function threadGroupHeadingId(lifecycle: string, threadGroupId: string, part?: string) {
+  return `group:${lifecycle}:${threadGroupId}${part === undefined ? "" : `:${part}`}`;
+}
+
 /**
  * Puts each thread group's heading above its rows. A group `headingOf` does not name (its section
- * is collapsed) lists its rows as ungrouped ones.
+ * is collapsed) lists its rows as ungrouped ones. The id names the place, not the outline: a part
+ * just dropped into a section still has the outline of the one it left, and drag and drop loses
+ * a heading whose id another one takes for a moment.
  */
 export function withThreadGroupHeadings(
   rows: readonly SectionsThreadItem[],
   headingOf: (
     threadGroupId: string,
     members: readonly string[],
-  ) => { readonly id: string; readonly collapsed: boolean } | undefined,
+  ) => { readonly collapsed: boolean } | undefined,
 ): Array<SectionsThreadItem | SectionsThreadGroupItem> {
   const items: Array<SectionsThreadItem | SectionsThreadGroupItem> = [];
   for (let start = 0; start < rows.length;) {
@@ -344,7 +351,7 @@ export function withThreadGroupHeadings(
     items.push(
       {
         kind: "group",
-        id: heading.id,
+        id: threadGroupHeadingId(first.lifecycle, threadGroupId, first.groupId ?? undefined),
         threadGroupId,
         groupId: first.groupId,
         lifecycle: first.lifecycle,
@@ -455,10 +462,20 @@ export function sectionsDropIndex(
   overIndex: number,
   placement: SectionsDropPlacement = "before",
 ): number {
+  return sectionsDropSlot(items, activeIndex, overIndex, placement).index;
+}
+
+/** `held` marks a slot moved back to the row's own side of the pin boundary, not one pointed at. */
+function sectionsDropSlot(
+  items: readonly SectionsListItem[],
+  activeIndex: number,
+  overIndex: number,
+  placement: SectionsDropPlacement,
+): { readonly index: number; readonly held: boolean } {
   const active = items[activeIndex];
   const over = items[overIndex];
   const end = sectionsDragEnd(items, activeIndex);
-  if (overIndex >= activeIndex && overIndex < end) return activeIndex;
+  if (overIndex >= activeIndex && overIndex < end) return { index: activeIndex, held: false };
   const down = activeIndex < overIndex;
   const remainingIndex = overIndex - (down ? end - activeIndex : 0);
   let index =
@@ -467,7 +484,7 @@ export function sectionsDropIndex(
       : isRow(over) && over.groupId !== null
         ? remainingIndex + (placement === "after" ? 1 : 0)
         : remainingIndex + (down ? 1 : 0);
-  if (!isRow(active)) return index;
+  if (!isRow(active)) return { index, held: false };
   const moved = [...items.slice(0, activeIndex), ...items.slice(end)];
   if (active.kind === "group") {
     // A group never lands inside another: it takes the nearer end of that one.
@@ -489,20 +506,21 @@ export function sectionsDropIndex(
     header = item.kind === "header" ? position : -1;
     break;
   }
-  if (header < 0) return index;
+  if (header < 0) return { index, held: false };
   let firstActive = header + 1;
   for (let row = moved[firstActive]; isRow(row) && row.lifecycle === "pinned";) {
     firstActive += 1;
     row = moved[firstActive];
   }
-  if (droppedAsPinned(active)) return Math.min(index, firstActive);
+  if (droppedAsPinned(active))
+    return { index: Math.min(index, firstActive), held: index > firstActive };
   // An unpinned thread can still join a pinned group, whose heading keeps it among the pinned rows.
   if (
     active.kind === "thread" &&
     threadGroupAtSlot(moved, index, active.threadGroupId ?? null) !== null
   )
-    return index;
-  return Math.max(index, firstActive);
+    return { index, held: false };
+  return { index: Math.max(index, firstActive), held: index < firstActive };
 }
 
 /** Whether dropped rows join their section's pinned rows (settling clears a pin). */
@@ -554,7 +572,7 @@ export function resolveSectionsDropTarget(
   const overIndex = items.findIndex((item) => item.id === overId);
   const active = items[activeIndex];
   if (activeIndex === -1 || overIndex === -1 || !isRow(active)) return null;
-  const dropIndex = sectionsDropIndex(items, activeIndex, overIndex, placement);
+  const { index: dropIndex, held } = sectionsDropSlot(items, activeIndex, overIndex, placement);
   const end = sectionsDragEnd(items, activeIndex);
   const rest = [...items.slice(0, activeIndex), ...items.slice(end)];
   // A lifted group stands in the list as its heading alone until its members are filled in below.
@@ -611,8 +629,10 @@ export function resolveSectionsDropTarget(
   );
   const order = rows.flatMap((id) => (id === active.id ? memberIds : headings.has(id) ? [] : [id]));
   const own = active.threadGroupId ?? null;
-  const joined =
+  const host =
     active.kind === "thread" && !aboveFirstHeader ? threadGroupAtSlot(rest, dropIndex, own) : null;
+  // A slot the pin boundary chose can be under a collapsed group the drop never pointed at.
+  const joined = held && host !== own ? null : host;
   // Within its section a thread dragged clear of its group leaves it. A thread that changes
   // section, or comes back from a shelf, keeps its group wherever it lands.
   const leaves =
@@ -666,6 +686,8 @@ export interface SectionsThreadGroups {
   readonly shownOrder: (groupId: string) => readonly string[];
   /** The section's rows in the order of their keys, which automatic placement does not follow. */
   readonly savedOrder: (groupId: string) => readonly string[];
+  /** Whether the thread stores its own order key; a member without one follows its group's first. */
+  readonly hasOwnKey: (key: string, kind: "pinned" | "active") => boolean;
 }
 
 const NO_THREAD_GROUPS: Pick<SectionsThreadGroups, "of"> = { of: () => null };
@@ -803,7 +825,7 @@ export function planSectionsThreadDrop(input: {
   );
   if (!sectionChanged && !lifecycleChanged && !threadGroupChanged && !orderChanged)
     return { kind: "none" };
-  const heir = planHeir(input, isPinned, after);
+  const heir = planHeir(input, isPinned, after, threadGroupChanged);
   const placement = {
     groupId: target.groupId,
     key: source.key,
@@ -861,12 +883,14 @@ export function planSectionsThreadDrop(input: {
 /**
  * A thread group sits at its first member. When that one is dragged away, the next member takes
  * its place, so the group stays where it is. Null when the group does not move, or has no next
- * member of the same kind to hold its place.
+ * member of the same kind to hold its place. A next member without its own key had its place from
+ * the thread that `leaves` the group, so it needs one even when the order looks the same.
  */
 function planHeir(
   input: Pick<Parameters<typeof planSectionsThreadDrop>[0], "source" | "threadGroups">,
   isPinned: (key: string) => boolean,
   after: readonly KeyRow[],
+  leaves: boolean,
 ): SectionsPlacement | null {
   const { source, threadGroups } = input;
   if (threadGroups === undefined || source.groupId === null) return null;
@@ -892,7 +916,11 @@ function planHeir(
   const landed = after.findIndex(({ row }) => row === source.key);
   if (after[landed]?.threadGroupId === own && after[landed + 1]?.row === next.row) return null;
   const rest = rows.filter(({ row }) => row !== source.key);
-  if (sameRows(rowIds(rest), rowIds(arrange(shown.filter((key) => key !== source.key)))))
+  const keyed = threadGroups.hasOwnKey(next.row, isPinned(next.row) ? "pinned" : "active");
+  if (
+    (keyed || !leaves) &&
+    sameRows(rowIds(rest), rowIds(arrange(shown.filter((key) => key !== source.key))))
+  )
     return null;
   const sameKind = rest.filter(
     (row) => isPinned(row.row) === isPinned(next.row) && row.lifecycle === next.lifecycle,

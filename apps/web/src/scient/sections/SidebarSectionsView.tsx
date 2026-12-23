@@ -78,6 +78,7 @@ import {
   sectionGroupIdFromHeaderItemId,
   sectionHeaderItemId,
   sectionRefFromGroupId,
+  threadGroupHeadingId,
   withThreadGroupHeadings,
 } from "./logic";
 import { GENERAL_SECTION_GROUP_ID } from "@t3tools/shared/threadSectionCatalog";
@@ -507,6 +508,10 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
   const { threadGroupOrders } = props;
   const planThreadGroups: SectionsThreadGroups = {
     of: (key) => threadByKey.get(key)?.group?.id ?? null,
+    hasOwnKey: (key, kind) => {
+      const thread = threadByKey.get(key);
+      return (kind === "pinned" ? thread?.pinOrderKey : thread?.activeOrderKey) != null;
+    },
     shownOrder: (groupId) => threadGroupOrders.shown.get(groupId) ?? [],
     savedOrder: (groupId) => threadGroupOrders.saved.get(groupId) ?? [],
   };
@@ -810,6 +815,29 @@ export function SidebarSectionsView(props: SidebarSectionsViewProps) {
   const outlineById = new Map(
     [...threadGroupOutlines.values()].map((outline) => [outline.id, outline]),
   );
+  // Until a drop is saved the outlines are from before it; the headings show the rows it leaves.
+  if (heldSections !== null) {
+    for (const [groupId, rows] of fullRowsByGroup) {
+      for (const item of rows) {
+        if (item.kind !== "group") continue;
+        const keys = rows.flatMap((row) =>
+          row.kind === "thread" &&
+          row.threadGroupId === item.threadGroupId &&
+          row.lifecycle === item.lifecycle
+            ? [row.id]
+            : [],
+        );
+        const outline = headingOf(item.threadGroupId, keys);
+        if (outline === undefined) continue;
+        outlineById.set(item.id, {
+          ...outline,
+          id: threadGroupHeadingId(item.lifecycle, item.threadGroupId, groupId),
+          members: keys.flatMap((key) => threadByKey.get(key) ?? []),
+          active: props.openRowKey !== null && keys.includes(props.openRowKey),
+        });
+      }
+    }
+  }
   const partKey = (item: {
     lifecycle: string;
     groupId: string | null;

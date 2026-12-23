@@ -326,7 +326,8 @@ Sections view:
   its threads are in several sections, each section shows its own part. Drag the heading to move
   that part to another section or place. Drop a thread under a heading or between the group's
   threads to add it. Drag it elsewhere in the same section to take it out. A thread you move to
-  another section stays in its group.
+  another section stays in its group. Older settled threads this device has not loaded stay where
+  they are when you drag a heading.
 - Section names start with a capital letter, capitalized as you type. A first word that mixes case
   on purpose, such as _mRNA_ or _iOS_, is kept as written: paste it, or type it and then change the
   first letter back.

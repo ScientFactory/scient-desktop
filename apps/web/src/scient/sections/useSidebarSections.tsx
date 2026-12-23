@@ -665,6 +665,8 @@ export function useSidebarSections(input: {
     /** True while the sidebar is grouped by section. */
     sectionsView,
     onInteractionChange: placement.onInteractionChange,
+    /** A drag reads every thread's order key. */
+    interacting: placement.interacting,
     visibleGroupThreads,
     outlineSections,
     /** Order keys of threads that list with the active rows here and in Pinned in Status. */

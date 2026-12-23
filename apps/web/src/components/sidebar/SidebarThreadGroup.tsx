@@ -21,6 +21,7 @@ import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useState } from "react";
 import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
+import { threadGroupHeadingId } from "~/scient/sections/logic"; // SCIENT-FORK
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
@@ -163,7 +164,7 @@ function sidebarOutlines(
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       // SCIENT-FORK:START — a group split between the user's sections has a heading in each.
-      const id = `group:${section}:${groupId}${part === undefined ? "" : `:${part}`}`;
+      const id = threadGroupHeadingId(section, groupId, part);
       // SCIENT-FORK:END
       const group = members[0]!.group!;
       const icon = groupIcons.get(groupId);

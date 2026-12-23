@@ -308,5 +308,7 @@ export function useAutomaticPlacement(input: {
     onManualPlacement,
     onManualPlacements,
     onInteractionChange: setPaused,
+    /** A drag, its writes or a native menu is in progress. */
+    interacting: paused,
   };
 }

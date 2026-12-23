@@ -12,6 +12,7 @@ import {
   arrangeSectionRows,
   planSectionsThreadDrop,
   planSectionsThreadGroupDrop,
+  threadGroupHeadingId,
   withThreadGroupHeadings,
   type SectionsThreadGroups,
   resolveSectionDragOrder,
@@ -854,6 +855,8 @@ describe("thread groups in the Sections view", () => {
     readonly key: string;
     readonly pinned?: boolean;
     readonly group?: string | null;
+    /** `key` is the place its group's first member gives it. */
+    readonly keyless?: boolean;
   }
   // Keys are shared by every section. "g" holds the first place in One but scatters its other
   // members, and "h" is split between One and Two.
@@ -875,6 +878,8 @@ describe("thread groups in the Sections view", () => {
     { id: "h3", section: "two", key: "q", group: "h" },
   ];
   const sections = ["one", "two", "empty"];
+  const heading = (group: string, section: string, lifecycle = "active") =>
+    threadGroupHeadingId(lifecycle, group, section);
 
   /** The view's list for these threads: `collapsed` thread groups show their heading only. */
   function layout(threads: readonly Row[], collapsed: ReadonlySet<string> = new Set()) {
@@ -908,7 +913,7 @@ describe("thread groups in the Sections view", () => {
             pinned: of(row.row).pinned,
             threadGroupId: row.threadGroupId,
           })),
-          (group) => ({ id: `${section}/${group}`, collapsed: collapsed.has(group) }),
+          (group) => ({ collapsed: collapsed.has(group) }),
         ),
       ]),
     );
@@ -922,6 +927,7 @@ describe("thread groups in the Sections view", () => {
       of: (id) => byId.get(id)?.group ?? null,
       shownOrder: (section) => saved.get(section) ?? [],
       savedOrder: (section) => saved.get(section) ?? [],
+      hasOwnKey: (id) => byId.get(id)?.keyless !== true,
     };
     const order = (section: string) =>
       full.get(section)!.flatMap((item) => (item.kind === "thread" ? [item.id] : []));
@@ -996,22 +1002,22 @@ describe("thread groups in the Sections view", () => {
     expect(layout(rows).items.map((item) => item.id)).toEqual([
       sectionHeaderItemId("one"),
       "p1",
-      "one/k",
+      heading("k", "one", "pinned"),
       "k1",
       "k2",
       "p2",
       "a1",
-      "one/g",
+      heading("g", "one"),
       "g1",
       "g2",
       "g3",
       "a2",
-      "one/h",
+      heading("h", "one"),
       "h1",
       "a3",
       sectionHeaderItemId("two"),
       "b1",
-      "two/h",
+      heading("h", "two"),
       "h2",
       "h3",
       "b2",
@@ -1022,10 +1028,10 @@ describe("thread groups in the Sections view", () => {
   it("joins a group under its heading or between its members, and leaves it anywhere else", () => {
     const joined = (active: string, over: string, placement: "before" | "after") =>
       drop(rows, active, over, placement).target.threadGroupId;
-    expect(joined("a1", "one/g", "after")).toBe("g");
+    expect(joined("a1", heading("g", "one"), "after")).toBe("g");
     expect(joined("a1", "g2", "after")).toBe("g");
     expect(joined("a1", "g3", "after")).toBeUndefined();
-    expect(joined("a1", "one/g", "before")).toBeUndefined();
+    expect(joined("a1", heading("g", "one"), "before")).toBeUndefined();
     // Its own last place stays in the group.
     expect(joined("g1", "g3", "after")).toBe("g");
     expect(joined("g1", "a2", "after")).toBeNull();
@@ -1080,7 +1086,7 @@ describe("thread groups in the Sections view", () => {
   });
 
   it("moves a dragged heading's rows to the section together", () => {
-    const { plan, after } = drop(rows, "one/g", "b1", "before");
+    const { plan, after } = drop(rows, heading("g", "one"), "b1", "before");
     expect(plan).toMatchObject({ kind: "move", sectionId: "two" });
     expect(plan).not.toHaveProperty("threadGroupId");
     expect(layout(after).order("two")).toEqual(["g1", "g2", "g3", "b1", "h2", "h3", "b2"]);
@@ -1090,5 +1096,31 @@ describe("thread groups in the Sections view", () => {
   it("holds a group's place when its first member is dragged away", () => {
     const { after } = drop(rows, "g1", "a3", "after");
     expect(layout(after).order("one")).toEqual("p1 k1 k2 p2 a1 g2 g3 a2 h1 a3 g1".split(" "));
+  });
+
+  it("keys the next member when the thread it took its place from leaves the group", () => {
+    const threads: Row[] = [
+      { id: "x", section: "one", key: "c" },
+      { id: "g1", section: "one", key: "f", group: "g" },
+      { id: "g2", section: "one", key: "g", group: "g", keyless: true },
+      { id: "h1", section: "two", key: "m", group: "h" },
+      { id: "h2", section: "two", key: "p", group: "h" },
+    ];
+    const { plan } = drop(threads, "g1", "h1", "after");
+    if (plan.kind !== "move") throw new Error("expected a move");
+    const key = plan.assignments.find(({ id }) => id === "g2")?.orderKey;
+    expect(key! > "c").toBe(true);
+  });
+
+  it("does not join a collapsed group the pin boundary moved the drop under", () => {
+    const threads = rows.filter((row) => row.id !== "p2");
+    const collapsed = new Set(["k"]);
+    // p1 stops below the pinned rows, whose last one is the collapsed heading of k.
+    expect(drop(threads, "p1", "g1", "after", collapsed).target.threadGroupId).toBeUndefined();
+    expect(drop(threads, "a3", "p1", "before", collapsed).target.threadGroupId).toBeUndefined();
+    // Pointing at that heading still joins it.
+    expect(
+      drop(threads, "a3", heading("k", "one", "pinned"), "after", collapsed).target.threadGroupId,
+    ).toBe("k");
   });
 });
